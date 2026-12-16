@@ -4,7 +4,10 @@ use super::super::code_mode::custom_tool_output_last_non_empty_text;
 use std::time::Duration;
 
 use anyhow::Result;
+use codex_core::ThreadEvictionOutcome;
+use codex_core::ThreadEvictionPolicy;
 use codex_core::TurnInputRequest;
+use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
 use codex_protocol::AgentPath;
 use codex_protocol::items::CollabAgentTool;
@@ -14,6 +17,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::Op;
 use codex_protocol::user_input::UserInput;
+use core_test_support::ThreadIdle;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
@@ -34,6 +38,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 use test_case::test_case;
 use wiremock::matchers::header;
 
@@ -42,7 +47,10 @@ async fn yielded_code_mode_spawn_preserves_metadata_and_plaintext() -> Result<()
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
     let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
         .with_model("gpt-5.6-sol")
         .with_model_info_override("gpt-5.6-sol", |model| {
             model.tool_mode = Some(ToolMode::CodeMode);
@@ -139,15 +147,33 @@ text(await tools.collaboration__spawn_agent({{task_name: "worker", message: "Sum
         ]),
     )
     .await;
+    let from_worker = move |request: &wiremock::Request| {
+        request
+            .headers
+            .get("thread-id")
+            .is_some_and(|id| id != root_header.as_str())
+    };
     let child_requests = mount_sse_once_match(
         &server,
-        move |request: &wiremock::Request| {
-            request
-                .headers
-                .get("thread-id")
-                .is_some_and(|id| id != root_header.as_str())
-        },
-        sse(vec![ev_response_created("child"), ev_completed("child")]),
+        from_worker.clone(),
+        sse(vec![
+            ev_response_created("child"),
+            ev_custom_tool_call(
+                "remember",
+                "exec",
+                "store('summary', 'saved'); text(load('summary'))",
+            ),
+            ev_completed("child"),
+        ]),
+    )
+    .await;
+    let child_done = mount_sse_once_match(
+        &server,
+        from_worker,
+        sse(vec![
+            ev_assistant_message("child-done", "Saved."),
+            ev_completed("child-done"),
+        ]),
     )
     .await;
     test.codex
@@ -170,6 +196,7 @@ text(await tools.collaboration__spawn_agent({{task_name: "worker", message: "Sum
     let child = test.thread_manager.get_thread(child_id).await?;
     wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
+    ThreadIdle::wait(&child).await;
     let child_request = child_requests
         .requests()
         .into_iter()
@@ -195,7 +222,30 @@ text(await tools.collaboration__spawn_agent({{task_name: "worker", message: "Sum
             }],
         }]),
     );
+    // Even after all cells have completed, an observed worker can need its stored
+    // values on the next turn. A normal unload still releases the session.
+    assert!(
+        child_done
+            .single_request()
+            .custom_tool_call_output("remember")
+            .to_string()
+            .contains("saved")
+    );
+    assert_eq!(
+        test.thread_manager
+            .try_evict_v2_thread_with_policy(
+                Arc::clone(&child),
+                ThreadEvictionPolicy::PreserveSessionState,
+            )
+            .await?,
+        ThreadEvictionOutcome::Busy
+    );
     assert_eq!(test.thread_manager.list_thread_ids().await.len(), 2);
+    assert_eq!(
+        test.thread_manager.try_evict_v2_thread(child).await?,
+        ThreadEvictionOutcome::Evicted
+    );
+
     Ok(())
 }
 

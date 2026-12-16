@@ -1046,7 +1046,9 @@ impl Session {
         {
             thread_extension_data.insert(crate::agent::helper_daybreak::Enrollment::Root);
         }
-        thread_extension_data.insert(crate::context::GuardianReviewEvidence::default());
+        thread_extension_data.insert(crate::context::GuardianReviewEvidence::new(
+            config.guardian_async_context_budgeting(),
+        ));
         // Kick off independent async setup tasks in parallel to reduce startup latency.
         //
         // - initialize thread persistence with new or resumed session info
@@ -1327,10 +1329,10 @@ impl Session {
             ) {
                 post_session_configured_events.push(event);
             }
-            let default_shell = session_configuration
-                .user_shell_override
-                .clone()
-                .unwrap_or_else(shell::default_user_shell);
+            let default_shell = match session_configuration.user_shell_override.clone() {
+                Some(shell) => shell,
+                None => tokio::task::spawn_blocking(shell::default_user_shell).await?,
+            };
             let prefer_executor_shell_snapshots = config.features.enabled(Feature::ShellSnapshotV2)
                 && config.features.enabled(Feature::ShellTool)
                 && config.features.enabled(Feature::UnifiedExec);
@@ -1606,6 +1608,7 @@ impl Session {
                 &initial_history,
                 InitialHistory::Resumed(_) | InitialHistory::Forked(_)
             ))
+            .with_inherited_websocket_fallback(&thread_extension_data)
             .with_session_context(
                 prompt_cache_key,
                 crate::guardian::prompt_cache_key_override_for_review_session(
@@ -1910,7 +1913,7 @@ impl Session {
                 state.queue_pending_session_start_source(session_start_source);
             }
             if let Some(sender) = history_ready {
-                let _ = sender.send(sess.clone_history().await);
+                let _ = sender.send(());
             }
             Ok(sess)
         })

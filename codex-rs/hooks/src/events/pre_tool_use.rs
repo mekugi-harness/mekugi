@@ -175,6 +175,7 @@ fn latest_updated_input(
 fn command_input(request: &PreToolUseRequest) -> Result<Value, serde_json::Error> {
     let subagent = SubagentCommandInputFields::from(request.subagent.as_ref());
     serde_json::to_value(PreToolUseCommandInput {
+        workspace_roots: None,
         session_id: request.session_id.to_string(),
         turn_id: request.turn_id.clone(),
         agent_id: subagent.agent_id,
@@ -820,6 +821,7 @@ mod tests {
             timeout_sec: 5,
             status_message: None,
             on_failure: Default::default(),
+            include_workspace_roots: false,
             additional_context_limit: Default::default(),
             source_path: test_path_buf("/tmp/hooks.json").abs().into(),
             source: codex_protocol::protocol::HookSource::User,

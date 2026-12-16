@@ -39,7 +39,7 @@ impl ComposedContext {
             };
             match &mut section.delivery {
                 // Sync native deliveries carry opaque payloads and stay whole.
-                SectionDelivery::Message(_) => {}
+                SectionDelivery::Message(_) | SectionDelivery::DeveloperEntries(_) => {}
                 SectionDelivery::UserContent(items) => {
                     if section.id == "sender_user_messages" {
                         // Stored snapshots are opaque rendered text. Keep independent

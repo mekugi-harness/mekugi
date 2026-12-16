@@ -747,6 +747,14 @@ pub enum ConfiguredHookHandler {
         #[serde(rename = "onFailure")]
         #[ts(rename = "onFailure")]
         on_failure: Option<ConfiguredHookFailurePolicy>,
+        /// Request authoritative workspace roots in supported hook events.
+        #[serde(
+            default,
+            rename = "includeWorkspaceRoots",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        #[ts(rename = "includeWorkspaceRoots")]
+        include_workspace_roots: bool,
         /// Approximate token threshold for spilling this hook's `additionalContext` to disk.
         /// `null` uses 2,500 tokens; `0` disables spilling for this hook. The threshold is
         /// evaluated against the original context; a spilled preview also includes recovery
@@ -770,6 +778,14 @@ pub enum ConfiguredHookHandler {
         #[serde(rename = "onFailure")]
         #[ts(rename = "onFailure")]
         on_failure: Option<ConfiguredHookFailurePolicy>,
+        /// Request authoritative workspace roots in supported hook events.
+        #[serde(
+            default,
+            rename = "includeWorkspaceRoots",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        #[ts(rename = "includeWorkspaceRoots")]
+        include_workspace_roots: bool,
     },
     #[serde(rename = "prompt")]
     #[ts(rename = "prompt")]

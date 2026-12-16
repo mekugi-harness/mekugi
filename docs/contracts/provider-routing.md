@@ -33,9 +33,11 @@
   updates apply only to the active Codex route; custom providers and overridden
   routes retain thread usage without displaying Codex account quotas.
 - **Retries & rate-limit waits**: Codex owns retries. Recognized capacity
-  errors honor `Retry-After` or exponential backoff (1s doubling to 30s); `usage_limit_reached`
-  during a user turn waits until reported reset/`Retry-After` (or pauses for steer/interrupt)
-  without consuming stream retries.
+  errors honor `Retry-After` or exponential backoff (1s doubling to 30s). HTTP 429 with
+  type `usage_limit_reached` and code `spend_limit_reached` fails the turn immediately
+  with `gatewaySpendLimitExceeded` and the gateway's guidance, or a prompt to contact
+  the administrator. Other `usage_limit_reached` errors during a user turn wait until
+  reported reset/`Retry-After` (or pause for steer/interrupt) without consuming stream retries.
 
 ## Ownership
 

@@ -164,8 +164,11 @@ pub(crate) async fn run_pending_session_start_hooks(
             permission_mode: hook_permission_mode(turn_context.approval_policy()),
             target,
         };
-        let hooks =
-            with_environment_hooks(sess, &turn_context.initial_environments.refresh_readiness());
+        let hooks = with_environment_hooks(
+            sess,
+            turn_context,
+            &turn_context.initial_environments.refresh_readiness(),
+        );
         let preview_runs = hooks.preview_pending_session_start(&request, &progress);
         if cancellation_token.is_cancelled()
             && preview_runs
@@ -223,7 +226,12 @@ pub(crate) async fn run_pre_tool_use_hooks(
         tool_use_id,
         tool_input: tool_input.clone(),
     };
-    let hooks = with_tool_environment_hooks(sess, &step_context.environments, target_environments);
+    let hooks = with_tool_environment_hooks(
+        sess,
+        turn_context,
+        &step_context.environments,
+        target_environments,
+    );
     let preview_runs = hooks.preview_pre_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -292,8 +300,12 @@ pub(crate) async fn run_permission_request_hooks(
         run_id_suffix: run_id_suffix.to_string(),
         tool_input: payload.tool_input,
     };
-    let hooks =
-        with_tool_environment_hooks(sess, review_context.environments(), &[target_environment]);
+    let hooks = with_tool_environment_hooks(
+        sess,
+        turn_context,
+        review_context.environments(),
+        &[target_environment],
+    );
     let preview_runs = hooks.preview_permission_request(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -333,7 +345,12 @@ pub(crate) async fn run_post_tool_use_hooks(
         tool_input: payload.tool_input,
         tool_response: payload.tool_response,
     };
-    let hooks = with_tool_environment_hooks(sess, &step_context.environments, target_environments);
+    let hooks = with_tool_environment_hooks(
+        sess,
+        turn_context,
+        &step_context.environments,
+        target_environments,
+    );
     let preview_runs = hooks.preview_post_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -432,7 +449,7 @@ pub(crate) async fn run_turn_stop_hooks(
         target,
     };
     let executor_hook_sources = step_context.executor_hook_sources.clone();
-    let hooks = with_environment_hooks(sess, &step_context.environments)
+    let hooks = with_environment_hooks(sess, turn_context, &step_context.environments)
         .with_executor_hooks(executor_hook_sources);
     emit_hook_started_events(sess, turn_context, hooks.preview_stop(&request)).await;
 
@@ -463,7 +480,7 @@ pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
     }
 
     let turn_context = sess.new_default_turn().await;
-    let hooks = with_environment_hooks(sess, &environments);
+    let hooks = with_environment_hooks(sess, &turn_context, &environments);
     let preview_runs = hooks.preview_session_end();
     if preview_runs.is_empty() {
         return;
@@ -511,7 +528,7 @@ pub(crate) async fn run_turn_interrupt_hooks(
         .as_deref()
         .map_or_else(
             || (*sess.hooks()).clone(),
-            |step| with_environment_hooks(sess, &step.environments),
+            |step| with_environment_hooks(sess, turn_context, &step.environments),
         )
         .with_executor_hooks(executor_hook_sources);
     let preview_runs = hooks.preview_interrupt();
@@ -554,8 +571,11 @@ pub(crate) async fn run_pre_compact_hooks(
         model: turn_context.model_info().slug.clone(),
         trigger: compaction_trigger_label(trigger).to_string(),
     };
-    let hooks =
-        with_environment_hooks(sess, &turn_context.initial_environments.refresh_readiness());
+    let hooks = with_environment_hooks(
+        sess,
+        turn_context,
+        &turn_context.initial_environments.refresh_readiness(),
+    );
     let preview_runs = hooks.preview_pre_compact(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -593,8 +613,11 @@ pub(crate) async fn run_post_compact_hooks(
         model: turn_context.model_info().slug.clone(),
         trigger: compaction_trigger_label(trigger).to_string(),
     };
-    let hooks =
-        with_environment_hooks(sess, &turn_context.initial_environments.refresh_readiness());
+    let hooks = with_environment_hooks(
+        sess,
+        turn_context,
+        &turn_context.initial_environments.refresh_readiness(),
+    );
     let preview_runs = hooks.preview_post_compact(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
@@ -717,6 +740,7 @@ pub(crate) async fn inspect_pending_input(
             };
             let hooks = with_environment_hooks(
                 sess,
+                turn_context,
                 &turn_context.initial_environments.refresh_readiness(),
             );
             let preview_runs = hooks.preview_user_prompt_submit(&request);
@@ -1015,7 +1039,11 @@ fn hooks_for_model_request(session: &Arc<Session>, step: &StepContext) -> Arc<co
                 .hooks()
                 .for_memory_consolidation(step.executor_hook_sources.clone()),
         ),
-        _ => Arc::new(with_environment_hooks(session, &step.environments)),
+        _ => Arc::new(with_environment_hooks(
+            session,
+            &step.turn,
+            &step.environments,
+        )),
     }
 }
 

@@ -2994,6 +2994,7 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
 
     let mut builder = test_codex()
         .with_pre_build_hook(|home| {
+            fs::write(home.join("AGENTS.md"), "Project guidance.").expect("write AGENTS.md");
             write_user_prompt_submit_hook(home, "blocked first prompt", BLOCKED_PROMPT_CONTEXT)
                 .expect("failed to write user prompt submit hook test fixture");
         })
@@ -3020,6 +3021,11 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
     assert!(rollout.contains("second prompt"));
 
     let request = response.single_request();
+    let input = request.body_json()["input"].to_string();
+    let instructions = input.find("Project guidance.").expect("AGENTS.md");
+    assert!(input.find(BLOCKED_PROMPT_CONTEXT).expect("hook context") < instructions);
+    assert!(instructions < input.find("second prompt").expect("accepted prompt"));
+    assert_eq!(input.matches("Project guidance.").count(), 1);
     assert!(!request.body_json().to_string().contains("blocked by hook"));
     assert!(
         request

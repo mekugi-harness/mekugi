@@ -29,6 +29,7 @@ use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::WindowsSandboxLevel;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::models::ResponseItem;
@@ -45,6 +46,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SandboxPolicy;
@@ -3467,5 +3469,103 @@ text(await tools.exec_command({
     .await;
     test.codex.shutdown_and_wait().await?;
     streaming.shutdown().await;
+    Ok(())
+}
+
+#[test_case(true; "enabled")]
+#[test_case(false; "disabled")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recorded_native_agent_review_requires_live_registration(enabled: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let recorder = Arc::new(RecordingToolLifecycleContributor::default());
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.tool_lifecycle_contributor(recorder.clone());
+    let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_model_info_override("gpt-5.5", |model| {
+            model.multi_agent_version = Some(MultiAgentVersion::V2);
+        })
+        .with_config(move |config| {
+            config.model_provider_id = "openai".to_owned();
+            config.model_providers.insert(
+                config.model_provider_id.clone(),
+                config.model_provider.clone(),
+            );
+            for feature in [Feature::Collab, Feature::MultiAgentV2] {
+                config
+                    .features
+                    .enable(feature)
+                    .expect("enable multi-agent tools");
+            }
+            config
+                .features
+                .set_enabled(Feature::GuardianNativeMultiAgentHistory, enabled)
+                .expect("set the native agent review flag");
+            config.multi_agent_v2.tool_namespace = Some("collaboration".to_owned());
+            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let verdict = r#"{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"Requested action."}"#;
+    let mock = core_test_support::responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("assessment", verdict),
+            ev_completed("review"),
+        ]),
+    )
+    .await;
+    let call = json!({
+        "type": "function_call",
+        "namespace": "collaboration",
+        "name": "send_message",
+        "call_id": "recorded-call",
+        "arguments": r#"{"target":"/root/missing","message":"Confirm receipt."}"#,
+        "encrypted_function_args": [],
+    });
+    test.codex
+        .inject_response_items(vec![serde_json::from_value(call.clone())?])
+        .await?;
+    let result = test
+        .codex
+        .guardian_review(&tokio_util::sync::CancellationToken::new())
+        .await;
+    if enabled {
+        let result = result?;
+        assert_eq!(result.call_id, "recorded-call");
+        assert_eq!(result.assessment.rationale, "Requested action.");
+        let review = mock.single_request();
+        assert!(
+            review
+                .instructions_text()
+                .contains("Do not execute the proposed action yourself.")
+        );
+        let calls = review.inputs_of_type("function_call");
+        let [reviewed] = calls.as_slice() else {
+            panic!("expected one reviewed function call, got {calls:?}");
+        };
+        for (field, expected) in call
+            .as_object()
+            .expect("recorded call must be a JSON object")
+        {
+            assert_eq!(&reviewed[field.as_str()], expected, "{field}");
+        }
+    } else {
+        let error = result.expect_err("disabled native review must reject the call");
+        assert!(matches!(
+            error.details(),
+            CodexErrorDetails::InvalidRequest(message) if message == "unsupported tool for direct review"
+        ));
+        assert!(mock.requests().is_empty());
+    }
+    assert!(
+        recorder
+            .call_ids
+            .lock()
+            .expect("tool start recorder lock should not be poisoned")
+            .is_empty()
+    );
     Ok(())
 }

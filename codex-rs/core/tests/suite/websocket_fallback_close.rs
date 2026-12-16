@@ -61,6 +61,7 @@ async fn retry_transport(
     let http_address = *http.address();
     let generations = Arc::new(AtomicUsize::new(0));
     let captured = Arc::clone(&generations);
+    let (warmup_tx, mut warmup_rx) = tokio::sync::watch::channel(false);
     let mut server = JoinSet::new();
     server.spawn(async move {
         let mut connections = JoinSet::new();
@@ -69,6 +70,7 @@ async fn retry_transport(
                 stream,
                 http_address,
                 Arc::clone(&captured),
+                warmup_tx.clone(),
                 rejection,
             ));
         }
@@ -81,6 +83,9 @@ async fn retry_transport(
         config.model_provider.request_max_retries = Some(0);
     });
     let test = builder.build_with_auto_env(&http).await?;
+    if rejection == Rejection::OversizedWarmup {
+        tokio::time::timeout(std::time::Duration::from_secs(10), warmup_rx.changed()).await??;
+    }
     test.submit_turn("first").await?;
     assert_eq!(generations.load(Ordering::Relaxed), expected_ws_generations);
     assert_eq!(
@@ -94,6 +99,7 @@ async fn serve_connection(
     mut stream: TcpStream,
     http_address: SocketAddr,
     generations: Arc<AtomicUsize>,
+    warmup_tx: tokio::sync::watch::Sender<bool>,
     rejection: Rejection,
 ) -> Result<()> {
     let mut method = [0];
@@ -121,6 +127,7 @@ async fn serve_connection(
         let request: Value = serde_json::from_str(&text)?;
         let warmup = request["generate"] == false;
         let reject = if warmup {
+            warmup_tx.send_replace(true);
             rejection == Rejection::OversizedWarmup
         } else {
             generations.fetch_add(1, Ordering::Relaxed) == 0

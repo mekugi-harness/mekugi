@@ -647,7 +647,6 @@ impl UnifiedExecProcessManager {
             process.output_drained_notify().notified().await;
         }
 
-        let mut text = collected.text.clone();
         let chunk_id = generate_chunk_id();
         if let Some(message) = process.failure_message() {
             emit_failed_initial_exec_end_if_unstored(
@@ -658,7 +657,7 @@ impl UnifiedExecProcessManager {
                 cwd.clone(),
                 plugin_attribution.clone(),
                 Arc::clone(&output_buffer),
-                text.clone(),
+                collected.text,
                 message.clone(),
                 wall_time,
             )
@@ -691,14 +690,13 @@ impl UnifiedExecProcessManager {
                         .unwrap_or(usize::MAX);
                         output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
                         collected = CapturedStream::from(&collected_output);
-                        text = collected.text.clone();
                     }
                     if !completion
                         .as_ref()
                         .is_some_and(|completion| completion.timed_out)
                     {
                         process
-                            .check_for_sandbox_denial_with_text(&text)
+                            .check_for_sandbox_denial_with_text(&collected.text)
                             .await
                             .map_err(|err| {
                                 err.with_output_collection_metadata(
@@ -731,7 +729,7 @@ impl UnifiedExecProcessManager {
                 Some(process_id.to_string()),
                 plugin_attribution.clone(),
                 Arc::clone(&output_buffer),
-                text.clone(),
+                &collected.text,
                 exit,
                 wall_time,
                 process.timed_out(),
@@ -740,7 +738,7 @@ impl UnifiedExecProcessManager {
 
             self.release_process_id(request.process_id).await;
             process
-                .check_for_sandbox_denial_with_text(&text)
+                .check_for_sandbox_denial_with_text(&collected.text)
                 .await
                 .map_err(|err| {
                     err.with_output_collection_metadata(original_token_count, output_omitted_bytes)
@@ -1699,6 +1697,15 @@ impl UnifiedExecProcessManager {
         lru.into_iter()
             .find(|(process_id, _, _)| !protected.contains(process_id))
             .map(|(process_id, _, _)| process_id)
+    }
+
+    /// Retain exited processes with unread output and in-flight command publications.
+    pub(crate) async fn has_processes(&self) -> bool {
+        let store = self.process_store.lock().await;
+        !store.processes.is_empty()
+            || !self.command_writes.is_empty()
+            || !self.publications.is_empty()
+            || !self.launch_failure_writes.is_empty()
     }
 
     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {

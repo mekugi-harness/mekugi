@@ -797,6 +797,19 @@ Both forms set `outputDeferred: true`. Use `thread/items/read` with the turn
 and item ID to retrieve the saved output. For MCP results over the 64 KiB
 history limit, this returns the bounded preview saved at completion.
 
+Experimental clients can set `deferImages: true` on `thread/items/list`,
+`thread/items/read`, or paginated `thread/turns/list` summaries. Eligible
+inline uploads and generated results become `imageRef` objects. Full turn
+pages, file IDs, local paths and remote URLs are unchanged. Images stay
+inline by default, on NFS, and when the filesystem type cannot be determined.
+
+Call `thread/images/read` with the thread ID, the reference's `turnId`,
+`itemId`, `index`, and any non-null `sourceKey`. The response contains the
+original upload `url` or generated `result`. The index counts every content
+entry, not just images; generated results use zero. A source key combines the
+client message ID with the image's zero-based attachment position. The
+optional width and height describe the displayed image after rotation.
+
 ## Workspace switching (experimental)
 
 For a managed ChatGPT login, `accountSession/list` returns an opaque

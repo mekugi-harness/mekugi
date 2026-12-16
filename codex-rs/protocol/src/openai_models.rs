@@ -524,6 +524,9 @@ pub struct ModelInfo {
     /// Reasoning effort used for multi-agent work when the user selects Ultra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_reasoning_effort: Option<ReasoningEffort>,
+    /// Optional rendering override once host skill reads are locally enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathless_host_skills: Option<bool>,
 }
 
 /// Where model metadata was obtained during local catalog resolution.
@@ -1217,6 +1220,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn model_info_preserves_optional_pathless_host_skill_override() {
+        let mut model = test_model(/*spec*/ None);
+        for setting in [None, Some(false), Some(true)] {
+            model.pathless_host_skills = setting;
+            let json = serde_json::to_value(&model).expect("serialize model");
+            assert_eq!(
+                json.get("pathless_host_skills"),
+                setting.map(serde_json::Value::Bool).as_ref(),
+            );
+            assert_eq!(
+                serde_json::from_value::<ModelInfo>(json).expect("deserialize model"),
+                model,
+            );
+        }
+    }
+
     pub(super) fn test_model(spec: Option<ModelMessages>) -> ModelInfo {
         ModelInfo {
             slug: "test-model".to_string(),
@@ -1265,6 +1285,7 @@ mod tests {
             tool_mode: None,
             multi_agent_version: None,
             multi_agent_reasoning_effort: None,
+            pathless_host_skills: None,
         }
     }
 

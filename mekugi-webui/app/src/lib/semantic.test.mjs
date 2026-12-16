@@ -1788,6 +1788,35 @@ test("a retry notice belongs to the active turn and clears on model progress", a
   await stream.close();
 });
 
+test("a gateway spend cap ends the turn with the provider's instructions", async () => {
+  const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread }),
+    "thread/subtree/list": () => ({ data: [] }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const turn = { id: "turn-1", status: "inProgress", itemsView: "full", items: [] };
+  machine.emitNotification({ method: "turn/started", params: { threadId: thread.id, turn } });
+  const error = {
+    codexErrorInfo: "gatewaySpendLimitExceeded",
+    message: "Ask in #ai-access.\nSee https://help.example/budget",
+  };
+  machine.emitNotification({
+    method: "error",
+    params: { threadId: thread.id, turnId: turn.id, willRetry: false, error },
+  });
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: thread.id, turn: { ...turn, status: "failed", error } },
+  });
+  assert.equal(stream.retryNotice, undefined);
+  assert.equal(stream.status.failure, error.message);
+  assert.equal(stream.status.alert, true);
+  await stream.close();
+});
+
 test("the side-answer dock receives only its own retry notice", async () => {
   const machine = fakeMachine({
     "thread/fork": () => ({ thread: { id: "side" } }),

@@ -417,6 +417,18 @@ impl EnvironmentManager {
             .cloned()
     }
 
+    /// Opens host files with the existing local sandbox helpers. Callers still supply
+    /// the host permission context; without helpers restricted operations fail closed.
+    pub fn host_filesystem(&self) -> Arc<dyn ExecutorFileSystem> {
+        if let Some(local) = self.try_local_environment() {
+            return local.get_filesystem();
+        }
+        match &self.local_runtime_paths {
+            Some(paths) => Arc::new(LocalFileSystem::with_runtime_paths(paths.clone())),
+            None => Arc::clone(&crate::LOCAL_FS),
+        }
+    }
+
     /// Removes a registration without invalidating existing handles or changing the default ID.
     /// The caller must coordinate removal with use and registration. The returned environment
     /// remains alive until its last handle is dropped, outside the registry lock.

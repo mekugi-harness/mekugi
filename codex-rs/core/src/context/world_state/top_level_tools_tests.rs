@@ -526,6 +526,7 @@ fn namespace_removals_emit_one_notice() {
                 "functions.removed".to_string(),
                 "web_search".to_string(),
             ],
+            ..Default::default()
         })]
     );
 }
@@ -719,5 +720,122 @@ fn changed_and_added_entries_share_one_update_and_removed_entries_are_withdrawn(
             .render_diff(PreviousSectionState::Known(&snapshot.unwrap()))
             .1
             .is_empty()
+    );
+}
+
+#[test_case::test_case("Find in ALL_TOOLS:", true; "both_discovery_routes")]
+#[test_case::test_case("", true; "suppressed_exec_section")]
+#[test_case::test_case("", false; "no_discovery_route")]
+fn deferred_members_do_not_withdraw_discoverable_namespaces(exec_header: &str, discoverable: bool) {
+    use crate::tools::handlers::DynamicToolHandler;
+    use crate::tools::registry::ToolRegistry;
+    use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
+    use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
+
+    let original = TopLevelToolsState::new(
+        Default::default(),
+        vec![
+            namespace("builds", vec![declaration("status"), declaration("cancel")]),
+            namespace("tickets", vec![declaration("show")]),
+            namespace("jobs", vec![declaration("stop")]),
+        ],
+    )
+    .unwrap();
+    let snapshot = original
+        .render_diff(PreviousSectionState::Absent)
+        .0
+        .unwrap();
+    let mut registry = ToolRegistry::default();
+    for (ns, member) in [
+        ("builds", "status"),
+        ("tickets", "show"),
+        ("jobs", "status"),
+    ] {
+        registry.add(DynamicToolHandler::new_in_namespace(
+            &DynamicToolNamespaceSpec {
+                name: ns.into(),
+                description: "Operations.".into(),
+                tools: Vec::new(),
+            },
+            &DynamicToolFunctionSpec {
+                name: member.into(),
+                description: "Operation.".into(),
+                input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+                defer_loading: true,
+            },
+        ).expect("dynamic tool"));
+    }
+    let specs = if discoverable {
+        vec![ToolSpec::ToolSearch {
+            execution: "client".into(),
+            description: "Search.".into(),
+            parameters: Default::default(),
+        }]
+    } else {
+        Vec::new()
+    };
+    let router = ToolRouter::from_parts(
+        registry,
+        specs,
+        BTreeMap::from([
+            (
+                "builds__status".into(),
+                ToolName::namespaced("builds", "status"),
+            ),
+            (
+                "jobs__status".into(),
+                ToolName::namespaced("jobs", "status"),
+            ),
+            // Only a different winner can be called under this identifier.
+            ("tickets__show".into(), ToolName::plain("tickets__show")),
+        ]),
+        None,
+        None,
+        &[],
+    );
+    let mut model = model_info_from_slug("test-model");
+    model.model_messages = Some(
+        serde_json::from_value(json!({"tools": {"incremental_tools": {
+            "deferred_tools_exec_header": exec_header,
+            "deferred_tools_search_header": "Search:",
+            "removed_tools_header":"Gone:",
+            "removed_namespaces_header":"Gone namespaces:",
+        }}}))
+        .unwrap(),
+    );
+    let current = TopLevelToolsState::new(
+        ResolvedModelMessages::from_model(&model).incremental_tools(),
+        Vec::new(),
+    )
+    .unwrap()
+    .with_tool_router(Arc::new(router), discoverable);
+    let (after, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
+    let rendered = merge_world_state_updates(updates);
+    let [ResponseItem::Message { content, role, .. }] = rendered.as_slice() else {
+        panic!("expected one update: {rendered:?}");
+    };
+    assert_eq!(role, "developer");
+    let expected = if !discoverable {
+        "Gone namespaces:\n- builds\n- jobs\n- tickets"
+    } else if exec_header.is_empty() {
+        "Gone:\n- builds.cancel\n- jobs.stop\n\nSearch:\n- tickets.show"
+    } else {
+        "Gone:\n- builds.cancel\n- jobs.stop\n\nFind in ALL_TOOLS:\n- builds.status → builds__status\n\nSearch:\n- tickets.show"
+    };
+    assert_eq!(content, &vec![input_text(expected)]);
+    let after = after.unwrap();
+    assert!(
+        current
+            .render_diff(PreviousSectionState::Known(&after))
+            .1
+            .is_empty()
+    );
+    let (_, restored) = original.render_diff(PreviousSectionState::Known(&after));
+    assert_eq!(
+        merge_world_state_updates(restored)
+            .iter()
+            .filter(|item| matches!(item, ResponseItem::AdditionalTools { .. }))
+            .count(),
+        1
     );
 }

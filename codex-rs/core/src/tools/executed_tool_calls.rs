@@ -858,6 +858,7 @@ impl ExecutedToolCalls {
                     )
                     && with_tool_environment_hooks(
                         session,
+                        &step_context.turn,
                         &step_context.environments,
                         &[&owner.selection.environment_id],
                     )

@@ -222,7 +222,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				if p.Turn.Status == "completed" && len(c.btw.Answer) != 0 {
 					c.btwCompletedAnswer = c.btw.Answer[len(c.btw.Answer)-1].Text
 				} else if p.Turn.Error != nil && p.Turn.Error.Message != "" {
-					c.btw.Status = p.Turn.Error.Message
+					c.btw.Status = textsanitize.Safe(p.Turn.Error.Message, false)
 				}
 			case c.sideThread:
 				if c.sideActiveTurn == "" || c.sideActiveTurn == p.Turn.ID {
@@ -1174,7 +1174,7 @@ func directTurnErrorText(failure *binding.TurnError) string {
 	if failure.AdditionalDetails != "" {
 		diagnostic += " · " + failure.AdditionalDetails
 	}
-	return diagnostic
+	return textsanitize.Safe(diagnostic, false)
 }
 
 func (c *directNativeConnection) clearRetryNoticeLocked(threadID, turnID string) bool {

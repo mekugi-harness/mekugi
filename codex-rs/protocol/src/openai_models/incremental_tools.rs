@@ -6,7 +6,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// Incremental tool notice overrides; missing/null or >512-byte values use bundled defaults.
-/// Empty strings omit static text but retain runtime names and instructions.
+/// An empty deferral header suppresses its list. Other empty strings omit only static text.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct IncrementalToolMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15,6 +15,12 @@ pub struct IncrementalToolMessages {
     pub removed_tools_header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_namespaces_header: Option<String>,
+    /// Literal header for newly deferred tools available in ALL_TOOLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_tools_exec_header: Option<String>,
+    /// Literal header for newly deferred tools available only through native tool search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_tools_search_header: Option<String>,
     /// Prefix supporting `{name}`; the namespace instructions are appended verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub namespace_instructions_prefix: Option<String>,

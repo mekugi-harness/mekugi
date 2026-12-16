@@ -134,6 +134,22 @@ fn detects_recommended_plugins_fragment() {
 }
 
 #[test]
+fn recognizes_legacy_harness_warnings_without_hiding_partial_matches() {
+    for text in [
+        "  Warning: The maximum number of unified exec processes you can keep open is 64.",
+        "Warning: apply_patch was requested via exec_command. Use the apply_patch tool instead of exec_command.  ",
+        "Warning: Your account was flagged for potentially high-risk cyber activity.",
+    ] {
+        assert!(is_contextual_user_fragment(&ContentItem::InputText {
+            text: text.to_string(),
+        }));
+    }
+    assert!(!is_contextual_user_fragment(&ContentItem::InputText {
+        text: "Warning: apply_patch was requested via another tool.".to_string(),
+    }));
+}
+
+#[test]
 fn detects_legacy_goal_context_fragment() {
     assert!(is_contextual_user_fragment(&ContentItem::InputText {
         text: "<goal_context>\nContinue working toward the active thread goal.\n</goal_context>"

@@ -1,6 +1,13 @@
 //! Selects Guardian answer evidence from the review's history snapshot and retains reviews.
 //! Retained answers survive restart even while incompatible checkpoints use legacy review.
 
+use codex_guardian_context::ContextBudgeting;
+use codex_guardian_context::ElasticBudgetConfig;
+use codex_guardian_context::ElasticSection;
+use codex_guardian_context::PreviousReviews;
+use codex_guardian_context::RenderedReviewEvidence;
+use codex_guardian_context::ReviewEvidence;
+use codex_guardian_context::render_review_evidence;
 use codex_thread_context_ids::ThreadContextIds;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
@@ -20,6 +27,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
 
+const MAX_REVIEW_EVIDENCE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TRUSTED_SKILLS: usize = 16;
 const MAX_TRUSTED_SKILL_PATHS_BYTES: usize = 2_048;
 
@@ -67,11 +75,37 @@ pub struct GuardianReviewEvidence {
 #[derive(Debug, Default)]
 struct GuardianReviewEvidenceState {
     reviews: VecDeque<Arc<GuardianReviewEvidenceRecord>>,
+    retention: ReviewRetention,
     trusted_skill_turn_id: Option<String>,
     trusted_skill_paths: BTreeSet<String>,
 }
 
+#[derive(Debug, Default)]
+enum ReviewRetention {
+    #[default]
+    Fixed,
+    Elastic {
+        retained_bytes: usize,
+        max_entry_tokens: usize,
+    },
+}
+
 impl GuardianReviewEvidence {
+    /// Select completed-review retention once, using this thread's async classifier budget.
+    pub fn new(budget: Option<&ElasticBudgetConfig>) -> Self {
+        let mut state = GuardianReviewEvidenceState::default();
+        if let Some(budget) = budget {
+            let limits = budget.section_limits(ElasticSection::PreviousReviews);
+            state.retention = ReviewRetention::Elastic {
+                retained_bytes: 0,
+                max_entry_tokens: limits.max_section_entry_tokens(),
+            };
+        }
+        Self {
+            state: Mutex::new(state),
+        }
+    }
+
     /// Projects prepared root evidence without accessing the host runtime.
     pub fn root_snapshot(
         &self,
@@ -190,7 +224,7 @@ impl GuardianReviewEvidence {
             return;
         };
         let (root_authorization_version, root_review_context_revision) = root_versions.unzip();
-        let review = Arc::new(GuardianReviewEvidenceRecord {
+        let mut review = GuardianReviewEvidenceRecord {
             delivery_id: context_ids.next_item("guardian_review"),
             completed_at_ms,
             authorization_version,
@@ -210,15 +244,43 @@ impl GuardianReviewEvidence {
             }),
             action: action.to_owned(),
             rationale: assessment.rationale.clone(),
-        });
+            fits_entry_limit: true,
+        };
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.reviews.push_back(review);
-        state
-            .reviews
-            .make_contiguous()
-            .sort_by_key(|review| review.completed_at_ms);
-        while state.reviews.len() > MAX_PREVIOUS_REVIEWS {
-            state.reviews.pop_front();
+        if let ReviewRetention::Elastic {
+            max_entry_tokens, ..
+        } = state.retention
+        {
+            // The entry limit is immutable. Render outside the evidence lock.
+            drop(state);
+            if review.storage_bytes() > MAX_REVIEW_EVIDENCE_BYTES {
+                return;
+            }
+            let entry = review.render(ContextBudgeting::Elastic);
+            review.fits_entry_limit = PreviousReviews::fits_body(&entry.body, max_entry_tokens);
+            state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        }
+        let GuardianReviewEvidenceState {
+            reviews, retention, ..
+        } = &mut *state;
+        let index = reviews.partition_point(|review| review.completed_at_ms <= completed_at_ms);
+        reviews.insert(index, Arc::new(review));
+        match retention {
+            ReviewRetention::Fixed => {
+                if reviews.len() > MAX_PREVIOUS_REVIEWS {
+                    reviews.pop_front();
+                }
+            }
+            ReviewRetention::Elastic { retained_bytes, .. } => {
+                *retained_bytes += reviews[index].storage_bytes();
+                // Keep oversized entries for omission reporting, but evict them first.
+                while *retained_bytes > MAX_REVIEW_EVIDENCE_BYTES {
+                    let oversized = reviews.iter().position(|review| !review.fits_entry_limit);
+                    let index = oversized.unwrap_or(0);
+                    *retained_bytes -= reviews[index].storage_bytes();
+                    reviews.remove(index);
+                }
+            }
         }
     }
 
@@ -244,8 +306,30 @@ pub struct GuardianReviewEvidenceRecord {
     pub root_authorization_version: Option<GuardianAuthorizationVersion>,
     pub root_review_context_revision: Option<u64>,
     completed_at_ms: i64,
+    fits_entry_limit: bool,
     pub correlation: serde_json::Value,
     pub decision: serde_json::Value,
     pub action: String,
     pub rationale: Option<String>,
+}
+
+impl GuardianReviewEvidenceRecord {
+    pub fn render(&self, budgeting: ContextBudgeting) -> RenderedReviewEvidence {
+        render_review_evidence(ReviewEvidence {
+            budgeting,
+            correlation: &self.correlation,
+            decision: &self.decision,
+            action: &self.action,
+            rationale: self.rationale.as_deref(),
+        })
+    }
+
+    fn storage_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.delivery_id.as_str().len()
+            + self.correlation.to_string().len()
+            + self.decision.to_string().len()
+            + self.action.len()
+            + self.rationale.as_ref().map_or(0, String::len)
+    }
 }

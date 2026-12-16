@@ -5,6 +5,14 @@
 //! compaction exists. Items are returned in chronological order.
 
 use crate::RolloutItem;
+use crate::RolloutLine;
+use codex_protocol::items::TurnItem;
+use codex_protocol::protocol::EventMsg;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
 
 /// Whether a reverse model-context scan needs more rollout items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,3 +65,88 @@ impl ModelContextScan {
         self.items_newest_first
     }
 }
+
+/// Keep response items intact. Only model replay may drop their display-only
+/// duplicates, never full thread history, exports, or persistence.
+pub(crate) fn parse_model_context_line(bytes: &[u8]) -> serde_json::Result<RolloutLine> {
+    let projected =
+        if bytes.len() >= 4096 && memchr::memmem::find(bytes, b"\"McpToolCall\"").is_some() {
+            project_mcp_completion(bytes)
+        } else {
+            None
+        };
+    let mut line = match projected {
+        Some(value) => crate::decode_rollout_line(value)?,
+        None => crate::parse_rollout_line_bytes(bytes)?,
+    };
+    project_for_model_context(&mut line.item);
+    Ok(line)
+}
+
+fn project_for_model_context(item: &mut RolloutItem) {
+    let RolloutItem::EventMsg(EventMsg::ItemCompleted(completed)) = item else {
+        return;
+    };
+    match &mut completed.item {
+        TurnItem::CommandExecution(cmd) => cmd.aggregated_output = None,
+        TurnItem::McpToolCall(call) => {
+            call.result = None;
+            // Resource origins compare the requested account with the resolved link_id.
+            call.arguments = match (
+                call.mcp_app_resource_uri.is_some() || call.mcp_app_ui.is_some(),
+                call.arguments.get("link_id").and_then(Value::as_str),
+            ) {
+                (true, Some(requested)) => json!({"link_id": requested}),
+                _ => Value::Null,
+            };
+        }
+        _ => {}
+    }
+}
+
+// Decode widget arguments to recover the requested account.
+fn project_mcp_completion(bytes: &[u8]) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct Record {
+        payload: Event,
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    }
+    #[derive(Deserialize)]
+    struct Event {
+        item: Call,
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    }
+    #[derive(Deserialize)]
+    struct Call {
+        #[serde(rename = "arguments")]
+        _arguments: IgnoredAny,
+        #[serde(rename = "result", default)]
+        _result: Option<IgnoredAny>,
+        #[serde(flatten)]
+        fields: Map<String, Value>,
+    }
+
+    let mut record = serde_json::from_slice::<Record>(bytes).ok()?;
+    let mut event = record.payload;
+    let mut call = event.item.fields;
+    if record.fields.get("type")? != "event_msg"
+        || event.fields.get("type")? != "item_completed"
+        || call.get("type")? != "McpToolCall"
+        || call.contains_key("mcpAppUi")
+        || call.contains_key("mcpAppResourceUri")
+    {
+        return None;
+    }
+    call.insert("arguments".into(), Value::Null);
+    event.fields.insert("item".into(), Value::Object(call));
+    record
+        .fields
+        .insert("payload".into(), Value::Object(event.fields));
+    Some(Value::Object(record.fields))
+}
+
+#[cfg(test)]
+#[path = "model_context_tests.rs"]
+mod tests;

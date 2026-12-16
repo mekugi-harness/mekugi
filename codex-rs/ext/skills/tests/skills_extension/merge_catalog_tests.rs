@@ -16,6 +16,20 @@ use serde_json::json;
 #[path = "tool_metrics_tests.rs"]
 mod tool_metrics_tests;
 
+#[path = "host_read_tests.rs"]
+mod host_read_tests;
+
+fn host_skills_read() -> std::io::Result<codex_skills_extension::HostSkillsRead> {
+    Ok(codex_skills_extension::HostSkillsRead {
+        file_system: Arc::clone(&LOCAL_FS),
+        sandbox: codex_exec_server::FileSystemSandboxContext::from_permission_profile(
+            codex_protocol::models::PermissionProfile::read_only(),
+            PathUri::from_host_native_path(dunce::canonicalize(std::env::temp_dir())?)?,
+        ),
+        on_invocation: Box::new(|_| Box::pin(std::future::ready(()))),
+    })
+}
+
 #[path = "name_resolution_tests.rs"]
 mod name_resolution_tests;
 
@@ -84,6 +98,7 @@ impl MergeHarness {
         config: TestConfig,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let providers = SkillProviders::new()
+            .with_host_provider(Arc::new(codex_skills_extension::HostSkillProvider::new()))
             .with_executor_provider(Arc::new(executor))
             .with_cloud_provider(Arc::new(cloud));
         let mut builder = ExtensionRegistryBuilder::new();

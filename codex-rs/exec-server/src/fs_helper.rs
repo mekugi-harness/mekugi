@@ -13,7 +13,6 @@ use crate::CreateDirectoryOptions;
 use crate::DiscoverV2CapabilitiesResponse;
 use crate::ExecutorFileSystem;
 use crate::GetMetadataOptions;
-use crate::LocalFileSystem;
 use crate::ReadFileOptions;
 use crate::RemoveOptions;
 use crate::WriteFileOptions;
@@ -306,7 +305,7 @@ fn unexpected_response(expected: &str, actual: &str) -> JSONRPCErrorError {
 pub(crate) async fn run_direct_request(
     request: FsHelperRequest,
 ) -> Result<FsHelperPayload, JSONRPCErrorError> {
-    let file_system = DirectFileSystem;
+    let file_system = DirectFileSystem::Helper;
     match request {
         FsHelperRequest::PreviewEntry {
             request,
@@ -322,7 +321,6 @@ pub(crate) async fn run_direct_request(
             locations,
             warnings,
         } => {
-            let file_system = LocalFileSystem::unsandboxed();
             let response = load_capability_discovery_batch(&file_system, &locations, warnings)
                 .await
                 .map_err(map_fs_error)?;

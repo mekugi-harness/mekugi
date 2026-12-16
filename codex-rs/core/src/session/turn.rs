@@ -202,6 +202,10 @@ pub(crate) async fn run_turn(
     prewarmed_client_session: Option<ModelClientSession>,
     cancellation_token: CancellationToken,
 ) -> CodexResult<Option<String>> {
+    // Reopened turns may reuse the store of a blocked submission.
+    turn_context
+        .extension_data
+        .remove::<super::world_state::PendingInstructions>();
     let model_info = turn_context.capture_current_model_info();
     if rejects_uploaded_audio(&model_info, input.iter()) {
         let result = run_hooks_and_record_input_entries(
@@ -337,7 +341,11 @@ pub(crate) async fn run_turn(
         &sess,
         &turn_context,
         &mut input,
-        sess.record_context_updates_and_set_reference_context_item(first_step_context.as_ref()),
+        sess.record_step_context(
+            first_step_context.as_ref(),
+            first_step_context.loaded_agents_md.is_some()
+                && !crate::guardian::is_basic_session_source(&turn_context.session_source),
+        ),
     )
     .await??;
 
@@ -458,6 +466,11 @@ pub(crate) async fn run_turn(
             break;
         }
 
+        // A continuation can sample without an accepted input to carry instructions.
+        if let Some(step) = &next_step_context {
+            sess.record_pending_instructions(&turn_context, &step.settings.model_info)
+                .await;
+        }
         // Input and turn-start injections are recorded before recovery can continue this turn.
         turn_context.extension_data.insert(RecordedTurnInput);
         let window_id = sess.current_window_id().await;
@@ -875,7 +888,7 @@ pub(crate) async fn run_turn(
                 let error = e.to_codex_protocol_error();
                 sess.emit_turn_error_lifecycle(turn_context.as_ref(), error.clone(), e.details())
                     .await;
-                let mut error_event = e.to_error_event(/*message_prefix*/ None);
+                let mut error_event = crate::responses_retry::terminal_error_event(&e);
                 if let Some(rejected) = turn_context
                     .extension_data
                     .remove::<rejected_audio::RejectedAudioFileIds>()
@@ -976,6 +989,8 @@ pub(crate) async fn run_hooks_and_record_input_entries(
         && can_record_input(sess)
     {
         record_delivered_additional_context(sess, turn_context, model_info, context).await;
+        sess.record_pending_instructions(turn_context, model_info)
+            .await;
     }
     let initial_input = initial_input.unwrap_or_default();
     // Selection runs after recording now. Only a regular first step will
@@ -1009,6 +1024,8 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             if let Some(context) = additional_context {
                 record_delivered_additional_context(sess, turn_context, model_info, context).await;
             }
+            sess.record_pending_instructions(turn_context, model_info)
+                .await;
             let sources = match input_item.as_ref() {
                 TurnInput::UserInput { content, .. } => {
                     let texts = content.iter().filter_map(|part| match part {
@@ -1823,6 +1840,14 @@ async fn run_sampling_request(
             Err(err) => match err.details() {
                 CodexErrorDetails::ContextWindowExceeded => {
                     sess.set_total_tokens_full(&turn_context).await;
+                    return Err(err);
+                }
+                CodexErrorDetails::GatewaySpendLimitExceeded {
+                    rate_limits: Some(snapshot),
+                    ..
+                } => {
+                    sess.update_rate_limits(&turn_context, snapshot.as_ref().clone())
+                        .await;
                     return Err(err);
                 }
                 CodexErrorDetails::Fatal(_) => return Err(err),

@@ -15,7 +15,7 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
-- The native workspace targets the 0.177.1 model client contract for GPT-6.3
+- The native workspace targets the 0.178.0 model client contract for GPT-6.3
   Astra. This version drives catalog discovery, cache compatibility and request
   metadata; it is distinct from the full source import baseline above.
   The runtime recognizes the stream's buffering-release event and estimates
@@ -500,6 +500,7 @@ git diff rust-v0.173.0 HEAD
 
 | Release | Fork commit |
 | --- | --- |
+| `rust-v0.178.0` | `e1b4096e76` (retained changes) |
 | `rust-v0.173.0` | `69d3534579` |
 | `rust-v0.172.0` | `08d4ba3328` |
 | `rust-v0.171.0` | `221fbc5eed` |

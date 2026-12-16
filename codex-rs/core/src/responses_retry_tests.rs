@@ -234,3 +234,27 @@ async fn prop_retry_wait_message_buckets_and_bounds() {
         }
     }
 }
+
+#[tokio::test]
+async fn websocket_recovery_waits_for_server_deadline_and_next_request() {
+    let (session, _, _events) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |config| config.model_provider.supports_websockets = true,
+    )
+    .await;
+    let client = &session.services.model_client;
+    let mut stream = client.new_session();
+    tokio::time::pause();
+    let advice = RetryAfter::from_delay(Duration::from_mins(10)).expect("retry deadline");
+    let error = CodexErr::new(CodexErrorDetails::ServerOverloaded).with_retry_after(advice);
+    assert!(stream.try_switch_fallback_transport(&error));
+    tokio::time::advance(Duration::from_mins(5)).await;
+    client.retry_websocket_at_request_start();
+    assert!(!client.responses_websocket_enabled());
+    tokio::time::advance(Duration::from_mins(5)).await;
+    assert!(!stream.try_switch_fallback_transport(&CodexErr::Timeout));
+    assert!(!client.responses_websocket_enabled());
+    client.retry_websocket_at_request_start();
+    assert!(client.responses_websocket_enabled());
+}

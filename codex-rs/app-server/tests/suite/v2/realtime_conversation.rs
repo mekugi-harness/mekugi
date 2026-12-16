@@ -1892,6 +1892,7 @@ async fn realtime_conversation_stop_emits_closed_notification(
     let turns = if history_mode == ThreadHistoryMode::Paginated {
         let request = mcp
             .send_thread_items_list_request(ThreadItemsListParams {
+                defer_images: false,
                 thread_id: started.thread_id.clone(),
                 turn_id: None,
                 cursor: None,
@@ -1958,6 +1959,7 @@ async fn realtime_conversation_stop_emits_closed_notification(
         );
         let request = mcp
             .send_thread_turns_list_request(ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: started.thread_id.clone(),
                 cursor: None,
                 limit: None,

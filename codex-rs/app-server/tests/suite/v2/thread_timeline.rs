@@ -284,6 +284,7 @@ async fn timeline_pages_mix_items_and_resolve_the_opening_realtime_session() -> 
         .request(|request_id| ClientRequest::ThreadItemsList {
             request_id,
             params: ThreadItemsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 turn_id: None,
                 cursor: None,

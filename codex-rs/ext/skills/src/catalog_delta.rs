@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::aliases::AliasRoot;
+use crate::catalog_prompt::HOST_READ_INSTRUCTIONS;
 use crate::catalog_prompt::SkillPrompt;
 use crate::catalog_prompt::SkillPromptKind;
 use crate::fragments::AvailableSkillsInstructions;
@@ -51,9 +52,19 @@ pub(crate) struct SkillEntrySnapshot {
     pub(crate) grant: Option<GrantStatus>,
 }
 
+type PluginKey = (crate::catalog::SkillAuthority, String, Option<String>);
+
+pub(crate) struct PluginUpdate {
+    pub(crate) key: PluginKey,
+    pub(crate) child: String,
+    pub(crate) minimum: String,
+}
+
 pub(crate) struct CatalogSkill {
+    pub(crate) plugin: Option<PluginUpdate>,
     pub(crate) snapshot: SkillEntrySnapshot,
     pub(crate) line: String,
+    pub(crate) host_path_line: Option<String>,
     pub(crate) root: Option<AliasRoot>,
 }
 
@@ -88,6 +99,8 @@ struct CatalogSnapshot {
     roots: BTreeMap<String, String>,
     usage: CatalogUsage,
     instructions_sent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pathless_host_skills: bool,
     #[serde(default)]
     omit_descriptions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -161,6 +174,7 @@ fn build_initial_catalog(source: &str, catalog: CatalogDelta) -> CatalogResult {
         let usage =
             CatalogUsage::measure(|budget| rendered.metadata_cost(budget, catalog.include_usage));
         let entries = std::mem::take(&mut rendered.entries);
+        snapshot.pathless_host_skills = rendered.prompt.pathless_host_skills;
         snapshot.omit_descriptions = rendered.prompt.omit_descriptions;
         let fragment = rendered.into_fragment(catalog.include_usage);
         for (id, skill) in entries {
@@ -189,20 +203,32 @@ fn build_catalog_update(
     mut previous: CatalogSnapshot,
     remaining: &mut SkillMetadataBudget,
 ) -> CatalogResult {
+    let pathless_host_skills = catalog
+        .rendered
+        .as_ref()
+        .is_some_and(|rendered| rendered.prompt.pathless_host_skills);
+    let was_pathless = previous.pathless_host_skills;
     let usage_update = catalog.rendered.as_ref().filter(|rendered| {
         previous.instructions_sent
             && catalog.include_usage
-            && previous.omit_descriptions != rendered.prompt.omit_descriptions
+            && (previous.omit_descriptions != rendered.prompt.omit_descriptions
+                || was_pathless != pathless_host_skills)
     });
     let message = if previous.instructions_sent {
-        CatalogMessage::Update {
-            heading: format!("\n## {source} skills update\n"),
+        let mut heading = format!("\n## {source} skills update\n");
+        if pathless_host_skills && !was_pathless {
+            heading.push_str(HOST_READ_INSTRUCTIONS);
+            heading.push('\n');
+        } else if was_pathless && !pathless_host_skills {
+            heading.push_str("Use the updated file locators for host skills listed below.\n");
         }
+        CatalogMessage::Update { heading }
     } else {
         CatalogMessage::FirstListing {
             prompt: catalog.rendered.as_ref().map_or(
                 SkillPrompt {
                     kind: SkillPromptKind::Unaliased,
+                    pathless_host_skills: false,
                     omit_descriptions: false,
                 },
                 |r| r.prompt,
@@ -211,6 +237,7 @@ fn build_catalog_update(
         }
     };
     let mut draft = UpdateDraft {
+        last_plugin: None,
         message,
         skill_lines: Vec::new(),
         root_lines: Vec::new(),
@@ -230,7 +257,14 @@ fn build_catalog_update(
         });
         if old.is_none_or(|old| old.shown && old.fingerprint != skill.snapshot.fingerprint) {
             report.total_count += 1;
-            if draft.try_append_skill(skill, &mut previous, remaining) {
+            // If the reader went away, restore paths only for previously shown rows
+            // that fit the ordinary bounded path listing, even when the delta budget is spent.
+            let restored_path = if shown && was_pathless && !pathless_host_skills {
+                skill.host_path_line.as_deref()
+            } else {
+                None
+            };
+            if draft.try_append_skill(skill, &mut previous, remaining, restored_path) {
                 shown = true;
                 report.included_count += 1;
             } else {
@@ -245,6 +279,9 @@ fn build_catalog_update(
                 grant,
             },
         );
+    }
+    if !draft.skill_lines.is_empty() || usage_update.is_some() {
+        previous.pathless_host_skills = pathless_host_skills;
     }
     let mut body = draft.into_body(source);
     let mut withdrew = false;
@@ -303,6 +340,7 @@ enum CatalogMessage {
 }
 
 struct UpdateDraft {
+    last_plugin: Option<PluginKey>,
     message: CatalogMessage,
     skill_lines: Vec<String>,
     root_lines: Vec<String>,
@@ -314,7 +352,13 @@ impl UpdateDraft {
         skill: &CatalogSkill,
         snapshot: &mut CatalogSnapshot,
         remaining: &mut SkillMetadataBudget,
+        restored_path: Option<&str>,
     ) -> bool {
+        let plugin = skill.plugin.as_ref().filter(|_| restored_path.is_none());
+        let mut line = match plugin {
+            Some(row) if self.last_plugin.as_ref() == Some(&row.key) => row.child.as_str(),
+            _ => restored_path.unwrap_or(&skill.line),
+        };
         let new_mapping = skill
             .root
             .as_ref()
@@ -322,39 +366,50 @@ impl UpdateDraft {
                 snapshot.roots.get(&root.name).map(String::as_str) != Some(root.value.as_ref())
             })
             .map(|root| (root, root.line()));
-        let cost = CatalogUsage::measure(|budget| {
-            let mut cost = metadata_line_cost(budget, &skill.line);
-            if let CatalogMessage::Update { heading } = &self.message
-                && self.skill_lines.is_empty()
-            {
-                cost += budget.cost(heading) + budget.cost(SKILLS_HEADING);
+        let measure = |line: &str| {
+            CatalogUsage::measure(|budget| {
+                let mut cost = metadata_line_cost(budget, line);
+                if let CatalogMessage::Update { heading } = &self.message
+                    && self.skill_lines.is_empty()
+                {
+                    cost += budget.cost(heading) + budget.cost(SKILLS_HEADING);
+                }
+                if let Some((_, line)) = &new_mapping {
+                    cost += match &self.message {
+                        CatalogMessage::FirstListing {
+                            prompt,
+                            include_usage,
+                        } if self.root_lines.is_empty() => aliased_metadata_overhead_cost(
+                            budget,
+                            *prompt,
+                            std::slice::from_ref(line),
+                            *include_usage,
+                        ),
+                        CatalogMessage::Update { .. } if self.root_lines.is_empty() => {
+                            budget.cost(ROOTS_HEADING) + metadata_line_cost(budget, line)
+                        }
+                        CatalogMessage::FirstListing { .. } | CatalogMessage::Update { .. } => {
+                            metadata_line_cost(budget, line)
+                        }
+                    };
+                }
+                cost
+            })
+        };
+        let mut cost = measure(line);
+        let mut next_plugin = plugin.map(|row| row.key.clone());
+        if restored_path.is_none() && cost.cost(*remaining) > remaining.limit() {
+            let Some(row) = plugin else { return false };
+            line = &row.minimum;
+            cost = measure(line);
+            if cost.cost(*remaining) > remaining.limit() {
+                return false;
             }
-            if let Some((_, line)) = &new_mapping {
-                cost += match &self.message {
-                    CatalogMessage::FirstListing {
-                        prompt,
-                        include_usage,
-                    } if self.root_lines.is_empty() => aliased_metadata_overhead_cost(
-                        budget,
-                        *prompt,
-                        std::slice::from_ref(line),
-                        *include_usage,
-                    ),
-                    CatalogMessage::Update { .. } if self.root_lines.is_empty() => {
-                        budget.cost(ROOTS_HEADING) + metadata_line_cost(budget, line)
-                    }
-                    CatalogMessage::FirstListing { .. } | CatalogMessage::Update { .. } => {
-                        metadata_line_cost(budget, line)
-                    }
-                };
-            }
-            cost
-        });
-        let charge = cost.cost(*remaining);
-        if charge > remaining.limit() {
-            return false;
+            next_plugin = None;
         }
-        *remaining = remaining.with_limit(remaining.limit() - charge);
+        self.last_plugin = next_plugin;
+        let charge = cost.cost(*remaining);
+        *remaining = remaining.with_limit(remaining.limit().saturating_sub(charge));
         snapshot.usage.tokens += cost.tokens;
         snapshot.usage.characters += cost.characters;
         if let Some((root, line)) = new_mapping {
@@ -363,7 +418,7 @@ impl UpdateDraft {
                 .insert(root.name.clone(), root.value.to_string());
             self.root_lines.push(line);
         }
-        self.skill_lines.push(skill.line.clone());
+        self.skill_lines.push(line.to_owned());
         true
     }
 

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use crate::invocation::InvocationType;
+use codex_exec_server::EnvironmentAccess;
+use codex_exec_server::FileSystemEnvironmentAccessor;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::FunctionCallError;
 use codex_extension_api::ToolCall;
@@ -8,12 +10,14 @@ use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolExecutorFuture;
 use codex_extension_api::ToolName;
 use codex_extension_api::ToolSpec;
+use codex_utils_path_uri::PathUri;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::aliases::SkillLocator;
 use crate::catalog::SkillResourceId;
+use crate::catalog::SkillSourceKind;
 use crate::provider::MAX_SKILL_RESOURCE_CONTENT_BYTES;
 use crate::provider::SkillReadContext;
 use crate::provider::SkillReadRequest;
@@ -25,7 +29,6 @@ use super::MAX_HANDLE_BYTES;
 use super::MAX_SKILL_RESPONSE_BYTES;
 use super::SKILLS_NAMESPACE;
 use super::SkillToolAuthority;
-use super::SkillToolAuthoritySelector;
 use super::SkillToolContext;
 use super::pagination_cursor;
 use super::parse_args;
@@ -77,11 +80,12 @@ struct InstallationReadMetadata {
     installations_truncated: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(untagged)]
-enum ReadMetadata {
-    Legacy(LegacyReadMetadata),
-    Installations(InstallationReadMetadata),
+#[derive(Clone, Debug, Eq, JsonSchema, PartialEq, Serialize)]
+struct ReadMetadata {
+    #[serde(flatten)]
+    file: LegacyReadMetadata,
+    #[serde(flatten)]
+    locations: Option<InstallationReadMetadata>,
 }
 
 #[derive(Clone)]
@@ -100,7 +104,14 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
     }
 
     fn spec(&self) -> ToolSpec {
-        if !self.context.step_state.discovery_v2 {
+        let step = &self.context.step_state;
+        if step.host_reads.is_some() {
+            return skill_function_tool::<ReadInstallationArgs, ReadResponse<ReadMetadata>>(
+                TOOL_NAME,
+                "Read a skill's instructions by passing its name as `package`. Cloud and executor skills also accept package IDs and aliases. To read a supporting file, also pass its relative path as `resource`.",
+            );
+        }
+        if !step.discovery_v2 {
             return skill_function_tool::<ReadArgs, ReadResponse<LegacyReadMetadata>>(
                 TOOL_NAME,
                 "Read one page from a skill. Pass its provided package directly; root aliases are resolved automatically. Omit resource to read SKILL.md; to read another file, use the same package and pass the file's complete skill:// identifier as resource. For executor-backed skills, skill_root is the skill's absolute directory in the executor filesystem and can be used to locate bundled scripts. If the package is not provided, use skills.list to find it. Pass next_cursor back as cursor to continue the same snapshot while it is cached; omit cursor to read again.",
@@ -119,7 +130,9 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
         Box::pin(async move {
             let mut outcome = "internal_error";
             let result = async {
-                let (args, source) = if self.context.step_state.discovery_v2 {
+                let step = &self.context.step_state;
+                let read_v2 = step.discovery_v2 || step.host_reads.is_some();
+                let (args, source) = if read_v2 {
                     let args: ReadInstallationArgs =
                         parse_args(&call).inspect_err(|_| outcome = "invalid_arguments")?;
                     (args.read, args.source)
@@ -145,9 +158,9 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
 
                 let matches = self
                     .context
-                    .matching_packages(&args.package)
+                    .matching_packages(&args.package, step.host_reads.as_ref(), source.as_ref())
                     .inspect_err(|_| outcome = "ambiguous_name")?;
-                let (skill_entry, selected_source, output_authority) = matches
+                let (skill_entry, selected_source) = matches
                     .iter()
                     .find_map(|(entry, matched_source)| {
                         let selected_source = match &source {
@@ -156,10 +169,10 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                                 .chain(entry.source_locations())
                                 .find(|candidate| filter.matches(candidate))?,
                         };
-                        let authority =
-                            SkillToolAuthority::from_authority(&selected_source.authority)?
-                                .selector();
-                        Some((*entry, selected_source, authority))
+                        if selected_source.authority.kind != SkillSourceKind::Host {
+                            SkillToolAuthority::from_authority(&selected_source.authority)?;
+                        }
+                        Some((*entry, selected_source))
                     })
                     .ok_or_else(|| {
                         outcome = if !matches.is_empty() {
@@ -185,14 +198,20 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     })?;
                 let authority = selected_source.authority.clone();
                 let package = selected_source.package.clone();
-                let main_prompt = selected_source.main_prompt.clone();
-                let requested_resource = match args.resource {
-                    None => main_prompt.clone(),
-                    Some(resource) if resource == main_prompt.as_str() => main_prompt.clone(),
-                    Some(resource) => main_prompt
-                        .bind_environment_package_resource(&package, resource.clone())
-                        .unwrap_or_else(|| SkillResourceId::new(resource)),
+                let host = authority.kind == SkillSourceKind::Host;
+                let main_prompt = if host {
+                    SkillResourceId::new("SKILL.md")
+                } else {
+                    selected_source.main_prompt.clone()
                 };
+                let requested_resource = resolve_resource(
+                    &main_prompt,
+                    &package,
+                    args.resource,
+                    &authority.kind,
+                    step.host_reads.is_some(),
+                )
+                .inspect_err(|_| outcome = "invalid_arguments")?;
                 // Record the selected route before either cache or provider can serve the read.
                 // This is an attempted read, not a successful invocation or a backend RPC.
                 tracing::event!(
@@ -205,10 +224,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     call_id = %call.call_id,
                     tool_namespace = SKILLS_NAMESPACE,
                     tool_name = TOOL_NAME,
-                    skill_source = match output_authority {
-                        SkillToolAuthoritySelector::Cloud => "cloud",
-                        SkillToolAuthoritySelector::Executor => "executor",
-                    },
+                    skill_source = %authority.kind,
                     skill_name = %skill_entry.name,
                     skill_plugin_id = selected_source.plugin_id.as_deref(),
                     skill_resource_kind = if requested_resource == main_prompt {
@@ -219,14 +235,40 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     is_continuation = args.cursor.is_some(),
                     "Selected skill read source"
                 );
-                let (context, access_key) = match output_authority {
-                    SkillToolAuthoritySelector::Cloud => (
+                let host_reads = step.host_reads.as_ref().filter(|_| host);
+                let host_access = host_reads.map(|reads| {
+                    FileSystemEnvironmentAccessor::new(
+                        &reads.runtime.file_system,
+                        reads.runtime.sandbox.clone(),
+                    )
+                });
+                let (context, access_key) = match authority.kind {
+                    SkillSourceKind::Host => (
+                        SkillReadContext::Host {
+                            host_snapshot: host_reads.map(|reads| Arc::clone(&reads.snapshot)),
+                            package_access: host_access
+                                .as_ref()
+                                .map(|access| access as &dyn EnvironmentAccess),
+                            accessors: call
+                                .environments
+                                .iter()
+                                .map(codex_extension_api::ToolEnvironment::fs)
+                                .collect(),
+                        },
+                        None,
+                    ),
+                    SkillSourceKind::Custom(_) => {
+                        return Err(FunctionCallError::Fatal(
+                            "unsupported skill source".to_string(),
+                        ));
+                    }
+                    SkillSourceKind::Cloud => (
                         SkillReadContext::Cloud {
                             mcp_resources: self.context.mcp_resources.clone(),
                         },
                         None,
                     ),
-                    SkillToolAuthoritySelector::Executor => {
+                    SkillSourceKind::Executor => {
                         let fs = requested_resource
                             .environment_path()
                             .and_then(|(id, _)| {
@@ -245,8 +287,15 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                         (SkillReadContext::Executor { fs }, Some(fs.cache_key()))
                     }
                 };
+                let route = (&source, &authority, &package, &requested_resource);
                 let cursor_start = |contents: &str| {
-                    if self.context.step_state.discovery_v2 {
+                    if step.host_reads.is_some() {
+                        parse_pagination_cursor(
+                            args.cursor.as_deref(),
+                            &(route, contents),
+                            "skills.read",
+                        )
+                    } else if step.discovery_v2 {
                         parse_pagination_cursor(
                             args.cursor.as_deref(),
                             &(&source, &package, contents),
@@ -321,7 +370,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                         "skills.read cursor is invalid".to_string(),
                     ));
                 }
-                let metadata = if self.context.step_state.discovery_v2 {
+                let locations = if read_v2 && !host {
                     let mut installations = Vec::new();
                     let mut installations_truncated = false;
                     let mut installation_bytes = 2; // JSON array brackets.
@@ -352,20 +401,26 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                             .filter_map(|source| InstallationLocation::from_source(&source))
                             .any(|location| !installations.contains(&location))
                     });
-                    ReadMetadata::Installations(InstallationReadMetadata {
+                    Some(InstallationReadMetadata {
                         installations,
                         installations_truncated,
                     })
                 } else {
-                    let skill_root = if output_authority == SkillToolAuthoritySelector::Executor {
-                        main_prompt
-                            .environment_path()
-                            .and_then(|(_, path)| path.parent())
-                            .map(|path| path.inferred_native_path_string())
-                    } else {
-                        None
-                    };
-                    ReadMetadata::Legacy(LegacyReadMetadata { skill_root })
+                    None
+                };
+                let skill_root = match authority.kind {
+                    SkillSourceKind::Host => PathUri::from_host_native_path(&package.0)
+                        .ok()
+                        .and_then(|path| path.parent()),
+                    SkillSourceKind::Executor if !read_v2 => main_prompt
+                        .environment_path()
+                        .and_then(|(_, path)| path.parent()),
+                    _ => None,
+                }
+                .map(|path| path.inferred_native_path_string());
+                let metadata = ReadMetadata {
+                    file: LegacyReadMetadata { skill_root },
+                    locations,
                 };
                 let response = page_response(
                     result.resource.as_str(),
@@ -374,7 +429,9 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     start,
                     response_byte_budget,
                     |offset| {
-                        if self.context.step_state.discovery_v2 {
+                        if step.host_reads.is_some() {
+                            pagination_cursor(&(route, result.contents.as_str()), offset)
+                        } else if step.discovery_v2 {
                             pagination_cursor(
                                 &(&source, &package, result.contents.as_str()),
                                 offset,
@@ -391,18 +448,18 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     };
                 })?;
                 let response_authority = if matches!(
-                    &response.metadata,
-                    ReadMetadata::Installations(metadata)
+                    &response.metadata.locations,
+                    Some(metadata)
                         if metadata.installations.iter().any(|location| {
                             matches!(location, InstallationLocation::Cloud { .. })
                         })
                 ) {
-                    SkillToolAuthoritySelector::Cloud
+                    SkillSourceKind::Cloud
                 } else {
-                    output_authority
+                    authority.kind.clone()
                 };
                 let output = skill_json_output(&response, response_authority)?;
-                if output_authority == super::SkillToolAuthoritySelector::Executor
+                if authority.kind == SkillSourceKind::Executor
                     && response.next_cursor.is_some()
                     && result.contents.len() <= MAX_SKILL_RESOURCE_CONTENT_BYTES
                     && let Some(access) = access_key
@@ -425,7 +482,12 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                     self.context
                         .thread_state
                         .record_skill_use(&skill_entry.name);
-                    if let Some(analytics) = self.context.analytics.as_ref() {
+                    if let Some(reads) = host_reads {
+                        (reads.runtime.on_invocation)(
+                            skill_entry.invocation(&selected_source, InvocationType::Implicit),
+                        )
+                        .await;
+                    } else if let Some(analytics) = self.context.analytics.as_ref() {
                         analytics.track_skill_invocation(
                             skill_entry,
                             &selected_source,
@@ -460,6 +522,41 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
             result
         })
     }
+}
+
+fn resolve_resource(
+    main: &SkillResourceId,
+    package: &crate::catalog::SkillPackageId,
+    resource: Option<String>,
+    kind: &SkillSourceKind,
+    relative_reads: bool,
+) -> Result<SkillResourceId, FunctionCallError> {
+    let Some(mut resource) = resource else {
+        return Ok(main.clone());
+    };
+    if resource == main.as_str() || (relative_reads && resource == "SKILL.md") {
+        return Ok(main.clone());
+    }
+    if relative_reads {
+        let host = *kind == SkillSourceKind::Host;
+        let full_id = !host && resource.starts_with("skill://");
+        let valid = if full_id {
+            package.relative_resource_path(&resource).is_some()
+        } else {
+            SkillResourceId::valid_relative_path(&resource)
+        };
+        if !valid {
+            return Err(FunctionCallError::RespondToModel(
+                "Use a relative resource inside the selected skill package.".to_string(),
+            ));
+        }
+        if !host && !full_id {
+            resource = format!("{}/{}", package.0.trim_end_matches('/'), resource);
+        }
+    }
+    Ok(main
+        .bind_environment_package_resource(package, resource.clone())
+        .unwrap_or_else(|| SkillResourceId::new(resource)))
 }
 
 fn page_response(

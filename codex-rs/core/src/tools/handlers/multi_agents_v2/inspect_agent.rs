@@ -65,7 +65,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
                 .await;
             }
             analytics.finish(&thread);
-            thread.map(|thread| boxed_tool_output(InspectAgentResult { thread }))
+            thread.map(|thread| agent_tool_output("inspect_agent", InspectAgentResult { thread }))
         })
     }
 }
@@ -85,19 +85,4 @@ struct InspectAgentArgs {
 #[derive(Debug, Serialize)]
 struct InspectAgentResult {
     thread: Thread,
-}
-
-impl ToolOutput for InspectAgentResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "inspect_agent")
-    }
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "inspect_agent")
-    }
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "inspect_agent")
-    }
 }

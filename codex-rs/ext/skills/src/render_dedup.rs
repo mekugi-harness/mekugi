@@ -22,6 +22,7 @@ use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillSourceKind;
 use crate::catalog_delta::CatalogSkill;
 use crate::catalog_delta::GrantStatus;
+use crate::catalog_delta::PluginUpdate;
 use crate::catalog_delta::SkillEntrySnapshot;
 use crate::catalog_prompt::SkillPromptKind;
 
@@ -47,9 +48,13 @@ impl<'a> PreparedSkillCatalog<'a> {
             .filter(|entry| entry.is_model_visible())
             .collect::<Vec<_>>();
         policy.order_entries(&mut entries);
-        let alias_plan = alias_plan
-            .map(Cow::Borrowed)
-            .or_else(|| build_alias_plan(&entries).map(Cow::Owned));
+        let alias_plan = if policy.pathless_host_skills {
+            None
+        } else {
+            alias_plan
+                .map(Cow::Borrowed)
+                .or_else(|| build_alias_plan(&entries).map(Cow::Owned))
+        };
         Self {
             entries,
             alias_plan,
@@ -104,18 +109,28 @@ impl<'a> PreparedSkillCatalog<'a> {
             .map(|line| {
                 let id = line.catalog_id();
                 let entry = line.entry;
-                let fingerprint = blake3::hash(
+                let fingerprint_data = if let Some(plugin) = line.plugin {
                     serde_json::json!([
-                        entry.name,
+                        "plugin",
+                        plugin.id,
+                        entry.remote_plugin_id,
+                        plugin.show_name,
+                        line.name,
                         line.description,
                         entry.main_prompt.as_str(),
                         line.locator,
                     ])
-                    .to_string()
-                    .as_bytes(),
-                )
-                .to_hex()
-                .to_string();
+                } else {
+                    serde_json::json!([
+                        line.name,
+                        line.description,
+                        entry.main_prompt.as_str(),
+                        line.locator,
+                    ])
+                };
+                let fingerprint = blake3::hash(fingerprint_data.to_string().as_bytes())
+                    .to_hex()
+                    .to_string();
                 let locator = entry.unaliased_locator();
                 let root = self
                     .alias_plan
@@ -144,7 +159,20 @@ impl<'a> PreparedSkillCatalog<'a> {
                             shown,
                             grant: granted.then_some(GrantStatus::Active),
                         },
+                        plugin: line.plugin.map(|plugin| PluginUpdate {
+                            key: (
+                                entry.authority.clone(),
+                                plugin.id.to_owned(),
+                                entry.remote_plugin_id.clone(),
+                            ),
+                            child: format!("  {}", line.child_route(plugin.show_name)),
+                            minimum: line.child_route(false),
+                        }),
                         line: line.render_full(),
+                        host_path_line: (shown
+                            && entry.authority.kind == SkillSourceKind::Host
+                            && !line.host_name_only)
+                            .then(|| line.child_route(true)),
                         root,
                     },
                 )

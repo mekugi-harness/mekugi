@@ -1695,7 +1695,7 @@ async fn steer_interrupts_and_drains_websocket(
                 .enable(Feature::InstantInterrupt)
                 .expect("enable InstantInterrupt feature");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let codex = &test.codex;
 
@@ -1808,7 +1808,7 @@ async fn turn_interrupt_stops_websocket_inference(
                 .enable(Feature::InstantInterrupt)
                 .expect("enable InstantInterrupt feature");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let codex = &test.codex;
     submit_user_input(codex, "first prompt").await;
