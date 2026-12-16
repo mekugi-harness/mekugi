@@ -274,6 +274,14 @@ async (page) => {
   });
   const trigger = page.getByRole("button", { name: "Session details", exact: true });
   const panel = page.getByRole("dialog", { name: "Session details", exact: true });
+  // A freshly opened phone popover focuses its first action. Escape should
+  // dismiss the popover without requiring an intervening click.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await trigger.click();
+  await panel.locator(":focus").waitFor();
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+
   const features = panel.getByRole("table");
   const progress = page.locator("[data-entry]").filter({ hasText: "Checking the notes." });
   const copy = progress.getByRole("button", { name: "Copy response" });

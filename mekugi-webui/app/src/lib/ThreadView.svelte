@@ -500,7 +500,7 @@
     icon="agents"
     label="Agents ({stream.roster.agents.length})"
     title="Agents"
-    tooltip
+    tooltip={!close}
     data-inspector-trigger="agents"
     aria-pressed={panel === "agents"}
     onclick={(event) => {
@@ -521,7 +521,7 @@
     icon="diff"
     label="Changes"
     title="Changes"
-    tooltip
+    tooltip={!close}
     data-inspector-trigger="changes"
     aria-pressed={panel === "changes"}
     onclick={(event) => {
