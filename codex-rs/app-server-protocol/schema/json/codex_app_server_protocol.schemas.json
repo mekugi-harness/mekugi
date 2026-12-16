@@ -9876,6 +9876,7 @@
               "apiKeySpendLimitExceeded",
               "projectSpendLimitExceeded",
               "organizationSpendLimitExceeded",
+              "gatewaySpendLimitExceeded",
               "rateLimitExceeded",
               "flexUnavailable",
               "serverOverloaded",
@@ -11966,6 +11967,10 @@
                   "null"
                 ]
               },
+              "includeWorkspaceRoots": {
+                "description": "Request authoritative workspace roots in supported hook events.",
+                "type": "boolean"
+              },
               "onFailure": {
                 "anyOf": [
                   {
@@ -12008,6 +12013,10 @@
           },
           {
             "properties": {
+              "includeWorkspaceRoots": {
+                "description": "Request authoritative workspace roots in supported hook events.",
+                "type": "boolean"
+              },
               "input": {
                 "additionalProperties": true,
                 "type": "object"

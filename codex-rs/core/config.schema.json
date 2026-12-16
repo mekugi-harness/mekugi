@@ -973,6 +973,9 @@
             "hooks": {
               "type": "boolean"
             },
+            "host_skills_read": {
+              "type": "boolean"
+            },
             "image_detail_original": {
               "type": "boolean"
             },
@@ -1097,6 +1100,9 @@
               "type": "boolean"
             },
             "output_token_replay": {
+              "type": "boolean"
+            },
+            "pathless_host_skills": {
               "type": "boolean"
             },
             "per_environment_context": {
@@ -2097,14 +2103,14 @@
           "description": "Deprecated and ignored; asynchronous classification always uses conversations."
         },
         "async_elastic_budgeting": {
-          "description": "Enable elastic allocation for asynchronous Guardian requests. Defaults to false.",
+          "description": "Use the shared elastic limits for asynchronous scoring. Defaults to false.",
           "type": "boolean"
         },
         "async_elastic_sections": {
           "additionalProperties": {
             "$ref": "#/definitions/GuardianElasticSectionConfigToml"
           },
-          "description": "Section limits validated when asynchronous elastic budgeting is enabled.",
+          "description": "Deprecated and ignored. Use `sync_elastic_sections` instead.",
           "type": "object"
         },
         "classifier_instructions": {
@@ -2167,7 +2173,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/GuardianElasticSectionConfigToml"
           },
-          "description": "Named section limits, decoded and validated by Guardian when the switch is enabled.",
+          "description": "Shared limits for enabled elastic reviewers. Async-only scoring can omit this table to use built-in limits.",
           "type": "object"
         },
         "thread_context": {
@@ -2379,6 +2385,10 @@
               "default": null,
               "type": "string"
             },
+            "includeWorkspaceRoots": {
+              "description": "Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.",
+              "type": "boolean"
+            },
             "onFailure": {
               "allOf": [
                 {
@@ -2412,6 +2422,10 @@
         },
         {
           "properties": {
+            "includeWorkspaceRoots": {
+              "description": "Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.",
+              "type": "boolean"
+            },
             "input": {
               "additionalProperties": true,
               "default": {},
@@ -4298,6 +4312,31 @@
       },
       "type": "object"
     },
+    "SkillCatalogLayout": {
+      "description": "Local presentation only: this does not enable skills or change how to read them.",
+      "oneOf": [
+        {
+          "enum": [
+            "legacy"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "One description per plugin, with complete read routes for each visible skill.",
+          "enum": [
+            "descriptions"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Also show child names when the catalog budget permits.",
+          "enum": [
+            "descriptions_and_names"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "SkillConfig": {
       "additionalProperties": false,
       "properties": {
@@ -4327,6 +4366,14 @@
       "properties": {
         "bundled": {
           "$ref": "#/definitions/BundledSkillsConfig"
+        },
+        "catalog_layout": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SkillCatalogLayout"
+            }
+          ],
+          "description": "How to list plugin skills. Defaults to the original per-skill rows."
         },
         "config": {
           "items": {
@@ -7609,6 +7656,9 @@
         "hooks": {
           "type": "boolean"
         },
+        "host_skills_read": {
+          "type": "boolean"
+        },
         "image_detail_original": {
           "type": "boolean"
         },
@@ -7733,6 +7783,9 @@
           "type": "boolean"
         },
         "output_token_replay": {
+          "type": "boolean"
+        },
+        "pathless_host_skills": {
           "type": "boolean"
         },
         "per_environment_context": {
@@ -8456,7 +8509,7 @@
       "type": "boolean"
     },
     "thread_unload_delay_secs": {
-      "description": "Seconds a thread must have no subscribers and no activity before app-server unloads it. Defaults to 60 (1 minute); zero unloads immediately. Resolved when each thread is loaded; request config overrides apply per thread.",
+      "description": "Seconds a thread must be inactive and have no subscribers retaining it before app-server unloads it. Passive progress observers do not retain reloadable V2 children. Defaults to 60 (1 minute); zero unloads immediately. Resolved when each thread is loaded; request config overrides apply per thread.",
       "format": "uint64",
       "minimum": 0.0,
       "type": "integer"
