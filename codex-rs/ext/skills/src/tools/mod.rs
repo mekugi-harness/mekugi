@@ -43,6 +43,7 @@ use crate::telemetry::SkillTurnMetrics;
 
 mod installations;
 mod list;
+pub(crate) use list::listed_name;
 mod read;
 mod schema;
 
@@ -237,8 +238,11 @@ impl SkillToolContext {
             for entry in &host.entries {
                 if entry.authority.kind == SkillSourceKind::Host
                     && entry.is_model_visible()
-                    && (entry.name == locator
-                        || (locator.contains('@') && entry.read_locator() == locator))
+                    && if locator.contains('@') {
+                        entry.read_locator() == locator
+                    } else {
+                        entry.name == locator
+                    }
                 {
                     named.push((entry, entry.primary_source()));
                 }

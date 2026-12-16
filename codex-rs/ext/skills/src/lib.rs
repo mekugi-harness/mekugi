@@ -67,6 +67,9 @@ pub use sources::SkillProviders;
 pub use state::SkillsThreadState;
 pub use telemetry::record_plugin_turn_usage;
 
+/// The finalized tool router exposes skills.read on this step and name-only rows are requested.
+pub struct PathlessHostSkills;
+
 /// Sandboxed host skill reads captured for one model step.
 pub struct HostSkillsRead {
     pub file_system: Arc<dyn ExecutorFileSystem>,

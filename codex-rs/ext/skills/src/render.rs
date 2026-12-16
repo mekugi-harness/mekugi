@@ -42,20 +42,24 @@ enum SkillCatalogRenderStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SkillCatalogRenderPolicy {
     style: SkillCatalogRenderStyle,
+    pathless_host_skills: bool,
     omit_descriptions: bool,
 }
 
 impl SkillCatalogRenderPolicy {
     pub(crate) const CORE_COMPATIBLE: Self = Self {
         style: SkillCatalogRenderStyle::CoreCompatible,
+        pathless_host_skills: false,
         omit_descriptions: false,
     };
     pub(crate) const EXTENSION_COMPATIBLE: Self = Self {
         style: SkillCatalogRenderStyle::ExtensionCompatible,
+        pathless_host_skills: false,
         omit_descriptions: false,
     };
     pub(crate) const DISCOVERY_V2: Self = Self {
         style: SkillCatalogRenderStyle::DiscoveryV2,
+        pathless_host_skills: false,
         omit_descriptions: false,
     };
 
@@ -66,9 +70,17 @@ impl SkillCatalogRenderPolicy {
         }
     }
 
+    pub(crate) fn with_pathless_host_skills(self, pathless_host_skills: bool) -> Self {
+        Self {
+            pathless_host_skills,
+            ..self
+        }
+    }
+
     fn prompt(self, kind: SkillPromptKind) -> SkillPrompt {
         SkillPrompt {
             kind,
+            pathless_host_skills: self.pathless_host_skills,
             omit_descriptions: self.omit_descriptions,
         }
     }
@@ -239,6 +251,7 @@ struct SkillLine<'a> {
     name: &'a str,
     description: Cow<'a, str>,
     locator: String,
+    host_name_only: bool,
     locator_kind: &'static str,
 }
 
@@ -254,11 +267,22 @@ impl<'a> SkillLine<'a> {
         locator: String,
     ) -> Self {
         let description = policy.description(entry);
+        let host_name_only =
+            policy.pathless_host_skills && entry.authority.kind == SkillSourceKind::Host;
         Self {
             entry,
-            name: entry.name.as_str(),
+            name: if host_name_only {
+                entry.host_read_name.as_deref().unwrap_or(&entry.name)
+            } else {
+                &entry.name
+            },
             description: truncate_catalog_skill_description(description),
-            locator,
+            locator: if host_name_only {
+                String::new()
+            } else {
+                locator
+            },
+            host_name_only,
             locator_kind: match &entry.authority.kind {
                 SkillSourceKind::Host => "file",
                 SkillSourceKind::Executor => "executor package",
@@ -310,7 +334,13 @@ impl<'a> SkillLine<'a> {
         let name = self.name;
         let locator = self.locator.as_str();
         let locator_kind = self.locator_kind;
-        if description.is_empty() {
+        if self.host_name_only {
+            if description.is_empty() {
+                format!("- {name}")
+            } else {
+                format!("- {name}: {description}")
+            }
+        } else if description.is_empty() {
             format!("- {name}: ({locator_kind}: {locator})")
         } else {
             format!("- {name}: {description} ({locator_kind}: {locator})")
@@ -345,11 +375,16 @@ impl DescriptionBudgetLine {
 
         let mut prefix_chars = 0usize;
         let mut prefix_bytes = 0usize;
+        let separator = if line.host_name_only { 2 } else { 1 };
         for ch in line.description.chars() {
             prefix_chars = prefix_chars.saturating_add(1);
             prefix_bytes = prefix_bytes.saturating_add(ch.len_utf8());
-            let rendered_chars = minimum_chars.saturating_add(prefix_chars).saturating_add(1);
-            let rendered_bytes = minimum_bytes.saturating_add(prefix_bytes).saturating_add(1);
+            let rendered_chars = minimum_chars
+                .saturating_add(prefix_chars)
+                .saturating_add(separator);
+            let rendered_bytes = minimum_bytes
+                .saturating_add(prefix_bytes)
+                .saturating_add(separator);
             let cost = budget
                 .cost_from_counts(rendered_chars, rendered_bytes)
                 .saturating_sub(minimum_cost);

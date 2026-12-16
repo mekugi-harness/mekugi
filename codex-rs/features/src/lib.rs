@@ -432,6 +432,8 @@ pub enum Feature {
     OmitSkillDescriptions,
     /// Resolve visible host skill names and their packaged resources.
     HostSkillsRead,
+    /// Show visible host skill names without filesystem paths when skills.read is available.
+    PathlessHostSkills,
     /// Removed compatibility flag for shadow skill ranking.
     SkillSearch,
     /// Append skill additions and edits within a cumulative context budget.
@@ -2126,6 +2128,12 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::HostSkillsRead,
         key: "host_skills_read",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::PathlessHostSkills,
+        key: "pathless_host_skills",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

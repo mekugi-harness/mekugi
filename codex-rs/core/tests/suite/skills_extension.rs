@@ -4274,3 +4274,62 @@ async fn production_turn_host_reads_honor_file_denies(exec_server_url: Option<&s
     );
     Ok(())
 }
+
+#[test_case(true, false, None, false, true; "local opt in")]
+#[test_case(true, false, None, true, false; "router excludes tool")]
+#[test_case(false, true, Some(true), false, true; "model chooses rendering of enabled read")]
+#[test_case(true, false, Some(false), false, false; "model retains paths")]
+#[test_case(false, false, Some(true), false, false; "model alone cannot enable host read")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_turn_host_paths_follow_code_mode_exposure(
+    pathless: bool,
+    host_read: bool,
+    model_override: Option<bool>,
+    excluded: bool,
+    expect_pathless: bool,
+) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let response = mount_sse_once(
+        &server,
+        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
+    )
+    .await;
+    let home = Arc::new(TempDir::new()?);
+    write_host_skills(home.path(), &[("host-demo", "Demo skill.")])?;
+    let (extensions, _events) = catalog_extensions(SkillCatalog::default(), true);
+    let test = test_codex()
+        .with_home(home)
+        .with_extensions(extensions)
+        .with_model_info_override("gpt-5.5", move |model| {
+            model.pathless_host_skills = model_override;
+            model.tool_mode = Some(codex_protocol::openai_models::ToolMode::CodeModeOnly);
+        })
+        .with_config(move |config| {
+            configure_catalog_test(config);
+            config
+                .features
+                .set_enabled(Feature::PathlessHostSkills, pathless)
+                .expect("set pathless host skills");
+            config
+                .features
+                .set_enabled(Feature::HostSkillsRead, host_read)
+                .expect("set host reads");
+            if excluded {
+                config.code_mode.excluded_tool_namespaces = vec!["skills".into()];
+            }
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_turn("Inspect the available skills.").await?;
+    let developer = response.single_request().message_input_texts("developer");
+    let catalog = catalog_text(&developer, "host");
+    let rows = skill_lines(catalog, "host");
+    assert_eq!(rows.len(), 1, "{catalog}");
+    assert_eq!(rows[0].contains("(file: "), !expect_pathless, "{catalog}");
+    assert_eq!(
+        catalog.contains("skills.read"),
+        expect_pathless,
+        "{catalog}"
+    );
+    Ok(())
+}

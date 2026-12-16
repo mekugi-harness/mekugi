@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::aliases::AliasRoot;
+use crate::catalog_prompt::HOST_READ_INSTRUCTIONS;
 use crate::catalog_prompt::SkillPrompt;
 use crate::catalog_prompt::SkillPromptKind;
 use crate::fragments::AvailableSkillsInstructions;
@@ -54,6 +55,7 @@ pub(crate) struct SkillEntrySnapshot {
 pub(crate) struct CatalogSkill {
     pub(crate) snapshot: SkillEntrySnapshot,
     pub(crate) line: String,
+    pub(crate) host_path_line: Option<String>,
     pub(crate) root: Option<AliasRoot>,
 }
 
@@ -88,6 +90,8 @@ struct CatalogSnapshot {
     roots: BTreeMap<String, String>,
     usage: CatalogUsage,
     instructions_sent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pathless_host_skills: bool,
     #[serde(default)]
     omit_descriptions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -161,6 +165,7 @@ fn build_initial_catalog(source: &str, catalog: CatalogDelta) -> CatalogResult {
         let usage =
             CatalogUsage::measure(|budget| rendered.metadata_cost(budget, catalog.include_usage));
         let entries = std::mem::take(&mut rendered.entries);
+        snapshot.pathless_host_skills = rendered.prompt.pathless_host_skills;
         snapshot.omit_descriptions = rendered.prompt.omit_descriptions;
         let fragment = rendered.into_fragment(catalog.include_usage);
         for (id, skill) in entries {
@@ -189,20 +194,32 @@ fn build_catalog_update(
     mut previous: CatalogSnapshot,
     remaining: &mut SkillMetadataBudget,
 ) -> CatalogResult {
+    let pathless_host_skills = catalog
+        .rendered
+        .as_ref()
+        .is_some_and(|rendered| rendered.prompt.pathless_host_skills);
+    let was_pathless = previous.pathless_host_skills;
     let usage_update = catalog.rendered.as_ref().filter(|rendered| {
         previous.instructions_sent
             && catalog.include_usage
-            && previous.omit_descriptions != rendered.prompt.omit_descriptions
+            && (previous.omit_descriptions != rendered.prompt.omit_descriptions
+                || was_pathless != pathless_host_skills)
     });
     let message = if previous.instructions_sent {
-        CatalogMessage::Update {
-            heading: format!("\n## {source} skills update\n"),
+        let mut heading = format!("\n## {source} skills update\n");
+        if pathless_host_skills && !was_pathless {
+            heading.push_str(HOST_READ_INSTRUCTIONS);
+            heading.push('\n');
+        } else if was_pathless && !pathless_host_skills {
+            heading.push_str("Use the updated file locators for host skills listed below.\n");
         }
+        CatalogMessage::Update { heading }
     } else {
         CatalogMessage::FirstListing {
             prompt: catalog.rendered.as_ref().map_or(
                 SkillPrompt {
                     kind: SkillPromptKind::Unaliased,
+                    pathless_host_skills: false,
                     omit_descriptions: false,
                 },
                 |r| r.prompt,
@@ -230,7 +247,14 @@ fn build_catalog_update(
         });
         if old.is_none_or(|old| old.shown && old.fingerprint != skill.snapshot.fingerprint) {
             report.total_count += 1;
-            if draft.try_append_skill(skill, &mut previous, remaining) {
+            // If the reader went away, restore paths only for previously shown rows
+            // that fit the ordinary bounded path listing, even when the delta budget is spent.
+            let restored_path = if shown && was_pathless && !pathless_host_skills {
+                skill.host_path_line.as_deref()
+            } else {
+                None
+            };
+            if draft.try_append_skill(skill, &mut previous, remaining, restored_path) {
                 shown = true;
                 report.included_count += 1;
             } else {
@@ -245,6 +269,9 @@ fn build_catalog_update(
                 grant,
             },
         );
+    }
+    if !draft.skill_lines.is_empty() || usage_update.is_some() {
+        previous.pathless_host_skills = pathless_host_skills;
     }
     let mut body = draft.into_body(source);
     let mut withdrew = false;
@@ -314,7 +341,9 @@ impl UpdateDraft {
         skill: &CatalogSkill,
         snapshot: &mut CatalogSnapshot,
         remaining: &mut SkillMetadataBudget,
+        restored_path: Option<&str>,
     ) -> bool {
+        let line = restored_path.unwrap_or(&skill.line);
         let new_mapping = skill
             .root
             .as_ref()
@@ -323,7 +352,7 @@ impl UpdateDraft {
             })
             .map(|root| (root, root.line()));
         let cost = CatalogUsage::measure(|budget| {
-            let mut cost = metadata_line_cost(budget, &skill.line);
+            let mut cost = metadata_line_cost(budget, line);
             if let CatalogMessage::Update { heading } = &self.message
                 && self.skill_lines.is_empty()
             {
@@ -351,10 +380,10 @@ impl UpdateDraft {
             cost
         });
         let charge = cost.cost(*remaining);
-        if charge > remaining.limit() {
+        if restored_path.is_none() && charge > remaining.limit() {
             return false;
         }
-        *remaining = remaining.with_limit(remaining.limit() - charge);
+        *remaining = remaining.with_limit(remaining.limit().saturating_sub(charge));
         snapshot.usage.tokens += cost.tokens;
         snapshot.usage.characters += cost.characters;
         if let Some((root, line)) = new_mapping {
@@ -363,7 +392,7 @@ impl UpdateDraft {
                 .insert(root.name.clone(), root.value.to_string());
             self.root_lines.push(line);
         }
-        self.skill_lines.push(skill.line.clone());
+        self.skill_lines.push(line.to_owned());
         true
     }
 

@@ -4374,6 +4374,14 @@ impl Session {
                 .config
                 .features
                 .enabled(Feature::HostSkillsRead)
+                || (turn_context
+                    .config
+                    .features
+                    .enabled(Feature::PathlessHostSkills)
+                    && crate::skills::pathless_host_skills_enabled(
+                        &turn_context,
+                        &settings.model_info,
+                    ))
             {
                 extension_data.insert(self.host_skill_reads(&turn_context, &environments));
             }

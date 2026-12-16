@@ -141,7 +141,7 @@ impl<'a> CatalogRenderingContext<'a> {
         &self,
         include_stock_host: bool,
     ) -> [RenderedCatalogContribution; 3] {
-        let catalogs = CatalogContributions {
+        let mut catalogs = CatalogContributions {
             executor: CatalogContribution {
                 catalog: self
                     .step_state
@@ -168,6 +168,10 @@ impl<'a> CatalogRenderingContext<'a> {
                     }
                 }),
         };
+        if self.step_state.pathless_host_skills(self.input.step_store) {
+            self.step_state
+                .apply_host_read_names(&mut catalogs.host.catalog);
+        }
         let total_limit = self.metadata_budget.limit();
         let default_cloud_limit = total_limit - total_limit / FILESYSTEM_BUDGET_DIVISOR;
         let executor_aliases = Some(
@@ -245,11 +249,7 @@ impl<'a> CatalogRenderingContext<'a> {
                         .for_authority(SkillToolAuthoritySelector::Cloud),
                 ),
             );
-            let host = PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            );
+            let host = PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy());
             let grants = self
                 .input
                 .step_store
@@ -291,6 +291,12 @@ impl<'a> CatalogRenderingContext<'a> {
         })
     }
 
+    fn host_render_policy(&self) -> SkillCatalogRenderPolicy {
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE
+            .with_omitted_descriptions(self.step_state.config.omit_descriptions)
+            .with_pathless_host_skills(self.step_state.pathless_host_skills(self.input.step_store))
+    }
+
     /// Propose a smaller cloud cap only when omitted filesystem entries can fit without
     /// losing any cloud entries. Description truncation alone never triggers rebalancing.
     /// Within one cloud catalog and total budget, the cap can only shrink, so VM
@@ -323,11 +329,7 @@ impl<'a> CatalogRenderingContext<'a> {
                 self.render_policy,
                 cloud_aliases,
             ),
-            &PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            ),
+            &PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy()),
             self.metadata_budget,
             self.include_usage,
         );
@@ -381,11 +383,7 @@ impl<'a> CatalogRenderingContext<'a> {
         let mut rendered = render_prepared_skill_catalogs(
             executor,
             &PreparedSkillCatalog::new(&SkillCatalog::default(), self.render_policy),
-            &PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            ),
+            &PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy()),
             filesystem_budget,
             self.include_usage,
         );

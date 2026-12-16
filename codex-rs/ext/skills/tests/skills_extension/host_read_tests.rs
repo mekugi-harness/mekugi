@@ -23,6 +23,7 @@ async fn only_visible_host_names_read_their_own_instructions() -> TestResult {
         ("one", "demo:plan"),
         ("two", "demo:plan"),
         ("ordinary", "write"),
+        ("reserved", "c0/sample"),
         ("hidden", "hidden"),
         ("disabled", "disabled"),
         ("repo", "repo"),
@@ -193,6 +194,32 @@ async fn only_visible_host_names_read_their_own_instructions() -> TestResult {
                 Err(FunctionCallError::RespondToModel(_))
             ));
         }
+
+        step.insert(codex_skills_extension::PathlessHostSkills);
+        let body = harness.render().await?;
+        assert!(body.contains("skills.read"), "{body}");
+        assert!(!body.contains(base.to_string_lossy().as_ref()), "{body}");
+        assert!(body.contains("- write"), "{body}");
+        let offered = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("- "))
+            .filter(|handle| {
+                handle.starts_with("demo:plan@") || handle.starts_with("host:c0/sample@")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(offered.len(), 3);
+        let mut contents = Vec::new();
+        for handle in offered {
+            let read = read(json!({"package": handle})).await?;
+            contents.push(
+                read["contents"]
+                    .as_str()
+                    .expect("skill contents")
+                    .to_owned(),
+            );
+        }
+        contents.sort();
+        assert_eq!(contents, ["one", "reserved", "two"]);
     }
     Ok(())
 }

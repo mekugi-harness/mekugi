@@ -346,6 +346,10 @@ where
                     entry.authority.kind != SkillSourceKind::Executor
                         && entry.authority.kind != SkillSourceKind::Cloud
                 });
+                let pathless = step_state.pathless_host_skills(input.step_store);
+                if pathless {
+                    step_state.apply_host_read_names(&mut turn_catalog);
+                }
                 let model_info = thread_store.get::<ModelInfo>();
                 let include_usage = model_info
                     .as_deref()
@@ -359,7 +363,8 @@ where
                     &turn_catalog,
                     include_usage,
                     SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
-                        .with_omitted_descriptions(config.omit_descriptions),
+                        .with_omitted_descriptions(config.omit_descriptions)
+                        .with_pathless_host_skills(pathless),
                     metadata_budget,
                 );
                 if let Some(message) = rendered.warning_message {

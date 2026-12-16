@@ -1,5 +1,13 @@
 use crate::catalog::SkillSourceKind;
 
+pub(crate) const HOST_READ_INSTRUCTIONS: &str = "For a host skill, pass the listed name as `package` to `skills.read`. Omit `resource` to read `SKILL.md`; pass a relative path to read a file in the same package.";
+const HOST_READ_USAGE: &str = r###"- Discovery: The list above is the skills available in this session. Host skills are identified by their listed names; other skills are identified by their source locators.
+- Trigger rules: Use a skill if the user names it or if the task clearly matches its description. If a skill is unavailable, explain briefly and continue with the best fallback.
+- How to use a skill (progressive disclosure):
+  1) Pass the host skill's listed name as `package` to `skills.read` without `resource` and read the whole `SKILL.md`, following `next_cursor` to the end.
+  2) When it references another file, pass the same package and its relative path as `resource`. Open scripts or assets returned by their documented access mechanism.
+  3) Read only instructions and linked references needed for the task. The main agent is responsible for reading each required instruction; announce which skills you are using and why."###;
+
 const SKILLS_INTRO_WITH_SOURCE_LOCATORS: &str = "A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that can be used. Each entry includes a name, description, and source locator. `file` locators are on the host filesystem, `executor package` locators are owned by their execution environment, `cloud package` locators are opaque package identifiers, and `custom resource` locators use their provider's access mechanism.";
 const SKILLS_INTRO_WITH_HOST_ALIASES: &str = "A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name, description, and a short path that can be expanded into an absolute path using the skill roots table.";
 const SKILLS_INTRO_WITH_RESOURCE_ALIASES: &str = "A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that can be used. Each entry includes a name, description, and source locator. Short locators can be expanded using the skill roots table.";
@@ -76,11 +84,15 @@ impl SkillPromptKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SkillPrompt {
     pub(crate) kind: SkillPromptKind,
+    pub(crate) pathless_host_skills: bool,
     pub(crate) omit_descriptions: bool,
 }
 
 impl SkillPrompt {
     pub(crate) fn usage_instructions(self) -> String {
+        if self.pathless_host_skills {
+            return HOST_READ_USAGE.to_owned();
+        }
         let instructions = match self.kind {
             SkillPromptKind::Unaliased
             | SkillPromptKind::ResourceAliases
@@ -105,7 +117,9 @@ pub(crate) fn render_available_skills_body(
     let mut lines: Vec<String> = Vec::new();
     lines.push("## Skills".to_string());
     let intro = prompt.kind.intro();
-    lines.push(if prompt.omit_descriptions {
+    lines.push(if prompt.pathless_host_skills {
+        HOST_READ_INSTRUCTIONS.to_owned()
+    } else if prompt.omit_descriptions {
         intro.replace("name, description, and", "name and")
     } else {
         intro.to_string()

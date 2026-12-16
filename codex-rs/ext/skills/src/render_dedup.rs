@@ -47,9 +47,13 @@ impl<'a> PreparedSkillCatalog<'a> {
             .filter(|entry| entry.is_model_visible())
             .collect::<Vec<_>>();
         policy.order_entries(&mut entries);
-        let alias_plan = alias_plan
-            .map(Cow::Borrowed)
-            .or_else(|| build_alias_plan(&entries).map(Cow::Owned));
+        let alias_plan = if policy.pathless_host_skills {
+            None
+        } else {
+            alias_plan
+                .map(Cow::Borrowed)
+                .or_else(|| build_alias_plan(&entries).map(Cow::Owned))
+        };
         Self {
             entries,
             alias_plan,
@@ -106,7 +110,7 @@ impl<'a> PreparedSkillCatalog<'a> {
                 let entry = line.entry;
                 let fingerprint = blake3::hash(
                     serde_json::json!([
-                        entry.name,
+                        line.name,
                         line.description,
                         entry.main_prompt.as_str(),
                         line.locator,
@@ -145,6 +149,10 @@ impl<'a> PreparedSkillCatalog<'a> {
                             grant: granted.then_some(GrantStatus::Active),
                         },
                         line: line.render_full(),
+                        host_path_line: (shown
+                            && entry.authority.kind == SkillSourceKind::Host
+                            && !line.host_name_only)
+                            .then(|| line.render_minimum()),
                         root,
                     },
                 )
