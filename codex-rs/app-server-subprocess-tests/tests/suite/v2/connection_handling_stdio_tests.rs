@@ -10,13 +10,14 @@ use codex_app_server_protocol::CommandExecParams;
 use codex_app_server_protocol::FsReadFileParams;
 use codex_app_server_protocol::FsWriteFileParams;
 use codex_app_server_protocol::JSONRPCMessage;
+use codex_app_server_protocol::RequestId;
+use codex_app_server_transport::TransportEvent;
+use codex_app_server_transport::start_stdio_connection;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cargo_bin::cargo_bin;
 use core_test_support::skip_if_remote;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use std::io::ErrorKind;
-use std::io::Read;
 use std::process::Command;
 use std::process::Stdio;
 use std::time::Instant;
@@ -26,6 +27,8 @@ use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
 use tokio::net::unix::pipe;
+use tokio::sync::mpsc;
+use tokio::sync::oneshot;
 use tokio::time::Duration;
 use tokio::time::sleep;
 use tokio::time::timeout;
@@ -109,75 +112,122 @@ async fn stdio_sigterm_times_out_with_blocked_stderr() -> Result<()> {
 }
 
 #[test_case(Shutdown::Sigterm; "sigterm")]
-#[test_case(Shutdown::Eof; "eof_then_sigterm")]
+#[test_case(Shutdown::Eof; "eof")]
 #[tokio::test]
-async fn stdio_shutdown_times_out_with_blocked_file_write(shutdown: Shutdown) -> Result<()> {
+async fn stdio_shutdown_after_rejected_fifo_write(shutdown: Shutdown) -> Result<()> {
     let codex_home = TempDir::new()?;
-    let path = codex_home.path().join("blocked-write");
+    let path = codex_home.path().join("named-pipe");
     let status = Command::new("mkfifo").arg(&path).status()?;
     assert!(status.success(), "failed to create FIFO: {status}");
-    let mut reader = std::fs::File::from(
-        pipe::OpenOptions::new()
-            .open_receiver(&path)?
-            .into_nonblocking_fd()?,
-    );
+    // Keep a receiver open so the write is refused for its file type rather than for lack of a reader.
+    let _reader = pipe::OpenOptions::new().open_receiver(&path)?;
     let mut app = TestAppServer::builder()
         .with_codex_home(codex_home.path())
-        // The FIFO belongs to the app-server's local filesystem, even in remote CI.
         .without_auto_env()
         .build_initialized()
         .await?;
-    app.send_fs_write_file_request(FsWriteFileParams {
-        path: AbsolutePathBuf::try_from(path)?,
-        data_base64: STANDARD.encode(vec![b'x'; 1024 * 1024]),
-    })
-    .await?;
+    let id = app
+        .send_fs_write_file_request(FsWriteFileParams {
+            path: AbsolutePathBuf::try_from(path)?,
+            data_base64: STANDARD.encode(b"x"),
+        })
+        .await?;
+    let error = timeout(
+        Duration::from_secs(10),
+        app.read_stream_until_error_message(RequestId::Integer(id)),
+    )
+    .await??;
+    assert!(error.error.message.contains("is not a file"), "{error:?}");
 
-    // Confirm the write has started, then leave the FIFO unread. The blocking
-    // filesystem write cannot finish, even if its async request is cancelled.
-    let mut first_byte = [0];
-    timeout(Duration::from_secs(10), async {
-        loop {
-            match reader.read(&mut first_byte) {
-                Ok(0) => {}
-                Ok(_) => break,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => {}
-                Err(err) => return Err(err),
-            }
-            sleep(Duration::from_millis(20)).await;
+    let status = match shutdown {
+        Shutdown::Eof => timeout(Duration::from_secs(10), app.shutdown_gracefully()).await??,
+        Shutdown::Sigterm => {
+            app.send_sigterm()?;
+            timeout(Duration::from_secs(10), app.wait_for_exit()).await??
         }
-        Ok::<_, std::io::Error>(())
+    };
+    assert!(
+        status.success(),
+        "app-server did not exit cleanly: {status}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_sigterm_preserves_the_deadline_started_by_eof() -> Result<()> {
+    let (_, module) = module_path!()
+        .split_once("::")
+        .context("missing test module")?;
+    let fixture = format!("{module}::stdio_watchdog_fixture");
+    let mut child = tokio::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", &fixture, "--ignored", "--nocapture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut output = BufReader::new(child.stderr.take().context("fixture has no stderr")?).lines();
+    wait_for_fixture_marker(&mut output, "watchdog fixture connected").await?;
+    let eof_at = Instant::now();
+    drop(child.stdin.take().context("fixture has no stdin")?);
+    wait_for_fixture_marker(&mut output, "watchdog fixture observed EOF").await?;
+    sleep(Duration::from_secs(10)).await;
+    let status = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().context("fixture has no pid")?.to_string())
+        .status()?;
+    assert!(
+        status.success(),
+        "failed to signal watchdog fixture: {status}"
+    );
+    wait_for_fixture_marker(&mut output, "watchdog fixture observed SIGTERM").await?;
+
+    let remaining = Duration::from_secs(52).saturating_sub(eof_at.elapsed());
+    let status = timeout(remaining, child.wait())
+        .await
+        .context("SIGTERM extended the deadline already started by EOF")??;
+    assert_eq!(status.code(), Some(1));
+    assert!(eof_at.elapsed() >= Duration::from_secs(45));
+    Ok(())
+}
+
+async fn wait_for_fixture_marker(
+    output: &mut tokio::io::Lines<BufReader<tokio::process::ChildStderr>>,
+    marker: &str,
+) -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        while let Some(line) = output.next_line().await? {
+            if line == marker {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("fixture exited before {marker}")
     })
     .await
-    .context("filesystem write did not start")??;
-    assert_eq!(first_byte, [b'x']);
+    .with_context(|| format!("waiting for {marker}"))?
+}
 
-    let shutdown_at = Instant::now();
-    match shutdown {
-        Shutdown::Sigterm => app.send_sigterm()?,
-        Shutdown::Eof => {
-            // Close stdin, then let the 30s RPC drain finish and enter runtime
-            // teardown before SIGTERM. Keep the FIFO blocked throughout.
-            assert!(
-                timeout(Duration::from_secs(35), app.shutdown_gracefully())
-                    .await
-                    .is_err(),
-                "app-server exited before allowing graceful cleanup"
-            );
-            app.send_sigterm()?;
-        }
+#[tokio::test]
+#[ignore = "child fixture launched by stdio_sigterm_preserves_the_deadline_started_by_eof"]
+async fn stdio_watchdog_fixture() -> Result<()> {
+    let (events_tx, mut events_rx) = mpsc::channel(4);
+    let (initialize_tx, _initialize_rx) = oneshot::channel();
+    let _transport = start_stdio_connection(events_tx, initialize_tx, true).await?;
+    let Some(TransportEvent::ConnectionOpened { writer, .. }) = events_rx.recv().await else {
+        anyhow::bail!("expected stdio connection");
+    };
+    // Stdio transport holds stdout open. Use the independent test marker stream.
+    eprintln!("watchdog fixture connected");
+    for trigger in ["EOF", "SIGTERM"] {
+        let Some(TransportEvent::ConnectionClosed { .. }) = events_rx.recv().await else {
+            anyhow::bail!("expected stdio shutdown");
+        };
+        eprintln!("watchdog fixture observed {trigger}");
     }
-    let remaining = Duration::from_secs(55).saturating_sub(shutdown_at.elapsed());
-    let status = timeout(remaining, app.wait_for_exit())
-        .await
-        .context("app-server did not exit within the shutdown deadline")??;
-    assert_eq!(status.code(), Some(1));
-    assert!(
-        shutdown_at.elapsed() >= Duration::from_secs(45),
-        "app-server exited before allowing graceful cleanup"
-    );
-    drop(reader);
-    Ok(())
+    // Keep the transport open without blocked I/O or a production test switch.
+    sleep(Duration::from_secs(55)).await;
+    drop(writer);
+    anyhow::bail!("stdio watchdog did not exit")
 }
 
 #[derive(Clone, Copy)]
