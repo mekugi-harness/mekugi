@@ -176,7 +176,21 @@ async (page) => {
 
   const transcript = page.locator("[data-entry]");
   const transcriptBefore = await transcript.allTextContents();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const closeInspector = page.locator("aside").getByRole("button", { name: "Close inspector" });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Control+.");
+  await closeInspector.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Agents ("));
+  const changes = page.getByRole("button", { name: "Changes", exact: true });
+  await changes.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Changes");
+  await page.keyboard.press("Enter");
   const savedFiles = page.locator("aside [data-file]");
   const checkSavedScroll = async (files) => {
     await files.getByText("Already saved", { exact: true }).waitFor();

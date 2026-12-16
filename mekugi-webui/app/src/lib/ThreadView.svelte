@@ -53,6 +53,9 @@
 
   let selectedQuestion = $state<string>();
   let panel = $state<"agents" | "changes" | "details" | undefined>();
+  let inspectorHeader = $state<HTMLElement>();
+  let dock = $state<HTMLElement>();
+  let inspectorOpener: HTMLElement | undefined;
   let selectedEntry = $state<Entry | undefined>();
   let selectedLink = $state<DetailLink>();
   let focusChangePath = $state<string>();
@@ -94,6 +97,7 @@
       const side = showingSide ? oneOff : undefined;
       semantic.connect(thread, owner, main);
       streams.connect(thread, owner, (side?.initial ?? initial)?.started, side?.firstTurn);
+      inspectorOpener = undefined;
       selectedEntry = undefined;
       selectedLink = undefined;
       renameOpen = false;
@@ -285,7 +289,32 @@
     check: (paths) => commandFiles?.check(paths),
   });
 
-  function openChanges(paths: string[] = []) {
+  function showInspector(next: NonNullable<typeof panel>, from = document.activeElement) {
+    if (!narrow && from instanceof HTMLElement && !dock?.contains(from)) {
+      inspectorOpener = from === document.body ? undefined : from;
+    }
+    panel = next;
+  }
+
+  async function closeInspector() {
+    const closing = panel;
+    const restore = dock?.contains(document.activeElement);
+    const opener = inspectorOpener;
+    inspectorOpener = undefined;
+    panel = undefined;
+    if (!closing || !restore) return;
+    await tick();
+    if (panel || !inspectorHeader?.isConnected) return;
+    if (opener?.isConnected && opener.getClientRects().length) opener.focus();
+    if (document.activeElement === document.body) {
+      const target =
+        inspectorHeader.querySelector<HTMLButtonElement>(`[data-inspector-trigger="${closing}"]`) ??
+        inspectorHeader.querySelector<HTMLButtonElement>('[data-inspector-trigger="agents"]');
+      target?.focus();
+    }
+  }
+
+  function openChanges(paths: string[] = [], from?: HTMLElement) {
     let clearedCaller = false;
     if (paths.length && stream.reviewCaller && !resolveChangePath(paths, true)) {
       stream.selectChangeCaller("");
@@ -293,7 +322,7 @@
     }
     focusChangePath = resolveChangePath(paths) ?? paths[0];
     const opening = panel !== "changes";
-    panel = "changes";
+    showInspector("changes", from);
     if (opening && !clearedCaller) stream.refreshChanges();
   }
 
@@ -307,13 +336,13 @@
     }
     selectedEntry = entry;
     selectedLink = undefined;
-    panel = "details";
+    showInspector("details");
   }
 
   setContext(detailLinks, (link: DetailLink) => {
     selectedEntry = undefined;
     selectedLink = link;
-    panel = "details";
+    showInspector("details");
   });
 
   function addReference(text: string, description: string, source: string): boolean {
@@ -337,7 +366,8 @@
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === ".") {
       event.preventDefault();
-      panel = panel ? undefined : "agents";
+      if (panel) void closeInspector();
+      else showInspector("agents");
     }
   }
 
@@ -470,10 +500,12 @@
     label="Agents ({stream.roster.agents.length})"
     title="Agents"
     tooltip
+    data-inspector-trigger="agents"
     aria-pressed={panel === "agents"}
-    onclick={() => {
+    onclick={(event) => {
       close?.();
-      panel = panel === "agents" ? undefined : "agents";
+      if (panel === "agents") void closeInspector();
+      else showInspector("agents", event.currentTarget);
     }}
   >
     <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
@@ -489,11 +521,12 @@
     label="Changes"
     title="Changes"
     tooltip
+    data-inspector-trigger="changes"
     aria-pressed={panel === "changes"}
-    onclick={() => {
+    onclick={(event) => {
       close?.();
-      if (panel === "changes") panel = undefined;
-      else openChanges();
+      if (panel === "changes") void closeInspector();
+      else openChanges([], event.currentTarget);
     }}
   >
     <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Changes</span>
@@ -515,10 +548,12 @@
       label="Details"
       title="Details"
       tooltip
+      data-inspector-trigger="details"
       aria-pressed={panel === "details"}
-      onclick={() => {
+      onclick={(event) => {
         close?.();
-        panel = panel === "details" ? undefined : "details";
+        if (panel === "details") void closeInspector();
+        else showInspector("details", event.currentTarget);
       }}
     />
   {/if}
@@ -529,6 +564,7 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <header
+    bind:this={inspectorHeader}
     class="@container/chrome flex h-bar flex-none items-center gap-2 border-b border-rule px-4 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   >
     {#if !sidebar}
@@ -822,7 +858,7 @@
                   }
                 : undefined}
               onclose={() => {
-                panel = undefined;
+                void closeInspector();
                 selectedEntry = undefined;
                 selectedLink = undefined;
               }}
@@ -849,7 +885,7 @@
                     onkeydown={navigateTabs}
                     onclick={() => {
                       if (target === "changes") openChanges();
-                      else panel = target;
+                      else showInspector(target);
                     }}>{target}</button
                   >
                 {/if}
@@ -861,7 +897,7 @@
                 icon="close"
                 label="Close inspector"
                 tooltip
-                onclick={() => (panel = undefined)}
+                onclick={closeInspector}
               />
             {/if}
           </div>
@@ -878,7 +914,7 @@
           <DialogPrimitive.Root
             open
             onOpenChange={(open) => {
-              if (!open) panel = undefined;
+              if (!open) void closeInspector();
             }}
           >
             <DialogPrimitive.Content
@@ -898,6 +934,7 @@
           </DialogPrimitive.Root>
         {:else}
           <aside
+            bind:this={dock}
             aria-label="Inspector"
             class="flex w-[clamp(25rem,24.7vw,34rem)] max-w-[calc(100%-528px)] flex-none flex-col overflow-hidden border-l border-rule bg-ground"
           >
