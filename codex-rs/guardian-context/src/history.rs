@@ -9,6 +9,7 @@
 //! Non-user overflow evicts whole entries in chunks to leave room for appends.
 //! User messages retain as much history as their separate limits allow.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io;
 use std::io::Write;
@@ -28,7 +29,7 @@ use codex_history::RetainedInputSource;
 
 const MAX_ITEMS_PER_KIND: usize = 128;
 const NON_USER_RETENTION_DIVISOR: usize = 2;
-// Encoded payloads (including omitted reasoning) plus the fixed ResponseItem size.
+// Encoded projections (including omitted plaintext) plus the fixed envelope size.
 // Each kind gets half the storage budget; tool traffic cannot evict user messages.
 const MAX_BYTES_PER_KIND: usize = 4 * 1024 * 1024;
 const NON_USER_LOW_WATERMARK_BYTES: usize = MAX_BYTES_PER_KIND / NON_USER_RETENTION_DIVISOR;
@@ -97,6 +98,42 @@ impl TranscriptHistory {
             bytes: std::mem::size_of::<ResponseItemEnvelope>(),
             max_bytes: MAX_BYTES_PER_KIND.saturating_add(metadata_bytes),
         };
+        let envelope = if let ResponseItem::Reasoning {
+            id,
+            summary,
+            content,
+            encrypted_content: Some(_),
+            internal_chat_message_metadata_passthrough,
+        } = item
+        {
+            // Check the borrowed fields before cloning. Measure the projected
+            // envelope below just like a checkpoint that already lacks ciphertext.
+            let fields = (
+                id.as_deref(),
+                summary,
+                content,
+                internal_chat_message_metadata_passthrough,
+                &envelope.metadata,
+            );
+            if serde_json::to_writer(BoundedSize { ..size }, &fields).is_err() {
+                return;
+            }
+            let projection = ResponseItemEnvelope {
+                item: ResponseItem::Reasoning {
+                    id: id.clone(),
+                    summary: summary.clone(),
+                    content: content.clone(),
+                    encrypted_content: None,
+                    internal_chat_message_metadata_passthrough:
+                        internal_chat_message_metadata_passthrough.clone(),
+                },
+                metadata: envelope.metadata.clone(),
+            };
+            Cow::Owned(projection)
+        } else {
+            Cow::Borrowed(envelope)
+        };
+        let item = &envelope.item;
         let measured = serde_json::to_writer(&mut size, item).and_then(|()| {
             serde_json::to_writer(&mut size, &envelope.metadata)?;
             // ResponseItem serialization can omit reasoning content that cloning retains.
@@ -197,7 +234,7 @@ impl TranscriptHistory {
             self.generation = self.generation.saturating_add(1);
         }
         self.items
-            .push_back((Arc::new(envelope.clone()), size.bytes));
+            .push_back((Arc::new(envelope.into_owned()), size.bytes));
     }
 
     /// Replaces evidence after a host history reset; compaction must not call this.
