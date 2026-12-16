@@ -87,6 +87,29 @@ async fn concurrent_operations_share_the_workspace_lock() -> Result<()> {
 }
 
 #[tokio::test]
+async fn baseline_diff_uses_the_original_tree() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path();
+    fs::write(root.join("MEMORY.md"), "baseline\n")?;
+    reset_git_repository(root).await?;
+
+    let repo = gix::open::Options::isolated().open(root)?.to_thread_local();
+    let original = repo.head_tree_id()?.detach();
+    let empty = repo.write_object(gix::objs::Tree::default())?.detach();
+    let replacements = repo.git_dir().join("refs/replace");
+    fs::create_dir_all(&replacements)?;
+    fs::write(
+        replacements.join(original.to_string()),
+        format!("{empty}\n"),
+    )?;
+    drop(repo);
+
+    let diff = diff_since_latest_init(root).await?;
+    assert_eq!(diff.changes, Vec::new());
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupted_reset_replays_working_files() -> Result<()> {
     let workspace = tempfile::tempdir()?;
     let root = workspace.path();
