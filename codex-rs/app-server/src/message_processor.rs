@@ -1714,7 +1714,9 @@ impl MessageProcessor {
                 self.thread_processor.thread_read_state_update(params).await
             }
             ClientRequest::ThreadTurnsList { params, .. } => {
-                self.thread_processor.thread_turns_list(params).await
+                self.thread_processor
+                    .thread_turns_list(params, session.experimental_api_enabled())
+                    .await
             }
             ClientRequest::ThreadItemsList { params, .. } => {
                 self.thread_processor

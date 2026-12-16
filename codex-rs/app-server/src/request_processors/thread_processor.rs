@@ -65,6 +65,7 @@ use codex_thread_store::LocalHistoryAccount;
 use codex_thread_store::PendingDaybreakPreference;
 use codex_thread_store::PersistContext;
 use codex_thread_store::StoredThreadSearchResult;
+use codex_thread_store::ThreadHistoryHead;
 use codex_thread_store::ThreadSearchObserver;
 use codex_thread_store::ThreadSearchSourceKind;
 use codex_utils_path_uri::LegacyAppPathString;
@@ -1210,10 +1211,14 @@ impl ThreadRequestProcessor {
     pub(crate) async fn thread_turns_list(
         &self,
         params: ThreadTurnsListParams,
+        experimental_api_enabled: bool,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_turns_list_response_inner(params)
-            .await
-            .map(|response| Some(response.into()))
+        let items_view = params.items_view.unwrap_or(TurnItemsView::Summary);
+        let mut response = self.thread_turns_list_response_inner(params).await?;
+        if items_view == TurnItemsView::Summary && !experimental_api_enabled {
+            response.items_revision = None;
+        }
+        Ok(Some(response.into()))
     }
 
     pub(crate) async fn thread_items_list(
@@ -2835,13 +2840,12 @@ impl ThreadRequestProcessor {
             thread_status,
             /*has_live_in_progress_turn*/ false,
         );
-        let (turns_backwards_cursor, items_backwards_cursor) =
-            Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id).await?;
+        let history_head = Self::read_history_head(self.thread_store.as_ref(), thread_id).await?;
         super::token_usage_replay::set_thread_usage(&mut thread, &codex_thread).await;
         Ok(ThreadRevertResponse {
             thread,
-            turns_backwards_cursor,
-            items_backwards_cursor,
+            turns_backwards_cursor: history_head.turns_backwards_cursor,
+            items_backwards_cursor: history_head.items_backwards_cursor,
         })
     }
 
@@ -3907,6 +3911,9 @@ impl ThreadRequestProcessor {
         );
         Ok(ThreadTurnsListResponse {
             data: turns,
+            items_revision: page
+                .items_revision
+                .filter(|_| items_view != TurnItemsView::Full),
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
         })
@@ -4026,37 +4033,14 @@ impl ThreadRequestProcessor {
             .await
     }
 
-    pub(super) async fn paginated_resume_backwards_cursors(
+    pub(super) async fn read_history_head(
         thread_store: &dyn ThreadStore,
         thread_id: ThreadId,
-    ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
-        let turns_page = thread_store
-            .list_turns(StoreListTurnsParams {
-                thread_id,
-                include_archived: true,
-                cursor: None,
-                page_size: 1,
-                sort_direction: StoreSortDirection::Desc,
-                items_view: StoredTurnItemsView::NotLoaded,
-            })
+    ) -> Result<ThreadHistoryHead, JSONRPCErrorError> {
+        thread_store
+            .read_history_head(thread_id)
             .await
-            .map_err(paginated_history_list_error)?;
-        let items_page = thread_store
-            .list_items(StoreListItemsParams {
-                item_ids: None,
-                thread_id,
-                turn_id: None,
-                include_archived: true,
-                position: None,
-                page_size: 1,
-                sort_direction: StoreSortDirection::Desc,
-                sort_key: StoreItemSortKey::CreatedAtOrdinal,
-                after_updated_at_ordinal: None,
-                before_updated_at_ordinal: None,
-            })
-            .await
-            .map_err(paginated_history_list_error)?;
-        Ok((turns_page.backwards_cursor, items_page.backwards_cursor))
+            .map_err(paginated_history_list_error)
     }
 
     async fn thread_items_list_response_inner(
@@ -4968,22 +4952,17 @@ impl ThreadRequestProcessor {
                     /*has_live_in_progress_turn*/ false,
                 );
                 let config_snapshot = codex_thread.config_snapshot().await;
-                let (turns_backwards_cursor, items_backwards_cursor) =
+                let history_head =
                     if matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {
-                        match Self::paginated_resume_backwards_cursors(
-                            self.thread_store.as_ref(),
-                            thread_id,
-                        )
-                        .await
-                        {
-                            Ok(cursors) => cursors,
+                        match Self::read_history_head(self.thread_store.as_ref(), thread_id).await {
+                            Ok(history_head) => history_head,
                             Err(error) => {
                                 self.outgoing.send_error(request_id, error).await;
                                 return Ok(ControlFlow::Break(()));
                             }
                         }
                     } else {
-                        (None, None)
+                        ThreadHistoryHead::default()
                     };
                 let sandbox = config_snapshot.sandbox_policy().into();
                 let active_permission_profile = thread_response_active_permission_profile(
@@ -5051,8 +5030,9 @@ impl ThreadRequestProcessor {
                     reasoning_effort: session_configured.reasoning_effort,
                     multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
                     initial_turns_page,
-                    turns_backwards_cursor,
-                    items_backwards_cursor,
+                    turns_backwards_cursor: history_head.turns_backwards_cursor,
+                    items_backwards_cursor: history_head.items_backwards_cursor,
+                    items_revision: history_head.items_revision,
                 };
 
                 let connection_id = request_id.connection_id;
@@ -6986,6 +6966,7 @@ fn build_thread_turns_page_response(
     let page = paginate_thread_turns(turns, options.cursor, options.limit, options.sort_direction)?;
     Ok(ThreadTurnsListResponse {
         data: page.turns,
+        items_revision: None,
         next_cursor: page.next_cursor,
         backwards_cursor: page.backwards_cursor,
     })

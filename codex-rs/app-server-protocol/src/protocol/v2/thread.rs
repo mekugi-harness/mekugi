@@ -594,6 +594,12 @@ pub struct ThreadResumeResponse {
     /// `sortDirection: "desc"`. The first page includes the item identified by the cursor.
     #[serde(default)]
     pub items_backwards_cursor: Option<String>,
+    /// Opaque revision of the thread's persisted items.
+    ///
+    /// See `thread/turns/list` for when you can reuse item pages across resume.
+    #[serde(default)]
+    #[ts(type = "string | null", optional)]
+    pub items_revision: Option<String>,
 }
 
 impl ThreadResumeResponse {
@@ -2179,6 +2185,15 @@ pub struct ThreadTurnsListParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadTurnsListResponse {
     pub data: Vec<Turn>,
+    /// Opaque revision of persisted items for notLoaded and experimental summary pages.
+    /// To reuse cached items across resume, read this value before fetching items and
+    /// again after both the reads and resume finish. All three values (including the
+    /// resume revision) must be non-null and equal. Use fresh turn headers and cursors.
+    /// Reuse only the same item range and output options, and only reuse summaries
+    /// for completed turns that still have the same ordered turn IDs.
+    #[serde(default)]
+    #[ts(type = "string | null", optional)]
+    pub items_revision: Option<String>,
     /// Opaque cursor to pass to the next call to continue after the last turn.
     /// if None, there are no more turns to return.
     pub next_cursor: Option<String>,

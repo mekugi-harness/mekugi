@@ -124,7 +124,10 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
         replacement_meta.runtime_workspace_roots,
         Some(vec![home.path().join("workspace")])
     );
-    assert_eq!(turn_ids(&store, thread_id).await, vec!["turn-1"]);
+    assert_eq!(
+        turn_ids_and_revision(&store, thread_id).await,
+        (vec!["turn-1".to_string()], None)
+    );
 
     // Simulate an older binary replacing the rollout without the creator fields it does not know.
     let rollout = tokio::fs::read_to_string(&first_replacement_path)
@@ -173,7 +176,10 @@ async fn revert_keeps_thread_id_and_hides_suffix_across_repeated_reverts() {
         })
         .await
         .expect("revert before first turn");
-    assert_eq!(turn_ids(&store, thread_id).await, Vec::<String>::new());
+    assert_eq!(
+        turn_ids_and_revision(&store, thread_id).await,
+        (Vec::<String>::new(), None)
+    );
     let stored = state_db
         .get_thread(thread_id)
         .await
@@ -399,8 +405,11 @@ async fn create_paginated_thread(store: &LocalThreadStore, thread_id: ThreadId) 
         .expect("create paginated thread");
 }
 
-async fn turn_ids(store: &LocalThreadStore, thread_id: ThreadId) -> Vec<String> {
-    store
+async fn turn_ids_and_revision(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> (Vec<String>, Option<String>) {
+    let page = store
         .list_turns(ListTurnsParams {
             thread_id,
             include_archived: false,
@@ -410,11 +419,11 @@ async fn turn_ids(store: &LocalThreadStore, thread_id: ThreadId) -> Vec<String> 
             items_view: StoredTurnItemsView::NotLoaded,
         })
         .await
-        .expect("list turns")
-        .turns
-        .into_iter()
-        .map(|turn| turn.turn_id)
-        .collect()
+        .expect("list turns");
+    (
+        page.turns.into_iter().map(|turn| turn.turn_id).collect(),
+        page.items_revision,
+    )
 }
 
 fn turn_started(turn_id: &str) -> RolloutItem {
@@ -527,7 +536,10 @@ async fn revert_before_steered_user_message_preserves_prefix_and_closes_turn() {
             "unexpected error for {bad_item:?}: {err:?}"
         );
     }
-    assert_eq!(turn_ids(&store, thread_id).await, vec!["turn-1", "turn-2"]);
+    assert_eq!(
+        turn_ids_and_revision(&store, thread_id).await.0,
+        vec!["turn-1", "turn-2"]
+    );
 
     // Revert mid-turn before the second steer (`u3`).
     store
@@ -613,7 +625,10 @@ async fn revert_before_steered_user_message_preserves_prefix_and_closes_turn() {
         })
         .await
         .expect("revert before initial user message");
-    assert_eq!(turn_ids(&store, thread_id).await, Vec::<String>::new());
+    assert_eq!(
+        turn_ids_and_revision(&store, thread_id).await,
+        (Vec::<String>::new(), None)
+    );
     assert_eq!(
         model_message_texts(&store, thread_id).await,
         Vec::<String>::new()

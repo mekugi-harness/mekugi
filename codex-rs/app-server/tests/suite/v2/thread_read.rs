@@ -543,6 +543,7 @@ async fn paginated_stored_thread_routes_projected_turns() -> Result<()> {
         to_response::<ThreadTurnsListResponse>(turns_list_resp)?,
         ThreadTurnsListResponse {
             data: Vec::new(),
+            items_revision: None,
             next_cursor: None,
             backwards_cursor: None,
         }
@@ -2153,6 +2154,17 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
             /*capabilities*/ None,
         )
         .await?;
+    let stable_summary = read_turns_page(
+        &mut stable,
+        thread_id,
+        /*cursor*/ None,
+        Some(1),
+        SortDirection::Desc,
+        Some(TurnItemsView::Summary),
+    )
+    .await?;
+    assert_eq!(stable_summary.data.len(), 1);
+    assert_eq!(stable_summary.items_revision, None);
     let mut params = json!({"threadId": thread_id, "turnId": "turn"});
     let full = list(&mut stable, params.clone()).await?;
     let entries = full["data"].as_array().expect("list entries");
@@ -2554,6 +2566,17 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
     };
     let expected_full_turns = vec![expected_turn_1_full.clone(), expected_turn_2_full.clone()];
 
+    let preview = read_turns_page(
+        &mut mcp,
+        thread_id,
+        /*cursor*/ None,
+        Some(2),
+        SortDirection::Desc,
+        Some(TurnItemsView::NotLoaded),
+    )
+    .await?;
+    assert!(preview.items_revision.is_some());
+
     let read_id = mcp
         .send_thread_read_request(ThreadReadParams {
             thread_id: thread_id.to_string(),
@@ -2574,9 +2597,11 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         .await?;
     let ThreadResumeResponse {
         thread: legacy_thread,
+        items_revision,
         ..
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(legacy_resume_id)).await??;
     assert_eq!(legacy_thread.turns, expected_full_turns);
+    assert_eq!(items_revision, preview.items_revision);
 
     let initial_page_resume_id = mcp
         .send_thread_resume_request(ThreadResumeParams {
@@ -2616,9 +2641,11 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         thread,
         turns_backwards_cursor,
         items_backwards_cursor,
+        items_revision,
         ..
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
     assert!(thread.turns.is_empty());
+    assert_eq!(items_revision, preview.items_revision);
     let turns_backwards_cursor =
         turns_backwards_cursor.expect("resume should return a turn head cursor");
     let items_backwards_cursor =
@@ -2645,7 +2672,11 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(items_backwards_cursor.as_str())
     );
 
-    let ThreadTurnsListResponse { data, .. } = read_turns_page(
+    let ThreadTurnsListResponse {
+        data,
+        items_revision,
+        ..
+    } = read_turns_page(
         &mut mcp,
         thread_id,
         Some(turns_backwards_cursor),
@@ -2654,6 +2685,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(TurnItemsView::NotLoaded),
     )
     .await?;
+    assert_eq!(items_revision, preview.items_revision);
     assert_eq!(
         data.into_iter().map(|turn| turn.id).collect::<Vec<_>>(),
         vec!["turn-2", "turn-1"]
@@ -2700,6 +2732,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(TurnItemsView::Summary),
     )
     .await?;
+    assert_eq!(first_page.items_revision, preview.items_revision);
     assert_eq!(
         first_page.data,
         vec![Turn {
@@ -2790,6 +2823,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(TurnItemsView::Full),
     )
     .await?;
+    assert_eq!(full_page.items_revision, None);
     assert_eq!(full_page.data, vec![expected_turn_1_full]);
 
     let first_items_page = read_items_page(

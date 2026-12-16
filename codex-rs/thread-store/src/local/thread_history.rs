@@ -20,6 +20,7 @@ mod turn_lookup;
 
 pub(super) use read::list_items;
 pub(super) use read::list_turns;
+pub(super) use read::read_history_head;
 pub(super) use realtime::list_timeline;
 pub(super) use realtime_stream::has_canonical_realtime_session;
 pub(super) use realtime_stream::list_realtime;
@@ -162,6 +163,7 @@ WHERE thread_id = ?
         });
     }
 
+    let mut items_changed = false;
     for projection in projections {
         match projection {
             RolloutProjectionStep::PendingExecCallsChanged(pending) => pending_exec_calls = pending,
@@ -174,6 +176,9 @@ WHERE thread_id = ?
                         ),
                     });
                 }
+                // Mekugi projects approval decisions separately onto existing items.
+                items_changed |= !projection.changes.changed_items.is_empty()
+                    || !projection.changes.item_approvals.is_empty();
                 apply_change_set(
                     &mut transaction,
                     thread_id.as_str(),
@@ -252,9 +257,17 @@ INSERT INTO thread_history_projection_state (
     thread_id,
     next_rollout_byte_offset,
     next_rollout_ordinal,
-    pending_exec_calls
-) VALUES (?, ?, ?, ?)
+    pending_exec_calls,
+    items_revision,
+    items_revision_byte_offset
+) VALUES (?1, ?2, ?3, ?4, hex(randomblob(16)), ?2)
 ON CONFLICT(thread_id) DO UPDATE SET
+    items_revision = CASE
+        WHEN ?5 OR items_revision_byte_offset IS NOT next_rollout_byte_offset
+        THEN excluded.items_revision
+        ELSE items_revision
+    END,
+    items_revision_byte_offset = excluded.next_rollout_byte_offset,
     next_rollout_byte_offset = excluded.next_rollout_byte_offset,
     next_rollout_ordinal = excluded.next_rollout_ordinal,
     pending_exec_calls = excluded.pending_exec_calls
@@ -264,6 +277,7 @@ ON CONFLICT(thread_id) DO UPDATE SET
     .bind(sqlite_integer(next_offset, "rollout byte offset")?)
     .bind(next_ordinal)
     .bind(pending_exec_calls)
+    .bind(items_changed)
     .execute(&mut *transaction)
     .await
     .map_err(thread_history_error)?;
