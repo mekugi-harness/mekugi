@@ -250,7 +250,10 @@ fn capture_only_request_metadata_omits_unbound_calls_and_empty_waits() {
     for enabled in [false, true, false] {
         features.set_enabled(Feature::ExecutedToolCallMetadata, enabled);
         recorder.refresh(&features);
-        let saved = recorder.scope_request_metadata(&mut items);
+        let mut disposable = items.clone();
+        recorder.scope_request_metadata(|| &mut disposable);
+        let saved = recorder.scope_request_metadata_for_reuse(&mut items);
+        assert_eq!(disposable, items);
         assert_eq!(
             items,
             if enabled {
