@@ -69,6 +69,48 @@ fn snapshots() {
 }
 
 #[test]
+fn configured_root_and_fingerprint_are_stable_without_workspace_metadata() -> anyhow::Result<()> {
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+
+    let temp = tempfile::tempdir()?;
+    let cwd = temp.path().canonicalize()?;
+    let output = AbsolutePathBuf::from_absolute_path(cwd.join("output"))?;
+    let profile = PermissionProfile::workspace_write_with(
+        std::slice::from_ref(&output),
+        NetworkSandboxPolicy::Restricted,
+        /*exclude_tmpdir_env_var*/ true,
+        /*exclude_slash_tmp*/ true,
+    );
+    let describe = || {
+        PermissionDescription::new(
+            &profile,
+            AskForApproval::OnRequest,
+            ApprovalPromptContext::new(ApprovalsReviewer::User, ResolvedModelMessages::bundled()),
+            &Policy::empty(),
+            &cwd,
+            /*paths*/ None,
+            /*exec_permission_approvals_enabled*/ false,
+            /*request_permissions_tool_enabled*/ false,
+        )
+    };
+    let before = describe();
+    assert!(
+        before
+            .instructions
+            .body()
+            .expect_text()
+            .contains(output.to_string_lossy().as_ref())
+    );
+
+    std::fs::create_dir_all(output.join(".codex"))?;
+    let after = describe();
+    assert_eq!(after.instructions.body(), before.instructions.body());
+    assert_eq!(after.fingerprint, before.fingerprint);
+    Ok(())
+}
+
+#[test]
 fn approved_prefix_is_rendered_without_reinjecting_permissions() {
     use PreviousSectionState::Known;
 

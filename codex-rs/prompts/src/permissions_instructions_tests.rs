@@ -71,16 +71,18 @@ fn builds_permissions_from_profile() {
         NetworkSandboxPolicy::Enabled,
     );
 
-    let instructions = PermissionsInstructions::from_permission_profile(
-        &permission_profile,
-        AskForApproval::UnlessTrusted,
-        user_approval_context(),
-        &Policy::empty(),
-        &cwd,
-        /*paths*/ None,
-        /*exec_permission_approvals_enabled*/ false,
-        /*request_permissions_tool_enabled*/ false,
-    );
+    let (instructions, without_prefixes) =
+        PermissionsInstructions::with_and_without_approved_prefixes(
+            &permission_profile,
+            AskForApproval::UnlessTrusted,
+            user_approval_context(),
+            &Policy::empty(),
+            &cwd,
+            /*paths*/ None,
+            /*exec_permission_approvals_enabled*/ false,
+            /*request_permissions_tool_enabled*/ false,
+        );
+    assert!(without_prefixes.is_none());
     let text = instructions.body().expect_text();
     assert!(text.contains("`sandbox_mode` is `workspace-write`"));
     assert!(text.contains("Network access is enabled."));
@@ -137,19 +139,21 @@ fn builds_permissions_from_profile_with_executor_denied_reads() {
         NetworkSandboxPolicy::Restricted,
     );
 
-    let instructions = PermissionsInstructions::from_permission_profile(
-        &permission_profile,
-        AskForApproval::OnRequest,
-        ApprovalPromptContext::new(
-            ApprovalsReviewer::AutoReview,
-            ResolvedModelMessages::bundled(),
-        ),
-        &Policy::empty(),
-        &test_path_buf("/unused-local-cwd"),
-        Some(&paths),
-        /*exec_permission_approvals_enabled*/ false,
-        /*request_permissions_tool_enabled*/ false,
-    );
+    let (instructions, without_prefixes) =
+        PermissionsInstructions::with_and_without_approved_prefixes(
+            &permission_profile,
+            AskForApproval::OnRequest,
+            ApprovalPromptContext::new(
+                ApprovalsReviewer::AutoReview,
+                ResolvedModelMessages::bundled(),
+            ),
+            &Policy::empty(),
+            &test_path_buf("/unused-local-cwd"),
+            Some(&paths),
+            /*exec_permission_approvals_enabled*/ false,
+            /*request_permissions_tool_enabled*/ false,
+        );
+    assert!(without_prefixes.is_none());
     let text = instructions.body().expect_text();
     assert!(text.contains("## Denied filesystem reads"));
     assert!(text.contains("Do not request escalation or additional permissions"));

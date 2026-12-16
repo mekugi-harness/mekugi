@@ -1547,6 +1547,33 @@ impl FileSystemSandboxPolicy {
                 .any(|(path, access)| access.can_write() && self.can_write_path(&path, context))
     }
 
+    /// Local writable paths for display only. Execution still uses the complete policy,
+    /// including read-only metadata paths that do not affect the root list.
+    pub fn configured_writable_roots_with_cwd(&self, cwd: &Path) -> Vec<AbsolutePathBuf> {
+        if self.has_full_disk_write_access() {
+            return Vec::new();
+        }
+        let Some(context) = LocalPolicyContext::new(cwd) else {
+            return Vec::new();
+        };
+        let Ok(matching) = self.prepare_local_matching(&context.as_context()) else {
+            return Vec::new();
+        };
+        dedup_absolute_paths(
+            self.resolved_entries_with_cwd(cwd)
+                .into_iter()
+                .filter(|entry| {
+                    entry.access.can_write()
+                        && matching
+                            .can_write_path(&PathUri::from_abs_path(&entry.path))
+                            .unwrap_or(false)
+                })
+                .map(|entry| entry.path)
+                .collect(),
+            /*normalize_effective_paths*/ true,
+        )
+    }
+
     /// Returns writable roots without following attacker-mutable path components.
     ///
     /// Trusted top-level aliases such as `/tmp -> /private/tmp` are still
