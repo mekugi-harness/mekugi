@@ -21,16 +21,19 @@ use codex_app_server_protocol::FuzzyFileSearchSessionUpdateResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_transport::ConnectionId;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 struct FuzzySearchSessionEntry {
     connection_id: ConnectionId,
     session: FuzzyFileSearchSession,
 }
 
+type PendingFuzzySearches = HashMap<(ConnectionId, String), Arc<AtomicBool>>;
+
 #[derive(Clone)]
 pub(crate) struct SearchRequestProcessor {
     outgoing: Arc<OutgoingMessageSender>,
-    pending_fuzzy_searches: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pending_fuzzy_searches: Arc<Mutex<PendingFuzzySearches>>,
     fuzzy_search_sessions: Arc<Mutex<HashMap<String, FuzzySearchSessionEntry>>>,
 }
 
@@ -45,6 +48,8 @@ impl SearchRequestProcessor {
 
     pub(crate) async fn fuzzy_file_search(
         &self,
+        connection_id: ConnectionId,
+        disconnect: &CancellationToken,
         params: FuzzyFileSearchParams,
         mode: FuzzyFileSearchMode,
     ) -> Result<FuzzyFileSearchResponse, JSONRPCErrorError> {
@@ -54,30 +59,27 @@ impl SearchRequestProcessor {
             cancellation_token,
         } = params;
 
-        let cancel_flag = match cancellation_token.clone() {
-            Some(token) => {
-                let mut pending_fuzzy_searches = self.pending_fuzzy_searches.lock().await;
-                // if a cancellation_token is provided and a pending_request exists for
-                // that token, cancel it
-                if let Some(existing) = pending_fuzzy_searches.get(&token) {
-                    existing.store(true, Ordering::Relaxed);
-                }
-                let flag = Arc::new(AtomicBool::new(false));
-                pending_fuzzy_searches.insert(token.clone(), flag.clone());
-                flag
-            }
-            None => Arc::new(AtomicBool::new(false)),
-        };
+        let key = cancellation_token.map(|token| (connection_id, token));
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Some(key) = &key
+            && let Some(existing) = self
+                .pending_fuzzy_searches
+                .lock()
+                .await
+                .insert(key.clone(), cancel_flag.clone())
+        {
+            existing.store(true, Ordering::Relaxed);
+        }
 
         let results = if query.is_empty()
             && !matches!(mode, FuzzyFileSearchMode::WorkspaceIncludingIgnored)
         {
             Vec::new()
         } else {
-            run_fuzzy_file_search(query, roots, cancel_flag.clone(), mode).await
+            run_fuzzy_file_search(query, roots, cancel_flag.clone(), mode, disconnect).await
         };
 
-        if let Some(token) = cancellation_token {
+        if let Some(token) = key {
             let mut pending_fuzzy_searches = self.pending_fuzzy_searches.lock().await;
             if let Some(current_flag) = pending_fuzzy_searches.get(&token)
                 && Arc::ptr_eq(current_flag, &cancel_flag)

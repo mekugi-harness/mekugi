@@ -184,7 +184,7 @@ pub(crate) struct MessageProcessor {
 
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
-    disconnect: CancellationToken,
+    pub(crate) disconnect: CancellationToken,
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
     pub(crate) origin: crate::transport::ConnectionOrigin,
     pub(crate) mcp_event_streams: McpEventStreams,
@@ -1675,13 +1675,12 @@ impl MessageProcessor {
                 let response = self
                     .search_processor
                     .fuzzy_file_search(
+                        connection_id,
+                        &session.disconnect,
                         codex_app_server_protocol::FuzzyFileSearchParams {
                             query,
                             roots: vec![workspace],
-                            cancellation_token: Some(format!(
-                                "thread-files:{:?}:{}",
-                                request_id.connection_id, params.thread_id,
-                            )),
+                            cancellation_token: Some(format!("thread-files:{}", params.thread_id)),
                         },
                         mode,
                     )
@@ -2059,7 +2058,12 @@ impl MessageProcessor {
             }
             ClientRequest::FuzzyFileSearch { params, .. } => self
                 .search_processor
-                .fuzzy_file_search(params, FuzzyFileSearchMode::ExplicitRoots)
+                .fuzzy_file_search(
+                    connection_id,
+                    &session.disconnect,
+                    params,
+                    FuzzyFileSearchMode::ExplicitRoots,
+                )
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::FuzzyFileSearchSessionStart { params, .. } => self

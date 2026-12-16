@@ -55,3 +55,42 @@ async fn connection_closed_drops_only_disconnected_fuzzy_search_sessions() {
 
     processor.connection_closed(conn_b).await;
 }
+
+#[tokio::test]
+async fn disconnected_one_shot_search_does_not_cancel_another_connection() -> anyhow::Result<()> {
+    let (tx, _rx) = mpsc::channel(1);
+    let processor = SearchRequestProcessor::new(Arc::new(OutgoingMessageSender::new(tx)));
+    let root = TempDir::new()?;
+    std::fs::write(root.path().join("readme.md"), "")?;
+    let disconnect = CancellationToken::new();
+    disconnect.cancel();
+    let peer_key = (ConnectionId(2), "token".to_string());
+    let peer_flag = Arc::new(AtomicBool::new(false));
+    processor
+        .pending_fuzzy_searches
+        .lock()
+        .await
+        .insert(peer_key.clone(), peer_flag.clone());
+    for cancellation_token in [None, Some("token".to_string())] {
+        let params = FuzzyFileSearchParams {
+            query: "readme".to_string(),
+            roots: vec![root.path().to_string_lossy().into_owned()],
+            cancellation_token,
+        };
+        let result = processor
+            .fuzzy_file_search(
+                ConnectionId(1),
+                &disconnect,
+                params,
+                FuzzyFileSearchMode::ExplicitRoots,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+        assert!(result.files.is_empty());
+    }
+    assert!(!peer_flag.load(Ordering::Relaxed));
+    let pending = processor.pending_fuzzy_searches.lock().await;
+    assert_eq!(pending.len(), 1);
+    assert!(Arc::ptr_eq(&pending[&peer_key], &peer_flag));
+    Ok(())
+}

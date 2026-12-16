@@ -1186,6 +1186,7 @@ pub async fn run_main_with_transport_options(
                                     continue;
                                 };
                                 daemon_runtime_status.set_connections(connections.len());
+                                connection_state.session.disconnect.cancel();
                                 let stdio_closed = connection_state.origin == ConnectionOrigin::Stdio;
                                 connection_state.session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx
