@@ -1,5 +1,6 @@
 use anyhow::Result;
 use codex_config::Constrained;
+use codex_config::types::McpServerConfig;
 use codex_core::CodexThread;
 use codex_core::EnvironmentConfig;
 use codex_core::TurnInputRequest;
@@ -24,6 +25,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
+use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -52,6 +54,7 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::namespace_child_tool;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
 use pretty_assertions::assert_eq;
@@ -1297,22 +1300,39 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    const MCP_SERVER: &str = "routing_fixture";
+    const MCP_NAMESPACE: &str = "mcp__routing_fixture";
+    const MCP_TOOL: &str = "calendar_list_events";
+    const EXEC_BINDING: &str = "mcp__routing_fixture__calendar_list_events";
+
     let server = responses::start_mock_server().await;
-    let apps = AppsTestServer::mount_searchable(&server).await?;
-    let calendar = vec![SEARCH_CALENDAR_NAMESPACE.to_owned()];
+    // Reuse the local JSON-RPC fixture, not the implicit host-owned Apps registration.
+    let tools = AppsTestServer::mount(&server).await?;
+    let mcp: McpServerConfig = serde_json::from_value(json!({
+        "url": format!("{}/api/codex/ps/mcp", tools.chatgpt_base_url),
+        "enabled_tools": [MCP_TOOL],
+        "required": true,
+    }))?;
+    let direct = vec![MCP_NAMESPACE.to_owned()];
     let cases = [
         (None, false),
-        (Some(calendar.clone()), true),
+        (Some(direct.clone()), true),
         (Some(Vec::new()), false),
-        (Some(calendar), true),
+        (Some(direct), true),
         (None, false),
     ];
     let responses = mount_sse_sequence(&server, completed_response_sequence(cases.len())).await;
-    let test = search_capable_apps_builder(apps.chatgpt_base_url)
+    let test = test_codex()
         .with_model_info_override("gpt-5.5", move |model| {
-            model.use_responses_lite = use_responses_lite
+            model.use_responses_lite = use_responses_lite;
+            model.supports_search_tool = true;
+            model.tool_mode = Some(ToolMode::CodeModeOnly);
         })
-        .with_config(|config| {
+        .with_config(move |config| {
+            config
+                .mcp_servers
+                .set(HashMap::from([(MCP_SERVER.to_owned(), mcp)]))
+                .expect("set fixture MCP server");
             config
                 .features
                 .enable(Feature::CodeModeOnly)
@@ -1322,8 +1342,9 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
                 .enable(Feature::IncrementalTools)
                 .expect("enable incremental tools");
         })
-        .build(&server)
+        .build_with_auto_env(&server)
         .await?;
+    wait_for_mcp_server(&test.codex, MCP_SERVER).await?;
 
     let mut previous_input = Vec::new();
     for (index, (direct_only_tool_namespaces, expect_direct)) in cases.into_iter().enumerate() {
@@ -1346,10 +1367,8 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
         let requests = responses.requests();
         assert_eq!(requests.len(), index + 1);
         let body = requests[index].body_json();
-        let declares_calendar = |item: &Value| {
-            namespace_child_tool(item, SEARCH_CALENDAR_NAMESPACE, SEARCH_CALENDAR_CREATE_TOOL)
-                .is_some()
-        };
+        let declares_tool =
+            |item: &Value| namespace_child_tool(item, MCP_NAMESPACE, MCP_TOOL).is_some();
         if use_responses_lite {
             let input = body["input"].as_array().expect("Responses Lite input");
             assert!(
@@ -1361,14 +1380,12 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
                 appended
                     .iter()
                     .filter(|item| item["type"] == "additional_tools")
-                    .any(declares_calendar),
+                    .any(declares_tool),
                 expect_direct,
-                "calendar declaration on turn {index}",
+                "fixture tool declaration on turn {index}",
             );
             if index > 0 && !expect_direct {
-                let deferred = format!(
-                    "- {SEARCH_CALENDAR_NAMESPACE}.{SEARCH_CALENDAR_CREATE_TOOL} → mcp__codex_apps__calendar_create_event"
-                );
+                let deferred = format!("- {MCP_NAMESPACE}.{MCP_TOOL} → {EXEC_BINDING}");
                 assert!(
                     appended.iter().any(|item| {
                         item["role"] == "developer"
@@ -1377,18 +1394,19 @@ async fn code_mode_refreshes_direct_tool_routing_between_turns(
                                     && text.lines().any(|line| line == deferred)
                             })
                     }),
-                    "missing calendar deferral on turn {index}"
+                    "missing fixture tool deferral on turn {index}"
                 );
             }
             previous_input.clone_from(input);
         } else {
             assert_eq!(
-                declares_calendar(&body),
+                declares_tool(&body),
                 expect_direct,
-                "calendar exposure on turn {index}"
+                "fixture tool exposure on turn {index}"
             );
         }
     }
+    test.codex.shutdown_and_wait().await?;
     Ok(())
 }
 
