@@ -22,6 +22,7 @@ use crate::tools::handlers::multi_agents_v2::ListAgentsHandler as ListAgentsHand
 use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
 use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
 use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
+use codex_code_mode::CodeModeToolResult;
 use codex_features::Feature;
 use codex_login::CodexAuth;
 use codex_model_provider_info::built_in_model_providers;
@@ -715,7 +716,14 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
         ))
         .await
         .expect("list_agents should succeed");
+    let code_mode_result = output.code_mode_result(&function_payload(json!({})));
     let (content, success) = expect_text_output(output);
+    assert_eq!(
+        code_mode_result,
+        CodeModeToolResult::Json(
+            serde_json::from_str(&content).expect("list_agents result should be json")
+        )
+    );
     let result: ListAgentsResult =
         serde_json::from_str(&content).expect("list_agents result should be json");
 
