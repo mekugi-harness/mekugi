@@ -1297,3 +1297,94 @@ fn catalog_preserves_report_when_no_fragment_fits_budget() {
             .is_none()
     );
 }
+
+#[test]
+fn grouped_catalog_preserves_visible_routes_and_exact_plugin_identity() {
+    let plugin = |name: &str, remote: &str, description: &str| {
+        let mut skill = entry(name, "Repeated child summary", None)
+            .with_plugin_id(Some("tools@market".into()))
+            .with_remote_plugin_id(Some(remote.into()));
+        skill.plugin_description = Some(description.into());
+        skill
+    };
+    let mut other = plugin("other", "v1", "Another authority");
+    other.authority.id = "other".into();
+    let catalog = SkillCatalog {
+        entries: vec![
+            plugin("a", "v1", "Active summary"),
+            entry("b", "Standalone summary", None),
+            plugin("c", "v1", "Active summary"),
+            plugin("d", "v2", "Replacement summary"),
+            plugin("denied", "v1", "Never").disabled(),
+            plugin("private", "v1", "Never").hidden_from_prompt(),
+            other,
+        ],
+        ..SkillCatalog::default()
+    };
+    let render = |policy| {
+        PreparedSkillCatalog::new(&catalog, policy)
+            .render(SkillMetadataBudget::Characters(8000), false)
+            .expect("listing")
+            .skill_lines
+            .join("\n")
+    };
+    let base = SkillCatalogRenderPolicy::CORE_COMPATIBLE;
+    assert_eq!(
+        render(base),
+        render(base.with_layout(SkillCatalogLayout::Legacy))
+    );
+    assert_eq!(render(base).matches("Repeated child summary").count(), 4);
+    let grouped = base.with_layout(SkillCatalogLayout::Descriptions);
+    let body = render(grouped);
+    assert_eq!(body.matches("- Plugin tools@market").count(), 3);
+    assert_eq!(body.matches("Active summary").count(), 1);
+    assert!(body.contains("Replacement summary"));
+    assert!(body.contains("Another authority"));
+    assert!(body.contains("Standalone summary"));
+    assert!(!body.contains("Repeated child summary"));
+    assert!(!body.contains("private"));
+    assert!(!body.contains("denied"));
+    assert!(body.contains("(file: /skills/a/SKILL.md)\n  - (file: /skills/c/SKILL.md)"));
+    let named = render(base.with_layout(SkillCatalogLayout::DescriptionsAndNames));
+    assert!(named.contains("- a: (file: /skills/a/SKILL.md)"));
+    let pathless = render(
+        grouped
+            .with_pathless_host_skills(true)
+            .with_omitted_descriptions(true),
+    );
+    assert!(pathless.contains("  - a\n  - c"));
+    assert!(!pathless.contains("summary"));
+    assert!(!pathless.contains("SKILL.md"));
+}
+
+#[test]
+fn grouped_catalog_budgets_whole_locators_before_names_and_unicode_metadata() {
+    let mut skill =
+        entry("long-child-name", "irrelevant", None).with_plugin_id(Some("tools@market".into()));
+    skill.plugin_description = Some("工具目錄".repeat(10));
+    let catalog = SkillCatalog {
+        entries: vec![skill],
+        ..SkillCatalog::default()
+    };
+    let prepared = PreparedSkillCatalog::new(
+        &catalog,
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE
+            .with_layout(SkillCatalogLayout::DescriptionsAndNames),
+    );
+    for limit in 0..200 {
+        for budget in [
+            SkillMetadataBudget::Characters(limit),
+            SkillMetadataBudget::Tokens(limit),
+        ] {
+            let listing = prepared.render(budget, false).expect("listing");
+            assert!(listing.metadata_cost(budget, false) <= limit);
+            let text = listing.skill_lines.join("\n");
+            assert_eq!(listing.report.total_count, 1);
+            if listing.report.included_count == 1 {
+                assert!(text.contains("(file: /skills/long-child-name/SKILL.md)"));
+            } else {
+                assert!(text.is_empty());
+            }
+        }
+    }
+}

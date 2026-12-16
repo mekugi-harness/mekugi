@@ -4333,3 +4333,72 @@ async fn production_turn_host_paths_follow_code_mode_exposure(
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_turn_groups_only_visible_plugin_skills_once() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let responses = responses::mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
+            sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    let codex_home = Arc::new(TempDir::new()?);
+    let root = codex_home.path().join("plugins/cache/test/sample/local");
+    std::fs::create_dir_all(root.join(".codex-plugin"))?;
+    std::fs::write(
+        root.join(".codex-plugin/plugin.json"),
+        r#"{"name":"sample","description":"Shared plugin description"}"#,
+    )?;
+    write_host_skills(
+        &root,
+        &[
+            ("first", "Do not repeat this summary."),
+            ("hidden-child", "Hidden skill."),
+            ("second", "Do not repeat this summary."),
+        ],
+    )?;
+    let agents = root.join("skills/hidden-child/agents");
+    std::fs::create_dir_all(&agents)?;
+    std::fs::write(
+        agents.join("openai.yaml"),
+        "policy:\n  allow_implicit_invocation: false\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("config.toml"),
+        r#"
+[features]
+plugins = true
+[plugins."sample@test"]
+enabled = true
+[skills]
+catalog_layout = "descriptions"
+"#,
+    )?;
+    let (extensions, _events) = catalog_extensions(SkillCatalog::default(), true);
+    let mut builder = test_codex()
+        .with_home(Arc::clone(&codex_home))
+        .with_extensions(extensions)
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing());
+    let test = builder.build_with_auto_env(&server).await?;
+    test.submit_turn("Inspect the available skills.").await?;
+    test.submit_turn("Check again.").await?;
+    let body = responses
+        .last_request()
+        .expect("second turn")
+        .message_input_texts("developer")
+        .join("\n");
+    assert_eq!(
+        body.matches("- Plugin sample@test: Shared plugin description")
+            .count(),
+        1,
+        "{body}"
+    );
+    assert!(body.contains("/first/SKILL.md") || body.contains("sample:first"));
+    assert!(body.contains("/second/SKILL.md") || body.contains("sample:second"));
+    assert!(!body.contains("Do not repeat this summary."));
+    assert!(!body.contains("hidden-child"));
+    Ok(())
+}

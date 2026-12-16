@@ -192,6 +192,8 @@ pub struct SkillCatalogEntry {
     pub id: SkillPackageId,
     pub authority: SkillAuthority,
     pub(crate) host_read_name: Option<String>,
+    /// Only populated on the host catalog copy used for rendering.
+    pub(crate) plugin_description: Option<String>,
     pub name: String,
     pub description: String,
     pub short_description: Option<String>,
@@ -224,6 +226,7 @@ impl SkillCatalogEntry {
             id,
             authority,
             host_read_name: None,
+            plugin_description: None,
             name: name.into(),
             description: description.into(),
             short_description: None,

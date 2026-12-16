@@ -738,6 +738,9 @@ pub struct Config {
     /// Optional token budget override for the available-skills catalog.
     pub skill_max_context_tokens: Option<NonZeroUsize>,
 
+    /// Explicit local presentation for the automatic skills catalog.
+    pub skill_catalog_layout: codex_config::SkillCatalogLayout,
+
     /// Whether cloud skills are discovered and exposed to the model.
     pub cloud_skill_enabled: bool,
 
@@ -4277,6 +4280,7 @@ impl Config {
             .as_ref()
             .and_then(|skills| skills.include_instructions)
             .unwrap_or(true);
+        let skill_catalog_layout = cfg.skills.as_ref().and_then(|s| s.catalog_layout).unwrap_or_default();
         let skill_max_context_tokens = cfg
             .skills
             .as_ref()
@@ -4622,6 +4626,7 @@ impl Config {
             include_apps_instructions,
             include_skill_instructions,
             skill_max_context_tokens,
+            skill_catalog_layout,
             cloud_skill_enabled,
             orchestrator_mcp_enabled,
             include_environment_context,

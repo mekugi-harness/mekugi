@@ -70,6 +70,12 @@ pub use telemetry::record_plugin_turn_usage;
 /// The finalized tool router exposes skills.read on this step and name-only rows are requested.
 pub struct PathlessHostSkills;
 
+/// Turn-local rendering input. Host descriptions never describe another authority.
+pub struct GroupedSkills {
+    pub layout: codex_config::SkillCatalogLayout,
+    pub host_descriptions: std::collections::HashMap<(String, Option<String>), String>,
+}
+
 /// Sandboxed host skill reads captured for one model step.
 pub struct HostSkillsRead {
     pub file_system: Arc<dyn ExecutorFileSystem>,

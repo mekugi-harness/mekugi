@@ -22,6 +22,7 @@ use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillSourceKind;
 use crate::catalog_delta::CatalogSkill;
 use crate::catalog_delta::GrantStatus;
+use crate::catalog_delta::PluginUpdate;
 use crate::catalog_delta::SkillEntrySnapshot;
 use crate::catalog_prompt::SkillPromptKind;
 
@@ -108,18 +109,28 @@ impl<'a> PreparedSkillCatalog<'a> {
             .map(|line| {
                 let id = line.catalog_id();
                 let entry = line.entry;
-                let fingerprint = blake3::hash(
+                let fingerprint_data = if let Some(plugin) = line.plugin {
+                    serde_json::json!([
+                        "plugin",
+                        plugin.id,
+                        entry.remote_plugin_id,
+                        plugin.show_name,
+                        line.name,
+                        line.description,
+                        entry.main_prompt.as_str(),
+                        line.locator,
+                    ])
+                } else {
                     serde_json::json!([
                         line.name,
                         line.description,
                         entry.main_prompt.as_str(),
                         line.locator,
                     ])
-                    .to_string()
-                    .as_bytes(),
-                )
-                .to_hex()
-                .to_string();
+                };
+                let fingerprint = blake3::hash(fingerprint_data.to_string().as_bytes())
+                    .to_hex()
+                    .to_string();
                 let locator = entry.unaliased_locator();
                 let root = self
                     .alias_plan
@@ -148,11 +159,20 @@ impl<'a> PreparedSkillCatalog<'a> {
                             shown,
                             grant: granted.then_some(GrantStatus::Active),
                         },
+                        plugin: line.plugin.map(|plugin| PluginUpdate {
+                            key: (
+                                entry.authority.clone(),
+                                plugin.id.to_owned(),
+                                entry.remote_plugin_id.clone(),
+                            ),
+                            child: format!("  {}", line.child_route(plugin.show_name)),
+                            minimum: line.child_route(false),
+                        }),
                         line: line.render_full(),
                         host_path_line: (shown
                             && entry.authority.kind == SkillSourceKind::Host
                             && !line.host_name_only)
-                            .then(|| line.render_minimum()),
+                            .then(|| line.child_route(true)),
                         root,
                     },
                 )

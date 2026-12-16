@@ -457,6 +457,7 @@ enabled = false
     assert_eq!(
         cfg.skills,
         Some(SkillsConfig {
+            catalog_layout: None,
             bundled: Some(BundledSkillsConfig { enabled: false }),
             include_instructions: Some(false),
             max_context_tokens: std::num::NonZeroUsize::new(1_200),
@@ -12435,4 +12436,30 @@ async fn mekugi_disables_codex_feedback() -> anyhow::Result<()> {
     .await?;
     assert!(!config.feedback_enabled);
     Ok(())
+}
+
+#[test]
+fn skill_catalog_layout_is_local_and_defaults_to_legacy() {
+    use codex_config::SkillCatalogLayout;
+    for (value, expected) in [
+        ("", SkillCatalogLayout::Legacy),
+        ("catalog_layout = 'legacy'", SkillCatalogLayout::Legacy),
+        (
+            "catalog_layout = 'descriptions'",
+            SkillCatalogLayout::Descriptions,
+        ),
+        (
+            "catalog_layout = 'descriptions_and_names'",
+            SkillCatalogLayout::DescriptionsAndNames,
+        ),
+    ] {
+        let cfg: ConfigToml = toml::from_str(&format!("[skills]\n{value}")).expect("local layout");
+        assert_eq!(
+            cfg.skills
+                .and_then(|skills| skills.catalog_layout)
+                .unwrap_or_default(),
+            expected
+        );
+    }
+    assert!(toml::from_str::<ConfigToml>("[skills]\ncatalog_layout = 'auto'").is_err());
 }

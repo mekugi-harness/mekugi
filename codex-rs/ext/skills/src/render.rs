@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
+use codex_config::SkillCatalogLayout;
 use codex_protocol::protocol::SkillScope;
 use codex_utils_string::approx_token_count;
 use codex_utils_string::take_bytes_at_char_boundary;
@@ -19,6 +20,9 @@ use crate::catalog_prompt::SkillPromptKind;
 use crate::catalog_prompt::render_available_skills_body;
 use crate::fragments::AvailableSkillsInstructions;
 use crate::host_aliases::shared_host_alias_roots;
+
+#[path = "render_grouped.rs"]
+mod grouped;
 
 const DEFAULT_SKILL_METADATA_CHAR_BUDGET: usize = 8_000;
 const MAX_CONFIGURED_SKILL_METADATA_TOKEN_BUDGET: usize = 10_000;
@@ -41,6 +45,7 @@ enum SkillCatalogRenderStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SkillCatalogRenderPolicy {
+    pub(crate) layout: SkillCatalogLayout,
     style: SkillCatalogRenderStyle,
     pathless_host_skills: bool,
     omit_descriptions: bool,
@@ -48,20 +53,31 @@ pub(crate) struct SkillCatalogRenderPolicy {
 
 impl SkillCatalogRenderPolicy {
     pub(crate) const CORE_COMPATIBLE: Self = Self {
+        layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::CoreCompatible,
         pathless_host_skills: false,
         omit_descriptions: false,
     };
     pub(crate) const EXTENSION_COMPATIBLE: Self = Self {
+        layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::ExtensionCompatible,
         pathless_host_skills: false,
         omit_descriptions: false,
     };
     pub(crate) const DISCOVERY_V2: Self = Self {
+        layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::DiscoveryV2,
         pathless_host_skills: false,
         omit_descriptions: false,
     };
+
+    pub(crate) fn with_layout(self, layout: SkillCatalogLayout) -> Self {
+        Self { layout, ..self }
+    }
+
+    pub(crate) fn grouped(self) -> bool {
+        self.layout != SkillCatalogLayout::Legacy
+    }
 
     pub(crate) fn with_omitted_descriptions(self, omit_descriptions: bool) -> Self {
         Self {
@@ -253,6 +269,7 @@ struct SkillLine<'a> {
     locator: String,
     host_name_only: bool,
     locator_kind: &'static str,
+    plugin: Option<grouped::PluginRow<'a>>,
 }
 
 impl<'a> SkillLine<'a> {
@@ -266,11 +283,34 @@ impl<'a> SkillLine<'a> {
         policy: SkillCatalogRenderPolicy,
         locator: String,
     ) -> Self {
-        let description = policy.description(entry);
+        let plugin = entry
+            .plugin_id
+            .as_deref()
+            .filter(|id| {
+                policy.grouped()
+                    && !id.is_empty()
+                    && id.len() <= MAX_SKILL_NAME_BYTES
+                    && !id.contains(char::is_control)
+            })
+            .map(|id| grouped::PluginRow {
+                id,
+                heading: true,
+                show_name: policy.layout == SkillCatalogLayout::DescriptionsAndNames,
+            });
+        let description = if plugin.is_some() {
+            if policy.omit_descriptions {
+                ""
+            } else {
+                entry.plugin_description.as_deref().unwrap_or_default()
+            }
+        } else {
+            policy.description(entry)
+        };
         let host_name_only =
             policy.pathless_host_skills && entry.authority.kind == SkillSourceKind::Host;
         Self {
             entry,
+            plugin,
             name: if host_name_only {
                 entry.host_read_name.as_deref().unwrap_or(&entry.name)
             } else {
@@ -330,10 +370,35 @@ impl<'a> SkillLine<'a> {
         self.render_with_description(&self.description[..end])
     }
 
+    fn child_route(&self, show_name: bool) -> String {
+        let name = self.name;
+        let locator = self.locator.as_str();
+        let locator_kind = self.locator_kind;
+        if self.host_name_only {
+            format!("- {name}")
+        } else if show_name {
+            format!("- {name}: ({locator_kind}: {locator})")
+        } else {
+            format!("- ({locator_kind}: {locator})")
+        }
+    }
+
     fn render_with_description(&self, description: &str) -> String {
         let name = self.name;
         let locator = self.locator.as_str();
         let locator_kind = self.locator_kind;
+        if let Some(plugin) = self.plugin {
+            let child = self.child_route(plugin.show_name);
+            if !plugin.heading {
+                return format!("  {child}");
+            }
+            let id = plugin.id;
+            return if description.is_empty() {
+                format!("- Plugin {id}\n  {child}")
+            } else {
+                format!("- Plugin {id}: {description}\n  {child}")
+            };
+        }
         if self.host_name_only {
             if description.is_empty() {
                 format!("- {name}")
@@ -375,7 +440,11 @@ impl DescriptionBudgetLine {
 
         let mut prefix_chars = 0usize;
         let mut prefix_bytes = 0usize;
-        let separator = if line.host_name_only { 2 } else { 1 };
+        let separator = if line.host_name_only || line.plugin.is_some() {
+            2
+        } else {
+            1
+        };
         for ch in line.description.chars() {
             prefix_chars = prefix_chars.saturating_add(1);
             prefix_bytes = prefix_bytes.saturating_add(ch.len_utf8());
@@ -405,9 +474,11 @@ enum SkillLineAllocation {
 }
 
 fn render_skill_lines(
-    skill_lines: Vec<SkillLine<'_>>,
+    mut skill_lines: Vec<SkillLine<'_>>,
     budget: SkillMetadataBudget,
 ) -> RenderedSkillLines {
+    grouped::group_rows(&mut skill_lines);
+    grouped::reserve_routes(&mut skill_lines, budget);
     let allocations = allocate_skill_lines(&skill_lines, budget);
     render_allocated_skill_lines(&skill_lines, &allocations)
 }
@@ -790,8 +861,14 @@ fn render_combined_lines(
     let executor_end = executor.skills.len();
     let cloud_end = executor_end.saturating_add(cloud.skills.len());
     let mut lines = executor.skills;
-    lines.extend(cloud.skills);
-    lines.extend(host.skills);
+    let mut cloud_lines = cloud.skills;
+    let mut host_lines = host.skills;
+    grouped::group_rows(&mut lines);
+    grouped::group_rows(&mut cloud_lines);
+    grouped::group_rows(&mut host_lines);
+    lines.extend(cloud_lines);
+    lines.extend(host_lines);
+    grouped::reserve_routes(&mut lines, budget);
     let mut allocations = allocate_skill_lines(&lines, budget);
     let omission_marker =
         reserve_non_host_omission_marker(&lines, executor_end, cloud_end, budget, &mut allocations);

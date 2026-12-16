@@ -52,7 +52,16 @@ pub(crate) struct SkillEntrySnapshot {
     pub(crate) grant: Option<GrantStatus>,
 }
 
+type PluginKey = (crate::catalog::SkillAuthority, String, Option<String>);
+
+pub(crate) struct PluginUpdate {
+    pub(crate) key: PluginKey,
+    pub(crate) child: String,
+    pub(crate) minimum: String,
+}
+
 pub(crate) struct CatalogSkill {
+    pub(crate) plugin: Option<PluginUpdate>,
     pub(crate) snapshot: SkillEntrySnapshot,
     pub(crate) line: String,
     pub(crate) host_path_line: Option<String>,
@@ -228,6 +237,7 @@ fn build_catalog_update(
         }
     };
     let mut draft = UpdateDraft {
+        last_plugin: None,
         message,
         skill_lines: Vec::new(),
         root_lines: Vec::new(),
@@ -330,6 +340,7 @@ enum CatalogMessage {
 }
 
 struct UpdateDraft {
+    last_plugin: Option<PluginKey>,
     message: CatalogMessage,
     skill_lines: Vec<String>,
     root_lines: Vec<String>,
@@ -343,7 +354,11 @@ impl UpdateDraft {
         remaining: &mut SkillMetadataBudget,
         restored_path: Option<&str>,
     ) -> bool {
-        let line = restored_path.unwrap_or(&skill.line);
+        let plugin = skill.plugin.as_ref().filter(|_| restored_path.is_none());
+        let mut line = match plugin {
+            Some(row) if self.last_plugin.as_ref() == Some(&row.key) => row.child.as_str(),
+            _ => restored_path.unwrap_or(&skill.line),
+        };
         let new_mapping = skill
             .root
             .as_ref()
@@ -351,38 +366,49 @@ impl UpdateDraft {
                 snapshot.roots.get(&root.name).map(String::as_str) != Some(root.value.as_ref())
             })
             .map(|root| (root, root.line()));
-        let cost = CatalogUsage::measure(|budget| {
-            let mut cost = metadata_line_cost(budget, line);
-            if let CatalogMessage::Update { heading } = &self.message
-                && self.skill_lines.is_empty()
-            {
-                cost += budget.cost(heading) + budget.cost(SKILLS_HEADING);
+        let measure = |line: &str| {
+            CatalogUsage::measure(|budget| {
+                let mut cost = metadata_line_cost(budget, line);
+                if let CatalogMessage::Update { heading } = &self.message
+                    && self.skill_lines.is_empty()
+                {
+                    cost += budget.cost(heading) + budget.cost(SKILLS_HEADING);
+                }
+                if let Some((_, line)) = &new_mapping {
+                    cost += match &self.message {
+                        CatalogMessage::FirstListing {
+                            prompt,
+                            include_usage,
+                        } if self.root_lines.is_empty() => aliased_metadata_overhead_cost(
+                            budget,
+                            *prompt,
+                            std::slice::from_ref(line),
+                            *include_usage,
+                        ),
+                        CatalogMessage::Update { .. } if self.root_lines.is_empty() => {
+                            budget.cost(ROOTS_HEADING) + metadata_line_cost(budget, line)
+                        }
+                        CatalogMessage::FirstListing { .. } | CatalogMessage::Update { .. } => {
+                            metadata_line_cost(budget, line)
+                        }
+                    };
+                }
+                cost
+            })
+        };
+        let mut cost = measure(line);
+        let mut next_plugin = plugin.map(|row| row.key.clone());
+        if restored_path.is_none() && cost.cost(*remaining) > remaining.limit() {
+            let Some(row) = plugin else { return false };
+            line = &row.minimum;
+            cost = measure(line);
+            if cost.cost(*remaining) > remaining.limit() {
+                return false;
             }
-            if let Some((_, line)) = &new_mapping {
-                cost += match &self.message {
-                    CatalogMessage::FirstListing {
-                        prompt,
-                        include_usage,
-                    } if self.root_lines.is_empty() => aliased_metadata_overhead_cost(
-                        budget,
-                        *prompt,
-                        std::slice::from_ref(line),
-                        *include_usage,
-                    ),
-                    CatalogMessage::Update { .. } if self.root_lines.is_empty() => {
-                        budget.cost(ROOTS_HEADING) + metadata_line_cost(budget, line)
-                    }
-                    CatalogMessage::FirstListing { .. } | CatalogMessage::Update { .. } => {
-                        metadata_line_cost(budget, line)
-                    }
-                };
-            }
-            cost
-        });
-        let charge = cost.cost(*remaining);
-        if restored_path.is_none() && charge > remaining.limit() {
-            return false;
+            next_plugin = None;
         }
+        self.last_plugin = next_plugin;
+        let charge = cost.cost(*remaining);
         *remaining = remaining.with_limit(remaining.limit().saturating_sub(charge));
         snapshot.usage.tokens += cost.tokens;
         snapshot.usage.characters += cost.characters;
