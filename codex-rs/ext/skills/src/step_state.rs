@@ -3,6 +3,7 @@
 use crate::aliases::SkillCatalogAliases;
 use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalog;
+use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillSourceKind;
 use crate::catalog::merge_catalogs;
 use schemars::JsonSchema;
@@ -73,26 +74,32 @@ impl SkillStepCatalog {
         }
     }
 
+    pub(crate) fn entries_for(
+        &self,
+        authority: SkillToolAuthoritySelector,
+    ) -> impl Iterator<Item = &SkillCatalogEntry> + Clone {
+        self.merged
+            .entries
+            .iter()
+            .filter(move |entry| authority.matches(&entry.authority))
+    }
+
+    pub(crate) fn warnings_for(&self, authority: SkillToolAuthoritySelector) -> &[String] {
+        match authority {
+            SkillToolAuthoritySelector::Cloud => self.cloud_warnings.as_deref().unwrap_or_default(),
+            SkillToolAuthoritySelector::Executor => &self.executor_warnings,
+        }
+    }
+
     /// Selects one authority from the prepared catalog without consulting thread state.
     pub(crate) fn select_from_catalog(
         &self,
         authority: SkillToolAuthoritySelector,
     ) -> SkillCatalog {
-        let entries = self
-            .merged
-            .entries
-            .iter()
-            .filter(|entry| authority.matches(&entry.authority))
-            .cloned()
-            .collect();
-        let warnings = match authority {
-            SkillToolAuthoritySelector::Cloud => self.cloud_warnings.clone().unwrap_or_default(),
-            SkillToolAuthoritySelector::Executor => self.executor_warnings.clone(),
-        };
         SkillCatalog {
             is_partial: self.merged.is_partial,
-            entries,
-            warnings,
+            entries: self.entries_for(authority).cloned().collect(),
+            warnings: self.warnings_for(authority).to_vec(),
         }
     }
 }
