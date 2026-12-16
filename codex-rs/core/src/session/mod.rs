@@ -3971,6 +3971,7 @@ impl Session {
             .map(|envelope| envelope.item.clone())
             .collect::<Vec<_>>();
         let mut progress_deliveries = Vec::new();
+        let mut pending_handoff = None;
         {
             let mut state = self.state.lock().await;
             // Resolve a compact reply at the same boundary as its ordinary user input.
@@ -4022,7 +4023,7 @@ impl Session {
                         });
                 }
             }
-            if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
+            if let Some(RealtimeRecord::Handoff(prepared)) = realtime {
                 let envelope = if let Some(cached) = &prepared.cached_envelope {
                     cached.clone()
                 } else {
@@ -4033,7 +4034,7 @@ impl Session {
                     };
                     envelope.clone()
                 };
-                let envelope = self
+                let (envelope, guard) = self
                     .record_realtime_handoff_input(
                         &mut state,
                         &turn_context.sub_id,
@@ -4043,6 +4044,7 @@ impl Session {
                         policy,
                     )
                     .await?;
+                pending_handoff = Some((prepared, guard));
                 if realtime_initial_settings {
                     state.take_initial_settings_pending();
                 }
@@ -4101,8 +4103,9 @@ impl Session {
                 codex_protocol::feature_use::FeatureUseEvent::ProgressDelivered,
             );
         }
-        if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
-            self.finish_realtime_handoff(prepared, &items[0]).await;
+        if let Some((prepared, guard)) = pending_handoff {
+            self.finish_realtime_handoff(prepared, &items[0], guard)
+                .await;
         } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
             let settings_guard =
                 if has_user_turn_boundary && self.reference_context_item().await.is_none() {
