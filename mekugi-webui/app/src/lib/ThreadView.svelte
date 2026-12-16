@@ -305,7 +305,8 @@
     if (!closing || !restore) return;
     await tick();
     if (panel || !inspectorHeader?.isConnected) return;
-    if (opener?.isConnected && opener.getClientRects().length) opener.focus();
+    if (opener?.isConnected && opener.getClientRects().length)
+      opener.focus({ preventScroll: true });
     if (document.activeElement === document.body) {
       const target =
         inspectorHeader.querySelector<HTMLButtonElement>(`[data-inspector-trigger="${closing}"]`) ??

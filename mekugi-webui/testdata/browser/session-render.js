@@ -501,11 +501,26 @@ async (page) => {
   await tabs.getByRole("tab", { name: "Agents", selected: true }).waitFor();
   await page.keyboard.press("Escape");
   await tabs.waitFor({ state: "hidden" });
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.locator("[data-entry]").filter({ has: reply }).getByRole("button", { name: "Details", exact: true }).click();
+  await page.setViewportSize({ width: 1920, height: 720 });
+  const opener = page.locator("[data-entry]").filter({ has: reply })
+    .getByRole("button", { name: "Details", exact: true });
+  await opener.press("Enter");
   await tabs.getByRole("tab", { name: "Changes" }).click();
   await tabs.getByRole("tab", { name: "Details" }).click();
-  await page.locator("#activity-details").getByRole("button", { name: "Close details" }).click();
+  // Read an earlier row while Details is docked. Returning keyboard focus
+  // to the original action must not scroll the reader back to that reply.
+  await progress.evaluate((row) => row.scrollIntoView({ block: "start" }));
+  if (await opener.evaluate((button) => button.getBoundingClientRect().top < innerHeight))
+    throw new Error("Details opener should be off screen before dismissal");
+  const before = await progress.evaluate((row) => row.getBoundingClientRect().top);
+  const closeDetails = page.locator("#activity-details").getByRole("button", { name: "Close details" });
+  await closeDetails.press("Enter");
+  await closeDetails.waitFor({ state: "detached" });
+  if (!await opener.evaluate((button) => button === document.activeElement))
+    throw new Error("Closing Details did not restore focus to the reply");
+  const after = await progress.evaluate((row) => row.getBoundingClientRect().top);
+  if (Math.abs(after - before) > 1)
+    throw new Error("Closing Details moved the reading position from " + before + " to " + after);
   await page.setViewportSize({ width: 390, height: 844 });
   // Stream two fences in distinct paints. Per-block actions belong to settled text;
   // whole-response actions and code remain usable throughout.
