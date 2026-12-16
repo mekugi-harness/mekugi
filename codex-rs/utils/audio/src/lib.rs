@@ -18,9 +18,14 @@ use std::sync::OnceLock;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::TrackType;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_WAVE;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use tracing::warn;
+
+mod wav;
+
+pub use wav::wav_duration_seconds;
 
 const AUDIO_PROCESSING_ERROR_PLACEHOLDER: &str =
     "audio content omitted because it could not be processed";
@@ -296,6 +301,10 @@ fn audio_duration_seconds(canonical_mime: &str, bytes: &[u8]) -> Option<f64> {
             .time_base
             .zip(format.media_info().duration)
     });
+    // FFmpeg cannot fill in the lengths when writing a WAV to a pipe.
+    if timing.is_none() && format.format_info().format == FORMAT_ID_WAVE {
+        return wav::streamed_duration_seconds(bytes);
+    }
     let (time_base, duration) = timing?;
     let duration_seconds =
         duration.get() as f64 * f64::from(time_base.numer.get()) / f64::from(time_base.denom.get());
