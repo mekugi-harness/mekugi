@@ -768,6 +768,7 @@ async fn start_listener(
                         }
                         mcp_result_ids.push(call.call_id.clone());
                         (mcp_result_ids.len() == THREAD_ITEMS_MAX_LIMIT).then(|| ThreadItemsReadParams {
+                            defer_images: false,
                             thread_id: conversation_id.to_string(),
                             turn_id: mcp_turn_id.clone(),
                             item_ids: std::mem::take(&mut mcp_result_ids),
@@ -1663,6 +1664,7 @@ async fn read_evicted_items(
     ids: &[HistoryItemId<'_>],
 ) -> Result<codex_app_server_protocol::ThreadItemsReadResponse, JSONRPCErrorError> {
     let params = ThreadItemsReadParams {
+        defer_images: false,
         thread_id: thread_id.to_string(),
         turn_id: turn_id.to_owned(),
         item_ids: ids.iter().map(|id| id.0.to_string()).collect(),

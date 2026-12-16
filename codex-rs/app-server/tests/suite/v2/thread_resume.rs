@@ -3091,6 +3091,7 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns(compacted: b
 
     let turns_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id,
             cursor: None,
             limit: Some(1),
@@ -3216,6 +3217,7 @@ async fn cold_paginated_resume_omits_usage_when_its_turn_is_ambiguous(
     assert!(thread.turns.is_empty());
     let turns_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id,
             cursor: None,
             limit: Some(1),

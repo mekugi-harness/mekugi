@@ -420,6 +420,7 @@ async fn thread_read_preserves_file_id_and_root_from_completed_turn(
     );
     let page_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id,
             cursor: None,
             limit: Some(1),
@@ -527,6 +528,7 @@ async fn paginated_stored_thread_routes_projected_turns() -> Result<()> {
 
     let turns_list_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id.clone(),
             cursor: None,
             limit: None,
@@ -580,6 +582,7 @@ async fn thread_turns_list_can_page_backward_and_forward() -> Result<()> {
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id.clone(),
             cursor: None,
             limit: Some(2),
@@ -603,6 +606,7 @@ async fn thread_turns_list_can_page_backward_and_forward() -> Result<()> {
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id.clone(),
             cursor: Some(next_cursor),
             limit: Some(10),
@@ -618,6 +622,7 @@ async fn thread_turns_list_can_page_backward_and_forward() -> Result<()> {
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id,
             cursor: Some(backwards_cursor),
             limit: Some(10),
@@ -1071,6 +1076,7 @@ async fn thread_turns_list_reads_store_history_without_rollout_path() -> Result<
         .request(ClientRequest::ThreadTurnsList {
             request_id: RequestId::Integer(1),
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor: None,
                 limit: Some(10),
@@ -1500,6 +1506,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
 
     let turns_list_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id.clone(),
             cursor: None,
             limit: Some(2),
@@ -1569,6 +1576,7 @@ async fn thread_turns_list_rejects_cursor_when_anchor_turn_is_rolled_back() -> R
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id.clone(),
             cursor: None,
             limit: Some(2),
@@ -1589,6 +1597,7 @@ async fn thread_turns_list_rejects_cursor_when_anchor_turn_is_rolled_back() -> R
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: conversation_id,
             cursor: Some(backwards_cursor),
             limit: Some(10),
@@ -1941,6 +1950,7 @@ async fn thread_turns_list_rejects_unmaterialized_loaded_thread() -> Result<()> 
 
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread.id,
             cursor: None,
             limit: None,
@@ -2045,6 +2055,7 @@ async fn thread_items_list_and_read_restore_saved_command_labels() -> Result<()>
         .request(|request_id| ClientRequest::ThreadItemsRead {
             request_id,
             params: ThreadItemsReadParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 turn_id: "turn".to_string(),
                 item_ids: vec!["batch".to_string()],
@@ -2069,6 +2080,151 @@ async fn thread_items_list_and_read_restore_saved_command_labels() -> Result<()>
     assert_eq!(wire["status"], "completed");
     assert_eq!(wire["exitCode"], 0);
     assert_eq!(wire["aggregatedOutput"], "saved output");
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_history_defers_saved_images_only_when_requested() -> Result<()> {
+    use codex_protocol::models::ImageDetail;
+    use codex_protocol::models::ImageReference as CoreImage;
+    use codex_protocol::user_input::UserInput as Input;
+
+    async fn rpc(server: &mut TestAppServer, method: &str, params: Value) -> Result<Value> {
+        let id = server.send_request(method, Some(params)).await?;
+        timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await?
+    }
+
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let thread_id = codex_protocol::ThreadId::default();
+    let store = create_paginated_thread(home.path(), thread_id).await?;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let url = format!("data:image/png;base64,{png}");
+    let upload = CoreTurnItem::UserMessage(UserMessageItem {
+        id: "photo".to_string(),
+        client_id: Some("message".to_string()),
+        spilled_path: Some("prompt.md".to_string()),
+        content: vec![
+            Input::Text {
+                text: "Inspect these".to_string(),
+                text_elements: Vec::new(),
+            },
+            Input::Image {
+                image: CoreImage::File {
+                    file_id: "file-1".to_string(),
+                },
+                detail: None,
+            },
+            Input::Image {
+                image: CoreImage::Inline {
+                    image_url: "https://example.com/photo.png".to_string(),
+                },
+                detail: None,
+            },
+            Input::Image {
+                image: CoreImage::Inline {
+                    image_url: url.clone(),
+                },
+                detail: Some(ImageDetail::High),
+            },
+        ],
+    });
+    let generated = CoreTurnItem::ImageGeneration(codex_protocol::items::ImageGenerationItem {
+        id: "generated".to_string(),
+        status: "completed".to_string(),
+        revised_prompt: Some("Generate a pixel".to_string()),
+        result: png.to_string(),
+        saved_path: None,
+    });
+
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                paginated_turn_started("turn"),
+                paginated_completed_item(thread_id, "turn", upload),
+                paginated_completed_item(thread_id, "turn", generated),
+                paginated_turn_completed("turn"),
+            ],
+        })
+        .await?;
+    store.shutdown_thread(thread_id).await?;
+    let mut client = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let mut params = json!({"threadId": thread_id, "turnId": "turn"});
+    let full = rpc(&mut client, "thread/items/list", params.clone()).await?;
+    assert_eq!(full["data"][0]["item"]["content"][3]["url"], url);
+    assert_eq!(full["data"][1]["item"]["result"], png);
+    params["deferImages"] = json!(true);
+    let deferred = rpc(&mut client, "thread/items/list", params.clone()).await?;
+    let upload_ref = json!({"turnId":"turn","itemId":"photo","index":3,"sourceKey":"message:2","width":1,"height":1});
+    let generated_ref = json!({"turnId":"turn","itemId":"generated","index":0,"sourceKey":null,"width":1,"height":1});
+    let mut expected = full.clone();
+    let photo = &mut expected["data"][0]["item"]["content"][3];
+    photo.as_object_mut().unwrap().remove("url");
+    photo["imageRef"] = upload_ref.clone();
+    let generated = &mut expected["data"][1]["item"];
+    generated.as_object_mut().unwrap().remove("result");
+    generated["imageRef"] = generated_ref.clone();
+    assert_eq!(deferred, expected);
+    params["itemIds"] = json!(["generated", "photo"]);
+    assert_eq!(
+        rpc(&mut client, "thread/items/read", params.clone()).await?["data"],
+        deferred["data"]
+    );
+    params["deferImages"] = json!(false);
+    assert_eq!(
+        rpc(&mut client, "thread/items/read", params).await?["data"],
+        full["data"]
+    );
+
+    let summary = rpc(
+        &mut client,
+        "thread/turns/list",
+        json!({"threadId":thread_id,"deferImages":true}),
+    )
+    .await?;
+    assert_eq!(summary["data"][0]["items"][0], deferred["data"][0]["item"]);
+    let hydrated = rpc(
+        &mut client,
+        "thread/turns/list",
+        json!({"threadId":thread_id,"deferImages":true,"itemsView":"full"}),
+    )
+    .await?;
+    assert_eq!(hydrated["data"][0]["items"][0], full["data"][0]["item"]);
+    for (mut reference, original) in [
+        (upload_ref.clone(), json!({"url":url})),
+        (generated_ref, json!({"result":png})),
+    ] {
+        reference["threadId"] = json!(thread_id);
+        assert_eq!(
+            rpc(&mut client, "thread/images/read", reference).await?,
+            original
+        );
+    }
+    for (key, value) in [
+        ("sourceKey", json!("message:1")),
+        ("index", json!(2)),
+        ("itemId", json!("missing")),
+    ] {
+        let mut reference = upload_ref.clone();
+        reference["threadId"] = json!(thread_id);
+        reference[key] = value;
+        let id = client
+            .send_request("thread/images/read", Some(reference))
+            .await?;
+        let error = timeout(
+            DEFAULT_READ_TIMEOUT,
+            client.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(error.error.code, -32600);
+        assert_eq!(error.error.message, "image is unavailable");
+    }
     Ok(())
 }
 
@@ -2165,6 +2321,28 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
     .await?;
     assert_eq!(stable_summary.data.len(), 1);
     assert_eq!(stable_summary.items_revision, None);
+    for (method, params) in [
+        (
+            "thread/items/list",
+            json!({"threadId":thread_id,"deferImages":true}),
+        ),
+        (
+            "thread/turns/list",
+            json!({"threadId":thread_id,"deferImages":true}),
+        ),
+        (
+            "thread/images/read",
+            json!({"threadId":thread_id,"turnId":"turn","itemId":"x","index":0}),
+        ),
+    ] {
+        let id = stable.send_request(method, Some(params)).await?;
+        let error = timeout(
+            DEFAULT_READ_TIMEOUT,
+            stable.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(error.error.code, -32600);
+    }
     let mut params = json!({"threadId": thread_id, "turnId": "turn"});
     let full = list(&mut stable, params.clone()).await?;
     let entries = full["data"].as_array().expect("list entries");
@@ -2300,6 +2478,7 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
             .request(|request_id| ClientRequest::ThreadItemsRead {
                 request_id,
                 params: ThreadItemsReadParams {
+                    defer_images: false,
                     thread_id: thread_id.to_string(),
                     turn_id: deferred
                         .first()
@@ -2883,6 +3062,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
     assert_eq!(third_items_page.data[1].item.id(), "user-2");
 
     let anchor_params = ThreadItemsListParams {
+        defer_images: false,
         thread_id: thread_id.to_string(),
         turn_id: Some("turn-1".to_string()),
         cursor: None,
@@ -2962,6 +3142,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
     }
     let read_id = mcp
         .send_thread_items_read_request(ThreadItemsReadParams {
+            defer_images: false,
             thread_id: thread_id.to_string(),
             item_ids: vec![
                 "agent-1".to_string(),
@@ -3070,6 +3251,7 @@ async fn thread_items_read_validates_ids_before_history_access() -> Result<()> {
 
     let read_id = mcp
         .send_thread_items_list_request(ThreadItemsListParams {
+            defer_images: false,
             thread_id: "00000000-0000-4000-8000-000000000123".to_string(),
             turn_id: None,
             cursor: None,
@@ -3091,6 +3273,7 @@ async fn thread_items_read_validates_ids_before_history_access() -> Result<()> {
     );
 
     let read = ThreadItemsReadParams {
+        defer_images: false,
         thread_id: "00000000-0000-4000-8000-000000000123".to_string(),
         item_ids: vec!["item".to_string()],
         turn_id: "turn".to_string(),
@@ -3292,6 +3475,7 @@ async fn read_single_turn_items_view(
 ) -> anyhow::Result<codex_app_server_protocol::Turn> {
     let read_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread_id.to_string(),
             cursor: None,
             limit: Some(10),
@@ -3320,6 +3504,7 @@ async fn read_turns_page(
 ) -> Result<ThreadTurnsListResponse> {
     let request_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread_id.to_string(),
             cursor,
             limit,
@@ -3345,6 +3530,7 @@ async fn read_items_page(
 ) -> Result<ThreadItemsListResponse> {
     let request_id = mcp
         .send_thread_items_list_request(ThreadItemsListParams {
+            defer_images: false,
             thread_id: thread_id.to_string(),
             turn_id: turn_id.map(str::to_string),
             cursor: cursor.map(ThreadItemsListCursor::Opaque),

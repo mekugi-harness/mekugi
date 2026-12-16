@@ -450,6 +450,7 @@ fn thread_turns_list_reads_older_response_without_items_revision() {
 #[test]
 fn thread_items_list_round_trips() {
     let params = ThreadItemsListParams {
+        defer_images: false,
         thread_id: "thr_123".to_string(),
         turn_id: Some("turn_456".to_string()),
         cursor: Some(ThreadItemsListCursor::Opaque("cursor_1".to_string())),
@@ -538,6 +539,7 @@ fn thread_items_list_round_trips() {
     }
 
     let params_without_turn = ThreadItemsListParams {
+        defer_images: false,
         thread_id: "thr_123".to_string(),
         turn_id: None,
         cursor: None,

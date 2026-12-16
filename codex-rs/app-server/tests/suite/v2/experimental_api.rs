@@ -91,6 +91,7 @@ async fn thread_items_read_requires_experimental_api_capability() -> Result<()> 
 
     let request_id = mcp
         .send_thread_items_read_request(ThreadItemsReadParams {
+            defer_images: false,
             thread_id: "thr_123".to_string(),
             turn_id: "turn_456".to_string(),
             item_ids: vec!["item_789".to_string()],

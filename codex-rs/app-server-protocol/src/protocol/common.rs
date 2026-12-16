@@ -103,10 +103,11 @@ macro_rules! experimental_method_entry {
 
 #[cfg(test)]
 macro_rules! experimental_type_entry {
-    (#[experimental($reason:expr)] $ty:ty) => {
-        stringify!($ty)
+    (#[experimental($reason:expr)] $ty:ty $(, $stable_schema:ty)?) => {
+        // Strip the exported schema name even when the runtime response is generic.
+        [$(stringify!($stable_schema),)? stringify!($ty)][0]
     };
-    ($ty:ty) => {
+    ($ty:ty $(, $stable_schema:ty)?) => {
         ""
     };
 }
@@ -199,6 +200,9 @@ macro_rules! serialization_scope_expr {
 /// `response` types. Also generates a `export_client_responses()` function to
 /// export all response types to TypeScript.
 macro_rules! client_request_definitions {
+    // A history page can reuse its original Vec. Its public schema always describes one array.
+    (@schema $response:ty) => { $response };
+    (@schema $response:ty, $schema:ty) => { $schema };
     (
         $(
             $(#[experimental($reason:expr)])?
@@ -209,6 +213,7 @@ macro_rules! client_request_definitions {
                 serialization: $serialization:ident $( ( $($serialization_args:tt)* ) )?,
                 $(manual_payload_conversion: $manual_payload_conversion:ident,)?
                 response: $response:ty,
+                $(stable_schema: $stable_schema:ty, experimental_schema: $experimental_schema:ty,)?
             }
         ),* $(,)?
     ) => {
@@ -409,24 +414,33 @@ macro_rules! client_request_definitions {
         #[cfg(test)]
         pub(crate) const EXPERIMENTAL_CLIENT_METHOD_RESPONSE_TYPES: &[&str] = &[
             $(
-                experimental_type_entry!($(#[experimental($reason)])? $response),
+                experimental_type_entry!($(#[experimental($reason)])? $response $(, $stable_schema)?),
             )*
         ];
 
         #[cfg(test)]
         pub fn export_client_responses(
             out_dir: &::std::path::Path,
+            experimental_api: bool,
         ) -> ::std::result::Result<(), ::ts_rs::ExportError> {
             $(
-                <$response as ::ts_rs::TS>::export_all_to(out_dir)?;
+                $(if !experimental_api {
+                    <$stable_schema as ::ts_rs::TS>::export_all_to(out_dir)?;
+                } else)? {
+                    <client_request_definitions!(@schema $response $(, $experimental_schema)?) as ::ts_rs::TS>::export_all_to(out_dir)?;
+                }
             )*
             Ok(())
         }
 
         #[cfg(test)]
-        pub(crate) fn visit_client_response_types(v: &mut impl ::ts_rs::TypeVisitor) {
+        pub(crate) fn visit_client_response_types(v: &mut impl ::ts_rs::TypeVisitor, experimental_api: bool) {
             $(
-                v.visit::<$response>();
+                $(if !experimental_api {
+                    v.visit::<$stable_schema>();
+                } else)? {
+                    v.visit::<client_request_definitions!(@schema $response $(, $experimental_schema)?)>();
+                }
             )*
         }
 
@@ -434,10 +448,17 @@ macro_rules! client_request_definitions {
         #[allow(clippy::vec_init_then_push)]
         pub fn export_client_response_schemas(
             out_dir: &::std::path::Path,
+            experimental_api: bool,
         ) -> ::anyhow::Result<Vec<GeneratedSchema>> {
             let mut schemas = Vec::new();
             $(
-                schemas.push(write_json_schema::<$response>(out_dir, stringify!($response))?);
+                // The stable type names the public schema in both export sets.
+                let name = [$(stringify!($stable_schema),)? stringify!($response)][0];
+                schemas.push($(if !experimental_api {
+                    write_json_schema::<$stable_schema>(out_dir, name)?
+                } else)? {
+                    write_json_schema::<client_request_definitions!(@schema $response $(, $experimental_schema)?)>(out_dir, name)?
+                });
             )*
             Ok(schemas)
         }
@@ -999,23 +1020,36 @@ client_request_definitions! {
     },
     ThreadTurnsList => "thread/turns/list" {
         params: v2::ThreadTurnsListParams,
+        inspect_params: true,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadTurnsListResponse,
+        response: v2::ThreadTurnsListPage<v2::ThreadTurnRows>,
+        stable_schema: v2::ThreadTurnsListResponse,
+        experimental_schema: v2::ThreadTurnsListPage<Vec<v2::ThreadListTurn>>,
     },
     ThreadItemsList => "thread/items/list" {
         params: v2::ThreadItemsListParams,
         inspect_params: true,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadItemsListResponse,
+        response: v2::ThreadItemsListPage<v2::ThreadItemRows>,
+        stable_schema: v2::ThreadItemsListResponse,
+        experimental_schema: v2::ThreadItemsListPage<Vec<v2::ThreadListEntry>>,
     },
     #[experimental("thread/items/read")]
     ThreadItemsRead => "thread/items/read" {
         params: v2::ThreadItemsReadParams,
         // Explicitly concurrent: this primarily reads append-only rollout storage.
         serialization: None,
-        response: v2::ThreadItemsReadResponse,
+        response: v2::ThreadItemsReadResponse<v2::ThreadItemRows>,
+        stable_schema: v2::ThreadItemsReadResponse,
+        experimental_schema: v2::ThreadItemsReadResponse<Vec<v2::ThreadListEntry>>,
+    },
+    #[experimental("thread/images/read")]
+    ThreadImageRead => "thread/images/read" {
+        params: v2::ThreadImageReadParams,
+        serialization: None,
+        response: v2::ThreadImageReadResponse,
     },
     #[experimental("thread/guardianReview")]
     /// Review the idle thread's final injected exec_command without executing it.
@@ -2866,6 +2900,7 @@ mod tests {
         let thread_turns_list = ClientRequest::ThreadTurnsList {
             request_id: request_id(),
             params: v2::ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: "thread-1".to_string(),
                 cursor: None,
                 limit: None,
@@ -2878,6 +2913,7 @@ mod tests {
         let thread_items_list = ClientRequest::ThreadItemsList {
             request_id: request_id(),
             params: v2::ThreadItemsListParams {
+                defer_images: false,
                 thread_id: "thread-1".to_string(),
                 turn_id: None,
                 cursor: None,
