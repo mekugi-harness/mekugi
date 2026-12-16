@@ -84,6 +84,15 @@ pub struct SkillResourceId {
 }
 
 impl SkillResourceId {
+    /// Portable path segments only. Do not let another filesystem or URI parser
+    /// reinterpret a relative resource as a root, traversal or alternate stream.
+    pub(crate) fn valid_relative_path(path: &str) -> bool {
+        !path.contains(['\\', ':', '%', '?', '#', '\0'])
+            && path
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..") && !part.ends_with([' ', '.']))
+    }
+
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -281,6 +290,19 @@ impl SkillCatalogEntry {
     pub fn hidden_from_prompt(mut self) -> Self {
         self.prompt_visible = false;
         self
+    }
+
+    /// Host package IDs are filesystem paths. Use an opaque suffix for ambiguous names.
+    pub(crate) fn read_locator(&self) -> String {
+        if self.authority.kind != SkillSourceKind::Host {
+            return self.id.0.clone();
+        }
+        let hash = blake3::hash(self.id.0.as_bytes()).to_hex();
+        let name = codex_utils_string::take_bytes_at_char_boundary(
+            &self.name,
+            crate::render::MAX_SKILL_NAME_BYTES - 9,
+        );
+        format!("{name}@{}", &hash[..8])
     }
 
     pub(crate) fn is_model_visible(&self) -> bool {

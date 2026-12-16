@@ -41,6 +41,7 @@ fn detect_executor_skill(command: &str, environments: &[&str]) -> Option<SkillIn
         discovery_v2: false,
         tools_enabled: true,
         catalog: step_catalog,
+        host_reads: None,
         host_catalog: None,
         cloud_status: crate::step_state::CatalogStatus::Unavailable,
         config: crate::SkillsExtensionConfig {

@@ -16,6 +16,7 @@ use crate::WalkOptions;
 use crate::WalkOutcome;
 use crate::WriteFileOptions;
 use bytes::Bytes;
+use codex_protocol::permissions::ReadDenyMatcher;
 use codex_utils_path_uri::PathUri;
 use futures::stream::BoxStream;
 use std::fmt;
@@ -148,6 +149,19 @@ pub struct EnvironmentAccessKey {
 }
 
 impl EnvironmentAccessKey {
+    /// Checks the captured policy for a resolved path. The open must still prevent symlink traversal.
+    pub fn can_read_path(&self, path: &PathUri) -> bool {
+        let Some(sandbox) = self.sandbox.as_deref() else {
+            return true;
+        };
+        let policy = sandbox.permissions.file_system_sandbox_policy();
+        let context = sandbox.policy_context();
+        policy.can_read_path(path, &context)
+            && ReadDenyMatcher::try_new_with_context(&policy, &context).is_ok_and(|matcher| {
+                matcher.is_none_or(|deny| !deny.is_read_denied_uri(path, &context))
+            })
+    }
+
     /// Compares filesystem identity without comparing captured permissions.
     pub fn same_file_system(&self, other: &Self) -> bool {
         self.file_system.ptr_eq(&other.file_system)

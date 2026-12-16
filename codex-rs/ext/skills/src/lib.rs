@@ -31,6 +31,11 @@ mod warnings;
 mod world_state;
 mod world_state_catalogs;
 
+use codex_exec_server::ExecutorFileSystem;
+use codex_exec_server::FileSystemSandboxContext;
+use codex_extension_api::ExtensionFuture;
+use std::sync::Arc;
+
 pub use catalog::merge_catalogs;
 pub use config::SkillsExtensionConfig;
 pub use extension::install;
@@ -61,6 +66,13 @@ pub use sources::SkillProviderSource;
 pub use sources::SkillProviders;
 pub use state::SkillsThreadState;
 pub use telemetry::record_plugin_turn_usage;
+
+/// Sandboxed host skill reads captured for one model step.
+pub struct HostSkillsRead {
+    pub file_system: Arc<dyn ExecutorFileSystem>,
+    pub sandbox: FileSystemSandboxContext,
+    pub on_invocation: Box<dyn Fn(SkillInvocation) -> ExtensionFuture<'static, ()> + Send + Sync>,
+}
 
 /// Selected environments whose discovery can use a turn-scoped filesystem grant.
 pub struct TurnSkillFilesystemGrants {

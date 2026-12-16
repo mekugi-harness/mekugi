@@ -4370,6 +4370,13 @@ impl Session {
                 self.host_skills_for_step(&turn_context, &environments)
                     .await,
             );
+            if turn_context
+                .config
+                .features
+                .enabled(Feature::HostSkillsRead)
+            {
+                extension_data.insert(self.host_skill_reads(&turn_context, &environments));
+            }
             // Only skill discovery may use a turn's temporary file access. Plugin servers and
             // hooks use the session inventory because they can outlive the step.
             let turn_skill_discovery =

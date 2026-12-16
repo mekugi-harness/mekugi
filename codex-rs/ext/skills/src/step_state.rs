@@ -1,5 +1,8 @@
 //! Immutable, policy-checked skill catalogs captured for one step.
 
+use std::sync::Arc;
+
+use crate::HostSkillsSnapshot;
 use crate::aliases::SkillCatalogAliases;
 use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalog;
@@ -11,14 +14,19 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Fully prepared before tool construction; retained unchanged by all step consumers.
-#[derive(Debug)]
 pub(crate) struct SkillsStepState {
     pub(crate) discovery_v2: bool,
     pub(crate) tools_enabled: bool,
     pub(crate) catalog: SkillStepCatalog,
     pub(crate) host_catalog: Option<SkillCatalog>,
+    pub(crate) host_reads: Option<HostReads>,
     pub(crate) cloud_status: CatalogStatus,
     pub(crate) config: crate::SkillsExtensionConfig,
+}
+
+pub(crate) struct HostReads {
+    pub(crate) runtime: Arc<crate::HostSkillsRead>,
+    pub(crate) snapshot: Arc<HostSkillsSnapshot>,
 }
 
 /// Policy-checked, enabled skill routes for one step. Hidden skills remain explicitly readable.
@@ -111,12 +119,18 @@ pub(crate) enum SkillToolAuthoritySelector {
     Executor,
 }
 
+impl From<SkillToolAuthoritySelector> for SkillSourceKind {
+    fn from(selector: SkillToolAuthoritySelector) -> Self {
+        match selector {
+            SkillToolAuthoritySelector::Cloud => Self::Cloud,
+            SkillToolAuthoritySelector::Executor => Self::Executor,
+        }
+    }
+}
+
 impl SkillToolAuthoritySelector {
     pub(crate) fn matches(self, authority: &SkillAuthority) -> bool {
-        match self {
-            Self::Cloud => authority.kind == SkillSourceKind::Cloud,
-            Self::Executor => authority.kind == SkillSourceKind::Executor,
-        }
+        authority.kind == SkillSourceKind::from(self)
     }
 }
 
