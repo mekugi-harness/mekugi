@@ -506,3 +506,10 @@ git diff rust-v0.173.0 HEAD
 | `rust-v0.170.0` | `a9129794eb` |
 | `rust-v0.169.1` | `518e161a8d` |
 | `rust-v0.169.0` | Initial upstream baseline |
+
+### Selective ports
+
+- `rust-v0.178.0` (`1009efd55b9`), compared directly with `rust-v0.177.4`:
+  retained native runtime, app-server protocol and plugin/skill changes were
+  adapted without importing the stock clients or changing the full-source
+  comparison baseline or the model client contract above.

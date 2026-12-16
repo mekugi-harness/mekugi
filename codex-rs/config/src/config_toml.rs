@@ -349,8 +349,9 @@ pub struct ConfigToml {
     /// Default: `300000` (5 minutes).
     pub background_terminal_max_timeout: Option<u64>,
 
-    /// Seconds a thread must have no subscribers and no activity before app-server
-    /// unloads it. Defaults to 60 (1 minute); zero unloads immediately.
+    /// Seconds a thread must be inactive and have no subscribers retaining it before
+    /// app-server unloads it. Passive progress observers do not retain reloadable V2
+    /// children. Defaults to 60 (1 minute); zero unloads immediately.
     /// Resolved when each thread is loaded; request config overrides apply per thread.
     pub thread_unload_delay_secs: Option<u64>,
 
