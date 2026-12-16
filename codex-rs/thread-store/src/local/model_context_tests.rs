@@ -89,6 +89,53 @@ async fn model_context_revision_invalidates_after_append_or_removal() {
 }
 
 #[tokio::test]
+async fn model_context_trims_only_the_replay_copy_of_large_completions() {
+    let home = TempDir::new().expect("temp dir");
+    let uuid = Uuid::from_u128(/*v*/ 1015);
+    let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
+    let completion: RolloutItem = serde_json::from_value(serde_json::json!({
+        "type": "event_msg",
+        "payload": {
+            "type": "item_completed", "thread_id": thread_id, "turn_id": "turn",
+            "item": {
+                "type": "McpToolCall", "id": "call", "server": "example",
+                "tool": "lookup", "status": "completed",
+                "arguments": {"query": "x".repeat(8192)},
+                "result": {"content": [{"type": "text", "text": "o".repeat(65536)}]}
+            }
+        }
+    }))
+    .expect("MCP completion");
+    let response = user_message("retained model input");
+    let path = write_paginated_rollout(
+        home.path(),
+        "2025-01-03T13-00-15",
+        uuid,
+        [completion.clone(), response],
+    );
+    let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+    let replay = store
+        .load_latest_model_context(LoadThreadHistoryParams {
+            thread_id,
+            include_archived: false,
+        })
+        .await
+        .expect("load model context");
+    let full = read_thread::load_history_items(&path)
+        .await
+        .expect("load full history");
+    assert_eq!(
+        serde_json::to_value(&full[1]).unwrap(),
+        serde_json::to_value(completion).unwrap()
+    );
+    let mut expected = serde_json::to_value(full).unwrap();
+    let call = &mut expected[1]["payload"]["item"];
+    call["arguments"] = serde_json::Value::Null;
+    call.as_object_mut().unwrap().remove("result");
+    assert_eq!(serde_json::to_value(replay.items).unwrap(), expected);
+}
+
+#[tokio::test]
 async fn stops_at_newest_usable_compaction_and_keeps_companions() {
     let home = TempDir::new().expect("temp dir");
     let uuid = Uuid::from_u128(/*v*/ 1001);

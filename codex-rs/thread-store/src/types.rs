@@ -204,9 +204,8 @@ pub struct StoredThreadHistory {
 
 /// Persisted rollout items needed to reconstruct the latest model-visible context.
 ///
-/// Local stores may return only a resumable suffix while stores without targeted reads may return
-/// the full persisted history. In either case, `items` remain in replay order and are suitable for
-/// the existing rollout reconstruction path.
+/// Stores may omit earlier records and duplicate completion payloads.
+/// Use the full thread history for display, export or persistence.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StoredModelContext {
     /// Thread id represented by the model context.
