@@ -5,6 +5,15 @@ import type { Turn } from "./Turn";
 
 export type ThreadTurnsListResponse = { data: Array<Turn>,
 /**
+ * Opaque revision of persisted items for notLoaded and experimental summary pages.
+ * To reuse cached items across resume, read this value before fetching items and
+ * again after both the reads and resume finish. All three values (including the
+ * resume revision) must be non-null and equal. Use fresh turn headers and cursors.
+ * Reuse only the same item range and output options, and only reuse summaries
+ * for completed turns that still have the same ordered turn IDs.
+ */
+itemsRevision?: string | null,
+/**
  * Opaque cursor to pass to the next call to continue after the last turn.
  * if None, there are no more turns to return.
  */
