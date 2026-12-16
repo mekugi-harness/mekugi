@@ -641,6 +641,15 @@ impl ContextManager {
         self.world_state_baseline = Some(snapshot);
     }
 
+    /// Advance only the sections whose rendered items have reached the transcript.
+    pub(crate) fn apply_world_state_item(&mut self, item: &WorldStateItem) {
+        if item.full {
+            self.world_state_baseline = Some(WorldStateSnapshot::from(&item.state));
+        } else if let Some(snapshot) = &mut self.world_state_baseline {
+            snapshot.apply_merge_patch(&item.state);
+        }
+    }
+
     pub(crate) fn world_state_checkpoint(&self) -> Option<WorldStateItem> {
         self.world_state_baseline
             .clone()

@@ -33,19 +33,105 @@ use crate::context::world_state::format_agent_paths;
 use codex_extension_api::WorldStateContributionInput;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
+use codex_history::RolloutItem;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_prompts::ApprovalPromptContext;
 use codex_prompts::ResolvedModelMessages;
 use codex_prompts::render_model_instructions;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::BaseInstructionsProvenance;
+use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::ContentItemNamespace;
+use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_protocol::protocol::WorldStateItem;
 use codex_skills_extension::ManagedSkills;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
+/// The rendered user-instruction message and only its checkpoint changes.
+/// A blocked prompt must not advance these sections ahead of their delivery.
+#[derive(Clone)]
+pub(super) struct PendingInstructions {
+    message: ResponseItem,
+    patch: WorldStateItem,
+}
+
+impl PendingInstructions {
+    pub(super) fn stage(
+        turn: &TurnContext,
+        items: &mut Vec<ResponseItem>,
+        checkpoint: &mut WorldStateItem,
+    ) -> bool {
+        let Some((index, grouped_environment)) =
+            items.iter().enumerate().find_map(|(index, item)| {
+                let ResponseItem::Message {
+                    role,
+                    internal_chat_message_metadata_passthrough: Some(metadata),
+                    ..
+                } = item
+                else {
+                    return None;
+                };
+                if role != "user"
+                    || !metadata
+                        .content_item_metadata
+                        .as_ref()?
+                        .contains(&ContentItemMetadata::agents_md())
+                {
+                    return None;
+                }
+                let grouped = metadata.content_item_kinds.as_ref().is_some_and(|kinds| {
+                    kinds
+                        .iter()
+                        .any(|kind| kind.0 == "environments.environment_context")
+                });
+                Some((index, grouped))
+            })
+        else {
+            return false;
+        };
+        let mut patch = serde_json::Map::new();
+        for id in [
+            Some(AgentsMdState::ID),
+            grouped_environment.then_some(EnvironmentsState::ID),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(value) = checkpoint.state.remove(id) {
+                patch.insert(id.to_owned(), value);
+            }
+        }
+        turn.extension_data.insert(Self {
+            message: items.remove(index),
+            patch: WorldStateItem::patch(patch),
+        });
+        true
+    }
+}
+
 impl Session {
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(super) async fn record_pending_instructions(&self, turn: &TurnContext, model: &ModelInfo) {
+        let Some(pending) = turn.extension_data.remove::<PendingInstructions>() else {
+            return;
+        };
+        let PendingInstructions { message, patch } = Arc::unwrap_or_clone(pending);
+        self.record_conversation_items(turn, model, &[message])
+            .await;
+        if !patch.state.is_empty() {
+            self.state
+                .lock()
+                .await
+                .history
+                .apply_world_state_item(&patch);
+            self.persist_rollout_items(&[RolloutItem::WorldState(patch)])
+                .await;
+        }
+    }
+
     pub(super) fn host_roster_reader(
         &self,
         turn_context: &TurnContext,
