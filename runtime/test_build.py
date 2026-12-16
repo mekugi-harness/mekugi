@@ -719,6 +719,7 @@ class NativeRunnerTests(unittest.TestCase):
                 patch.object(build.shutil, "copy2", side_effect=copy),
                 patch.object(build.shutil, "which", return_value=None),
                 patch.object(build, "run", side_effect=run),
+                patch.object(build, "package_archive") as package,
                 patch.object(sys, "path", sys.path.copy()),
                 patch.dict(sys.modules, {"codex_package.targets": targets, "codex_package.v8": v8}),
                 patch.dict(os.environ, os.environ.copy(), clear=True),
@@ -733,6 +734,14 @@ class NativeRunnerTests(unittest.TestCase):
                         "build.py", "test", "--output", str(output), f"--{kind}-test", selector
                     ]):
                         build.main()
+                archive = root / "native.tar.gz"
+                with patch.object(sys, "argv", [
+                    "build.py", "package", "--profile", "dev-small", "--reuse-staged",
+                    "--output", str(output), "--archive", str(archive),
+                ]):
+                    build.main()
+                package.assert_called_once()
+                self.assertEqual(package.call_args.args[:2], (archive, output))
             self.assertEqual(builds, ["A", "B", "B"])
 
     def test_staging_identity_excludes_build_py_and_tracks_build_configs(self):

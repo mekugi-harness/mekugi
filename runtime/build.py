@@ -79,15 +79,12 @@ def staging_identity(
     staged_names: set[str],
     *,
     build_configs: tuple[str, ...] = (),
-    built_helpers: tuple[str, ...] = (),
 ) -> str:
     excluded = {(output / name).resolve() for name in staged_names | {STAGED_IDENTITY_FILE}}
     digest = hashlib.sha256()
     digest.update(f"{profile}\0{target}\0".encode())
     for name in sorted(staged_names):
         digest.update(f"staged:{name}\0".encode())
-    for name in sorted(built_helpers):
-        digest.update(f"helper:{name}\0".encode())
     for cfg in build_configs:
         digest.update(f"cfg:{cfg}\0".encode())
     digest.update(
@@ -608,19 +605,31 @@ def main():
     expected_identity = None
     try:
         expected_identity = staging_identity(
-            profile, target, output, staged_names, build_configs=tuple(release_configs),
-            built_helpers=built_helpers,
+            profile, target, output, staged_names, build_configs=tuple(release_configs)
         )
     except (OSError, subprocess.CalledProcessError):
         expected_identity = None
+    # Packages consume the stamped runtime, not the test-only Cargo helpers.
+    # Record helper freshness separately, beside the actual Cargo artifacts.
+    helpers_stamp = target_dir / profile_dir / ".mekugi-staged-helpers"
+    helpers_identity = (
+        json.dumps([expected_identity, built_helpers]) + "\n"
+        if expected_identity is not None and built_helpers else None
+    )
     already_staged = (
         expected_identity is not None
         and stamp_path.is_file()
         and stamp_path.read_text().strip() == expected_identity
         and all((output / name).is_file() and (output / name).stat().st_size > 0 for name in staged_names)
-        and all((target_dir / profile_dir / name).is_file() for name in built_helpers)
+        and (
+            not built_helpers
+            or helpers_identity is not None and helpers_stamp.is_file()
+            and helpers_stamp.read_text() == helpers_identity
+            and all((target_dir / profile_dir / name).is_file() for name in built_helpers)
+        )
     )
     if not already_staged:
+        helpers_stamp.unlink(missing_ok=True)
         cargo = ["cargo", "build", *selection]
         for _, binary in binaries:
             cargo.extend(["--bin", binary])
@@ -645,6 +654,11 @@ def main():
                 stamp_path.unlink(missing_ok=True)
         else:
             stamp_path.unlink(missing_ok=True)
+        if helpers_identity is not None:
+            try:
+                helpers_stamp.write_text(helpers_identity)
+            except OSError:
+                helpers_stamp.unlink(missing_ok=True)
     if batches:
         use_nextest = shutil.which("cargo-nextest") is not None
         runtime_env = {
