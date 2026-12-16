@@ -230,6 +230,7 @@ MCP_TEST_PID_FILE = {}
 #[test_case(1, false, false; "v2_one_second_delay")]
 #[test_case(1, true, false; "ephemeral_v2_followup_after_idle_deadline")]
 #[test_case(1, true, true; "main_observes_unopened_child")]
+#[test_case(1, false, true; "persistent_child_idle_with_progress_observer")]
 #[tokio::test]
 async fn disconnected_v2_child_lifecycle(
     unload_delay_secs: u64,
@@ -401,7 +402,12 @@ async fn disconnected_v2_child_lifecycle(
                 .get_thread(child_id)
                 .await?,
         );
-        let subscribers = if observe_from_main {
+        let passive_observer = observe_from_main && !ephemeral;
+        let observer = ConnectionId(2);
+        let subscribers = if passive_observer {
+            processor.connection_initialized(observer, false).await;
+            vec![owner_id, observer]
+        } else if observe_from_main {
             vec![owner_id]
         } else {
             Vec::new()
@@ -456,7 +462,9 @@ async fn disconnected_v2_child_lifecycle(
                 release_reasoning,
             )
             .await?;
-            processor.connection_closed(owner_id, &owner).await;
+            if !passive_observer {
+                processor.connection_closed(owner_id, &owner).await;
+            }
         } else {
             release_reasoning
                 .send(())
@@ -568,6 +576,39 @@ async fn disconnected_v2_child_lifecycle(
             .send(())
             .expect("second completion is waiting");
 
+        if passive_observer {
+            // The owner of the parent and the observer both see the child complete.
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    if let OutgoingEnvelope::ToConnection {
+                        connection_id,
+                        message: OutgoingMessage::AppServerNotification(message),
+                        ..
+                    } = outgoing.recv().await.context("outgoing channel closed")?
+                        && connection_id == observer
+                        && let ServerNotification::TurnCompleted(done) = message.notification
+                        && done.thread_id == child_id.to_string()
+                    {
+                        return anyhow::Ok(());
+                    }
+                }
+            })
+            .await
+            .context("progress observer did not receive child completion")??;
+            let child = child_runtime.upgrade().context("owned child")?;
+            child.increment_out_of_band_elicitation_count().await?;
+            processor.connection_closed(owner_id, &owner).await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            assert!(
+                processor
+                    .thread_processor
+                    .thread_manager
+                    .get_thread(child_id)
+                    .await
+                    .is_ok()
+            );
+            child.decrement_out_of_band_elicitation_count().await?;
+        }
         // Check both registry cleanup and runtime release, regardless of the order
         // in which the parent and child finish unloading.
         timeout(Duration::from_secs(/*secs*/ 10), async {
@@ -861,6 +902,9 @@ decision = "prompt-user"
             );
         }
 
+        processor
+            .connection_closed(incompatible_id, &incompatible)
+            .await;
         // Routing ends at the human decision. Command execution and replay have
         // their own coverage; declining here needs no Linux sandbox executable.
         processor
@@ -879,6 +923,24 @@ decision = "prompt-user"
                 .await
                 .is_empty()
         );
+        timeout(Duration::from_secs(/*secs*/ 10), async {
+            loop {
+                if let OutgoingEnvelope::ToConnection {
+                    connection_id,
+                    message: OutgoingMessage::AppServerNotification(notification),
+                    ..
+                } = outgoing.recv().await.context("outgoing channel closed")?
+                    && connection_id == capable_id
+                    && let ServerNotification::ServerRequestResolved(resolved) =
+                        notification.notification
+                    && resolved.request_id == *request_id
+                {
+                    return anyhow::Ok(());
+                }
+            }
+        })
+        .await
+        .context("observer did not receive the approval resolution")??;
         Ok(())
     }
     .await;

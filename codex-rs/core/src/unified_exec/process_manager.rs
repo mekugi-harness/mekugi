@@ -1699,6 +1699,15 @@ impl UnifiedExecProcessManager {
             .map(|(process_id, _, _)| process_id)
     }
 
+    /// Retain exited processes with unread output and in-flight command publications.
+    pub(crate) async fn has_processes(&self) -> bool {
+        let store = self.process_store.lock().await;
+        !store.processes.is_empty()
+            || !self.command_writes.is_empty()
+            || !self.publications.is_empty()
+            || !self.launch_failure_writes.is_empty()
+    }
+
     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
