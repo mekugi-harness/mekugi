@@ -88,7 +88,14 @@ def verify_target(checkout, env, min_free_gib):
     target = Path(metadata["target_directory"]).resolve()
     digest = hashlib.sha256(str((rust / "Cargo.toml").resolve()).encode()).hexdigest()
     netcup_target = Path(env["HOME"]).resolve() / ".cache/rust/targets" / digest
-    if not target.is_relative_to(checkout) and target != netcup_target:
+    if target.is_relative_to(checkout):
+        relative = target.relative_to(checkout).as_posix() + "/"
+        ignored = subprocess.run(
+            ["git", "check-ignore", "--quiet", "--", relative], cwd=checkout, env=env
+        ).returncode == 0
+        if not ignored or git(checkout, env, "ls-files", "--", relative):
+            raise ValueError(f"Cargo target inside the checkout must be Git-ignored: {target}")
+    elif target != netcup_target:
         raise ValueError(f"Cargo target is not isolated to this builder: {target}")
     existing = next(p for p in (target, *target.parents) if p.exists())
     require_space(existing, min_free_gib)

@@ -79,12 +79,15 @@ def staging_identity(
     staged_names: set[str],
     *,
     build_configs: tuple[str, ...] = (),
+    built_helpers: tuple[str, ...] = (),
 ) -> str:
     excluded = {(output / name).resolve() for name in staged_names | {STAGED_IDENTITY_FILE}}
     digest = hashlib.sha256()
     digest.update(f"{profile}\0{target}\0".encode())
     for name in sorted(staged_names):
         digest.update(f"staged:{name}\0".encode())
+    for name in sorted(built_helpers):
+        digest.update(f"helper:{name}\0".encode())
     for cfg in build_configs:
         digest.update(f"cfg:{cfg}\0".encode())
     digest.update(
@@ -597,11 +600,16 @@ def main():
         kind == "test" and "codex-core" in packages for (kind, _), packages in batches.items()
     )
     needs_test_stdio_server = args.action == "test" and (not batches or batch_needs_test_stdio_server)
+    built_helpers = tuple(name for name, needed in (
+        ("exec-server", needs_exec_server),
+        ("test_stdio_server", needs_test_stdio_server),
+    ) if needed)
     stamp_path = output / STAGED_IDENTITY_FILE
     expected_identity = None
     try:
         expected_identity = staging_identity(
-            profile, target, output, staged_names, build_configs=tuple(release_configs)
+            profile, target, output, staged_names, build_configs=tuple(release_configs),
+            built_helpers=built_helpers,
         )
     except (OSError, subprocess.CalledProcessError):
         expected_identity = None
@@ -610,8 +618,7 @@ def main():
         and stamp_path.is_file()
         and stamp_path.read_text().strip() == expected_identity
         and all((output / name).is_file() and (output / name).stat().st_size > 0 for name in staged_names)
-        and (not needs_exec_server or (target_dir / profile_dir / "exec-server").is_file())
-        and (not needs_test_stdio_server or (target_dir / profile_dir / "test_stdio_server").is_file())
+        and all((target_dir / profile_dir / name).is_file() for name in built_helpers)
     )
     if not already_staged:
         cargo = ["cargo", "build", *selection]

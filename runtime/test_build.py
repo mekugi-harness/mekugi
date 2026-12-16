@@ -393,7 +393,8 @@ class NativeRunnerTests(unittest.TestCase):
         build_cmd, compile_env = calls[0].args
         self.assertEqual(build_cmd, ["cargo", "build", *selection, "--bin", "mekugi-app-server",
                                      "--bin", "codex-code-mode-host",
-                                     "--bin", "exec-server", "--test", "subprocess"])
+                                     "--bin", "exec-server", "-p", "codex-rmcp-client",
+                                     "--bin", "test_stdio_server", "--test", "subprocess"])
         self.assertEqual(calls[1].args[0], ["cargo", "test", *selection, "--bin", "mekugi-app-server"])
         self.assertEqual(copies, 3)
         lib_suites = [call.args[0] for call in calls if "--lib" in call.args[0]]
@@ -669,6 +670,70 @@ class NativeRunnerTests(unittest.TestCase):
             ):
                 build.run(cmd, {})
             self.assertEqual(stderr.getvalue(), "")
+
+    def test_staged_helpers_follow_revision_across_library_and_integration_batches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target"
+            profile = target / "dev-small"
+            profile.mkdir(parents=True)
+            output = root / "output"
+            targets = ModuleType("codex_package.targets")
+            targets.TARGET_SPECS = {"x86_64-unknown-linux-gnu": SimpleNamespace(is_linux=True)}
+            v8 = ModuleType("codex_package.v8")
+            v8.resolve_codex_v8_cargo_env = lambda *args, **kwargs: {}
+            metadata = json.dumps({
+                "target_directory": str(target),
+                "packages": [{"name": "codex-core", "targets": [
+                    {"kind": ["lib"], "name": "codex_core"}, {"kind": ["test"], "name": "all"},
+                ]}],
+            })
+            revision = ""
+            builds = []
+
+            def checkout_inputs(command, **kwargs):
+                if command[0] == "rustc":
+                    return "host: x86_64-unknown-linux-gnu\n"
+                if command[0] == "cargo":
+                    return metadata
+                return revision.encode() if command[1] == "ls-tree" else b""
+
+            def run(command, env, **kwargs):
+                if command[1] == "build":
+                    builds.append(revision)
+                    for name in ("exec-server", "test_stdio_server"):
+                        if name in command:
+                            (profile / name).write_text(revision)
+                elif "--test" in command:
+                    runtime = json.loads(command[-1])
+                    for name in ("exec-server", "test_stdio_server"):
+                        self.assertEqual(Path(runtime[f"CARGO_BIN_EXE_{name}"]).read_text(), revision)
+
+            def copy(source, destination):
+                destination.write_text(revision)
+
+            with (
+                patch.object(build, "CODEX", root),
+                patch.object(build, "RUST", root / "codex-rs"),
+                patch.object(build.subprocess, "check_output", side_effect=checkout_inputs),
+                patch.object(build.shutil, "copy2", side_effect=copy),
+                patch.object(build.shutil, "which", return_value=None),
+                patch.object(build, "run", side_effect=run),
+                patch.object(sys, "path", sys.path.copy()),
+                patch.dict(sys.modules, {"codex_package.targets": targets, "codex_package.v8": v8}),
+                patch.dict(os.environ, os.environ.copy(), clear=True),
+            ):
+                for revision, kind, selector in (
+                    ("A", "integration", "codex-core:all"),
+                    ("B", "lib", "codex-core"),
+                    ("B", "integration", "codex-core:all"),
+                    ("B", "integration", "codex-core:all"),
+                ):
+                    with patch.object(sys, "argv", [
+                        "build.py", "test", "--output", str(output), f"--{kind}-test", selector
+                    ]):
+                        build.main()
+            self.assertEqual(builds, ["A", "B", "B"])
 
     def test_staging_identity_excludes_build_py_and_tracks_build_configs(self):
         self.assertNotIn("runtime/build.py", build.STAGED_IDENTITY_ROOTS)

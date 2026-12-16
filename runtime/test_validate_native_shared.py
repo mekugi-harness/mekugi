@@ -26,6 +26,8 @@ case "${0##*/}" in
     test "$PWD" = "$HOME/slot/checkout"
     printf '%s\n' "$*" >> "$HOME/commands"
     git rev-parse HEAD >> "$HOME/revisions"
+    mkdir -p "$(cat "$HOME/target")"
+    touch "$(cat "$HOME/target")/artifact"
     if [ -e "$HOME/block" ]; then
       touch "$HOME/entered"
       until [ -e "$HOME/release" ]; do sleep .03; done
@@ -61,6 +63,7 @@ class StableNativeTest(unittest.TestCase):
         (self.root / "target").write_text(str(self.slot / "checkout/codex-rs/target"))
         (self.source / "codex-rs").mkdir()
         (self.source / "codex-rs/Cargo.toml").write_text("[workspace]\n")
+        (self.source / ".gitignore").write_text("/codex-rs/target/\n")
         self.git("init", "-q")
         self.git("add", ".")
         self.git("commit", "-qm", "initial")
@@ -106,6 +109,11 @@ class StableNativeTest(unittest.TestCase):
         result = self.invoke()
         self.assertEqual(result.returncode, 1)
         self.assertIn("not isolated", result.stderr)
+        (self.root / "target").write_text(str(self.slot / "checkout/codex-rs/artifacts"))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("must be Git-ignored", result.stderr)
+        self.assertFalse((self.slot / "checkout/codex-rs/artifacts").exists())
         (self.root / "target").write_text(str(self.slot / "checkout/codex-rs/target"))
         self.assert_ok(self.invoke())
         result = self.invoke("--environment-id", "changed")
