@@ -30,16 +30,15 @@ Lint keeps native diagnostics and exit status. Set `RTK=` for native tool output
 builds and checks the Go workspace.
 Browser build and check recipes use **Bun 1.4.4+** on `PATH` to install pinned
 dependencies from `bun.lock` and run package scripts.
-`just webui-check` runs browser binding tests, Storybook renders in Chromium,
-`bun check` for TypeScript,
+`just webui-check` runs browser binding tests, `bun check` for TypeScript,
 `svelte-check` for Svelte script/template and CSS diagnostics, lint and formatting
 checks. To run one file, use `bun test ./src/lib/theme.test.mjs` from
 `mekugi-webui/app/`.
 `just webui-fmt` formats the browser sources with `bun fmt`, using the existing
 `.oxfmtrc.json` configuration. The assets host returns 503 until assets are built.
 
-Story tests and browser acceptance share Playwright’s pinned Chromium.
-Install it before the first check:
+Story tests (`just webui-story-check`) and browser acceptance share Playwright’s
+pinned Chromium. Install it before running either:
 
 ```bash
 bun install --global @playwright/cli@0.1.26

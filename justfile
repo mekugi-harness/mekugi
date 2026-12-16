@@ -96,7 +96,7 @@ webui-check: _webui-deps
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     compact={{ quote(compact) }}
-    (rc=0; bun run --silent test >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
+    (rc=0; bun test >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
     (rc=0; bun run --silent check >"$tmp/check.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/check.rc") &
     (rc=0; bun run --silent lint >"$tmp/lint.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/lint.rc") &
     (rc=0; bun run --silent format:check >"$tmp/fmt.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/fmt.rc") &
@@ -143,6 +143,11 @@ webui-check: _webui-deps
     else
         cat "$tmp/test.out"
     fi
+
+# Render stories against the pinned Chromium installed for browser acceptance.
+[working-directory('mekugi-webui/app')]
+webui-story-check: _webui-deps
+    {{ tool_output }} bun run --silent test:stories
 
 [working-directory('mekugi-webui/app')]
 webui-fmt: _webui-deps
