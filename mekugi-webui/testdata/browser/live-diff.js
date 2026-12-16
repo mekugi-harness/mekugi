@@ -17,6 +17,7 @@ async (page) => {
   const callId = "exec-call";
   let control;
   const changeReads = [];
+  const settingUpdates = [];
   const fileReads = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/resources/file") fileReads.push(request.url());
@@ -52,7 +53,24 @@ async (page) => {
           break;
         case "thread/resume":
           control = socket;
-          send({ thread, initialTurnsPage: { data: [previousTurn] } });
+          send({ thread, model: "test", initialTurnsPage: { data: [previousTurn] } });
+          break;
+        case "model/list":
+          send({ data: [{
+            id: "test",
+            model: "test",
+            displayName: "Long model name for narrow conversations",
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+            serviceTiers: [{ id: "priority" }],
+          }] });
+          break;
+        case "thread/settings/update":
+          settingUpdates.push(params);
+          send({});
+          break;
+        case "permissionProfile/list":
+          send({ data: [{ id: "read-only", allowed: true }] });
           break;
         case "thread/subtree/list":
           send({ data: [thread] });
@@ -69,13 +87,13 @@ async (page) => {
               path: "previous.txt",
               absolutePath: "/workspace/previous.txt",
               status: "A",
-              additions: 1,
+              additions: 2,
               deletions: 0,
-              unifiedDiff: "@@ -0,0 +1 @@\n+Already saved\n",
+              unifiedDiff: "@@ -0,0 +1,2 @@\n+Already saved\n+" + "wide patch ".repeat(24) + "\n",
             }],
             filePaths: ["/workspace/previous.txt"],
             fileCount: 1,
-            totalAdditions: 1,
+            totalAdditions: 2,
             totalDeletions: 0,
           });
           break;
@@ -96,10 +114,100 @@ async (page) => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("navigation", { name: "Threads" }).getByRole("link").first().click();
   await page.getByText("Before generation", { exact: true }).waitFor();
+  const interrupt = page.getByRole("button", { name: "Interrupt turn" });
+  notify("turn/started", { turn });
+  await interrupt.waitFor();
+  const draft = page.locator("#composer-text");
+  await draft.fill("date");
+  const actions = page.locator('[data-slot="prompt-input"] [data-align="block-end"]');
+  const settings = actions.getByTitle("Model settings", { exact: true });
+  for (const width of [820, 320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width < 640) await settings.waitFor();
+    await actions.getByRole("button", { name: "Steer turn" }).waitFor();
+    await actions.evaluate((row) => {
+      const bounds = row.getBoundingClientRect();
+      const buttons = [...row.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+      if (buttons.some((b, i) => b.left < bounds.left || b.right > bounds.right ||
+        (i && b.left < buttons[i - 1].right) ||
+        (window.innerWidth < 640 && (b.height < 44 || b.width < 44)))) {
+        throw new Error("Composer actions wrap, overlap or miss touch targets: " + JSON.stringify(buttons));
+      }
+    });
+  }
+  await settings.click();
+  const sheet = page.getByRole("dialog", { name: "Model settings" });
+  await sheet.getByRole("button", { name: "Close model settings" }).waitFor();
+  const fits = await sheet.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    return Math.abs(bounds.bottom - innerHeight) < 1 && el.scrollWidth <= el.clientWidth &&
+      [...el.querySelectorAll("button")].filter((b) => b.offsetWidth).every((b) =>
+        b.offsetHeight >= 44 && b.offsetWidth >= 44);
+  });
+  if (!fits) throw new Error("Phone model sheet or touch controls overflowed");
+  const effort = page.getByRole("radiogroup", { name: "Reasoning effort" });
+  await effort.getByRole("radio", { name: "high", exact: true }).click();
+  const fast = page.getByRole("radio", { name: "Fast", exact: true });
+  await fast.click();
+  await page.keyboard.press("Escape");
+  if (settingUpdates.length !== 2 || settingUpdates[0].effort !== "high" ||
+      settingUpdates[1].serviceTier !== "priority" ||
+      settingUpdates.some((update) => update.threadId !== threadId)) {
+    throw new Error("Wrong model control updates: " + JSON.stringify(settingUpdates));
+  }
+  await page.waitForFunction(() => document.activeElement?.title === "Model settings");
+  const tools = actions.getByRole("button", { name: "Attach", exact: true });
+  await tools.click();
+  await page.getByRole("menuitem", { name: /Shell on Live Diff workstation/ }).click();
+  await actions.getByText("Live Diff workstation", { exact: true }).waitFor();
+  if (await draft.inputValue() !== "!date") throw new Error("Shell mode lost the draft");
+  await actions.getByRole("button", { name: "Exit shell", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "composer-text" &&
+    document.activeElement.value === "date");
+  await draft.fill("");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await settings.click();
+  await page.getByTitle("Permissions", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await tools.click();
+  await page.getByRole("menuitem", { name: "Attach path on Live Diff workstation" }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "attach-path");
+  await page.getByRole("button", { name: "Cancel path" }).click();
+
   const transcript = page.locator("[data-entry]");
   const transcriptBefore = await transcript.allTextContents();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const closeInspector = page.locator("aside").getByRole("button", { name: "Close inspector" });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Control+.");
+  await closeInspector.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Agents ("));
+  const changes = page.getByRole("button", { name: "Changes", exact: true });
+  await changes.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.focus();
+  await page.keyboard.press("Enter");
+  await closeInspector.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Changes");
+  await page.keyboard.press("Enter");
   const savedFiles = page.locator("aside [data-file]");
+  const checkSavedScroll = async (files) => {
+    await files.getByText("Already saved", { exact: true }).waitFor();
+    await files.evaluate((file) => {
+      const summary = file.querySelector("summary").getBoundingClientRect();
+      const list = file.parentElement;
+      const code = file.querySelector('[data-diff-row=add]').closest(".overflow-x-auto");
+      if (summary.left < 0 || summary.right > innerWidth + 1 ||
+          list.scrollWidth > list.clientWidth + 1 || !code || code.scrollWidth <= code.clientWidth) {
+        throw new Error("Long code must scroll within its patch, not stretch the file list");
+      }
+    });
+  };
+  await checkSavedScroll(savedFiles);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkSavedScroll(page.getByRole("dialog", { name: "Changes" }).locator("[data-file]"));
+  await page.setViewportSize({ width: 1280, height: 900 });
   await savedFiles.getByText("Already saved", { exact: true }).waitFor();
   const savedBefore = await savedFiles.allTextContents();
   const expectUnchanged = async () => {
@@ -112,15 +220,14 @@ async (page) => {
   };
 
   const live = page.getByRole("region", { name: "Live edits" });
-  const interrupt = page.getByRole("button", { name: "Interrupt turn" });
   const expectFrame = async (added, removed) => {
     await page.waitForFunction(({ added, removed }) => {
       const region = document.querySelector('[aria-label="Live edits"]');
       const text = (selector) => [...(region?.querySelectorAll(selector) ?? [])]
         .map((row) => row.textContent);
       return region?.querySelectorAll("article").length === 1 &&
-        JSON.stringify(text(".bg-add > :last-child")) === JSON.stringify(added) &&
-        JSON.stringify(text("span.text-negative + span")) === JSON.stringify(removed);
+        JSON.stringify(text("[data-diff-row=add] > :last-child")) === JSON.stringify(added) &&
+        JSON.stringify(text("[data-diff-row=remove] > :last-child")) === JSON.stringify(removed);
     }, { added, removed }, { timeout: 5000 });
     await live.getByRole("heading", { name: "M settings.ini" }).waitFor();
     await live.getByText("Writing", { exact: true }).first().waitFor();
@@ -128,8 +235,6 @@ async (page) => {
     await expectUnchanged();
   };
 
-  notify("turn/started", { turn });
-  await interrupt.waitFor();
   source('const path = "settings.ini"; const old = await fs.readFile(path, "utf8");\n' +
     'await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma');
   frame("ma");

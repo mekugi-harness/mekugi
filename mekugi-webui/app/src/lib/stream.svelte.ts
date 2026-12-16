@@ -375,6 +375,7 @@ export function itemToEntry(
       }
       const parts: string[] = [];
       const spans: TextSpan[] = [];
+      let upload = false;
       let offset = 0;
       for (const input of item.content) {
         if (input.type === "text") {
@@ -391,7 +392,10 @@ export function itemToEntry(
           }
           if (input.text.startsWith(selectionAppendix) && spans.some((span) => span.Kind === 2))
             continue;
-          if (textUploadFrames(input.text).length) continue;
+          if (textUploadFrames(input.text).length) {
+            upload = true;
+            continue;
+          }
           const tail = lastSelection < 0 ? "" : decoder.decode(bytes.subarray(lastSelection));
           const appendix = tail.indexOf(selectionAppendix);
           const display =
@@ -416,6 +420,9 @@ export function itemToEntry(
       return {
         ...base,
         kind: "user",
+        // A plain prompt is already shown in full. Only expose its retained
+        // content when the bubble carries a preview or omitted an upload.
+        content: upload || spans.length || images.length ? base.content : undefined,
         turn: turnIndex,
         text: parts.join("\n"),
         ...(spans.length ? { spans } : {}),
@@ -444,6 +451,7 @@ export function itemToEntry(
         ...base,
         kind: "assistant",
         text: item.text,
+        running: live || undefined,
       };
     case "functionCallOutput": {
       if (

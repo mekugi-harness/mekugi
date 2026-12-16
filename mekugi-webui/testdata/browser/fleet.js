@@ -6,13 +6,24 @@ async (page) => {
   const failures = [];
   const threads = [
     [
-      { id: "shared", name: "Review keyboard controls", cwd: "/src/design", status: { type: "idle" } },
+      { id: "shared", name: "Review keyboard controls", cwd: "/src/design",
+        updatedAt: Math.floor(Date.now() / 1000) - 7200, status: { type: "idle" } },
       { id: "wait", name: "Check migration order", cwd: "/src/data",
         status: { type: "active", activeFlags: ["waitingOnUserInput"] } },
     ],
     [{ id: "shared", name: "Build Linux packages", cwd: "/src/release", status: { type: "idle" } }],
     [],
   ];
+  const history = [{
+    id: "history", status: "completed", items: [
+      { id: "hook", type: "hookRun", run: {
+        id: "startup", eventName: "sessionStart", status: "completed", entries: [],
+      } },
+      ...Array.from({ length: 34 }, (_, i) => ({
+        id: "reply-" + i, type: "agentMessage", text: "Review note " + i,
+      })),
+    ],
+  }];
   // Native lists Guardian reviewers under subAgentOther; the sidebar must hide them.
   const reviewer = { id: "reviewer", name: "Guardian review", cwd: "/src/design",
     threadSource: "guardian_review", parentThreadId: "shared", status: { type: "idle" } };
@@ -58,7 +69,7 @@ async (page) => {
           return send({ data: params.archived || params.parentThreadId ? [] : listed(target) });
         case "thread/resume":
           return send({ thread: threads[target].find((t) => t.id === params.threadId),
-            model: "fixture", initialTurnsPage: { data: [] } });
+            model: "fixture", initialTurnsPage: { data: target === 0 ? history : [] } });
         case "thread/subtree/list":
           return send({ data: [threads[target][0]] });
         case "thread/start":
@@ -136,6 +147,22 @@ async (page) => {
   await switcher.press("Escape");
   check(await search.evaluate((e) => e === document.activeElement), "Quick switcher lost focus");
 
+  const railSearch = button("Quick switcher", nav);
+  const railHide = button("Hide sidebar", nav);
+  const railShow = button("Show sidebar");
+  const focused = (locator) => locator.evaluate((element) => element === document.activeElement);
+  await railSearch.press("Enter");
+  await switcher.press("Escape");
+  check(await focused(railSearch), "Sidebar search did not restore its keyboard trigger");
+  await page.keyboard.press("Tab");
+  check(await focused(railHide), "Search and collapse are not adjacent in the tab order");
+  await page.keyboard.press("Enter");
+  await nav.waitFor({ state: "hidden" });
+  check(await focused(railShow), "Desktop collapse did not focus the reopen control");
+  await page.keyboard.press("Enter");
+  await nav.waitFor();
+  check(await focused(railHide), "Desktop expansion did not restore the header control");
+
   failList = true;
   await button("Refresh threads on Studio").click();
   await workbench.getByRole("alert").waitFor();
@@ -160,7 +187,7 @@ async (page) => {
   await button(/Studio.*1 working/, nav).waitFor();
   await filter("Working 0").waitFor();
   await assertList(threads[1]);
-  await button("New thread", workbench).click();
+  await button("New thread", nav).click();
   await page.getByLabel("First message").fill("Only on Runner");
   await button("Start thread").click();
   await page.getByText("Fixture refusal", { exact: true }).waitFor();
@@ -183,6 +210,49 @@ async (page) => {
   await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
   await page.locator("#composer-text").fill("Studio draft");
+  const current = nav.getByRole("link", { name: /Review keyboard controls.*design.*Studio.*Updated/ });
+  await current.waitFor();
+  check(await current.getAttribute("aria-current") === "page", "Active thread not marked");
+  const card = await current.innerText();
+  check(["design", "2h", "Review keyboard controls", "Studio"].every((text) => card.includes(text)),
+    "Thread card missing project, age, title or machine: " + card);
+  check(!(await nav.getByRole("link", { name: /Check migration/ }).innerText()).includes("2h"),
+    "Thread without a timestamp inherited a neighbor's age");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const sessionURL = page.url();
+  const note = page.getByText("Review note 10", { exact: true });
+  await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await button("Latest").waitFor();
+  const noteTop = () => note.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await noteTop();
+  // As on Safari, a pointer click need not focus a button before activation.
+  await button("Settings", nav).evaluate((b) =>
+    b.addEventListener("mousedown", (e) => e.preventDefault(), { once: true }));
+
+  await button("Settings", nav).click();
+  await button("Conversation", settings).click();
+  await settings.getByRole("combobox", { name: /Hooks visibility/ }).click();
+  await page.clock.runFor(150); // Let the picker position itself while reconnects are paused.
+  await page.getByRole("option", { name: "All", exact: true }).click();
+  check(await page.locator('[data-kind="hook"]').count() === 1, "Hooks did not reveal the hidden run");
+  const liveDiff = (area) => area.getByRole("switch", { name: "Live Diff" });
+  await liveDiff(settings).click();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  check(Math.abs(await noteTop() - before) < 1, "Changing Hooks in Settings moved the reading position");
+  check(await button("Settings", nav).evaluate((b) => b === document.activeElement),
+    "Closing Settings lost the footer trigger");
+  await button("Display settings").click();
+  const display = page.getByRole("dialog", { name: "Display settings", exact: true });
+  check(await liveDiff(display).getAttribute("aria-checked") === "false",
+    "Quick display did not reflect browser settings");
+  await liveDiff(display).click();
+  await button("Conversation settings…", display).click();
+  check(await liveDiff(settings).getAttribute("aria-checked") === "true",
+    "Settings did not reflect quick display");
+  await button("Close dialog", settings).click();
+  check(page.url() === sessionURL && await page.locator("#composer-text").inputValue() === "Studio draft",
+    "Settings changed the selected thread or draft");
   await open(1);
   await thread("Build Linux").click();
   await title("Build Linux packages").waitFor();
@@ -211,9 +281,37 @@ async (page) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Show sidebar").click();
   check(await target(2).evaluate((b) => document.activeElement === b), "Drawer missed current machine");
+  const headerFits = await nav.evaluate((element) => {
+    const buttons = ["Quick switcher", "Hide sidebar", "New thread"].map((label) =>
+      [...element.querySelectorAll("button")].find((button) =>
+        (button.getAttribute("aria-label") ?? button.textContent.trim()) === label));
+    return element.scrollWidth <= element.clientWidth && buttons.every((button) => {
+      if (!button) return false;
+      const rect = button.getBoundingClientRect();
+      return rect.width >= 44 && rect.height >= 44;
+    });
+  });
+  check(headerFits, "Phone sidebar header overflowed or shrank a touch target");
+  await railHide.press("Enter");
+  await nav.waitFor({ state: "hidden" });
+  check(await focused(railShow), "Phone collapse did not return focus");
+  await railShow.press("Enter");
+  await nav.waitFor();
   await target(1).press("Enter");
   await title("Runner").waitFor();
   await assertList(threads[1]);
+  await button("Show sidebar").click();
+  await button("Settings", nav).click();
+  await button("Conversation", settings).click();
+  await liveDiff(settings).waitFor();
+  const sheetFits = await settings.evaluate((el) => el.scrollWidth <= el.clientWidth &&
+    [...el.querySelectorAll("button")].filter((b) => b.offsetWidth).every((b) =>
+      b.offsetWidth >= 44 && b.offsetHeight >= 44));
+  check(sheetFits, "Phone Settings overflowed or shrank a touch target");
+  await button("Back to settings", settings).click();
+  await button("Close dialog", settings).click();
+  check(await button("Show sidebar").evaluate((b) => document.activeElement === b),
+    "Closing phone Settings lost the drawer opener");
   check(await nav.count() === 0, "Drawer stayed open");
   check(await workbench.evaluate((e) => e.scrollWidth <= e.clientWidth), "Phone workbench overflow");
   await capture("Phone", workbench);
@@ -222,7 +320,7 @@ async (page) => {
   const longName = "Check packaging and distribution for " + "release".repeat(40);
   notify[1]("thread/name/updated", { threadId: "shared", threadName: longName });
   await title(longName).waitFor();
-  for (const width of [320, 640, 900, 1280]) {
+  for (const width of [320, 390, 640, 900, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await nav.waitFor({ state: width >= 900 ? "visible" : "hidden" });
     const visible = await button(/^View threads on Runner,/).evaluate((b) => {
@@ -231,6 +329,15 @@ async (page) => {
       return label.clientWidth >= label.scrollWidth && header.clientWidth >= header.scrollWidth;
     });
     check(visible, "Long title hid target at " + width);
+    const compact = await page.locator("header").first().evaluate((header) => {
+      const bar = header.getBoundingClientRect();
+      return bar.height <= 52 && [...header.querySelectorAll("button")].every((control) => {
+        const box = control.getBoundingClientRect();
+        return box.top >= bar.top && box.bottom <= bar.bottom &&
+          (innerWidth >= 640 || (box.width >= 44 && box.height >= 44));
+      });
+    });
+    check(compact, "Header wrapped or shrank a phone action at " + width);
   }
   await page.evaluate(() => { location.hash = "machine=missing&thread=shared"; });
   await title("Choose a machine").waitFor();

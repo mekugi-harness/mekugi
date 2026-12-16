@@ -135,8 +135,8 @@ Features table
       - cell "410760"
 
 Edit rows
-Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/fs_call.rs +3 −2 ×2 Source 7 lines
-Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/mod.rs +1 −1 Source 3 lines
+Edit src/fs_call.rs +3 −2 ×2 Source 7 lines
+Edit src/mod.rs +1 −1 Source 3 lines
 
 Attachment Details
 @delivery.txt
@@ -156,42 +156,48 @@ Context reset at 60% (171300 tokens) • 1.1s
 
 Desktop, light, 1280×900
   Sidebar: docked
-  Transcript: 760px, 3 prose lines; code scrolls locally
+  Transcript: 732px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
 
 Desktop, dark, 1280×900
   Sidebar: docked
-  Transcript: 760px, 3 prose lines; code scrolls locally
+  Transcript: 732px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
+  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
 
 Tablet, light, 820×900
   Sidebar: closed drawer
-  Transcript: 684px, 3 prose lines; code scrolls locally
+  Transcript: 732px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
 
 Tablet, dark, 820×900
   Sidebar: closed drawer
-  Transcript: 684px, 3 prose lines; code scrolls locally
+  Transcript: 732px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
+  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
 
 Phone, light, 390×844
   Sidebar: closed drawer
-  Transcript: 330px, 6 prose lines; code scrolls locally
+  Transcript: 358px, 7 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 12px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
 
 Phone, dark, 390×844
   Sidebar: closed drawer
-  Transcript: 330px, 6 prose lines; code scrolls locally
+  Transcript: 358px, 7 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 12px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
+  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)

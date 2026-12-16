@@ -71,8 +71,9 @@ mekugi web --listen 127.0.0.1:7777
 ```
 
 Open that address and connect the execution machine with a name, its connector
-URL and its access token. Add more under **Manage machines** at the foot
-of the sidebar. There is no default connection.
+URL and its access token. To add another machine, use **Manage machines** beside
+**Settings** at the foot of the sidebar or open **Settings** → **Machines**.
+There is no default connection.
 Configure the connector's allowed origin to match the page's exact origin, for
 example `mekugi connector --origin http://127.0.0.1:7777` for local use. For remote
 use, serve the page over HTTPS and the connector through a WSS reverse proxy.
@@ -102,7 +103,8 @@ If a link names a machine this browser doesn’t have, choose a machine explicit
 composer before sending. Workspaces, models and attachment paths belong to
 that machine. Unsent drafts stay on their original machine and thread in this
 tab until you reload or close it.
-Upload files from the browser or attach host paths in order, up to 32 MiB of
+Use **+** beside the draft to attach files or host paths, open presets or
+start a shell command. Attachments keep their order, with up to 32 MiB of
 decoded uploads per message. As in the terminal, `/`, `@` and `$` complete
 commands, files and skills, and a leading `!` runs shell input; Enter sends or
 steers, and Tab queues while Main works. Presets saved on the execution machine
@@ -122,8 +124,9 @@ its own changes. See
 [what gets captured](agent-tools.md#captured-changes).
 
 Active processes stay above the composer, with **Stop** for each process.
-`/ps` points you to that dock. **Session details** shows thread usage and
-opens a **Features** breakdown for the selected thread and its descendants.
+`/ps` points you to that dock. Select the thread title (the info button on a
+phone) to open **Session details**. It shows thread usage and a **Features**
+breakdown for the selected thread and its descendants.
 Web links open in a new tab, while
 Markdown file and command output links open details from a connected live
 thread on the selected execution machine.

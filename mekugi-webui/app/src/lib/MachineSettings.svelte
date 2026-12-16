@@ -5,8 +5,10 @@
   import MachineForm from "./MachineForm.svelte";
   import Notice from "./ui/Notice.svelte";
   import Button from "./ui/Button.svelte";
-  import Dialog from "./ui/Dialog.svelte";
-  import Dot from "./ui/Dot.svelte";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import Clock from "@lucide/svelte/icons/clock";
   import Field from "./ui/Field.svelte";
   import { input } from "./ui/styles";
 
@@ -20,13 +22,27 @@
       focus ? { kind: "replace", id: focus.id } : hub.machines.length ? undefined : { kind: "add" },
     ),
   );
+  let panel: HTMLDivElement;
   let token = $state("");
   let error = $state<string>();
   function edit(next: Editing) {
+    const previous = editing;
     editing = next;
     token = "";
     error = undefined;
-    tick().then(() => document.querySelector<HTMLElement>("[role=dialog] [data-first]")?.focus());
+    void tick().then(() => {
+      const target =
+        next?.kind === "add"
+          ? panel.querySelector("input")
+          : next
+            ? panel.querySelector<HTMLElement>("[data-first]")
+            : previous && previous.kind !== "add"
+              ? panel.querySelector<HTMLElement>(
+                  `[data-action="${previous.kind}"][data-machine="${CSS.escape(previous.id)}"]`,
+                )
+              : undefined;
+      (target ?? panel.querySelector<HTMLElement>("[data-add]"))?.focus();
+    });
   }
   function reconnect(event: SubmitEvent, machine: Machine) {
     event.preventDefault();
@@ -34,30 +50,38 @@
     if (!error) edit(undefined);
   }
   // What sits under a machine's row, in line with its name.
-  const inset = "mt-2 ml-[19px]";
-  const well = `${inset} grid gap-2.5 rounded-card bg-raised p-3`;
+  const inset = "ml-[1.35rem] max-[22rem]:ml-0";
+  const well = `${inset} grid min-w-0 gap-2 rounded-card bg-(--mk-well) p-3`;
 </script>
 
-<Dialog title="Machines" {onclose}>
+<div bind:this={panel}>
   {#if hub.storageError}<Notice role="alert" class="mb-3">{hub.storageError}</Notice>{/if}
   {#if hub.machines.length}
-    <ul class="mb-4 grid">
+    <h3 class="mb-1 text-[0.9375rem] leading-[1.5] font-[530]">Saved machines</h3>
+    <ul class="mb-5 grid grid-cols-1">
       {#each hub.machines as machine (machine.id)}
         {@const state = machine.state}
-        <li class="border-t border-rule py-3 first:border-t-0 first:pt-0">
-          <div class="flex items-center gap-3 max-sm:flex-wrap">
-            <Dot tone={state.tone || "idle"} />
-            <div class="grid min-w-0 flex-1">
-              <strong class="font-semibold">{machine.label}</strong>
-              <span class="truncate font-mono text-small text-muted">{machine.endpoint}</span>
-            </div>
+        {@const Status =
+          state.tone === "open" ? CircleCheck : state.tone === "alert" ? TriangleAlert : Clock}
+        <li class="grid grid-cols-1 gap-1.5 border-t border-rule px-1 py-2.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <Monitor aria-hidden="true" size={15} strokeWidth={1.65} class="text-muted" />
+            <strong class="min-w-0 flex-1 basis-24 font-[530] wrap-anywhere">{machine.label}</strong
+            >
             <span
               class={[
-                "flex-none text-small",
-                state.tone === "alert" ? "text-negative" : "text-muted",
-              ]}>{state.text}</span
+                "flex items-center gap-1 text-[0.79rem]",
+                state.tone === "alert"
+                  ? "text-negative"
+                  : state.tone === "open"
+                    ? "text-(--mk-positive)"
+                    : "text-muted",
+              ]}><Status aria-hidden="true" size={13} strokeWidth={1.65} />{state.text}</span
             >
           </div>
+          <span class="{inset} font-mono text-small wrap-anywhere text-muted"
+            >{machine.endpoint}</span
+          >
           {#if machine.error && state.tone !== "open"}<p class="{inset} text-small text-negative">
               {machine.error}
             </p>{/if}
@@ -66,6 +90,7 @@
               <Field label="Access token"
                 ><input
                   class="{input} font-mono"
+                  placeholder="Paste access token"
                   data-first
                   required
                   type="password"
@@ -75,7 +100,7 @@
                 /></Field
               >
               {#if error}<Alert>{error}</Alert>{/if}
-              <div class="flex justify-end gap-2">
+              <div class="flex flex-wrap justify-end gap-2">
                 <Button variant="quiet" onclick={() => edit(undefined)}>Cancel</Button>
                 <Button type="submit" variant="primary">Reconnect</Button>
               </div>
@@ -86,7 +111,7 @@
                 Remove {machine.label} and its saved token from this browser? Its threads keep running
                 on the machine, and you can add it again with its token.
               </p>
-              <div class="flex justify-end gap-2">
+              <div class="flex flex-wrap justify-end gap-2">
                 <Button variant="quiet" data-first onclick={() => edit(undefined)}>Keep</Button>
                 <Button
                   variant="danger"
@@ -98,13 +123,18 @@
               </div>
             </div>
           {:else}
-            <div class="{inset} flex gap-2">
+            <div class="{inset} flex flex-wrap gap-2">
               <Button
+                variant="quiet"
+                data-action="replace"
+                data-machine={machine.id}
                 aria-label="Replace token for {machine.label}"
                 onclick={() => edit({ kind: "replace", id: machine.id })}>Replace token</Button
               >
               <Button
                 variant="quiet-danger"
+                data-action="remove"
+                data-machine={machine.id}
                 aria-label="Remove {machine.label}"
                 onclick={() => edit({ kind: "remove", id: machine.id })}>Remove</Button
               >
@@ -123,6 +153,8 @@
       />
     </section>
   {:else}
-    <Button onclick={() => edit({ kind: "add" })}>Add machine</Button>
+    <Button variant="quiet" data-add icon="plus" onclick={() => edit({ kind: "add" })}
+      >Add machine</Button
+    >
   {/if}
-</Dialog>
+</div>

@@ -1,0 +1,28 @@
+/* Shared tonal states for the thread and Settings rails. */
+.navigation-rail {
+  background-color: var(--mk-nav);
+}
+
+.navigation-rail .navigation-row:where(:not([aria-disabled="true"])):hover {
+  background-color: var(--mk-hover);
+}
+
+.navigation-rail .navigation-row:is([aria-current="page"], [aria-pressed="true"]) {
+  background-color: var(--mk-current);
+}
+
+.navigation-rail.navigation-divider,
+.navigation-rail .navigation-divider,
+.navigation-rail .navigation-crown {
+  border-color: var(--mk-rule);
+}
+
+.settings-sheet {
+  box-shadow: var(--float-shadow);
+}
+
+@media (width < 48rem) {
+  .settings-sheet .navigation-rail {
+    background-color: var(--mk-menu);
+  }
+}

@@ -22,7 +22,7 @@
   import type { Stream } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
-  import { emptyBox, revealed, rowAction } from "./ui/styles";
+  import { emptyBox, rowAction } from "./ui/styles";
   import { segmentWorkdirRows, workdirGroups } from "./workdir";
 
   let {
@@ -74,7 +74,6 @@
     const grouped: {
       entry: Entry;
       rawAt: string;
-      turn?: number;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -108,7 +107,6 @@
       grouped.push({
         entry,
         rawAt,
-        turn: entry.turn,
         views: isView(entry) ? [entry] : undefined,
         thoughts: entry.kind === "reasoning" ? [entry] : undefined,
       });
@@ -118,7 +116,9 @@
       entry: Entry;
       id: string;
       at: string;
-      turn?: number;
+      continues?: boolean;
+      work: boolean;
+      joined: boolean;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -133,11 +133,25 @@
         rawAt = live.observed ? date(live.observed).slice(11) : "";
       }
       const user = isUser(row.entry);
+      // Adjacency changes only where the controls sit, never what is shown or copied.
+      const prior = out.at(-1);
+      if (prior && !user && prior.entry.turnId === row.entry.turnId) prior.continues = true;
+      // The rail connects visual neighbors, not results. Keep each item's
+      // original row key, disclosure, action and live rendering independent.
+      const work = ["tool", "attachments", "reasoning", "hook", "compaction"].includes(
+        row.entry.kind ?? "",
+      );
+      const joined =
+        !!prior?.work &&
+        !!row.entry.turnId &&
+        prior.entry.turnId === row.entry.turnId &&
+        prior.entry.agent === row.entry.agent;
       out.push({
         entry: row.entry,
+        work,
+        joined: work && joined,
         id: rowIdentity(row.entry),
         at: user || rawAt !== previous ? rawAt : "",
-        turn: row.turn,
         views: row.views,
         thoughts,
         edits: row.edits,
@@ -177,9 +191,17 @@
     const position: ReadingPosition = { top: viewport.scrollTop, pinned };
     if (pinned) return position;
     const { left, top, width, height } = viewport.getBoundingClientRect();
-    const row = viewport.ownerDocument
-      .elementFromPoint(left + width / 2, top + Math.min(48, height / 2))
-      ?.closest<HTMLElement>("[data-entry-id]");
+    const hit = viewport.ownerDocument.elementFromPoint(
+      left + width / 2,
+      top + Math.min(48, height / 2),
+    );
+    // A modal covers the transcript during display changes. Keep the last
+    // visible row and its offset, including across repeated changes.
+    if (!viewport.contains(hit)) {
+      position.anchor = transcript?.scroll?.anchor;
+      return position;
+    }
+    const row = hit?.closest<HTMLElement>("[data-entry-id]");
     if (row?.dataset.entryId && viewport.contains(row)) {
       position.anchor = { id: row.dataset.entryId, offset: row.getBoundingClientRect().top - top };
     }
@@ -343,24 +365,56 @@
     isEditEntry(entry) &&
     (!hasSavedChange || (editPaths.length > 0 && hasSavedChange(editPaths)))}
   {@const details = !!onselect && (!!entry.content?.itemId || hasDetails(entry, owner))}
-  {@const hasRowAction = openChanges || details}
+  {@const user = isUser(entry)}
   {@const response =
-    !isUser(entry) && !entry.assignment
-      ? responseText(entry.kind, entry.text, entry.values?.[0]?.body)
-      : ""}
+    !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
+  {@const stamp = row.at && preferences.timestamps !== "off"}
+  {@const footer = !!response && !row.continues}
+  {@const inspect = openChanges
+    ? () => onchanges?.(editPaths)
+    : details
+      ? () => onselect?.(entry)
+      : undefined}
+  {@const label = openChanges ? "View changes" : "Details"}
   <div
-    class="group/row relative"
+    class:prompt={user}
+    class:work={row.work}
+    class:joined={row.joined}
+    class:answer={!!response}
+    class={[
+      "relative",
+      user
+        ? "flex flex-row-reverse items-center"
+        : row.work
+          ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start"
+          : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
+    ]}
     class:deferred={!eager.has(row)}
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
+    {#if row.work}
+      <div class="marker">
+        {#if inspect}
+          <button
+            type="button"
+            class="{rowAction} text-muted"
+            aria-label={label}
+            title={label}
+            onclick={inspect}
+          >
+            <Icon name={openChanges ? "diff" : "info"} size={15} />
+          </button>
+        {:else}
+          <span class="size-1.5 rounded-full bg-control"></span>
+        {/if}
+      </div>
+    {/if}
+    <!-- Resuming an active turn restores its ID but not its live item IDs. -->
     <EntryView
       {entry}
-      at={row.at}
-      stamp="Time"
-      timestampMode={preferences.timestamps}
+      activeTurn={!!entry.turnId && entry.turnId === transcript?.activeTurnId}
       expandThoughts={preferences.thoughts === "expanded"}
-      turn={row.turn}
       {views}
       {thoughts}
       {owner}
@@ -368,35 +422,43 @@
       {workspace}
       {onchanges}
       {hasSavedChange}
-      ondetails={openChanges
-        ? () => onchanges?.(editPaths)
-        : details
-          ? () => onselect?.(entry)
-          : undefined}
+      ondetails={inspect}
     />
-    {#if openChanges}
-      <button
-        type="button"
-        class="{rowAction} {revealed} absolute top-1 -right-9 text-muted max-sm:-right-10"
-        aria-label="View changes"
-        title="View changes"
-        onclick={() => onchanges?.(editPaths)}
+    {#if (!row.work && inspect) || response || stamp}
+      <div
+        class={[
+          "flex items-center gap-1",
+          user && details && "mr-1",
+          row.work && "self-center",
+          footer
+            ? "col-span-full mt-1 -ml-2 flex-wrap"
+            : response
+              ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap"
+              : !user && (details || openChanges) && "ml-1",
+        ]}
       >
-        <Icon name="diff" size={14} />
-      </button>
-    {:else if details}
-      <button
-        type="button"
-        class="{rowAction} {revealed} absolute top-1 -right-9 text-muted max-sm:-right-10"
-        aria-label="Details"
-        title="Details"
-        onclick={() => onselect?.(entry)}
-      >
-        <Icon name="expand" size={14} />
-      </button>
-    {/if}
-    {#if response}
-      <ResponseCopy text={response} gutter below={hasRowAction} />
+        {#if stamp}
+          <time
+            class={[
+              "pointer-events-none text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-1 @min-[54rem]:right-full @min-[54rem]:mr-4",
+              preferences.timestamps === "hover" && "clock",
+            ]}
+            title="Time">{row.at}</time
+          >
+        {/if}
+        {#if response}<ResponseCopy text={response} variant="inline" />{/if}
+        {#if !row.work && inspect}
+          <button
+            type="button"
+            class="{rowAction} text-muted"
+            aria-label={label}
+            title={label}
+            onclick={inspect}
+          >
+            <Icon name={openChanges ? "diff" : user ? "attach" : "info"} size={15} />
+          </button>
+        {/if}
+      </div>
     {/if}
   </div>
 {/snippet}
@@ -410,7 +472,7 @@
     >
       <div
         bind:this={contentEl}
-        class="mx-auto max-w-[calc(var(--container-column)+184px)] pt-3 pr-23 pb-10 pl-4 @max-[980px]:pr-11 max-sm:pt-2 max-sm:pb-6"
+        class="mx-auto w-full max-w-column px-6 pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-4"
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>
@@ -421,9 +483,8 @@
               <section data-workdir-group={seg.workdir} class="my-2 first:mt-0">
                 <div
                   data-workdir-heading={seg.workdir}
-                  class="sticky top-0 z-10 grid max-w-[920px] grid-cols-[60px_minmax(0,1fr)] gap-x-4 bg-surface/95 py-1.5 backdrop-blur-sm max-sm:grid-cols-1"
+                  class="sticky top-0 z-10 bg-surface/95 py-1.5 backdrop-blur-sm"
                 >
-                  <span class="max-sm:hidden" aria-hidden="true"></span>
                   <div
                     class="flex min-w-0 items-baseline gap-1.5 border-b border-rule/80 pb-1 text-small"
                   >
@@ -440,13 +501,13 @@
             {/if}
           {/each}
         {:else if transcript?.hydrating || transcript?.connection === "connecting"}
-          <div class="mt-6 ml-19 grid gap-3 max-sm:ml-0" role="status" aria-label="Loading thread">
+          <div class="mt-6 grid gap-3" role="status" aria-label="Loading thread">
             <Skeleton class="h-5 w-3/4 bg-active" />
             <Skeleton class="h-5 w-1/2 bg-active" />
             <Skeleton class="h-5 w-5/6 bg-active" />
           </div>
         {:else}
-          <p class="{emptyBox} mt-6 ml-17 max-sm:ml-0">{empty}</p>
+          <p class="{emptyBox} mt-6">{empty}</p>
         {/if}
       </div>
     </div>
@@ -457,7 +518,7 @@
   {#if !pinned}
     <button
       type="button"
-      class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3.5 text-small font-medium text-ink shadow-float backdrop-blur-sm transition-colors hover:border-control hover:bg-raised max-sm:h-10"
+      class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3.5 text-small font-medium text-ink shadow-float backdrop-blur-sm transition-colors hover:border-control hover:bg-raised max-sm:h-11"
       onclick={jumpToLatest}
     >
       <Icon name="down" size={14} /> Latest
@@ -466,7 +527,92 @@
 </div>
 
 <style>
-  /* Keep the sticky heading and out-of-flow gutter controls outside containment. */
+  .prompt:not(:first-child) {
+    margin-top: 28px;
+  }
+  .prompt + .prompt {
+    margin-top: 6px;
+  }
+  .prompt + :not(.prompt) {
+    margin-top: 20px;
+  }
+  .prompt:has(+ .prompt) :global([data-slot="bubble-content"]) {
+    border-bottom-right-radius: 6px;
+  }
+  .prompt + .prompt :global([data-slot="bubble-content"]) {
+    border-top-right-radius: 6px;
+  }
+
+  /* Only consecutive work in the same segment can share a stem. The marker
+     is also the existing item inspection action, not another toggle. */
+  .work {
+    --center: 18px;
+    --hit: 28px;
+  }
+  @media (pointer: coarse), (width < 40rem) {
+    .work {
+      --center: 24px;
+      --hit: 44px;
+    }
+  }
+  .marker {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    align-self: stretch;
+    margin-right: 6px;
+    width: var(--hit);
+    min-height: calc(2 * var(--center));
+  }
+  .marker > :first-child {
+    position: absolute;
+    top: var(--center);
+    transform: translateY(-50%);
+  }
+  .work + .work.joined .marker::before,
+  .work:has(+ .work.joined) .marker::after {
+    content: "";
+    position: absolute;
+    width: 1px;
+    background: var(--control);
+    pointer-events: none;
+  }
+  .marker::before {
+    top: 0;
+    height: calc(var(--center) - 10px);
+  }
+  .marker::after {
+    top: calc(var(--center) + 10px);
+    bottom: 0;
+  }
+  .work + .answer {
+    margin-top: 16px;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+  }
+
+  /* Hover clocks never allocate a grid track. On touch keep them visible with
+     the controls; wide panes already have room outside the reading column. */
+  @media (hover: hover) and (pointer: fine) {
+    .clock {
+      position: absolute;
+      opacity: 0;
+    }
+    @container (width < 54rem) {
+      .clock {
+        right: 0;
+        bottom: 100%;
+        background: var(--surface);
+        z-index: 1;
+      }
+    }
+    [data-entry]:is(:hover, :focus-within) .clock {
+      opacity: 1;
+    }
+  }
+
+  /* Keep the sticky heading and the row controls outside containment. */
   .deferred > :global(article) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 4rem;
