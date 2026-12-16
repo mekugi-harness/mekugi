@@ -4113,19 +4113,8 @@ impl ThreadRequestProcessor {
                 }
                 err => internal_error(format!("failed to list thread items: {err}")),
             })?;
-        let mut data = Vec::with_capacity(page.items.len());
-        for stored_item in page.items {
-            let mut entry = stored_thread_item_to_entry(stored_item)?;
-            if let Some(options) = &defer_output
-                && entry.completed_at_ms.is_some()
-            {
-                entry.output_deferred = defer_item_output(&mut entry.item.payload, options);
-            }
-            data.push(entry);
-        }
-
         Ok(ThreadItemsListResponse {
-            data,
+            data: stored_thread_items_to_entries(page.items, defer_output.as_ref())?,
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
         })
@@ -4144,6 +4133,7 @@ impl ThreadRequestProcessor {
             thread_id,
             turn_id,
             item_ids,
+            defer_output,
         } = params;
         let thread_id = ThreadId::from_string(&thread_id)
             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
@@ -4172,13 +4162,9 @@ impl ThreadRequestProcessor {
                 }
                 err => internal_error(format!("failed to read thread items: {err}")),
             })?;
-        let data = page
-            .items
-            .into_iter()
-            .map(stored_thread_item_to_entry)
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(ThreadItemsReadResponse { data })
+        Ok(ThreadItemsReadResponse {
+            data: stored_thread_items_to_entries(page.items, defer_output.as_ref())?,
+        })
     }
 
     async fn load_thread_turns_list_history(
@@ -7191,17 +7177,26 @@ fn is_deferrable_mcp_result(result: &codex_app_server_protocol::McpToolCallResul
     has_text
 }
 
-fn stored_thread_item_to_entry(
-    stored_item: codex_thread_store::StoredThreadItem,
-) -> Result<ThreadItemEntry, JSONRPCErrorError> {
-    let item = stored_thread_item_to_api_item(&stored_item)?;
-    Ok(ThreadItemEntry {
-        turn_id: stored_item.turn_id,
-        output_deferred: false,
-        started_at_ms: item.started_at_ms,
-        completed_at_ms: item.completed_at_ms,
-        item,
-    })
+fn stored_thread_items_to_entries(
+    stored_items: Vec<codex_thread_store::StoredThreadItem>,
+    defer_output: Option<&ThreadItemOutputDeferral>,
+) -> Result<Vec<ThreadItemEntry>, JSONRPCErrorError> {
+    stored_items
+        .into_iter()
+        .map(|stored_item| {
+            let mut item = stored_thread_item_to_api_item(&stored_item)?;
+            let output_deferred = defer_output.is_some_and(|options| {
+                item.completed_at_ms.is_some() && defer_item_output(&mut item.payload, options)
+            });
+            Ok(ThreadItemEntry {
+                turn_id: stored_item.turn_id,
+                output_deferred,
+                started_at_ms: item.started_at_ms,
+                completed_at_ms: item.completed_at_ms,
+                item,
+            })
+        })
+        .collect()
 }
 
 fn stored_turn_to_api_turn(

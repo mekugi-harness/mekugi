@@ -2318,6 +2318,10 @@ pub struct ThreadItemsReadParams {
     pub turn_id: String,
     /// Item IDs to retrieve. Supply 1 to 100 IDs.
     pub item_ids: Vec<String>,
+    /// Choose which saved outputs to omit. Leave unset to retrieve the full saved output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub defer_output: Option<ThreadItemOutputDeferral>,
 }
 
 /// EXPERIMENTAL - persisted items returned in canonical stored order.

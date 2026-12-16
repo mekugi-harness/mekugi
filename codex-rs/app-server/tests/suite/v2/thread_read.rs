@@ -2047,6 +2047,7 @@ async fn thread_items_list_and_read_restore_saved_command_labels() -> Result<()>
                 thread_id: thread_id.to_string(),
                 turn_id: "turn".to_string(),
                 item_ids: vec!["batch".to_string()],
+                defer_output: None,
             },
         })
         .await?;
@@ -2254,6 +2255,29 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
         let response = list(&mut experimental, params.clone()).await?;
         assert_eq!(response, expected);
 
+        let requested_ids: Vec<_> = entries
+            .iter()
+            .rev()
+            .map(|entry| entry["item"]["id"].as_str().expect("item id"))
+            .collect();
+        let read_id = experimental
+            .send_request(
+                "thread/items/read",
+                Some(json!({
+                    "threadId": thread_id,
+                    "turnId": "turn",
+                    "itemIds": requested_ids,
+                    "deferOutput": params["deferOutput"],
+                })),
+            )
+            .await?;
+        let read: JSONRPCResponse = timeout(
+            DEFAULT_READ_TIMEOUT,
+            experimental.read_stream_until_response_message(RequestId::Integer(read_id)),
+        )
+        .await??;
+        assert_eq!(read.result, json!({"data": expected["data"]}));
+
         let page: ThreadItemsListResponse = serde_json::from_value(response)?;
         let deferred: Vec<_> = page
             .data
@@ -2271,6 +2295,7 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
                         .turn_id
                         .clone(),
                     item_ids: deferred.into_iter().map(|item| item.item_id).collect(),
+                    defer_output: None,
                 },
             })
             .await?;
@@ -2911,6 +2936,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                 "missing".to_string(),
             ],
             turn_id: "turn-1".to_string(),
+            defer_output: None,
         })
         .await?;
     let read: ThreadItemsReadResponse =
@@ -3034,6 +3060,7 @@ async fn thread_items_read_validates_ids_before_history_access() -> Result<()> {
         thread_id: "00000000-0000-4000-8000-000000000123".to_string(),
         item_ids: vec!["item".to_string()],
         turn_id: "turn".to_string(),
+        defer_output: None,
     };
     for item_ids in [
         Vec::new(),

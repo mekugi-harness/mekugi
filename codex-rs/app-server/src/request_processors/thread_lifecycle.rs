@@ -769,6 +769,7 @@ async fn start_listener(
                             thread_id: conversation_id.to_string(),
                             turn_id: mcp_turn_id.clone(),
                             item_ids: std::mem::take(&mut mcp_result_ids),
+                            defer_output: None,
                         })
                     } else {
                         None
@@ -1627,6 +1628,7 @@ async fn read_evicted_items(
         thread_id: thread_id.to_string(),
         turn_id: turn_id.to_owned(),
         item_ids: ids.iter().map(|id| id.0.to_string()).collect(),
+        defer_output: None,
     };
     ThreadRequestProcessor::read_thread_items(store, params).await
 }
