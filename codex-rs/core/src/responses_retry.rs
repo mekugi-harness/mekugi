@@ -11,12 +11,15 @@ use crate::context::ContextualUserFragment;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
+use chrono::DurationRound;
+use chrono::TimeDelta;
 use chrono::Utc;
 use codex_client::RetryOperation;
 use codex_features::Feature;
 use codex_http_client::RetryAfter;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::WarningEvent;
 use http::StatusCode;
@@ -26,6 +29,30 @@ use tracing::warn;
 const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
 const MAX_CAPACITY_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+pub(crate) fn terminal_error_event(err: &CodexErr) -> ErrorEvent {
+    let mut error_event = err.to_error_event(/*message_prefix*/ None);
+    if let CodexErrorDetails::RetryLimit(limit) = err.details()
+        && limit.status == StatusCode::TOO_MANY_REQUESTS
+    {
+        // This message is replayed on resume, so keep the deadline independent of display time.
+        if let Some(delay) = err.server_retry_delay().filter(|delay| !delay.is_zero())
+            && let Ok(delay) = TimeDelta::from_std(delay)
+            && let Some(deadline) = Utc::now().checked_add_signed(delay)
+            && let Ok(deadline) = deadline.duration_round_up(TimeDelta::seconds(1))
+        {
+            let retry_at = deadline.format("%Y-%m-%d %H:%M:%S UTC");
+            error_event
+                .message
+                .push_str(&format!(". Try again at {retry_at}."));
+        } else {
+            error_event.message.push_str(
+                ". Try again later. If this keeps happening, check your provider's rate limits.",
+            );
+        }
+    }
+    error_event
+}
 
 /// Request-local backoff for capacity failures without provider advice.
 struct CapacityRetryBackoff(Duration);

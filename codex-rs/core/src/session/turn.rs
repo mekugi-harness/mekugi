@@ -875,7 +875,7 @@ pub(crate) async fn run_turn(
                 let error = e.to_codex_protocol_error();
                 sess.emit_turn_error_lifecycle(turn_context.as_ref(), error.clone(), e.details())
                     .await;
-                let mut error_event = e.to_error_event(/*message_prefix*/ None);
+                let mut error_event = crate::responses_retry::terminal_error_event(&e);
                 if let Some(rejected) = turn_context
                     .extension_data
                     .remove::<rejected_audio::RejectedAudioFileIds>()
