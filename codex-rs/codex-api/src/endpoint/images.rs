@@ -203,7 +203,7 @@ mod tests {
             "background": "opaque",
             "data": [{"b64_json": "REDACT"}],
             "output_format": "png",
-            "quality": "medium",
+            "quality": "future-quality",
             "size": "1024x1536",
             "usage": {
                 "input_tokens": 1474,
@@ -230,7 +230,6 @@ mod tests {
                 b64_json: "REDACT".to_string(),
                 generation_id: None,
             }],
-            quality: Some(ImageQuality::Medium),
             size: Some("1024x1536".to_string()),
         }
     }
