@@ -485,6 +485,7 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
     sess.set_session_startup_prewarm(
         crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
             handle,
+            /*warmup_claimed*/ Arc::default(),
             std::time::Instant::now(),
             crate::client::WEBSOCKET_CONNECT_TIMEOUT,
         ),

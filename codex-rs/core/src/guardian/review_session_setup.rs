@@ -121,14 +121,6 @@ impl PreparedGuardianContext {
             self.reviewer_selection,
             self.parent_compaction.as_ref(),
         );
-        let mut config = self.config.clone();
-        if self.inference.is_none() {
-            config.model_provider.supports_websockets &= self
-                .parent
-                .services
-                .model_client
-                .responses_websocket_enabled();
-        }
         let mut options = crate::StartThreadOptions {
             request_country: self.context.request_country.clone(),
             prompt_cache_key: self.parent.services.model_client.prompt_cache_key_policy(),
@@ -161,7 +153,7 @@ impl PreparedGuardianContext {
             ),
             inherited_environments: Some(self.context.environments().clone()),
             client_mcp_extensions: self.parent.services.client_mcp_extensions.clone(),
-            ..crate::StartThreadOptions::new(config)
+            ..crate::StartThreadOptions::new(self.config.clone())
         };
         if let Some(inference) = &self.inference {
             options
@@ -169,6 +161,14 @@ impl PreparedGuardianContext {
                 .insert(crate::guardian::GuardianReviewerInference(Arc::clone(
                     inference,
                 )));
+        } else {
+            self.parent
+                .services
+                .model_client
+                .inherit_websocket_settings(
+                    &mut options.config.model_provider,
+                    &mut options.thread_extension_init,
+                );
         }
         (options, state)
     }

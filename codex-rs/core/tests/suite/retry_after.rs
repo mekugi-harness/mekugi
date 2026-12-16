@@ -1022,7 +1022,7 @@ async fn websocket_provider_errors_are_terminal(
                 config.model_provider.request_max_retries = Some(2);
                 config.model_provider.stream_max_retries = Some(2);
             })
-            .build_with_websocket_server(&server)
+            .build_with_prewarmed_websocket(&server)
             .await?;
 
         submit_user_input(&test, "surface the provider error").await?;
@@ -1062,7 +1062,7 @@ async fn websocket_usage_limit_uses_outer_advice_and_can_be_interrupted() -> Res
             config.model_provider.request_max_retries = Some(2);
             config.model_provider.stream_max_retries = Some(2);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     submit_user_input(&test, "wait for the usage limit").await?;
@@ -1326,7 +1326,7 @@ async fn websocket_connection_limit_retries_with_local_backoff() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1410,7 +1410,7 @@ async fn websocket_failed_event_uses_header_over_plaintext_retry_after() -> Resu
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1557,7 +1557,7 @@ async fn websocket_error_uses_nested_retry_after() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1673,7 +1673,7 @@ async fn websocket_rate_limit_without_retry_after_is_terminal() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1756,7 +1756,7 @@ async fn websocket_capacity_advice_overrides_without_advancing_backoff(code: &st
                 Some(bundled_models_response().expect("bundled models.json should parse"));
             config.model_provider.stream_max_retries = Some(3);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     submit_user_input(&test, "retry the websocket capacity error").await?;

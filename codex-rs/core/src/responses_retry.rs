@@ -227,7 +227,7 @@ pub(crate) async fn handle_response_stream_error(
 
     let requires_http_fallback = err.requires_http_fallback();
     let switched = (requires_http_fallback || retry_state.retries >= max_retries)
-        && client_session.try_switch_fallback_transport();
+        && client_session.try_switch_fallback_transport(&err);
     // Another request can already have switched this session to HTTP.
     if switched || requires_http_fallback {
         if switched {

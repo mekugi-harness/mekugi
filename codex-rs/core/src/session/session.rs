@@ -1606,6 +1606,7 @@ impl Session {
                 &initial_history,
                 InitialHistory::Resumed(_) | InitialHistory::Forked(_)
             ))
+            .with_inherited_websocket_fallback(&thread_extension_data)
             .with_session_context(
                 prompt_cache_key,
                 crate::guardian::prompt_cache_key_override_for_review_session(
@@ -1910,7 +1911,7 @@ impl Session {
                 state.queue_pending_session_start_source(session_start_source);
             }
             if let Some(sender) = history_ready {
-                let _ = sender.send(sess.clone_history().await);
+                let _ = sender.send(());
             }
             Ok(sess)
         })
