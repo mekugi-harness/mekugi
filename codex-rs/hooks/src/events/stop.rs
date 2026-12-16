@@ -137,6 +137,7 @@ pub(crate) async fn run(engine: &ClaudeHooksEngine, request: StopRequest) -> Sto
     let input = match request.target {
         StopHookTarget::Stop | StopHookTarget::MemoryConsolidation => {
             let input = StopCommandInput {
+                workspace_roots: None,
                 session_id: request.session_id.to_string(),
                 turn_id: request.turn_id.clone(),
                 transcript_path: NullableString::from_path(request.transcript_path.clone()),
@@ -168,6 +169,7 @@ pub(crate) async fn run(engine: &ClaudeHooksEngine, request: StopRequest) -> Sto
             agent_transcript_path,
         } => {
             let input = SubagentStopCommandInput {
+                workspace_roots: None,
                 session_id: request.session_id.to_string(),
                 turn_id: request.turn_id.clone(),
                 transcript_path: NullableString::from_path(request.transcript_path.clone()),
@@ -708,6 +710,7 @@ mod tests {
             timeout_sec: 600,
             status_message: None,
             on_failure: Default::default(),
+            include_workspace_roots: false,
             additional_context_limit: Default::default(),
             source_path: test_path_buf("/tmp/hooks.json").abs().into(),
             source: codex_protocol::protocol::HookSource::User,
