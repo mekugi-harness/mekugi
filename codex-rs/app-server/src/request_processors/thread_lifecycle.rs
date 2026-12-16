@@ -706,14 +706,14 @@ async fn start_listener(
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays
                     // synchronized with the conversation.
-                    let (raw_events_enabled, terminal_summary, stale_terminal) = {
+                    let (raw_events_enabled, terminal_summary, stale_terminal, live_items) = {
                         let mut thread_state = thread_state.lock().await;
                         thread_state.track_current_turn_event(&event.id, &event.msg);
                         let terminal = matches!(event.msg, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
                             .then(|| thread_state.turn_summaries.get(&event.id).cloned().unwrap_or_default());
                         let stale_terminal = terminal.is_some()
                             && thread_state.last_started_turn_id.as_deref().is_some_and(|id| id != event.id);
-                        (thread_state.experimental_raw_events, terminal, stale_terminal)
+                        (thread_state.experimental_raw_events, terminal, stale_terminal, thread_state.live_items.clone())
                     };
                     // Plaintext agent mail is part of the standard transcript,
                     // not a request for the rest of the raw provider stream.
@@ -740,6 +740,7 @@ async fn start_listener(
                         conversation_id,
                     );
 
+                    thread_outgoing.live_items = live_items;
                     if !stale_terminal {
                         thread_outgoing.family_activity.clone_from(&family_activity);
                     }
@@ -1155,11 +1156,14 @@ async fn handle_thread_listener_command(
             let subscribers = thread_state_manager
                 .subscribed_connection_ids(conversation_id)
                 .await;
-            let outgoing = ThreadScopedOutgoingMessageSender::new(
+            let mut outgoing = ThreadScopedOutgoingMessageSender::new(
                 Arc::clone(outgoing),
                 subscribers,
                 conversation_id,
             );
+            outgoing
+                .live_items
+                .clone_from(&thread_state.lock().await.live_items);
             complete_command_execution_item(
                 &conversation_id,
                 turn_id,
@@ -1205,7 +1209,7 @@ async fn handle_pending_thread_resume_request(
     replays: &mut JoinSet<()>,
     mut pending: crate::thread_state::PendingThreadResumeRequest,
 ) {
-    let (active_turn_metadata, mut active_turn, active_page_params) = {
+    let (active_turn_metadata, mut active_turn, active_page_params, mut unfinished) = {
         let state = thread_state.lock().await;
         let active_page_params = pending.initial_turns_page.as_ref().filter(|params| {
             pending
@@ -1231,6 +1235,11 @@ async fn handle_pending_thread_resume_request(
             state.active_turn_metadata_snapshot(),
             active_turn,
             active_page_params,
+            state
+                .live_items
+                .as_ref()
+                .map(|items| items.snapshot())
+                .unwrap_or_default(),
         )
     };
     if let Some(store) = pending.resume_cursor_store.as_deref()
@@ -1248,6 +1257,10 @@ async fn handle_pending_thread_resume_request(
             return;
         }
     }
+    if let Some(turn) = &mut active_turn {
+        crate::live_items::overlay(turn, &unfinished);
+    }
+    let active_id = active_turn.as_ref().map(|turn| turn.id.clone());
     tracing::debug!(
         thread_id = %conversation_id,
         request_id = ?pending.request_id,
@@ -1334,7 +1347,19 @@ async fn handle_pending_thread_resume_request(
     if pending.initial_turns_page.is_none() {
         initial_turns_page = None;
     }
+    // The forwarded event ID may differ from the inline review's persisted turn ID.
+    if let Some(active_id) = active_id {
+        for turn in thread
+            .turns
+            .iter()
+            .chain(initial_turns_page.iter().flat_map(|page| &page.data))
+            .filter(|turn| turn.id == active_id)
+        {
+            unfinished.retain(|start| !turn.items.iter().any(|item| item.id() == start.item.id()));
+        }
+    }
     if pending.redact_resume_payloads {
+        unfinished.retain_mut(|start| retain_redacted_resume_item(&mut start.item));
         redact_thread_resume_payloads(&mut thread.turns);
         if let Some(initial_turns_page) = initial_turns_page.as_mut() {
             redact_thread_resume_payloads(&mut initial_turns_page.data);
@@ -1434,10 +1459,23 @@ async fn handle_pending_thread_resume_request(
     };
     // Retire the previous replay before the new response can reach this client.
     // The connection retains the receipt for any write already queued.
-    let stopped = thread_state_manager
+    let mut stopped = thread_state_manager
         .begin_resume_replay(conversation_id, connection_id)
         .await;
     outgoing.send_response(request_id, response).await;
+    if let Some(stop) = &mut stopped {
+        let recipients = [connection_id];
+        for item in unfinished {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => return,
+                () = outgoing.send_server_notification_to_connections(
+                    &recipients,
+                    ServerNotification::ItemStarted(item),
+                ) => {}
+            }
+        }
+    }
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.
     if let Some(token_usage_turn_id) = token_usage_turn_id {

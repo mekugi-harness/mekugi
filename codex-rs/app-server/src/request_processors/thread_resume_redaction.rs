@@ -18,25 +18,31 @@ pub(super) fn should_redact_thread_resume_payloads(client_name: Option<&str>) ->
 
 pub(super) fn redact_thread_resume_payloads(turns: &mut [Turn]) {
     for turn in turns {
-        turn.items.retain_mut(|entry| match &mut entry.payload {
-            ThreadItemPayload::McpToolCall {
-                arguments,
-                result,
-                error,
-                ..
-            } => {
-                *arguments = JsonValue::String(REDACTED_PAYLOAD.to_string());
-                if result.is_some() {
-                    *result = Some(Box::new(redacted_mcp_tool_call_result()));
-                }
-                if let Some(error) = error {
-                    error.message = REDACTED_PAYLOAD.to_string();
-                }
-                true
+        turn.items.retain_mut(retain_redacted_resume_item);
+    }
+}
+
+pub(super) fn retain_redacted_resume_item(
+    entry: &mut codex_app_server_protocol::ThreadItem,
+) -> bool {
+    match &mut entry.payload {
+        ThreadItemPayload::McpToolCall {
+            arguments,
+            result,
+            error,
+            ..
+        } => {
+            *arguments = JsonValue::String(REDACTED_PAYLOAD.to_string());
+            if result.is_some() {
+                *result = Some(Box::new(redacted_mcp_tool_call_result()));
             }
-            ThreadItemPayload::ImageGeneration(_) => false,
-            _ => true,
-        });
+            if let Some(error) = error {
+                error.message = REDACTED_PAYLOAD.to_string();
+            }
+            true
+        }
+        ThreadItemPayload::ImageGeneration(_) => false,
+        _ => true,
     }
 }
 

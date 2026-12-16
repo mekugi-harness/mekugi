@@ -120,6 +120,7 @@ mod gateway_oauth_notifications;
 mod http_resources;
 mod image_url;
 pub mod in_process;
+mod live_items;
 mod log_write_warning;
 #[cfg(unix)]
 mod managed_daemon;

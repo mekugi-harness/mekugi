@@ -136,6 +136,7 @@ pub(crate) struct ThreadState {
     last_thread_settings: Option<ThreadSettings>,
     listener_command_tx: Option<mpsc::UnboundedSender<ThreadListenerCommand>>,
     current_turn_history: ThreadHistoryBuilder,
+    pub(crate) live_items: Option<crate::live_items::LiveItems>,
     history_mode: ThreadHistoryMode,
     pub(crate) evict_superseded_agent_text: bool,
     listener_thread: Option<Weak<CodexThread>>,
@@ -176,6 +177,7 @@ impl ThreadState {
         if let Some(previous) = self.cancel_tx.replace(cancel_tx) {
             let _ = previous.send(());
         }
+        self.live_items = None;
         self.forwarded_turn_id = None;
         self.turn_summaries.clear();
         self.command_start_times.clear();
@@ -200,6 +202,7 @@ impl ThreadState {
         self.shutdown_drain = None;
         self.listener_command_tx = None;
         self.current_turn_history.reset();
+        self.live_items = None;
         self.last_started_turn_id = None;
         self.forwarded_turn_id = None;
         self.turn_summaries.clear();
@@ -289,6 +292,7 @@ impl ThreadState {
     pub(crate) fn track_current_turn_event(&mut self, event_turn_id: &str, event: &EventMsg) {
         if let EventMsg::TurnStarted(payload) = event {
             self.note_turn_started(event_turn_id, payload.started_at);
+            self.live_items = Some(crate::live_items::LiveItems::new(event_turn_id));
             self.forwarded_turn_id =
                 (payload.turn_id != event_turn_id).then(|| payload.turn_id.clone());
         } else if let EventMsg::ItemStarted(payload) = event
@@ -308,6 +312,11 @@ impl ThreadState {
             && let Some(summary) = self.turn_summaries.get_mut(event_turn_id)
         {
             summary.last_agent_message = Some(ThreadItem::from(payload));
+        }
+        if matches!(event, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
+            && self.last_started_turn_id.as_deref() == Some(event_turn_id)
+        {
+            self.live_items = None;
         }
         if self.evict_superseded_agent_text {
             self.current_turn_history.handle_live_paginated_event(event);
