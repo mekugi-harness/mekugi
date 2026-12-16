@@ -2600,6 +2600,33 @@ async fn normalization_retains_local_shell_outputs() {
         .for_prompt(&modalities, &InlineAttachmentStore)
         .await;
     assert_eq!(normalized, items);
+
+    // A function output pairs with the shell even when it arrives first,
+    // but it cannot satisfy a search call with the same ID.
+    let mut reversed = items;
+    reversed.reverse();
+    reversed.push(ResponseItem::ToolSearchCall {
+        encrypted_content: None,
+        id: None,
+        call_id: Some("shell-1".to_string()),
+        status: Some("completed".to_string()),
+        execution: "client".to_string(),
+        arguments: "{}".into(),
+        internal_chat_message_metadata_passthrough: None,
+    });
+    let mut history = create_history_with_items(reversed.clone());
+    reversed.push(ResponseItem::ToolSearchOutput {
+        id: None,
+        call_id: Some("shell-1".to_string()),
+        status: "completed".to_string(),
+        execution: "client".to_string(),
+        tools: Vec::new(),
+        internal_chat_message_metadata_passthrough: None,
+    });
+    history.normalize_history(&modalities);
+    assert_eq!(raw_items(&history), reversed);
+    history.normalize_history(&modalities);
+    assert_eq!(raw_items(&history), reversed);
 }
 
 #[test]
