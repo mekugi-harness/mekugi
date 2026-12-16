@@ -409,42 +409,43 @@ fn janitor_cleanup(temp_root: &Path) -> std::io::Result<()> {
         Err(err) => return Err(err),
     };
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
+    let mut first_error = None;
+    for entry in entries {
+        let remove_stale_entry = || -> std::io::Result<()> {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                return Ok(());
+            }
+            let path = entry.path();
+            let Some(lock_file) = try_lock_dir(&path)? else {
+                return Ok(());
+            };
 
-        // Skip the directory if locking fails or the lock is currently held.
-        let Some(_lock_file) = try_lock_dir(&path)? else {
-            continue;
-        };
-
-        #[cfg(unix)]
-        let removal = {
-            // Rename while locked so initializers cannot publish at the old path,
-            // then close the lock before deletion to avoid NFS silly rename.
-            let retired_dir = TempDir::new_in(temp_root)?;
-            match std::fs::rename(&path, retired_dir.path()) {
-                Ok(()) => {
-                    drop(_lock_file);
-                    retired_dir.close()
-                }
-                Err(err) => Err(err),
+            #[cfg(unix)]
+            {
+                // Rename while locked so initializers cannot publish at the old path,
+                // then close the lock before deletion to avoid NFS silly rename.
+                let retired_dir = TempDir::new_in(temp_root)?;
+                std::fs::rename(&path, retired_dir.path())?;
+                drop(lock_file);
+                retired_dir.close()
+            }
+            #[cfg(not(unix))]
+            {
+                drop(lock_file);
+                std::fs::remove_dir_all(path)
             }
         };
-        #[cfg(not(unix))]
-        let removal = std::fs::remove_dir_all(&path);
 
-        match removal {
-            Ok(()) => {}
-            // Expected TOCTOU race: directory can disappear after read_dir/lock checks.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
+        // Another janitor can remove an entry after it was listed.
+        if let Err(err) = remove_stale_entry()
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            first_error.get_or_insert(err);
         }
     }
 
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 fn try_lock_dir(dir: &Path) -> std::io::Result<Option<File>> {
@@ -687,6 +688,35 @@ mod tests {
         janitor_cleanup(root.path())?;
 
         assert!(dir.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn janitor_keeps_cleaning_after_a_lock_error() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        for name in ["one", "two", "three"] {
+            fs::create_dir(root.path().join(name))?;
+        }
+
+        // Put the broken lock first in the filesystem's observed iteration order.
+        let mut entries = fs::read_dir(root.path())?;
+        let broken = entries
+            .next()
+            .transpose()?
+            .expect("first helper directory")
+            .path();
+        fs::create_dir(broken.join(LOCK_FILENAME))?;
+        for entry in entries {
+            let path = entry?.path();
+            create_lock(&path)?;
+            fs::write(path.join("helper"), b"stale helper")?;
+        }
+
+        assert!(janitor_cleanup(root.path()).is_err());
+        let remaining = fs::read_dir(root.path())?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(remaining, vec![broken]);
         Ok(())
     }
 
