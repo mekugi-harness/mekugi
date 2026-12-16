@@ -7596,7 +7596,9 @@ min_total_section_tokens = 1
 max_section_entry_tokens = 1
 "#,
     ] {
-        let sections = sections.replace("sync_", &format!("{target}_"));
+        if target == "async" && sections.is_empty() {
+            continue;
+        }
         for enabled in [false, true] {
             let result = Config::load_from_base_config_with_overrides(
                 toml::from_str(&format!(
@@ -7616,14 +7618,66 @@ max_section_entry_tokens = 1
 }
 
 #[tokio::test]
-async fn async_elastic_opt_in_preserves_fixed_capture() {
-    let mut config = super::test_config().await;
-    config.guardian_async_elastic_budget =
-        Some(core_test_support::guardian::elastic_budget_config());
-    assert_eq!(
-        config.guardian_context_budgeting(),
-        codex_guardian_context::ContextBudgeting::Fixed,
-    );
+async fn async_elastic_limits_are_shared_without_enabling_sync_capture() {
+    let home = TempDir::new().unwrap();
+    let shared = core_test_support::guardian::elastic_budget_config();
+    let sections = core_test_support::guardian::elastic_sections_toml();
+    let builtin = codex_guardian_context::ElasticBudgetConfig::built_in().unwrap();
+    builtin.validate().unwrap();
+    for (settings, sync, expected, legacy) in [
+        (String::new(), false, &builtin, false),
+        (
+            format!(
+                "async_elastic_sections = {}",
+                toml::Value::try_from(&shared.sections).unwrap()
+            ),
+            false,
+            &builtin,
+            true,
+        ),
+        (
+            format!("sync_elastic_budgeting = false\n{sections}"),
+            false,
+            &shared,
+            false,
+        ),
+        (
+            format!("sync_elastic_budgeting = true\n{sections}"),
+            true,
+            &shared,
+            false,
+        ),
+    ] {
+        let config = Config::load_from_base_config_with_overrides(
+            toml::from_str(&format!(
+                "[features.guardianv2]\nasync_elastic_budgeting = true\n{settings}"
+            ))
+            .unwrap(),
+            ConfigOverrides {
+                cwd: Some(home.path().to_path_buf()),
+                ..Default::default()
+            },
+            home.abs(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            config.guardian_async_elastic_budget.as_ref(),
+            Some(expected)
+        );
+        assert_eq!(
+            config.guardian_sync_elastic_budget.as_ref(),
+            sync.then_some(expected)
+        );
+        assert_eq!(
+            config
+                .startup_warnings
+                .iter()
+                .any(|warning| warning.contains("async_elastic_sections")
+                    && warning.contains("`sync_elastic_sections`")),
+            legacy
+        );
+    }
 }
 
 #[tokio::test]
