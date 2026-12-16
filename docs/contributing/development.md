@@ -198,6 +198,41 @@ target to match any of its filters; omit its filter to run the whole harness.
 Cargo starts each native harness with its package's test environment.
 For raw Cargo selectors, use the separate `--` form.
 
+For repeated **committed-revision** native validation on one workstation, an
+opt-in private builder can retain Cargo's target and incremental state at a
+stable path. This is useful when validation switches between linked worktrees;
+it does not change ordinary Cargo, local dev loops, CI, or packaging:
+
+```sh
+python3 runtime/validate_native_shared.py \
+  --slot "$HOME/.local/state/mekugi-native-validation" \
+  --environment-id native-host-v1 \
+  --lib-test codex-app-server=changes_read
+```
+
+Run from the clean source checkout whose HEAD you want tested. The slot must
+be private and outside the source checkout. It owns a detached Git worktree.
+The launcher uses the regular staged native runner and `dev-small`, without
+forwarding the calling shell's Cargo overrides or session environment. It
+requires 70 GiB of free space by default (`--min-free-gib` changes the
+preflight floor, not a quota). It retains target data between runs. Use one
+slot per compatible environment; do not run other commands in its checkout
+or use its staged binaries outside the launcher's lock. If the slot is busy,
+the checkout is dirty, or the compatibility stamp changes, use independent
+`just test-native` or an appropriate different slot rather than forcing
+reuse. Bump `--environment-id` after native dependency, SDK, linker, or
+compiler-wrapper changes not represented in the checked inputs. This is for
+trusted repository revisions on the same host, not an isolation sandbox.
+
+To compare reuse fairly after other builds finish, use the same test
+selection, profile, toolchain and ordinary compiler-cache configuration.
+Time a fresh independent checkout, then a fresh slot, then a repeat at the
+same SHA and a clean commit with one Rust file changed. Compare the edited
+commit with a new independent checkout at that SHA. Record peak free-space
+loss, Cargo target and staging allocation, cache hits/misses, and compilation
+and link work separately. Include queue wait if another job owns the slot.
+You cannot use this to test uncommitted changes; run those independently.
+
 To run matching app-server integration cases with the freshly staged server and
 code-mode host, use a test name or substring instead of Cargo selectors. The
 filter applies to both the subprocess and broader app-server integration suites:
