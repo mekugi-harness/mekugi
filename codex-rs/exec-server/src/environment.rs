@@ -1965,48 +1965,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_environment_passes_runtime_paths_to_exec_backend() {
+    async fn configured_local_environment_rejects_non_native_exec_cwd() {
         let environment = Environment::local(test_runtime_paths(), legacy_http_client_factory());
         #[cfg(unix)]
         let uri = "file://server/share/checkout";
         #[cfg(windows)]
         let uri = "file:///usr/local/checkout";
-        let sandbox_cwd = PathUri::parse(uri).expect("non-native sandbox cwd URI");
-        let source = sandbox_cwd
+        let cwd = PathUri::parse(uri).expect("non-native cwd URI");
+        let source = cwd
             .to_abs_path()
-            .expect_err("sandbox cwd should not be native to this host");
-        let sandbox = crate::FileSystemSandboxContext::from_permission_profile(
-            codex_protocol::models::PermissionProfile::workspace_write(),
-            sandbox_cwd.clone(),
-        );
+            .expect_err("cwd should not be native to this host");
 
         let result = environment
             .get_exec_backend()
             .start(crate::ExecParams {
                 metadata: Default::default(),
-                process_id: ProcessId::from("local-sandbox-proc"),
+                process_id: ProcessId::from("local-nonnative-cwd-proc"),
                 argv: vec!["true".to_string()],
-                cwd: PathUri::from_host_native_path(
-                    std::env::current_dir().expect("read current dir"),
-                )
-                .expect("cwd URI"),
+                cwd: cwd.clone(),
                 shell_snapshot: None,
                 env_policy: None,
                 env: Default::default(),
                 tty: false,
                 pipe_stdin: false,
                 arg0: None,
-                sandbox: Some(sandbox),
+                sandbox: None,
             })
             .await;
         let Err(err) = result else {
-            panic!("sandbox cwd should be rejected after resolving runtime paths");
+            panic!("non-native exec cwd should be rejected");
         };
 
         assert_eq!(
             err.to_string(),
             format!(
-                "exec-server rejected request (-32602): failed to prepare process sandbox: invalid sandbox policy cwd: {source}"
+                "exec-server rejected request (-32602): cwd URI `{cwd}` is not valid on this exec-server host: {source}"
             )
         );
     }

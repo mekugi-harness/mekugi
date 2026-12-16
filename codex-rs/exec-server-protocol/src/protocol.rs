@@ -1578,7 +1578,6 @@ mod tests {
             "prependPathDirs": ["file:///C:/tools/bin", "file:///D:/tools/bin"],
             "temporaryDirectories": ["file:///C:/Temp", "file:///D:/Temp"],
             "capabilities": {
-                "networkProxyLaunch": false,
                 "capabilityDiscoverySandbox": false,
                 "capabilityDiscoveryV2": false,
                 "environmentConfigRead": false,
@@ -1589,8 +1588,10 @@ mod tests {
                 "windowsMxc": false,
             },
         });
-        let info: EnvironmentInfo = serde_json::from_value(expected.clone())
-            .expect("environment info with executor metadata should deserialize");
+        let mut legacy = expected.clone();
+        legacy["capabilities"]["networkProxyLaunch"] = serde_json::json!(true);
+        let info: EnvironmentInfo = serde_json::from_value(legacy)
+            .expect("executor metadata with a retired capability should deserialize");
 
         assert_eq!(
             serde_json::to_value(info).expect("environment info should serialize"),
