@@ -11,6 +11,9 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -691,11 +694,15 @@ impl DirectFileSystem {
     ) -> FileSystemResult<()> {
         reject_sandbox_context(sandbox)?;
         let path = path.to_abs_path()?;
-        if options.follow_symlinks {
-            tokio::fs::write(path.as_path(), contents).await
-        } else {
-            no_follow::write_file(path.as_path(), contents).await
+        if !options.follow_symlinks {
+            return no_follow::write_file(path.as_path(), contents).await;
         }
+        // Use the same nonblocking open as streamed replacements.
+        tokio::task::spawn_blocking(move || {
+            regular_file::open_sync(path.as_path(), FsOpenMode::Replace)?.write_all(&contents)
+        })
+        .await
+        .map_err(|error| io::Error::other(format!("filesystem task failed: {error}")))?
     }
 
     async fn create_directory(
@@ -995,8 +1002,7 @@ impl DirectFileSystem {
             }
 
             if file_type.is_file() {
-                std::fs::copy(source_path.as_path(), destination_path.as_path())?;
-                return Ok(());
+                return copy_file(&source_path, &destination_path);
             }
 
             Err(io::Error::new(
@@ -1234,6 +1240,25 @@ fn reject_platform_sandbox_context(sandbox: Option<&FileSystemSandboxContext>) -
     Ok(())
 }
 
+fn copy_file(source: &Path, target: &Path) -> io::Result<()> {
+    // std::fs::copy can wait indefinitely for a FIFO reader. Reject existing
+    // pipes, including symlink targets. A concurrent path swap can still race this check.
+    #[cfg(unix)]
+    match target.metadata() {
+        Ok(meta) if meta.file_type().is_fifo() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cannot copy a file into a FIFO",
+            ));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    std::fs::copy(source, target)?;
+    Ok(())
+}
+
 fn copy_dir_recursive(source: &Path, target: &Path) -> io::Result<()> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {
@@ -1245,7 +1270,7 @@ fn copy_dir_recursive(source: &Path, target: &Path) -> io::Result<()> {
         if file_type.is_dir() {
             copy_dir_recursive(&source_path, &target_path)?;
         } else if file_type.is_file() {
-            std::fs::copy(&source_path, &target_path)?;
+            copy_file(&source_path, &target_path)?;
         } else if file_type.is_symlink() {
             copy_symlink(&source_path, &target_path)?;
         }
