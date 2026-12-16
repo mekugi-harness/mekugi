@@ -1046,7 +1046,9 @@ impl Session {
         {
             thread_extension_data.insert(crate::agent::helper_daybreak::Enrollment::Root);
         }
-        thread_extension_data.insert(crate::context::GuardianReviewEvidence::default());
+        thread_extension_data.insert(crate::context::GuardianReviewEvidence::new(
+            config.guardian_async_context_budgeting(),
+        ));
         // Kick off independent async setup tasks in parallel to reduce startup latency.
         //
         // - initialize thread persistence with new or resumed session info

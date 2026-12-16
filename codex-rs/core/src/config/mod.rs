@@ -1667,6 +1667,15 @@ impl Config {
         }
     }
 
+    /// Host-selected Guardian providers use classifier defaults and skip local budget overrides.
+    pub fn guardian_async_context_budgeting(
+        &self,
+    ) -> Option<&codex_guardian_context::ElasticBudgetConfig> {
+        self.guardian_async_elastic_budget
+            .as_ref()
+            .filter(|_| self.guardian_model_provider.is_none())
+    }
+
     /// Resolves recorder limits from the Sync Elastic retained-instruction entry budget.
     pub(crate) fn guardian_retention_policy(
         &self,
