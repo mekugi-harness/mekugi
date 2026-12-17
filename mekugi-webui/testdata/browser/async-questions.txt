@@ -57,3 +57,19 @@ Rewind points
       - button "Plan the release."
     - listitem:
       - 'button "Question answer: q4: Option 1: Keep the rollout quiet."'
+
+Task file confirmation
+- dialog "Rewind this thread?":
+  - banner:
+    - heading "Rewind this thread?" [level=2]
+    - button "Close dialog"
+  - paragraph: "Question answer: q4: Option 1: Keep the rollout quiet."
+  - paragraph: This removes the selected message and everything after it from this thread.
+  - term: Restore
+  - definition: codex-example.json
+  - term: Delete
+  - definition: codex-example-2.json
+  - paragraph: Both choices restore task files.
+  - button "Cancel"
+  - button "Keep workspace edits"
+  - button "Revert workspace edits"

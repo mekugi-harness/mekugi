@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import type { Machine } from "./hub.svelte";
   import type { TurnsPage } from "./protocol";
-  import { semantic, type RewindPreview } from "./semantic.svelte";
+  import RewindConfirm from "./RewindConfirm.svelte";
+  import { semantic, type RewindPreview, type RewindSelection } from "./semantic.svelte";
   import { itemToEntry } from "./stream.svelte";
   import { errorText } from "./transport";
   import Alert from "./ui/Alert.svelte";
@@ -29,7 +30,6 @@
   let loading = $state(false);
   let pending = $state(false);
   let failure = $state<string>();
-  let actions = $state<HTMLElement>();
   const lifetime = new AbortController();
   let previewRequest: AbortController | undefined;
 
@@ -77,9 +77,6 @@
     const signal = AbortSignal.any([lifetime.signal, previewRequest.signal]);
     chosen = target;
     failure = undefined;
-    await tick();
-    if (signal.aborted) return;
-    actions?.querySelector<HTMLButtonElement>("[data-initial-focus]")?.focus();
     try {
       const result = await machine.request<RewindPreview>(
         "thread/revert/preview",
@@ -88,63 +85,39 @@
       );
       if (!signal.aborted) preview = result;
     } catch (err) {
-      if (!signal.aborted) preview = { changeIds: [], reason: errorText(err, true) };
+      if (!signal.aborted) failure = errorText(err, true);
     }
   }
 
-  async function apply(changeIds: string[] | null) {
-    if (!chosen || pending || busy) return;
+  async function apply(selection: RewindSelection) {
+    if (!chosen || !preview || pending || busy || failure) return;
     pending = true;
     failure = undefined;
-    const err = await semantic.revert(machine, thread, chosen.turnId, chosen.itemId, changeIds);
+    const err = await semantic.revert(machine, thread, chosen.turnId, chosen.itemId, selection);
     pending = false;
     if (err) failure = err;
     else onclose();
   }
 </script>
 
-<Dialog
-  title={chosen ? "Rewind this thread?" : "Rewind before a user message"}
-  onclose={() => {
-    if (!pending) onclose();
-  }}
->
-  {#if chosen}
-    <p class="break-words">{chosen.label}</p>
-    <p class="mt-2 text-small text-muted">
-      This removes the selected message and everything after it from this thread.
-    </p>
-    {#if !preview}
-      <p class="mt-2 text-small text-muted" role="status">Checking captured edits…</p>
-    {:else if preview.reason}
-      <p class="mt-2 text-small text-muted">{preview.reason}</p>
-    {/if}
-    <div bind:this={actions} class="mt-4 flex flex-wrap justify-end gap-2">
-      <Button
-        variant="quiet"
-        disabled={pending}
-        onclick={() => {
-          previewRequest?.abort();
-          chosen = undefined;
-          preview = undefined;
-          failure = undefined;
-        }}>Back</Button
-      >
-      <Button
-        variant="quiet"
-        data-initial-focus
-        disabled={busy || pending}
-        onclick={() => apply(null)}>Keep edits</Button
-      >
-      {#if preview?.changeIds.length}
-        <Button
-          variant="danger"
-          disabled={busy || pending}
-          onclick={() => apply(preview?.changeIds ?? null)}>Revert edits</Button
-        >
-      {/if}
-    </div>
-  {:else}
+{#if chosen}
+  <RewindConfirm
+    label={chosen.label}
+    {preview}
+    {busy}
+    {pending}
+    {failure}
+    onapply={apply}
+    oncancel={() => {
+      previewRequest?.abort();
+      chosen = undefined;
+      preview = undefined;
+      failure = undefined;
+    }}
+    {onclose}
+  />
+{:else}
+  <Dialog title="Rewind before a user message" {onclose}>
     <ul class="-mx-1 grid max-h-[min(26rem,50dvh)] gap-1 overflow-y-auto overscroll-contain p-1">
       {#each targets as target (`${target.turnId}:${target.itemId ?? ""}`)}
         <li>
@@ -165,9 +138,9 @@
     {:else if !targets.length && !failure}
       <p class="text-small text-muted">No user messages available to rewind.</p>
     {/if}
-  {/if}
-  {#if busy}<p class="mt-2 text-small text-muted" role="status">
-      Wait for the thread to be idle.
-    </p>{/if}
-  {#if failure}<Alert class="mt-2">{failure}</Alert>{/if}
-</Dialog>
+    {#if busy}<p class="mt-2 text-small text-muted" role="status">
+        Wait for the thread to be idle.
+      </p>{/if}
+    {#if failure}<Alert class="mt-2">{failure}</Alert>{/if}
+  </Dialog>
+{/if}

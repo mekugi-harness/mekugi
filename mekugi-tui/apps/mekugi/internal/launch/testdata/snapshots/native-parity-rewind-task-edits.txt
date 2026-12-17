@@ -1,0 +1,16 @@
+· main  ◐ worker
+
+
+  ── Rewind this thread? ──────────────────────────────────────── [×] ──
+
+    Delete codex-example-2.json
+    Restore codex-example.json
+    Both choices restore task files.
+
+  ❯ Cancel
+    Keep workspace edits
+    Revert workspace edits  1 captured change
+
+  ↑/↓ choose · enter select · esc cancel
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view

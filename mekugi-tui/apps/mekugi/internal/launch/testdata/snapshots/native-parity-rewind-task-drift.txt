@@ -1,0 +1,16 @@
+· main  ◐ worker
+
+
+
+
+
+  ── Rewind this thread? ──────────────────────────────────────── [×] ──
+
+    Task file changed outside this thread: codex-example-2.json
+
+  ❯ Cancel
+    Rewind without changing task files
+
+  ↑/↓ choose · enter select · esc cancel
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view

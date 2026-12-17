@@ -83,6 +83,12 @@ async (page) => {
   let history = [];
   let firstSteer = true;
   let rewindPreview;
+  let rewindApplied;
+  const taskFiles = {
+    changeIds: ["task1", "task2"],
+    restore: ["codex-example.json"],
+    delete: ["codex-example-2.json"],
+  };
   const mutations = [];
   const imageReads = [];
   const emit = (method, params) =>
@@ -131,7 +137,11 @@ async (page) => {
           break;
         case "thread/revert/preview":
           rewindPreview = params;
-          send({ changeIds: [], reason: "No edits to restore." });
+          send({ changeIds: ["workspace"], reason: null, taskFiles });
+          break;
+        case "thread/revert":
+          rewindApplied = params;
+          send({});
           break;
         case "turn/start":
         case "turn/steer": {
@@ -313,7 +323,13 @@ async (page) => {
   await answer.waitFor();
   const rewind = await dialog.ariaSnapshot();
   await answer.click();
-  await page.getByText("No edits to restore.").waitFor();
+  const confirmation = page.getByRole("dialog", { name: "Rewind this thread?" });
+  const keep = confirmation.getByRole("button", { name: "Keep workspace edits" });
+  await keep.waitFor();
+  const effects = await confirmation.ariaSnapshot();
+  await keep.click();
+  await confirmation.waitFor({ state: "hidden" });
+  equal(rewindApplied, { ...rewindPreview, expectedTaskFiles: taskFiles });
   equal(rewindPreview, {
     threadId: thread.id,
     beforeTurnId: turn.id,
@@ -322,6 +338,7 @@ async (page) => {
   return [
     `Pending picker\n${pending}`,
     `Resolved transcript and replay\n${resolved}`,
-    `Rewind points\n${rewind}\n`,
+    `Rewind points\n${rewind}`,
+    `Task file confirmation\n${effects}\n`,
   ].join("\n\n");
 }

@@ -14,16 +14,26 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
 )
 
+type directRewindTasks struct {
+	ChangeIDs []string `json:"changeIds"`
+	Restore   []string `json:"restore"`
+	Delete    []string `json:"delete"`
+}
+
 type directRewindTarget struct {
-	ThreadID          string   `json:"threadId"`
-	TurnID            string   `json:"beforeTurnId"`
-	ItemID            string   `json:"beforeItemId,omitempty"`
-	ExpectedChangeIDs []string `json:"expectedChangeIds,omitempty"`
+	ThreadID            string             `json:"threadId"`
+	TurnID              string             `json:"beforeTurnId"`
+	ItemID              string             `json:"beforeItemId,omitempty"`
+	ExpectedChangeIDs   []string           `json:"expectedChangeIds,omitempty"`
+	ExpectedTaskFiles   *directRewindTasks `json:"expectedTaskFiles,omitempty"`
+	LeaveTaskFilesAlone bool               `json:"leaveTaskFilesAlone,omitzero"`
 }
 
 type directRewindPreview struct {
-	ChangeIDs []string `json:"changeIds"`
-	Reason    string   `json:"reason"`
+	ChangeIDs  []string           `json:"changeIds"`
+	Reason     string             `json:"reason"`
+	TaskFiles  *directRewindTasks `json:"taskFiles"`
+	TaskReason string             `json:"taskReason"`
 }
 
 type directRewindMenu struct {
@@ -119,15 +129,18 @@ func (c *directNativeConnection) acceptRewindLocked(ctx context.Context, choice 
 	}
 	if menu.Kind == sessionpresentation.MenuRewindEdits {
 		target := rewind.chosen
+		if !slices.ContainsFunc(menu.Choices, func(c completion.Choice) bool { return c.Identity() == choice }) {
+			c.mu.Unlock()
+			return nil
+		}
 		switch choice.ID {
-		case 1:
 		case 2:
-			if len(rewind.changeIDs) == 0 {
-				c.mu.Unlock()
-				return nil
-			}
 			target.ExpectedChangeIDs = rewind.changeIDs
-		default:
+		case 3:
+			target.LeaveTaskFilesAlone = true
+		case 4:
+			c.clearMenuLocked()
+			c.publishLocked()
 			c.mu.Unlock()
 			return nil
 		}
@@ -149,7 +162,7 @@ func (c *directNativeConnection) acceptRewindLocked(ctx context.Context, choice 
 
 	var preview directRewindPreview
 	if err := c.wire.Call(ctx, "thread/revert/preview", target, &preview); err != nil {
-		preview.Reason = err.Error()
+		return fmt.Errorf("preview Rewind: %w", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -158,13 +171,48 @@ func (c *directNativeConnection) acceptRewindLocked(ctx context.Context, choice 
 	}
 	rewind.chosen = target
 	rewind.changeIDs = preview.ChangeIDs
-	choices := []completion.Choice{{ID: 1, Name: "Keep edits"}}
-	if len(preview.ChangeIDs) > 0 {
-		choices = append(choices, completion.Choice{
-			ID: 2, Name: "Revert edits", Description: fmt.Sprintf("%d captured changes", len(preview.ChangeIDs)), Danger: true,
-		})
+	explanation := preview.Reason
+	keep := completion.Choice{ID: 1, Name: "Keep edits"}
+	choices := []completion.Choice{}
+	if preview.TaskFiles != nil || preview.TaskReason != "" {
+		choices = append(choices, completion.Choice{ID: 4, Name: "Cancel"})
 	}
-	c.openCommandConfirmationLocked(sessionpresentation.MenuRewindEdits, "Rewind this thread?", preview.Reason, choices)
+	if preview.TaskReason != "" {
+		explanation = preview.TaskReason
+		choices = append(choices, completion.Choice{ID: 3, Name: "Rewind without changing task files", Danger: true})
+	} else {
+		revertLabel := "Revert edits"
+		if tasks := preview.TaskFiles; tasks != nil {
+			rewind.chosen.ExpectedTaskFiles = tasks
+			keep.Name = "Keep workspace edits"
+			keep.Danger = len(tasks.Delete) > 0
+			revertLabel = "Revert workspace edits"
+			var lines []string
+			for _, file := range tasks.Delete {
+				lines = append(lines, "Delete "+file)
+			}
+			for _, file := range tasks.Restore {
+				lines = append(lines, "Restore "+file)
+			}
+			if len(preview.ChangeIDs) > 0 {
+				lines = append(lines, "Both choices restore task files.")
+			} else if preview.Reason != "" {
+				lines = append(lines, preview.Reason)
+			}
+			explanation = strings.Join(lines, "\n")
+		}
+		choices = append(choices, keep)
+		if len(preview.ChangeIDs) > 0 {
+			count := fmt.Sprintf("%d captured changes", len(preview.ChangeIDs))
+			if len(preview.ChangeIDs) == 1 {
+				count = "1 captured change"
+			}
+			choices = append(choices, completion.Choice{
+				ID: 2, Name: revertLabel, Description: count, Danger: true,
+			})
+		}
+	}
+	c.openCommandConfirmationLocked(sessionpresentation.MenuRewindEdits, "Rewind this thread?", explanation, choices)
 	c.rewind = rewind
 	return nil
 }

@@ -84,7 +84,18 @@ type SlashActions = {
   ) => Promise<string | undefined>;
 };
 
-export type RewindPreview = { changeIds: string[]; reason: string | null };
+type RewindTaskFiles = { changeIds: string[]; restore: string[]; delete: string[] };
+export type RewindPreview = {
+  changeIds: string[];
+  reason: string | null;
+  taskFiles?: RewindTaskFiles | null;
+  taskReason?: string | null;
+};
+export type RewindSelection = {
+  expectedChangeIds?: string[];
+  expectedTaskFiles?: RewindTaskFiles;
+  leaveTaskFilesAlone?: true;
+};
 
 export type RecoveryDraft = {
   id: string;
@@ -1237,7 +1248,7 @@ export class ThreadControl {
     threadId: string,
     beforeTurnId: string,
     beforeItemId: string | null,
-    changeIds: string[] | null,
+    selection: RewindSelection,
   ): Promise<string | undefined> {
     if (machine !== this.#machine || threadId !== this.#id || streams.current.activeTurnId)
       return "The selected thread is no longer idle and open.";
@@ -1247,7 +1258,7 @@ export class ThreadControl {
         threadId,
         beforeTurnId,
         beforeItemId,
-        ...(changeIds ? { expectedChangeIds: changeIds } : {}),
+        ...selection,
       });
       return undefined;
     } catch (err) {
