@@ -149,6 +149,8 @@ async (page) => {
   await thread("Review draft").waitFor();
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
+    // The viewport can resize before the media-query listener closes the desktop sidebar.
+    if (width < 900) await button("Show sidebar", workbench).waitFor();
     check(await filters.evaluate((group) => [...group.querySelectorAll("button")].every((b) => {
       const icon = b.querySelector("svg[aria-hidden=true]");
       const bounds = b.getBoundingClientRect(), container = group.getBoundingClientRect();
