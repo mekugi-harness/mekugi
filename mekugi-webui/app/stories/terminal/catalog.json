@@ -334,7 +334,7 @@
         "columns": 92,
         "rows": [
           "\u001b[1G\u001b[0m\u001b[2m↔ \u001b[2mFinished waiting for any of \u001b[2;38;5;136mworker\u001b[0m\u001b[2m: completed, \u001b[2;38;5;140mcontract\u001b[0m\u001b[2m: running · agent results ready\u001b[0m\u001b[0m",
-          "\u001b[1G\u001b[0m\u001b[38;2;101;101;101m↔ \u001b[38;2;101;101;101mWaiting for all of \u001b[2;38;5;136mworker\u001b[0m\u001b[38;2;101;101;101m: result ready, \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;101;101;101m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;160;160;160m↔ \u001b[38;2;160;160;160mWaiting for all of \u001b[2;38;5;136mworker\u001b[0m\u001b[38;2;160;160;160m: result ready, \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;160;160;160m\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
@@ -809,8 +809,8 @@
           "\u001b[1G\u001b[0m\u001b[38;5;136m│\u001b[0m \u001b[1m\u001b[36m\u001b[0m\u001b[2m\u001b[22m\u001b[38;5;136m\u001b[0m\u001b[1m\u001b[36mDetails\u001b[0m\u001b[2m…\u001b[22m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[38;5;136m╰─\u001b[0m\u001b[36m↩ Open reply\u001b[0m\u001b[2m · \u001b[22m\u001b[2m+2 lines\u001b[22m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
-          "\u001b[1G\u001b[0m\u001b[38;2;103;103;103m↔ \u001b[38;2;103;103;103mWaiting for all of \u001b[2;38;5;136mworker\u001b[0m\u001b[38;2;103;103;103m, \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;103;103;103m\u001b[0m\u001b[0m",
-          "\u001b[1G\u001b[0m\u001b[38;2;103;103;103m↔ \u001b[38;2;103;103;103mWaiting for any of \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;103;103;103m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;160;160;160m↔ \u001b[38;2;160;160;160mWaiting for all of \u001b[2;38;5;136mworker\u001b[0m\u001b[38;2;160;160;160m, \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;160;160;160m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;160;160;160m↔ \u001b[38;2;160;160;160mWaiting for any of \u001b[2;38;5;140mcontract\u001b[0m\u001b[38;2;160;160;160m\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
@@ -1788,7 +1788,7 @@
         "fixture": "TestUISnapshotNativeReadOnlyComposer",
         "columns": 88,
         "rows": [
-          "\u001b[1G\u001b[0m\u001b[38;2;96;96;96m↔ \u001b[38;2;96;96;96mWaiting for all of \u001b[2;38;5;131mworker/helper\u001b[0m\u001b[38;2;96;96;96m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;160;160;160m↔ \u001b[38;2;160;160;160mWaiting for all of \u001b[2;38;5;131mworker/helper\u001b[0m\u001b[38;2;160;160;160m\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m\u001b[0m",
@@ -5091,7 +5091,7 @@
         "snapshotHash": "28afcfa465e6f1c4225f4deda75565ba6eb98f7a2634d559f89f29d108575067",
         "fixture": "TestUISnapshotReasoningRosterTitles/bold",
         "columns": 23,
-        "rows": ["\u001b[38;2;103;103;103mInspecting the renderer\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mInspecting the renderer\u001b[0m"]
       },
       {
         "id": "reasoning_roster_fenced",
@@ -5100,7 +5100,7 @@
         "snapshotHash": "31f717031c22d2c20c0bf0485c3a8a04c1aaef9ea416aa1bcf93e2ef150e8787",
         "fixture": "TestUISnapshotReasoningRosterTitles/fenced",
         "columns": 10,
-        "rows": ["\u001b[38;2;102;102;102mReal title\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mReal title\u001b[0m"]
       },
       {
         "id": "reasoning_roster_heading-only",
@@ -5109,7 +5109,7 @@
         "snapshotHash": "c82f55e8bd3f53cc7cfb23d7e78a31a17f41f58b523c866d8b930b1242114a89",
         "fixture": "TestUISnapshotReasoningRosterTitles/heading-only",
         "columns": 14,
-        "rows": ["\u001b[38;2;102;102;102mChecking tests\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking tests\u001b[0m"]
       },
       {
         "id": "reasoning_roster_markdown",
@@ -5118,7 +5118,7 @@
         "snapshotHash": "8367785e272e8109cdf850cdce4a2e9c0178507a4a3a31af26b1a5eefc38d431",
         "fixture": "TestUISnapshotReasoningRosterTitles/markdown",
         "columns": 11,
-        "rows": ["\u001b[38;2;103;103;103mChecking C#\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking C#\u001b[0m"]
       },
       {
         "id": "reasoning_roster_paragraph-done",
@@ -5137,7 +5137,7 @@
         "fixture": "TestUISnapshotReasoningRosterTitles/paragraph-live",
         "columns": 80,
         "rows": [
-          "\u001b[38;2;102;102;102mChecking the implementation. Checking the implementation. Checking the implemen…\u001b[0m"
+          "\u001b[38;2;160;160;160mChecking the implementation. Checking the implementation. Checking the implemen…\u001b[0m"
         ]
       },
       {
@@ -5147,7 +5147,7 @@
         "snapshotHash": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
         "fixture": "TestUISnapshotReasoningRosterTitles/pending",
         "columns": 1,
-        "rows": ["\u001b[38;2;102;102;102m\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160m\u001b[0m"]
       },
       {
         "id": "reasoning_roster_plain",
@@ -5156,7 +5156,7 @@
         "snapshotHash": "8dc0ef33cc9d4c28ebf26a28e8592cacb240888e003ad60ab8c9e21259266438",
         "fixture": "TestUISnapshotReasoningRosterTitles/plain",
         "columns": 15,
-        "rows": ["\u001b[38;2;102;102;102mChecking timing\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking timing\u001b[0m"]
       },
       {
         "id": "reasoning_roster_sections",
@@ -5165,7 +5165,7 @@
         "snapshotHash": "5267b961880a0c1150715767605c6fed6ac5655256bcb161709b6559ea0f0c45",
         "fixture": "TestUISnapshotReasoningRosterTitles/sections",
         "columns": 10,
-        "rows": ["\u001b[38;2;102;102;102mValidating\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mValidating\u001b[0m"]
       },
       {
         "id": "reasoning_roster_short",
@@ -5174,7 +5174,7 @@
         "snapshotHash": "6e2723649705c0ec81ffff059bb7e7f8d04480768a3f57b3c7424f0e46e3e549",
         "fixture": "TestUISnapshotReasoningRosterTitles/short",
         "columns": 20,
-        "rows": ["\u001b[38;2;102;102;102mChecking the output.\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking the output.\u001b[0m"]
       },
       {
         "id": "reasoning_roster_untitled-done",
@@ -5193,7 +5193,7 @@
         "fixture": "TestUISnapshotReasoningRosterTitles/untitled-live",
         "columns": 65,
         "rows": [
-          "\u001b[38;2;102;102;102mFirst I will inspect the stream renderer and its existing dialog.\u001b[0m"
+          "\u001b[38;2;160;160;160mFirst I will inspect the stream renderer and its existing dialog.\u001b[0m"
         ]
       },
       {
@@ -5212,7 +5212,7 @@
         "snapshotHash": "5303c043ac4f59f520b538b0fbc5fad6e2cc66731d573480ef08eb0d73f0ce0c",
         "fixture": "TestUISnapshotReasoningRosterWidth/20-live-true",
         "columns": 20,
-        "rows": ["\u001b[38;2;103;103;103mChecking the implem…\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking the implem…\u001b[0m"]
       },
       {
         "id": "reasoning_roster_width_80_live_false",
@@ -5230,7 +5230,7 @@
         "snapshotHash": "e34d7a779730c1621806b1c4b4dd5477e74ad33bfa025f999a064605a8d6c3c3",
         "fixture": "TestUISnapshotReasoningRosterWidth/80-live-true",
         "columns": 28,
-        "rows": ["\u001b[38;2;103;103;103mChecking the implementation.\u001b[0m"]
+        "rows": ["\u001b[38;2;160;160;160mChecking the implementation.\u001b[0m"]
       },
       {
         "id": "reasoning_short_below_second",
