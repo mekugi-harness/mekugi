@@ -3,8 +3,6 @@ use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_repeating_assistant;
-use app_test_support::create_mock_responses_server_sequence;
-use app_test_support::create_request_user_input_sse_response;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::ClientRequest;
@@ -68,9 +66,12 @@ use codex_utils_absolute_path::test_support::PathExt;
 use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
 use core_test_support::skip_if_remote;
+use core_test_support::streaming_sse::StreamingSseChunk;
+use core_test_support::streaming_sse::start_streaming_sse_server;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 use wiremock::Mock;
 use wiremock::MockServer;
@@ -1691,13 +1692,17 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
 #[tokio::test]
 async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Result<()> {
     let home = TempDir::new()?;
-    let server = create_mock_responses_server_sequence(vec![
-        create_final_assistant_message_sse_response("first")?,
-        create_request_user_input_sse_response("call_blocked")?,
-        create_final_assistant_message_sse_response("third")?,
+    let (hold, gate) = oneshot::channel();
+    let (server, _) = start_streaming_sse_server(vec![
+        rewind_provider_reply("first")?,
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            body: responses::sse_completed("blocked"),
+        }],
+        rewind_provider_reply("third")?,
     ])
     .await;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    MockResponsesConfig::new(server.uri()).write(home.path())?;
     let mut mcp = TestAppServer::builder()
         .with_codex_home(home.path())
         .build()
@@ -1737,11 +1742,8 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
             },
         })
         .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_request_message(),
-    )
-    .await??;
+    // The second model request is active and cannot complete until its gate opens.
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
 
     let ThreadRevertResponse {
         thread: reverted_thread,
@@ -1766,7 +1768,9 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
     )
     .await??;
     assert_eq!(completed.thread_id, thread.id);
+    assert_eq!(completed.turn.id, active_turn.id);
     assert_eq!(completed.turn.status, TurnStatus::Interrupted);
+    drop(hold);
     assert!(reverted_thread.turns.is_empty());
     assert!(items_backwards_cursor.is_some());
     assert_eq!(
@@ -1800,6 +1804,7 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
         ..Default::default()
     })
     .await?;
+    server.shutdown().await;
     Ok(())
 }
 
@@ -1807,13 +1812,22 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
 async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_context() -> Result<()>
 {
     let home = TempDir::new()?;
-    let server = create_mock_responses_server_sequence(vec![
-        create_request_user_input_sse_response("call_pause")?,
-        create_final_assistant_message_sse_response("Steered reply")?,
-        create_final_assistant_message_sse_response("Post-revert reply")?,
+    let (release, gate) = oneshot::channel();
+    let (server, _) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            body: responses::sse(vec![
+                responses::ev_response_created("pause"),
+                // A tool result queues another model request with the steered input.
+                responses::ev_custom_tool_call("call_pause", "exec", "text('continue')"),
+                responses::ev_completed("pause"),
+            ]),
+        }],
+        rewind_provider_reply("Steered reply")?,
+        rewind_provider_reply("Post-revert reply")?,
     ])
     .await;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    MockResponsesConfig::new(server.uri()).write(home.path())?;
     let mut mcp = TestAppServer::builder()
         .with_codex_home(home.path())
         .build()
@@ -1853,11 +1867,7 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
         })
         .await?;
 
-    let request = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_request_message(),
-    )
-    .await??;
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(1)).await?;
 
     let steer: TurnSteerResponse = mcp
         .request(|request_id| ClientRequest::TurnSteer {
@@ -1878,15 +1888,7 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
         .await?;
     assert_eq!(steer.turn_id, active_turn.id);
 
-    mcp.send_response(
-        request.id().clone(),
-        serde_json::json!({
-            "answers": {
-                "confirm_path": { "answers": ["Yes (Recommended)"] }
-            }
-        }),
-    )
-    .await?;
+    release.send(()).expect("the provider is waiting");
     let completed: TurnCompletedNotification = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_notification("turn/completed"),
@@ -2022,17 +2024,14 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
     })
     .await?;
 
-    let recorded = server
-        .received_requests()
-        .await
-        .expect("mock server records requests")
-        .into_iter()
-        .filter(|request| {
-            request.method.as_str() == "POST" && request.url.path() == "/v1/responses"
-        })
-        .collect::<Vec<_>>();
+    let recorded = server.requests().await;
     assert_eq!(recorded.len(), 3);
-    let final_body = String::from_utf8_lossy(&recorded[2].body);
+    let steered_body = String::from_utf8_lossy(&recorded[1]);
+    assert!(
+        steered_body.contains("Eliminate it then"),
+        "steer did not reach the model before rewind: {steered_body}"
+    );
+    let final_body = String::from_utf8_lossy(&recorded[2]);
     assert!(
         final_body.contains("Manage your own work"),
         "expected retained initial prompt in model context: {final_body}"
@@ -2049,7 +2048,15 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
         !final_body.contains("Steered reply"),
         "reverted reply leaked into model context: {final_body}"
     );
+    server.shutdown().await;
     Ok(())
+}
+
+fn rewind_provider_reply(message: &str) -> Result<Vec<StreamingSseChunk>> {
+    Ok(vec![StreamingSseChunk {
+        gate: None,
+        body: create_final_assistant_message_sse_response(message)?,
+    }])
 }
 
 async fn turn_ids_from_cursor(
