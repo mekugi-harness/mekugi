@@ -3,6 +3,10 @@
   import type { UiTone } from "@codex-protocol/v2/UiTone";
   import type { UiStatus } from "@codex-protocol/v2/UiStatus";
   import type { UIElement } from "@json-render/core";
+  import Circle from "@lucide/svelte/icons/circle";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import CircleDot from "@lucide/svelte/icons/circle-dot";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import type { Snippet } from "svelte";
   import { Alert } from "./ui/alert";
   import { Badge } from "./ui/badge";
@@ -16,11 +20,11 @@
     warn: "text-warning-ink",
     error: "text-negative",
   };
-  const marks: Record<UiStatus, [string, string]> = {
-    pending: ["○", "text-muted"],
-    active: ["◉", "text-accent-ink"],
-    blocked: ["!", "text-warning-ink"],
-    done: ["✓", "text-positive"],
+  const marks: Record<UiStatus, [typeof Circle, string]> = {
+    pending: [Circle, "text-muted"],
+    active: [CircleDot, "text-accent-ink"],
+    blocked: [TriangleAlert, "text-warning-ink"],
+    done: [CircleCheck, "text-positive"],
   };
 </script>
 
@@ -31,21 +35,26 @@
 
 {#snippet mark(status: UiStatus)}
   {#if Object.hasOwn(marks, status)}
-    <span class={["inline-flex w-4 shrink-0 justify-center font-semibold", marks[status][1]]}>
-      <span aria-hidden="true">{marks[status][0]}</span><span class="sr-only">{status}</span>
+    {@const [Icon, color] = marks[status]}
+    <span class={["inline-flex h-[1.375em] shrink-0 items-center", color]}>
+      <Icon class="size-4" aria-hidden="true" /><span class="sr-only">{status}</span>
     </span>
   {/if}
 {/snippet}
 {#if node.type === "Card"}
   {@const p = node.props}
-  <div class="flex min-w-0 flex-col gap-2 rounded-card bg-raised px-3.5 py-3">
+  <div class="flex min-w-0 flex-col gap-4 rounded-2xl bg-ground p-4">
     <div>
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div class="flex flex-wrap items-start gap-2">
         {#if p.status}{@render mark(p.status)}{/if}
-        <strong class={["min-w-0 font-semibold", tones[p.tone ?? "neutral"]]}>{p.title}</strong>
-        {#if p.badge}<Badge class="max-w-full truncate">{p.badge}</Badge>{/if}
+        <strong class={["min-w-0 flex-1 font-semibold", tones[p.tone ?? "neutral"]]}
+          >{p.title}</strong
+        >
+        {#if p.badge}<Badge size="chrome" variant="secondary" class="max-w-full"
+            ><span class="truncate">{p.badge}</span></Badge
+          >{/if}
       </div>
-      {#if p.subtitle}<p class="text-muted">{p.subtitle}</p>{/if}
+      {#if p.subtitle}<p class="mt-1 text-body text-muted">{p.subtitle}</p>{/if}
     </div>
     {@render children?.()}
   </div>
@@ -60,21 +69,29 @@
     {@render children?.()}
   </div>
 {:else if node.type === "Collapsible"}
-  <Trace.Collapsible open={node.props.defaultOpen ?? false}>
-    <Trace.CollapsibleTrigger class="min-h-7 max-sm:min-h-11"
+  <Trace.Collapsible
+    class="not-first:border-t not-first:border-rule not-first:pt-2"
+    open={node.props.defaultOpen ?? false}
+  >
+    <Trace.CollapsibleTrigger class="min-h-7 text-body max-sm:min-h-11"
       >{node.props.label}</Trace.CollapsibleTrigger
     >
     <Trace.CollapsibleContent>{@render children?.()}</Trace.CollapsibleContent>
   </Trace.Collapsible>
 {:else if node.type === "Checklist"}
-  <div role="list" class="flex min-w-0 flex-col gap-1">{@render children?.()}</div>
+  <div role="list" class="flex min-w-0 flex-col gap-2">{@render children?.()}</div>
 {:else if node.type === "CheckItem"}
   {@const p = node.props}
-  <div role="listitem" class="flex min-w-0 items-baseline gap-1.5">
+  <div role="listitem" class="flex min-w-0 items-start gap-2.5">
     {@render mark(p.status)}
     {#if p.index != null}<span class="text-muted tabular-nums">{p.index}.</span>{/if}
     <div class="min-w-0">
-      {p.label}{#if p.detail}<p class="text-muted">{p.detail}</p>{/if}
+      <span class:font-medium={p.status === "active"}>{p.label}</span>{#if p.detail}<p
+          class="mt-0.5 text-body text-muted"
+        >
+          {p.detail}
+        </p>{/if}
+      {@render children?.()}
     </div>
   </div>
 {:else if node.type === "Text"}
@@ -82,15 +99,18 @@
     class={[
       "min-w-0 whitespace-pre-wrap",
       node.props.muted && "text-muted",
-      node.props.mono && "font-mono",
+      node.props.mono && "font-mono text-code",
     ]}
   >
     {node.props.body}
   </p>
+  {@render children?.()}
 {:else if node.type === "Badge"}
-  <Badge class="max-w-full truncate"
-    ><span class={tones[node.props.tone ?? "neutral"]}>{node.props.label}</span></Badge
+  <Badge size="chrome" class="max-w-full"
+    ><span class={["truncate", tones[node.props.tone ?? "neutral"]]}>{node.props.label}</span
+    ></Badge
   >
+  {@render children?.()}
 {:else if node.type === "Callout"}
   <Alert
     role="note"
@@ -103,13 +123,17 @@
     {#if node.props.title}<strong class="font-medium">{node.props.title}</strong>{/if}
     <p class="whitespace-pre-wrap">{node.props.body}</p>
   </Alert>
+  {@render children?.()}
 {:else if node.type === "KeyValue"}
-  <dl class="grid min-w-0 grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-3 gap-y-1">
+  <dl
+    class="grid min-w-0 grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-4 gap-y-2 text-body tabular-nums"
+  >
     {#each node.props.rows as row, i (i)}
       <dt class="text-muted">{row.key}</dt>
       <dd>{row.value}</dd>
     {/each}
   </dl>
+  {@render children?.()}
 {:else if node.type === "Table"}
   <Table.Root>
     <Table.Header
@@ -126,4 +150,5 @@
       {/each}
     </Table.Body>
   </Table.Root>
+  {@render children?.()}
 {/if}

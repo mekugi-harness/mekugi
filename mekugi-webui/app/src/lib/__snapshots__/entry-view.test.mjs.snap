@@ -48,4 +48,4 @@ exports[`attachment Details resolve only the selected item's retained content 1`
 ]
 `;
 
-exports[`inline UI renders the read-only catalog and degrades unsafe edges 1`] = `"◉active Tasks 3/4 Progress ✓done 1. CompileLinux✓done 1. CompileLinuxReadyPlatform arm64Owner AdaDetails Notice Pending review&lt;img src=x>"`;
+exports[`inline UI renders the read-only catalog and degrades unsafe edges 1`] = `"active Tasks 3/4 Progress done 1. CompileLinux Artifacts verified done 1. CompileLinux Artifacts verified Ready Platform arm64 Owner Ada Details Notice Pending review &lt;img src=x>"`;

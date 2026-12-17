@@ -2055,6 +2055,11 @@ test("inline UI renders the read-only catalog and degrades unsafe edges", async 
     check: {
       type: "CheckItem",
       props: { id: "a", index: 1, label: "Compile", detail: "Linux", status: "done" },
+      children: ["verification"],
+    },
+    verification: {
+      type: "Text",
+      props: { body: "Artifacts verified" },
     },
     tag: { type: "Badge", props: { label: "Ready", tone: "success" } },
     table: { type: "Table", props: { columns: ["Platform"], rows: [["arm64"]] } },
@@ -2071,6 +2076,20 @@ test("inline UI renders the read-only catalog and degrades unsafe edges", async 
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /&lt;img/);
   assert.match(html, /<table\b/);
+  for (const [type, props] of [
+    ["CheckItem", { label: "Compile", status: "done" }],
+    ["Text", { body: "Status" }],
+    ["Badge", { label: "Ready" }],
+    ["Callout", { body: "Review" }],
+    ["KeyValue", { rows: [{ key: "Owner", value: "Ada" }] }],
+    ["Table", { columns: ["Platform"], rows: [["arm64"]] }],
+  ]) {
+    const result = draw({
+      root: { type, props, children: ["proof"] },
+      proof: { type: "Text", props: { body: "Verified nested evidence" } },
+    });
+    assert.match(result, /Verified nested evidence/, type);
+  }
   const unknown = { type: "Chart", props: { title: "Trends" } };
   const root = {
     type: "Stack",

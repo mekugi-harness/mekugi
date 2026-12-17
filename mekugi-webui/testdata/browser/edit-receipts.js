@@ -16,7 +16,8 @@ async (page) => {
     version: 1, root: "task", elements: {
       task: { type: "Card", props: { title, badge: "1 of 2" }, children: ["list", "more"] },
       list: { type: "Checklist", props: {}, children: ["done", "active"] },
-      done: { type: "CheckItem", props: { label: "Compile", status: "done" } },
+      done: { type: "CheckItem", props: { label: "Compile", status: "done" }, children: ["proof"] },
+      proof: { type: "Text", props: { body: "Artifacts verified" } },
       active: { type: "CheckItem", props: { label: "Test", status: "active" } },
       more: { type: "Collapsible", props: { label: "Build note" }, children: ["note"] },
       note: { type: "Text", props: { body: "Branch: " + "long-name-".repeat(12), mono: true } },
@@ -81,6 +82,7 @@ async (page) => {
     /Edit src\/live\.go \+2 −1/.test(shown[1]), "Unexpected edit rows: " + JSON.stringify(shown));
   const restored = tools.filter({ hasText: "Restored tasks" });
   await restored.getByText("Compile", { exact: true }).waitFor();
+  await restored.getByRole("listitem").filter({ hasText: "Compile" }).getByText("Artifacts verified").waitFor();
   await tools.filter({ hasText: "Current tasks" }).getByText("Test", { exact: true }).waitFor();
   await restored.getByRole("button", { name: "Build note" }).click();
   await restored.getByText(/Branch: long-name/).waitFor();
