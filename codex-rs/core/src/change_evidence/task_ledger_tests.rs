@@ -20,15 +20,18 @@ fn operation(root: &Path, id: &str, turn: &str) -> Operation {
     }
 }
 
-fn task_files(bytes: &[u8]) -> Files {
+fn task_files(bytes: &[u8]) -> Sample {
     let path = PathBuf::from("/profile/agent-work/codex-example-2.json");
-    Files::from([(
-        path,
-        Image {
-            bytes: bytes.into(),
-            mode: 0o600,
-        },
-    )])
+    Sample {
+        directory: path.parent().map(Path::to_path_buf),
+        files: Files::from([(
+            path,
+            Image {
+                bytes: bytes.into(),
+                mode: 0o600,
+            },
+        )]),
+    }
 }
 
 // The executor sees ordinary filesystem endpoints. Only the retained card
@@ -63,7 +66,7 @@ fn staged_task_write(
 fn settle(
     history: &mut History,
     operation: Operation,
-    files: Files,
+    files: Sample,
 ) -> anyhow::Result<ChangeRecord> {
     let observation = history.observe(operation, files).unwrap();
     let pending = history.reserve(observation, Weak::new());
@@ -94,7 +97,7 @@ fn task_ledger_reopens_exact_images_and_last_valid_before_second_partial_write()
         spec["elements"]["task"]["props"]["title"],
         "Previous · Ship"
     );
-    let removed = settle(&mut reopened, op("remove"), Files::new())?;
+    let removed = settle(&mut reopened, op("remove"), Sample::default())?;
     assert_eq!(removed.files[0].after, FileState::Missing);
     let store = ChangeHistoryStore::open_existing(dir.path())?;
     assert_eq!(
@@ -145,7 +148,7 @@ fn task_ledger_rollback_does_not_reappear_as_an_external_change() -> anyhow::Res
         .unwrap();
     let pending = history.reserve(observation, Weak::new());
     let current = task_files(b"{");
-    let (path, observed) = current.first_key_value().unwrap();
+    let (path, observed) = current.files.first_key_value().unwrap();
     let store = ChangeHistoryStore::open(dir.path())?;
     let change = staged_task_write(&store, path, None, observed)?;
     assert!(
@@ -157,7 +160,7 @@ fn task_ledger_rollback_does_not_reappear_as_an_external_change() -> anyhow::Res
     assert!(history.drain().is_empty());
     assert!(
         history
-            .observe(operation(dir.path(), "external", "t2"), Files::new())
+            .observe(operation(dir.path(), "external", "t2"), Sample::default())
             .is_none()
     );
     assert!(!dir.path().join("index.json").exists());
@@ -285,15 +288,15 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
         mode: 0o600,
     };
     let mut second_disk = task_files(b"B");
-    second_disk.insert(other_path.clone(), other.clone());
+    second_disk.files.insert(other_path.clone(), other.clone());
     let second = history.observe(op("shell"), second_disk).unwrap();
     let second = history.reserve(second, Weak::new());
     second.release();
     assert!(history.drain().is_empty());
     let store = ChangeHistoryStore::open_existing(dir.path())?;
     let earlier = task_files(b"B");
-    let (path, observed) = earlier.first_key_value().unwrap();
-    let change = staged_task_write(&store, path, expected.get(path), observed)?;
+    let (path, observed) = earlier.files.first_key_value().unwrap();
+    let change = staged_task_write(&store, path, expected.files.get(path), observed)?;
     assert!(
         history
             .rollback(&staged, Some(&store), &[change])
@@ -306,7 +309,7 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
     assert_eq!(successor.files.len(), 1);
     assert_eq!(successor.files[0].abs_path, other_path);
     assert!(successor.incomplete.is_none());
-    expected.insert(other_path, other);
+    expected.files.insert(other_path, other);
     assert!(history.observe(op("recheck"), expected).is_none());
     Ok(())
 }
@@ -361,8 +364,8 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
         let undo = staged_task_write(
             &store,
             &path,
-            initial.get(&path),
-            written.get(&path).unwrap(),
+            initial.files.get(&path),
+            written.files.get(&path).unwrap(),
         )?;
         let mut fs_watch = Some(fs_watch);
         if !matches!(sample, ShellSample::BeforeTitleSnapshot) {
@@ -537,7 +540,7 @@ fn task_ledger_removal_rollback_preserves_updates_while_approval_waits() -> anyh
     }
 
     let before = snapshot(&initial)?;
-    let image = &before[&path];
+    let image = &before.files[&path];
     let deletion = FileEvidence {
         ui_spec: None,
         abs_path: path.clone(),
@@ -619,12 +622,12 @@ fn task_ledger_aliases_resolve_only_the_directory() -> anyhow::Result<()> {
     fs::create_dir(&target)?;
     let mut op = operation(&root, "aliased", "turn");
     op.task_directory = Some(directory.clone());
-    assert!(snapshot(&op)?.is_empty());
+    assert!(snapshot(&op)?.files.is_empty());
     std::os::unix::fs::symlink(&target, &directory)?;
     let file = target.join("codex-example.json");
     fs::write(&file, b"one")?;
     assert!(op.is_task_file(&file));
-    assert!(snapshot(&op)?.contains_key(&file));
+    assert!(snapshot(&op)?.files.contains_key(&file));
     fs::remove_file(&file)?;
     assert!(op.is_task_file(&file));
 
@@ -702,5 +705,67 @@ fn task_ledger_rolled_back_directory_link_is_not_a_task_deletion() -> anyhow::Re
         }
         assert!(history.observe(op("next"), snapshot(&open)?).is_none());
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn task_ledger_link_replacement_keeps_a_real_deletion_and_recreation() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let target = root.join("durable");
+    let alias = root.join("agent-work");
+    fs::create_dir(&target)?;
+    std::os::unix::fs::symlink(&target, &alias)?;
+    let path = target.join("codex-example.json");
+    fs::write(&path, b"same")?;
+    let op = |id| {
+        let mut op = operation(&root.join("store"), id, "turn");
+        op.task_directory = Some(alias.clone());
+        op
+    };
+    let mut history = History::default();
+    let open = op("open");
+    history.establish_baseline(&open, &snapshot(&open)?)?;
+    let store = ChangeHistoryStore::open_existing(&open.store_dir)?;
+    let link = FileEvidence {
+        ui_spec: None,
+        abs_path: alias.clone(),
+        rel_path: alias.display().to_string(),
+        kind: FileChangeKind::Modify,
+        before: store.stage_blob(target.as_os_str().as_encoded_bytes(), EntryKind::Symlink)?,
+        after: store.stage_blob(b"durable".as_slice(), EntryKind::Symlink)?,
+        coverage: CoverageStatus::Complete,
+        scope: ChangeScope::External,
+        moved_from: None,
+    };
+    let pending = history.reserve_fs(Weak::new(), "turn".into());
+    let replacement = root.join("replacement");
+    std::os::unix::fs::symlink("durable", &replacement)?;
+    fs::rename(&replacement, &alias)?;
+    assert!(history.observe(op("replace"), snapshot(&open)?).is_none());
+    fs::remove_file(&path)?;
+    let deletion = history.observe(op("delete"), snapshot(&open)?).unwrap();
+    history.reserve(deletion, Weak::new()).release();
+    fs::write(&path, b"same")?;
+    let creation = history.observe(op("recreate"), snapshot(&open)?).unwrap();
+    history.reserve(creation, Weak::new()).release();
+    let undo = codex_change_history::CapturedEvidence {
+        files: vec![link],
+        ..Default::default()
+    };
+    store.rollback_captured(&undo)?;
+    history.restore_alias(&pending, &alias, &undo.files)?;
+    pending.release();
+    let changes = history
+        .drain()
+        .into_iter()
+        .map(|(_, result)| result)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].files[0].kind, FileChangeKind::Delete);
+    assert_eq!(changes[1].files[0].kind, FileChangeKind::Add);
+    assert_eq!(changes[0].files[0].before, changes[1].files[0].after);
+    assert!(history.observe(op("next"), snapshot(&open)?).is_none());
     Ok(())
 }

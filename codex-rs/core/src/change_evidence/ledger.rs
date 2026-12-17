@@ -30,16 +30,24 @@ struct Image {
 
 type Files = BTreeMap<PathBuf, Image>;
 
-fn snapshot(operation: &Operation) -> anyhow::Result<Files> {
+// An empty directory and a missing directory have different rollback
+// semantics, even when their file maps are identical.
+#[derive(Default)]
+struct Sample {
+    directory: Option<PathBuf>,
+    files: Files,
+}
+
+fn snapshot(operation: &Operation) -> anyhow::Result<Sample> {
     let mut files = Files::new();
     let Some(dir) = operation.task_directory.as_deref() else {
-        return Ok(files);
+        return Ok(Sample::default());
     };
     // Retain the same directory identity as the executor. Rewind refuses
     // symlink ancestors, including aliases that have since been retargeted.
     let directory = match dir.canonicalize() {
         Ok(directory) => directory,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Sample::default()),
         Err(error) => return Err(error.into()),
     };
     for path in task_ledger::paths(&directory, &operation.metadata.session_id)? {
@@ -60,7 +68,10 @@ fn snapshot(operation: &Operation) -> anyhow::Result<Files> {
         let bytes = fs::read(&path)?.into();
         files.insert(path, Image { bytes, mode });
     }
-    Ok(files)
+    Ok(Sample {
+        directory: Some(directory),
+        files,
+    })
 }
 
 #[derive(Default, Clone)]
@@ -119,6 +130,7 @@ struct Queued {
 }
 
 struct Observation {
+    directory: Option<PathBuf>,
     operation: Operation,
     changes: Arc<[Change]>,
     incomplete: Option<String>,
@@ -137,7 +149,7 @@ impl History {
     fn establish_baseline(
         &mut self,
         observation: &Operation,
-        current: &Files,
+        current: &Sample,
     ) -> anyhow::Result<()> {
         if self.initialized {
             return Ok(());
@@ -145,7 +157,7 @@ impl History {
         let mut initial = History::default();
         let known = initial.restore(observation)?;
         let mut baseline = Vec::new();
-        for (path, image) in current {
+        for (path, image) in &current.files {
             if !known.contains(path) {
                 initial.files.insert(path.clone(), image.clone());
                 if task_ledger::parse(&image.bytes).is_ok() {
@@ -169,6 +181,7 @@ impl History {
             start.metadata.turn_id.clear();
             start.metadata.summary = Some("ledger baseline".to_owned());
             Observation {
+                directory: current.directory.clone(),
                 operation: start,
                 changes: baseline.into(),
                 incomplete: None,
@@ -264,7 +277,11 @@ impl History {
         }
     }
 
-    fn observe(&mut self, mut operation: Operation, current: Files) -> Option<Observation> {
+    fn observe(&mut self, mut operation: Operation, sample: Sample) -> Option<Observation> {
+        let Sample {
+            directory,
+            files: current,
+        } = sample;
         if self.files == current {
             return None;
         }
@@ -298,6 +315,7 @@ impl History {
         }
         self.files = current;
         Some(Observation {
+            directory,
             operation,
             changes: changes.into(),
             incomplete,
@@ -340,7 +358,7 @@ impl History {
         }
     }
 
-    fn after_review(&mut self, pending: &mut Pending, before_grant: Option<(Operation, Files)>) {
+    fn after_review(&mut self, pending: &mut Pending, before_grant: Option<(Operation, Sample)>) {
         if let Some((operation, files)) = before_grant
             && let Some(observation) = self.observe(operation, files)
         {
@@ -458,6 +476,11 @@ impl History {
         let target = directory.canonicalize()?;
         let mut restored_files = Files::new();
         for observation in self.mutation_observations(pending) {
+            // The alias may have been replaced by a different spelling of
+            // the same target. A removal observed there was a real edit.
+            if observation.directory.as_deref() == Some(target.as_path()) {
+                continue;
+            }
             for change in Arc::make_mut(&mut observation.changes) {
                 if change.path.parent() == Some(target.as_path())
                     && change.after.is_none()
