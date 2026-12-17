@@ -142,3 +142,16 @@ use `mchanges apply amber2 settings.ini`. Both write to the workspace
 and record successful reversals. They require restorable evidence and
 stop on conflicts rather than overwriting later edits. See the
 [edit evidence contract](../contracts/change-evidence.md) for capture limits.
+
+## Task files
+
+When Main uses a task file, it checks that file before ending its turn.
+Files live in `$XDG_STATE_HOME/agent-work` (by default
+`~/.local/state/agent-work`). Only `codex-<session-id>.json` and numbered
+siblings such as `codex-<session-id>-2.json` count. A session with no task
+files works as before.
+
+Main continues the same turn to address invalid files first, then pending
+or active steps unless their task is blocked or done. This check works
+even with user hooks disabled. It never prevents an interrupt or runs
+for a delegate, Side, or One-off thread.

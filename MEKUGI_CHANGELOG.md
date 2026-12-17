@@ -146,6 +146,11 @@ git diff rust-v0.173.0 HEAD
   reordering by matching trusted hashes within the same `(source, event)` when
   positional keys shift, and emits startup warnings when untrusted or modified
   enabled hooks are skipped during runtime discovery.
+- Main checks its session task files at voluntary stop, independent of
+  configured hooks. Invalid ledgers take priority over unfinished work.
+  A blocker continues the same turn with internal context, never a new
+  user message. No file is required; interrupts and non-Main threads
+  do not run this check.
 
 ## Execution and model guidance
 
