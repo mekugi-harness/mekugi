@@ -648,9 +648,12 @@ func TestUISnapshotNativeShellComposer(t *testing.T) {
 			ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID == "thr-main" })
 			ev.Frame.View.Caption.Limits = nil
 			const width = 44
+			f.client.editor("main").Replace(composer.Draft{Text: "!"})
+			rows := f.rows(ev, width, 10)
 			const script = "printf '%s\\n' \"你好\n$HOME\" | cat\n# comment"
 			f.client.editor("main").Replace(composer.Draft{Text: "!" + script})
-			rows := append(f.rows(ev, width, 10), "plain after shell")
+			rows = append(rows, f.rows(ev, width, 10)...)
+			rows = append(rows, "plain after shell")
 			f.client.editor("main").Replace(composer.Draft{Text: script})
 			rows = append(rows, f.rows(ev, width, 10)...)
 			uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-shell-"+tc.name+".txt", rows, width)

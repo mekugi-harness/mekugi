@@ -2,7 +2,6 @@
 package terminalsession
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -15,11 +14,26 @@ import (
 )
 
 // Layout and navigation share the same atomic-span layout as submitted input.
-func DraftLayout(theme diffrender.Theme, d composer.Draft, width int) ([]string, []activityui.TextPoint) {
+func draftLayout(theme diffrender.Theme, d composer.Draft, width int, shell bool) ([]string, []activityui.TextPoint) {
 	if width == 0 {
 		width = 80
 	}
-	rows, points := activityui.LayoutSpans(theme, d.Text, sessionpresentation.DraftSpans(d), width)
+	// The shell marker occupies the prompt gutter, not a command cell.
+	// Preserve byte offsets into the original draft for editing and submission.
+	text, spans := d.Text, sessionpresentation.DraftSpans(d)
+	if shell {
+		text = text[1:]
+		for i := range spans {
+			spans[i].Start--
+			spans[i].End--
+		}
+	}
+	rows, points := activityui.LayoutSpans(theme, text, spans, width)
+	if shell {
+		for i := range points {
+			points[i].Offset++
+		}
+	}
 	last := points[len(points)-1]
 	if width > 1 && last.Column >= width {
 		rows = append(rows, "")
@@ -34,9 +48,7 @@ func DraftLayout(theme diffrender.Theme, d composer.Draft, width int) ([]string,
 // Paint complete logical lines before cutting them to the existing draft layout.
 // Soft wraps must not change Bash's multiline lexical state or cursor geometry.
 func PaintShellDraft(rows []string, text string, painter *terminalui.Painter) {
-	// Highlight returns cached rows. The mode marker belongs only to this draft.
-	lines := slices.Clone(painter.Highlight("bash", textsanitize.Safe(text[1:], false)+"\n"))
-	lines[0] = "!" + lines[0]
+	lines := painter.Highlight("bash", textsanitize.Safe(text[1:], false)+"\n")
 	line, column := 0, 0
 	for i, row := range rows {
 		if line >= len(lines) {

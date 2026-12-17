@@ -41,3 +41,36 @@ func TestComposerKeyReturnsVersionedIntentAndKeepsSecretsLocal(t *testing.T) {
 		t.Fatal("secret undo did not stay local")
 	}
 }
+
+func TestDockedShellEditing(t *testing.T) {
+	main := Main{ComposerWidth: 4}
+	var editor composer.Editor
+	var view sessionpresentation.View
+	press := func(key string) {
+		t.Helper()
+		view.Draft.Draft = editor.Editable()
+		view.Status.ShellMode = conversationmodel.ShellDraftMode(editor.Text, false)
+		main.Update(view)
+		action := main.ComposerKey(key, nil, nil).Editor.Action
+		if _, err := editor.Apply(action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press("!")
+	press("abcd界")
+	press("\x1b[A")
+	if editor.Cursor() != len("!ab") {
+		t.Fatalf("up from wrapped command at byte %d", editor.Cursor())
+	}
+	press("\x1b[H")
+	press("\x1b[D")
+	press("echo ")
+	if editor.Text != "!echo abcd界" {
+		t.Fatalf("insert at command start: %q", editor.Text)
+	}
+	press("\x1b[H")
+	press("\x7f")
+	if editor.Text != "echo abcd界" || editor.Cursor() != 0 {
+		t.Fatalf("backspace at command start: %+v", editor.Draft)
+	}
+}

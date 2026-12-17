@@ -31,7 +31,7 @@ func (m *Main) moveDraft(d composer.Draft, sequence string) (at, recall int) {
 			at = len(d.Text)
 		}
 	case "\x1b[A", "\x1bOA", "\x1b[B", "\x1bOB":
-		_, points := DraftLayout(diffrender.TerminalTheme, d, m.ComposerWidth)
+		_, points := draftLayout(diffrender.TerminalTheme, d, m.ComposerWidth, m.session.Status.ShellMode)
 		current := points[len(points)-1]
 		for _, point := range points {
 			if point.Offset == at {
@@ -77,6 +77,10 @@ func (m *Main) moveDraft(d composer.Draft, sequence string) (at, recall int) {
 			}
 			break
 		}
+	}
+	// Backspace, not cursor movement, removes the docked shell marker.
+	if m.session.Status.ShellMode {
+		at = max(1, at)
 	}
 	return at, 0
 }

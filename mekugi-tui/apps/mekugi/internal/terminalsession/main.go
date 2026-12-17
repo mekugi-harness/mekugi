@@ -103,8 +103,9 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	}
 	textWidth := width - inset
 	m.ComposerWidth = textWidth
-	draft, points := DraftLayout(painter.Theme, in.Draft, m.ComposerWidth)
-	if presentation.Status.ShellMode {
+	shell := !draftReadOnly && presentation.Status.ShellMode
+	draft, points := draftLayout(painter.Theme, in.Draft, m.ComposerWidth, shell)
+	if shell {
 		PaintShellDraft(draft, in.Draft.Text, &painter.Painter)
 	}
 	if in.Secret {
@@ -230,17 +231,17 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	// session caption is the shell's first stat line. Its prompt glyph carries the input state: accent
 	// while a prompt above takes the input, red in shell mode, which also
 	// colors the rules.
-	promptColor := activityui.PromptColor
+	glyph, promptColor := "❯ ", activityui.PromptColor
 	focused := !draftReadOnly && in.Focused
 	switch {
-	case !readOnly && presentation.Status.ShellMode:
-		promptColor = painter.Theme.Danger()
+	case shell:
+		glyph, promptColor = "! ", painter.Theme.Danger()
 	case !readOnly && (in.Question || presentation.Approvals.Open):
 		promptColor = painter.Theme.Accent()
 	}
 	const inputColor = "\x1b[39m"
 	rule := terminalui.Dim + strings.Repeat("─", width) + terminalui.Reset
-	if !readOnly && presentation.Status.ShellMode {
+	if shell {
 		rule = painter.Theme.Danger() + strings.Repeat("─", width) + terminalui.Reset
 	}
 	if boxed {
@@ -267,7 +268,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	for i, line := range draft {
 		prefix := strings.Repeat(" ", min(2, inset))
 		if i == 0 && inset >= 2 {
-			prefix = promptColor + "❯ " + inputColor
+			prefix = promptColor + glyph + inputColor
 		}
 		line = ansi.Truncate(line, textWidth, "")
 		if focused && textWidth > 1 && i+firstRow == caret.Row {
