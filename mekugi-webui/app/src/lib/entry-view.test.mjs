@@ -1175,6 +1175,39 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
   assert.notEqual(feed.entries[1]?.rowKey, feed.entries[2]?.rowKey);
 });
 
+test("Transcript omits empty retained reasoning rows, not their readable neighbors", () => {
+  const entries = [
+    {
+      id: "user-prompt",
+      type: "userMessage",
+      content: [{ type: "text", text: "Explain the app" }],
+    },
+    { id: "empty-before", type: "reasoning", summary: [], content: [] },
+    {
+      id: "visible-command",
+      type: "commandExecution",
+      command: "head -20 README.md",
+      cwd: "/tmp/project",
+      status: "completed",
+      exitCode: 0,
+    },
+    { id: "empty-after-1", type: "reasoning", summary: [], content: [] },
+    { id: "empty-after-2", type: "reasoning", summary: [" "], content: [] },
+    {
+      id: "visible-thought",
+      type: "reasoning",
+      summary: ["**Inspect**\nThe runtime owns sessions."],
+      content: [],
+    },
+  ].map((item, index) => itemToEntry(item, index + 1, 1, "saved"));
+  const html = render(Transcript, { props: { entries, owner: "/root", onselect() {} } }).body;
+  assert.doesNotMatch(html, /empty-before|empty-after-[12]|data-entry="(?:2|4|5)"/);
+  assert.match(html, /Explain the app/);
+  assert.match(html, /README.md/);
+  assert.match(html, /The runtime owns sessions/);
+  assert.equal((html.match(/aria-label="Details"/g) ?? []).length, 2);
+});
+
 test("Transcript respects Thoughts modes and filters hidden completed thought sections and timestamps", () => {
   const prevThoughts = preferences.thoughts;
   const prevHooks = preferences.hooks;

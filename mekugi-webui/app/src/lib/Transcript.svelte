@@ -18,7 +18,7 @@
   import { preferences } from "./preferences.svelte";
   import ReferenceSelection from "./ReferenceSelection.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
-  import type { Entry } from "./protocol";
+  import type { Entry, Value } from "./protocol";
   import type { Stream } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -68,6 +68,7 @@
     if (preferences.hooks === "off") return true;
     return !entry.values?.some(failed);
   };
+  const showThought = (value: Value) => preferences.thoughts !== "hidden" || value.live;
 
   const filtered = $derived.by(() => {
     let hiddenHooks = 0;
@@ -81,6 +82,9 @@
     for (const entry of entries) {
       // A code-mode edit appears once its receipt names the files, as in the terminal.
       if (entry.retainedFileChange && !currentEntry(entry).values?.length) continue;
+      // Encrypted or not-yet-delivered reasoning can have no visible summary.
+      // Omit the entire row before grouping or offering its Details action.
+      if (entry.kind === "reasoning" && !currentEntry(entry).values?.some(showThought)) continue;
       if (isHiddenHook(entry)) {
         hiddenHooks++;
         continue;
@@ -124,14 +128,7 @@
       edits?: Entry[];
     }[] = [];
     for (const row of grouped) {
-      let rawAt = row.rawAt;
-      let thoughts = row.thoughts;
-      if (thoughts && preferences.thoughts === "hidden") {
-        thoughts = thoughts.filter((entry) => entry.running);
-        const live = thoughts[0];
-        if (!live) continue;
-        rawAt = live.observed ? date(live.observed).slice(11) : "";
-      }
+      const rawAt = row.rawAt;
       const user = isUser(row.entry);
       // Adjacency changes only where the controls sit, never what is shown or copied.
       const prior = out.at(-1);
@@ -153,7 +150,7 @@
         id: rowIdentity(row.entry),
         at: user || rawAt !== previous ? rawAt : "",
         views: row.views,
-        thoughts,
+        thoughts: row.thoughts,
         edits: row.edits,
       });
       previous = rawAt;
@@ -183,7 +180,7 @@
     if (preferences.thoughts !== "hidden") return current;
     return current.map((entry) => ({
       ...entry,
-      values: entry.values?.filter((value) => value.live),
+      values: entry.values?.filter(showThought),
     }));
   }
 
