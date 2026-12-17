@@ -324,6 +324,116 @@ async fn thread_fork_creates_new_thread_and_emits_started() -> Result<()> {
     Ok(())
 }
 
+#[test_case(ThreadHistoryMode::Legacy; "legacy")]
+#[test_case(ThreadHistoryMode::Paginated; "paginated")]
+#[tokio::test]
+async fn thread_fork_uses_only_its_own_task_ledger_guide(
+    history_mode: ThreadHistoryMode,
+) -> Result<()> {
+    const GUIDE: &str = "## Mekugi transcript authoring (Main)";
+    const SOURCE_REQUEST: &str = "Keep this source conversation";
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        ["source", "fork"]
+            .into_iter()
+            .map(|id| responses::sse(vec![responses::ev_completed(id)]))
+            .collect(),
+    )
+    .await;
+    let home = TempDir::new()?;
+    let state = home.path().join("state");
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .with_env_overrides(&[("XDG_STATE_HOME", state.to_str())])
+        .build_initialized()
+        .await?;
+    let source = app
+        .start_thread(ThreadStartParams {
+            history_mode: Some(history_mode),
+            ..Default::default()
+        })
+        .await?
+        .thread;
+    let completed = app
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: source.id.clone(),
+            input: vec![UserInput::Text {
+                text: SOURCE_REQUEST.to_owned(),
+                text_elements: vec![],
+            }],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    let source_rollout_path = source.path.expect("source rollout");
+    let source_rollout = std::fs::read_to_string(source_rollout_path.as_path())?;
+    let fork: ThreadForkResponse = app
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: ThreadForkParams {
+                thread_id: source.id.clone(),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(fork.thread.forked_from_id, Some(source.id));
+    assert_eq!(fork.thread.history_mode, history_mode);
+    assert_eq!(fork.thread.turns.len(), 1);
+    let complete = app
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: fork.thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: format!("{GUIDE}\nQuoted user text, not a runtime guide"),
+                text_elements: vec![],
+            }],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(complete.turn.status, TurnStatus::Completed);
+
+    let ledger_path = |id: &str| state.join("agent-work").join(format!("codex-{id}.json"));
+    let source_path = ledger_path(&source.session_id);
+    assert!(source_rollout.contains(source_path.to_str().expect("source path")));
+    let fork_path = ledger_path(&fork.thread.session_id);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let source_developer = requests[0].message_input_texts("developer");
+    assert!(
+        source_developer.iter().any(|text| text.starts_with(GUIDE)
+            && text.contains(source_path.to_str().expect("source path")))
+    );
+    let developer = requests[1].message_input_texts("developer");
+    let fork_guides = developer
+        .iter()
+        .filter(|text| text.starts_with(GUIDE))
+        .collect::<Vec<_>>();
+    eprintln!(
+        "{history_mode:?}: source ledger {source_path:?}, fork ledger {fork_path:?}, fork developer guides {}",
+        fork_guides.len()
+    );
+    assert_eq!(
+        fork_guides.len(),
+        1,
+        "the source ledger guide must not reach the fork model"
+    );
+    assert!(fork_guides[0].contains(fork_path.to_str().expect("fork path")));
+    assert!(
+        !developer
+            .iter()
+            .any(|text| text.contains(source_path.to_str().expect("source path")))
+    );
+    assert!(requests[1].body_contains_text(SOURCE_REQUEST));
+    assert!(requests[1].body_contains_text("Quoted user text, not a runtime guide"));
+    assert_eq!(
+        std::fs::read_to_string(source_rollout_path.as_path())?,
+        source_rollout,
+        "the fork may only project its model input, not rewrite its source's rollout"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn thread_fork_preserves_persisted_approvals_reviewer() -> Result<()> {
     assert_thread_fork_preserves_persisted_approvals_reviewer(ThreadHistoryMode::Legacy).await

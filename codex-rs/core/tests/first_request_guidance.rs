@@ -183,13 +183,12 @@ async fn cold_resume_recovers_transcript_authoring_once(
     assert_eq!(after.requests().len(), 2);
     for request in after.requests() {
         let developer = request.message_input_texts("developer");
-        assert_eq!(
-            developer
-                .iter()
-                .filter(|text| text.starts_with(GUIDE) && text.contains("resolved task ledger path"))
-                .count(),
-            1,
-        );
+        let guides = developer
+            .iter()
+            .filter(|text| text.starts_with(GUIDE))
+            .collect::<Vec<_>>();
+        assert_eq!(guides.len(), 1);
+        assert!(guides[0].contains("resolved task ledger path"));
     }
     Ok(())
 }

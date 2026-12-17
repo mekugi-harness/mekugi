@@ -1,6 +1,10 @@
-//! Expand submitted snapshots on the detached, normalized model input. Never
-//! reopen their source paths or replace the items retained for history/review.
+//! Project detached, normalized model input without replacing the items
+//! retained for history/review or reopening submitted snapshot paths.
 
+use crate::context::world_state::TranscriptAuthoringState;
+use crate::context::world_state::WorldStateSection;
+use codex_context_fragments::set_annotated_content;
+use codex_context_fragments::to_annotated_content;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -10,6 +14,17 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::models::input_text;
 
 pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
+    // A fork or a cold resume can append a new guide to the retained prefix.
+    // Only the most recent developer guide governs this model request.
+    let mut authoring_guides = items
+        .iter()
+        .filter_map(|envelope| match &envelope.item {
+            ResponseItem::Message { role, content, .. } if role == "developer" => Some(content),
+            _ => None,
+        })
+        .flatten()
+        .filter(|part| is_transcript_authoring_part(part))
+        .count();
     let mut projected = Vec::with_capacity(items.len());
     for envelope in items {
         let ResponseItemEnvelope { mut item, metadata } = envelope;
@@ -17,6 +32,26 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
             .as_ref()
             .and_then(|meta| meta.spilled_user_message_path.as_ref());
         match &mut item {
+            ResponseItem::Message { role, content, .. }
+                if role == "developer"
+                    && authoring_guides > 1
+                    && content.iter().any(is_transcript_authoring_part) =>
+            {
+                if let Some(mut parts) = to_annotated_content(&mut item) {
+                    parts.retain(|part| {
+                        if authoring_guides > 1 && is_transcript_authoring_part(part.content()) {
+                            authoring_guides -= 1;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if parts.is_empty() {
+                        continue;
+                    }
+                    set_annotated_content(&mut item, parts);
+                }
+            }
             ResponseItem::Message {
                 role,
                 content,
@@ -110,6 +145,11 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
         projected.push(item);
     }
     projected
+}
+
+fn is_transcript_authoring_part(part: &ContentItem) -> bool {
+    matches!(part, ContentItem::InputText { text }
+        if TranscriptAuthoringState::matches_retained_fragment("developer", text))
 }
 
 fn output_text(text: String) -> ContentItem {

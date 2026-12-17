@@ -1,3 +1,4 @@
+use super::message;
 use super::project;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
@@ -156,5 +157,46 @@ fn leaves_unspilled_user_message_and_passthrough_intact() {
             phase: None,
             internal_chat_message_metadata_passthrough: Some(passthrough),
         }]
+    );
+}
+
+#[test]
+fn projects_one_transcript_guide_without_losing_neighboring_fragment_kind() {
+    let guide = |path| input_text(format!("## Mekugi transcript authoring (Main)\nUse {path}"));
+    let envelope = |item| ResponseItemEnvelope {
+        item,
+        metadata: None,
+    };
+    let only_legacy_guide = message("developer", vec![guide("oldest.json")], None);
+    let mixed = message(
+        "developer",
+        vec![
+            guide("older.json"),
+            input_text("Keep neighboring guidance".to_owned()),
+        ],
+        Some(InternalChatMessageMetadataPassthrough {
+            content_item_kinds: Some(vec![
+                ContentItemKind("legacy".to_owned()),
+                ContentItemKind("neighbor".to_owned()),
+            ]),
+            ..Default::default()
+        }),
+    );
+    let latest_guide = message("developer", vec![guide("current.json")], None);
+    let neighbor = message(
+        "developer",
+        vec![input_text("Keep neighboring guidance".to_owned())],
+        Some(InternalChatMessageMetadataPassthrough {
+            content_item_kinds: Some(vec![ContentItemKind("neighbor".to_owned())]),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        project(vec![
+            envelope(only_legacy_guide),
+            envelope(mixed),
+            envelope(latest_guide.clone())
+        ]),
+        vec![neighbor, latest_guide]
     );
 }
