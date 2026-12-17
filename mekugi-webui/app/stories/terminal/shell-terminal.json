@@ -1,0 +1,55 @@
+{
+  "snapshot": "native-parity-shell-terminal.txt",
+  "snapshotHash": "4f6b2890482cd89305c1afa5591bfc55241bb9f570355541d64b0ea3f794c573",
+  "columns": 44,
+  "frames": [
+    {
+      "state": "empty",
+      "draft": "!",
+      "rows": [
+        "\u001b[1G\u001b[0m\u001b[1mmekugi-app-server/test\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31mShell Mode\u001b[0m\u001b[2m · \u001b[22m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m\u001b[31m! \u001b[39m\u001b[7m\u001b[39m \u001b[27m\u001b[39m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[36mgpt-5 (medium) · standard\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[1m\u001b[36mMain\u001b[0m\u001b[2m • \u001b[22mDirect Se…\u001b[2m • \u001b[22m\u001b[32m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+      ]
+    },
+    {
+      "state": "shell",
+      "draft": "!printf '%s\\n' \"你好\n$HOME\" | cat\n# comment",
+      "rows": [
+        "\u001b[1G\u001b[0m\u001b[1mmekugi-app-server/test\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31mShell Mode\u001b[0m\u001b[2m · \u001b[22m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m\u001b[31m! \u001b[39m\u001b[33mprintf\u001b[39m \u001b[32m'%s\\n'\u001b[39m \u001b[32m\"\u001b[39m\u001b[32m你好\u001b[39m\u001b[39m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m  $HOME\u001b[32m\"\u001b[39m | \u001b[34mcat\u001b[39m\u001b[39m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m  \u001b[90m# comment\u001b[39m\u001b[39m\u001b[7m\u001b[90m\u001b[39m\u001b[39m \u001b[27m\u001b[90m\u001b[39m\u001b[39m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[31m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[36mgpt-5 (medium) · standard\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[1m\u001b[36mMain\u001b[0m\u001b[2m • \u001b[22mDirect Se…\u001b[2m • \u001b[22m\u001b[32m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+      ]
+    },
+    {
+      "state": "normal",
+      "draft": "printf '%s\\n' \"你好\n$HOME\" | cat\n# comment",
+      "rows": [
+        "\u001b[1G\u001b[0m\u001b[1mmekugi-app-server/test\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39mprintf '%s\\n' \"你好\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m  $HOME\" | cat\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[39m  # comment\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[36mgpt-5 (medium) · standard\u001b[0m\u001b[0m",
+        "\u001b[1G\u001b[0m  \u001b[1m\u001b[36mMain\u001b[0m\u001b[2m • \u001b[22mDirect Se…\u001b[2m • \u001b[22m\u001b[32m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+      ]
+    }
+  ]
+}
