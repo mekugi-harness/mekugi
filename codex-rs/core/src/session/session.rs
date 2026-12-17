@@ -70,6 +70,7 @@ pub(crate) struct AgentOutcomeReporting {
 pub(crate) struct Session {
     pub(crate) thread_id: ThreadId,
     pub(super) ledger_root: bool,
+    pub(super) task_ledger_dir: Option<PathBuf>,
     pub(crate) context_ids: ThreadContextIds,
     pub(crate) agent_runtime: AgentRuntimeServices,
     pub(crate) outcome_reporting: Option<AgentOutcomeReporting>,
@@ -655,6 +656,10 @@ impl Session {
 
     pub(crate) fn is_ledger_main(&self) -> bool {
         self.ledger_root && self.session_id() == SessionId::from(self.thread_id())
+    }
+
+    pub(crate) fn task_ledger_dir(&self) -> Option<&std::path::Path> {
+        self.task_ledger_dir.as_deref()
     }
 
     /// Change-history store shared by the root session and its descendants.
@@ -1749,6 +1754,9 @@ impl Session {
             let sess = Arc::new(Session {
                 thread_id,
                 ledger_root: session_configuration.ledger_root(),
+                task_ledger_dir: codex_change_history::task_ledger::dir(
+                    config.family.as_ref().map(|family| family.environment.values()),
+                ),
                 context_ids,
                 agent_runtime,
                 outcome_reporting,

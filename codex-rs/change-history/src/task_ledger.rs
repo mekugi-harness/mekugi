@@ -2,6 +2,7 @@
 //! identity, including for files which no longer exist. Replay parses bytes
 //! from the retained edit, never the current filesystem.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -10,11 +11,25 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub fn dir() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))?;
+/// Match the family shell's state and home, without inheriting absent keys
+/// from the daemon when the family supplied its own environment.
+pub fn dir(environment: Option<&HashMap<String, String>>) -> Option<PathBuf> {
+    let state = match environment {
+        Some(values) => values
+            .get("XDG_STATE_HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                values
+                    .get("HOME")
+                    .filter(|path| !path.is_empty())
+                    .map(|home| Path::new(home).join(".local/state"))
+            }),
+        None => std::env::var_os("XDG_STATE_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".local/state"))),
+    }?;
     Some(state.join("agent-work"))
 }
 
@@ -37,19 +52,11 @@ fn suffix<'a>(path: &'a Path, session_id: &str) -> Option<&'a str> {
     (!number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())).then_some(number)
 }
 
-pub fn matches(path: &Path, session_id: &str) -> bool {
-    suffix(path, session_id).is_some()
-        && dir().is_some_and(|directory| path.parent() == Some(directory.as_path()))
+pub fn matches(directory: &Path, path: &Path, session_id: &str) -> bool {
+    path.parent() == Some(directory) && suffix(path, session_id).is_some()
 }
 
-pub fn paths(session_id: &str) -> io::Result<Vec<PathBuf>> {
-    let Some(directory) = dir() else {
-        return Ok(Vec::new());
-    };
-    paths_in(&directory, session_id)
-}
-
-fn paths_in(directory: &Path, session_id: &str) -> io::Result<Vec<PathBuf>> {
+pub fn paths(directory: &Path, session_id: &str) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -188,25 +195,34 @@ pub fn parse(bytes: &[u8]) -> Result<Task, String> {
 }
 
 /// A malformed task outranks unfinished work in any earlier numbered file.
-pub fn stop_reason(session_id: &str) -> Option<String> {
-    match paths(session_id) {
-        Ok(files) => check_files(files),
-        Err(err) => Some(format!("Cannot list session task files: {err}")),
-    }
+/// Discovery and read failures are not actionable model continuations.
+pub fn stop_reason(directory: &Path, session_id: &str) -> io::Result<Option<String>> {
+    let files = paths(directory, session_id).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("Cannot list task directory {}: {err}", directory.display()),
+        )
+    })?;
+    check_files(files)
 }
 
-fn check_files(files: Vec<PathBuf>) -> Option<String> {
+fn check_files(files: Vec<PathBuf>) -> io::Result<Option<String>> {
     let mut pending = None;
     for file in files {
         let path = file.display();
         let bytes = match read_task_file(&file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Some(format!("Cannot read task file {path}: {err}")),
+            Err(err) => {
+                return Err(io::Error::new(
+                    err.kind(),
+                    format!("Cannot read task file {path}: {err}"),
+                ));
+            }
         };
         let task = match parse(&bytes) {
             Ok(task) => task,
-            Err(err) => return Some(format!("Fix task file {path} before stopping: {err}")),
+            Err(err) => return Ok(Some(format!("Fix task file {path} before stopping: {err}"))),
         };
         if pending.is_none()
             && task.status.unfinished()
@@ -218,7 +234,7 @@ fn check_files(files: Vec<PathBuf>) -> Option<String> {
             ));
         }
     }
-    pending
+    Ok(pending)
 }
 
 fn read_task_file(file: &Path) -> io::Result<Vec<u8>> {

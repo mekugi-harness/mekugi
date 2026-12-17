@@ -430,6 +430,7 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
+    let mut ledger_reminder: Option<String> = None;
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
@@ -548,6 +549,24 @@ pub(crate) async fn run_turn(
             sess.record_reasoning_effort_override(step_context.as_ref())
                 .await;
 
+            // Record a task reminder in the actual sampling window, after any
+            // rollover replaced the preceding window.
+            if let Some(reason) = ledger_reminder.take() {
+                let fragment = InternalModelContextFragment::new(
+                    InternalContextSource::from_static("task_ledger"),
+                    reason
+                        .chars()
+                        .take(1024)
+                        .collect::<String>()
+                        .replace('<', "\\u003c"),
+                );
+                sess.record_conversation_items(
+                    &turn_context,
+                    &step_context.settings.model_info,
+                    &[ContextualUserFragment::into(fragment)],
+                )
+                .await;
+            }
             super::token_budget::maybe_record_context_usage(&sess, step_context.as_ref()).await;
 
             // The next request includes already-recorded history even when queued inputs
@@ -633,6 +652,33 @@ pub(crate) async fn run_turn(
                 .instrument(trace_span!("run_turn.collect_post_sampling_state"))
                 .await;
                 let needs_follow_up = model_needs_follow_up || has_pending_input;
+                // A task check only gates voluntary completion. Forced completion,
+                // retry and interrupt paths have already left this branch.
+                if !needs_follow_up
+                    && sess.is_ledger_main()
+                    && let Some(directory) = sess.task_ledger_dir()
+                {
+                    if cancellation_token.is_cancelled() {
+                        return Err(CodexErr::TurnAborted);
+                    }
+                    let directory = directory.to_path_buf();
+                    let session_id = sess.session_id().to_string();
+                    ledger_reminder = tokio::task::spawn_blocking(move || {
+                        codex_change_history::task_ledger::stop_reason(&directory, &session_id)
+                    })
+                    .or_cancel(&cancellation_token)
+                    .await??
+                    .map_err(|err| CodexErr::Fatal(format!("Task ledger check failed: {err}")))?;
+                    if ledger_reminder.is_some() {
+                        sess.input_queue
+                            .accept_mailbox_delivery_for_current_turn(
+                                &sess.active_turn,
+                                &turn_context.sub_id,
+                            )
+                            .await;
+                    }
+                }
+                let needs_follow_up = needs_follow_up || ledger_reminder.is_some();
                 let token_limit_reached = token_status.token_limit_reached;
 
                 trace!(
@@ -775,42 +821,6 @@ pub(crate) async fn run_turn(
                 }
 
                 if !needs_follow_up {
-                    // Gate only a voluntary completion, not interrupts, replay,
-                    // or the forced completion path through finish().
-                    if sess.is_ledger_main() {
-                        if cancellation_token.is_cancelled() {
-                            return Err(CodexErr::TurnAborted);
-                        }
-                        let session_id = sess.session_id().to_string();
-                        let reason = tokio::task::spawn_blocking(move || {
-                            codex_change_history::task_ledger::stop_reason(&session_id)
-                        })
-                        .or_cancel(&cancellation_token)
-                        .await??;
-                        if let Some(reason) = reason {
-                            let fragment = InternalModelContextFragment::new(
-                                InternalContextSource::from_static("task_ledger"),
-                                reason
-                                    .chars()
-                                    .take(1024)
-                                    .collect::<String>()
-                                    .replace('<', "\\u003c"),
-                            );
-                            sess.record_conversation_items(
-                                &turn_context,
-                                &step_context.settings.model_info,
-                                &[ContextualUserFragment::into(fragment)],
-                            )
-                            .await;
-                            sess.input_queue
-                                .accept_mailbox_delivery_for_current_turn(
-                                    &sess.active_turn,
-                                    &turn_context.sub_id,
-                                )
-                                .await;
-                            continue;
-                        }
-                    }
                     last_agent_message.clone_from(&completion_hooks.last_assistant_message);
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)

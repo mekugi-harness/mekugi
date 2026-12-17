@@ -1288,14 +1288,17 @@ fn sse_event(event: Value) -> String {
 }
 
 #[tokio::test]
-async fn task_ledger_continues_the_same_turn_without_user_hooks() -> Result<()> {
+async fn task_ledger_continues_the_same_turn_after_rollover_without_user_hooks() -> Result<()> {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
+    let model_provider = non_openai_model_provider(&server);
     let test = test_codex()
-        .with_config(|config| {
+        .with_config(move |config| {
+            config.model_provider = model_provider;
+            config.model_auto_compact_token_limit = Some(200_000);
             config
                 .features
                 .disable(Feature::CodexHooks)
@@ -1304,7 +1307,7 @@ async fn task_ledger_continues_the_same_turn_without_user_hooks() -> Result<()> 
         .build(&server)
         .await?;
     assert!(!test.config.features.enabled(Feature::CodexHooks));
-    let directory = codex_change_history::task_ledger::dir().context("task directory")?;
+    let directory = codex_change_history::task_ledger::dir(None).context("task directory")?;
     fs::create_dir_all(&directory)?;
     let id = test.session_configured.session_id;
     let file = directory.join(format!("codex-{id}-2.json"));
@@ -1332,12 +1335,22 @@ async fn task_ledger_continues_the_same_turn_without_user_hooks() -> Result<()> 
         responses::sse_response(sse(vec![
             ev_response_created(&response_id),
             ev_assistant_message(&format!("msg-{attempt}"), "Checking delivery"),
-            ev_completed(&response_id),
+            ev_completed_with_tokens(&response_id, if attempt == 0 { 250_000 } else { 50 }),
         ]))
     })
     .await;
 
-    test.submit_turn("Check the shipment").await?;
+    test.start_text_turn("Check the shipment").await?;
+    let mut compacted = false;
+    wait_for_event(&test.codex, |event| {
+        compacted |= matches!(event, EventMsg::ContextCompacted(_));
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert!(
+        compacted,
+        "the task reminder must follow a context rollover"
+    );
     let requests = responses.requests();
     assert_eq!(requests.len(), 3);
     assert!(requests[1].body_contains_text(&format!("codex-{id}-2.json")));

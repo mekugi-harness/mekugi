@@ -554,6 +554,119 @@ tui.notifications = false
 }
 
 #[tokio::test]
+async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> Result<()> {
+    use codex_app_server_protocol::ThreadFamilyParams;
+    use codex_app_server_protocol::TurnStatus;
+    use core_test_support::responses;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let provider = responses::start_mock_server().await;
+    let daemon = TempDir::new()?;
+    let caller = TempDir::new()?;
+    let state = caller.path().join("profile-state");
+    let tasks = state.join("agent-work");
+    std::fs::create_dir_all(&tasks)?;
+    let daemon_state = daemon.path().join("daemon-state");
+    std::fs::create_dir_all(daemon_state.join("agent-work"))?;
+    create_config_toml(daemon.path(), &provider.uri(), "", "")?;
+    std::fs::write(
+        caller.path().join("team.config.toml"),
+        "model = 'mock-model'\n",
+    )?;
+
+    let mut server = TestAppServer::builder()
+        .with_codex_home(daemon.path())
+        .with_env_overrides(&[("XDG_STATE_HOME", daemon_state.to_str())])
+        .build_initialized()
+        .await?;
+    let thread = server
+        .start_thread(ThreadStartParams {
+            family: Some(ThreadFamilyParams {
+                require_custom_provider: true,
+                profile: Some("team".into()),
+                environment: [
+                    ("CODEX_HOME".into(), caller.path().display().to_string()),
+                    ("HOME".into(), caller.path().display().to_string()),
+                    ("XDG_STATE_HOME".into(), state.display().to_string()),
+                ]
+                .into(),
+            }),
+            cwd: Some(caller.path().display().to_string()),
+            model_provider: Some("mock_provider".into()),
+            ..Default::default()
+        })
+        .await?
+        .thread;
+    let ledger = tasks.join(format!("codex-{}-2.json", thread.id));
+    let mut task = json!({
+        "title": "Delivery", "cwd": caller.path(), "status": "active", "note": "Verify shipment",
+        "lines": [{"id": "shipment", "outcome": "Track shipment", "source": "request", "status": "pending"}]
+    });
+    std::fs::write(&ledger, serde_json::to_vec(&task)?)?;
+    task["status"] = json!("blocked");
+    task["note"] = json!("Tracking number missing");
+    let settled = serde_json::to_vec(&task)?;
+    let step = AtomicUsize::new(0);
+    let provider_file = ledger.clone();
+    let requests = responses::mount_response_handler(&provider, move |_| {
+        let attempt = step.fetch_add(1, Ordering::SeqCst);
+        if attempt == 1 {
+            std::fs::write(&provider_file, &settled).expect("settle admitted task");
+        }
+        let response_id = format!("resp-{attempt}");
+        responses::sse_response(responses::sse(vec![
+            responses::ev_response_created(&response_id),
+            responses::ev_assistant_message(&format!("msg-{attempt}"), "Shipment update"),
+            responses::ev_completed(&response_id),
+        ]))
+    })
+    .await;
+    let turn = || TurnStartParams {
+        thread_id: thread.id.clone(),
+        input: vec![V2UserInput::Text {
+            text: "Check the shipment".into(),
+            text_elements: vec![],
+        }],
+        ..Default::default()
+    };
+    let completed = timeout(
+        DEFAULT_READ_TIMEOUT,
+        server.start_turn_and_wait_for_completion(turn()),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    let first_turn = requests.requests();
+    assert_eq!(first_turn.len(), 2);
+    assert!(first_turn[1].body_contains_text("continue unfinished work starting at line shipment"));
+    assert!(first_turn[1].body_contains_text(&ledger.display().to_string()));
+
+    // A file in place of the directory fails deterministically even as root.
+    std::fs::remove_file(ledger)?;
+    std::fs::remove_dir(&tasks)?;
+    std::fs::write(tasks, b"unavailable directory")?;
+    let failed = timeout(
+        DEFAULT_READ_TIMEOUT,
+        server.start_turn_and_wait_for_completion(turn()),
+    )
+    .await??;
+    assert_eq!(failed.turn.status, TurnStatus::Failed);
+    assert!(
+        failed
+            .turn
+            .error
+            .context("task discovery error")?
+            .message
+            .contains("Cannot list task directory")
+    );
+    assert_eq!(
+        requests.requests().len(),
+        3,
+        "do not resample on a discovery error"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn away_retains_only_its_family_without_subscribers() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;

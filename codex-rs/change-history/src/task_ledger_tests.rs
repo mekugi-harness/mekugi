@@ -76,16 +76,17 @@ fn schema_validates_required_fields_and_lifecycle() {
 
 #[test]
 fn matches_only_the_current_session_even_after_deletion() {
-    let dir = dir().unwrap();
-    assert!(matches(&dir.join("codex-demo-12.json"), "demo"));
-    assert!(!matches(&dir.join("other/codex-demo-12.json"), "demo"));
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    assert!(matches(dir, &dir.join("codex-demo-12.json"), "demo"));
+    assert!(!matches(dir, &dir.join("other/codex-demo-12.json"), "demo"));
     assert!(!matches(
+        dir,
         &dir.join("codex-demo.json"),
         "../agent-work/codex-demo"
     ));
-    let root = tempfile::tempdir().unwrap();
     let missing = root.path().join("absent");
-    assert!(paths_in(&missing, "demo").unwrap().is_empty());
+    assert!(paths(&missing, "demo").unwrap().is_empty());
     for file in [
         "codex-demox.json",
         "codex-demo-.json",
@@ -96,7 +97,7 @@ fn matches_only_the_current_session_even_after_deletion() {
     ] {
         fs::write(root.path().join(file), b"{").unwrap();
     }
-    assert_eq!(check_files(paths_in(root.path(), "demo").unwrap()), None);
+    assert_eq!(stop_reason(root.path(), "demo").unwrap(), None);
 }
 
 #[test]
@@ -111,13 +112,45 @@ fn malformed_suffix_wins_over_unfinished_then_rechecks_live_files() {
     fs::write(&first, serde_json::to_vec(&task()).unwrap()).unwrap();
     fs::write(&last, b"{").unwrap();
     fs::write(&second, b"[]").unwrap();
-    let paths = paths_in(root.path(), "demo").unwrap();
-    assert_eq!(paths, vec![first.clone(), second.clone(), last.clone()]);
-    assert!(check_files(paths.clone()).unwrap().contains("demo-2.json"));
+    assert_eq!(
+        paths(root.path(), "demo").unwrap(),
+        vec![first.clone(), second.clone(), last.clone()]
+    );
+    assert!(
+        stop_reason(root.path(), "demo")
+            .unwrap()
+            .unwrap()
+            .contains("demo-2.json")
+    );
     fs::write(&second, &blocked).unwrap();
-    assert!(check_files(paths.clone()).unwrap().contains("Invalid JSON"));
+    assert!(
+        stop_reason(root.path(), "demo")
+            .unwrap()
+            .unwrap()
+            .contains("Invalid JSON")
+    );
     fs::remove_file(&last).unwrap();
-    assert!(check_files(paths.clone()).unwrap().contains("L2"));
+    assert!(
+        stop_reason(root.path(), "demo")
+            .unwrap()
+            .unwrap()
+            .contains("L2")
+    );
     fs::write(first, blocked).unwrap();
-    assert_eq!(check_files(paths), None);
+    assert_eq!(stop_reason(root.path(), "demo").unwrap(), None);
+}
+
+#[test]
+fn admitted_state_directory_and_home_are_not_inherited_from_daemon() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().to_string_lossy().into_owned();
+    let mut environment = HashMap::from([("HOME".to_owned(), home)]);
+    let fallback = Some(root.path().join(".local/state/agent-work"));
+    assert_eq!(dir(Some(&environment)), fallback);
+    environment.insert("XDG_STATE_HOME".into(), String::new());
+    assert_eq!(dir(Some(&environment)), fallback);
+    let state = root.path().join("profile-state");
+    environment.insert("XDG_STATE_HOME".into(), state.display().to_string());
+    assert_eq!(dir(Some(&environment)), Some(state.join("agent-work")));
+    assert_eq!(dir(Some(&HashMap::new())), None);
 }
