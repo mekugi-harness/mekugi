@@ -132,11 +132,10 @@ struct Queued {
 struct Observation {
     directory: Option<PathBuf>,
     operation: Operation,
-    changes: Arc<[Change]>,
+    changes: Vec<Change>,
     incomplete: Option<String>,
 }
 
-#[derive(Clone)]
 struct Change {
     path: PathBuf,
     before: Option<Image>,
@@ -180,13 +179,7 @@ impl History {
             start.metadata.call_id = format!("task-ledger:baseline:{}", Uuid::new_v4());
             start.metadata.turn_id.clear();
             start.metadata.summary = Some("ledger baseline".to_owned());
-            Observation {
-                directory: current.directory.clone(),
-                operation: start,
-                changes: baseline.into(),
-                incomplete: None,
-            }
-            .record(&Files::new())?;
+            start.record_ledger(&baseline, &Files::new(), None)?;
         }
 
         initial.initialized = true;
@@ -317,7 +310,7 @@ impl History {
         Some(Observation {
             directory,
             operation,
-            changes: changes.into(),
+            changes,
             incomplete,
         })
     }
@@ -394,34 +387,30 @@ impl History {
             .collect::<BTreeMap<_, _>>();
         let mut warnings = BTreeMap::<PathBuf, String>::new();
         for observation in self.mutation_observations(pending) {
-            observation.changes = observation
-                .changes
-                .iter()
-                .filter_map(|change| {
-                    let Some(file) = files.get(change.path.as_path()) else {
-                        return Some(change.clone());
-                    };
-                    // A present image cannot include a deletion. The helper
-                    // may not have performed it yet even after grant dispatch.
-                    if matches!(file.after, FileState::Missing) && change.after.is_some() {
-                        return Some(change.clone());
+            observation.changes.retain_mut(|change| {
+                let Some(file) = files.get(change.path.as_path()) else {
+                    return true;
+                };
+                // A present image cannot include a deletion. The helper
+                // may not have performed it yet even after grant dispatch.
+                if matches!(file.after, FileState::Missing) && change.after.is_some() {
+                    return true;
+                }
+                match without_rollback_effect(store, file, change.after.as_ref()) {
+                    Ok(after) => {
+                        change.after = after;
+                        true
                     }
-                    match without_rollback_effect(store, file, change.after.as_ref()) {
-                        Ok(after) => Some(Change {
-                            after,
-                            ..change.clone()
-                        }),
-                        Err(error) => {
-                            warnings.insert(change.path.clone(), error.to_string());
-                            observation.incomplete.get_or_insert_with(|| {
-                                "An overlapping task rollback could not be separated".into()
-                            });
-                            // Never present the pre-rollback bytes as a completed edit.
-                            None
-                        }
+                    Err(error) => {
+                        warnings.insert(change.path.clone(), error.to_string());
+                        observation.incomplete.get_or_insert_with(|| {
+                            "An overlapping task rollback could not be separated".into()
+                        });
+                        // Never present the pre-rollback bytes as a completed edit.
+                        false
                     }
-                })
-                .collect();
+                }
+            });
         }
 
         for file in evidence {
@@ -481,7 +470,7 @@ impl History {
             if observation.directory.as_deref() == Some(target.as_path()) {
                 continue;
             }
-            for change in Arc::make_mut(&mut observation.changes) {
+            for change in &mut observation.changes {
                 if change.path.parent() == Some(target.as_path())
                     && change.after.is_none()
                     && let Some(before) = &change.before
@@ -535,40 +524,38 @@ impl History {
         deliveries
     }
 
-    fn commit(&mut self, mut observation: Observation) -> anyhow::Result<Option<ChangeRecord>> {
+    fn commit(&mut self, observation: Observation) -> anyhow::Result<Option<ChangeRecord>> {
+        let Observation {
+            operation,
+            mut changes,
+            mut incomplete,
+            ..
+        } = observation;
         // Rebase on the durable image, not on a rolled-back or abandoned
         // observation. Parse-warning fallbacks likewise use retained states.
-        let changes: Arc<[Change]> = observation
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let before = self.retained.get(&change.path).cloned();
-                (before != change.after).then(|| Change {
-                    before,
-                    ..change.clone()
-                })
-            })
-            .collect();
+        changes.retain_mut(|change| {
+            change.before = self.retained.get(&change.path).cloned();
+            change.before != change.after
+        });
         if changes.is_empty() {
             return Ok(None);
         }
-        if observation.incomplete.is_none()
+        if incomplete.is_none()
             && changes
                 .iter()
                 .any(|change| self.gaps.contains(&change.path))
         {
-            observation.incomplete = Some("An earlier task edit could not be retained".into());
+            incomplete = Some("An earlier task edit could not be retained".into());
         }
-        observation.changes = Arc::clone(&changes);
-        match observation.record(&self.valid) {
+        match operation.record_ledger(&changes, &self.valid, incomplete) {
             Ok(record) => {
-                for change in changes.iter() {
+                for change in changes {
                     self.gaps.remove(&change.path);
-                    if let Some(image) = &change.after {
+                    if let Some(image) = change.after {
                         if task_ledger::parse(&image.bytes).is_ok() {
                             self.valid.insert(change.path.clone(), image.clone());
                         }
-                        self.retained.insert(change.path.clone(), image.clone());
+                        self.retained.insert(change.path, image);
                     } else {
                         self.retained.remove(&change.path);
                     }
@@ -577,7 +564,7 @@ impl History {
             }
             Err(error) => {
                 self.gaps
-                    .extend(changes.iter().map(|change| change.path.clone()));
+                    .extend(changes.into_iter().map(|change| change.path));
                 Err(error)
             }
         }
@@ -624,10 +611,14 @@ fn without_rollback_effect(
         }))
 }
 
-impl Observation {
-    fn record(self, valid: &Files) -> anyhow::Result<ChangeRecord> {
-        let mut operation = self.operation;
-        let store = ChangeHistoryStore::open(operation.store_dir)?;
+impl Operation {
+    fn record_ledger(
+        mut self,
+        changes: &[Change],
+        valid: &Files,
+        incomplete: Option<String>,
+    ) -> anyhow::Result<ChangeRecord> {
+        let store = ChangeHistoryStore::open(self.store_dir)?;
         let stage = |image: Option<&Image>| match image {
             Some(image) => store.stage_blob(
                 image.bytes.as_ref(),
@@ -635,8 +626,8 @@ impl Observation {
             ),
             None => Ok(FileState::Missing),
         };
-        let mut files = Vec::new();
-        for change in self.changes.iter() {
+        let mut files = Vec::with_capacity(changes.len());
+        for change in changes {
             let before = stage(change.before.as_ref())?;
             let after = stage(change.after.as_ref())?;
             files.push(FileEvidence {
@@ -655,13 +646,8 @@ impl Observation {
                 scope: ChangeScope::TaskLedger,
             });
         }
-        operation.metadata.created_at = now_unix_timestamp_ms() / 1000;
-        Ok(store.record_evidence(
-            operation.metadata,
-            files,
-            Some(operation.started_at_ms),
-            self.incomplete,
-        )?)
+        self.metadata.created_at = now_unix_timestamp_ms() / 1000;
+        Ok(store.record_evidence(self.metadata, files, Some(self.started_at_ms), incomplete)?)
     }
 }
 
