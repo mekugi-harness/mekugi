@@ -359,7 +359,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 			} {
 				idle := `!!document.querySelector('#composer-text:enabled') && !document.querySelector('button[aria-label="Interrupt turn"]')`
 				path := filepath.Join(manualWorkspace, test.path)
-				cmd := "!printf captured > '" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+				cmd := "printf captured > '" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 				if test.action == "Keep edits" {
 					// Hold the shell open until the browser checks live edits.
 					cmd += " && for ((i=0; i<300; i++)); do if [ -f '" +
@@ -372,11 +372,9 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 					steps.press("Enter")
 					steps.waitText(test.message)
 					steps.waitFor(idle)
-					if test.action == "Keep edits" {
-						steps.fill("#composer-text", "!")
-						steps.waitFor(`document.querySelector('#composer-text')?.value === '!' &&
-						document.getElementById('composer-shell-target')?.textContent.includes('Shell command on Details fixture')`)
-					}
+					steps.fill("#composer-text", "!")
+					steps.waitFor(`document.querySelector('#composer-text')?.value === '' &&
+						document.querySelector('#composer-text')?.getAttribute('placeholder') === 'Shell command on Details fixture'`)
 					steps.fill("#composer-text", cmd)
 					if test.action == "Keep edits" {
 						steps.evaluate(`(() => { const field = document.querySelector('#composer-text');
