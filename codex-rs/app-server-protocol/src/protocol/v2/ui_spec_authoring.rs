@@ -11,6 +11,7 @@ const MAX_BYTES: usize = 24 << 10;
 const MAX_NODES: usize = 64;
 const MAX_VISITS: usize = 128;
 const MAX_DEPTH: usize = 8;
+const MAX_FALLBACK_BYTES: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,7 +114,7 @@ pub fn admit(json: &str) -> Result<UiSpec, String> {
     if spec
         .fallback_text
         .as_deref()
-        .is_none_or(|s| !label(s, 1024))
+        .is_none_or(|s| !label(s, MAX_FALLBACK_BYTES))
     {
         return Err("Visualization requires readable fallbackText (up to 1024 bytes).".into());
     }
@@ -227,8 +228,11 @@ fn flow_summary(props: serde_json::Value) -> Result<String, String> {
         }
     }
     let mut links = BTreeSet::new();
+    let mut connections = Vec::new();
     for link in &diagram.links {
-        let (Some((from, _)), Some((to, _))) = (nodes.get(&link.from), nodes.get(&link.to)) else {
+        let (Some((from, from_label)), Some((to, to_label))) =
+            (nodes.get(&link.from), nodes.get(&link.to))
+        else {
             return Err("FlowDiagram links must reference existing nodes.".into());
         };
         if from >= to
@@ -237,19 +241,29 @@ fn flow_summary(props: serde_json::Value) -> Result<String, String> {
         {
             return Err("FlowDiagram links must be unique and point to a later layer.".into());
         }
+        let mut connection = format!("{from_label} → {to_label}");
+        if let Some(label) = &link.label {
+            connection.push_str(&format!(" ({label})"));
+        }
+        connections.push(connection);
     }
-    let layers = diagram
-        .layers
-        .iter()
-        .map(|layer| {
-            layer
-                .iter()
-                .map(|node| node.label.as_str())
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect::<Vec<_>>();
-    Ok(format!("Layers: {}", layers.join(" → ")))
+    let mut fallback = "Connections: ".to_string();
+    for (index, connection) in connections.iter().enumerate() {
+        let separator = if index == 0 { "" } else { "; " };
+        let left = connections.len() - index - 1;
+        let reserve = if left == 0 {
+            0
+        } else {
+            format!("; {left} more").len()
+        };
+        if fallback.len() + separator.len() + connection.len() + reserve > MAX_FALLBACK_BYTES {
+            fallback.push_str(&format!("; {} more", left + 1));
+            break;
+        }
+        fallback.push_str(separator);
+        fallback.push_str(connection);
+    }
+    Ok(fallback)
 }
 
 fn walk<'a>(

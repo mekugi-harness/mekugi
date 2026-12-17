@@ -195,7 +195,7 @@ fn authored_rich_visuals_are_closed_bounded_and_have_a_fallback() {
             .unwrap()
             .fallback_text
             .as_deref(),
-        Some("Layers: Client → Runtime")
+        Some("Connections: Client → Runtime (Request)")
     );
     assert_eq!(
         UiSpec::admit_authored(&line.to_string())
@@ -240,6 +240,15 @@ fn authored_rich_visuals_are_closed_bounded_and_have_a_fallback() {
     with_neighbor["elements"]["wrapper"] = json!({"type":"Stack","props":{},"children":["view"]});
     assert!(UiSpec::admit_authored(&with_neighbor.to_string()).is_err());
     let mut supplied = flow;
+    let mut skip_layer = supplied.clone();
+    skip_layer["elements"]["view"]["props"]["layers"] = json!([[{"id":"client","label":"Client"}], [{"id":"cache","label":"Cache"}], [{"id":"server","label":"Runtime"}]]);
+    assert_eq!(
+        UiSpec::admit_authored(&skip_layer.to_string())
+            .unwrap()
+            .fallback_text
+            .as_deref(),
+        Some("Connections: Client → Runtime (Request)")
+    );
     supplied["fallbackText"] = json!("The runtime handles the request.");
     assert_eq!(
         UiSpec::admit_authored(&supplied.to_string())
@@ -248,4 +257,37 @@ fn authored_rich_visuals_are_closed_bounded_and_have_a_fallback() {
             .as_deref(),
         Some("The runtime handles the request.")
     );
+}
+
+#[test]
+fn authored_flow_fallback_retains_complete_edges_within_budget() {
+    let layers: Vec<_> = (0..4)
+        .map(|layer| {
+            (0..3)
+                .map(|slot| json!({"id": format!("{layer}-{slot}"), "label": "界".repeat(21)}))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let links: Vec<_> = (0..3)
+        .flat_map(|layer| {
+            (0..3).flat_map(move |from| {
+                (0..3).map(move |to| {
+                    json!({
+                        "from": format!("{layer}-{from}"), "to": format!("{}-{to}", layer + 1),
+                        "label": "有".repeat(21)
+                    })
+                })
+            })
+        })
+        .take(24)
+        .collect();
+    let input = json!({"version":1,"root":"flow","elements":{"flow":{"type":"FlowDiagram",
+        "props":{"title":"Large graph","layers":layers,"links":links}}}});
+    let fallback = UiSpec::admit_authored(&input.to_string())
+        .unwrap()
+        .fallback_text
+        .unwrap();
+    assert!(fallback.len() <= 1_024);
+    assert_eq!(fallback.matches(" → ").count(), 5);
+    assert!(fallback.ends_with("); 19 more"), "{fallback}");
 }

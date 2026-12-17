@@ -1337,7 +1337,7 @@ async fn code_mode_finished_discovery_has_empty_tool_inventory(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case("BarChart", "Checks · Rust: 2, Browser: 0"; "bar")]
-#[test_case("FlowDiagram", "Layers: Client → Runtime"; "flow")]
+#[test_case("FlowDiagram", "Connections: Client → Runtime"; "flow")]
 #[test_case("LineChart", "End — Replay: 10 tokens, Continue: 3 tokens"; "line")]
 async fn code_mode_visualization_is_advertised_published_and_retained(
     kind: &str,
