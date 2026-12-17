@@ -399,8 +399,26 @@ async (page) => {
             path.scrollWidth > path.clientWidth;
         });
       });
-      await panel.getByText("Features", { exact: true }).click();
+      const disclosure = panel.getByText("Features", { exact: true });
+      const caret = () => disclosure.evaluate(async (summary) => {
+        const marker = getComputedStyle(summary, "::before");
+        if (marker.content === "none" || !parseFloat(marker.borderLeftWidth))
+          throw new Error("Features has no visible disclosure marker");
+        await Promise.all(summary.getAnimations().map((animation) => animation.finished));
+        return marker.rotate;
+      });
+      const closed = await caret();
+      await disclosure.click();
       await features.waitFor();
+      if (closed === await caret()) throw new Error("Features marker did not rotate");
+      for (const name of ["Rename", "Fork", "Archive"]) {
+        const action = panel.getByRole("button", { name, exact: true });
+        if (!await action.evaluate((button) => {
+          const style = getComputedStyle(button);
+          return style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+            style.backgroundColor !== getComputedStyle(button.closest('[role="dialog"]')).backgroundColor;
+        })) throw new Error(name + " lacks a visible button surface");
+      }
       const featureTable = await features.ariaSnapshot();
       const layout = await features.evaluate(async (table) => {
         await document.fonts.ready;

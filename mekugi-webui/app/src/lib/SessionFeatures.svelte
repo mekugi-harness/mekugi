@@ -3,6 +3,7 @@
   import { getAbortSignal } from "svelte";
   import type { Machine } from "./hub.svelte";
   import type { ThreadListResponse } from "./protocol";
+  import { caret } from "./ui/styles";
 
   let { machine, thread }: { machine: Machine; thread: string } = $props();
 
@@ -113,10 +114,12 @@
 </script>
 
 <details
-  class="mt-3 border-t border-rule pt-2 text-small"
+  class="group/disclosure mt-3 border-t border-rule pt-2 text-small"
   ontoggle={(event) => (open = event.currentTarget.open)}
 >
-  <summary class="cursor-pointer py-1 font-medium">Features</summary>
+  <summary class="flex min-h-8 items-center gap-2 py-1 font-medium pointer-coarse:min-h-11 {caret}"
+    >Features</summary
+  >
   {#if open}
     {#if snapshot}
       <p class="mt-1 mb-2 text-muted">

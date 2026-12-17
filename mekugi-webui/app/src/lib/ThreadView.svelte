@@ -595,18 +595,14 @@
               <div class="flex items-center gap-1.5">
                 <Button
                   size="sm"
-                  variant="quiet"
                   onclick={() => {
                     renameValue = title;
                     renameError = undefined;
                     renameOpen = true;
                   }}>Rename</Button
                 >
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  disabled={forking}
-                  onclick={() => void forkThread()}>{forking ? "Forking…" : "Fork"}</Button
+                <Button size="sm" disabled={forking} onclick={() => void forkThread()}
+                  >{forking ? "Forking…" : "Fork"}</Button
                 >
               </div>
               <Button
