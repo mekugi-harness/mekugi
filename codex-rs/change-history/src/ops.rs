@@ -187,6 +187,45 @@ impl ChangeHistoryStore {
         })
     }
 
+    /// Apply the same inverse used by a successful executor rollback to a
+    /// retained observation, without reading or mutating the live file.
+    pub fn project_captured_rollback(
+        &self,
+        file: &FileEvidence,
+        observed: Option<(&[u8], u32)>,
+    ) -> Result<Option<(Vec<u8>, u32)>, ChangeHistoryError> {
+        let live = match observed {
+            Some((bytes, mode)) => self.stage_blob(bytes, EntryKind::Regular { mode })?,
+            None => FileState::Missing,
+        };
+        let target = if live == file.before {
+            live
+        } else {
+            self.resolve_entry(
+                "fs rollback",
+                &file.abs_path,
+                &file.after,
+                &file.before,
+                &live,
+            )?
+        };
+        match target {
+            FileState::Missing => Ok(None),
+            FileState::Entry {
+                entry: EntryKind::Regular { mode },
+                ..
+            } => {
+                let mut bytes = Vec::new();
+                self.copy_endpoint("fs rollback", &target, &mut bytes)?;
+                Ok(Some((bytes, mode)))
+            }
+            _ => Err(conflict(
+                &file.abs_path,
+                "expected a regular task file after rollback",
+            )),
+        }
+    }
+
     /// Undo one unpublished executor operation, including both sides of a
     /// rename. A cell unwinds these latest first. Never allocate a history ID
     /// or infer a missing parent that the operation did not itself change.

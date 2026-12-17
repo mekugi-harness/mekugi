@@ -31,6 +31,33 @@ fn task_files(bytes: &[u8]) -> Files {
     )])
 }
 
+fn staged_task_write(
+    store: &ChangeHistoryStore,
+    path: &Path,
+    before: Option<&Image>,
+    after: &Image,
+) -> anyhow::Result<FileEvidence> {
+    let stage = |image: &Image| {
+        store.stage_blob(
+            image.bytes.as_ref(),
+            EntryKind::Regular { mode: image.mode },
+        )
+    };
+    let before = before.map_or(Ok(FileState::Missing), stage)?;
+    let after = stage(after)?;
+    Ok(FileEvidence {
+        ui_spec: None,
+        abs_path: path.to_owned(),
+        rel_path: path.display().to_string(),
+        kind: FileChangeKind::from_endpoints(&before, &after),
+        before,
+        after,
+        coverage: CoverageStatus::Complete,
+        moved_from: None,
+        scope: ChangeScope::TaskLedger,
+    })
+}
+
 fn settle(
     history: &mut History,
     operation: Operation,
@@ -115,7 +142,15 @@ fn task_ledger_rollback_does_not_reappear_as_an_external_change() -> anyhow::Res
         .observe(operation(dir.path(), "fs", "t1"), task_files(b"{"))
         .unwrap();
     let pending = history.reserve(observation, Weak::new());
-    history.rollback(&pending.changes);
+    let current = task_files(b"{");
+    let (path, observed) = current.first_key_value().unwrap();
+    let store = ChangeHistoryStore::open(dir.path())?;
+    let change = staged_task_write(&store, path, None, observed)?;
+    assert!(
+        history
+            .rollback(&pending, Some(&store), &[change])
+            .is_empty()
+    );
     pending.finish(Disposition::RolledBack);
     assert!(history.drain().is_empty());
     assert!(
@@ -253,7 +288,15 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
     let second = history.reserve(second, Weak::new());
     second.finish(Disposition::Commit);
     assert!(history.drain().is_empty());
-    history.rollback(&staged.changes);
+    let store = ChangeHistoryStore::open_existing(dir.path())?;
+    let earlier = task_files(b"B");
+    let (path, observed) = earlier.first_key_value().unwrap();
+    let change = staged_task_write(&store, path, expected.get(path), observed)?;
+    assert!(
+        history
+            .rollback(&staged, Some(&store), &[change])
+            .is_empty()
+    );
     staged.finish(Disposition::RolledBack);
     let deliveries = history.drain();
     assert_eq!(deliveries.len(), 1);
@@ -263,6 +306,122 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
     assert!(successor.incomplete.is_none());
     expected.insert(other_path, other);
     assert!(history.observe(op("recheck"), expected).is_none());
+    Ok(())
+}
+
+#[test]
+fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<()> {
+    for shell_finishes_first in [false, true] {
+        let temp = tempfile::tempdir()?;
+        let tasks = temp.path().canonicalize()?.join("agent-work");
+        fs::create_dir(&tasks)?;
+        let op = |id| {
+            let mut op = operation(&temp.path().join("history"), id, "turn");
+            op.task_directory = Some(tasks.clone());
+            op
+        };
+        let mut history = History::default();
+        let path = tasks.join("codex-example-2.json");
+        let baseline = serde_json::json!({
+            "title":"Original title","status":"active","cwd":tasks,"note":"Keep the checklist",
+            "lines":[{"id":"item","outcome":"Verify it","source":"request","status":"pending"}]
+        });
+        let mut provisional = baseline.clone();
+        provisional["title"] = "Discarded cell title".into();
+        let mut expected = baseline.clone();
+        expected["lines"][0]["status"] = "done".into();
+        expected["lines"][0]["evidence"] = "Verified".into();
+        let mut overlapping = expected.clone();
+        overlapping["title"] = "Discarded cell title".into();
+
+        fs::write(&path, serde_json::to_vec_pretty(&baseline)?)?;
+        let open = op("open");
+        let initial = snapshot(&open)?;
+        history.establish_baseline(&open, &initial)?;
+        let store = ChangeHistoryStore::open_existing(&open.store_dir)?;
+
+        let fs_watch = history.begin(op("fs:rename-title"));
+        let mut cell = history.reserve_fs(Weak::new(), "turn".into());
+        let shell = history.begin(op("command-completes-item"));
+        fs::write(&path, serde_json::to_vec_pretty(&provisional)?)?;
+        let written = snapshot(&fs_watch.operation)?;
+        let undo = staged_task_write(
+            &store,
+            &path,
+            initial.get(&path),
+            written.get(&path).unwrap(),
+        )?;
+        let mut fs_watch = Some(fs_watch);
+        if !shell_finishes_first {
+            let Watch {
+                operation,
+                lifetime,
+                ..
+            } = fs_watch.take().unwrap();
+            let observed = history.observe(operation, written).unwrap();
+            cell.slots
+                .append(&mut history.reserve(observed, Weak::new()).slots);
+            drop(lifetime);
+        }
+
+        fs::write(&path, serde_json::to_vec_pretty(&overlapping)?)?;
+        let command = history.observe(shell.operation, snapshot(&open)?).unwrap();
+        let command = history.reserve(command, Weak::new());
+        command.finish(Disposition::Commit);
+        drop(shell.lifetime);
+        assert!(history.drain().is_empty());
+        assert_eq!(store.list_entries()?.len(), 1);
+        if let Some(Watch { operation, .. }) = fs_watch {
+            assert!(history.observe(operation, snapshot(&open)?).is_none());
+        }
+
+        // Exercise the actual executor rollback path: it must preserve the
+        // shell's non-overlapping text while removing only the cell's title.
+        store.rollback_captured(&codex_change_history::CapturedEvidence {
+            files: vec![undo.clone()],
+            ..Default::default()
+        })?;
+        let exact = fs::read(&path)?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&exact)?,
+            expected
+        );
+        assert!(history.rollback(&cell, Some(&store), &[undo]).is_empty());
+        cell.finish(Disposition::RolledBack);
+        let deliveries = history.drain();
+        assert_eq!(deliveries.len(), 1);
+        let retained = deliveries.into_iter().next().unwrap().1?.unwrap();
+        assert!(retained.metadata.call_id.starts_with("task-ledger:group:"));
+        assert!(retained.incomplete.is_none());
+        assert_eq!(
+            store.read_file_state(&retained.id, &retained.files[0].after)?,
+            FileSnapshot::Present(exact)
+        );
+        let files =
+            codex_change_history::compose_diff(&store, std::slice::from_ref(&retained), &[])?;
+        let patch = &files[0].unified_diff;
+        assert!(
+            patch
+                .lines()
+                .any(|line| line.starts_with('+') && line.contains("\"done\""))
+        );
+        assert!(!patch.contains("Discarded cell title"));
+        let spec = retained.files[0].ui_spec.as_ref().unwrap();
+        assert_eq!(spec["elements"]["task"]["props"]["title"], "Original title");
+        assert_eq!(spec["elements"]["1"]["props"]["status"], "done");
+
+        let mut restored = History::default();
+        restored.establish_baseline(&open, &snapshot(&open)?)?;
+        assert!(restored.observe(op("reopen"), snapshot(&open)?).is_none());
+        fs::write(&path, b"{")?;
+        let partial = settle(&mut restored, op("partial"), snapshot(&open)?)?;
+        let spec = partial.files[0].ui_spec.as_ref().unwrap();
+        assert_eq!(
+            spec["elements"]["task"]["props"]["title"],
+            "Previous · Original title"
+        );
+        assert_eq!(spec["elements"]["1"]["props"]["status"], "done");
+    }
     Ok(())
 }
 

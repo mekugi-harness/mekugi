@@ -97,19 +97,27 @@ struct Group {
 pub(crate) struct Watch {
     lifetime: Arc<()>,
     operation: Operation,
+    journal: Option<Pending>,
 }
 
 pub(crate) struct Pending {
-    changes: Arc<[Change]>,
-    decision: Option<oneshot::Sender<Disposition>>,
+    slots: Vec<Slot>,
     owner: Weak<Session>,
+    turn: String,
+}
+
+struct Slot {
+    id: Arc<()>,
+    decision: oneshot::Sender<Disposition>,
 }
 
 struct Queued {
-    observation: Observation,
+    id: Arc<()>,
+    observation: Option<Observation>,
     decision: oneshot::Receiver<Disposition>,
 }
 
+#[derive(Clone, Copy)]
 enum Disposition {
     Commit,
     RolledBack,
@@ -257,6 +265,7 @@ impl History {
         Watch {
             lifetime,
             operation,
+            journal: None,
         }
     }
 
@@ -299,30 +308,112 @@ impl History {
             incomplete,
         })
     }
-    fn reserve(&mut self, observation: Observation, owner: Weak<Session>) -> Pending {
+    fn enqueue(&mut self, observation: Option<Observation>) -> Slot {
         let (tx, decision) = oneshot::channel();
-        let changes = Arc::clone(&observation.changes);
+        let id = Arc::new(());
         self.queue.push_back(Queued {
+            id: id.clone(),
             observation,
             decision,
         });
+        Slot { id, decision: tx }
+    }
+
+    fn reserve(&mut self, observation: Observation, owner: Weak<Session>) -> Pending {
+        let turn = observation.operation.metadata.turn_id.clone();
         Pending {
-            changes,
-            decision: Some(tx),
+            slots: vec![self.enqueue(Some(observation))],
             owner,
+            turn,
         }
     }
 
-    fn rollback(&mut self, changes: &[Change]) {
-        for change in changes {
-            if self.files.get(&change.path) == change.after.as_ref() {
-                if let Some(image) = &change.before {
-                    self.files.insert(change.path.clone(), image.clone());
-                } else {
-                    self.files.remove(&change.path);
+    fn reserve_fs(&mut self, owner: Weak<Session>, turn: String) -> Pending {
+        // No retained observation may escape while an admitted filesystem
+        // operation can still roll back, even before it samples its own end.
+        Pending {
+            slots: vec![self.enqueue(None)],
+            owner,
+            turn,
+        }
+    }
+
+    fn rollback(
+        &mut self,
+        pending: &Pending,
+        store: Option<&ChangeHistoryStore>,
+        evidence: &[FileEvidence],
+    ) -> Vec<String> {
+        let files = evidence
+            .iter()
+            .map(|file| (file.abs_path.as_path(), file))
+            .collect::<BTreeMap<_, _>>();
+        let mut warnings = BTreeMap::<PathBuf, String>::new();
+        let mut found = false;
+        for queued in &mut self.queue {
+            if pending
+                .slots
+                .iter()
+                .any(|slot| Arc::ptr_eq(&slot.id, &queued.id))
+            {
+                found = true;
+                continue;
+            }
+            if !found {
+                continue;
+            }
+            let Some(observation) = &mut queued.observation else {
+                continue;
+            };
+            observation.changes = observation
+                .changes
+                .iter()
+                .filter_map(|change| {
+                    let Some(file) = files.get(change.path.as_path()) else {
+                        return Some(change.clone());
+                    };
+                    match without_rollback_effect(store, file, change.after.as_ref()) {
+                        Ok(after) => Some(Change {
+                            after,
+                            ..change.clone()
+                        }),
+                        Err(error) => {
+                            warnings.insert(change.path.clone(), error.to_string());
+                            observation.incomplete.get_or_insert_with(|| {
+                                "An overlapping task rollback could not be separated".into()
+                            });
+                            // Never present the pre-rollback bytes as a completed edit.
+                            None
+                        }
+                    }
+                })
+                .collect();
+        }
+
+        for file in evidence {
+            let present = self.files.get(&file.abs_path);
+            match without_rollback_effect(store, file, present) {
+                Ok(Some(image)) => {
+                    self.files.insert(file.abs_path.clone(), image);
+                }
+                Ok(None) => {
+                    self.files.remove(&file.abs_path);
+                }
+                Err(error) => {
+                    warnings.insert(file.abs_path.clone(), error.to_string());
                 }
             }
         }
+        self.gaps.extend(warnings.keys().cloned());
+        warnings
+            .into_iter()
+            .map(|(path, error)| {
+                format!(
+                    "Could not separate a rolled-back task edit at {}: {error}",
+                    path.display()
+                )
+            })
+            .collect()
     }
 
     // Assign durable sequence only from the decided prefix. Returning on an
@@ -337,6 +428,9 @@ impl History {
             };
             let Some(Queued { observation, .. }) = self.queue.pop_front() else {
                 break;
+            };
+            let Some(observation) = observation else {
+                continue;
             };
             let turn = observation.operation.metadata.turn_id.clone();
             match decision {
@@ -408,8 +502,8 @@ impl History {
 
 impl Pending {
     fn finish(mut self, disposition: Disposition) {
-        if let Some(tx) = self.decision.take() {
-            let _ = tx.send(disposition);
+        for slot in self.slots.drain(..) {
+            let _ = slot.decision.send(disposition);
         }
     }
 }
@@ -418,8 +512,8 @@ impl Drop for Pending {
     fn drop(&mut self) {
         // Closing the decision unblocks any ready successors even if this
         // operation was canceled before reaching its normal disposition.
-        if let Some(tx) = self.decision.take() {
-            drop(tx);
+        if !self.slots.is_empty() {
+            self.slots.clear();
             if let Some(owner) = self.owner.upgrade()
                 && let Ok(handle) = tokio::runtime::Handle::try_current()
             {
@@ -427,6 +521,23 @@ impl Drop for Pending {
             }
         }
     }
+}
+
+// Project only the executor's successful inverse, using the exact same
+// type/mode/content rules as the actual filesystem rollback.
+fn without_rollback_effect(
+    store: Option<&ChangeHistoryStore>,
+    file: &FileEvidence,
+    observed: Option<&Image>,
+) -> anyhow::Result<Option<Image>> {
+    let store = store.ok_or_else(|| anyhow::anyhow!("task history store is unavailable"))?;
+    let observed = observed.map(|image| (image.bytes.as_ref(), image.mode));
+    Ok(store
+        .project_captured_rollback(file, observed)?
+        .map(|(bytes, mode)| Image {
+            bytes: bytes.into(),
+            mode,
+        }))
 }
 
 impl Observation {
@@ -567,14 +678,20 @@ impl Session {
             let mut history = observer.0.history.lock().unwrap_or_else(|e| e.into_inner());
             let files = snapshot(&observation)?;
             history.establish_baseline(&observation, &files)?;
-            let watch = operation.map(|op| history.begin(op));
+            let mut watch = operation.map(|op| history.begin(op));
             let external = if history.group.lifetime.strong_count() == 0 || watch.is_some() {
                 history
                     .observe(observation, files)
-                    .map(|edit| history.reserve(edit, owner))
+                    .map(|edit| history.reserve(edit, owner.clone()))
             } else {
                 None
             };
+            if let Some(watch) = &mut watch
+                && watch.operation.metadata.source_kind == ChangeSourceKind::AgentFs
+            {
+                watch.journal =
+                    Some(history.reserve_fs(owner, watch.operation.metadata.turn_id.clone()));
+            }
             Ok((external, watch))
         })
         .await;
@@ -600,6 +717,7 @@ impl Session {
         let Watch {
             lifetime,
             mut operation,
+            mut journal,
         } = watch?;
         operation.metadata.exit_code = exit_code;
         let turn = operation.metadata.turn_id.clone();
@@ -616,11 +734,18 @@ impl Session {
         })
         .await;
         match result {
-            Ok(Ok(pending)) => return pending,
+            Ok(Ok(Some(mut pending))) => {
+                if let Some(journal) = &mut journal {
+                    journal.slots.append(&mut pending.slots);
+                } else {
+                    return Some(pending);
+                }
+            }
+            Ok(Ok(None)) => {}
             Ok(Err(err)) => self.ledger_error(&turn, err).await,
             Err(err) => self.ledger_error(&turn, err).await,
         }
-        None
+        journal
     }
 
     #[tracing::instrument(skip_all)]
@@ -633,22 +758,50 @@ impl Session {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn rollback_task_ledger(self: &Arc<Self>, pending: Pending) {
+    pub(crate) async fn rollback_task_ledger(
+        self: &Arc<Self>,
+        pending: Pending,
+        evidence: Vec<FileEvidence>,
+    ) {
         let observer = self.services.task_ledger.clone();
         let owner = self.clone();
+        let turn = pending.turn.clone();
+        let session = self.session_id().to_string();
+        let directory = self.task_ledger_dir().map(Path::to_path_buf);
+        let store_dir = self.change_history_dir().to_path_buf();
         let _ = tokio::spawn(async move {
-            let rollback = tokio::task::spawn_blocking(move || {
-                observer
-                    .0
-                    .history
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .rollback(&pending.changes);
+            let rollback = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let evidence = evidence
+                    .into_iter()
+                    .filter(|file| {
+                        directory
+                            .as_deref()
+                            .is_some_and(|dir| task_ledger::matches(dir, &file.abs_path, &session))
+                    })
+                    .collect::<Vec<_>>();
+                let warnings = if evidence.is_empty() {
+                    Vec::new()
+                } else {
+                    let store = ChangeHistoryStore::open(store_dir);
+                    observer
+                        .0
+                        .history
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .rollback(&pending, store.as_ref().ok(), &evidence)
+                };
                 pending.finish(Disposition::RolledBack);
+                Ok(warnings)
             })
             .await;
-            if let Err(error) = rollback {
-                tracing::warn!(%error, "could not discard rolled-back task evidence");
+            match rollback {
+                Ok(Ok(warnings)) => {
+                    for warning in warnings {
+                        owner.ledger_error(&turn, warning).await;
+                    }
+                }
+                Ok(Err(error)) => owner.ledger_error(&turn, error).await,
+                Err(error) => owner.ledger_error(&turn, error).await,
             }
             owner.flush_task_ledger().await;
         })
