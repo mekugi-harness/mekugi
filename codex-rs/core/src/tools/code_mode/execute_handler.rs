@@ -1,4 +1,5 @@
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
@@ -6,6 +7,7 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::registry::ToolExecutor;
 use crate::turn_timing::now_unix_timestamp_ms;
+use codex_app_server_protocol::UiSpec;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
@@ -283,17 +285,22 @@ impl CodeModeExecuteHandler {
             handler_span,
         );
         let result = match payload {
-            ToolPayload::Custom { input } if is_exec_tool_name(&tool_name) => self
-                .execute(
-                    session,
-                    step_context,
-                    call_id,
-                    originating_call,
-                    input,
-                    &mut telemetry,
-                )
-                .await
-                .map(boxed_tool_output),
+            ToolPayload::Custom { input } if is_exec_tool_name(&tool_name) => {
+                if let Some(spec) = input.strip_prefix("// @visualize ") {
+                    publish_visualization(&session, &turn, &call_id, spec).await
+                } else {
+                    self.execute(
+                        session,
+                        step_context,
+                        call_id,
+                        originating_call,
+                        input,
+                        &mut telemetry,
+                    )
+                    .await
+                    .map(boxed_tool_output)
+                }
+            }
             _ => Err(FunctionCallError::RespondToModel(format!(
                 "{PUBLIC_TOOL_NAME} expects raw JavaScript source text"
             ))),
@@ -305,6 +312,41 @@ impl CodeModeExecuteHandler {
         );
         result
     }
+}
+
+async fn publish_visualization(
+    session: &crate::session::session::Session,
+    turn: &crate::session::turn_context::TurnContext,
+    call_id: &str,
+    json: &str,
+) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+    if !session.is_ledger_main() {
+        return Err(FunctionCallError::RespondToModel(
+            "Only Main can publish a visualization in its transcript.".to_string(),
+        ));
+    }
+    let spec = UiSpec::admit_authored(json).map_err(FunctionCallError::RespondToModel)?;
+    let spec = serde_json::to_string(&spec)
+        .map_err(|err| FunctionCallError::Fatal(format!("Encode visualization: {err}")))?;
+    session
+        .send_event(
+            turn,
+            EventMsg::ItemCompleted(ItemCompletedEvent {
+                thread_id: session.thread_id,
+                turn_id: turn.sub_id.clone(),
+                item: TurnItem::FunctionCallOutput(FunctionCallOutputItem::authored_visualization(
+                    call_id, spec,
+                )),
+                content_token_count: None,
+                started_at_ms: None,
+                completed_at_ms: now_unix_timestamp_ms(),
+            }),
+        )
+        .await;
+    Ok(boxed_tool_output(FunctionToolOutput::from_text(
+        "Visualization published in the transcript.".to_string(),
+        Some(true),
+    )))
 }
 
 impl CoreToolRuntime for CodeModeExecuteHandler {

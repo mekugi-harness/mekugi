@@ -54,6 +54,33 @@ const meta = {
 } satisfies Meta<typeof InlineUi>;
 export default meta;
 type Story = StoryObj<typeof meta>;
+export const BarChart: Story = {
+  args: {
+    spec: {
+      version: 1,
+      root: "chart",
+      elements: {
+        chart: {
+          type: "BarChart",
+          props: {
+            title: "Checks passed",
+            rows: [
+              { label: "Browser", value: 9 },
+              { label: "Terminal", value: 7 },
+              { label: "Skipped", value: 0 },
+            ],
+          },
+        },
+      },
+      fallbackText: "Checks passed: Browser 9, Terminal 7, Skipped 0.",
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Checks passed")).toBeVisible();
+    await expect(canvas.getByText("Browser")).toBeVisible();
+    await expect(canvas.getByText("0")).toBeVisible();
+  },
+};
 export const InProgress: Story = {
   async play({ canvas }) {
     await expect(canvas.getByText("3 changes queued")).toBeVisible();

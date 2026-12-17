@@ -15,6 +15,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
@@ -1316,6 +1317,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			kind = "attachments"
 		}
 		if decodeJSONString(fields["namespace"]) == "functions" &&
+			decodeJSONString(fields["name"]) == "exec" && strings.HasPrefix(itemID, "code-mode-visualization:") {
+			kind = "visualization"
+			itemID = "native:visualization:" + threadID + ":" + turnID + ":" + itemID
+		}
+		if decodeJSONString(fields["namespace"]) == "functions" &&
 			decodeJSONString(fields["name"]) == "exec" && strings.HasPrefix(itemID, "code-mode-error:") {
 			kind = "error"
 			// A provider call ID is scoped to a turn, and forks may retain it.
@@ -1341,6 +1347,19 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 
 	if kind == "attachments" {
 		rec.entry.Values = rec.projectSources(fields)
+		rec.entry.Revision++
+		return itemType
+	}
+	if kind == "visualization" {
+		spec := binding.DecodeUISpec(jsontext.Value(decodeJSONString(fields["output"])))
+		if spec == nil {
+			spec = &presentation.UISpec{}
+		}
+		rec.entry.Values = []activity.Value{{
+			Content: activityfeed.Content{Kind: "op", Verb: "Visualization"},
+			UISpec:  spec, InlineOnly: true,
+		}}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
 		rec.entry.Revision++
 		return itemType
 	}

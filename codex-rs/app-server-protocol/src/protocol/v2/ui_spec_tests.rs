@@ -140,3 +140,31 @@ fn oversized_inline_spec_does_not_hide_the_raw_file_change() {
         json!([{"path":"large","kind":{"type":"add"},"diff":"raw"}])
     );
 }
+#[test]
+fn authored_visualization_rejects_bad_graphs_props_versions_and_large_data() {
+    let spec = serde_json::json!({
+        "version": 1, "root": "table", "fallbackText": "One result",
+        "elements": { "table": {"type": "Table", "props": {"columns": ["Checks"], "rows": [["Passed"]]}} }
+    });
+    assert!(UiSpec::admit_authored(&spec.to_string()).is_ok());
+    for (pointer, value) in [
+        ("/version", serde_json::json!(2)),
+        ("/root", serde_json::json!("missing")),
+        ("/elements/table/type", serde_json::json!("Unknown")),
+        (
+            "/elements/table/props/rows",
+            serde_json::json!({ "bad": "row" }),
+        ),
+        ("/fallbackText", serde_json::json!("x".repeat(25_000))),
+    ] {
+        let mut bad = spec.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            UiSpec::admit_authored(&bad.to_string()).is_err(),
+            "{pointer}"
+        );
+    }
+    let mut bad = spec;
+    bad["elements"]["table"]["children"] = serde_json::json!(["table"]);
+    assert!(UiSpec::admit_authored(&bad.to_string()).is_err());
+}

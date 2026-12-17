@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::fmt::Write;
 use std::path::Path;
 
+pub(crate) const TRANSCRIPT_AUTHORING: &str = include_str!("transcript_authoring.md");
+
 const HELPERS: &[(&str, &str)] = &[
     (
         "mfinspect",

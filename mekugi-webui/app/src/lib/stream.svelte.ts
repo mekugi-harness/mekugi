@@ -455,6 +455,35 @@ export function itemToEntry(
       };
     case "functionCallOutput": {
       if (
+        item.namespace === "functions" &&
+        item.name === "exec" &&
+        item.id.startsWith("code-mode-visualization:")
+      ) {
+        let spec: Value["uiSpec"];
+        try {
+          if (typeof item.output === "string") spec = JSON.parse(item.output);
+        } catch {
+          // The retained item can be malformed without breaking its neighbors.
+        }
+        return {
+          ...base,
+          kind: "tool",
+          content: undefined,
+          values: [
+            {
+              kind: "op",
+              inlineOnly: true,
+              uiSpec: spec ?? {
+                version: 0,
+                root: "",
+                elements: {},
+                fallbackText: "Preview unavailable",
+              },
+            },
+          ],
+        };
+      }
+      if (
         item.namespace === "context" &&
         (item.name === "attachments" || item.name === "preload")
       ) {

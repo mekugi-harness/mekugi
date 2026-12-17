@@ -26,6 +26,39 @@ const tags = (html, name) => html.split(`>${name}<`).length - 1;
 const text = (html) =>
   html.replace(/<!--[^]*?-->/g, "").replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, "");
 
+test("authored visualizations project inline, without treating ordinary tool JSON as UI", () => {
+  const spec = {
+    version: 1,
+    root: "chart",
+    elements: {
+      chart: {
+        type: "BarChart",
+        props: {
+          title: "Checks passed",
+          rows: [{ label: "Linux", value: 5 }],
+        },
+      },
+    },
+    fallbackText: "Checks passed: Linux 5",
+  };
+  const item = {
+    id: "code-mode-visualization:call",
+    type: "functionCallOutput",
+    namespace: "functions",
+    name: "exec",
+    output: JSON.stringify(spec),
+  };
+  const values = (i, live) => itemToEntry(i, 1, 1, "turn", "/root", live).values;
+  for (const live of [true, false]) {
+    assert.deepEqual(values(item, live), [{ kind: "op", inlineOnly: true, uiSpec: spec }]);
+  }
+  assert.equal(
+    values({ ...item, output: "broken" }, false)[0].uiSpec.fallbackText,
+    "Preview unavailable",
+  );
+  assert.equal(itemToEntry({ ...item, id: "ordinary" }, 2, 1, "turn"), undefined);
+});
+
 test("transcript shows approval independently of command completion", () => {
   const rendered = ["pending", "approved", "approvedForSession", "denied", undefined].map(
     (approval) =>

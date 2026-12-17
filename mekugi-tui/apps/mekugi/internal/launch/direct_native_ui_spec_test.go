@@ -33,6 +33,29 @@ const inlineEditItem = `{"type":"fileChange","id":"edit","status":"completed","c
 	}}
 ]}`
 
+func TestNativeAuthoredVisualizationLiveAndRetained(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	item := `{"type":"functionCallOutput","id":"code-mode-visualization:call","name":"exec","namespace":"functions","output":"{\"version\":1,\"root\":\"chart\",\"elements\":{\"chart\":{\"type\":\"BarChart\",\"props\":{\"title\":\"Checks passed\",\"rows\":[{\"label\":\"Linux\",\"value\":5}]}}},\"fallbackText\":\"Checks passed: Linux 5\"}"}`
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+item+`}`)
+	live := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1
+	})
+	f.conn.mu.Lock()
+	f.conn.hydrateThreadTurnsLocked("thr-main", []directWireTurn{{ID: "turn-1", Items: []jsontext.Value{jsontext.Value(item)}}})
+	retained := f.conn.buildEventLocked()
+	f.conn.mu.Unlock()
+	for _, frame := range []sessionapi.NativeEvent{live, retained} {
+		view := terminalview.NewView()
+		view.Conversation = true
+		view.Update(frame.Frame.Main, terminalview.Display{})
+		feed := view.RenderConversation(76)
+		screen := ansi.Strip(strings.Join(feed.Lines, "\n"))
+		if strings.Count(screen, "[WebUI] Checks passed: Linux 5") != 1 || strings.Contains(screen, "fallbackText") {
+			t.Fatalf("expected one terminal summary and no wire JSON:\n%s", screen)
+		}
+	}
+}
+
 func TestUISnapshotNativeInlineUICatalog(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+inlineEditItem+`}`)

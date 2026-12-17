@@ -1,11 +1,14 @@
-//! Declarative presentation of an existing edit. The server never evaluates
-//! expressions, reads a workspace file, or infers a spec from patch contents.
+//! Declarative presentation of retained edits and authored visualizations.
+//! The server never evaluates expressions or infers a spec from file content.
 use crate::JsonSchema;
 use crate::TS;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+#[path = "ui_spec_authoring.rs"]
+mod authoring;
 
 /// Flat json-render spec. Children reference keys in `elements`, not nested
 /// nodes. State is opaque data; a client that cannot render falls back to text.
@@ -26,6 +29,11 @@ pub struct UiSpec {
 }
 
 impl UiSpec {
+    /// Admit versioned, bounded data from the model. This never evaluates UI actions.
+    pub fn admit_authored(json: &str) -> Result<Self, String> {
+        authoring::admit(json)
+    }
+
     /// Storage is independent of the API crate. Malformed presentation data
     /// must not make a retained patch or its provenance unreadable.
     pub fn from_retained(value: Value) -> Option<Self> {
@@ -46,6 +54,15 @@ impl UiSpec {
 pub enum UiResponseElement {
     Core(UiElement),
     Extension(UiExtensionElement),
+}
+
+impl UiResponseElement {
+    fn children(&self) -> Option<&[String]> {
+        match self {
+            Self::Core(node) => node.children(),
+            Self::Extension(node) => node.children.as_deref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
@@ -76,6 +93,14 @@ macro_rules! ui_catalog {
                     children: Option<Vec<String>>,
                 },
             )+
+        }
+
+        impl UiElement {
+            fn children(&self) -> Option<&[String]> {
+                match self {
+                    $( Self::$kind { children, .. } => children.as_deref(), )+
+                }
+            }
         }
 
         // Reserve the same names in the exported schema and the decoder.

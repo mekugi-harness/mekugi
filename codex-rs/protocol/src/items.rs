@@ -114,6 +114,17 @@ pub struct FunctionCallOutputItem {
 impl FunctionCallOutputItem {
     const CODE_MODE_FAILURE_PREFIX: &str = "code-mode-error:";
 
+    /// A validated visualization from a reserved exec submission, retained
+    /// as an ordinary turn item. Its result to the model is a short receipt.
+    pub fn authored_visualization(call_id: &str, spec: String) -> Self {
+        Self {
+            id: format!("code-mode-visualization:{call_id}"),
+            name: "exec".to_string(),
+            namespace: Some("functions".to_string()),
+            output: FunctionCallOutputBody::Text(spec),
+        }
+    }
+
     /// Completed exec diagnostic, separate from the model's budgeted tool result.
     pub fn code_mode_failure(call_id: &str, diagnostic: String) -> Self {
         Self {

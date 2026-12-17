@@ -145,6 +145,10 @@ stop on conflicts rather than overwriting later edits. See the
 
 ## Task files
 
+On multi-step project work, Mekugi gives Main built-in task-file instructions.
+A personal task-file guide or hook is not needed. Single-step work can end
+without creating a task file.
+
 When Main uses a task file, it checks that file before ending its turn.
 Files live in `$XDG_STATE_HOME/agent-work` (by default
 `~/.local/state/agent-work`). Only `codex-<session-id>.json` and numbered
@@ -162,3 +166,11 @@ marked **Previous** describes an earlier valid version. Task updates
 stay out of Saved Diff and workspace counts, even when the same command
 edited project files. Ordinary `mchanges revert` and `mchanges apply` ranges
 skip task edits. To restore them, use [rewind](sessions.md#rewind).
+
+## Inline visualizations
+
+Ask Main to visualize a process or show a comparison. Mekugi teaches the
+agent to publish read-only content directly in the transcript, without
+writing to the workspace. Tables and structured text render in both clients.
+A numeric bar chart renders in WebUI and displays its data summary in the
+terminal. Reopen the session to see the same published result.

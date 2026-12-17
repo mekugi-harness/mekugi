@@ -15,6 +15,10 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
+- Mekugi provides Main built-in task ledger and inline visualization guidance.
+  The existing Code Mode entry point admits bounded declarative visualization
+  data and retains it as a transcript item without new model tools or file edits.
+
 - The native workspace targets the 0.178.0 model client contract for GPT-6.3
   Astra. This version drives catalog discovery, cache compatibility and request
   metadata; it is distinct from the full source import baseline above.

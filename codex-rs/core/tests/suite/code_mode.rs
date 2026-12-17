@@ -1336,6 +1336,49 @@ async fn code_mode_finished_discovery_has_empty_tool_inventory(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_visualization_is_advertised_published_and_retained() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (test, follow_up) = run_code_mode_turn_with_config(
+        &server,
+        "Visualize the passing checks",
+        r#"// @visualize {"version":1,"root":"chart","elements":{"chart":{"type":"BarChart","props":{"title":"Checks","rows":[{"label":"Rust","value":2},{"label":"Browser","value":0}]}}}}"#,
+        |_| {},
+    )
+    .await?;
+    let request = follow_up.single_request();
+    let (body, _) = custom_tool_output_body_and_success(&request, "call-1");
+    assert!(body.contains("Visualization published"), "{body}");
+
+    let path = test.codex.rollout_path().expect("saved turn");
+    let (items, _, _) = RolloutRecorder::load_rollout_items(&path).await?;
+    let visualizations = items
+        .iter()
+        .filter_map(|item| match item {
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => match &event.item {
+                TurnItem::FunctionCallOutput(output)
+                    if output.id.starts_with("code-mode-visualization:") =>
+                {
+                    match &output.output {
+                        FunctionCallOutputBody::Text(text) => Some(text.as_str()),
+                        FunctionCallOutputBody::ContentItems(_) => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [published] = visualizations.as_slice() else {
+        panic!("expected one authored visualization, got {visualizations:?}");
+    };
+    let value: Value = serde_json::from_str(published)?;
+    assert_eq!(value["fallbackText"], "Checks · Rust: 2, Browser: 0");
+    assert_eq!(value["elements"]["chart"]["props"]["rows"][1]["value"], 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_empty_error_has_complete_tool_inventory() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;

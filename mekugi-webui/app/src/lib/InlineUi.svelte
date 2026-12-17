@@ -9,9 +9,10 @@
     type ComponentRegistry,
   } from "@json-render/svelte";
   import UiElementView from "./UiElementView.svelte";
+  import UiBarChart from "./UiBarChart.svelte";
 
   // Only these validated components may render transcript data.
-  const registry = {
+  const coreRegistry = {
     Card: UiElementView,
     Stack: UiElementView,
     Collapsible: UiElementView,
@@ -23,10 +24,11 @@
     KeyValue: UiElementView,
     Table: UiElementView,
   } satisfies ComponentRegistry & Record<UiElement["type"], unknown>;
+  const registry = { ...coreRegistry, BarChart: UiBarChart };
 
   type ResponseElement = NonNullable<UiSpec["elements"][string]>;
   function isCore(node: ResponseElement): node is UiElement {
-    return typeof node.type === "string" && Object.hasOwn(registry, node.type);
+    return typeof node.type === "string" && Object.hasOwn(coreRegistry, node.type);
   }
 
   // json-render also supports dynamic expressions, actions, repeats and
@@ -43,6 +45,20 @@
   // from an older peer must not break unrelated siblings or the raw edit.
   const text = (value: unknown) => typeof value === "string";
   const strings = (value: unknown) => Array.isArray(value) && value.every(text);
+  function chartProps(props: unknown): boolean {
+    if (!props || typeof props !== "object" || !literal(props)) return false;
+    const { title, rows } = props as { title?: unknown; rows?: unknown };
+    return (
+      text(title) &&
+      Array.isArray(rows) &&
+      rows.length > 0 &&
+      rows.length <= 12 &&
+      rows.every(
+        (row) =>
+          text(row?.label) && Number.isFinite(row?.value) && row.value >= 0 && row.value <= 1e12,
+      )
+    );
+  }
   function readable({ type, props }: UiElement): boolean {
     if (!props || typeof props !== "object" || Array.isArray(props) || !literal(props))
       return false;
@@ -96,6 +112,15 @@
     function visit(id: string): string {
       const key = String(++visits);
       const node = text(id) && Object.hasOwn(spec.elements, id) ? spec.elements[id] : undefined;
+      if (
+        id === spec.root &&
+        node?.type === "BarChart" &&
+        !node.children?.length &&
+        chartProps(node.props)
+      ) {
+        elements[key] = { type: "BarChart", props: node.props };
+        return key;
+      }
       if (
         !node ||
         !isCore(node) ||
