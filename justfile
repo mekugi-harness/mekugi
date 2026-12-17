@@ -149,6 +149,18 @@ webui-check: _webui-deps
 webui-story-check: _webui-deps
     {{ tool_output }} bun run --silent test:stories
 
+# Check or explicitly capture reviewed WebUI story screenshots.
+[script('sh')]
+[working-directory('mekugi-webui/app')]
+webui-story-visuals mode='check' images='':
+    set -eu
+    mode={{ quote(mode) }}
+    images={{ quote(images) }}
+    if [ "$mode" != inputs ]; then
+        bun install --frozen-lockfile --offline --no-progress --no-summary
+    fi
+    bun run scripts/story-visuals.mjs "$mode" "$images"
+
 [working-directory('mekugi-webui/app')]
 webui-fmt: _webui-deps
     {{ tool_output }} bun run --silent format
@@ -316,6 +328,36 @@ lint: workspace-check
 # Compare rendered output. Mismatches leave .txt.new candidates.
 test-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':
     if [ "$1" = @snapshots ] && [ "$2" = '^TestUISnapshot' ] && [ -z "${MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS-}" ]; then export MEKUGI_VERIFY_SNAPSHOT_COVERAGE=1; fi; {{ just }} _test-env {{ go_test }} ./mekugi-tui/testsupport/uisnapshot/... "$1" -run "TestSnapshot|$2" -count=1
+
+# Check or explicitly refresh the Storybook assets exported by reviewed TUI tests.
+[script('sh')]
+terminal-story-frames mode='check':
+    set -eu
+    mode={{ quote(mode) }}
+    case "$mode" in check|update) ;; *) echo "Use check or update" >&2; exit 2;; esac
+    export_dir=$(mktemp -d)
+    trap 'rm -rf -- "$export_dir"' EXIT
+    mkdir "$export_dir/raw" "$export_dir/expected"
+    env -u MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS \
+        MEKUGI_TERMINAL_CATALOG_ROOT="$PWD" \
+        MEKUGI_TERMINAL_CATALOG_DIR="$export_dir/raw" \
+        MEKUGI_TERMINAL_STORY_DIR="$export_dir/expected" \
+        just test-ui-snapshots
+    target=mekugi-webui/app/stories/terminal
+    bun run "$target/collect.mjs" "$export_dir/raw" "$export_dir/expected/catalog.json"
+    changed=0
+    for file in catalog.json shell-dark.json shell-light.json shell-terminal.json; do
+        if [ "$mode" = update ]; then
+            cp "$export_dir/expected/$file" "$target/$file"
+        elif ! cmp -s "$export_dir/expected/$file" "$target/$file"; then
+            printf 'Stale renderer-exported Storybook asset: %s\n' "$target/$file" >&2
+            changed=1
+        fi
+    done
+    if [ "$changed" -eq 1 ]; then
+        printf 'Review `just terminal-story-frames update`, then stage the exported files.\n' >&2
+        exit 1
+    fi
 
 # Replace baselines for the selected snapshot tests.
 update-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':

@@ -161,3 +161,73 @@ esac
 	}
 	commit(true, false)
 }
+
+func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	workspace := gitTestWorkspace(t)
+	hooks := repositoryHooks(t)
+	bin := t.TempDir()
+	justPath := filepath.Join(bin, "just")
+	log := filepath.Join(bin, "calls")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("STORY_HOOK_LOG", log)
+	writeTestFile(t, justPath, "#!/bin/sh\nset -eu\n"+
+		"printf '%s\\n' \"$*\" >> \"$STORY_HOOK_LOG\"\n"+
+		"case \"$*\" in\n"+
+		"  test-ui-snapshots|\"webui-story-visuals\") ;;\n"+
+		"  terminal-story-frames) ! grep -q stale mekugi-webui/app/stories/terminal/catalog.json ;;\n"+
+		"  'webui-story-visuals inputs') ! grep -q stale mekugi-webui/app/src/sample.svelte ;;\n"+
+		"  *) exit 9 ;;\n"+
+		"esac\n")
+	if err := os.Chmod(justPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) ([]byte, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = workspace
+		return cmd.CombinedOutput()
+	}
+	terminal := "mekugi-webui/app/stories/terminal/catalog.json"
+	web := "mekugi-webui/app/src/sample.svelte"
+	unrelated := "codex-rs/core/build-tool.toml"
+	for _, path := range []string{terminal, web, unrelated} {
+		writeTestFile(t, filepath.Join(workspace, path), "initial\n")
+	}
+	gitTestCommit(t, workspace)
+
+	for _, tc := range []struct {
+		name, path, value, wantChecks string
+		wantFailure                   bool
+	}{
+		{"unrelated", unrelated, "changed\n", "test-ui-snapshots\n", false},
+		{"terminal stale", terminal, "stale row\n", "test-ui-snapshots\nterminal-story-frames\n", true},
+		{"terminal current", terminal, "reviewed row\n", "test-ui-snapshots\nterminal-story-frames\n", false},
+		{"web stale", web, "stale view\n", "test-ui-snapshots\nwebui-story-visuals inputs\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(log, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(workspace, tc.path)
+			writeTestFile(t, path, tc.value)
+			if out, err := git("add", tc.path); err != nil {
+				t.Fatalf("stage: %v: %s", err, out)
+			}
+			// The hook must use the staged value even when worktree contents are current.
+			writeTestFile(t, path, "initial\n")
+			out, err := git("-c", "core.hooksPath="+hooks, "hook", "run", "pre-commit")
+			if (err != nil) != tc.wantFailure {
+				t.Fatalf("hook rejection=%v, want %v: %s", err, tc.wantFailure, out)
+			}
+			calls, err := os.ReadFile(log)
+			if err != nil || string(calls) != tc.wantChecks {
+				t.Fatalf("checks = %q, want %q, read error: %v", calls, tc.wantChecks, err)
+			}
+			if out, err := git("restore", "--staged", tc.path); err != nil {
+				t.Fatalf("restore index: %v: %s", err, out)
+			}
+		})
+	}
+}

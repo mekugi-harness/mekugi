@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const out = fileURLToPath(new URL("./catalog.json", import.meta.url));
+const out = process.argv[3] ?? fileURLToPath(new URL("./catalog.json", import.meta.url));
 const snapshotGlob = new Bun.Glob("mekugi-tui/**/testdata/snapshots/*.txt");
 const paths = new Set(await Array.fromAsync(snapshotGlob.scan({ cwd: root })));
 const groups = [

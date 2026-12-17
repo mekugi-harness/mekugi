@@ -21,6 +21,33 @@ else
     docs_changed=1
 fi
 
+staged_changes() {
+    if git diff --cached --quiet -- "$@"; then
+        return 1
+    else
+        status=$?
+        [ "$status" -eq 1 ] || exit "$status"
+        return 0
+    fi
+}
+
+terminal_story_changed=0
+if staged_changes mekugi-tui go.work go.work.sum justfile .githooks/pre-commit \
+    mekugi-webui/app/stories/terminal; then
+    terminal_story_changed=1
+fi
+web_story_changed=0
+if staged_changes justfile .githooks/pre-commit \
+    mekugi-webui/app/.storybook mekugi-webui/app/src mekugi-webui/app/public \
+    mekugi-webui/app/stories mekugi-webui/app/package.json mekugi-webui/app/bun.lock \
+    mekugi-webui/app/tsconfig.json mekugi-webui/app/vite.config.ts \
+    mekugi-webui/app/svelte.config.js mekugi-webui/app/scripts/story-visuals.mjs \
+    mekugi-webui/app/test/storybook-visuals.json codex-rs/app-server-protocol/schema/typescript \
+    ':(exclude)mekugi-webui/app/stories/terminal/catalog.json' \
+    ':(exclude)mekugi-webui/app/stories/terminal/collect.mjs'; then
+    web_story_changed=1
+fi
+
 # Check the exact tree being committed, including partially staged changes.
 snapshot_tree=$(mktemp -d /tmp/mekugi-staged-snapshots.XXXXXX)
 snapshot_tree=$(cd "$snapshot_tree" && pwd -P)
@@ -54,4 +81,26 @@ if ! env -u BASH_ENV -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapsho
     just test-ui-snapshots; then
     printf '%s\n' 'Commit blocked: fix the reported test failure; update snapshot baselines only for intended rendering changes.' >&2
     exit 1
+fi
+
+
+if [ "$terminal_story_changed" -eq 1 ]; then
+    printf 'Checking renderer-exported Storybook frames in the staged tree...\n'
+    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames; then
+        printf '%s\n' 'Commit blocked: regenerate and review stale terminal Storybook assets.' >&2
+        exit 1
+    fi
+fi
+
+if [ "$web_story_changed" -eq 1 ]; then
+    printf 'Checking staged WebUI Storybook inputs...\n'
+    if ! env -u BASH_ENV just webui-story-visuals inputs; then
+        printf '%s\n' 'Commit blocked: generate and review WebUI Storybook visual baselines.' >&2
+        exit 1
+    fi
+    printf 'Checking staged Storybook index and styles against the visual review...\n'
+    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals; then
+        printf '%s\n' 'Commit blocked: rebuild and review WebUI Storybook visual baselines.' >&2
+        exit 1
+    fi
 fi
