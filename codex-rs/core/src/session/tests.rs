@@ -4403,6 +4403,31 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
     }
 }
 
+#[tokio::test]
+async fn task_ledger_belongs_only_to_main() {
+    use codex_protocol::protocol::ThreadSource;
+
+    let mut config = make_session_configuration_for_tests().await;
+    assert!(config.ledger_root());
+    config.thread_source = Some(ThreadSource::User);
+    assert!(config.ledger_root());
+
+    for source in [
+        ThreadSource::Subagent,
+        ThreadSource::MemoryConsolidation,
+        ThreadSource::GuardianReview,
+        ThreadSource::Feature("mekugi_side".into()),
+        ThreadSource::Feature("mekugi_side_question".into()),
+        ThreadSource::Feature("mekugi_btw".into()),
+    ] {
+        config.thread_source = Some(source);
+        assert!(!config.ledger_root());
+    }
+    config.thread_source = None;
+    config.root_capabilities_restricted = true;
+    assert!(!config.ledger_root());
+}
+
 async fn resolved_environments_for_configuration(
     session_configuration: &SessionConfiguration,
     environment_selections: &[TurnEnvironmentSelection],
@@ -5690,6 +5715,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
 
     let session = Session {
         thread_id,
+        ledger_root: session_configuration.ledger_root(),
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,
@@ -7854,6 +7880,7 @@ where
 
     let session = Arc::new(Session {
         thread_id,
+        ledger_root: session_configuration.ledger_root(),
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,

@@ -12,6 +12,7 @@ mod model;
 mod ops;
 mod retention;
 mod store;
+pub mod task_ledger;
 
 pub use diff::ComposedFileDiff;
 pub use diff::ComposedSummary;

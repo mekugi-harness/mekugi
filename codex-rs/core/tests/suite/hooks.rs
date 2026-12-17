@@ -1288,6 +1288,65 @@ fn sse_event(event: Value) -> String {
 }
 
 #[tokio::test]
+async fn task_ledger_continues_the_same_turn_without_user_hooks() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_config(|config| {
+            config
+                .features
+                .disable(Feature::CodexHooks)
+                .expect("disable hooks");
+        })
+        .build(&server)
+        .await?;
+    assert!(!test.config.features.enabled(Feature::CodexHooks));
+    let directory = codex_change_history::task_ledger::dir().context("task directory")?;
+    fs::create_dir_all(&directory)?;
+    let id = test.session_configured.session_id;
+    let file = directory.join(format!("codex-{id}-2.json"));
+    fs::File::create_new(&file)?;
+    let _cleanup = tempfile::TempPath::try_from_path(file.clone())?;
+    let mut task = json!({
+        "title":"Check shipment","cwd":test.cwd_path(),"status":"active","note":"Check tracking",
+        "lines":[{"id":"tracking","source":"order","outcome":"Verify delivery","status":"pending"}]
+    });
+    let pending = serde_json::to_vec(&task)?;
+    task["status"] = json!("blocked");
+    task["note"] = json!("Need a tracking number");
+    let blocked = serde_json::to_vec(&task)?;
+    let step = AtomicUsize::new(0);
+    let responses = responses::mount_response_handler(&server, move |_| {
+        // The first stop sees an empty (incomplete) file. Repair it while
+        // sampling the continuation, then settle it on the second retry.
+        let attempt = step.fetch_add(1, Ordering::SeqCst);
+        match attempt {
+            1 => fs::write(&file, &pending).expect("complete the JSON"),
+            2 => fs::write(&file, &blocked).expect("record the blocker"),
+            _ => {}
+        }
+        let response_id = format!("resp-{attempt}");
+        responses::sse_response(sse(vec![
+            ev_response_created(&response_id),
+            ev_assistant_message(&format!("msg-{attempt}"), "Checking delivery"),
+            ev_completed(&response_id),
+        ]))
+    })
+    .await;
+
+    test.submit_turn("Check the shipment").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].body_contains_text(&format!("codex-{id}-2.json")));
+    assert!(requests[1].body_contains_text("Invalid JSON"));
+    assert!(requests[2].body_contains_text("continue unfinished work starting at line tracking"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn stop_hook_can_block_multiple_times_in_same_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

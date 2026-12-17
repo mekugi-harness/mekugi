@@ -69,6 +69,7 @@ pub(crate) struct AgentOutcomeReporting {
 /// A session has at most 1 running task at a time, and can be interrupted by user input.
 pub(crate) struct Session {
     pub(crate) thread_id: ThreadId,
+    pub(super) ledger_root: bool,
     pub(crate) context_ids: ThreadContextIds,
     pub(crate) agent_runtime: AgentRuntimeServices,
     pub(crate) outcome_reporting: Option<AgentOutcomeReporting>,
@@ -187,6 +188,13 @@ pub(crate) struct SessionConfiguration {
 }
 
 impl SessionConfiguration {
+    // Side and One-off forks can have independent root identities. Hosted
+    // children may have a custom source rather than a SubAgent source.
+    pub(super) fn ledger_root(&self) -> bool {
+        !self.root_capabilities_restricted
+            && matches!(self.thread_source, None | Some(ThreadSource::User))
+    }
+
     pub(super) fn cwd(&self) -> &AbsolutePathBuf {
         &self.legacy_fallback_cwd
     }
@@ -643,6 +651,10 @@ impl Session {
     /// Returns the identity shared by the root thread and all descendant threads.
     pub(crate) fn session_id(&self) -> SessionId {
         self.services.agent_control.identity()
+    }
+
+    pub(crate) fn is_ledger_main(&self) -> bool {
+        self.ledger_root && self.session_id() == SessionId::from(self.thread_id())
     }
 
     /// Change-history store shared by the root session and its descendants.
@@ -1736,6 +1748,7 @@ impl Session {
             let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
             let sess = Arc::new(Session {
                 thread_id,
+                ledger_root: session_configuration.ledger_root(),
                 context_ids,
                 agent_runtime,
                 outcome_reporting,

@@ -14,6 +14,8 @@ use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingStream;
 use crate::compact_token_budget::AutoCompactionDisabled;
 use crate::context::ContextualUserFragment;
+use crate::context::InternalContextSource;
+use crate::context::InternalModelContextFragment;
 use crate::context::UserVerificationNotice;
 use crate::context_manager::rejected_audio;
 use crate::cyber_access_program;
@@ -773,6 +775,42 @@ pub(crate) async fn run_turn(
                 }
 
                 if !needs_follow_up {
+                    // Gate only a voluntary completion, not interrupts, replay,
+                    // or the forced completion path through finish().
+                    if sess.is_ledger_main() {
+                        if cancellation_token.is_cancelled() {
+                            return Err(CodexErr::TurnAborted);
+                        }
+                        let session_id = sess.session_id().to_string();
+                        let reason = tokio::task::spawn_blocking(move || {
+                            codex_change_history::task_ledger::stop_reason(&session_id)
+                        })
+                        .or_cancel(&cancellation_token)
+                        .await??;
+                        if let Some(reason) = reason {
+                            let fragment = InternalModelContextFragment::new(
+                                InternalContextSource::from_static("task_ledger"),
+                                reason
+                                    .chars()
+                                    .take(1024)
+                                    .collect::<String>()
+                                    .replace('<', "\\u003c"),
+                            );
+                            sess.record_conversation_items(
+                                &turn_context,
+                                &step_context.settings.model_info,
+                                &[ContextualUserFragment::into(fragment)],
+                            )
+                            .await;
+                            sess.input_queue
+                                .accept_mailbox_delivery_for_current_turn(
+                                    &sess.active_turn,
+                                    &turn_context.sub_id,
+                                )
+                                .await;
+                            continue;
+                        }
+                    }
                     last_agent_message.clone_from(&completion_hooks.last_assistant_message);
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)
