@@ -20,6 +20,15 @@ import (
 // MEKUGI_UPDATE_UI_SNAPSHOTS=1 explicitly replaces fixtures instead.
 func Assert(t testing.TB, path, rendered string) {
 	t.Helper()
+	assert(t, path, rendered)
+	if dir := os.Getenv("MEKUGI_TERMINAL_CATALOG_DIR"); dir != "" {
+		rows := strings.Split(strings.TrimSuffix(rendered, "\n"), "\n")
+		recordStoryFrame(t, dir, path, rows, 0)
+	}
+}
+
+func assert(t testing.TB, path, rendered string) {
+	t.Helper()
 	if err := check(path, rendered, os.Getenv("MEKUGI_UPDATE_UI_SNAPSHOTS") == "1"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +59,10 @@ func recordVisit(dir, path string) error {
 // expose styles that leak out of the rendered content.
 func AssertTerminal(t testing.TB, path string, rows []string, width int) {
 	t.Helper()
-	Assert(t, path, terminalFrame(t, rows, width))
+	assert(t, path, terminalFrame(t, rows, width))
+	if dir := os.Getenv("MEKUGI_TERMINAL_CATALOG_DIR"); dir != "" {
+		recordStoryFrame(t, dir, path, rows, width)
+	}
 }
 
 func terminalFrame(t testing.TB, rows []string, width int) string {

@@ -71,6 +71,23 @@ before it writes the frames. The WebUI unit suite rejects frames exported
 against an older baseline. For interactive terminal behavior, use the real
 [terminal preview](#preview-the-terminal-ui), not the snapshot canvas.
 
+The Terminal / Renderer gallery also exposes every accepted terminal fixture.
+Choose a named renderer state in the canvas or set the Fixture story arg to
+open it directly. To refresh the gallery, run the full terminal fixture suite
+and collect its validated rows in a fresh directory:
+
+```sh
+preview_dir=$(mktemp -d)
+MEKUGI_TERMINAL_CATALOG_DIR="$preview_dir" MEKUGI_TERMINAL_CATALOG_ROOT="$PWD" \
+  just test-ui-snapshots
+bun run mekugi-webui/app/stories/terminal/collect.mjs "$preview_dir"
+```
+
+The catalog preserves separate rendered variants where one baseline is shared
+but the captured rows differ. It refuses a missing or stale baseline; it does
+not accept a new golden on its own. The figures remain read-only. See the
+[scope map](storybook-coverage.md) for paired and client-specific coverage.
+
 Build the assets before running the same fail-closed acceptance command as
 release CI (`just test-browser` stages the checkout's `dev-small` native
 runtime into `bin/native` and prepends it to `PATH` automatically; set

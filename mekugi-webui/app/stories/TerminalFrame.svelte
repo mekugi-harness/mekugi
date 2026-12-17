@@ -14,9 +14,13 @@
     theme: "dark" | "light";
   } = $props();
   let host = $state<HTMLDivElement>();
-  let renderedText = $state("");
-  let viewportWidth = $state(1024);
-  const fontSize = $derived(viewportWidth < 640 ? 12 : 14);
+  let renderedText = $state<string>();
+  let panelWidth = $state(0);
+  const fontSize = $derived(
+    panelWidth
+      ? Math.max(10, Math.min(14, Math.floor((panelWidth - 24) / (frame.columns * 0.6))))
+      : 14,
+  );
 
   $effect(() => {
     const surface = host;
@@ -26,7 +30,7 @@
     const size = fontSize;
     let disposed = false;
     let terminal: Terminal | undefined;
-    renderedText = "";
+    renderedText = undefined;
     void document.fonts.load(size + 'px "JetBrains Mono Variable"').then(() => {
       if (disposed) return;
       terminal = new Terminal({
@@ -61,11 +65,13 @@
   });
 </script>
 
-<svelte:window bind:innerWidth={viewportWidth} />
-
-<div class="overflow-auto rounded-lg" class:terminal-light={theme === "light"}>
+<div
+  class="overflow-auto rounded-lg"
+  class:terminal-light={theme === "light"}
+  bind:clientWidth={panelWidth}
+>
   <div class="min-w-max p-3" bind:this={host} aria-hidden="true" inert></div>
-  {#if renderedText}
+  {#if renderedText !== undefined}
     <pre class="sr-only" aria-label="Terminal frame output">{renderedText}</pre>
   {/if}
 </div>
