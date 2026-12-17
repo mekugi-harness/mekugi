@@ -36,12 +36,18 @@ func decodeUIElement(data []byte, element *presentation.UIElement) error {
 		// Keep the title even for future visualization props with arbitrary
 		// shapes. An empty type takes the renderer's unsupported path.
 		var summary struct {
+			Type  string `json:"type"`
 			Props struct {
 				Title string `json:"title"`
 			} `json:"props"`
 		}
 		_ = json.Unmarshal(data, &summary)
 		*element = presentation.UIElement{Props: presentation.UIProps{Title: summary.Props.Title}}
+		// BarChart's numeric rows are WebUI-only. Keep the recognized
+		// type so the terminal can show its complete generated summary.
+		if summary.Type == "BarChart" {
+			element.Type = summary.Type
+		}
 	}
 	return nil
 }

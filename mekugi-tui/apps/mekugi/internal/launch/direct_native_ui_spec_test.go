@@ -2,6 +2,8 @@ package launch
 
 import (
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -35,7 +37,33 @@ const inlineEditItem = `{"type":"fileChange","id":"edit","status":"completed","c
 
 func TestNativeAuthoredVisualizationLiveAndRetained(t *testing.T) {
 	f := newNativeParitySnapshot(t)
-	item := `{"type":"functionCallOutput","id":"code-mode-visualization:call","name":"exec","namespace":"functions","output":"{\"version\":1,\"root\":\"chart\",\"elements\":{\"chart\":{\"type\":\"BarChart\",\"props\":{\"title\":\"Checks passed\",\"rows\":[{\"label\":\"Linux\",\"value\":5}]}}},\"fallbackText\":\"Checks passed: Linux 5\"}"}`
+	var bars []map[string]any
+	var lines []string
+	for i := 1; i <= 12; i++ {
+		label := fmt.Sprintf("Package %02d / validation across supported architectures", i)
+		if i == 12 {
+			label = "Last suite"
+		}
+		bars = append(bars, map[string]any{"label": label, "value": i})
+		lines = append(lines, fmt.Sprintf("%s: %d", label, i))
+	}
+	spec, err := json.Marshal(map[string]any{
+		"version": 1, "root": "chart", "fallbackText": "Checks passed · " + strings.Join(lines, ", "),
+		"elements": map[string]any{
+			"chart": map[string]any{"type": "BarChart", "props": map[string]any{"title": "Checks passed", "rows": bars}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(map[string]any{
+		"type": "functionCallOutput", "id": "code-mode-visualization:call",
+		"name": "exec", "namespace": "functions", "output": string(spec),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := string(wire)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+item+`}`)
 	live := f.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1
@@ -50,8 +78,8 @@ func TestNativeAuthoredVisualizationLiveAndRetained(t *testing.T) {
 		view.Update(frame.Frame.Main, terminalview.Display{})
 		feed := view.RenderConversation(76)
 		screen := ansi.Strip(strings.Join(feed.Lines, "\n"))
-		if strings.Count(screen, "[WebUI] Checks passed: Linux 5") != 1 || strings.Contains(screen, "fallbackText") {
-			t.Fatalf("expected one terminal summary and no wire JSON:\n%s", screen)
+		if strings.Count(screen, "[WebUI] Checks passed") != 1 || !strings.Contains(screen, "Last suite: 12") || strings.Contains(screen, "fallbackText") {
+			t.Fatalf("expected one complete terminal summary and no wire JSON:\n%s", screen)
 		}
 	}
 }

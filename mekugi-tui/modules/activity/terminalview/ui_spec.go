@@ -144,6 +144,11 @@ func (w *inlineWalker) walk(id string, width int) []string {
 		rows = append(rows, terminalui.Hang("  ", w.text(p.Body), width)...)
 	case "KeyValue", "Table":
 		rows = w.grid(e, width)
+	case "BarChart":
+		// Authored chart summaries contain the values, not just a title.
+		// Keep the native writer's 1 KiB bound without clipping columns.
+		summary := cmp.Or(w.spec.FallbackText, p.Title, e.Type)
+		return terminalui.Hang(w.theme.Info()+"[WebUI]"+reset+" ", w.text(summary[:min(len(summary), 1024)]), width)
 	default:
 		return w.fallback(e, width)
 	}
