@@ -175,6 +175,9 @@ async (page) => {
           control = socket;
           send({ thread, model: "custom/vendor-model", initialTurnsPage: { data: [turn] } });
           break;
+        case "thread/presets/list":
+          send({ presets: {} });
+          break;
         case "model/list":
           send({ data: params.threadId === thread.id
             ? [{ id: "custom/vendor-model", displayName: "Vendor model" }]
@@ -307,6 +310,30 @@ async (page) => {
     throw new Error("The composer picker showed the machine's default catalog");
   }
   await page.keyboard.press("Escape");
+  // Verify keyboard focus in the actual preset editor, not just the recipe.
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Presets", exact: true }).click();
+  await page.getByRole("button", { name: "Add preset 1", exact: true }).click();
+  const preset = page.getByRole("dialog", { name: "Add preset 1", exact: true });
+  const presetPrompt = preset.getByLabel("Prompt or slash command");
+  const presetLabel = preset.getByLabel("Label", { exact: true });
+  const borderColor = (field) => field.evaluate(async (element) => {
+    getComputedStyle(element).borderTopColor;
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    return getComputedStyle(element).borderTopColor;
+  });
+  await presetPrompt.focus();
+  const resting = await borderColor(presetLabel);
+  await page.keyboard.press("Tab");
+  if (
+    !(await presetLabel.evaluate((field) => {
+      const style = getComputedStyle(field);
+      return field === document.activeElement && field.matches(":focus-visible") &&
+        style.outlineStyle === "solid" && style.outlineWidth === "2px";
+    })) || await borderColor(presetLabel) !== resting
+  ) throw new Error("Preset Label should retain one keyboard outline, not add an accent border");
+  await page.keyboard.press("Escape");
+  await preset.waitFor({ state: "hidden" });
   const edits = await page.locator("[data-entry]").filter({ hasText: ".rs" }).evaluateAll(
     (rows) => rows.map((row) => row.innerText.replace(/\s+/g, " ").trim()).join("\n"));
 

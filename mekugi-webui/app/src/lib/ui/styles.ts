@@ -18,7 +18,7 @@ export const buttonVariant = {
 } as const;
 
 export const input =
-  "min-h-9 w-full min-w-0 rounded-control border border-control bg-surface px-2.5 py-[7px] text-ink transition-colors focus-visible:border-accent aria-invalid:border-negative max-sm:min-h-11 max-sm:text-base";
+  "min-h-9 w-full min-w-0 rounded-control border border-control bg-surface px-2.5 py-[7px] text-ink transition-colors aria-invalid:border-negative max-sm:min-h-11 max-sm:text-base";
 
 // What floats over the page: menus, popovers, suggestions and toasts.
 export const floating =
