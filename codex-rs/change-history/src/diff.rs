@@ -183,6 +183,11 @@ pub(crate) fn compose_mutation_transitions(
 }
 
 impl FileEvidence {
+    /// Only durable, non-task edits can be handed to other agents.
+    pub fn is_shareable(&self) -> bool {
+        matches!(self.scope, ChangeScope::Workspace | ChangeScope::External) && self.is_reviewable()
+    }
+
     /// Old byte-only binary captures were excluded from review. Typed entry
     /// captures always have a reviewable identity, even without a text patch.
     pub fn is_reviewable(&self) -> bool {

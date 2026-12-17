@@ -290,7 +290,7 @@ impl UnifiedExecProcess {
 
     pub(super) fn capture_shell_exit(
         &mut self,
-        watch: super::shell_evidence::ShellChangeWatch,
+        mut watch: super::shell_evidence::ShellChangeWatch,
         tasks: &tokio_util::task::TaskTracker,
         context: &super::UnifiedExecContext,
     ) {
@@ -307,6 +307,13 @@ impl UnifiedExecProcess {
                 .await
                 .ok()
                 .and_then(|status| status.exit_code);
+            if let Some(owner) = session.upgrade()
+                && let Some(pending) = owner
+                    .finish_task_ledger(watch.ledger.take(), exit_code)
+                    .await
+            {
+                owner.publish_task_ledger(pending).await;
+            }
             let result = tokio::task::spawn_blocking(move || watch.finish(exit_code)).await;
             match result
                 .map_err(|err| err.to_string())

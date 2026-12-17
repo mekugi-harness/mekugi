@@ -273,6 +273,62 @@ fn agent_fs_metadata(root: &Path, item: &str) -> ChangeMetadata {
 }
 
 #[test]
+fn task_ledger_is_inspectable_but_absent_from_mixed_workspace_reviews() {
+    use serde_json::json;
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path().join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let file = |path: &str, scope| PendingFileChange {
+        rel_path: path.to_string(),
+        abs_path: workspace.path().join(path),
+        moved_from: None,
+        before: FileSnapshot::Missing,
+        after: FileSnapshot::Present(path.as_bytes().to_vec()),
+        coverage: CoverageStatus::Complete,
+        scope,
+    };
+    store
+        .record_change(
+            agent_fs_metadata(workspace.path(), "mixed"),
+            vec![
+                file("code", ChangeScope::Workspace),
+                file("task.json", ChangeScope::TaskLedger),
+            ],
+        )
+        .unwrap();
+    let read = |params| {
+        read_changes(
+            dir.clone(),
+            None,
+            None,
+            serde_json::from_value(params).unwrap(),
+            None,
+        )
+        .unwrap()
+    };
+    for request in [
+        json!({"threadId":"thread","includeExternal":true,"includeEphemeral":true}),
+        json!({"threadId":"thread","perCapture":true,"catalogOnly":true}),
+    ] {
+        let response = read(request);
+        assert_eq!(response.files.len(), 1);
+        assert_eq!(response.files[0].path, "code");
+        assert_eq!(response.changes[0].paths, vec!["code".to_string()]);
+    }
+    assert_eq!(
+        read(json!({"threadId":"thread","callerCountsOnly":true})).file_count,
+        1
+    );
+    let receipt = read(json!({"threadId":"thread","receiptItemIds":["mixed"]}));
+    assert_eq!(receipt.files.len(), 2);
+    let detail = read(
+        json!({"threadId":"thread","itemId":"mixed","perCapture":true,"paths":[workspace.path().join("task.json")]}),
+    );
+    assert_eq!(detail.files.len(), 1);
+    assert!(detail.files[0].unified_diff.contains("+task.json"));
+}
+
+#[test]
 fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();

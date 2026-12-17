@@ -98,6 +98,7 @@ pub(crate) struct SessionServices {
     pub(crate) turn_environments: Arc<ThreadEnvironments>,
     /// Root session's change-history store under `CODEX_HOME`.
     pub(crate) change_history_dir: std::path::PathBuf,
+    pub(crate) task_ledger: crate::change_evidence::ledger::Observer,
 }
 
 impl SessionServices {

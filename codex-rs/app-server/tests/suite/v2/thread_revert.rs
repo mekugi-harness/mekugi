@@ -2489,3 +2489,271 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
+    use codex_app_server_protocol::ThreadChangesReadParams;
+    use codex_app_server_protocol::ThreadChangesReadResponse;
+
+    skip_if_remote!(Ok(()), "uses local task files and agent shell");
+    let workspace = TempDir::new()?;
+    let root = workspace.path().canonicalize()?;
+    assert!(
+        std::process::Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["init", "--quiet"])
+            .current_dir(&root)
+            .status()?
+            .success()
+    );
+    let state = TempDir::new()?;
+    let state_dir = state.path().canonicalize()?;
+    let tasks = state_dir.join("agent-work");
+    std::fs::create_dir(&tasks)?;
+    let codex_home = TempDir::new()?;
+    let provider = responses::start_mock_server().await;
+    MockResponsesConfig::new(&provider.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("danger-full-access")
+        .write(codex_home.path())?;
+    let server = || {
+        TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .with_env_overrides(&[("XDG_STATE_HOME", state_dir.to_str())])
+    };
+    let mut app = server().build().await?;
+    initialize_experimental(&mut app).await?;
+    let mut environment = app.auto_env_params()?;
+    environment.cwd = AbsolutePathBuf::from_absolute_path(&root)?.into();
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                environments: Some(vec![environment]),
+                history_mode: Some(ThreadHistoryMode::Paginated),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let file = tasks.join(format!("codex-{}-2.json", thread.id));
+    let task = serde_json::json!({
+        "title":"Prepare release",
+        "cwd":root,
+        "note":"Build first",
+        "status":"active",
+        "lines":[{"id":"one","outcome":"Make the build","source":"user","status":"active"}]
+    });
+    let mut settled = task.clone();
+    settled["status"] = "done".into();
+    settled["lines"][0]["status"] = "done".into();
+    settled["lines"][0]["evidence"] = "built".into();
+    let write = |data: &Value| {
+        format!(
+            "await fs.writeFile({}, JSON.stringify({data}));",
+            serde_json::json!(file)
+        )
+    };
+    let command = format!(
+        r#"cd {} && printf 'built\n' >build.txt && n=2 && printf incomplete >{}/codex-{}-"$n".json; echo partial; exit 9"#,
+        shlex::try_quote(&root.to_string_lossy())?,
+        shlex::try_quote(&tasks.to_string_lossy())?,
+        thread.id
+    );
+    let run = format!(
+        "text(await tools.exec_command({{cmd:{}}}));",
+        serde_json::json!(command)
+    );
+    let edit = |id: &str, code: &str| {
+        responses::sse(vec![
+            responses::ev_custom_tool_call(id, "exec", code),
+            responses::ev_completed(id),
+        ])
+    };
+    responses::mount_sse_sequence(
+        &provider,
+        vec![
+            edit("begin", &write(&task)),
+            edit("partial", &run),
+            edit("settle", &write(&settled)),
+            responses::sse_completed("done"),
+        ],
+    )
+    .await;
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Prepare release".into(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    let mut ids = Vec::new();
+    let mut failure = None;
+    let turn_id = loop {
+        let JSONRPCMessage::Notification(n) =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??
+        else {
+            continue;
+        };
+        match n.method.as_str() {
+            "item/completed" => {
+                let event: ItemCompletedNotification =
+                    serde_json::from_value(n.params.expect("item params"))?;
+                match event.item.payload {
+                    ThreadItemPayload::FileChange { id, .. } if id.starts_with("task-ledger:") => {
+                        ids.push(id)
+                    }
+                    ThreadItemPayload::CommandExecution {
+                        exit_code: Some(9),
+                        aggregated_output,
+                        ..
+                    } => failure = aggregated_output,
+                    _ => {}
+                }
+            }
+            "turn/completed" => {
+                let event: TurnCompletedNotification =
+                    serde_json::from_value(n.params.expect("turn params"))?;
+                assert_eq!(event.turn.status, TurnStatus::Completed);
+                break event.turn.id;
+            }
+            _ => {}
+        }
+    };
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(failure.is_some_and(|out| out.contains("partial")));
+    let read = ThreadChangesReadParams {
+        thread_id: thread.id.clone(),
+        include_external: Some(true),
+        include_ephemeral: Some(true),
+        caller_thread_id: None,
+        item_id: None,
+        receipt_item_ids: None,
+        caller_counts_only: false,
+        per_capture: false,
+        catalog_only: false,
+        paths: None,
+        limit: Some(100),
+        cursor: None,
+    };
+    let saved: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: read.clone(),
+        })
+        .await?;
+    assert_eq!(saved.file_count, 1);
+    assert_eq!(saved.files[0].path, "build.txt");
+    assert_eq!(saved.total_additions, 1);
+    let receipt_params = ThreadChangesReadParams {
+        receipt_item_ids: Some(ids.clone()),
+        ..read.clone()
+    };
+    let live: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: receipt_params.clone(),
+        })
+        .await?;
+    assert_eq!(live.files.len(), 3);
+    for (id, kind) in ids.iter().zip(["Checklist", "Callout", "Checklist"]) {
+        let receipt = live
+            .changes
+            .iter()
+            .find(|origin| &origin.item_id == id)
+            .expect("retained edit");
+        let row = live
+            .files
+            .iter()
+            .find(|f| f.change_ids == std::slice::from_ref(&receipt.change_id))
+            .expect("receipt file");
+        assert_eq!(row.absolute_path, file.to_string_lossy());
+        let spec = row.ui_spec.as_ref().expect("inline task card");
+        let elements = serde_json::to_value(&spec.elements)?;
+        assert!(
+            elements
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|entry| entry["type"] == kind)
+        );
+        assert!(elements.to_string().contains("Prepare release"));
+        if kind == "Callout" {
+            assert!(elements.to_string().to_lowercase().contains("previous"));
+            let detail: ThreadChangesReadResponse = app
+                .request(|request_id| ClientRequest::ThreadChangesRead {
+                    request_id,
+                    params: ThreadChangesReadParams {
+                        item_id: Some(id.clone()),
+                        ..read.clone()
+                    },
+                })
+                .await?;
+            assert_eq!(detail.files[0].ui_spec.as_ref(), Some(spec));
+            assert!(detail.files[0].unified_diff.contains("+incomplete"));
+        }
+    }
+    app.shutdown_gracefully().await?;
+    std::fs::remove_file(&file)?;
+    let mut app = server().build().await?;
+    initialize_experimental(&mut app).await?;
+    let mut paged = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page: ThreadItemsListResponse = app
+            .request(|request_id| ClientRequest::ThreadItemsList {
+                request_id,
+                params: ThreadItemsListParams {
+                    thread_id: thread.id.clone(),
+                    turn_id: Some(turn_id.clone()),
+                    defer_images: false,
+                    cursor,
+                    sort_direction: Some(SortDirection::Asc),
+                    defer_output: None,
+                    limit: Some(1),
+                },
+            })
+            .await?;
+        for entry in page.data {
+            if let ThreadItemPayload::FileChange { id, .. } = entry.item.payload
+                && id.starts_with("task-ledger:")
+            {
+                paged.push(id);
+            }
+        }
+        let Some(next) = page.next_cursor else {
+            break;
+        };
+        cursor = Some(ThreadItemsListCursor::Opaque(next));
+    }
+    assert_eq!(paged, ids);
+    for resume in [false, true] {
+        if resume {
+            let _: ThreadResumeResponse = app
+                .request(|request_id| ClientRequest::ThreadResume {
+                    request_id,
+                    params: ThreadResumeParams {
+                        thread_id: thread.id.clone(),
+                        ..Default::default()
+                    },
+                })
+                .await?;
+        }
+        let replay: ThreadChangesReadResponse = app
+            .request(|request_id| ClientRequest::ThreadChangesRead {
+                request_id,
+                params: receipt_params.clone(),
+            })
+            .await?;
+        assert_eq!(replay.files, live.files);
+    }
+    assert!(!file.exists());
+    Ok(())
+}

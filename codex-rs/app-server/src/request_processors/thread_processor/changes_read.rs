@@ -219,6 +219,11 @@ fn read_changes(
             codex_change_history::ChangeScope::Workspace => true,
             codex_change_history::ChangeScope::External => include_external,
             codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
+            codex_change_history::ChangeScope::TaskLedger => {
+                !params.caller_counts_only
+                    && !params.catalog_only
+                    && (params.item_id.is_some() || receipt_ids.is_some())
+            }
         };
         let roots = if !params.caller_counts_only && selected_paths.is_none() {
             record.tree_roots()
@@ -242,7 +247,10 @@ fn read_changes(
                 })
                 && in_scope(file.scope)
         });
-        !record.files.is_empty() || (record.incomplete.is_some() && selected_paths.is_none())
+        !record.files.is_empty()
+            || (record.incomplete.is_some()
+                && selected_paths.is_none()
+                && !record.metadata.call_id.starts_with("task-ledger:"))
     });
     if let Some(caller) = params.caller_thread_id.as_ref() {
         records.retain(|record| author_thread(record).as_ref() == Some(caller));

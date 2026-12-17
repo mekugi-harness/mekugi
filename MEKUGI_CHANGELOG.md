@@ -409,8 +409,10 @@ git diff rust-v0.173.0 HEAD
   search interface is unchanged.
 - The protocol supports an optional, versioned `uiSpec` on file changes
   and retained `thread/changes/read` files. Live updates and replay preserve
-  the original patch whether or not a spec is present. No built-in edit path
-  emits a spec yet.
+  the original patch whether or not a spec is present. Main's task edits
+  attach checklists or validation warnings to retained file evidence. Only
+  item and receipt reads return those files, not workspace review or
+  handoffs. Clients without inline support can still inspect the diff.
 - `thread/changes/read` returns native diffs, provenance, display labels, and
   signed line totals, with optional caller filtering. Per-capture pages can
   continue inside a patch and report totals for the page. An origin's full

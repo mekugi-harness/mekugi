@@ -661,6 +661,7 @@ pub(crate) async fn run_turn(
                     if cancellation_token.is_cancelled() {
                         return Err(CodexErr::TurnAborted);
                     }
+                    sess.reconcile_task_ledger(&step_context).await;
                     let directory = directory.to_path_buf();
                     let session_id = sess.session_id().to_string();
                     ledger_reminder = tokio::task::spawn_blocking(move || {

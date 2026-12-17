@@ -17,7 +17,8 @@ Rewind is not a workspace checkpoint.
 ### Inline presentation
 
 The protocol and both clients support a flat version-1 `uiSpec` per file.
-No built-in edit path emits one yet. Direct transcript changes and
+Main's [task files](../guide/agent-tools.md#task-files) use it for each
+retained change. Direct transcript changes and
 provisional updates can include it on `changes[]`. For captured edits,
 set `FileEvidence.ui_spec` before calling `record_evidence`. The server
 returns it on the corresponding `files[]` entry in `thread/changes/read`.
@@ -33,6 +34,22 @@ element types and version numbers in otherwise valid specs. Extensions
 cannot reuse a core type name to bypass its required props. For an unsupported
 element, clients use the spec's `fallbackText` first, then the element's
 `props.title` if available.
+
+### Task evidence
+
+Main compares its exact session files around agent filesystem and shell
+work, including nonzero exits outside Git. It also reconciles at startup,
+resume and voluntary stop. There is no watcher. A first observation of
+an existing file establishes its baseline, not a creation. Overlapping
+calls share attribution; external changes are not attributed to a command.
+
+Each changed file keeps its own endpoints in the change store. Read the
+completed file-change item by `itemId` or `receiptItemIds` to inspect the
+card or patch. A malformed update carries its own warning; a previous
+valid checklist is labeled as such. A missing capture is a gap, not
+permission to reconstruct a card from today's file. Workspace counts,
+Saved Diff, agent handoffs and `mchanges` review exclude task files, even
+when the same command changed workspace files.
 
 ## Agent-authored changes
 

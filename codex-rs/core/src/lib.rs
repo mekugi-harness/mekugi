@@ -35,6 +35,7 @@ pub use turn_metadata::detached_memory_responses_metadata;
 mod away_mode;
 mod codex_thread;
 pub use away_mode::AwayModeState;
+mod task_ledger_ui;
 mod thread_input;
 pub use thread_input::InputWaitOutcome;
 mod turn_extension_data;

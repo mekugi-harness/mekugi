@@ -332,10 +332,14 @@ fn run_read(
             continue;
         }
         record.files.retain(|file| {
-            file.is_reviewable()
+            file.scope != ChangeScope::TaskLedger
+                && file.is_reviewable()
                 && (view == ReadView::List || explicit_ids || file.scope != ChangeScope::Ephemeral)
         });
         if record.files.is_empty() {
+            if record.metadata.call_id.starts_with("task-ledger:") {
+                continue;
+            }
             let Some(reason) = &record.incomplete else {
                 continue;
             };

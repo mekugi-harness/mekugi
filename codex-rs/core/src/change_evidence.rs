@@ -1,4 +1,6 @@
 //! Publish verified operation endpoints without changing the tool's result.
+pub(crate) mod ledger;
+
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -39,6 +41,7 @@ pub(crate) fn index_stamp(store_dir: &Path) -> Option<IndexStamp> {
 pub(crate) struct Operation {
     pub(crate) metadata: ChangeMetadata,
     pub(crate) store_dir: PathBuf,
+    task_directory: Option<PathBuf>,
     started_at_ms: i64,
 }
 
@@ -53,6 +56,7 @@ impl Operation {
         let started_at_ms = crate::turn_timing::now_unix_timestamp_ms();
         let session_id = session.session_id();
         Self {
+            task_directory: session.task_ledger_dir().map(Path::to_path_buf),
             store_dir: session.change_history_dir().to_path_buf(),
             started_at_ms,
             metadata: ChangeMetadata {
@@ -70,10 +74,21 @@ impl Operation {
         }
     }
 
+    fn is_task_file(&self, path: &Path) -> bool {
+        self.task_directory.as_deref().is_some_and(|dir| {
+            codex_change_history::task_ledger::matches(dir, path, &self.metadata.session_id)
+        })
+    }
+
     pub(crate) fn publish(
         mut self,
-        evidence: CapturedEvidence,
+        mut evidence: CapturedEvidence,
     ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
+        // Keep the original executor evidence through rollback. Only remove
+        // task endpoints when publishing the ordinary workspace receipt.
+        evidence
+            .files
+            .retain(|file| !self.is_task_file(&file.abs_path));
         if evidence.files.is_empty() && evidence.incomplete.is_none() {
             return Ok(None);
         }

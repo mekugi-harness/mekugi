@@ -29,6 +29,7 @@ fn baseline(cwd: &Path) -> anyhow::Result<Arc<Baseline>> {
     Ok(Arc::new(Baseline::with_executor(
         Some((Arc::new(fs), sandbox)),
         SessionId::new(),
+        None,
     )))
 }
 
@@ -268,6 +269,7 @@ async fn unavailable_targets_do_not_replace_a_completed_draft() -> anyhow::Resul
     let inputs = Arc::new(Baseline::with_executor(
         Some((Arc::new(local_fs), sandbox)),
         SessionId::new(),
+        None,
     ));
     let mut overlay = Overlay::new(Arc::clone(&inputs));
     let write = |path, data, partial| json!({"op":"writeFile","path":path,"data":data,"flag":"w","partial":partial});

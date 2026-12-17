@@ -24,6 +24,7 @@ use crate::tools::handlers::resolve_tool_environment;
 pub(in crate::tools::code_mode) struct Baseline {
     executor: Option<(Arc<dyn ExecutorFileSystem>, FileSystemSandboxContext)>,
     session_id: SessionId,
+    task_directory: Option<PathBuf>,
     cwd: Shared<BoxFuture<'static, Option<Arc<PathBuf>>>>,
     cache: Mutex<Cache>,
 }
@@ -43,7 +44,17 @@ struct Cache {
 }
 
 impl Baseline {
-    pub(in crate::tools::code_mode) fn new(step: Arc<StepContext>, session_id: SessionId) -> Self {
+    pub(super) fn is_task_file(&self, path: &Path) -> bool {
+        self.task_directory.as_deref().is_some_and(|dir| {
+            codex_change_history::task_ledger::matches(dir, path, &self.session_id.to_string())
+        })
+    }
+
+    pub(in crate::tools::code_mode) fn new(
+        step: Arc<StepContext>,
+        session_id: SessionId,
+        task_directory: Option<&Path>,
+    ) -> Self {
         let executor = resolve_tool_environment(&step.environments, None)
             .ok()
             .map(|env| {
@@ -53,12 +64,13 @@ impl Baseline {
                     env.sandbox_context(grants),
                 )
             });
-        Self::with_executor(executor, session_id)
+        Self::with_executor(executor, session_id, task_directory)
     }
 
     fn with_executor(
         executor: Option<(Arc<dyn ExecutorFileSystem>, FileSystemSandboxContext)>,
         session_id: SessionId,
+        task_directory: Option<&Path>,
     ) -> Self {
         let source = executor.clone();
         let cwd = async move {
@@ -74,6 +86,7 @@ impl Baseline {
         Self {
             executor,
             session_id,
+            task_directory: task_directory.map(Path::to_path_buf),
             cwd,
             cache: Mutex::default(),
         }

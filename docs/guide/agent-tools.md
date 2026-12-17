@@ -155,3 +155,9 @@ Main continues the same turn to address invalid files first, then pending
 or active steps unless their task is blocked or done. This check works
 even with user hooks disabled. It never prevents an interrupt or runs
 for a delegate, Side, or One-off thread.
+
+Task updates appear inline. Open Details to inspect the recorded change.
+If a file cannot be read as a task, the warning explains why. A checklist
+marked **Previous** describes an earlier valid version. Task updates
+stay out of Saved Diff and workspace counts, even when the same command
+edited project files.

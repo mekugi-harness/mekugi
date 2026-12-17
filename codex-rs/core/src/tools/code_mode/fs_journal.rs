@@ -38,6 +38,7 @@ struct Edit {
     receipt: Operation,
     evidence: CapturedEvidence,
     is_rename: bool,
+    ledger: Option<crate::change_evidence::ledger::Pending>,
 }
 
 impl Journal {
@@ -150,6 +151,10 @@ impl Journal {
             if let Err(error) = result {
                 first_error.get_or_insert(error);
                 failures.push(edit);
+            } else if let Some(pending) = edit.ledger
+                && let Some(session) = self.session.upgrade()
+            {
+                pending.rolled_back(&session.services.task_ledger);
             }
         }
         let status = match first_error {
@@ -170,6 +175,7 @@ impl Journal {
             receipt,
             evidence,
             is_rename,
+            ledger,
         } = edit;
         let publication = tokio::task::spawn_blocking(move || {
             receipt.publish(evidence).map(|record| {
@@ -185,6 +191,9 @@ impl Journal {
         };
         let turn = &self.turn;
         let cell_id = &self.cell_id;
+        if let Some(pending) = ledger {
+            session.publish_task_ledger(pending).await;
+        }
         match publication
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
@@ -270,11 +279,13 @@ impl Batch {
         receipt: Operation,
         evidence: CapturedEvidence,
         is_rename: bool,
+        ledger: Option<crate::change_evidence::ledger::Pending>,
     ) {
         let edit = Edit {
             receipt,
             evidence,
             is_rename,
+            ledger,
         };
         if self.shell {
             journal.publish(edit).await;

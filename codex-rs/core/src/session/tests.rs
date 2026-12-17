@@ -5711,6 +5711,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
         change_history_dir,
+        task_ledger: Default::default(),
     };
 
     let session = Session {
@@ -7877,6 +7878,7 @@ where
         tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
         change_history_dir,
+        task_ledger: Default::default(),
     };
 
     let session = Arc::new(Session {

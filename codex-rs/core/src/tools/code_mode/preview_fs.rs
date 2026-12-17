@@ -136,6 +136,9 @@ impl Overlay {
         self.drafts
             .iter()
             .filter_map(|(path, draft)| {
+                if self.baseline.is_task_file(path) {
+                    return None;
+                }
                 let after = self.current(draft.after.clone()).image().ok()?;
                 let before_last_write = self
                     .last_write

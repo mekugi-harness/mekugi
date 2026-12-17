@@ -67,10 +67,18 @@ impl ShellEvidenceRoots {
             .ok()
             .flatten();
         let interval = self.begin(request, context).await;
+        let ledger = context
+            .session
+            .watch_task_ledger(
+                &context.step_context,
+                Some((&context.call_id, ChangeSourceKind::GitShell)),
+            )
+            .await;
         ShellChangeWatch {
             store_dir,
             before_stamp,
             interval,
+            ledger,
         }
     }
 
@@ -122,6 +130,7 @@ impl Root {
 }
 
 pub(super) struct ShellChangeWatch {
+    pub(super) ledger: Option<crate::change_evidence::ledger::Watch>,
     store_dir: PathBuf,
     before_stamp: Option<IndexStamp>,
     interval: Option<ShellInterval>,

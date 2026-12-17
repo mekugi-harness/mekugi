@@ -64,7 +64,11 @@ impl LiveFsPreview {
         self.draft = Some(Draft {
             call_id: call_id.to_owned(),
             source: String::new(),
-            baseline: Arc::new(Baseline::new(Arc::clone(&self.step), session.session_id())),
+            baseline: Arc::new(Baseline::new(
+                Arc::clone(&self.step),
+                session.session_id(),
+                session.task_ledger_dir(),
+            )),
             snapshot: async move { timeout(PREVIEW_TIMEOUT, snapshot).await.ok().flatten() }
                 .boxed()
                 .shared(),

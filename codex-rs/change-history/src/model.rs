@@ -49,6 +49,8 @@ pub enum ChangeScope {
     /// Retained for review, but omitted from default mchanges reads when the
     /// whole capture is temporary.
     Ephemeral,
+    /// Session task files are inspectable on their own transcript item only.
+    TaskLedger,
 }
 
 impl ChangeScope {
@@ -61,6 +63,7 @@ impl ChangeScope {
             Self::Workspace => "workspace",
             Self::External => "external",
             Self::Ephemeral => "ephemeral",
+            Self::TaskLedger => "task_ledger",
         }
     }
 }

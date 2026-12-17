@@ -4,8 +4,8 @@
 use super::Session;
 use crate::agent_communication::FinalCaptureAttachment;
 use codex_change_history::{
-    ChangeHistoryStore, ChangeId, ChangeIndexEntry, ChangeRecord, ChangeScope, FileState,
-    compose_diff, expand_id_spec, normalize_abs_path,
+    ChangeHistoryStore, ChangeId, ChangeIndexEntry, ChangeRecord, FileState, compose_diff,
+    expand_id_spec, normalize_abs_path,
 };
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::ThreadId;
@@ -62,11 +62,13 @@ pub(crate) async fn read_change_source(
             });
         }
         for record in &mut records {
-            record
-                .files
-                .retain(|file| file.is_reviewable() && file.scope != ChangeScope::Ephemeral);
+            record.files.retain(|file| file.is_shareable());
         }
-        records.retain(|record| !record.files.is_empty() || record.incomplete.is_some());
+        records.retain(|record| {
+            !record.files.is_empty()
+                || (record.incomplete.is_some()
+                    && !record.metadata.call_id.starts_with("task-ledger:"))
+        });
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?
             .ok_or_else(|| anyhow::anyhow!("source exceeded the retained change attachment budget"))
     })
@@ -200,6 +202,7 @@ impl FinalCaptureAttachment {
                         if let Some(entry) = index.get(&id) {
                             if !entry.is_unattributed()
                                 && !entry.ephemeral_only
+                                && !entry.call_id.starts_with("task-ledger:")
                                 && entry.thread_id != recipient
                             {
                                 changes.push(interval(&id, entry.sequence));
@@ -230,9 +233,7 @@ impl FinalCaptureAttachment {
                     .and_then(|id| loaded.get(&id))
                     .is_none_or(|record| {
                         record.incomplete.is_some()
-                            || record.files.iter().any(|file| {
-                                file.is_reviewable() && file.scope != ChangeScope::Ephemeral
-                            })
+                            || record.files.iter().any(|file| file.is_shareable())
                     })
             });
             Ok((Self { store_dir, changes }, diagnostics))
@@ -263,9 +264,7 @@ impl FinalCaptureAttachment {
             let mut records = store.load_records(&ids?)?;
             let mut text = String::new();
             for record in &mut records {
-                record
-                    .files
-                    .retain(|file| file.scope != ChangeScope::Ephemeral);
+                record.files.retain(|file| file.is_shareable());
                 let Some(body) =
                     render_change_record(&store, record, 16_000usize.saturating_sub(text.len()))?
                 else {
@@ -338,6 +337,7 @@ impl Session {
                 .filter(|entry| {
                     !entry.is_unattributed()
                         && !entry.ephemeral_only
+                        && !entry.call_id.starts_with("task-ledger:")
                         && positions.contains_key(&entry.thread_id)
                         && !seen.contains(&format!("native:{}", entry.id))
                 })
@@ -349,9 +349,7 @@ impl Session {
             for entry in entries {
                 if loaded.get(&entry.id).is_some_and(|record| {
                     record.incomplete.is_none()
-                        && !record.files.iter().any(|file| {
-                            file.is_reviewable() && file.scope != ChangeScope::Ephemeral
-                        })
+                        && !record.files.iter().any(|file| file.is_shareable())
                 }) {
                     continue;
                 }
@@ -643,8 +641,8 @@ mod tests {
     #[tokio::test]
     async fn child_handoff_and_progress_include_a_binary_only_operation() -> anyhow::Result<()> {
         use codex_change_history::{
-            ChangeMetadata, ChangeSourceKind, CoverageStatus, EntryKind, FileChangeKind,
-            FileEvidence,
+            ChangeMetadata, ChangeScope, ChangeSourceKind, CoverageStatus, EntryKind,
+            FileChangeKind, FileEvidence,
         };
         let (session, _context, _events) =
             crate::session::tests::make_session_and_context_with_rx().await;

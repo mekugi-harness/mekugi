@@ -122,6 +122,15 @@ pub(super) async fn execute(
     }
     // Once admitted, wait for both endpoints even if V8 stops observing the
     // promise. Reads and approval waits can still be abandoned immediately.
+    let watch = session
+        .watch_task_ledger(
+            &step,
+            capture.then_some((
+                call_id.as_str(),
+                codex_change_history::ChangeSourceKind::AgentFs,
+            )),
+        )
+        .await;
     let result = if let Some(batch) = batch.as_mut() {
         let remote = if environment.environment().is_remote() {
             batch.remote(filesystem.as_ref()).await?
@@ -150,6 +159,12 @@ pub(super) async fn execute(
             pending.await.map_err(|err| err.to_string())
         }
         other => other,
+    };
+    let mut ledger = if capture {
+        session.finish_task_ledger(watch, None).await
+    } else {
+        session.reconcile_task_ledger(&step).await;
+        None
     };
     let result = match (result, decoding, &read_path) {
         (Ok(AgentFsResult::MalformedText { .. }), TextDecoding::Strict, Some(path)) => {
@@ -220,7 +235,9 @@ pub(super) async fn execute(
         (receipt, evidence, batch.as_mut(), &journal)
     {
         if !evidence.files.is_empty() || evidence.incomplete.is_some() {
-            batch.record(journal, receipt, evidence, is_rename).await;
+            batch
+                .record(journal, receipt, evidence, is_rename, ledger.take())
+                .await;
         } else if is_write && is_ok_done && !evidence.unchanged.is_empty() {
             let root = receipt.metadata.workspace_root;
             let unchanged = evidence.unchanged;
@@ -238,6 +255,9 @@ pub(super) async fn execute(
                 keys,
             );
         }
+    }
+    if let Some(pending) = ledger {
+        session.publish_task_ledger(pending).await;
     }
     match result? {
         AgentFsResult::Done { value } => Ok(json!({ "value": value })),

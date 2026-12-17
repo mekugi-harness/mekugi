@@ -1749,6 +1749,7 @@ impl Session {
                     &config.codex_home,
                     session_id,
                 ),
+                task_ledger: Default::default(),
             };
             let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
             let sess = Arc::new(Session {
@@ -1917,6 +1918,7 @@ impl Session {
 
             // record_initial_history can emit events. We record only after the SessionConfiguredEvent is emitted.
             Box::pin(sess.record_initial_history(initial_history)).await;
+            Box::pin(sess.open_task_ledger(session_configuration.cwd().as_path())).await;
             Box::pin(sess.record_inherited_items(inherited_items)).await?;
             if restore_child_window {
                 sess.state.lock().await.restore_auto_compact_window(
