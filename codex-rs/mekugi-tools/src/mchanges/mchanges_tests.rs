@@ -873,3 +873,38 @@ fn mchanges_export_applies_cleanly_with_git_apply() {
         assert!(fs::symlink_metadata(base_repo.join("old_link")).is_err());
     }
 }
+
+#[test]
+fn workspace_mutations_skip_hidden_task_records_between_visible_changes() {
+    let f = Fixture::new();
+    let task = "codex-sess-1.json";
+    let record = |id, file| {
+        f.record(
+            "thread-1",
+            id,
+            None,
+            ChangeSourceKind::AgentFs,
+            None,
+            vec![file],
+        )
+    };
+    let first = record("first", f.file("build.txt", None, Some(b"first")));
+    let mut private = f.file(task, None, Some(b"task"));
+    private.scope = ChangeScope::TaskLedger;
+    let hidden = record("task-ledger:second", private);
+    let last = record("last", f.file("build.txt", Some(b"first"), Some(b"last")));
+    fs::write(f.ws.join("build.txt"), b"last").unwrap();
+    fs::write(f.ws.join(task), b"manual").unwrap();
+
+    let range = format!("{}..{}", first.id, last.id);
+    let revert = f.run(&["revert", &range, "build.txt"]);
+    assert_eq!(revert.exit_code, 0, "{}", revert.stderr);
+    assert!(!f.ws.join("build.txt").exists());
+    assert_eq!(fs::read(f.ws.join(task)).unwrap(), b"manual");
+
+    let apply = f.run(&["apply", &range]);
+    assert_eq!(apply.exit_code, 0, "{}", apply.stderr);
+    assert_eq!(fs::read(f.ws.join("build.txt")).unwrap(), b"last");
+    assert_ne!(f.run(&["revert", hidden.id.as_str(), task]).exit_code, 0);
+    assert_eq!(fs::read(f.ws.join(task)).unwrap(), b"manual");
+}
