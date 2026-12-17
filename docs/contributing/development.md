@@ -52,6 +52,25 @@ Storybook MCP addon at `/mcp`. Keep this server private. Use `bun run test`
 for both unit and story tests, `bun run test:stories` for stories alone, and
 `bun run build:storybook` for a standalone catalog outside the app bundle.
 
+Client-comparison stories pair the ordinary WebUI component with a read-only
+frame from the Go terminal renderer. Story Controls select a shared fixture
+state; editing the browser draft does not edit the terminal frame. The
+`paired`, `webui-only`, and `tui-only` tags distinguish the review surfaces.
+The terminal frames are derived assets, not additional accepted baselines.
+
+To refresh the exported shell composer frames, run from the repository root:
+
+```sh
+MEKUGI_TERMINAL_STORY_DIR="$PWD/mekugi-webui/app/stories/terminal" \
+  just test-ui-snapshots ./mekugi-tui/apps/mekugi/internal/launch \
+  '^TestUISnapshotNativeShellComposer$'
+```
+
+The selected renderer test must pass against the reviewed TUI snapshots
+before it writes the frames. The WebUI unit suite rejects frames exported
+against an older baseline. For interactive terminal behavior, use the real
+[terminal preview](#preview-the-terminal-ui), not the snapshot canvas.
+
 Build the assets before running the same fail-closed acceptance command as
 release CI (`just test-browser` stages the checkout's `dev-small` native
 runtime into `bin/native` and prepends it to `PATH` automatically; set

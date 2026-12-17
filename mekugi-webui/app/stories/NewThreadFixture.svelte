@@ -7,10 +7,12 @@
     state,
     draft,
     workspace,
+    height = "100dvh",
   }: {
     state: "ready" | "loading" | "failed" | "offline";
     draft: string;
     workspace: string;
+    height?: string;
   } = $props();
 
   const target = $derived.by(() => {
@@ -35,7 +37,7 @@
   };
 </script>
 
-<div style="display: flex; height: 100dvh">
+<div class="flex" style:height>
   {#key target}
     <NewThread machine={target} {startOptions} onopened={() => {}} />
   {/key}

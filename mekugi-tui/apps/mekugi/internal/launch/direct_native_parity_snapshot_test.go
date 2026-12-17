@@ -649,14 +649,20 @@ func TestUISnapshotNativeShellComposer(t *testing.T) {
 			ev.Frame.View.Caption.Limits = nil
 			const width = 44
 			f.client.editor("main").Replace(composer.Draft{Text: "!"})
-			rows := f.rows(ev, width, 10)
+			empty := f.rows(ev, width, 10)
 			const script = "printf '%s\\n' \"你好\n$HOME\" | cat\n# comment"
 			f.client.editor("main").Replace(composer.Draft{Text: "!" + script})
-			rows = append(rows, f.rows(ev, width, 10)...)
-			rows = append(rows, "plain after shell")
+			shell := f.rows(ev, width, 10)
 			f.client.editor("main").Replace(composer.Draft{Text: script})
-			rows = append(rows, f.rows(ev, width, 10)...)
-			uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-shell-"+tc.name+".txt", rows, width)
+			normal := f.rows(ev, width, 10)
+			rows := slices.Concat(empty, shell, []string{"plain after shell"}, normal)
+			snapshot := "testdata/snapshots/native-parity-shell-" + tc.name + ".txt"
+			uisnapshot.AssertTerminal(t, snapshot, rows, width)
+			writeTerminalStory(t, snapshot, "shell-"+tc.name, width, []terminalStoryFrame{
+				{State: "empty", Draft: "!", Rows: empty},
+				{State: "shell", Draft: "!" + script, Rows: shell},
+				{State: "normal", Draft: script, Rows: normal},
+			})
 		})
 	}
 }

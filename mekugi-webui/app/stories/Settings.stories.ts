@@ -30,6 +30,7 @@ export const AddMachine: Story = { args: { initial: "Machines" } };
 export const PhoneMenu: Story = { globals: { viewport: { value: "phone" } } };
 
 export const SavedMachines: Story = {
+  tags: ["webui-only"],
   args: { initial: "Machines" },
   beforeEach() {
     const machine = new Machine("MacBook · Demo", "http://127.0.0.1:17778", "fixture", "demo");
