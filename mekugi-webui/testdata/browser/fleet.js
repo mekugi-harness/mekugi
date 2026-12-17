@@ -132,6 +132,59 @@ async (page) => {
   await capture("Desktop navigation", nav);
   await capture("Studio workbench", workbench);
   await assertList(threads[0]);
+
+  const examples = [
+    { id: "work", name: "Compare connector releases", cwd: "/src/mekugi",
+      status: { type: "active", activeFlags: [] } },
+    { id: "approval", name: "Approval needed for deployment", cwd: "/src/ops",
+      status: { type: "active", activeFlags: ["waitingOnApproval"] } },
+    { id: "failed", name: "Repair disconnect handling", cwd: "/src/mekugi",
+      status: { type: "systemError" } },
+    { id: "unloaded", name: "Review draft", cwd: "/src/notes",
+      status: { type: "notLoaded" } },
+  ];
+  for (const sample of examples) notify[0]("thread/started", { thread: sample });
+  const filters = workbench.getByRole("group", { name: "Filter by activity" });
+  const rows = workbench.getByRole("list", { name: "Threads on Studio" });
+  await thread("Review draft").waitFor();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    check(await filters.evaluate((group) => [...group.querySelectorAll("button")].every((b) => {
+      const icon = b.querySelector("svg[aria-hidden=true]");
+      const bounds = b.getBoundingClientRect(), container = group.getBoundingClientRect();
+      return icon && icon.getBoundingClientRect().width > 0 && bounds.height >= 44 &&
+        bounds.left >= container.left - 1 && bounds.right <= container.right + 1;
+    })), "Thread filters lost their icon or touch target at " + width);
+    for (const [i, sample] of examples.entries()) {
+      const row = thread(sample.name);
+      check(await row.evaluate((link, expected) => {
+        const label = [...link.querySelectorAll("span")].find((el) =>
+          el.children.length === 0 && el.textContent === expected[0]);
+        const icon = link.querySelector("[aria-hidden=true]");
+        const badge = link.querySelector("[data-slot=badge]");
+        if (!label || !icon || !link.textContent.includes(expected[1]) ||
+          icon.getBoundingClientRect().right > label.getBoundingClientRect().left) return false;
+        const badgeVisible = badge && badge.textContent === expected[1] &&
+          badge.getBoundingClientRect().left >= label.getBoundingClientRect().right - 1;
+        return Boolean(badgeVisible) === expected[2] && link.scrollWidth <= link.clientWidth;
+      }, [sample.name, ["Working", "Waiting for approval", "System error", "Not loaded"][i], i >= 2]),
+      "Status should sit by " + sample.name + " at " + width);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await capture("Inline thread statuses", rows);
+  await filter("All threads").focus();
+  await page.keyboard.press("Tab");
+  check(await filter("Working").evaluate((b) => b === document.activeElement),
+    "Thread filters lost natural keyboard order");
+  await page.keyboard.press("Space");
+  check(await filter("Working").getAttribute("aria-pressed") === "true",
+    "Working filter did not activate via keyboard");
+  await assertList([examples[0]]);
+  await filter("All threads").click();
+  for (const sample of examples) notify[0]("thread/archived", { threadId: sample.id });
+  await thread("Review draft").waitFor({ state: "detached" });
+
   await filter("Needs attention").click();
   await assertList([threads[0][1]]);
   await filter("All threads").click();

@@ -32,11 +32,32 @@ Studio workbench
   - searchbox "Filter threads on Studio"
   - list "Threads on Studio":
     - listitem:
-      - link "Review keyboard controls design Idle —":
+      - link "Review keyboard controls Idle design —":
         - /url: "#machine=<id>&thread=shared"
     - listitem:
-      - link "Check migration order data Waiting for input —":
+      - link "Check migration order Waiting for input data —":
         - /url: "#machine=<id>&thread=wait"
+
+Inline thread statuses
+- list "Threads on Studio":
+  - listitem:
+    - link "Review draft Not loaded notes —":
+      - /url: "#machine=<id>&thread=unloaded"
+  - listitem:
+    - link "Repair disconnect handling System error mekugi —":
+      - /url: "#machine=<id>&thread=failed"
+  - listitem:
+    - link "Approval needed for deployment Waiting for approval ops —":
+      - /url: "#machine=<id>&thread=approval"
+  - listitem:
+    - link "Compare connector releases Working mekugi —":
+      - /url: "#machine=<id>&thread=work"
+  - listitem:
+    - link "Review keyboard controls Idle design —":
+      - /url: "#machine=<id>&thread=shared"
+  - listitem:
+    - link "Check migration order Waiting for input data —":
+      - /url: "#machine=<id>&thread=wait"
 
 Saved machines
 - list:
@@ -87,5 +108,5 @@ Phone
   - searchbox "Filter threads on Runner"
   - list "Threads on Runner":
     - listitem:
-      - link "Build Linux packages release Idle":
+      - link "Build Linux packages Idle release":
         - /url: "#machine=<id>&thread=shared"

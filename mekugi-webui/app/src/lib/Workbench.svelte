@@ -37,9 +37,9 @@
   );
   const counts = $derived(activityCounts(scoped));
   const filters = $derived([
-    { id: "all", label: "All threads", count: scoped.length },
-    { id: "working", label: "Working", count: counts.working },
-    { id: "attention", label: "Needs attention", count: counts.attention },
+    { id: "all", icon: "grid", label: "All threads", count: scoped.length },
+    { id: "working", icon: "activity", label: "Working", count: counts.working },
+    { id: "attention", icon: "bell", label: "Needs attention", count: counts.attention },
   ] as const);
   const results = $derived.by(() => {
     const term = query.trim().toLowerCase();
@@ -53,7 +53,7 @@
     );
   });
   const columns =
-    "grid grid-cols-[minmax(0,1fr)_minmax(9rem,0.5fr)_11rem_7.5rem] items-center gap-4 max-[1080px]:grid-cols-[minmax(0,1fr)_10rem_7.5rem] max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-2";
+    "grid grid-cols-[minmax(0,1fr)_minmax(9rem,0.5fr)_7.5rem] items-center gap-4 max-[1080px]:grid-cols-[minmax(0,1fr)_7.5rem] max-sm:grid-cols-1 max-sm:gap-2";
 </script>
 
 <main
@@ -184,21 +184,22 @@
         class="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule"
       >
         <div
-          class="flex items-center gap-6 max-sm:w-full max-sm:justify-between max-sm:gap-1"
+          class="flex flex-wrap items-center gap-6 max-sm:w-full max-sm:justify-between max-sm:gap-1"
           role="group"
           aria-label="Filter by activity"
         >
-          {#each filters as { id, label, count }}
+          {#each filters as { id, icon, label, count }}
             <button
               type="button"
-              class="flex min-h-12 items-center gap-2 border-b-2 border-transparent font-medium text-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-ink max-sm:gap-1 max-sm:text-small"
+              class="flex min-h-12 items-center gap-2 border-b-2 border-transparent font-medium whitespace-nowrap text-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-ink max-sm:gap-1 max-sm:text-small"
               aria-pressed={filter === id}
               onclick={() => (filter = id)}
             >
+              <Icon name={icon} size={14} />
               {label}
               <span
                 class={[
-                  "rounded-chip px-1.5 py-px text-small tabular-nums",
+                  "rounded-chip px-1.5 py-px text-small tabular-nums max-sm:px-1",
                   id === "attention" && count ? "bg-working-tint text-working-ink" : "text-muted",
                 ]}>{count}</span
               >
@@ -222,24 +223,59 @@
         class="{columns} px-3 py-3 text-small font-medium text-muted max-sm:hidden"
         aria-hidden="true"
       >
-        <span>Thread</span><span class="max-[1080px]:hidden">Workspace</span><span>Status</span
-        ><span class="text-right">Started</span>
+        <span class="pl-7">Thread</span><span class="max-[1080px]:hidden">Workspace</span><span
+          class="text-right">Started</span
+        >
       </div>
       <ul aria-label="Threads on {machine.label}" aria-busy={machine.refreshing}>
         {#each results.slice(0, shown) as thread (thread.id)}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
+          {@const badge = thread.status.alert
+            ? status.replace(/^:\s*/, "") || "Failed"
+            : state === "idle" && !status
+              ? "Not loaded"
+              : null}
+          {@const statusLabel =
+            badge ?? (status || (state === "working" ? "Working" : "Needs attention"))}
           <li>
             <a
               class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
               href={online ? selectionHash({ machine: machine.id, session: thread.id }) : undefined}
-              title={[name, thread.workspace, status].filter(Boolean).join("\n")}
+              title={[name, thread.workspace, statusLabel].filter(Boolean).join("\n")}
             >
-              <span class="grid min-w-0 gap-1 max-sm:contents">
-                <span class="truncate font-medium leading-5 max-sm:col-span-2">{name}</span>
+              <span
+                class="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1"
+              >
+                <span class="flex size-5 items-center justify-center" aria-hidden="true">
+                  {#if thread.status.alert}
+                    <Dot tone="alert" />
+                  {:else if state === "attention"}
+                    <span
+                      class="flex size-5 items-center justify-center rounded-chip bg-working-tint text-working-ink"
+                      ><Icon name="bell" size={13} /></span
+                    >
+                  {:else if state === "working"}
+                    <span class="text-accent-ink"><Icon name="activity" size={15} /></span>
+                  {:else}
+                    <Dot tone="idle" />
+                  {/if}
+                </span>
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="truncate font-medium leading-5">{name}</span>
+                  {#if badge}
+                    <Badge
+                      variant={thread.status.alert ? "destructive" : "quiet"}
+                      size="chrome"
+                      class="max-w-[45%]"><span class="truncate">{badge}</span></Badge
+                    >
+                  {:else}
+                    <span class="sr-only">{statusLabel}</span>
+                  {/if}
+                </span>
                 {#if thread.workspace}
-                  <span class="hidden truncate text-small text-muted max-[1080px]:block"
+                  <span class="col-start-2 hidden truncate text-small text-muted max-[1080px]:block"
                     ><Path path={basename(thread.workspace)} title={thread.workspace} /></span
                   >
                 {/if}
@@ -249,24 +285,6 @@
               >
                 {#if thread.workspace}<span class="shrink-0"><Icon name="folder" size={15} /></span
                   ><Path path={basename(thread.workspace)} title={thread.workspace} />{:else}—{/if}
-              </span>
-              <span class="justify-self-start max-sm:justify-self-end">
-                {#if thread.status.alert}
-                  <Badge variant="destructive" size="chrome"><Dot tone="alert" />{status}</Badge>
-                {:else if state === "attention"}
-                  <Badge variant="working" size="chrome"
-                    ><Icon name="bell" size={13} />{status}</Badge
-                  >
-                {:else if state === "working"}
-                  <span
-                    class="inline-flex items-center gap-1.5 text-small font-medium text-accent-ink"
-                    ><Icon name="activity" size={15} />{status}</span
-                  >
-                {:else}
-                  <span class="inline-flex items-center gap-2 text-small text-muted"
-                    ><Dot tone="idle" />{status || "Not loaded"}</span
-                  >
-                {/if}
               </span>
               <span class="text-right text-small text-muted tabular-nums max-sm:hidden"
                 >{thread.started ? date(thread.started) : "—"}</span
