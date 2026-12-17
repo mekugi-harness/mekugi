@@ -12,6 +12,7 @@ use codex_app_server_protocol::ThreadRevertPreviewResponse;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
+use codex_change_history::ChangeScope;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::MutationDirection;
@@ -217,6 +218,13 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
+            records.retain_mut(|record| {
+                let count = record.files.len();
+                record
+                    .files
+                    .retain(|file| file.scope != ChangeScope::TaskLedger);
+                count == 0 || !record.files.is_empty()
+            });
             // The index already scoped whole operations, including structural and
             // incomplete evidence. Legacy directory receipts alone are not undo data.
             records.retain(|record| {

@@ -2652,6 +2652,17 @@ async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
     assert_eq!(saved.file_count, 1);
     assert_eq!(saved.files[0].path, "build.txt");
     assert_eq!(saved.total_additions, 1);
+    let workspace: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert_eq!(workspace.change_ids, saved.files[0].change_ids);
     let receipt_params = ThreadChangesReadParams {
         receipt_item_ids: Some(ids.clone()),
         ..read.clone()
