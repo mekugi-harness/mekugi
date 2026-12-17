@@ -481,8 +481,14 @@ async fn pending_host_tier_settings_reply_does_not_block_interrupt() -> Result<(
     Ok(())
 }
 
+#[test_case::test_case(None, [Some("priority"), Some("flex")]; "inherit root changes")]
+#[test_case::test_case(Some(None), [None, None]; "explicit default")]
+#[test_case::test_case(Some(Some("priority")), [Some("priority"), Some("priority")]; "explicit priority")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step() -> Result<()> {
+async fn detached_host_child_service_tier_at_prewarm_and_each_step(
+    child_choice: Option<Option<&'static str>>,
+    expected: [Option<&'static str>; 2],
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_websocket_server(vec![
@@ -592,14 +598,16 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
     assert_eq!(warmup["generate"], false);
     assert_eq!(warmup["service_tier"], "priority");
 
-    submit_thread_settings(
-        &child.thread,
-        ThreadSettingsOverrides {
-            service_tier: Some(None),
-            ..Default::default()
-        },
-    )
-    .await?;
+    if let Some(tier) = child_choice {
+        submit_thread_settings(
+            &child.thread,
+            ThreadSettingsOverrides {
+                service_tier: Some(tier.map(str::to_owned)),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
     assert_eq!(tier.current().await.as_deref(), Some("priority"));
 
     let request = TurnInputRequest::user_input(vec![UserInput::Text {
@@ -657,10 +665,10 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
     };
     assert_eq!(
         [
-            first.body_json()["service_tier"].clone(),
-            second.body_json()["service_tier"].clone(),
+            first.body_json().get("service_tier").cloned(),
+            second.body_json().get("service_tier").cloned(),
         ],
-        [json!("priority"), json!("flex")]
+        expected.map(|tier| tier.map(Value::from))
     );
     child.thread.shutdown_and_wait().await?;
     root.thread.shutdown_and_wait().await?;
@@ -1319,12 +1327,23 @@ async fn websocket_v2_next_turn_uses_updated_service_tier() -> Result<()> {
     ]])
     .await;
 
-    let mut builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::ResponsesWebsocketsV2)
-            .expect("test config should allow feature update");
-    });
+    let mut builder = test_codex()
+        .with_model("gpt-5.4")
+        .with_model_info_override("gpt-5.4", |model| {
+            model.service_tiers.push(ModelServiceTier {
+                id: "priority".into(),
+                name: "Fast".into(),
+                description: "Priority processing".into(),
+            });
+        })
+        .with_config(|config| {
+            for feature in [Feature::ResponsesWebsocketsV2, Feature::FastMode] {
+                config
+                    .features
+                    .enable(feature)
+                    .expect("test should enable feature");
+            }
+        });
     let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     let warmup = server
