@@ -196,6 +196,11 @@ async (page) => {
         case "thread/subtree/list":
           send({ data: family });
           break;
+        case "thread/changes/read":
+          send(params.callerCountsOnly
+            ? { callers: [{ threadId: thread.id, additions: 5, deletions: 1 }] }
+            : { data: [] });
+          break;
         case "thread/turns/list":
           send({ data: [turn] });
           break;
@@ -534,6 +539,51 @@ async (page) => {
   await tabs.getByRole("tab", { name: "Changes" }).press("ArrowLeft");
   await page.keyboard.press("Enter");
   await tabs.getByRole("tab", { name: "Agents", selected: true }).waitFor();
+  const context = page.getByRole("button", { name: "Context breakdown for main" });
+  await context.waitFor();
+  const card = page.getByRole("listitem").filter({ has: context });
+  const heading = await page.getByRole("tabpanel", { name: "agents", exact: true })
+    .getByRole("heading", { name: "Agents", exact: true }).boundingBox();
+  const totalPosition = await page.getByTitle("Input tokens", { exact: true }).boundingBox();
+  if (totalPosition.x <= heading.x + heading.width ||
+      Math.abs(totalPosition.y + totalPosition.height / 2 - heading.y - heading.height / 2) > 2)
+    throw new Error("Agent totals are not on the header row");
+  const diff = card.getByTitle("Lines this agent changed");
+  await diff.waitFor();
+  if (!await diff.evaluate((el) => {
+    const name = el.parentElement.previousElementSibling.getBoundingClientRect();
+    const stat = el.getBoundingClientRect();
+    return stat.left >= name.right &&
+      Math.abs(name.top + name.height / 2 - stat.top - stat.height / 2) < 1;
+  })) throw new Error("Diff statistics are not beside the agent name");
+  if (await card.getByText("Throughput", { exact: true }).count())
+    throw new Error("Agent usage leaked into the collapsed card");
+  if (!await context.evaluate((el) => {
+    const status = el.previousElementSibling.getBoundingClientRect();
+    const bar = el.firstElementChild.getBoundingClientRect();
+    return bar.top >= status.bottom && bar.height <= 6 && bar.width > 80;
+  })) throw new Error("The context bar is not the third roster row");
+  await context.press("Enter");
+  const usage = page.getByRole("dialog", { name: "Context breakdown for main" });
+  await usage.getByText("Throughput").waitFor();
+  const rosterBaseline = await usage.ariaSnapshot();
+  if (!await usage.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  })) throw new Error("Agent usage popover overflowed the phone inspector");
+  await page.keyboard.press("Escape");
+  await usage.waitFor({ state: "hidden" });
+  if (!await context.evaluate((button) => button === document.activeElement))
+    throw new Error("Closing usage did not restore focus to its context bar");
+  await card.getByText("main", { exact: true }).hover();
+  await usage.getByText("Throughput").waitFor();
+  if (!await context.evaluate((button) => button === document.activeElement))
+    throw new Error("Hovering agent usage stole keyboard focus");
+  await usage.hover();
+  if (!await usage.isVisible())
+    throw new Error("Moving from the roster card to its popover dismissed it");
+  await tabs.hover();
+  await usage.waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await tabs.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1920, height: 720 });
@@ -582,6 +632,7 @@ async (page) => {
   if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
   return [
     `Shell composer\n${firstShell}\n${shellPrompt}\n${shellTarget}`,
+    `Agent usage\n${rosterBaseline}`,
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
     `Edit rows\n${edits}`,

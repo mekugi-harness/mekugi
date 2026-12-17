@@ -1,82 +1,106 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import type { HTMLButtonAttributes } from "svelte/elements";
   import * as Popover from "../popover";
-  import { Progress } from "../progress";
   import { Separator } from "../separator";
 
+  type TriggerButton = Pick<
+    HTMLButtonAttributes,
+    | "onclick"
+    | "onkeydown"
+    | "disabled"
+    | "type"
+    | "aria-haspopup"
+    | "aria-expanded"
+    | "aria-controls"
+  >;
+
   let {
-    percent,
     usedLabel,
     limitLabel,
-    rows = [],
-    label = "Context window breakdown",
-    class: className = "",
+    rows,
+    label,
+    class: className,
+    selected,
+    triggerClass,
     children,
+    indicator,
   }: {
-    percent?: number;
-    usedLabel: string;
+    usedLabel?: string;
     limitLabel?: string;
-    rows?: { label: string; value: string }[];
-    label?: string;
-    class?: string;
-    children: Snippet;
+    rows: { label: string; value: string }[];
+    label: string;
+    class: string;
+    selected: boolean;
+    triggerClass: string;
+    children: Snippet<[Snippet]>;
+    indicator: Snippet;
   } = $props();
 </script>
 
 <Popover.Root>
-  <Popover.Trigger>
+  <Popover.Trigger openOnHover openDelay={150}>
     {#snippet child({ props })}
-      <button
-        type="button"
-        {...props}
-        aria-label={label}
-        class={[
-          "inline-flex min-w-0 items-center rounded-sm text-left transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-          className,
-        ]}
-      >
-        {@render children()}
-      </button>
+      {@const {
+        onclick,
+        onkeydown,
+        disabled,
+        type,
+        "aria-haspopup": hasPopup,
+        "aria-expanded": expanded,
+        "aria-controls": controls,
+        ...hoverAnchor
+      } = props as typeof props & TriggerButton}
+      <!-- Track hover over the whole card without intercepting agent selection. -->
+      <div {...hoverAnchor} class={className} data-selected={selected ? "true" : undefined}>
+        {#snippet trigger()}
+          <button
+            {type}
+            {disabled}
+            {onclick}
+            {onkeydown}
+            aria-label={label}
+            aria-haspopup={hasPopup}
+            aria-expanded={expanded}
+            aria-controls={controls}
+            class={[
+              "relative z-10 rounded-control text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+              triggerClass,
+            ]}
+          >
+            {@render indicator()}
+          </button>
+        {/snippet}
+        {@render children(trigger)}
+      </div>
     {/snippet}
   </Popover.Trigger>
   <Popover.Content
     data-ai-element="context"
+    aria-label={label}
     align="end"
-    sideOffset={6}
-    class="flex w-60 flex-col gap-2.5 rounded-float border-0 bg-surface p-3 text-small shadow-float ring-1 ring-border/70"
+    sideOffset={0}
+    collisionPadding={8}
+    class="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-2.5 rounded-float border-0 bg-surface p-3 text-small tabular-nums shadow-float ring-1 ring-border/70"
   >
-    <div class="flex items-center justify-between gap-2">
-      <span class="font-medium text-ink">Context window</span>
-      <span class="font-mono text-tiny text-muted tabular-nums">
-        {usedLabel}{#if limitLabel}
-          / {limitLabel}{/if}
-      </span>
-    </div>
-    {#if percent !== undefined}
-      <Progress
-        value={Math.max(0, Math.min(100, percent))}
-        max={100}
-        aria-label="Context used"
-        class={[
-          "h-1.5 bg-active",
-          percent >= 90
-            ? "[&_[data-slot=progress-indicator]]:bg-negative"
-            : percent >= 70
-              ? "[&_[data-slot=progress-indicator]]:bg-working"
-              : "[&_[data-slot=progress-indicator]]:bg-accent",
-        ]}
-      />
+    {#if usedLabel}
+      <div class="flex flex-wrap items-center justify-between gap-x-2">
+        <span class="font-medium text-ink">Context window</span>
+        <span class="font-mono text-tiny text-muted"
+          >{usedLabel}{limitLabel ? ` / ${limitLabel}` : ""}</span
+        >
+      </div>
     {/if}
     {#if rows.length}
-      <Separator class="bg-rule" />
-      <div class="grid gap-1">
+      {#if usedLabel}<Separator class="bg-rule" />{/if}
+      <dl class="grid gap-1">
         {#each rows as row (row.label)}
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-muted">{row.label}</span>
-            <span class="font-mono text-ink tabular-nums">{row.value}</span>
+          <div class="flex items-baseline justify-between gap-x-3">
+            <dt class="text-muted">{row.label}</dt>
+            <dd class="min-w-0 text-right font-mono wrap-anywhere text-ink">{row.value}</dd>
           </div>
         {/each}
-      </div>
+      </dl>
     {/if}
   </Popover.Content>
 </Popover.Root>

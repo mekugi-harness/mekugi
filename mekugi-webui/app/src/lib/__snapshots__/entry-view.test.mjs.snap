@@ -12,8 +12,8 @@ exports[`transcript shows approval independently of command completion 1`] = `
 
 exports[`roster renders the current action and edit counts for each agent 1`] = `
 [
-  "parser Working: Reading 1 file +7 −2",
-  "tests Working: Spawning parser +3 −5",
+  "parser +7 −2 Working: Reading 1 file",
+  "tests +3 −5 Working: Spawning parser",
 ]
 `;
 

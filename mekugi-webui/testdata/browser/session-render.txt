@@ -5,6 +5,21 @@ Shell composer
 Shell command on Release workstation
 Shell on Release workstation
 
+Agent usage
+- dialog "Context breakdown for main":
+  - text: Context window 27.2k / 272.0k
+  - separator
+  - term: Input
+  - definition: 84.8k+
+  - term: Output
+  - definition: 3.6k+
+  - term: Cost
+  - definition: $0.42+
+  - term: Throughput
+  - definition: 28.4 tok/s
+  - term: Turns
+  - definition: "3"
+
 Session metrics
 Started: 2026-08-25 09:30
 Turns: 3
