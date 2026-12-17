@@ -14,6 +14,7 @@ export const buttonVariants = tv(
           "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
         ghost:
           "hover:bg-ui-muted hover:text-foreground dark:hover:bg-ui-muted/50 aria-pressed:bg-ui-muted aria-pressed:text-foreground aria-expanded:bg-ui-muted aria-expanded:text-foreground",
+        warning: "bg-warning-tint text-warning-ink hover:bg-warning-edge",
         destructive:
           "bg-destructive/10 hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/20 text-destructive focus-visible:border-destructive/40 dark:hover:bg-destructive/30",
         "quiet-danger": "text-destructive hover:bg-ui-muted dark:hover:bg-ui-muted/50",

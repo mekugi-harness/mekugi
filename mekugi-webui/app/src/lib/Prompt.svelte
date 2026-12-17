@@ -10,7 +10,7 @@
   import { semantic, questionDraft, questionAnswers } from "./semantic.svelte";
   import Tag from "./ui/Tag.svelte";
   import Button from "./ui/Button.svelte";
-  import { input } from "./ui/styles";
+  import { input, type Variant } from "./ui/styles";
 
   let {
     item,
@@ -156,6 +156,11 @@
   const radio = "mt-[3px] flex-none accent-accent";
   const written = "my-2 mb-3 grid gap-2";
   const answerBox = `${input} resize-y`;
+  const approvalVariants = {
+    accept: "primary",
+    acceptForSession: "warning",
+    decline: "danger",
+  } satisfies Record<Approval["choices"][number]["decision"], Variant>;
 </script>
 
 <article
@@ -195,7 +200,7 @@
             {disabled}></textarea>
         </label>
         <div class="mt-3 flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" size="lg" {disabled}>Deny</Button>
+          <Button type="submit" variant="danger" size="lg" {disabled}>Deny</Button>
           <Button size="lg" onclick={() => (promptState.deny = undefined)} {disabled}>Cancel</Button
           >
         </div>
@@ -204,6 +209,7 @@
       <div class="mt-3 flex flex-wrap gap-2">
         {#each approval.choices as choice}
           <Button
+            variant={approvalVariants[choice.decision]}
             size="lg"
             {disabled}
             onclick={() => {
