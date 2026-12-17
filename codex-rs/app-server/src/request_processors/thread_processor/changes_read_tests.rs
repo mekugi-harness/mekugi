@@ -962,32 +962,18 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
 
 #[test]
 fn retained_ui_spec_follows_its_capture_not_the_current_file() {
-    use codex_app_server_protocol::UiElement;
-    use codex_app_server_protocol::UiSpec;
-    use codex_app_server_protocol::UiTextProps;
     use serde_json::json;
 
     let ws = tempfile::tempdir().unwrap();
     let dir = ws.path().join("history");
     let path = ws.path().join("report");
-    let spec = UiSpec {
-        version: 1,
-        root: "body".into(),
-        elements: [(
-            "body".into(),
-            UiElement::Text {
-                props: UiTextProps {
-                    body: "First edit".into(),
-                    muted: None,
-                    mono: None,
-                },
-                children: None,
-            },
-        )]
-        .into(),
-        state: None,
-        fallback_text: Some("Report".into()),
-    };
+    let spec = json!({
+        "version": 1, "root": "body", "fallbackText": "Report",
+        "elements": {
+            "body": {"type": "Text", "props": {"body": "First edit"}, "children": ["graph"]},
+            "graph": {"type": "Chart", "props": {"title": "History"}}
+        }
+    });
     let store = ChangeHistoryStore::open(&dir).unwrap();
     let stage = |content: &[u8]| {
         store
@@ -1000,7 +986,7 @@ fn retained_ui_spec_follows_its_capture_not_the_current_file() {
             "first",
             FileState::Missing,
             first.clone(),
-            Some(serde_json::to_value(&spec).unwrap()),
+            Some(spec.clone()),
         ),
         ("next", first, stage(b"later\n"), None),
     ] {
@@ -1053,10 +1039,16 @@ fn retained_ui_spec_follows_its_capture_not_the_current_file() {
         let cursor = parse_cursor(latest.next_cursor.as_deref().unwrap()).unwrap();
         let earlier = read(params, Some(cursor));
         assert_eq!(earlier.changes[0].item_id, "first");
-        assert_eq!(earlier.files[0].ui_spec.as_ref(), Some(&spec));
+        assert_eq!(
+            serde_json::to_value(&earlier.files[0]).unwrap()["uiSpec"],
+            spec
+        );
     }
     let detail = read(json!({"threadId":"thread","itemId":"first"}), None);
-    assert_eq!(detail.files[0].ui_spec, Some(spec));
+    assert_eq!(
+        serde_json::to_value(&detail.files[0]).unwrap()["uiSpec"],
+        spec
+    );
     assert!(detail.files[0].unified_diff.contains("+captured"));
     let composed = read(json!({"threadId":"thread"}), None);
     assert_eq!(composed.files[0].ui_spec, None);

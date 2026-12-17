@@ -13,11 +13,10 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export_to = "v2/")]
 pub struct UiSpec {
-    #[ts(type = "1")]
-    #[schemars(range(min = 1, max = 1))]
+    /// Version 1 uses the core catalog. Clients fall back for other versions.
     pub version: u32,
     pub root: String,
-    pub elements: BTreeMap<String, UiElement>,
+    pub elements: BTreeMap<String, UiResponseElement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub state: Option<BTreeMap<String, Value>>,
@@ -39,9 +38,30 @@ impl UiSpec {
     }
 }
 
-// Keep the producer schema closed while preserving additional element kinds
-// from newer records for WebUI registries. Never admit malformed core props
-// as an extension with the same name.
+/// Responses preserve unknown catalog entries from retained edits without
+/// allowing malformed built-in props to masquerade as extensions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(untagged)]
+#[ts(untagged, export_to = "v2/")]
+pub enum UiResponseElement {
+    Core(UiElement),
+    Extension(UiExtensionElement),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct UiExtensionElement {
+    #[serde(rename = "type", deserialize_with = "extension_name")]
+    #[ts(rename = "type")]
+    #[schemars(schema_with = "extension_name_schema")]
+    kind: String,
+    props: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    children: Option<Vec<String>>,
+}
+
 macro_rules! ui_catalog {
     ($($kind:ident => $props:ident),+ $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
@@ -56,16 +76,20 @@ macro_rules! ui_catalog {
                     children: Option<Vec<String>>,
                 },
             )+
-            #[serde(untagged)]
-            #[schemars(skip)]
-            #[ts(skip)]
-            Unsupported {
-                #[serde(rename = "type", deserialize_with = "extension_name")]
-                kind: String,
-                props: BTreeMap<String, Value>,
-                #[serde(default, skip_serializing_if = "Option::is_none")]
-                children: Option<Vec<String>>,
-            },
+        }
+
+        // Reserve the same names in the exported schema and the decoder.
+        #[cfg(test)]
+        fn extension_name_schema(
+            generator: &mut schemars::r#gen::SchemaGenerator,
+        ) -> schemars::schema::Schema {
+            let mut name = generator.subschema_for::<String>().into_object();
+            let core = schemars::schema::SchemaObject {
+                enum_values: Some(vec![$(Value::from(stringify!($kind))),+]),
+                ..Default::default()
+            };
+            name.subschemas().not = Some(Box::new(core.into()));
+            name.into()
         }
 
         fn extension_name<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {

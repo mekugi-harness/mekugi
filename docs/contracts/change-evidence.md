@@ -28,7 +28,9 @@ even when that endpoint has no spec. The attachment does not replace the
 patch or alter undo data.
 
 The server omits malformed specs and specs over 512 KiB of encoded JSON
-so presentation cannot consume an entire capture page. For an unsupported
+so presentation cannot consume an entire capture page. It preserves unknown
+element types and version numbers in otherwise valid specs. Extensions
+cannot reuse a core type name to bypass its required props. For an unsupported
 element, clients use the spec's `fallbackText` first, then the element's
 `props.title` if available.
 

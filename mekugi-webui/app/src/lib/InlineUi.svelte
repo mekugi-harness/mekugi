@@ -12,7 +12,7 @@
 
   // Only these components may render transcript data. Additional browser-only
   // components register here, not in stream handling or the persisted item.
-  const registry = {
+  const core = {
     Card: UiElementView,
     Stack: UiElementView,
     Collapsible: UiElementView,
@@ -24,6 +24,12 @@
     KeyValue: UiElementView,
     Table: UiElementView,
   } satisfies ComponentRegistry & Record<UiElement["type"], unknown>;
+
+  const registry = { ...core } satisfies ComponentRegistry;
+  type ResponseElement = NonNullable<UiSpec["elements"][string]>;
+  function isCore(node: ResponseElement): node is UiElement {
+    return Object.hasOwn(core, node.type);
+  }
 
   // json-render also supports dynamic expressions, actions, repeats and
   // visibility. Admit only literal data and the edges of this read-only spec.
@@ -39,10 +45,15 @@
   // from an older peer must not break unrelated siblings or the raw edit.
   const text = (value: unknown) => typeof value === "string";
   const strings = (value: unknown) => Array.isArray(value) && value.every(text);
-  function readable(node: UiElement): boolean {
-    const { type, props } = node;
+  function readable(node: ResponseElement): boolean {
+    const props = node.props;
     if (!props || typeof props !== "object" || Array.isArray(props) || !literal(props))
       return false;
+    if (!isCore(node)) return true;
+    return readableCore(node);
+  }
+
+  function readableCore({ type, props }: UiElement): boolean {
     if ("tone" in props && props.tone != null && !text(props.tone)) return false;
     switch (type) {
       case "Card":
@@ -134,7 +145,7 @@
   const tree = $derived(renderSpec(spec, fallback));
 </script>
 
-<div class="col-span-full my-1 min-w-0 wrap-anywhere text-small text-ink">
+<div class="col-span-full my-2 min-w-0 wrap-anywhere text-base text-ink">
   {#if tree}
     <StateProvider>
       <ActionProvider>

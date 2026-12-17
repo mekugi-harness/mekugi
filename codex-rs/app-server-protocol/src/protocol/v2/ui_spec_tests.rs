@@ -30,8 +30,9 @@ fn core_props_are_closed_but_future_elements_round_trip() {
     let parsed: UiSpec = serde_json::from_value(spec.clone()).unwrap();
     assert!(matches!(
         parsed.elements["more"],
-        UiElement::Unsupported { .. }
+        UiResponseElement::Extension(_)
     ));
+    assert!(serde_json::from_value::<UiElement>(spec["elements"]["more"].clone()).is_err());
     assert_eq!(serde_json::to_value(parsed).unwrap(), spec);
     for bad in [
         json!({"type":"CheckItem", "props":{"label":"x","status":"unknown"}}),
@@ -39,27 +40,36 @@ fn core_props_are_closed_but_future_elements_round_trip() {
         json!({"type":"Text", "props":{"body":"x","action":"run"}}),
         json!({"type":"Card", "props":{}, "children":[]}),
     ] {
-        assert!(serde_json::from_value::<UiElement>(bad).is_err());
+        assert!(serde_json::from_value::<UiResponseElement>(bad).is_err());
     }
 }
 
 #[test]
 fn live_history_and_rollout_preserve_the_same_per_file_spec_and_patch() {
-    let spec =
-        json!({"version":1,"root":"a","elements":{"a":{"type":"Text","props":{"body":"Note"}}}});
+    let spec = json!({
+        "version": 1, "root": "a", "fallbackText": "Note",
+        "elements": {
+            "a": {"type": "Text", "props": {"body": "Note"}, "children": ["extra"]},
+            "extra": {"type": "Chart", "props": {"points": [2, 5]}},
+        }
+    });
+    let mut future = spec.clone();
+    future["version"] = json!(2);
     let changes: std::collections::HashMap<
         std::path::PathBuf,
         codex_protocol::protocol::FileChange,
     > = serde_json::from_value(json!({
         "a": {"type":"update", "unified_diff":"+hello", "move_path":null, "uiSpec":spec},
         "b": {"type":"add", "content":"legacy"},
-        "c": {"type":"delete", "content":"old", "uiSpec":{"version":1}}
+        "c": {"type":"delete", "content":"old", "uiSpec":{"version":1}},
+        "d": {"type":"add", "content":"future", "uiSpec":future}
     }))
     .unwrap();
     let expected = json!([
         {"path":"a","kind":{"type":"update","move_path":null},"diff":"+hello","uiSpec":spec},
         {"path":"b","kind":{"type":"add"},"diff":"legacy"},
-        {"path":"c","kind":{"type":"delete"},"diff":"old"}
+        {"path":"c","kind":{"type":"delete"},"diff":"old"},
+        {"path":"d","kind":{"type":"add"},"diff":"future","uiSpec":future}
     ]);
     let patch = EventMsg::PatchApplyUpdated(PatchApplyUpdatedEvent {
         call_id: "id".into(),
