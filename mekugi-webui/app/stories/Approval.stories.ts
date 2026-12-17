@@ -27,6 +27,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+function expectTone(button: HTMLElement, token: string) {
+  const style = getComputedStyle(button);
+  const expected = style.getPropertyValue(token).trim();
+  expect(CSS.supports("color", expected)).toBe(true);
+  const swatch = document.createElement("span");
+  swatch.style.color = expected;
+  document.body.append(swatch);
+  const swatchColor = getComputedStyle(swatch).color;
+  swatch.remove();
+  expect(style.color).toBe(swatchColor);
+}
+
 export const Decisions: Story = {
   async play({ canvas }) {
     const once = canvas.getByRole("button", { name: "Allow once" });
@@ -36,11 +48,21 @@ export const Decisions: Story = {
     const colors = [once, session, deny].map((button) => getComputedStyle(button).backgroundColor);
     expect(new Set(colors).size).toBe(3);
     expect(colors).not.toContain("rgba(0, 0, 0, 0)");
+    expectTone(once, "--pill-warning-ink");
+    expectTone(session, "--destructive");
+    expectTone(deny, "--live-ink");
     await userEvent.tab();
     await expect(once).toHaveFocus();
     await userEvent.tab();
     await expect(session).toHaveFocus();
     await userEvent.tab();
     await expect(deny).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      canvas.getByRole("textbox", { name: "Reason for denial (optional)" }),
+    ).toBeVisible();
+    expectTone(canvas.getByRole("button", { name: "Deny" }), "--live-ink");
+    await userEvent.click(canvas.getByRole("button", { name: "Cancel" }));
+    await expect(canvas.getByRole("button", { name: "Allow once" })).toBeVisible();
   },
 };

@@ -157,9 +157,9 @@
   const written = "my-2 mb-3 grid gap-2";
   const answerBox = `${input} resize-y`;
   const approvalVariants = {
-    accept: "primary",
-    acceptForSession: "warning",
-    decline: "danger",
+    accept: "warning",
+    acceptForSession: "danger",
+    decline: "safe",
   } satisfies Record<Approval["choices"][number]["decision"], Variant>;
 </script>
 
@@ -200,7 +200,7 @@
             {disabled}></textarea>
         </label>
         <div class="mt-3 flex flex-wrap gap-2">
-          <Button type="submit" variant="danger" size="lg" {disabled}>Deny</Button>
+          <Button type="submit" variant="safe" size="lg" {disabled}>Deny</Button>
           <Button size="lg" onclick={() => (promptState.deny = undefined)} {disabled}>Cancel</Button
           >
         </div>

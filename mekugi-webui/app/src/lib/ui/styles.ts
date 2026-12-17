@@ -3,7 +3,14 @@
 // (margins, flex placement) but never restyle what a recipe sets, since two
 // utilities for one property have no reliable order.
 
-export type Variant = "default" | "primary" | "warning" | "danger" | "quiet" | "quiet-danger";
+export type Variant =
+  | "default"
+  | "primary"
+  | "warning"
+  | "danger"
+  | "safe"
+  | "quiet"
+  | "quiet-danger";
 export type Shape = "text" | "icon" | "round";
 export type Size = "sm" | "md" | "lg";
 
@@ -14,6 +21,7 @@ export const buttonVariant = {
   primary: "default",
   warning: "warning",
   danger: "destructive",
+  safe: "safe",
   quiet: "ghost",
   "quiet-danger": "quiet-danger",
 } as const;
