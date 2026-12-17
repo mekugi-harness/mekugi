@@ -102,6 +102,7 @@ pub(crate) struct Watch {
 
 pub(crate) struct Pending {
     slots: Vec<Slot>,
+    mutation_start: Arc<()>,
     owner: Weak<Session>,
     turn: String,
 }
@@ -315,21 +316,52 @@ impl History {
 
     fn reserve(&mut self, observation: Observation, owner: Weak<Session>) -> Pending {
         let turn = observation.operation.metadata.turn_id.clone();
-        Pending {
-            slots: vec![self.enqueue(Some(observation))],
-            owner,
-            turn,
-        }
+        self.reserve_pending(Some(observation), owner, turn)
     }
 
     fn reserve_fs(&mut self, owner: Weak<Session>, turn: String) -> Pending {
         // No retained observation may escape while an admitted filesystem
         // operation can still roll back, even before it samples its own end.
+        self.reserve_pending(None, owner, turn)
+    }
+
+    fn reserve_pending(
+        &mut self,
+        observation: Option<Observation>,
+        owner: Weak<Session>,
+        turn: String,
+    ) -> Pending {
+        let slot = self.enqueue(observation);
         Pending {
-            slots: vec![self.enqueue(None)],
+            mutation_start: Arc::clone(&slot.id),
+            slots: vec![slot],
             owner,
             turn,
         }
+    }
+
+    fn after_review(&mut self, pending: &mut Pending, before_grant: Option<(Operation, Files)>) {
+        if let Some((operation, files)) = before_grant
+            && let Some(observation) = self.observe(operation, files)
+        {
+            // Keep the last pre-mutation image in chronology. The admission
+            // barrier still protects publication while the cell can roll back.
+            self.reserve(observation, pending.owner.clone()).release();
+        }
+        let boundary = self.enqueue(None);
+        pending.mutation_start = Arc::clone(&boundary.id);
+        pending.slots.push(boundary);
+    }
+
+    fn mutation_observations<'a>(
+        &'a mut self,
+        pending: &Pending,
+    ) -> impl Iterator<Item = &'a mut Observation> + use<'a> {
+        let start = Arc::clone(&pending.mutation_start);
+        self.queue
+            .iter_mut()
+            .skip_while(move |queued| !Arc::ptr_eq(&start, &queued.id))
+            .filter_map(|queued| queued.observation.as_mut())
     }
 
     fn rollback(
@@ -343,23 +375,7 @@ impl History {
             .map(|file| (file.abs_path.as_path(), file))
             .collect::<BTreeMap<_, _>>();
         let mut warnings = BTreeMap::<PathBuf, String>::new();
-        let mut found = false;
-        for queued in &mut self.queue {
-            if pending
-                .slots
-                .iter()
-                .any(|slot| Arc::ptr_eq(&slot.id, &queued.id))
-            {
-                // This slot can have observed another operation's surviving
-                // change too. Apply the inverse; don't discard its snapshot.
-                found = true;
-            }
-            if !found {
-                continue;
-            }
-            let Some(observation) = &mut queued.observation else {
-                continue;
-            };
+        for observation in self.mutation_observations(pending) {
             observation.changes = observation
                 .changes
                 .iter()
@@ -367,6 +383,11 @@ impl History {
                     let Some(file) = files.get(change.path.as_path()) else {
                         return Some(change.clone());
                     };
+                    // A present image cannot include a deletion. The helper
+                    // may not have performed it yet even after grant dispatch.
+                    if matches!(file.after, FileState::Missing) && change.after.is_some() {
+                        return Some(change.clone());
+                    }
                     match without_rollback_effect(store, file, change.after.as_ref()) {
                         Ok(after) => Some(Change {
                             after,
@@ -409,6 +430,48 @@ impl History {
                 )
             })
             .collect()
+    }
+
+    // An executor unlink captures the directory link, never its children.
+    // Reconcile only images hidden by that link in this mutation interval.
+    fn restore_alias(
+        &mut self,
+        pending: &Pending,
+        directory: &Path,
+        evidence: &[FileEvidence],
+    ) -> anyhow::Result<()> {
+        let restored = evidence.iter().any(|file| {
+            file.before.entry_kind() == Some(&EntryKind::Symlink)
+                && directory.ancestors().any(|part| {
+                    part == file.abs_path
+                        || (part.file_name() == file.abs_path.file_name()
+                            && part.parent().and_then(|p| p.canonicalize().ok()).as_deref()
+                                == file.abs_path.parent())
+                })
+        });
+        if !restored {
+            return Ok(());
+        }
+        // The link's return proves visibility, not authorship of any
+        // intervening edits. Restore the previous comparison image; the
+        // next boundary will report any real outside edit separately.
+        let target = directory.canonicalize()?;
+        let mut restored_files = Files::new();
+        for observation in self.mutation_observations(pending) {
+            for change in Arc::make_mut(&mut observation.changes) {
+                if change.path.parent() == Some(target.as_path())
+                    && change.after.is_none()
+                    && let Some(before) = &change.before
+                {
+                    change.after = Some(before.clone());
+                    restored_files.insert(change.path.clone(), before.clone());
+                }
+            }
+        }
+        for (path, image) in restored_files {
+            self.files.entry(path).or_insert(image);
+        }
+        Ok(())
     }
 
     // Assign durable sequence only from the decided prefix. Returning on an
@@ -706,6 +769,46 @@ impl Session {
         None
     }
 
+    /// The helper is still paused after an approval request; take the last
+    /// pre-mutation sample before letting its pending operation resume.
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn mark_reviewed_task_mutation(
+        self: &Arc<Self>,
+        watch: Option<Watch>,
+    ) -> Option<Watch> {
+        let mut watch = watch?;
+        if watch.journal.is_none() {
+            return Some(watch);
+        }
+        let turn = watch.operation.metadata.turn_id.clone();
+        let boundary = self.ledger_boundary(&watch.operation.metadata.workspace_root, turn.clone());
+        let observer = self.services.task_ledger.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut history = observer.0.history.lock().unwrap_or_else(|e| e.into_inner());
+            let (before_grant, error) = match snapshot(&boundary) {
+                Ok(files) => (Some((boundary, files)), None),
+                Err(error) => (None, Some(error)),
+            };
+            if let Some(journal) = &mut watch.journal {
+                history.after_review(journal, before_grant);
+            }
+            (watch, error)
+        })
+        .await;
+        match result {
+            Ok((watch, error)) => {
+                if let Some(error) = error {
+                    self.ledger_error(&turn, error).await;
+                }
+                Some(watch)
+            }
+            Err(error) => {
+                self.ledger_error(&turn, error).await;
+                None
+            }
+        }
+    }
+
     #[tracing::instrument(skip_all)]
     pub(crate) async fn finish_task_ledger(
         self: &Arc<Self>,
@@ -769,6 +872,18 @@ impl Session {
         let store_dir = self.change_history_dir().to_path_buf();
         let _ = tokio::spawn(async move {
             let rollback = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                if let Some(directory) = directory.as_deref()
+                    && evidence
+                        .iter()
+                        .any(|file| file.before.entry_kind() == Some(&EntryKind::Symlink))
+                {
+                    observer
+                        .0
+                        .history
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .restore_alias(&pending, directory, &evidence)?;
+                }
                 let evidence = evidence
                     .into_iter()
                     .filter(|file| {

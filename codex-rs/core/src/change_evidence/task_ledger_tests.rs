@@ -486,6 +486,126 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
     Ok(())
 }
 
+#[test]
+fn task_ledger_removal_rollback_preserves_updates_while_approval_waits() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let tasks = temp.path().canonicalize()?.join("agent-work");
+    fs::create_dir(&tasks)?;
+    let op = |id| {
+        let mut op = operation(&temp.path().join("history"), id, "turn");
+        op.task_directory = Some(tasks.clone());
+        op
+    };
+    let path = tasks.join("codex-example-2.json");
+    let mut value = serde_json::json!({
+        "title":"Shipment","status":"active","cwd":tasks,"note":"Pending","lines":[]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&value)?)?;
+    let mut history = History::default();
+    let initial = op("open");
+    history.establish_baseline(&initial, &snapshot(&initial)?)?;
+    let store = ChangeHistoryStore::open_existing(&initial.store_dir)?;
+
+    let mut removal = op("fs:remove-after-approval");
+    removal.metadata.source_kind = ChangeSourceKind::AgentFs;
+    let removal = history.begin(removal);
+    let mut pending = history.reserve_fs(Weak::new(), "turn".into());
+    let notes = ["Checking shipment", "Tracking confirmed", "Delivered"];
+    for (index, note) in notes.into_iter().enumerate() {
+        if index == 2 {
+            let before_grant = op("approval-granted");
+            let files = snapshot(&before_grant)?;
+            history.after_review(&mut pending, Some((before_grant, files)));
+        }
+        // Two distinct states during the approval wait, and one after
+        // grant dispatch but before the helper actually removes the file.
+        let shell = history.begin(op(note));
+        value["note"] = note.into();
+        fs::write(&path, serde_json::to_vec_pretty(&value)?)?;
+        let observed = history
+            .observe(shell.operation, snapshot(&initial)?)
+            .unwrap();
+        history.reserve(observed, Weak::new()).release();
+        drop(shell.lifetime);
+        assert!(
+            history.drain().is_empty(),
+            "the admission barrier still holds chronology"
+        );
+    }
+
+    let before = snapshot(&initial)?;
+    let image = &before[&path];
+    let deletion = FileEvidence {
+        ui_spec: None,
+        abs_path: path.clone(),
+        rel_path: path.display().to_string(),
+        kind: FileChangeKind::Delete,
+        before: store.stage_blob(
+            image.bytes.as_ref(),
+            EntryKind::Regular { mode: image.mode },
+        )?,
+        after: FileState::Missing,
+        coverage: CoverageStatus::Complete,
+        scope: ChangeScope::TaskLedger,
+        moved_from: None,
+    };
+    fs::remove_file(&path)?;
+    let observed = history
+        .observe(removal.operation, snapshot(&initial)?)
+        .unwrap();
+    pending
+        .slots
+        .append(&mut history.reserve(observed, Weak::new()).slots);
+    drop(removal.lifetime);
+    store.rollback_captured(&codex_change_history::CapturedEvidence {
+        files: vec![deletion.clone()],
+        ..Default::default()
+    })?;
+    assert_eq!(fs::read(&path)?, image.bytes.as_ref());
+    assert!(
+        history
+            .rollback(&pending, Some(&store), &[deletion])
+            .is_empty()
+    );
+    pending.release();
+    let records = history
+        .drain()
+        .into_iter()
+        .map(|(_, result)| result)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(records.len(), notes.len());
+    for (record, note) in records.iter().zip(notes) {
+        assert!(record.incomplete.is_none());
+        assert_eq!(record.files.len(), 1);
+        assert_eq!(
+            record.files[0].ui_spec.as_ref().unwrap()["elements"]["task"]["props"]["subtitle"],
+            note
+        );
+        let FileSnapshot::Present(bytes) =
+            store.read_file_state(&record.id, &record.files[0].after)?
+        else {
+            anyhow::bail!("the rolled-back removal must not publish a deletion");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes)?["note"],
+            note
+        );
+    }
+    assert!(
+        records
+            .windows(2)
+            .all(|pair| pair[0].files[0].after == pair[1].files[0].before)
+    );
+    let mut reopened = History::default();
+    reopened.establish_baseline(&initial, &snapshot(&initial)?)?;
+    assert!(
+        reopened
+            .observe(op("reopen"), snapshot(&initial)?)
+            .is_none()
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn task_ledger_aliases_resolve_only_the_directory() -> anyhow::Result<()> {
@@ -514,5 +634,70 @@ fn task_ledger_aliases_resolve_only_the_directory() -> anyhow::Result<()> {
     fs::remove_file(&directory)?;
     fs::create_dir(&directory)?;
     assert!(!op.is_task_file(&file));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn task_ledger_rolled_back_directory_link_is_not_a_task_deletion() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let target = root.join("durable");
+    let alias = root.join("agent-work");
+    fs::create_dir(&target)?;
+    std::os::unix::fs::symlink(&target, &alias)?;
+    let first = target.join("codex-example.json");
+    let second = target.join("codex-example-2.json");
+    fs::write(&first, b"unchanged")?;
+    fs::write(&second, b"initial")?;
+    let op = |id| {
+        let mut op = operation(&root.join("store"), id, "turn");
+        op.task_directory = Some(alias.clone());
+        op
+    };
+    let mut history = History::default();
+    let open = op("open");
+    history.establish_baseline(&open, &snapshot(&open)?)?;
+    let store = ChangeHistoryStore::open_existing(&open.store_dir)?;
+    for concurrent_edit in [false, true] {
+        let link = FileEvidence {
+            ui_spec: None,
+            abs_path: alias.clone(),
+            rel_path: alias.display().to_string(),
+            kind: FileChangeKind::Delete,
+            before: store.stage_blob(target.as_os_str().as_encoded_bytes(), EntryKind::Symlink)?,
+            after: FileState::Missing,
+            coverage: CoverageStatus::Complete,
+            scope: ChangeScope::External,
+            moved_from: None,
+        };
+        let mut pending = history.reserve_fs(Weak::new(), "turn".into());
+        fs::remove_file(&alias)?;
+        let hidden = history.observe(op("unlink"), snapshot(&open)?).unwrap();
+        pending
+            .slots
+            .append(&mut history.reserve(hidden, Weak::new()).slots);
+        if concurrent_edit {
+            fs::write(&second, b"updated")?;
+        }
+        let undo = codex_change_history::CapturedEvidence {
+            files: vec![link],
+            ..Default::default()
+        };
+        store.rollback_captured(&undo)?;
+        history.restore_alias(&pending, &alias, &undo.files)?;
+        pending.release();
+        assert!(history.drain().is_empty());
+        assert_eq!(store.list_entries()?.len(), 1);
+        if concurrent_edit {
+            let mut external = op("outside");
+            external.metadata.summary = Some("ledger external".into());
+            let record = settle(&mut history, external, snapshot(&open)?)?;
+            assert_eq!(record.files.len(), 1);
+            assert_eq!(record.files[0].abs_path, second);
+            assert_eq!(record.files[0].kind, FileChangeKind::Modify);
+        }
+        assert!(history.observe(op("next"), snapshot(&open)?).is_none());
+    }
     Ok(())
 }

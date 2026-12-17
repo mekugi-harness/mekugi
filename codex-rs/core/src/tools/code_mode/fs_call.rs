@@ -122,7 +122,7 @@ pub(super) async fn execute(
     }
     // Once admitted, wait for both endpoints even if V8 stops observing the
     // promise. Reads and approval waits can still be abandoned immediately.
-    let watch = session
+    let mut watch = session
         .watch_task_ledger(
             &step,
             capture.then_some((
@@ -153,6 +153,10 @@ pub(super) async fn execute(
             {
                 return Ok(json!({"error": {"code": "EACCES", "message": message}}));
             }
+            if cancellation.is_cancelled() {
+                return Err("fs call cancelled".into());
+            }
+            watch = session.mark_reviewed_task_mutation(watch).await;
             if cancellation.is_cancelled() {
                 return Err("fs call cancelled".into());
             }
