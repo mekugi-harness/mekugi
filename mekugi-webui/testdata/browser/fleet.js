@@ -154,6 +154,13 @@ async (page) => {
   await button("Manage machines", nav).click();
   const saved = page.getByRole("dialog", { name: "Settings" });
   const actions = button("Actions for Runner", saved);
+  const runner = saved.getByRole("listitem").filter({
+    has: page.getByRole("button", { name: "Actions for Runner", exact: true }),
+  });
+  const status = await runner.getByText("Connected", { exact: true }).boundingBox();
+  const ellipsis = await actions.boundingBox();
+  check(Math.abs(status.y + status.height / 2 - ellipsis.y - ellipsis.height / 2) < 1,
+    "Machine status and action menu are not aligned in the first row");
   await capture("Saved machines", saved.getByRole("list"));
   await actions.press("Enter");
   const menu = page.getByRole("menu", { name: "Actions for Runner" });

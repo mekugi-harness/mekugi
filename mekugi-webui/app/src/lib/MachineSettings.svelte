@@ -71,7 +71,7 @@
         {@const Status =
           state.tone === "open" ? CircleCheck : state.tone === "alert" ? TriangleAlert : Clock}
         <li class="grid grid-cols-1 gap-1.5 border-t border-rule px-1 py-2.5">
-          <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1">
+          <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5">
             <Monitor aria-hidden="true" size={15} strokeWidth={1.65} class="text-muted" />
             <strong class="truncate font-[530]" title={machine.label}>{machine.label}</strong>
             <span
@@ -90,7 +90,6 @@
                   <Button
                     variant="quiet"
                     shape="icon"
-                    class="row-span-2"
                     data-machine={machine.id}
                     label="Actions for {machine.label}"
                     {...props}
