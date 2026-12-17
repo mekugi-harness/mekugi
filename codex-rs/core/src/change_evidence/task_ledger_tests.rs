@@ -65,8 +65,8 @@ fn settle(
 ) -> anyhow::Result<ChangeRecord> {
     let observation = history.observe(operation, files).unwrap();
     let pending = history.reserve(observation, Weak::new());
-    pending.finish(Disposition::Commit);
-    Ok(history.drain().pop().unwrap().1?.unwrap())
+    pending.release();
+    history.drain().pop().unwrap().1
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn task_ledger_rollback_does_not_reappear_as_an_external_change() -> anyhow::Res
             .rollback(&pending, Some(&store), &[change])
             .is_empty()
     );
-    pending.finish(Disposition::RolledBack);
+    pending.release();
     assert!(history.drain().is_empty());
     assert!(
         history
@@ -209,15 +209,15 @@ fn task_ledger_overlaps_publish_in_observation_order_after_reopen() -> anyhow::R
 
     // The second shell finishes publication first. It cannot block or
     // expose an edit before the first shell settles.
-    second.finish(Disposition::Commit);
+    second.release();
     assert!(history.drain().is_empty());
     let store = ChangeHistoryStore::open_existing(dir.path())?;
     assert_eq!(store.list_entries()?.len(), 1);
-    first.finish(Disposition::Commit);
+    first.release();
     let records = history
         .drain()
         .into_iter()
-        .map(|(_, result)| result.map(Option::unwrap))
+        .map(|(_, result)| result)
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(records.len(), 2);
     assert!(records[0].sequence < records[1].sequence);
@@ -247,12 +247,12 @@ fn task_ledger_abandoned_observation_does_not_strand_ready_successor() -> anyhow
     let abandoned = history.reserve(abandoned, Weak::new());
     let next = history.observe(op("next"), task_files(b"C")).unwrap();
     let next = history.reserve(next, Weak::new());
-    next.finish(Disposition::Commit);
+    next.release();
     assert!(history.drain().is_empty());
     drop(abandoned);
     let mut deliveries = history.drain().into_iter();
     assert!(deliveries.next().unwrap().1.is_err());
-    let successor = deliveries.next().unwrap().1?.unwrap();
+    let successor = deliveries.next().unwrap().1?;
     assert!(successor.incomplete.is_some());
     let store = ChangeHistoryStore::open_existing(dir.path())?;
     assert_eq!(store.list_entries()?.len(), 2);
@@ -286,7 +286,7 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
     second_disk.insert(other_path.clone(), other.clone());
     let second = history.observe(op("shell"), second_disk).unwrap();
     let second = history.reserve(second, Weak::new());
-    second.finish(Disposition::Commit);
+    second.release();
     assert!(history.drain().is_empty());
     let store = ChangeHistoryStore::open_existing(dir.path())?;
     let earlier = task_files(b"B");
@@ -297,10 +297,10 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
             .rollback(&staged, Some(&store), &[change])
             .is_empty()
     );
-    staged.finish(Disposition::RolledBack);
+    staged.release();
     let deliveries = history.drain();
     assert_eq!(deliveries.len(), 1);
-    let successor = deliveries.into_iter().next().unwrap().1?.unwrap();
+    let successor = deliveries.into_iter().next().unwrap().1?;
     assert_eq!(successor.files.len(), 1);
     assert_eq!(successor.files[0].abs_path, other_path);
     assert!(successor.incomplete.is_none());
@@ -311,7 +311,18 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
 
 #[test]
 fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<()> {
-    for shell_finishes_first in [false, true] {
+    #[derive(Clone, Copy)]
+    enum ShellSample {
+        AfterTitle,
+        BeforeTitleSnapshot,
+        AtWorkspaceSignal,
+    }
+
+    for sample in [
+        ShellSample::AfterTitle,
+        ShellSample::BeforeTitleSnapshot,
+        ShellSample::AtWorkspaceSignal,
+    ] {
         let temp = tempfile::tempdir()?;
         let tasks = temp.path().canonicalize()?.join("agent-work");
         fs::create_dir(&tasks)?;
@@ -352,7 +363,7 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
             written.get(&path).unwrap(),
         )?;
         let mut fs_watch = Some(fs_watch);
-        if !shell_finishes_first {
+        if !matches!(sample, ShellSample::BeforeTitleSnapshot) {
             let Watch {
                 operation,
                 lifetime,
@@ -364,11 +375,61 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
             drop(lifetime);
         }
 
-        fs::write(&path, serde_json::to_vec_pretty(&overlapping)?)?;
-        let command = history.observe(shell.operation, snapshot(&open)?).unwrap();
-        let command = history.reserve(command, Weak::new());
-        command.finish(Disposition::Commit);
-        drop(shell.lifetime);
+        if matches!(sample, ShellSample::AtWorkspaceSignal) {
+            // Another FS call writes a workspace signal, giving the shell a
+            // chance to finish before the signal call takes its task snapshot.
+            let signal = history.begin(op("fs:workspace-signal"));
+            let mut staged_signal = history.reserve_fs(Weak::new(), "turn".into());
+            let signal_path = temp.path().canonicalize()?.join("signal");
+            fs::write(&signal_path, b"go")?;
+            fs::write(&path, serde_json::to_vec_pretty(&overlapping)?)?;
+            let observed = history.observe(signal.operation, snapshot(&open)?).unwrap();
+            staged_signal
+                .slots
+                .append(&mut history.reserve(observed, Weak::new()).slots);
+            drop(signal.lifetime);
+            assert!(history.observe(shell.operation, snapshot(&open)?).is_none());
+            drop(shell.lifetime);
+
+            let signal_image = Image {
+                bytes: Arc::from(&b"go"[..]),
+                mode: 0o600,
+            };
+            let signal_mode = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::metadata(&signal_path)?.permissions().mode() & 0o7777
+                }
+                #[cfg(not(unix))]
+                {
+                    0o666
+                }
+            };
+            let mut undo_signal = staged_task_write(
+                &store,
+                &signal_path,
+                None,
+                &Image {
+                    mode: signal_mode,
+                    ..signal_image
+                },
+            )?;
+            undo_signal.scope = ChangeScope::Workspace;
+            store.rollback_captured(&codex_change_history::CapturedEvidence {
+                files: vec![undo_signal],
+                ..Default::default()
+            })?;
+            assert!(!signal_path.exists());
+            // None of the signal's own raw edits is in the task directory.
+            staged_signal.release();
+        } else {
+            fs::write(&path, serde_json::to_vec_pretty(&overlapping)?)?;
+            let command = history.observe(shell.operation, snapshot(&open)?).unwrap();
+            let command = history.reserve(command, Weak::new());
+            command.release();
+            drop(shell.lifetime);
+        }
         assert!(history.drain().is_empty());
         assert_eq!(store.list_entries()?.len(), 1);
         if let Some(Watch { operation, .. }) = fs_watch {
@@ -387,10 +448,10 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
             expected
         );
         assert!(history.rollback(&cell, Some(&store), &[undo]).is_empty());
-        cell.finish(Disposition::RolledBack);
+        cell.release();
         let deliveries = history.drain();
         assert_eq!(deliveries.len(), 1);
-        let retained = deliveries.into_iter().next().unwrap().1?.unwrap();
+        let retained = deliveries.into_iter().next().unwrap().1?;
         assert!(retained.metadata.call_id.starts_with("task-ledger:group:"));
         assert!(retained.incomplete.is_none());
         assert_eq!(

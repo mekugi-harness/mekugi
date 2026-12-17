@@ -108,19 +108,13 @@ pub(crate) struct Pending {
 
 struct Slot {
     id: Arc<()>,
-    decision: oneshot::Sender<Disposition>,
+    decision: oneshot::Sender<()>,
 }
 
 struct Queued {
     id: Arc<()>,
     observation: Option<Observation>,
-    decision: oneshot::Receiver<Disposition>,
-}
-
-#[derive(Clone, Copy)]
-enum Disposition {
-    Commit,
-    RolledBack,
+    decision: oneshot::Receiver<()>,
 }
 
 struct Observation {
@@ -356,8 +350,9 @@ impl History {
                 .iter()
                 .any(|slot| Arc::ptr_eq(&slot.id, &queued.id))
             {
+                // This slot can have observed another operation's surviving
+                // change too. Apply the inverse; don't discard its snapshot.
                 found = true;
-                continue;
             }
             if !found {
                 continue;
@@ -418,7 +413,7 @@ impl History {
 
     // Assign durable sequence only from the decided prefix. Returning on an
     // undecided entry keeps a later shell finish from blocking cell settlement.
-    fn drain(&mut self) -> Vec<(String, anyhow::Result<Option<ChangeRecord>>)> {
+    fn drain(&mut self) -> Vec<(String, anyhow::Result<ChangeRecord>)> {
         let mut deliveries = Vec::new();
         while let Some(next) = self.queue.front_mut() {
             let decision = match next.decision.try_recv() {
@@ -434,8 +429,11 @@ impl History {
             };
             let turn = observation.operation.metadata.turn_id.clone();
             match decision {
-                Some(Disposition::Commit) => deliveries.push((turn, self.commit(observation))),
-                Some(Disposition::RolledBack) => {}
+                Some(()) => {
+                    if let Some(result) = self.commit(observation).transpose() {
+                        deliveries.push((turn, result));
+                    }
+                }
                 None => {
                     self.gaps
                         .extend(observation.changes.iter().map(|change| change.path.clone()));
@@ -501,9 +499,9 @@ impl History {
 }
 
 impl Pending {
-    fn finish(mut self, disposition: Disposition) {
+    fn release(mut self) {
         for slot in self.slots.drain(..) {
-            let _ = slot.decision.send(disposition);
+            let _ = slot.decision.send(());
         }
     }
 }
@@ -750,7 +748,7 @@ impl Session {
 
     #[tracing::instrument(skip_all)]
     pub(crate) async fn publish_task_ledger(self: &Arc<Self>, pending: Pending) {
-        pending.finish(Disposition::Commit);
+        pending.release();
         // The caller can stop waiting, but the decided prefix and its
         // transcript markers still belong to the session.
         let owner = self.clone();
@@ -790,7 +788,9 @@ impl Session {
                         .unwrap_or_else(|e| e.into_inner())
                         .rollback(&pending, store.as_ref().ok(), &evidence)
                 };
-                pending.finish(Disposition::RolledBack);
+                // Only the executor's proven inverse is removed. A rollback of
+                // a non-task FS operation may still have observed a shell edit.
+                pending.release();
                 Ok(warnings)
             })
             .await;
@@ -826,8 +826,7 @@ impl Session {
             Ok(deliveries) => {
                 for (turn, result) in deliveries {
                     match result {
-                        Ok(Some(record)) => self.deliver_task_ledger(turn, record).await,
-                        Ok(None) => {}
+                        Ok(record) => self.deliver_task_ledger(turn, record).await,
                         Err(error) => self.ledger_error(&turn, error).await,
                     }
                 }
