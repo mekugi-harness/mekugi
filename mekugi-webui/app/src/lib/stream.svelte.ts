@@ -1235,7 +1235,12 @@ function retainedFileChange(item: ThreadItem | undefined): boolean {
 
 type ReceiptTarget = { turnId: string; itemId: string; command: boolean };
 
-function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, command: boolean): Value {
+function capturedEditValue(
+  file: ThreadChangeFileDiff,
+  workspace: string,
+  command: boolean,
+  itemId: string,
+): Value {
   const path = workspacePath(file.absolutePath ?? file.path, workspace);
   return {
     kind: "op",
@@ -1248,7 +1253,10 @@ function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, comman
             ? "Move"
             : "Edit",
     path: file.movedFrom ? `${workspacePath(file.movedFrom, workspace)} => ${path}` : path,
-    ...(file.uiSpec && { uiSpec: file.uiSpec }),
+    ...(file.uiSpec && {
+      uiSpec: file.uiSpec,
+      ...(!command && itemId.startsWith(taskLedgerPrefix) && { inlineOnly: true }),
+    }),
     effect: command || undefined,
     label:
       file.additions >= 0 && file.deletions >= 0
@@ -1598,9 +1606,7 @@ export class Stream {
       ? undefined
       : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
     if (entry.retainedFileChange && effects?.length) {
-      values = itemId.startsWith(taskLedgerPrefix)
-        ? effects.map((value) => (value.uiSpec ? { ...value, inlineOnly: true } : value))
-        : effects;
+      values = effects;
     } else if (
       entry.retainedFileChange &&
       itemId.startsWith(taskLedgerPrefix) &&
@@ -2344,7 +2350,7 @@ export class Stream {
           if (!rows) receipts.set(key, (rows = []));
           rows.push({
             sequence: origin.sequence,
-            value: capturedEditValue(file, origin.workspace ?? "", command),
+            value: capturedEditValue(file, origin.workspace ?? "", command, origin.itemId),
           });
           updated.add(key);
         }
