@@ -169,7 +169,8 @@ async (page) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await draft.pressSequentially("!");
   const target = actions.getByTitle("Live Diff workstation", { exact: true });
-  if (await target.innerText() !== "Shell on Live Diff workstation")
+  // In compact mode the screen-reader prefix is out of flow, so innerText can add a line break.
+  if (await target.textContent() !== "Shell on Live Diff workstation")
     throw new Error("The shell target needs a space before its name");
   if (await draft.inputValue() || await draft.getAttribute("placeholder") !== "Shell command on Live Diff workstation")
     throw new Error("The shell prompt should not include the mode prefix");
