@@ -231,7 +231,7 @@ func TestBindingWireStructsMatchRustJSONSchema(t *testing.T) {
 		recursive bool
 	}{
 		{name: "UISpec", typ: reflect.TypeFor[presentation.UISpec](), schemas: []string{"UiSpec"}},
-		{name: "UIElement", typ: reflect.TypeFor[presentation.UIElement](), schemas: []string{"UiElement"}, recursive: true},
+		{name: "UIElement", typ: reflect.TypeFor[presentation.UIElement](), schemas: []string{"UiResponseElement"}, recursive: true},
 		{name: "UIRow", typ: reflect.TypeFor[presentation.UIRow](), schemas: []string{"UiKeyValueRow"}},
 		{name: "TokenUsage", typ: reflect.TypeFor[TokenUsage](), schemas: []string{"TokenUsageBreakdown"}},
 		{name: "Turn", typ: reflect.TypeFor[Turn](), schemas: []string{"Turn"}},
