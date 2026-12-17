@@ -76,9 +76,13 @@ impl ThreadRequestProcessor {
                 let at_cut = row.turn_id == turn && row.item_id == cut.item_id;
                 if row.item_id.starts_with("task-ledger:")
                     && !row.item_id.starts_with("task-ledger:baseline:")
-                    && anchors.insert(row.item_id, row.turn_id).is_some()
                 {
-                    return Err(invalid_request(AMBIGUOUS));
+                    let owner = row
+                        .owner_thread_id
+                        .ok_or_else(|| invalid_request(AMBIGUOUS))?;
+                    if owner == thread_id && anchors.insert(row.item_id, row.turn_id).is_some() {
+                        return Err(invalid_request(AMBIGUOUS));
+                    }
                 }
                 if at_cut {
                     break 'pages;

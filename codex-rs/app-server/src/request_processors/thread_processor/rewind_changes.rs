@@ -94,23 +94,29 @@ impl ThreadRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (id, thread) = self.load_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
-        let planned = async {
+        let scope = async {
             let config = thread.config_snapshot().await;
             if config.ephemeral || config.history_mode != ThreadHistoryMode::Paginated {
                 return Err(invalid_request(
                     "File undo requires saved paginated history",
                 ));
             }
-            let scope = self.idle_rewind_scope(id, thread.as_ref()).await?;
-            self.rewind_edits(
-                scope,
-                id,
-                &params.before_turn_id,
-                params.before_item_id.as_deref(),
-            )
-            .await
+            self.idle_rewind_scope(id, thread.as_ref()).await
         }
         .await;
+        let task_eligibility_error = scope.as_ref().err().map(|error| error.message.clone());
+        let planned = match scope {
+            Ok(scope) => {
+                self.rewind_edits(
+                    scope,
+                    id,
+                    &params.before_turn_id,
+                    params.before_item_id.as_deref(),
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
         let validated = match planned {
             Ok(plan) => tokio::task::spawn_blocking(move || {
                 plan.store
@@ -126,17 +132,22 @@ impl ThreadRequestProcessor {
             Ok(ids) => (ids, None),
             Err(error) => (Vec::new(), Some(error.message)),
         };
-        let (task_files, task_reason) = match self
+        let tasks = self
             .rewind_tasks(
                 id,
                 thread.task_ledger_dir(),
                 &params.before_turn_id,
                 params.before_item_id.as_deref(),
             )
-            .await
-        {
-            Ok(plan) => (plan.map(|(_, preview)| preview), None),
-            Err(error) => (None, Some(error.message)),
+            .await;
+        let (task_files, task_reason) = match (tasks, task_eligibility_error) {
+            (Ok(Some(_)), Some(message)) => (
+                None,
+                Some(format!("Task restoration is blocked: {message}")),
+            ),
+            (Ok(plan), None) => (plan.map(|(_, preview)| preview), None),
+            (Ok(None), Some(_)) => (None, None),
+            (Err(error), _) => (None, Some(error.message)),
         };
         let response = ThreadRevertPreviewResponse {
             change_ids,

@@ -214,6 +214,7 @@ impl<'a> LineageWalk<'a> {
         }
         self.next = bounds.parent.map(NextRollout::Parent);
         self.segments.push(RolloutLineageSegment {
+            owner_thread_id: bounds.owner,
             rollout_id,
             rollout_path,
             start_ordinal: bounds.start_ordinal,

@@ -650,6 +650,10 @@ pub enum ItemSortKey {
 /// A projected app-server `ThreadItem` snapshot within a turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredThreadItem {
+    /// Logical thread whose rollout contains this item, when read through the item pager.
+    /// A replacement rollout after rewind keeps the same logical owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_thread_id: Option<ThreadId>,
     /// Turn containing this item.
     pub turn_id: String,
     /// Stable item identifier within the turn.

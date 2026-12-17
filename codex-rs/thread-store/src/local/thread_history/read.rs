@@ -463,6 +463,7 @@ impl StoredSummaryItemColumns {
         Ok(Some((
             rollout_ordinal,
             StoredThreadItem {
+                owner_thread_id: None,
                 turn_id,
                 item_id,
                 updated_at_ordinal: stored_updated_at_ordinal(updated_at_ordinal)?,
@@ -477,6 +478,7 @@ impl StoredSummaryItemColumns {
 
 pub(super) fn stored_thread_item_row(
     row: sqlx::sqlite::SqliteRow,
+    owner_thread_id: ThreadId,
 ) -> ThreadStoreResult<StoredThreadItemRow> {
     let rollout_ordinal = row.try_get::<i64, _>("rollout_ordinal")?;
     if rollout_ordinal < 0 {
@@ -484,15 +486,18 @@ pub(super) fn stored_thread_item_row(
             message: format!("invalid stored item rollout ordinal: {rollout_ordinal}"),
         });
     }
+    let mut item = stored_thread_item(row)?;
+    item.owner_thread_id = Some(owner_thread_id);
     Ok(StoredThreadItemRow {
         position: RolloutHistoryPosition { rollout_ordinal },
-        item: stored_thread_item(row)?,
+        item,
     })
 }
 
 fn stored_thread_item(row: sqlx::sqlite::SqliteRow) -> ThreadStoreResult<StoredThreadItem> {
     let updated_at_ordinal = stored_updated_at_ordinal(row.try_get("updated_at_ordinal")?)?;
     Ok(StoredThreadItem {
+        owner_thread_id: None,
         turn_id: row.try_get("turn_id")?,
         item_id: row.try_get("item_id")?,
         updated_at_ordinal,

@@ -2523,10 +2523,26 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
     Ok(())
 }
 
-#[test_case::test_case(false; "keep_workspace_and_restore_tasks")]
-#[test_case::test_case(true; "preserve_external_task_change")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TaskRewindMode {
+    Restore,
+    PreserveExternal,
+    Stable,
+    Fork,
+    Busy,
+}
+
+#[test_case::test_case(TaskRewindMode::Restore; "keep_workspace_and_restore_tasks")]
+#[test_case::test_case(TaskRewindMode::PreserveExternal; "preserve_external_task_change")]
+#[test_case::test_case(TaskRewindMode::Stable; "stable_rewind_keeps_task_files")]
+#[test_case::test_case(TaskRewindMode::Fork; "fork_rewinds_own_workspace_edits_without_parent_tasks")]
+#[test_case::test_case(TaskRewindMode::Busy; "terminal_blocks_task_preview_until_closed")]
 #[tokio::test]
-async fn task_ledger_edits_survive_failure_paging_and_restart(drift: bool) -> Result<()> {
+async fn task_ledger_edits_survive_failure_paging_and_restart(mode: TaskRewindMode) -> Result<()> {
+    use codex_app_server_protocol::ThreadBackgroundTerminalsListParams;
+    use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
+    use codex_app_server_protocol::ThreadBackgroundTerminalsTerminateParams;
+    use codex_app_server_protocol::ThreadBackgroundTerminalsTerminateResponse;
     use codex_app_server_protocol::ThreadChangesReadParams;
     use codex_app_server_protocol::ThreadChangesReadResponse;
 
@@ -2736,10 +2752,72 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(drift: bool) -> Re
         }
     }
     app.shutdown_gracefully().await?;
-    if drift {
+    if mode == TaskRewindMode::PreserveExternal {
         std::fs::remove_file(&file)?;
     }
     let mut app = server().build().await?;
+    let mut request = ThreadRevertParams {
+        thread_id: thread.id.clone(),
+        before_turn_id: turn_id.clone(),
+        before_item_id: None,
+        expected_change_ids: None,
+        expected_task_files: None,
+        leave_task_files_alone: false,
+    };
+    if mode == TaskRewindMode::Stable {
+        let initialized = app
+            .initialize_with_capabilities(
+                ClientInfo {
+                    name: "stable-rewind-test".into(),
+                    title: None,
+                    version: "0.1.0".into(),
+                },
+                Some(InitializeCapabilities::default()),
+            )
+            .await?;
+        assert!(matches!(initialized, JSONRPCMessage::Response(_)));
+        let _: ThreadResumeResponse = app
+            .request(|request_id| ClientRequest::ThreadResume {
+                request_id,
+                params: ThreadResumeParams {
+                    thread_id: thread.id.clone(),
+                    ..Default::default()
+                },
+            })
+            .await?;
+        let exp_error = rewind_error(
+            &mut app,
+            &ThreadRevertParams {
+                leave_task_files_alone: true,
+                ..request.clone()
+            },
+        )
+        .await?;
+        assert!(exp_error.error.message.contains("leaveTaskFilesAlone"));
+        let reverted: ThreadRevertResponse = app
+            .request(|request_id| ClientRequest::ThreadRevert {
+                request_id,
+                params: request,
+            })
+            .await?;
+        assert_eq!(reverted.thread.id, thread.id);
+        assert!(
+            turn_ids_from_cursor(
+                &mut app,
+                &thread.id,
+                reverted.turns_backwards_cursor,
+                /*sort_direction*/ None,
+            )
+            .await?
+            .is_empty()
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&file)?)?,
+            settled
+        );
+        assert_eq!(std::fs::read_to_string(root.join("build.txt"))?, "built\n");
+        return Ok(());
+    }
     initialize_experimental(&mut app).await?;
     let mut paged = Vec::new();
     let mut cursor = None;
@@ -2791,26 +2869,136 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(drift: bool) -> Re
             .await?;
         assert_eq!(replay.files, live.files);
     }
-    let preview: ThreadRevertPreviewResponse = app
-        .request(|request_id| ClientRequest::ThreadRevertPreview {
-            request_id,
-            params: ThreadRevertPreviewParams {
+    if mode == TaskRewindMode::Fork {
+        let ThreadForkResponse { thread: fork, .. } = app
+            .request(|request_id| ClientRequest::ThreadFork {
+                request_id,
+                params: ThreadForkParams {
+                    thread_id: thread.id.clone(),
+                    cwd: Some(root.display().to_string()),
+                    ..Default::default()
+                },
+            })
+            .await?;
+        let fork_file = root.join("fork.txt");
+        let fork_edit = format!(
+            "await fs.writeFile({}, 'fork');",
+            serde_json::json!(fork_file)
+        );
+        responses::mount_sse_sequence(
+            &provider,
+            vec![
+                edit("fork-edit", &fork_edit),
+                responses::sse_completed("fork-settled"),
+            ],
+        )
+        .await;
+        let completed = app
+            .start_turn_and_wait_for_completion(TurnStartParams {
+                thread_id: fork.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Edit fork workspace".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(completed.turn.status, TurnStatus::Completed);
+        assert_eq!(std::fs::read_to_string(&fork_file)?, "fork");
+        request.thread_id = fork.id.clone();
+        let plan = task_rewind_preview(&mut app, &request).await?;
+        assert_eq!(plan.task_files, None);
+        assert_eq!(plan.task_reason, None);
+        assert_eq!(plan.change_ids.len(), 1, "{plan:?}");
+        request.expected_change_ids = Some(plan.change_ids);
+        let _: ThreadRevertResponse = app
+            .request(|request_id| ClientRequest::ThreadRevert {
+                request_id,
+                params: request,
+            })
+            .await?;
+        assert!(!fork_file.exists());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&file)?)?,
+            settled
+        );
+        assert_eq!(std::fs::read_to_string(root.join("build.txt"))?, "built\n");
+        return Ok(());
+    }
+    if mode == TaskRewindMode::Busy {
+        let initial = task_rewind_preview(&mut app, &request)
+            .await?
+            .task_files
+            .expect("idle task preview");
+        responses::mount_sse_sequence(&provider, vec![
+            edit("background", r#"text(await tools.exec_command({cmd:"read reply",tty:true,background:true}));"#),
+            responses::sse_completed("terminal-started"),
+        ]).await;
+        let completed = app
+            .start_turn_and_wait_for_completion(TurnStartParams {
                 thread_id: thread.id.clone(),
-                before_turn_id: turn_id.clone(),
-                before_item_id: None,
+                input: vec![UserInput::Text {
+                    text: "Open terminal".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(completed.turn.status, TurnStatus::Completed);
+        let terminals: ThreadBackgroundTerminalsListResponse = app
+            .request(|request_id| ClientRequest::ThreadBackgroundTerminalsList {
+                request_id,
+                params: ThreadBackgroundTerminalsListParams {
+                    thread_id: thread.id.clone(),
+                    cursor: None,
+                    limit: None,
+                },
+            })
+            .await?;
+        let [terminal] = terminals.data.as_slice() else {
+            panic!("expected one live terminal: {terminals:?}");
+        };
+        let blocked = task_rewind_preview(&mut app, &request).await?;
+        assert_eq!(blocked.task_files, None);
+        assert_eq!(
+            blocked.task_reason.as_deref(),
+            Some("Task restoration is blocked: Wait for the thread and its delegates to be idle")
+        );
+        let error = rewind_error(
+            &mut app,
+            &ThreadRevertParams {
+                expected_task_files: Some(initial),
+                ..request.clone()
             },
-        })
+        )
         .await?;
-    let mut request = ThreadRevertParams {
-        thread_id: thread.id.clone(),
-        before_turn_id: turn_id,
-        before_item_id: None,
-        expected_change_ids: None,
-        expected_task_files: None,
-        leave_task_files_alone: false,
-    };
+        assert!(
+            error
+                .error
+                .message
+                .contains("Wait for the thread and its delegates to be idle")
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&file)?)?,
+            settled
+        );
+        let terminated: ThreadBackgroundTerminalsTerminateResponse = app
+            .request(
+                |request_id| ClientRequest::ThreadBackgroundTerminalsTerminate {
+                    request_id,
+                    params: ThreadBackgroundTerminalsTerminateParams {
+                        thread_id: thread.id.clone(),
+                        process_id: terminal.process_id.clone(),
+                        invocation: None,
+                    },
+                },
+            )
+            .await?;
+        assert!(terminated.terminated);
+    }
+    let preview = task_rewind_preview(&mut app, &request).await?;
     assert_eq!(preview.change_ids.len(), 1);
-    if drift {
+    if mode == TaskRewindMode::PreserveExternal {
         assert!(preview.task_reason.is_some());
         assert_eq!(preview.task_files, None);
         rewind_error(&mut app, &request).await?;
@@ -2839,4 +3027,19 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(drift: bool) -> Re
     assert!(!file.exists());
     assert_eq!(std::fs::read_to_string(root.join("build.txt"))?, "built\n");
     Ok(())
+}
+
+async fn task_rewind_preview(
+    app: &mut TestAppServer,
+    target: &ThreadRevertParams,
+) -> Result<ThreadRevertPreviewResponse> {
+    app.request(|request_id| ClientRequest::ThreadRevertPreview {
+        request_id,
+        params: ThreadRevertPreviewParams {
+            thread_id: target.thread_id.clone(),
+            before_turn_id: target.before_turn_id.clone(),
+            before_item_id: target.before_item_id.clone(),
+        },
+    })
+    .await
 }

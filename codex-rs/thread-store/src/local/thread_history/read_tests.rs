@@ -505,8 +505,14 @@ async fn list_items_pages_whole_thread_and_per_turn_rows() {
     assert_eq!(
         first_page.items,
         vec![
-            expected_item("turn-1", "item-1", /*rollout_ordinal*/ 11),
-            expected_item("turn-1", "item-2", /*rollout_ordinal*/ 12),
+            StoredThreadItem {
+                owner_thread_id: Some(thread_id),
+                ..expected_item("turn-1", "item-1", /*rollout_ordinal*/ 11)
+            },
+            StoredThreadItem {
+                owner_thread_id: Some(thread_id),
+                ..expected_item("turn-1", "item-2", /*rollout_ordinal*/ 12)
+            },
         ]
     );
     let second_page = store
@@ -1142,11 +1148,18 @@ async fn list_items_filters_exclusive_update_ordinals_across_pages_and_turns() {
     .expect("advance first item update ordinal");
 
     let item_1 = StoredThreadItem {
+        owner_thread_id: Some(thread_id),
         updated_at_ordinal: 4,
         ..expected_item("turn-1", "item-1", /*rollout_ordinal*/ 1)
     };
-    let item_2 = expected_item("turn-2", "item-2", /*rollout_ordinal*/ 2);
-    let item_3 = expected_item("turn-2", "item-3", /*rollout_ordinal*/ 3);
+    let item_2 = StoredThreadItem {
+        owner_thread_id: Some(thread_id),
+        ..expected_item("turn-2", "item-2", /*rollout_ordinal*/ 2)
+    };
+    let item_3 = StoredThreadItem {
+        owner_thread_id: Some(thread_id),
+        ..expected_item("turn-2", "item-3", /*rollout_ordinal*/ 3)
+    };
     let creation_page = store
         .list_items(item_params(
             thread_id,
@@ -1383,9 +1396,10 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {
 
     assert_eq!(
         page.items,
-        vec![expected_item(
-            "turn-1", "item-1", /*rollout_ordinal*/ 1
-        )]
+        vec![StoredThreadItem {
+            owner_thread_id: Some(thread_id),
+            ..expected_item("turn-1", "item-1", /*rollout_ordinal*/ 1)
+        }]
     );
     let descending_page = store
         .list_items(item_params(
@@ -1552,6 +1566,8 @@ async fn lineage_reads_page_across_parent_and_child_segments() {
         .await
         .expect("second lineage items page");
     assert_eq!(item_ids(&second_items), vec!["root-2-item", "child-item"]);
+    assert_eq!(second_items.items[0].owner_thread_id, Some(root_id));
+    assert_eq!(second_items.items[1].owner_thread_id, Some(child_id));
     let descending_items = store
         .list_items(item_params(
             child_id,
@@ -2240,6 +2256,7 @@ fn item_lookup_params(thread_id: ThreadId, turn_id: &str, item_ids: &[&str]) -> 
 
 fn expected_item(turn_id: &str, item_id: &str, rollout_ordinal: u64) -> StoredThreadItem {
     StoredThreadItem {
+        owner_thread_id: None,
         turn_id: turn_id.to_string(),
         item_id: item_id.to_string(),
         updated_at_ordinal: rollout_ordinal,

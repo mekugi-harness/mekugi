@@ -24,6 +24,7 @@ use crate::ThreadStoreResult;
 /// One immutable rollout range contributing to a paginated thread's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RolloutLineageSegment {
+    pub(super) owner_thread_id: ThreadId,
     pub(super) rollout_id: ThreadId,
     pub(super) rollout_path: PathBuf,
     pub(super) start_ordinal: u64,

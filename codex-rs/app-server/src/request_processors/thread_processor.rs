@@ -786,6 +786,7 @@ impl ThreadRequestProcessor {
         &self,
         request_id: ConnectionRequestId,
         params: ThreadRevertParams,
+        experimental_api_enabled: bool,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
@@ -793,6 +794,7 @@ impl ThreadRequestProcessor {
             .thread_revert_response(
                 &request_id,
                 params,
+                experimental_api_enabled,
                 app_server_client_name,
                 app_server_client_version,
             )
@@ -2558,6 +2560,7 @@ impl ThreadRequestProcessor {
         &self,
         request_id: &ConnectionRequestId,
         params: ThreadRevertParams,
+        experimental_api_enabled: bool,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<(ThreadRevertResponse, String, Option<ThreadId>), JSONRPCErrorError> {
@@ -2754,7 +2757,9 @@ impl ThreadRequestProcessor {
                 undo_scope,
                 thread.task_ledger_dir(),
                 expected_task_files,
-                leave_task_files_alone,
+                // Stable clients cannot preview or request file mutation. Preserve
+                // the established history-only behavior without touching tasks.
+                leave_task_files_alone || !experimental_api_enabled,
             )
             .await;
         // Receipt lookup or update errors cannot prevent reload or misreport a committed revert.

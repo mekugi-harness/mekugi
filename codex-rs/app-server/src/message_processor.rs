@@ -1575,6 +1575,7 @@ impl MessageProcessor {
                     .thread_revert(
                         request_id.clone(),
                         params,
+                        session.experimental_api_enabled(),
                         app_server_client_name.clone(),
                         client_version.clone(),
                     )

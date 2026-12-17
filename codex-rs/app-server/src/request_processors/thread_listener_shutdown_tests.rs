@@ -745,6 +745,7 @@ async fn revert_resolves_the_saved_reviewer_request_under_current_policy() -> Re
             leave_task_files_alone: false,
             expected_change_ids: None,
         },
+        /*experimental_api_enabled*/ false,
         /*app_server_client_name*/ None,
         /*app_server_client_version*/ None,
     );
@@ -940,6 +941,7 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
             leave_task_files_alone: false,
             expected_change_ids: None,
         },
+        /*experimental_api_enabled*/ false,
         /*app_server_client_name*/ None,
         /*app_server_client_version*/ None,
     );

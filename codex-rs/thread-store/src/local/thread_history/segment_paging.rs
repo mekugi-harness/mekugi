@@ -497,7 +497,7 @@ SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, sta
                 .await
                 .map_err(thread_history_error)?
                 .into_iter()
-                .map(stored_thread_item_row)
+                .map(|row| stored_thread_item_row(row, segment.owner_thread_id))
                 .collect::<ThreadStoreResult<Vec<_>>>()?,
         );
     }
@@ -556,7 +556,7 @@ SELECT turn_id, item_id, updated_at_ordinal AS rollout_ordinal, updated_at_ordin
                 .await
                 .map_err(thread_history_error)?
                 .into_iter()
-                .map(stored_thread_item_row)
+                .map(|row| stored_thread_item_row(row, segment.owner_thread_id))
                 .collect::<ThreadStoreResult<Vec<_>>>()?,
         );
     }

@@ -33,6 +33,7 @@ fn stored_command_display_recovers_authored_shell_text() {
             old["display"] = display;
         }
         let item = super::stored_thread_item_to_api_item(&StoredThreadItem {
+            owner_thread_id: None,
             turn_id: "turn".into(),
             item_id: "c".into(),
             updated_at_ordinal: 0,
