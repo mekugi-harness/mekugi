@@ -30,14 +30,22 @@ Select a point to remove it and all later conversation from the same session,
 keeping current settings and pending input. It requires paginated Codex
 history; legacy sessions are refused before edits change.
 
-**Keep edits** (the default) rewinds only the conversation. **Revert edits**
+**Keep edits** (the default) leaves workspace files in place. **Revert edits**
 also undoes eligible [recorded changes](agent-tools.md#captured-changes)
 from the selected point onward, including descendant agents' changes.
 For example, if the agent edits a file and then runs a formatter in a
 session started at a Git worktree root, Revert can undo both records.
 It does not restore the entire workspace to an earlier state.
 
-Without eligible edits, only Keep is available. Incomplete undo evidence
+If the discarded messages changed [task files](agent-tools.md#task-files),
+the preview names the files to restore or delete. **Keep workspace edits**
+and **Revert workspace edits** both restore those task files, so a discarded
+task cannot block your next turn. If a file changed outside the session or
+the recorded history is incomplete, cancel or choose **Rewind without
+changing task files**. That choice changes only the conversation and leaves
+any unfinished tasks in place. Mekugi never merges edits into task JSON.
+
+Without eligible workspace edits, only Keep is available for the workspace. Incomplete undo evidence
 also disables Revert. For example, overwriting a hard-linked file or an
 incomplete shell capture cannot be fully undone. Revert preserves unrelated edits
 when they can be merged and stops on conflicts. Keep remains available.

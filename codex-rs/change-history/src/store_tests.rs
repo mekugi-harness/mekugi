@@ -1407,3 +1407,84 @@ fn classify_change_scope_rejects_parent_dir_traversal_and_escaping_symlink() {
         );
     }
 }
+
+#[test]
+fn task_revert_checks_all_paths_before_restoring_a_deleted_suffix_and_removing_a_creation() {
+    let f = Fixture::new();
+    let task = "codex-sess-1.json";
+    let suffix = "codex-sess-1-2.json";
+    let mut created = pending(&f.ws, task, None, Some(b"new"));
+    let mut deleted = pending(&f.ws, suffix, Some(b"prior"), None);
+    created.scope = ChangeScope::TaskLedger;
+    deleted.scope = ChangeScope::TaskLedger;
+    let record = f.record(
+        "t1",
+        "task-ledger:one",
+        ChangeSourceKind::AgentFs,
+        vec![created, deleted],
+    );
+    let ids = [record.id];
+    let paths = [task, suffix];
+    fs::write(f.ws.join(task), b"new").unwrap();
+    assert!(f.mutate(MutationDirection::Revert, &ids, &[task]).is_err());
+    assert!(
+        f.store
+            .mutate_workspace(
+                MutationDirection::Revert,
+                &ids,
+                &[task.into(), suffix.into()],
+                "other",
+                "sess-1"
+            )
+            .is_err()
+    );
+    fs::write(f.ws.join(suffix), b"manual").unwrap();
+    assert!(f.mutate(MutationDirection::Revert, &ids, &paths).is_err());
+    assert_eq!(fs::read(f.ws.join(task)).unwrap(), b"new");
+    assert_eq!(fs::read(f.ws.join(suffix)).unwrap(), b"manual");
+    fs::remove_file(f.ws.join(suffix)).unwrap();
+    let result = f.mutate(MutationDirection::Revert, &ids, &paths).unwrap();
+    assert!(!f.ws.join(task).exists());
+    assert_eq!(fs::read(f.ws.join(suffix)).unwrap(), b"prior");
+    let receipt = result.recorded.unwrap();
+    assert!(
+        receipt
+            .files
+            .iter()
+            .all(|file| file.scope == ChangeScope::TaskLedger)
+    );
+    assert_eq!(
+        receipt.metadata.source_kind,
+        ChangeSourceKind::MchangesRevert
+    );
+}
+
+#[test]
+fn task_drift_after_preview_rejects_even_mergeable_edits_and_preserves_workspace() {
+    let f = Fixture::new();
+    let name = "codex-sess-1.json";
+    let old = b"{\n  \"status\": \"active\",\n  \"lines\": [],\n  \"note\": \"ready\"\n}\n";
+    let new = b"{\n  \"status\": \"done\",\n  \"lines\": [],\n  \"note\": \"ready\"\n}\n";
+    let manual = b"{\n  \"status\": \"done\",\n  \"lines\": [],\n  \"note\": \"manual\"\n}\n";
+    let mut task = pending(&f.ws, name, Some(old), Some(new));
+    task.scope = ChangeScope::TaskLedger;
+    let record = f.record(
+        "t1",
+        "task-ledger:two",
+        ChangeSourceKind::AgentFs,
+        vec![pending(&f.ws, "a.txt", None, Some(b"workspace")), task],
+    );
+    fs::write(f.ws.join(name), new).unwrap();
+    fs::write(f.ws.join("a.txt"), b"workspace").unwrap();
+    f.store
+        .validate_workspace_mutation(MutationDirection::Revert, std::slice::from_ref(&record))
+        .unwrap();
+    fs::write(f.ws.join(name), manual).unwrap();
+    let result = f.mutate(MutationDirection::Revert, &[record.id], &["a.txt", name]);
+    assert!(matches!(
+        result,
+        Err(ChangeHistoryError::DriftConflict { .. })
+    ));
+    assert_eq!(fs::read(f.ws.join(name)).unwrap(), manual);
+    assert_eq!(fs::read(f.ws.join("a.txt")).unwrap(), b"workspace");
+}

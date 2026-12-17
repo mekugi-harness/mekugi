@@ -227,6 +227,8 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
         thread_id: thread_id.clone(),
         before_turn_id: turns[1].clone(),
         before_item_id: None,
+        expected_task_files: None,
+        leave_task_files_alone: false,
         expected_change_ids: undo.then_some(selection.change_ids.clone()),
     };
 
@@ -415,6 +417,8 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
                     thread_id,
                     before_turn_id: next.turn.id,
                     before_item_id: None,
+                    expected_task_files: None,
+                    leave_task_files_alone: false,
                     expected_change_ids: Some(follow_up.change_ids),
                 },
             })
@@ -492,6 +496,8 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
         thread_id: thread.id,
         before_turn_id,
         before_item_id: None,
+        expected_task_files: None,
+        leave_task_files_alone: false,
         expected_change_ids: Some(preview.change_ids),
     };
 
@@ -648,6 +654,8 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
         thread_id: thread.id,
         before_turn_id: turn.id,
         before_item_id: None,
+        expected_task_files: None,
+        leave_task_files_alone: false,
         expected_change_ids: Some(ids.clone()),
     };
     if hard_linked {
@@ -1017,6 +1025,8 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
                 thread_id: thread.id,
                 before_turn_id,
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: Some(preview.change_ids),
             },
         })
@@ -1202,6 +1212,8 @@ async fn thread_revert_rejects_ephemeral_without_losing_context(
                 thread_id: thread.id.clone(),
                 before_turn_id: completed.turn.id,
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             })?),
         )
@@ -1362,6 +1374,8 @@ async fn thread_revert_preserves_fork_cutoff_after_cold_resume() -> Result<()> {
                     thread_id: child.id.clone(),
                     before_turn_id,
                     before_item_id: None,
+                    expected_task_files: None,
+                    leave_task_files_alone: false,
                     expected_change_ids: None,
                 },
             })
@@ -1514,6 +1528,8 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
                 thread_id: thread.id.clone(),
                 before_turn_id: turn_ids[1].clone(),
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             },
         })
@@ -1622,6 +1638,8 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
                 thread_id: thread.id.clone(),
                 before_turn_id: "missing-turn".to_string(),
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             })?),
         )
@@ -1736,6 +1754,8 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
                 thread_id: thread.id.clone(),
                 before_turn_id: active_turn.id.clone(),
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             },
         })
@@ -1920,6 +1940,8 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
                 thread_id: thread.id.clone(),
                 before_turn_id: active_turn.id.clone(),
                 before_item_id: Some(String::new()),
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             })?),
         )
@@ -1942,6 +1964,8 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
                 thread_id: thread.id.clone(),
                 before_turn_id: active_turn.id.clone(),
                 before_item_id: Some(steer_item_id),
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: None,
             },
         })
@@ -2463,6 +2487,8 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
                 thread_id: thread_id.clone(),
                 before_turn_id: edit_turn_id,
                 before_item_id: None,
+                expected_task_files: None,
+                leave_task_files_alone: false,
                 expected_change_ids: Some(ids),
             },
         })
@@ -2490,8 +2516,10 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
     Ok(())
 }
 
+#[test_case::test_case(false; "keep_workspace_and_restore_tasks")]
+#[test_case::test_case(true; "preserve_external_task_change")]
 #[tokio::test]
-async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
+async fn task_ledger_edits_survive_failure_paging_and_restart(drift: bool) -> Result<()> {
     use codex_app_server_protocol::ThreadChangesReadParams;
     use codex_app_server_protocol::ThreadChangesReadResponse;
 
@@ -2701,7 +2729,9 @@ async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
         }
     }
     app.shutdown_gracefully().await?;
-    std::fs::remove_file(&file)?;
+    if drift {
+        std::fs::remove_file(&file)?;
+    }
     let mut app = server().build().await?;
     initialize_experimental(&mut app).await?;
     let mut paged = Vec::new();
@@ -2754,6 +2784,52 @@ async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
             .await?;
         assert_eq!(replay.files, live.files);
     }
+    let preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    let mut request = ThreadRevertParams {
+        thread_id: thread.id.clone(),
+        before_turn_id: turn_id,
+        before_item_id: None,
+        expected_change_ids: None,
+        expected_task_files: None,
+        leave_task_files_alone: false,
+    };
+    assert_eq!(preview.change_ids.len(), 1);
+    if drift {
+        assert!(preview.task_reason.is_some());
+        assert_eq!(preview.task_files, None);
+        rewind_error(&mut app, &request).await?;
+        request.leave_task_files_alone = true;
+    } else {
+        assert_eq!(preview.task_reason, None);
+        let plan = preview
+            .task_files
+            .expect("must preview task restoration even when keeping workspace files");
+        assert_eq!(plan.change_ids.len(), 3);
+        assert_eq!(plan.delete, [format!("codex-{}-2.json", thread.id)]);
+        assert!(plan.restore.is_empty());
+        rewind_error(&mut app, &request).await?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&file)?)?,
+            settled
+        );
+        request.expected_task_files = Some(plan);
+    }
+    let _: ThreadRevertResponse = app
+        .request(|request_id| ClientRequest::ThreadRevert {
+            request_id,
+            params: request,
+        })
+        .await?;
     assert!(!file.exists());
+    assert_eq!(std::fs::read_to_string(root.join("build.txt"))?, "built\n");
     Ok(())
 }

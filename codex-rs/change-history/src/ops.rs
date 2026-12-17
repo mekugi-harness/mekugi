@@ -126,6 +126,24 @@ impl ChangeHistoryStore {
         actor_thread_id: &str,
         actor_session_id: &str,
     ) -> Result<MutationOutcome, ChangeHistoryError> {
+        // Task records are private to the owning main session. Naming a
+        // surrounding range of workspace IDs must never mutate them implicitly.
+        for record in records {
+            for file in &record.files {
+                if file.scope == ChangeScope::TaskLedger
+                    && (actor_session_id.is_empty()
+                        || actor_session_id != record.metadata.session_id
+                        || (!actor_thread_id.is_empty()
+                            && actor_thread_id != record.metadata.thread_id)
+                        || !path_filters.contains(&file.rel_path))
+                {
+                    return Err(conflict(
+                        &file.abs_path,
+                        "task restoration requires the owning session and exact task paths",
+                    ));
+                }
+            }
+        }
         let workspace_root = records
             .last()
             .map(|r| r.metadata.workspace_root.clone())
@@ -243,6 +261,7 @@ impl ChangeHistoryStore {
         let result = (|| {
             for step in &steps {
                 self.install(
+                    step.write.scope,
                     &step.write.id,
                     &step.write.abs_path,
                     &step.before,
@@ -260,6 +279,11 @@ impl ChangeHistoryStore {
                     let path = &step.write.abs_path;
                     let restored = (|| {
                         let live = self.live_entry(path)?;
+                        if step.write.scope == ChangeScope::TaskLedger
+                            && !step.after.compatible(&live)
+                        {
+                            return Err(conflict(path, "task file changed during rollback"));
+                        }
                         let restore = self.resolve_entry(
                             &step.write.id,
                             path,
@@ -267,7 +291,7 @@ impl ChangeHistoryStore {
                             &step.before,
                             &live,
                         )?;
-                        self.install(&step.write.id, path, &live, &restore)
+                        self.install(step.write.scope, &step.write.id, path, &live, &restore)
                     })();
                     if let Err(err) = restored {
                         failures.push(err.to_string());
@@ -277,7 +301,7 @@ impl ChangeHistoryStore {
                     Err(error)
                 } else {
                     Err(ChangeHistoryError::Storage(format!(
-                        "{error}; could not restore the workspace: {}",
+                        "{error}; some file changes were already applied and could not be restored: {}",
                         failures.join("; ")
                     )))
                 }
@@ -335,7 +359,7 @@ impl ChangeHistoryStore {
                     detail: tr.coverage_notes.join("; "),
                 });
             }
-            if tr.before == tr.after {
+            if tr.before == tr.after && tr.scope != ChangeScope::TaskLedger {
                 continue;
             }
             let id = tr
@@ -382,6 +406,9 @@ impl ChangeHistoryStore {
                         })
                     });
                 if create || remove {
+                    if tr.scope == ChangeScope::TaskLedger {
+                        return Err(conflict(ancestor, "task directory changed"));
+                    }
                     if records.is_empty() {
                         return Err(conflict(ancestor, "uncaptured directory changed"));
                     }
@@ -416,6 +443,19 @@ impl ChangeHistoryStore {
             } else {
                 self.live_entry(path)?
             };
+            // Never text-merge a task file. Even a clean three-way merge
+            // could silently undo someone else's change to the task state.
+            if tr.scope == ChangeScope::TaskLedger {
+                if ![&expected, &desired]
+                    .into_iter()
+                    .all(|state| state.is_regular() || matches!(state, FileState::Missing))
+                {
+                    return Err(conflict(path, "task history contains a non-file entry"));
+                }
+                if !expected.compatible(&live_before) {
+                    return Err(conflict(path, "task file changed outside this thread"));
+                }
+            }
             if matches!(expected, FileState::Missing)
                 && baseline_dirs.contains(path)
                 && live_before.is_directory()

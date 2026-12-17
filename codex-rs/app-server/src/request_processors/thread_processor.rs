@@ -2567,7 +2567,16 @@ impl ThreadRequestProcessor {
             before_turn_id,
             before_item_id,
             expected_change_ids,
+            expected_task_files,
+            leave_task_files_alone,
         } = params;
+        if leave_task_files_alone
+            && (expected_task_files.is_some() || expected_change_ids.is_some())
+        {
+            return Err(invalid_params(
+                "Leaving task files alone requires a history-only rewind",
+            ));
+        }
         if before_item_id.as_deref() == Some("") {
             return Err(invalid_request("beforeItemId must not be empty"));
         }
@@ -2592,7 +2601,12 @@ impl ThreadRequestProcessor {
                 let scope = self.idle_rewind_scope(thread_id, thread.as_ref()).await?;
                 Some((scope, expected))
             }
-            None => None,
+            None => {
+                if expected_task_files.is_some() {
+                    self.idle_rewind_scope(thread_id, thread.as_ref()).await?;
+                }
+                None
+            }
         };
         let mut config = thread.config().await.as_ref().clone();
         // Give the replacement its own pending lifetime before removal revokes the old runtime.
@@ -2738,6 +2752,9 @@ impl ThreadRequestProcessor {
                     multi_agent_version: thread.multi_agent_version(),
                 },
                 undo_scope,
+                thread.task_ledger_dir(),
+                expected_task_files,
+                leave_task_files_alone,
             )
             .await;
         // Receipt lookup or update errors cannot prevent reload or misreport a committed revert.
@@ -2783,8 +2800,19 @@ impl ThreadRequestProcessor {
             )));
         }
         let undid_changes = revert_result?;
+        let response = response.map_err(|error| {
+            let effects = if undid_changes {
+                "History rewound and selected file changes reverted"
+            } else {
+                "History rewound"
+            };
+            internal_error(format!(
+                "{effects}; could not reload the thread: {}",
+                error.message
+            ))
+        })?;
         Ok((
-            response?,
+            response,
             thread_id.to_string(),
             undid_changes.then_some(root_thread_id),
         ))

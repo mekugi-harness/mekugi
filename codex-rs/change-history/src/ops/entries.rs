@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::ChangeHistoryError;
 use crate::ChangeHistoryStore;
+use crate::ChangeScope;
 use crate::EntryKind;
 use crate::FileState;
 
@@ -179,12 +180,22 @@ impl ChangeHistoryStore {
     /// with a partial or corrupt blob. Directory removals use rmdir, not a walk.
     pub(super) fn install(
         &self,
+        scope: ChangeScope,
         id: &str,
         path: &Path,
         before: &FileState,
         after: &FileState,
     ) -> Result<(), ChangeHistoryError> {
+        // Other writes and blob verification can take time after planning.
+        // Recheck immediately before installing or removing a task endpoint.
+        let check_task = || {
+            if scope == ChangeScope::TaskLedger && !before.compatible(&self.live_entry(path)?) {
+                return Err(conflict(path, "task file changed during rewind"));
+            }
+            Ok(())
+        };
         if matches!(after, FileState::Missing) {
+            check_task()?;
             return if before.is_directory() {
                 fs::remove_dir(path)
             } else {
@@ -208,6 +219,7 @@ impl ChangeHistoryStore {
             && before.content_hash() == after.content_hash()
             && let Some(mode) = after.mode()
         {
+            check_task()?;
             return set_mode(path, mode).map_err(|e| storage(path, e));
         }
         let parent = path
@@ -247,7 +259,13 @@ impl ChangeHistoryStore {
         if let Some(mode) = after.mode() {
             set_mode(tmp.path(), mode).map_err(|e| storage(path, e))?;
         }
-        tmp.persist(path).map_err(|e| storage(path, e.error))?;
+        check_task()?;
+        if scope == ChangeScope::TaskLedger && matches!(before, FileState::Missing) {
+            tmp.persist_noclobber(path)
+                .map_err(|e| storage(path, e.error))?;
+        } else {
+            tmp.persist(path).map_err(|e| storage(path, e.error))?;
+        }
         Ok(())
     }
 }

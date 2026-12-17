@@ -1592,7 +1592,7 @@ pub struct ThreadBackgroundTerminalsTerminateResponse {
 
 /// Replace a paginated thread's durable history with the prefix before one turn.
 ///
-/// Without `expectedChangeIds`, only persisted conversation history changes.
+/// Keep workspace edits unless `expectedChangeIds` is supplied. Task restoration is independent.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS, ExperimentalApi)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -1609,6 +1609,14 @@ pub struct ThreadRevertParams {
     #[experimental("thread/revert.expectedChangeIds")]
     #[ts(optional = nullable)]
     pub expected_change_ids: Option<Vec<String>>,
+    /// Echo the exact task file preview, including files to delete, even when keeping workspace edits.
+    #[experimental("thread/revert.expectedTaskFiles")]
+    #[ts(optional = nullable)]
+    pub expected_task_files: Option<ThreadRevertTaskFiles>,
+    /// Explicitly rewind only the conversation if task files cannot be restored safely.
+    #[experimental("thread/revert.leaveTaskFilesAlone")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leave_task_files_alone: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -1624,10 +1632,25 @@ pub struct ThreadRevertPreviewParams {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct ThreadRevertTaskFiles {
+    /// Selected retained changes, in capture order.
+    pub change_ids: Vec<String>,
+    /// File names for display, never caller-supplied mutation paths.
+    pub restore: Vec<String>,
+    pub delete: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct ThreadRevertPreviewResponse {
     /// In capture order, or empty if edits cannot be reverted.
     pub change_ids: Vec<String>,
     pub reason: Option<String>,
+    /// Present when either workspace choice will also restore task files.
+    pub task_files: Option<ThreadRevertTaskFiles>,
+    /// An unsafe restore requires cancellation or explicit consent to leave task files alone.
+    pub task_reason: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -2895,7 +2918,7 @@ pub struct ThreadChangeFileDiff {
     pub deletions: i64,
     pub is_binary: bool,
     pub coverage_notes: Vec<String>,
-    /// Filesystem scope of the change: "workspace", "external", or "ephemeral".
+    /// "workspace", "external", "ephemeral", or "task_ledger" on a selected item or receipt.
     #[serde(default)]
     pub scope: String,
 }

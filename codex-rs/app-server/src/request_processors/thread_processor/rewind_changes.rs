@@ -1,3 +1,5 @@
+mod task_files;
+
 use super::THREAD_ITEMS_MAX_LIMIT;
 use super::ThreadRequestProcessor;
 use super::ensure_direct_input_allowed;
@@ -9,9 +11,11 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadRevertPreviewParams;
 use codex_app_server_protocol::ThreadRevertPreviewResponse;
+use codex_app_server_protocol::ThreadRevertTaskFiles;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
+use codex_change_history::ChangeScope;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::MutationDirection;
@@ -50,11 +54,26 @@ impl RewindEdits {
         records: Vec<ChangeRecord>,
     ) -> Result<Option<(ChangeHistoryStore, ChangeRecord, String)>, JSONRPCErrorError> {
         tokio::task::spawn_blocking(move || {
+            // One in-process mchanges transaction for the selected concrete IDs.
+            // Use every retained path, including task suffixes now absent on disk.
+            let paths: Vec<_> = if records
+                .iter()
+                .flat_map(|record| &record.files)
+                .any(|file| file.scope == ChangeScope::TaskLedger)
+            {
+                records
+                    .iter()
+                    .flat_map(|record| &record.files)
+                    .map(|file| file.rel_path.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let outcome = store
                 .mutate_workspace_records(
                     MutationDirection::Revert,
                     &records,
-                    /*path_filters*/ &[],
+                    &paths,
                     // The person chose this operation; it is not part of any model execution.
                     /*actor_thread_id*/
                     "",
@@ -103,15 +122,27 @@ impl ThreadRequestProcessor {
             .map_err(change_error)?,
             Err(error) => Err(error),
         };
-        let response = match validated {
-            Ok(change_ids) => ThreadRevertPreviewResponse {
-                change_ids,
-                reason: None,
-            },
-            Err(error) => ThreadRevertPreviewResponse {
-                change_ids: Vec::new(),
-                reason: Some(error.message),
-            },
+        let (change_ids, reason) = match validated {
+            Ok(ids) => (ids, None),
+            Err(error) => (Vec::new(), Some(error.message)),
+        };
+        let (task_files, task_reason) = match self
+            .rewind_tasks(
+                id,
+                thread.task_ledger_dir(),
+                &params.before_turn_id,
+                params.before_item_id.as_deref(),
+            )
+            .await
+        {
+            Ok(plan) => (plan.map(|(_, preview)| preview), None),
+            Err(error) => (None, Some(error.message)),
+        };
+        let response = ThreadRevertPreviewResponse {
+            change_ids,
+            reason,
+            task_files,
+            task_reason,
         };
         Ok(Some(ClientResponsePayload::ThreadRevertPreview(response)))
     }
@@ -121,8 +152,29 @@ impl ThreadRequestProcessor {
         &self,
         params: RevertThreadParams,
         undo_scope: Option<(RewindScope, Vec<String>)>,
+        task_directory: Option<&std::path::Path>,
+        expected_tasks: Option<ThreadRevertTaskFiles>,
+        leave_tasks_alone: bool,
     ) -> Result<bool, JSONRPCErrorError> {
-        let undo = if let Some((scope, expected)) = undo_scope {
+        let tasks = if leave_tasks_alone {
+            None
+        } else {
+            let tasks = self
+                .rewind_tasks(
+                    params.thread_id,
+                    task_directory,
+                    &params.before_turn_id,
+                    params.before_item_id.as_deref(),
+                )
+                .await?;
+            if tasks.as_ref().map(|(_, preview)| preview) != expected_tasks.as_ref() {
+                return Err(invalid_request(
+                    "Task files changed; reopen Rewind to review them",
+                ));
+            }
+            tasks.map(|(plan, _)| plan)
+        };
+        let plan = if let Some((scope, expected)) = undo_scope {
             let plan = self
                 .rewind_edits(
                     scope,
@@ -140,6 +192,18 @@ impl ThreadRequestProcessor {
                     "Captured edits changed; reopen Rewind to review them",
                 ));
             }
+            let mut plan = plan;
+            if let Some(tasks) = tasks {
+                if tasks.session_id != plan.session_id {
+                    return Err(invalid_request("Task files belong to another session"));
+                }
+                plan.records.extend(tasks.records);
+            }
+            Some(plan)
+        } else {
+            tasks
+        };
+        let undo = if let Some(plan) = plan {
             RewindEdits::mutate(plan.store, plan.session_id, plan.records).await?
         } else {
             None
@@ -152,7 +216,7 @@ impl ThreadRequestProcessor {
                     RewindEdits::mutate(store, session_id, vec![undo_record]).await
             {
                 return Err(super::internal_error(format!(
-                    "{}; could not restore the workspace: {}",
+                    "{}; selected file changes were reverted; could not restore the workspace or task files: {}",
                     error.message, rollback.message
                 )));
             }
@@ -217,6 +281,13 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
+            records.retain_mut(|record| {
+                let count = record.files.len();
+                record
+                    .files
+                    .retain(|file| file.scope != ChangeScope::TaskLedger);
+                count == 0 || !record.files.is_empty()
+            });
             // The index already scoped whole operations, including structural and
             // incomplete evidence. Legacy directory receipts alone are not undo data.
             records.retain(|record| {

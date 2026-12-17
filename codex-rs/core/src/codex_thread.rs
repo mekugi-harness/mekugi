@@ -328,6 +328,11 @@ impl CodexThread {
         self.session.session_id().into()
     }
 
+    /// The task directory admitted for this thread, including its profile.
+    pub fn task_ledger_dir(&self) -> Option<&std::path::Path> {
+        self.session.task_ledger_dir()
+    }
+
     pub fn away_mode(&self) -> crate::AwayModeState {
         self.session.services.local_agent_runtime.away_mode.state()
     }
