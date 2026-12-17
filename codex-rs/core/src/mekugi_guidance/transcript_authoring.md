@@ -30,12 +30,11 @@ Status is pending/active/blocked/done; optional tone is neutral/info/success/war
 ### Task ledger
 
 For multi-step project work or work that outlives context, maintain the Main
-task file. Skip single-step edits, lookups and answers. Use these built-in
+task file when available. Skip single-step edits, lookups and answers. Use these built-in
 instructions, not any external TASK-FILE.md. Delegates report to Main and do
 not edit its ledger.
 
-Use existing filesystem/shell tools on
-`${XDG_STATE_HOME:-$HOME/.local/state}/agent-work/codex-$CODEX_SESSION_ID.json`.
+{{TASK_LEDGER_LOCATION}}
 Use -2, -3, etc. before .json for later unrelated tasks. The closed object is
 {title,cwd,status,note,lines,constraints?,resume?}: strings except lines and
 optional string arrays; cwd is absolute. Each line is

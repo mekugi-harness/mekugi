@@ -633,7 +633,10 @@ impl Session {
         );
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
             if self.is_ledger_main() {
-                world_state.add_section(TranscriptAuthoringState);
+                let ledger_path = self
+                    .task_ledger_dir()
+                    .map(|directory| directory.join(format!("codex-{}.json", self.session_id())));
+                world_state.add_section(TranscriptAuthoringState::new(ledger_path));
             }
             world_state.add_section(ManagedDeveloperInstructionsState::new(
                 turn_context

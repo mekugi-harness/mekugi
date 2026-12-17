@@ -107,9 +107,13 @@ async fn first_request_guidance_snapshot() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_case(false; "before authoring")]
-#[test_case(true; "before authoring checkpoint")]
-async fn cold_resume_recovers_transcript_authoring_once(had_guide: bool) -> Result<()> {
+#[test_case(false, false; "before authoring")]
+#[test_case(true, false; "before authoring checkpoint")]
+#[test_case(true, true; "before resolved path")]
+async fn cold_resume_recovers_transcript_authoring_once(
+    had_guide: bool,
+    retained_old_path: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     const GUIDE: &str = "## Mekugi transcript authoring (Main)";
     let server = start_mock_server().await;
@@ -126,25 +130,37 @@ async fn cold_resume_recovers_transcript_authoring_once(had_guide: bool) -> Resu
     let rollout = original.codex.rollout_path().expect("saved turn");
     original.codex.shutdown_and_wait().await?;
 
-    // Keep the real turn and world-state baseline, but reproduce the two
-    // historical on-disk formats which had no checkpoint for this guide.
+    // Keep a real completed turn, then replay the earlier on-disk cases:
+    // no section, a guide without a checkpoint, or a guide with an old path.
     let mut removed_checkpoint = false;
     let mut removed_guide = false;
     let mut old_rollout = Vec::new();
     for record in std::fs::read_to_string(&rollout)?.lines() {
         let mut line = codex_rollout::parse_rollout_line(record)?;
-        if let RolloutItem::WorldState(world_state) = &mut line.item {
+        if !retained_old_path && let RolloutItem::WorldState(world_state) = &mut line.item {
             removed_checkpoint |= world_state.state.remove("transcript_authoring").is_some();
         }
-        if !had_guide
+        if (!had_guide || retained_old_path)
             && let RolloutItem::ResponseItem(envelope) = &mut line.item
             && matches!(&envelope.item, ResponseItem::Message { role, .. } if role == "developer")
             && let Some(mut parts) = to_annotated_content(&mut envelope.item)
         {
             let old_len = parts.len();
-            parts.retain(|part| {
-                !matches!(part.content(), ContentItem::InputText { text } if text.starts_with(GUIDE))
-            });
+            if retained_old_path {
+                for part in &mut parts {
+                    if let ContentItem::InputText { text } = part.content_mut()
+                        && text.starts_with(GUIDE)
+                    {
+                        *text = format!(
+                            "{GUIDE}\nUse ${{XDG_STATE_HOME:-$HOME/.local/state}}/agent-work/codex-$CODEX_SESSION_ID.json."
+                        );
+                    }
+                }
+            } else {
+                parts.retain(|part| {
+                    !matches!(part.content(), ContentItem::InputText { text } if text.starts_with(GUIDE))
+                });
+            }
             removed_guide |= parts.len() != old_len;
             if parts.is_empty() {
                 continue;
@@ -153,7 +169,7 @@ async fn cold_resume_recovers_transcript_authoring_once(had_guide: bool) -> Resu
         }
         old_rollout.push(serde_json::to_string(&line)?);
     }
-    assert!(removed_checkpoint);
+    assert_eq!(removed_checkpoint, !retained_old_path);
     assert_eq!(removed_guide, !had_guide);
     std::fs::write(&rollout, format!("{}\n", old_rollout.join("\n")))?;
 
@@ -170,7 +186,7 @@ async fn cold_resume_recovers_transcript_authoring_once(had_guide: bool) -> Resu
         assert_eq!(
             developer
                 .iter()
-                .filter(|text| text.starts_with(GUIDE))
+                .filter(|text| text.starts_with(GUIDE) && text.contains("resolved task ledger path"))
                 .count(),
             1,
         );

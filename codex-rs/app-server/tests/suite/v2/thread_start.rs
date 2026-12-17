@@ -554,7 +554,11 @@ tui.notifications = false
 }
 
 #[tokio::test]
-async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> Result<()> {
+#[test_case::test_case(true; "profile XDG_STATE_HOME")]
+#[test_case::test_case(false; "profile HOME fallback")]
+async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once(
+    use_xdg: bool,
+) -> Result<()> {
     use codex_app_server_protocol::ThreadFamilyParams;
     use codex_app_server_protocol::TurnStatus;
     use core_test_support::responses;
@@ -563,7 +567,11 @@ async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> R
     let provider = responses::start_mock_server().await;
     let daemon = TempDir::new()?;
     let caller = TempDir::new()?;
-    let state = caller.path().join("profile-state");
+    let state = caller.path().join(if use_xdg {
+        "profile-state"
+    } else {
+        ".local/state"
+    });
     let tasks = state.join("agent-work");
     std::fs::create_dir_all(&tasks)?;
     let daemon_state = daemon.path().join("daemon-state");
@@ -579,17 +587,19 @@ async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> R
         .with_env_overrides(&[("XDG_STATE_HOME", daemon_state.to_str())])
         .build_initialized()
         .await?;
+    let mut environment = std::collections::HashMap::from([
+        ("CODEX_HOME".into(), caller.path().display().to_string()),
+        ("HOME".into(), caller.path().display().to_string()),
+    ]);
+    if use_xdg {
+        environment.insert("XDG_STATE_HOME".into(), state.display().to_string());
+    }
     let thread = server
         .start_thread(ThreadStartParams {
             family: Some(ThreadFamilyParams {
                 require_custom_provider: true,
                 profile: Some("team".into()),
-                environment: [
-                    ("CODEX_HOME".into(), caller.path().display().to_string()),
-                    ("HOME".into(), caller.path().display().to_string()),
-                    ("XDG_STATE_HOME".into(), state.display().to_string()),
-                ]
-                .into(),
+                environment,
             }),
             cwd: Some(caller.path().display().to_string()),
             model_provider: Some("mock_provider".into()),
@@ -597,6 +607,7 @@ async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> R
         })
         .await?
         .thread;
+    let base_ledger = tasks.join(format!("codex-{}.json", thread.id));
     let ledger = tasks.join(format!("codex-{}-2.json", thread.id));
     let mut task = json!({
         "title": "Delivery", "cwd": caller.path(), "status": "active", "note": "Verify shipment",
@@ -637,6 +648,19 @@ async fn task_ledger_uses_profile_state_and_scan_error_ends_the_turn_once() -> R
     assert_eq!(completed.turn.status, TurnStatus::Completed);
     let first_turn = requests.requests();
     assert_eq!(first_turn.len(), 2);
+    let base_ledger = serde_json::to_string(&base_ledger)?;
+    let request = first_turn[0].message_input_texts("developer");
+    let authoring = request
+        .iter()
+        .find(|text| text.starts_with("## Mekugi transcript authoring (Main)"))
+        .context("the first model request must include the task authoring guide")?;
+    assert!(authoring.contains(&format!("    {base_ledger}")));
+    assert!(!authoring.contains("XDG_STATE_HOME"));
+    assert!(!authoring.contains("CODEX_SESSION_ID"));
+    assert!(!authoring.contains(&daemon_state.join("agent-work").display().to_string()));
+    eprintln!(
+        "profile XDG override={use_xdg}, native model-request task ledger path={base_ledger}"
+    );
     assert!(first_turn[1].body_contains_text("continue unfinished work starting at line shipment"));
     assert!(first_turn[1].body_contains_text(&ledger.display().to_string()));
 
