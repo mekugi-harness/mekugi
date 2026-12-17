@@ -16,8 +16,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
+// Terminal story exports retain the pulse color, unlike the text golden.
+func reasoningSnapshotClock() time.Time { return time.Unix(1, 0) }
+
 func TestUISnapshotReasoningRosterWidth(t *testing.T) {
-	p := Painter{Theme: diffrender.DarkTheme}
+	p := Painter{Theme: diffrender.DarkTheme, Clock: reasoningSnapshotClock}
 	for _, width := range []int{20, 80} {
 		for _, live := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%d-live-%v", width, live), func(t *testing.T) {
@@ -47,7 +50,7 @@ func TestUISnapshotReasoningRosterTitles(t *testing.T) {
 		{"pending", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := Painter{Theme: diffrender.DarkTheme}
+			p := Painter{Theme: diffrender.DarkTheme, Clock: reasoningSnapshotClock}
 			blocks := Disclosure(nil).Blocks(presentation.ReasoningSections(tc.body))
 			for i := range blocks {
 				blocks[i].Live, blocks[i].Thought = tc.live, 12*time.Second

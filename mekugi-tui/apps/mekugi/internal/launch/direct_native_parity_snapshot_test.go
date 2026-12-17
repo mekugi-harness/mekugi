@@ -1132,6 +1132,12 @@ func (f *nativeParitySnapshot) rows(ev sessionapi.NativeEvent, width, height int
 	for range 3 {
 		f.client.accept(ev)
 		f.client.refresh(now)
+		// The exported frame retains the animation phase removed by the text golden.
+		clock := func() time.Time { return now }
+		renderer.terminal.Transcript.Clock = clock
+		renderer.terminal.Transcript.Painter.Clock = clock
+		renderer.terminal.Agents.Clock = clock
+		renderer.terminal.Agents.Painter.Clock = clock
 		rendered, err := renderer.render(f.ctx, io.Discard, now, "0.172.0")
 		if err != nil {
 			f.t.Fatal(err)

@@ -17,6 +17,7 @@ func TestUISnapshotConversationReasoningAndEdits(t *testing.T) {
 		titled, restored := scenario.titled, scenario.restored
 		t.Run(fmt.Sprintf("titled=%t/restored=%t/heading=%t", titled, restored, scenario.heading), func(t *testing.T) {
 			v := NewView()
+			v.Clock = reasoningSnapshotClock
 			v.Conversation = true
 			v.Painter.Theme = diffrender.DarkTheme
 			var entries []presentation.Entry
