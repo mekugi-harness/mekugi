@@ -10,9 +10,8 @@
   } from "@json-render/svelte";
   import UiElementView from "./UiElementView.svelte";
 
-  // Only these components may render transcript data. Additional browser-only
-  // components register here, not in stream handling or the persisted item.
-  const core = {
+  // Only these validated components may render transcript data.
+  const registry = {
     Card: UiElementView,
     Stack: UiElementView,
     Collapsible: UiElementView,
@@ -25,10 +24,9 @@
     Table: UiElementView,
   } satisfies ComponentRegistry & Record<UiElement["type"], unknown>;
 
-  const registry = { ...core } satisfies ComponentRegistry;
   type ResponseElement = NonNullable<UiSpec["elements"][string]>;
   function isCore(node: ResponseElement): node is UiElement {
-    return Object.hasOwn(core, node.type);
+    return typeof node.type === "string" && Object.hasOwn(registry, node.type);
   }
 
   // json-render also supports dynamic expressions, actions, repeats and
@@ -45,15 +43,9 @@
   // from an older peer must not break unrelated siblings or the raw edit.
   const text = (value: unknown) => typeof value === "string";
   const strings = (value: unknown) => Array.isArray(value) && value.every(text);
-  function readable(node: ResponseElement): boolean {
-    const props = node.props;
+  function readable({ type, props }: UiElement): boolean {
     if (!props || typeof props !== "object" || Array.isArray(props) || !literal(props))
       return false;
-    if (!isCore(node)) return true;
-    return readableCore(node);
-  }
-
-  function readableCore({ type, props }: UiElement): boolean {
     if ("tone" in props && props.tone != null && !text(props.tone)) return false;
     switch (type) {
       case "Card":
@@ -106,8 +98,7 @@
       const node = text(id) && Object.hasOwn(spec.elements, id) ? spec.elements[id] : undefined;
       if (
         !node ||
-        typeof node.type !== "string" ||
-        !Object.hasOwn(registry, node.type) ||
+        !isCore(node) ||
         !readable(node) ||
         path.has(id) ||
         path.size >= 32 ||
