@@ -23,6 +23,9 @@ type Menu struct {
 	// closeShown records that the last paint put the close control in the
 	// heading row, so a click there dismisses.
 	closeShown bool
+	// Commit at most one page turn per paint so buffered input cannot skip effects.
+	rewindPage, rewindPages, rewindStep int
+	rewindWidth, rewindRows             int
 }
 type MenuResult struct {
 	Handled, Submit bool
@@ -69,6 +72,11 @@ func (m *Menu) action(kind sessionpresentation.MenuActionKind) sessionpresentati
 func (m *Menu) accept(submit bool) MenuResult {
 	r := MenuResult{Handled: true}
 	if len(m.body.Choices) == 0 {
+		return r
+	}
+	// The first rewind choice is Cancel when task files are affected.
+	// Neither Enter nor a second click may apply an unseen page.
+	if m.body.Kind == sessionpresentation.MenuRewindEdits && m.body.Explanation != "" && m.Selected != 0 && m.rewindPage+1 != m.rewindPages {
 		return r
 	}
 	r.Action = m.action(sessionpresentation.MenuAccept)
@@ -119,6 +127,16 @@ func (m *Menu) Key(key string) MenuResult {
 			m.Selected = (m.Selected + delta + n) % n
 		}
 		r.Handled = true
+	}
+	if m.rewindPages > 1 {
+		switch key {
+		case "\x1b[5~":
+			m.rewindStep = -1
+			return r
+		case "\x1b[6~":
+			m.rewindStep = 1
+			return r
+		}
 	}
 	switch key {
 	case "\x1b":

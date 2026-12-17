@@ -140,10 +140,43 @@ func (m *Menu) promptBody(painter *terminalui.Painter, width, height int) []stri
 	} else if p.Kind == sessionpresentation.MenuCopy {
 		title = "Copy to clipboard"
 	}
+	explanation := promptExplanation(p, width)
+	footer := dockFooter(menuKeys(p, width), width)
 	first, last := 0, height
-	if height >= 3 {
+	if p.Kind == sessionpresentation.MenuRewindEdits && len(explanation) > 0 && height < len(explanation)+len(p.Choices)+len(footer)+4 {
+		// Pin every choice and the paging controls. Give the remaining
+		// rows to effects, without the usual blank lines in a short dock.
+		rows := height - len(p.Choices) - 2
+		if rows < 1 || width < 24 {
+			m.rewindPage, m.rewindPages, m.rewindStep = 0, 0, 0
+			m.ChoiceListLayout = terminalui.ChoiceListLayout{}
+			put(0, "esc cancel · resize to review")
+			return frame
+		}
+		if width != m.rewindWidth || rows != m.rewindRows {
+			m.rewindWidth, m.rewindRows = width, rows
+			m.rewindPage, m.rewindStep = 0, 0
+		}
+		m.rewindPages = (len(explanation) + rows - 1) / rows
+		m.rewindPage = max(0, min(m.rewindPage+m.rewindStep, m.rewindPages-1))
+		m.rewindStep = 0
+		start := m.rewindPage * rows
 		put(0, m.dockHeading(painter, title, width))
-		footer := dockFooter(menuKeys(p, width), width)
+		for i, line := range explanation[start:min(start+rows, len(explanation))] {
+			put(i+1, "    "+terminalui.Dim+line+terminalui.Reset)
+		}
+		keys := menuKeys(p, width)
+		if m.rewindPages > 1 {
+			if m.rewindPage+1 < m.rewindPages {
+				keys = "review all pages to apply · esc cancel"
+			}
+			keys = fmt.Sprintf("pgup/pgdn %d/%d · %s", m.rewindPage+1, m.rewindPages, keys)
+		}
+		put(height-1, "  "+terminalui.Dim+keys+terminalui.Reset)
+		first, last = 1+rows, height-1
+	} else if height >= 3 {
+		put(0, m.dockHeading(painter, title, width))
+		m.rewindPage, m.rewindPages, m.rewindStep = 0, 1, 0
 		footer = footer[:min(len(footer), height-2)]
 		for i, line := range footer {
 			put(height-len(footer)+i, "  "+terminalui.Dim+line+terminalui.Reset)
@@ -152,9 +185,7 @@ func (m *Menu) promptBody(painter *terminalui.Painter, width, height int) []stri
 		if height-len(footer) >= 4 {
 			first, last = 2, last-1
 		}
-	}
-	if first == 2 {
-		if explanation := promptExplanation(p, width); len(explanation) > 0 {
+		if first == 2 && len(explanation) > 0 {
 			for _, line := range explanation {
 				if first >= last-2 {
 					break

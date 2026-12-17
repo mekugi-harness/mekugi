@@ -1,0 +1,12 @@
+  ── Rewind this thread? ──────────────────────────────────────── [×] ──
+    Delete codex-example-1.json
+    Delete codex-example-2.json
+    Delete codex-example-3.json
+    Delete codex-example-4.json
+    Delete codex-example-5.json
+  ❯ Cancel
+    Keep workspace edits
+    Revert workspace edits  1 captured change
+  pgup/pgdn 1/2 · review all pages to apply · esc cancel
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view
