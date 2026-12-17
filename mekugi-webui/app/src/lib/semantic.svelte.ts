@@ -37,6 +37,7 @@ import type {
   ThreadQueueAddParams,
   ThreadQueueListResponse,
   ThreadRevertResponse,
+  ThreadRevertTaskFiles,
   ThreadSetNameParams,
   ThreadSettingsUpdateParams,
   ToolRequestUserInputResponse,
@@ -84,16 +85,15 @@ type SlashActions = {
   ) => Promise<string | undefined>;
 };
 
-type RewindTaskFiles = { changeIds: string[]; restore: string[]; delete: string[] };
 export type RewindPreview = {
   changeIds: string[];
   reason: string | null;
-  taskFiles?: RewindTaskFiles | null;
+  taskFiles?: ThreadRevertTaskFiles | null;
   taskReason?: string | null;
 };
 export type RewindSelection = {
   expectedChangeIds?: string[];
-  expectedTaskFiles?: RewindTaskFiles;
+  expectedTaskFiles?: ThreadRevertTaskFiles;
   leaveTaskFilesAlone?: true;
 };
 

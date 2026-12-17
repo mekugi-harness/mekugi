@@ -48,6 +48,7 @@ export type { ThreadPresetWriteParams } from "@codex-protocol/v2/ThreadPresetWri
 export type { ThreadPresetWriteResponse } from "@codex-protocol/v2/ThreadPresetWriteResponse";
 export type { ThreadReadResponse } from "@codex-protocol/v2/ThreadReadResponse";
 export type { ThreadRevertResponse } from "@codex-protocol/v2/ThreadRevertResponse";
+export type { ThreadRevertTaskFiles } from "@codex-protocol/v2/ThreadRevertTaskFiles";
 export type { ThreadSetNameParams } from "@codex-protocol/v2/ThreadSetNameParams";
 export type { ThreadSettings } from "@codex-protocol/v2/ThreadSettings";
 export type { ThreadStartParams } from "@codex-protocol/v2/ThreadStartParams";
