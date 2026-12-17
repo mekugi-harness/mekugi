@@ -548,6 +548,7 @@
   .work {
     --center: 18px;
     --hit: 28px;
+    --glyph-center: var(--center);
   }
   @media (pointer: coarse), (width < 40rem) {
     .work {
@@ -555,7 +556,24 @@
       --hit: 44px;
     }
   }
+  /* Compact one-line thoughts and failed tools start at the same first-line
+     center. Keep the larger touch target inside the row, not over its neighbor. */
+  .work:has(
+    > :global(
+      article[data-kind="reasoning"] [data-ai-element="reasoning"] > [data-slot="trace-line"]
+    )
+  ),
+  .work:has(
+    > :global(
+      article[data-kind="tool"]
+        [data-ai-element="tool"]
+        > [data-slot="trace-line"][data-status="error"]
+    )
+  ) {
+    --glyph-center: 15px;
+  }
   .marker {
+    --button-center: max(var(--glyph-center), calc(var(--hit) / 2));
     position: relative;
     display: flex;
     justify-content: center;
@@ -567,8 +585,14 @@
   }
   .marker > :first-child {
     position: absolute;
-    top: var(--center);
+    top: var(--glyph-center);
     transform: translateY(-50%);
+  }
+  .marker > button:first-child {
+    top: var(--button-center);
+  }
+  .marker > button > :global(svg) {
+    translate: 0 calc(var(--glyph-center) - var(--button-center));
   }
   .work + .work.joined .marker::before,
   .work:has(+ .work.joined) .marker::after {
@@ -580,10 +604,10 @@
   }
   .marker::before {
     top: 0;
-    height: calc(var(--center) - 10px);
+    height: calc(var(--glyph-center) - 10px);
   }
   .marker::after {
-    top: calc(var(--center) + 10px);
+    top: calc(var(--glyph-center) + 10px);
     bottom: 0;
   }
   .work + .answer {

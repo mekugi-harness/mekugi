@@ -489,7 +489,7 @@
     {#if value.autoReload}<span class="ml-2 inline-block whitespace-nowrap text-small text-muted"
         >(auto reloaded)</span
       >{/if}
-    {#if showWorkdir}<span class="text-muted"
+    {#if showWorkdir}<span class="ml-1 text-muted"
         >{` in `}<span class="font-mono"
           ><Path path={normalizedWorkdir} title={value.workdir} /></span
         ></span

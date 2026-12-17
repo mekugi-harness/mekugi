@@ -118,6 +118,16 @@ async (page) => {
         },
       },
       {
+        id: "thought", type: "reasoning",
+        summary: ["Check how the thread list is retained when the connector disconnects."],
+        content: [],
+      },
+      {
+        id: "failed-command", type: "commandExecution",
+        command: "bun test", cwd: "/work/mekugi", status: "failed", exitCode: 1,
+        aggregatedOutput: "Expected visible thread list.",
+      },
+      {
         id: "context",
         type: "functionCallOutput",
         namespace: "context",
@@ -356,6 +366,23 @@ async (page) => {
   const progress = page.locator("[data-entry]").filter({ hasText: "Checking the notes." });
   const copy = progress.getByRole("button", { name: "Copy response" });
   const inspection = page.locator("summary").filter({ hasText: "2 read steps" });
+  const thought = page.locator("[data-entry]").filter({ hasText: /Check how the thread list/ });
+  const failedCommand = page.locator("[data-entry]").filter({ hasText: /Expected visible thread list/ });
+  const activityGeometry = (row) => row.evaluate(async (element) => {
+    await document.fonts.ready;
+    const semantic = element.querySelector('[data-slot="trace-line"] [data-slot="trace-icon"] svg');
+    const details = element.querySelector('button[aria-label="Details"]');
+    const midpoint = (node) => {
+      const { top, height } = node.getBoundingClientRect();
+      return top + height / 2;
+    };
+    const box = details.getBoundingClientRect();
+    return {
+      offset: Math.abs(midpoint(semantic) - midpoint(details.querySelector("svg"))),
+      target: Math.min(box.width, box.height),
+      contained: box.top >= element.getBoundingClientRect().top,
+    };
+  });
   const cases = [];
   let metricsBaseline;
   let featuresBaseline;
@@ -386,6 +413,27 @@ async (page) => {
         };
       });
       const rhythm = await spacing();
+      for (const row of [thought, failedCommand]) {
+        await row.scrollIntoViewIfNeeded();
+        const geometry = await activityGeometry(row);
+        if (geometry.offset > 1 || !geometry.contained || (device === "Phone" && geometry.target < 44))
+          throw new Error("The activity Details marker is off its heading or loses its touch target: " +
+            JSON.stringify(geometry));
+      }
+      const commandGap = await failedCommand.evaluate((row) => {
+        const command = Array.from(row.querySelectorAll("code")).find((node) => node.textContent === "bun test");
+        const path = Array.from(row.querySelectorAll("bdi")).find((node) => node.textContent === "/work/mekugi");
+        const prefix = path?.closest("span.text-muted")?.firstChild;
+        const begin = prefix?.textContent.indexOf("in") ?? -1;
+        if (!command || !prefix || prefix.nodeType !== Node.TEXT_NODE || begin < 0)
+          throw new Error("The failed command lost its command or working directory");
+        const range = document.createRange();
+        range.setStart(prefix, begin);
+        range.setEnd(prefix, begin + 1);
+        return range.getBoundingClientRect().left - command.getBoundingClientRect().right;
+      });
+      if (commandGap < 5)
+        throw new Error("The failed command touches its working-directory label: " + commandGap);
       const prompts = page.locator("[data-entry]").filter({ has: page.locator('[data-kind="user"]') });
       if (await prompts.getByRole("button", { name: "Details" }).count())
         throw new Error("A plain prompt offered duplicate Details");
