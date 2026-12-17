@@ -19,6 +19,7 @@ mod realtime;
 pub(crate) mod test_support;
 mod tools;
 mod top_level_tools;
+mod transcript_authoring;
 
 use crate::AgentSessionReader;
 use crate::context::ContextualUserFragment;
@@ -70,6 +71,7 @@ pub(crate) use tools::NamespaceFormat;
 pub(crate) use tools::ToolsState;
 pub(crate) use top_level_tools::IncrementalToolsUpdate;
 pub(crate) use top_level_tools::TopLevelToolsState;
+pub(crate) use transcript_authoring::TranscriptAuthoringState;
 
 /// One contribution to model context and its placement policy.
 pub(crate) struct WorldStateUpdate {

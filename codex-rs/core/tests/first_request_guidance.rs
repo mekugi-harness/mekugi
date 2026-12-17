@@ -5,10 +5,15 @@
 #![allow(clippy::expect_used)]
 
 use anyhow::Result;
+use codex_context_fragments::set_annotated_content;
+use codex_context_fragments::to_annotated_content;
 #[cfg(unix)]
 use codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1;
 use codex_exec_server::CODEX_FS_HELPER_ARG1;
+use codex_history::RolloutItem;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ResponseItem;
 use codex_test_binary_support::TestBinaryDispatchGuard;
 use codex_test_binary_support::TestBinaryDispatchMode;
 use codex_test_binary_support::configure_test_binary_dispatch;
@@ -20,6 +25,7 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::test_codex;
 use ctor::ctor;
 use pretty_assertions::assert_eq;
+use test_case::test_case;
 
 // Lets the test binary dispatch native execution helpers when re-executed, as in the `all` suite.
 #[ctor]
@@ -97,5 +103,77 @@ async fn first_request_guidance_snapshot() -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!("first_request_guidance", snapshot);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[test_case(false; "before authoring")]
+#[test_case(true; "before authoring checkpoint")]
+async fn cold_resume_recovers_transcript_authoring_once(had_guide: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    const GUIDE: &str = "## Mekugi transcript authoring (Main)";
+    let server = start_mock_server().await;
+    let before = mount_sse_sequence(&server, vec![sse_completed("before")]).await;
+    let original = test_codex().build(&server).await?;
+    original.submit_turn("Before upgrading").await?;
+    assert!(
+        before
+            .single_request()
+            .message_input_texts("developer")
+            .iter()
+            .any(|text| text.starts_with(GUIDE))
+    );
+    let rollout = original.codex.rollout_path().expect("saved turn");
+    original.codex.shutdown_and_wait().await?;
+
+    // Keep the real turn and world-state baseline, but reproduce the two
+    // historical on-disk formats which had no checkpoint for this guide.
+    let mut removed_checkpoint = false;
+    let mut removed_guide = false;
+    let mut old_rollout = Vec::new();
+    for record in std::fs::read_to_string(&rollout)?.lines() {
+        let mut line = codex_rollout::parse_rollout_line(record)?;
+        if let RolloutItem::WorldState(world_state) = &mut line.item {
+            removed_checkpoint |= world_state.state.remove("transcript_authoring").is_some();
+        }
+        if !had_guide
+            && let RolloutItem::ResponseItem(envelope) = &mut line.item
+            && matches!(&envelope.item, ResponseItem::Message { role, .. } if role == "developer")
+            && let Some(mut parts) = to_annotated_content(&mut envelope.item)
+        {
+            let old_len = parts.len();
+            parts.retain(|part| {
+                !matches!(part.content(), ContentItem::InputText { text } if text.starts_with(GUIDE))
+            });
+            removed_guide |= parts.len() != old_len;
+            if parts.is_empty() {
+                continue;
+            }
+            set_annotated_content(&mut envelope.item, parts).expect("developer message");
+        }
+        old_rollout.push(serde_json::to_string(&line)?);
+    }
+    assert!(removed_checkpoint);
+    assert_eq!(removed_guide, !had_guide);
+    std::fs::write(&rollout, format!("{}\n", old_rollout.join("\n")))?;
+
+    let after =
+        mount_sse_sequence(&server, vec![sse_completed("after"), sse_completed("next")]).await;
+    let resumed = test_codex()
+        .resume(&server, original.home.clone(), rollout)
+        .await?;
+    resumed.submit_turn("First turn after upgrading").await?;
+    resumed.submit_turn("Next ordinary turn").await?;
+    assert_eq!(after.requests().len(), 2);
+    for request in after.requests() {
+        let developer = request.message_input_texts("developer");
+        assert_eq!(
+            developer
+                .iter()
+                .filter(|text| text.starts_with(GUIDE))
+                .count(),
+            1,
+        );
+    }
     Ok(())
 }

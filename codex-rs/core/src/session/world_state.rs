@@ -27,6 +27,7 @@ use crate::context::world_state::PluginsInstructionsState;
 use crate::context::world_state::RealtimeState;
 use crate::context::world_state::ToolsState;
 use crate::context::world_state::TopLevelToolsState;
+use crate::context::world_state::TranscriptAuthoringState;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSection;
 use crate::context::world_state::format_agent_paths;
@@ -631,6 +632,9 @@ impl Session {
             }),
         );
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
+            if self.is_ledger_main() {
+                world_state.add_section(TranscriptAuthoringState);
+            }
             world_state.add_section(ManagedDeveloperInstructionsState::new(
                 turn_context
                     .config

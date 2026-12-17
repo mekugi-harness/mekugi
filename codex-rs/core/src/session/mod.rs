@@ -5142,12 +5142,6 @@ impl Session {
             developer_sections
                 .push(DeveloperInstructions::new(developer_instructions).render_fragment());
         }
-        if !separate_guardian_developer_message && self.is_ledger_main() {
-            developer_sections.push(
-                DeveloperInstructions::new(crate::mekugi_guidance::TRANSCRIPT_AUTHORING)
-                    .render_fragment(),
-            );
-        }
         let context_contributors = self.services.extensions.context_contributors().to_vec();
         for contributor in &context_contributors {
             for fragment in contributor
