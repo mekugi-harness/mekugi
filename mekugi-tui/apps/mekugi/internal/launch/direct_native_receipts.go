@@ -6,9 +6,16 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
+	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
+	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
+
+// The server publishes task edits as separate file items. A non-overlapping
+// shell capture uses the originating command ID after this prefix.
+const taskLedgerPrefix = "task-ledger:"
 
 // Receipt requests collect completed command items regardless of whether Saved
 // Diff is open or readable. Hydration can enqueue an entire turn at once.
@@ -58,7 +65,8 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		"threadId": thread, "receiptItemIds": ids, "includeExternal": true, "includeEphemeral": true, "limit": 100,
 	})
 	if err != nil {
-		return err
+		// Never publish a partial page as a complete set of edit receipts.
+		response = directThreadChangesResponse{}
 	}
 	origins := make(map[string]directChangeOrigin, len(response.Changes))
 	for _, origin := range response.Changes {
@@ -108,8 +116,18 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 			continue
 		}
 		receipt := receipts[key]
-		c.editReceipts[key] = receipt
-		if len(receipt.files) != 0 {
+		task := strings.HasPrefix(key.item, taskLedgerPrefix)
+		if err != nil {
+			// Keep read failure distinct from expiration. Don't replace a
+			// known receipt or cache the failure across rehydration.
+			if _, known := c.editReceipts[key]; known || !task {
+				continue
+			}
+			rec.receiptUnavailable = true
+		} else {
+			c.editReceipts[key] = receipt
+		}
+		if len(receipt.files) != 0 || task || c.itemsByID[directItemKey{thread, taskLedgerPrefix + key.item}] != nil {
 			rec.entry.Revision++
 			changed = true
 		}
@@ -117,7 +135,15 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 	if changed {
 		c.publishLocked()
 	}
-	return nil
+	return err
+}
+
+func taskHistoryNotice(unavailable bool) activity.Value {
+	message := "Task history expired"
+	if unavailable {
+		message = "Task history unavailable"
+	}
+	return activity.Value{Content: activityfeed.Content{Kind: "op", Verb: message}, Failed: true, Exited: true}
 }
 
 // readDetailPatch resolves only this command's capture at the selected path,

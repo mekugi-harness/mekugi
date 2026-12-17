@@ -77,6 +77,7 @@ type directItemRecord struct {
 	seq                  uint64
 	entry                activity.Entry
 	sourceDetails        map[string]directSourceDetail
+	receiptUnavailable   bool
 	output               string
 	processID            string
 	started              time.Time
@@ -1283,9 +1284,14 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 			entry.Values = slices.Clone(entry.Values)
 		}
 		if rec.itemType == "fileChange" && len(entry.Values) == 0 {
-			receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
+			receipt, loaded := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
+			task := strings.HasPrefix(rec.id, taskLedgerPrefix)
+			if task && len(receipt.edits) == 0 && (loaded || rec.receiptUnavailable) {
+				entry.Values = append(entry.Values, taskHistoryNotice(!loaded))
+			}
 			for _, edit := range receipt.edits {
 				edit.Effect = false
+				edit.InlineOnly = task && edit.UISpec != nil
 				entry.Values = append(entry.Values, edit)
 			}
 			activity.Identify(entry.Values, rec.seq)
@@ -1306,11 +1312,24 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 				}
 			}
 			if rec.itemType == "commandExecution" {
-				receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
+				receipt, loaded := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
 				tail := &entry.Values[len(entry.Values)-1]
+				// Do not hide a running, failed, approved or mixed command. Both
+				// receipt reads must have settled, in either delivery order.
+				marker := taskLedgerPrefix + rec.id
+				task := c.itemsByID[directItemKey{threadID, marker}]
+				paired := task != nil && task.turnID == rec.turnID && task.itemType == "fileChange"
+				if paired && loaded && len(receipt.files) == 0 && rec.output == "" &&
+					tail.Exited && !tail.Running && tail.ExitCode == 0 && !tail.FailedOutcome() &&
+					tail.Approval == "" && len(tail.Changes) == 0 && !tail.UserShell {
+					ledger := c.editReceipts[nativeEditItem{threadID, rec.turnID, marker}]
+					if len(ledger.edits) > 0 && ledger.edits[0].UISpec != nil {
+						continue
+					}
+				}
 				// A quiet run with one settled edit can name its result directly.
 				// Otherwise the command owns the actor label and its effects nest below it.
-				if len(receipt.edits) == 1 && receipt.edits[0].EditAction != "" &&
+				if !paired && len(receipt.edits) == 1 && receipt.edits[0].EditAction != "" &&
 					len(entry.Values) == 1 && tail.Verb == "Run" && tail.Exited && !tail.FailedOutcome() &&
 					tail.Output == 0 && tail.Approval == "" && len(tail.Changes) == 0 {
 					edit := receipt.edits[0]

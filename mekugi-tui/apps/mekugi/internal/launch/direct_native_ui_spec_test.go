@@ -112,3 +112,68 @@ func TestNativeInlineUIItemAndReceipt(t *testing.T) {
 		check(ev, test.expected)
 	}
 }
+
+func TestUISnapshotNativeTaskLedger(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		if !strings.Contains(string(raw), `"task-ledger:write"`) {
+			return map[string]any{}
+		}
+		return jsontext.Value(`{"changes":[{"changeId":"c","threadId":"thr-main","turnId":"turn-1","itemId":"task-ledger:write","workspace":"/tmp/ws"}],
+        "files":[{"absolutePath":"/agent-work/codex-example.json","changeIds":["c"],"status":"M","uiSpec":{
+        "version":1,"root":"task","elements":{
+        "task":{"type":"Card","props":{"title":"Recover offline sessions","badge":"1 of 4","status":"active","subtitle":"Keep the last thread list available offline."},"children":["lines"]},
+        "lines":{"type":"Checklist","props":{},"children":["1","2","3","4"]},
+        "1":{"type":"CheckItem","props":{"index":1,"label":"Restore the selected thread","status":"done"}},
+        "2":{"type":"CheckItem","props":{"index":2,"label":"Replay queued changes after reconnecting to the same machine","status":"active"}},
+        "3":{"type":"CheckItem","props":{"index":3,"label":"Verify on a second device","status":"blocked"}},
+        "4":{"type":"CheckItem","props":{"index":4,"label":"Publish the release","status":"pending"}}
+        }}}]}`)
+	}
+	f.server.mu.Unlock()
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"commandExecution","id":"write","command":"python update.py","status":"completed","exitCode":0,"aggregatedOutput":""}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"fileChange","id":"task-ledger:write","status":"completed","changes":[]}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && len(ev.Frame.Main.Entries[0].Values) == 1 && ev.Frame.Main.Entries[0].Values[0].InlineOnly
+	})
+	f.assert("task-ledger", ev, 54, 23)
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(ev.Frame.Main, terminalview.Display{})
+	feed := view.RenderConversation(48)
+	navigable := false
+	for i, line := range feed.Lines {
+		if strings.Contains(ansi.Strip(line), "Recover offline sessions") {
+			navigable = feed.Snippets[i].Block == terminalview.EditNavigationSnippet && feed.Snippets[i].Path == "/agent-work/codex-example.json"
+		}
+	}
+	if !navigable {
+		t.Fatalf("task card no longer opens the edit: %v", feed.Lines)
+	}
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"fileChange","id":"task-ledger:gone","status":"completed","changes":[]}}`)
+	ev = f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2 && len(ev.Frame.Main.Entries[1].Values) == 1 && ev.Frame.Main.Entries[1].Values[0].Verb == "Task history expired"
+	})
+	view.Update(ev.Frame.Main, terminalview.Display{})
+	if text := ansi.Strip(strings.Join(view.RenderConversation(48).Lines, "\n")); !strings.Contains(text, "Task history expired") {
+		t.Fatalf("missing expired task notice:\n%s", text)
+	}
+
+	// Replaying a command with its matching receipt must not swallow its
+	// output or exit failure behind the card.
+	for _, item := range []string{
+		`{"type":"commandExecution","id":"write","command":"python update.py","status":"failed","exitCode":9,"aggregatedOutput":""}`,
+		`{"type":"commandExecution","id":"write","command":"python update.py","status":"completed","exitCode":0,"aggregatedOutput":"updated"}`,
+	} {
+		f.conn.mu.Lock()
+		f.conn.hydrateThreadTurnsLocked("thr-main", []directWireTurn{{ID: "turn-1", Items: []jsontext.Value{
+			jsontext.Value(item), jsontext.Value(`{"type":"fileChange","id":"task-ledger:write","status":"completed","changes":[]}`),
+		}}})
+		ev = f.conn.buildEventLocked()
+		f.conn.mu.Unlock()
+		if len(ev.Frame.Main.Entries) != 2 || !ev.Frame.Main.Entries[1].Values[0].InlineOnly {
+			t.Fatalf("command not retained with task card: %s: %+v", item, ev.Frame.Main.Entries)
+		}
+	}
+}

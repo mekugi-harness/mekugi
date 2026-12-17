@@ -351,6 +351,7 @@ export function itemApproval(item: ThreadItem): ItemApproval | undefined {
 
 export type Value = {
   uiSpec?: UiSpec;
+  inlineOnly?: boolean;
   params?: Array<Value>;
   failed?: boolean;
   kind?: string;

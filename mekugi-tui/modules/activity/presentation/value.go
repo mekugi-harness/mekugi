@@ -37,6 +37,7 @@ type Value struct {
 	Subsumed bool
 	// Effect rows belong beneath the preceding action in the same invocation.
 	Effect       bool
+	InlineOnly   bool           `json:",omitempty"` // The card itself opens the captured edit.
 	UISpec       *shared.UISpec `json:"uiSpec,omitempty"`
 	CaptureID    string         `json:",omitempty"` // Exact capture supplying a command Details patch.
 	GitCaptureID string         `json:"-"`          // GitShell capture owning this file row.

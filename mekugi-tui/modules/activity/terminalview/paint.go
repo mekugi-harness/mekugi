@@ -326,6 +326,9 @@ func (p *Painter) Block(block Block, width int) []string {
 		block.Effect = false
 		return liveActivityIndent(p.Block(block, width-2), "  ")
 	}
+	if block.InlineOnly && block.UISpec != nil {
+		return p.inlineUI(block.UISpec, width, block.Expanded)
+	}
 	lines := p.blockRows(block, width)
 	if block.UISpec != nil {
 		lines = append(lines, p.inlineUI(block.UISpec, width, block.Expanded)...)

@@ -100,7 +100,7 @@ func TestBrowserFleet(t *testing.T) {
 }
 
 func TestBrowserEditReceipts(t *testing.T) {
-	runBrowserFixture(t, "edit-receipts")
+	compareBrowserBaseline(t, "edit-receipts")
 }
 
 func TestBrowserPermissionReconnect(t *testing.T) {

@@ -1226,6 +1226,7 @@ function previewId(thread: string, turn: string, item: string): string {
 
 const changesPageSize = 20;
 const receiptPageSize = 100;
+const taskLedgerPrefix = "task-ledger:";
 const allChangeScopes = { includeExternal: true, includeEphemeral: true };
 
 function retainedFileChange(item: ThreadItem | undefined): boolean {
@@ -1474,7 +1475,30 @@ export class Stream {
   // Stable row seeds for grouping; each mounted row reads its current entry separately.
   transcriptEntries = $derived.by(() => {
     const { order, entries } = this.main;
-    return order.slice(this.#hiddenEntries).map((seq) => entries[seq]);
+    return order
+      .slice(this.#hiddenEntries)
+      .map((seq) => entries[seq])
+      .filter((entry) => {
+        const { turnId, itemId } = entry;
+        if (!turnId || !itemId || !this.#id || entry.running) return true;
+        // Only a non-overlapping shell capture has an exact companion item.
+        // Keep the command until both reads finish, in either delivery order.
+        const marker = taskLedgerPrefix + itemId;
+        const items = this.#deltaTargets.get(turnId);
+        if (!items?.has(marker)) return true;
+        const target = items.get(itemId);
+        const item = target?.items[target.index];
+        return (
+          item?.type !== "commandExecution" ||
+          item.source === "userShell" ||
+          item.status !== "completed" ||
+          item.exitCode !== 0 ||
+          !!item.aggregatedOutput ||
+          !!this.approvalForItem(turnId, item) ||
+          this.#editReceipts.get(previewId(this.#id, turnId, itemId))?.length !== 0 ||
+          !this.#editReceipts.get(previewId(this.#id, turnId, marker))?.[0]?.uiSpec
+        );
+      });
   });
   hasEarlier = $derived.by(() => this.#hiddenEntries > 0 || !!this.#turnsBackwardsCursor);
   loadingEarlier = $state(false);
@@ -1525,7 +1549,8 @@ export class Stream {
   #reviewRevision = 0;
   #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
-  #editReceipts = new SvelteMap<string, Value[]>();
+  // Null distinguishes a failed, retryable read from a confirmed empty page.
+  #editReceipts = new SvelteMap<string, Value[] | null>();
   #workspaces = new Map<string, string>();
   #processReads = new Map<string, symbol>();
   #stopNotifications?: () => void;
@@ -1572,7 +1597,23 @@ export class Stream {
     const effects = entry.running
       ? undefined
       : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
-    if (entry.retainedFileChange && effects?.length) values = effects;
+    if (entry.retainedFileChange && effects?.length) {
+      values = itemId.startsWith(taskLedgerPrefix)
+        ? effects.map((value) => (value.uiSpec ? { ...value, inlineOnly: true } : value))
+        : effects;
+    } else if (
+      entry.retainedFileChange &&
+      itemId.startsWith(taskLedgerPrefix) &&
+      effects !== undefined
+    ) {
+      values = [
+        {
+          kind: "op",
+          verb: effects === null ? "Task history unavailable" : "Task history expired",
+          failed: true,
+        },
+      ];
+    }
     if (
       values?.length &&
       item &&
@@ -2247,7 +2288,12 @@ export class Stream {
     const items: ReceiptTarget[] = [];
     for (const seq of this.main.order.slice(start, end)) {
       const { turnId, itemId, running } = this.main.entries[seq];
-      if (!turnId || !itemId || running || this.#editReceipts.has(previewId(id, turnId, itemId)))
+      if (
+        !turnId ||
+        !itemId ||
+        running ||
+        this.#editReceipts.get(previewId(id, turnId, itemId)) != null
+      )
         continue;
       const target = this.#deltaTargets.get(turnId)?.get(itemId);
       const item = target?.items[target.index];
@@ -2304,7 +2350,8 @@ export class Stream {
         }
         for (const key of updated) {
           // A live completion's receipt wins over a concurrent hydration snapshot.
-          if (!replace && this.#editReceipts.get(key) !== published.get(key)) continue;
+          if (!replace && (this.#editReceipts.get(key) ?? undefined) !== published.get(key))
+            continue;
           const rows = receipts.get(key)!;
           rows.sort((a, b) => a.sequence - b.sequence);
           const values = rows.map(({ value }) => value);
@@ -2312,15 +2359,21 @@ export class Stream {
           published.set(key, values);
         }
         cursor = page.nextCursor ?? undefined;
-        if (cursor && seenCursors.has(cursor)) return;
+        if (cursor && seenCursors.has(cursor)) throw new Error("Repeated edit receipt page");
         if (cursor) seenCursors.add(cursor);
       } while (cursor);
       for (const key of targetKinds.keys()) {
-        if (!receipts.has(key) && (replace || !this.#editReceipts.has(key)))
+        if (!receipts.has(key) && (replace || this.#editReceipts.get(key) == null))
           this.#editReceipts.set(key, []);
       }
     } catch {
-      // Unavailable receipt data does not replace the command or the Saved Diff state.
+      // A task marker promises retained evidence. Other commands can have no edits.
+      if (signal.aborted) return;
+      for (const { turnId, itemId } of items) {
+        const key = previewId(id, turnId, itemId);
+        if (itemId.startsWith(taskLedgerPrefix) && this.#editReceipts.get(key) == null)
+          this.#editReceipts.set(key, null);
+      }
     }
   }
 

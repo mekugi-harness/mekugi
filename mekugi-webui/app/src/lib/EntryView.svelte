@@ -566,6 +566,8 @@
                     outputLang={outputLanguage(value.params ?? [], parameter)}
                   />
                 {/each}
+              {:else if value.inlineOnly && value.uiSpec}
+                {@render inlineUi(value)}
               {:else if !pending(value)}
                 <ValueRow
                   {value}

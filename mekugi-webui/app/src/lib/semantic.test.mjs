@@ -3664,3 +3664,92 @@ test("live and resumed attachment inspection stays scoped to thread and turn", a
   assert.equal(stream.activityDetailsItem("past", "expired"), undefined);
   stream.close();
 });
+
+const taskMarker = (id) => ({
+  id: "task-ledger:" + id,
+  type: "fileChange",
+  status: "completed",
+  changes: [],
+});
+const taskCommand = (id, aggregatedOutput = "", exitCode = 0) => ({
+  type: "commandExecution",
+  id,
+  status: exitCode ? "failed" : "completed",
+  command: "python write.py",
+  aggregatedOutput,
+  exitCode,
+});
+
+test("task receipts collapse only a proven quiet command and report evidence gaps", async () => {
+  const main = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const items = [
+    taskCommand("quiet"),
+    taskMarker("quiet"),
+    taskCommand("output", "retained"),
+    taskMarker("output"),
+    taskCommand("failed", "", 1),
+    taskMarker("failed"),
+    taskCommand("mixed"),
+    taskMarker("mixed"),
+    taskMarker("expired"),
+  ];
+  const uiSpec = {
+    version: 1,
+    root: "task",
+    elements: { task: { type: "Card", props: { title: "Recover offline sessions" } } },
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: main,
+      initialTurnsPage: { data: [{ id: "turn", status: "completed", items }] },
+    }),
+    "thread/subtree/list": () => ({ data: [main] }),
+    "thread/changes/read": ({ receiptItemIds = [] }) => {
+      if (receiptItemIds.includes("task-ledger:unavailable")) throw new Error("Disconnected");
+      const ids = receiptItemIds.filter(
+        (id) => id === "mixed" || (id.startsWith("task-ledger:") && id !== "task-ledger:expired"),
+      );
+      return {
+        changes: ids.map((itemId) => ({
+          threadId: main.id,
+          turnId: "turn",
+          itemId,
+          changeId: itemId,
+        })),
+        files: ids.map((id) => ({
+          absolutePath: id === "mixed" ? "/repo/keep.go" : "/agent-work/codex-example.json",
+          status: "M",
+          changeIds: [id],
+          uiSpec: id === "mixed" ? undefined : uiSpec,
+        })),
+      };
+    },
+  });
+  const stream = new Stream();
+  stream.connect(main.id, machine);
+  await stream.refresh();
+  const rows = () =>
+    Object.fromEntries(
+      stream.transcriptEntries.map(({ seq, itemId }) => [itemId, stream.entry(seq).values]),
+    );
+  const shown = rows();
+  assert.equal(shown.quiet, undefined);
+  assert.equal(shown["task-ledger:quiet"][0].inlineOnly, true);
+  assert.deepEqual(shown["task-ledger:quiet"][0].uiSpec, uiSpec);
+  assert.equal(shown.failed[0].failed, true);
+  assert.deepEqual(shown.output[0].tail, ["retained"]);
+  assert.equal(shown.mixed.length, 2);
+  assert.equal(shown.mixed[1].path, "/repo/keep.go");
+  assert.equal(shown["task-ledger:expired"][0].verb, "Task history expired");
+  for (const item of [taskMarker("late"), taskCommand("late"), taskMarker("unavailable")]) {
+    machine.emitNotification({
+      method: "item/completed",
+      params: { threadId: main.id, turnId: "turn", item },
+    });
+  }
+  await new Promise(setImmediate);
+  assert.equal(rows().late, undefined);
+  assert.equal(rows()["task-ledger:late"][0].inlineOnly, true);
+  assert.equal(rows()["task-ledger:unavailable"][0].verb, "Task history unavailable");
+  stream.close();
+});

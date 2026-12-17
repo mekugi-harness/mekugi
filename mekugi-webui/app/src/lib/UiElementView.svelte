@@ -84,7 +84,7 @@
   {@const p = node.props}
   <div role="listitem" class="flex min-w-0 items-start gap-2.5">
     {@render mark(p.status)}
-    {#if p.index != null}<span class="text-muted tabular-nums">{p.index}.</span>{/if}
+    {#if p.index != null}<span class="shrink-0 text-muted tabular-nums">{p.index}.</span>{/if}
     <div class="min-w-0">
       <span class:font-medium={p.status === "active"}>{p.label}</span>{#if p.detail}<p
           class="mt-0.5 text-body text-muted"

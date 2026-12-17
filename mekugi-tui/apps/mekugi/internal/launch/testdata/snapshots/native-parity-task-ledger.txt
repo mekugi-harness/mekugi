@@ -1,0 +1,23 @@
+└   Recover offline sessions active [1 of 4]
+    Keep the last thread list available offline.
+    │ ✓ 1. Restore the selected thread
+    │ ◉ 2. Replay queued changes after reconnecting
+    │      to the same machine
+    │ ! 3. Verify on a second device
+    │ ○ 4. Publish the release
+
+
+
+
+
+
+
+
+
+
+1 running agent
+──────────────────────────────────────────────────────
+❯  
+──────────────────────────────────────────────────────
+  gpt-5 (medium) · standard
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff

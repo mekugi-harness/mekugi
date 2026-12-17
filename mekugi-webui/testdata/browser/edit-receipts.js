@@ -105,6 +105,31 @@ async (page) => {
   const inline = tools.filter({ hasText: "Inline tasks" });
   await inline.getByRole("button", { name: /^Source:/ }).click();
   await inline.getByText(/inline-source/).first().waitFor();
+  // The companion marker opens its own evidence, not the command or net diff.
+  const task = receipt("task-ledger:write", "t2", "codex-example.json", 3);
+  task.file.uiSpec = card("Recover offline sessions");
+  task.file.uiSpec.elements.done.props.index = 1;
+  task.file.uiSpec.elements.active.props = { index: 2, status: "active",
+    label: "Replay queued changes after reconnecting to the same machine" };
+  receipts.push(task);
+  notify("item/completed", { threadId: thread.id, turnId: "t2", item: {
+    type: "commandExecution", id: "write", command: "python write.py",
+    status: "completed", exitCode: 0, aggregatedOutput: "",
+  } });
+  notify("item/completed", { threadId: thread.id, turnId: "t2", item: edit(task.change.itemId) });
+  notify("item/completed", { threadId: thread.id, turnId: "t2", item: edit("task-ledger:expired") });
+  const taskRow = tools.filter({ hasText: "Recover offline sessions" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await taskRow.getByText("Recover offline sessions").waitFor();
+  await tools.filter({ hasText: "Task history expired" }).waitFor();
+  await tools.filter({ hasText: "python write.py" }).waitFor({ state: "detached" });
+  check(!/codex-example/.test(await taskRow.innerText()), "Unexpected raw ledger row");
+  check(await taskRow.getByText("2.", { exact: true }).evaluate(el =>
+    el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1), "Wrapped checklist number");
+  await page.locator("[data-entry]").filter({ has: taskRow })
+    .getByRole("button", { name: "Details", exact: true }).click();
+  await page.locator("#activity-details").getByText(/captured-source/).first().waitFor();
+  await page.getByRole("button", { name: "Close details" }).click();
   check(failures.length === 0, failures.join("\n"));
-  return "ok";
+  return (await taskRow.innerText()).replace(/\s+/g, " ").trim() + "\n";
 }
