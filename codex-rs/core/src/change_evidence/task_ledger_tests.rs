@@ -636,3 +636,68 @@ fn task_ledger_aliases_resolve_only_the_directory() -> anyhow::Result<()> {
     assert!(!op.is_task_file(&file));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn task_ledger_rolled_back_directory_link_is_not_a_task_deletion() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let target = root.join("durable");
+    let alias = root.join("agent-work");
+    fs::create_dir(&target)?;
+    std::os::unix::fs::symlink(&target, &alias)?;
+    let first = target.join("codex-example.json");
+    let second = target.join("codex-example-2.json");
+    fs::write(&first, b"unchanged")?;
+    fs::write(&second, b"initial")?;
+    let op = |id| {
+        let mut op = operation(&root.join("store"), id, "turn");
+        op.task_directory = Some(alias.clone());
+        op
+    };
+    let mut history = History::default();
+    let open = op("open");
+    history.establish_baseline(&open, &snapshot(&open)?)?;
+    let store = ChangeHistoryStore::open_existing(&open.store_dir)?;
+    for concurrent_edit in [false, true] {
+        let link = FileEvidence {
+            ui_spec: None,
+            abs_path: alias.clone(),
+            rel_path: alias.display().to_string(),
+            kind: FileChangeKind::Delete,
+            before: store.stage_blob(target.as_os_str().as_encoded_bytes(), EntryKind::Symlink)?,
+            after: FileState::Missing,
+            coverage: CoverageStatus::Complete,
+            scope: ChangeScope::External,
+            moved_from: None,
+        };
+        let mut pending = history.reserve_fs(Weak::new(), "turn".into());
+        fs::remove_file(&alias)?;
+        let hidden = history.observe(op("unlink"), snapshot(&open)?).unwrap();
+        pending
+            .slots
+            .append(&mut history.reserve(hidden, Weak::new()).slots);
+        if concurrent_edit {
+            fs::write(&second, b"updated")?;
+        }
+        let undo = codex_change_history::CapturedEvidence {
+            files: vec![link],
+            ..Default::default()
+        };
+        store.rollback_captured(&undo)?;
+        history.restore_alias(&pending, &alias, &undo.files)?;
+        pending.release();
+        assert!(history.drain().is_empty());
+        assert_eq!(store.list_entries()?.len(), 1);
+        if concurrent_edit {
+            let mut external = op("outside");
+            external.metadata.summary = Some("ledger external".into());
+            let record = settle(&mut history, external, snapshot(&open)?)?;
+            assert_eq!(record.files.len(), 1);
+            assert_eq!(record.files[0].abs_path, second);
+            assert_eq!(record.files[0].kind, FileChangeKind::Modify);
+        }
+        assert!(history.observe(op("next"), snapshot(&open)?).is_none());
+    }
+    Ok(())
+}

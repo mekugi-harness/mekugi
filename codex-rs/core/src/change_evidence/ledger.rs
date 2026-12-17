@@ -432,6 +432,48 @@ impl History {
             .collect()
     }
 
+    // An executor unlink captures the directory link, never its children.
+    // Reconcile only images hidden by that link in this mutation interval.
+    fn restore_alias(
+        &mut self,
+        pending: &Pending,
+        directory: &Path,
+        evidence: &[FileEvidence],
+    ) -> anyhow::Result<()> {
+        let restored = evidence.iter().any(|file| {
+            file.before.entry_kind() == Some(&EntryKind::Symlink)
+                && directory.ancestors().any(|part| {
+                    part == file.abs_path
+                        || (part.file_name() == file.abs_path.file_name()
+                            && part.parent().and_then(|p| p.canonicalize().ok()).as_deref()
+                                == file.abs_path.parent())
+                })
+        });
+        if !restored {
+            return Ok(());
+        }
+        // The link's return proves visibility, not authorship of any
+        // intervening edits. Restore the previous comparison image; the
+        // next boundary will report any real outside edit separately.
+        let target = directory.canonicalize()?;
+        let mut restored_files = Files::new();
+        for observation in self.mutation_observations(pending) {
+            for change in Arc::make_mut(&mut observation.changes) {
+                if change.path.parent() == Some(target.as_path())
+                    && change.after.is_none()
+                    && let Some(before) = &change.before
+                {
+                    change.after = Some(before.clone());
+                    restored_files.insert(change.path.clone(), before.clone());
+                }
+            }
+        }
+        for (path, image) in restored_files {
+            self.files.entry(path).or_insert(image);
+        }
+        Ok(())
+    }
+
     // Assign durable sequence only from the decided prefix. Returning on an
     // undecided entry keeps a later shell finish from blocking cell settlement.
     fn drain(&mut self) -> Vec<(String, anyhow::Result<ChangeRecord>)> {
@@ -830,6 +872,18 @@ impl Session {
         let store_dir = self.change_history_dir().to_path_buf();
         let _ = tokio::spawn(async move {
             let rollback = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                if let Some(directory) = directory.as_deref()
+                    && evidence
+                        .iter()
+                        .any(|file| file.before.entry_kind() == Some(&EntryKind::Symlink))
+                {
+                    observer
+                        .0
+                        .history
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .restore_alias(&pending, directory, &evidence)?;
+                }
                 let evidence = evidence
                     .into_iter()
                     .filter(|file| {
