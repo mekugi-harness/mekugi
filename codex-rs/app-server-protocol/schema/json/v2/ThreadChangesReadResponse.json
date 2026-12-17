@@ -96,7 +96,7 @@
         },
         "scope": {
           "default": "",
-          "description": "Filesystem scope of the change: \"workspace\", \"external\", or \"ephemeral\".",
+          "description": "\"workspace\", \"external\", \"ephemeral\", or \"task_ledger\" on a selected item or receipt.",
           "type": "string"
         },
         "status": {

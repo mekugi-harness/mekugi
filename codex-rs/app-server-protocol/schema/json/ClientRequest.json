@@ -6006,7 +6006,7 @@
       "type": "object"
     },
     "ThreadRevertParams": {
-      "description": "Replace a paginated thread's durable history with the prefix before one turn.\n\nWithout `expectedChangeIds`, only persisted conversation history changes.",
+      "description": "Replace a paginated thread's durable history with the prefix before one turn.\n\nKeep workspace edits unless `expectedChangeIds` is supplied. Task restoration is independent.",
       "properties": {
         "beforeItemId": {
           "default": null,
@@ -6027,6 +6027,36 @@
       "required": [
         "beforeTurnId",
         "threadId"
+      ],
+      "type": "object"
+    },
+    "ThreadRevertTaskFiles": {
+      "properties": {
+        "changeIds": {
+          "description": "Selected retained changes, in capture order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "delete": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "restore": {
+          "description": "File names for display, never caller-supplied mutation paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "changeIds",
+        "delete",
+        "restore"
       ],
       "type": "object"
     },

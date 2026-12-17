@@ -24811,7 +24811,7 @@
           },
           "scope": {
             "default": "",
-            "description": "Filesystem scope of the change: \"workspace\", \"external\", or \"ephemeral\".",
+            "description": "\"workspace\", \"external\", \"ephemeral\", or \"task_ledger\" on a selected item or receipt.",
             "type": "string"
           },
           "status": {
@@ -28654,7 +28654,7 @@
       },
       "ThreadRevertParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": "Replace a paginated thread's durable history with the prefix before one turn.\n\nWithout `expectedChangeIds`, only persisted conversation history changes.",
+        "description": "Replace a paginated thread's durable history with the prefix before one turn.\n\nKeep workspace edits unless `expectedChangeIds` is supplied. Task restoration is independent.",
         "properties": {
           "beforeItemId": {
             "default": null,
@@ -28709,6 +28709,36 @@
           "thread"
         ],
         "title": "ThreadRevertResponse",
+        "type": "object"
+      },
+      "ThreadRevertTaskFiles": {
+        "properties": {
+          "changeIds": {
+            "description": "Selected retained changes, in capture order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "delete": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "restore": {
+            "description": "File names for display, never caller-supplied mutation paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "changeIds",
+          "delete",
+          "restore"
+        ],
         "type": "object"
       },
       "ThreadRevertedNotification": {

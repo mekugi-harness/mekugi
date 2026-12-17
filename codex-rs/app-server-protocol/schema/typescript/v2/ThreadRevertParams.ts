@@ -5,7 +5,7 @@
 /**
  * Replace a paginated thread's durable history with the prefix before one turn.
  *
- * Without `expectedChangeIds`, only persisted conversation history changes.
+ * Keep workspace edits unless `expectedChangeIds` is supplied. Task restoration is independent.
  */
 export type ThreadRevertParams = {threadId: string, /**
  * Turn excluded from the replacement history, together with every later turn.

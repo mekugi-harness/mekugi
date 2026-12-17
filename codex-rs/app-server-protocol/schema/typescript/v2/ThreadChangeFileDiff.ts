@@ -14,6 +14,6 @@ uiSpec?: UiSpec,
  */
 catalogState?: ThreadChangeCatalogState, path: string, absolutePath: string, changeIds: Array<string>, movedFrom: string | null, status: string, unifiedDiff: string, additions: number, deletions: number, isBinary: boolean, coverageNotes: Array<string>,
 /**
- * Filesystem scope of the change: "workspace", "external", or "ephemeral".
+ * "workspace", "external", "ephemeral", or "task_ledger" on a selected item or receipt.
  */
 scope: string, };
