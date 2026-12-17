@@ -9,6 +9,7 @@ globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
 const { default: EntryView } = await load("$lib/EntryView.svelte");
 const { default: Transcript } = await load("$lib/Transcript.svelte");
+const { default: InlineUi } = await load("$lib/InlineUi.svelte");
 const { commandValues, commandFileLookup, parseCommandLineRange, resolveCommandPath } =
   await load("$lib/command.ts");
 const { editEntryPaths, isEditEntry, isView, responseText } = await load("$lib/kinds.ts");
@@ -20,6 +21,8 @@ const view = (values, kind = "tool") =>
   render(EntryView, {
     props: { entry: { seq: 1, kind, values }, owner: "/root" },
   }).body;
+const drawInline = (elements, extra = {}) =>
+  render(InlineUi, { props: { spec: { version: 1, root: "root", elements, ...extra } } }).body;
 const edit = (path, sources) => ({ kind: "op", verb: "Edit", path, sources, effect: true });
 const tags = (html, name) => html.split(`>${name}<`).length - 1;
 // Svelte class attributes may contain Tailwind selectors with a literal ">".
@@ -57,6 +60,47 @@ test("authored visualizations project inline, without treating ordinary tool JSO
     "Preview unavailable",
   );
   assert.equal(itemToEntry({ ...item, id: "ordinary" }, 2, 1, "turn"), undefined);
+});
+
+test("native rich visuals render from literal data and fall back on invalid retained props", () => {
+  const flow = {
+    type: "FlowDiagram",
+    props: {
+      title: "Runtime path",
+      layers: [[{ id: "client", label: "<img src=x>" }], [{ id: "runtime", label: "Runtime" }]],
+      links: [{ from: "client", to: "runtime", label: "Request" }],
+    },
+  };
+  const chart = {
+    type: "LineChart",
+    props: {
+      title: "Payload",
+      labels: ["Start", "End"],
+      series: [{ label: "Replay", values: [-2, 10] }],
+    },
+  };
+  const fallbackText = "Plain-text summary";
+  const draw = (root) => drawInline({ root }, { fallbackText });
+  const diagram = draw(flow);
+  assert.match(diagram, /data-visualization="flow"/);
+  assert.match(diagram, /Show connections/);
+  assert.match(diagram, /&lt;img/);
+  assert.doesNotMatch(diagram, /<img/);
+  const trend = draw(chart);
+  assert.match(trend, /data-visualization="line"/);
+  assert.match(trend, /Previous point/);
+  assert.match(trend, /<table\b/);
+  for (const invalid of [
+    { ...flow, props: { ...flow.props, links: [{ from: "runtime", to: "client" }] } },
+    { ...flow, props: { ...flow.props, actions: ["example"] } },
+    { ...chart, props: { ...chart.props, series: [{ label: "Mismatch", values: [1] }] } },
+    { ...chart, children: ["view"] },
+    { ...chart, children: {} },
+  ]) {
+    const html = draw(invalid);
+    assert.match(html, /Plain-text summary/);
+    assert.doesNotMatch(html, /data-visualization=/);
+  }
 });
 
 test("transcript shows approval independently of command completion", () => {
@@ -2106,10 +2150,8 @@ test("file change UI preserves separate edits to the same path and raw source", 
   assert.equal((html.match(/aria-label="Source:/g) ?? []).length, 2);
 });
 
-test("inline UI renders the read-only catalog and degrades unsafe edges", async () => {
-  const { default: InlineUi } = await load("$lib/InlineUi.svelte");
-  const draw = (elements, extra = {}) =>
-    render(InlineUi, { props: { spec: { version: 1, root: "root", elements, ...extra } } }).body;
+test("inline UI renders the read-only catalog and degrades unsafe edges", () => {
+  const draw = drawInline;
   const html = draw({
     root: {
       type: "Card",

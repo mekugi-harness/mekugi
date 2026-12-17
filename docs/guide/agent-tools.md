@@ -172,5 +172,10 @@ skip task edits. To restore them, use [rewind](sessions.md#rewind).
 Ask Main to visualize a process or show a comparison. Mekugi teaches the
 agent to publish read-only content directly in the transcript, without
 writing to the workspace. Tables and structured text render in both clients.
-A numeric bar chart renders in WebUI and displays its data summary in the
-terminal. Reopen the session to see the same published result.
+WebUI can show a bar comparison, a flow diagram with labeled connections, or
+a line chart whose points and exact data readers can inspect.
+
+In the terminal, bars show a data summary. A flow diagram or line chart stays
+visible in the transcript as a titled notice with a text summary and a prompt
+to open that thread in WebUI. Reopen the session to see the same published
+result.

@@ -84,6 +84,49 @@ func TestNativeAuthoredVisualizationLiveAndRetained(t *testing.T) {
 	}
 }
 
+func TestNativeRichVisualIsNotHiddenInTerminal(t *testing.T) {
+	for _, tc := range []struct{ kind, label, extra string }{
+		{"FlowDiagram", "Flow diagram", `"layers":[[{"id":"a","label":"Client"}],[{"id":"b","label":"Runtime"}]],"links":[{"from":"a","to":"b"}]`},
+		{"LineChart", "Line chart", `"labels":["First","Last"],"series":[{"label":"Requests","values":[1,2]}]`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f := newNativeParitySnapshot(t)
+			spec := fmt.Sprintf(`{"version":1,"root":"view","fallbackText":"The client reaches the runtime.","elements":{"view":{"type":%q,"props":{"title":"Session overview",%s}}}}`, tc.kind, tc.extra)
+			item := fmt.Sprintf(`{"type":"functionCallOutput","id":"code-mode-visualization:call","name":"exec","namespace":"functions","output":%q}`, spec)
+			f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+item+`}`)
+			live := f.await(func(ev sessionapi.NativeEvent) bool {
+				return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1
+			})
+			f.conn.mu.Lock()
+			f.conn.hydrateThreadTurnsLocked("thr-main", []directWireTurn{{ID: "turn-1", Items: []jsontext.Value{jsontext.Value(item)}}})
+			retained := f.conn.buildEventLocked()
+			f.conn.mu.Unlock()
+			for _, frame := range []sessionapi.NativeEvent{live, retained} {
+				for _, width := range []int{42, 76} {
+					view := terminalview.NewView()
+					view.Conversation = true
+					view.Update(frame.Frame.Main, terminalview.Display{})
+					feed := view.RenderConversation(width)
+					screen := ansi.Strip(strings.Join(feed.Lines, "\n"))
+					visible := strings.Join(strings.Fields(strings.ReplaceAll(screen, "│", "")), " ")
+					for _, expected := range []string{
+						"[WebUI] " + tc.label + ": Session overview",
+						"This visual is not available in the terminal. Open this thread in WebUI.",
+						"The client reaches the runtime.",
+					} {
+						if !strings.Contains(visible, expected) {
+							t.Fatalf("width %d missing %q:\n%s", width, expected, screen)
+						}
+					}
+					if strings.Count(visible, "[WebUI]") != 1 || strings.Contains(visible, "fallbackText") {
+						t.Fatalf("expected one notice and no raw payload:\n%s", visible)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestUISnapshotNativeInlineUICatalog(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+inlineEditItem+`}`)

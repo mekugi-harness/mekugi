@@ -1336,13 +1336,32 @@ async fn code_mode_finished_discovery_has_empty_tool_inventory(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_visualization_is_advertised_published_and_retained() -> Result<()> {
+#[test_case("BarChart", "Checks · Rust: 2, Browser: 0"; "bar")]
+#[test_case("FlowDiagram", "Layers: Client → Runtime"; "flow")]
+#[test_case("LineChart", "End — Replay: 10 tokens, Continue: 3 tokens"; "line")]
+async fn code_mode_visualization_is_advertised_published_and_retained(
+    kind: &str,
+    fallback: &str,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
+    let props = match kind {
+        "BarChart" => {
+            serde_json::json!({"title":"Checks","rows":[{"label":"Rust","value":2},{"label":"Browser","value":0}]})
+        }
+        "FlowDiagram" => {
+            serde_json::json!({"title":"Architecture","layers":[[{"id":"client","label":"Client"}],[{"id":"runtime","label":"Runtime"}]],"links":[{"from":"client","to":"runtime"}]})
+        }
+        "LineChart" => {
+            serde_json::json!({"title":"Payload","labels":["Start","End"],"unit":"tokens","series":[{"label":"Replay","values":[0,10]},{"label":"Continue","values":[3,3]}]})
+        }
+        _ => unreachable!(),
+    };
+    let payload = serde_json::json!({"version":1,"root":"view","elements":{"view":{"type":kind,"props":props}}});
     let (test, follow_up) = run_code_mode_turn_with_config(
         &server,
-        "Visualize the passing checks",
-        r#"// @visualize {"version":1,"root":"chart","elements":{"chart":{"type":"BarChart","props":{"title":"Checks","rows":[{"label":"Rust","value":2},{"label":"Browser","value":0}]}}}}"#,
+        "Visualize the data in the transcript",
+        &format!("// @visualize {payload}"),
         |_| {},
     )
     .await?;
@@ -1373,8 +1392,8 @@ async fn code_mode_visualization_is_advertised_published_and_retained() -> Resul
         panic!("expected one authored visualization, got {visualizations:?}");
     };
     let value: Value = serde_json::from_str(published)?;
-    assert_eq!(value["fallbackText"], "Checks · Rust: 2, Browser: 0");
-    assert_eq!(value["elements"]["chart"]["props"]["rows"][1]["value"], 0);
+    assert_eq!(value["fallbackText"], fallback);
+    assert_eq!(value["elements"]["view"], payload["elements"]["view"]);
     Ok(())
 }
 

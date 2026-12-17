@@ -168,3 +168,84 @@ fn authored_visualization_rejects_bad_graphs_props_versions_and_large_data() {
     bad["elements"]["table"]["children"] = serde_json::json!(["table"]);
     assert!(UiSpec::admit_authored(&bad.to_string()).is_err());
 }
+
+#[test]
+fn authored_rich_visuals_are_closed_bounded_and_have_a_fallback() {
+    let flow = json!({
+        "version": 1, "root": "view",
+        "elements": {"view": {
+            "type": "FlowDiagram", "props": {
+                "title": "Request flow",
+                "layers": [[{"id":"client","label":"Client"}],[{"id":"server","label":"Runtime"}]],
+                "links": [{"from":"client","to":"server","label":"Request"}]
+            }
+        }}
+    });
+    let line = json!({
+        "version": 1, "root": "view",
+        "elements": {"view": {
+            "type": "LineChart", "props": {
+                "title": "Payload", "labels": ["Start","End"], "unit": "tokens",
+                "series": [{"label":"Replay","values":[-2,10]},{"label":"Continue","values":[3,3]}]
+            }
+        }}
+    });
+    assert_eq!(
+        UiSpec::admit_authored(&flow.to_string())
+            .unwrap()
+            .fallback_text
+            .as_deref(),
+        Some("Layers: Client → Runtime")
+    );
+    assert_eq!(
+        UiSpec::admit_authored(&line.to_string())
+            .unwrap()
+            .fallback_text
+            .as_deref(),
+        Some("End — Replay: 10 tokens, Continue: 3 tokens")
+    );
+    for (spec, field, value) in [
+        (&flow, "links", json!([{"from":"server","to":"client"}])),
+        (&flow, "links", json!([{"from":"client","to":"missing"}])),
+        (
+            &flow,
+            "links",
+            json!(vec![json!({"from":"client","to":"server"}); 25]),
+        ),
+        (
+            &flow,
+            "layers",
+            json!([[{"id":"a","label":"A"}], [{"id":"a","label":"B"}]]),
+        ),
+        (&flow, "actions", json!(["run"])),
+        (&line, "labels", json!(vec!["x"; 25])),
+        (&line, "series", json!([{"label":"one","values":[1]}])),
+        (&line, "series", json!([{"label":"one","values":[1, 2e12]}])),
+        (
+            &line,
+            "series",
+            json!([{"label":"one","values":[1, 2]}, {"label":"one","values":[1, 2]}]),
+        ),
+        (&line, "$dynamic", json!("runtime code")),
+    ] {
+        let mut invalid = spec.clone();
+        invalid["elements"]["view"]["props"][field] = value;
+        assert!(
+            UiSpec::admit_authored(&invalid.to_string()).is_err(),
+            "{field}"
+        );
+    }
+    let mut with_neighbor = line.clone();
+    with_neighbor["root"] = json!("wrapper");
+    with_neighbor["elements"]["wrapper"] = json!({"type":"Stack","props":{},"children":["view"]});
+    assert!(UiSpec::admit_authored(&with_neighbor.to_string()).is_err());
+    let mut supplied = flow;
+    supplied["fallbackText"] = json!("The runtime handles the request.");
+    assert_eq!(
+        UiSpec::admit_authored(&supplied.to_string())
+            .unwrap()
+            .fallback_text
+            .as_deref(),
+        Some("The runtime handles the request.")
+    );
+}

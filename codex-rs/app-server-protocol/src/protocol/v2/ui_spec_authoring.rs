@@ -1,5 +1,6 @@
 //! Admission of model-authored read-only transcript visuals. Retained edit
 //! previews intentionally keep their independent compatibility behavior.
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
@@ -25,6 +26,47 @@ struct Bar {
     value: f64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LineChart {
+    title: String,
+    x_label: Option<String>,
+    unit: Option<String>,
+    labels: Vec<String>,
+    series: Vec<LineSeries>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LineSeries {
+    label: String,
+    values: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlowDiagram {
+    title: String,
+    layers: Vec<Vec<FlowNode>>,
+    links: Vec<FlowLink>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlowNode {
+    id: String,
+    label: String,
+    detail: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlowLink {
+    from: String,
+    to: String,
+    label: Option<String>,
+}
+
 pub fn admit(json: &str) -> Result<UiSpec, String> {
     if json.len() > MAX_BYTES {
         return Err("Visualization exceeds 24 KiB.".into());
@@ -46,34 +88,26 @@ pub fn admit(json: &str) -> Result<UiSpec, String> {
     }
     for (key, element) in &spec.elements {
         if let UiResponseElement::Extension(extension) = element {
-            if extension.kind != "BarChart" {
-                return Err(format!(
-                    "Unsupported visualization element: {}.",
-                    extension.kind
-                ));
+            let kind = extension.kind.as_str();
+            if !matches!(kind, "BarChart" | "LineChart" | "FlowDiagram") {
+                return Err(format!("Unsupported visualization element: {kind}."));
             }
             if key != &spec.root || extension.children.as_ref().is_some_and(|c| !c.is_empty()) {
-                return Err("BarChart must be the root and cannot have children.".into());
+                return Err(format!("{kind} must be the root and cannot have children."));
             }
-            let chart: BarChart = serde_json::from_value(serde_json::json!(&extension.props))
-                .map_err(|_| "BarChart requires title and rows of label and value.")?;
-            if !label(&chart.title, 80)
-                || !(1..=12).contains(&chart.rows.len())
-                || chart
-                    .rows
-                    .iter()
-                    .any(|row| !label(&row.label, 60) || !(0.0..=1e12).contains(&row.value))
-            {
-                return Err("BarChart needs a title and 1–12 labeled, nonnegative values.".into());
+            let props = serde_json::json!(&extension.props);
+            match kind {
+                "BarChart" => spec.fallback_text = Some(bar_summary(props)?),
+                "LineChart" => {
+                    let fallback = line_summary(props)?;
+                    spec.fallback_text.get_or_insert(fallback);
+                }
+                "FlowDiagram" => {
+                    let fallback = flow_summary(props)?;
+                    spec.fallback_text.get_or_insert(fallback);
+                }
+                _ => unreachable!("known visualization extension"),
             }
-            // A chart's terminal/older-client summary comes from the same data.
-            let rows = chart
-                .rows
-                .iter()
-                .map(|row| format!("{}: {}", row.label, row.value))
-                .collect::<Vec<_>>()
-                .join(", ");
-            spec.fallback_text = Some(format!("{} · {rows}", chart.title));
         }
     }
     if spec
@@ -95,6 +129,127 @@ pub fn admit(json: &str) -> Result<UiSpec, String> {
 
 fn label(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+}
+
+fn bar_summary(props: serde_json::Value) -> Result<String, String> {
+    let chart: BarChart = serde_json::from_value(props)
+        .map_err(|_| "BarChart requires title and rows of label and value.")?;
+    if !label(&chart.title, 80)
+        || !(1..=12).contains(&chart.rows.len())
+        || chart
+            .rows
+            .iter()
+            .any(|row| !label(&row.label, 60) || !(0.0..=1e12).contains(&row.value))
+    {
+        return Err("BarChart needs a title and 1–12 labeled, nonnegative values.".into());
+    }
+    let rows = chart
+        .rows
+        .iter()
+        .map(|row| format!("{}: {}", row.label, row.value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!("{} · {rows}", chart.title))
+}
+
+fn line_summary(props: serde_json::Value) -> Result<String, String> {
+    let chart: LineChart = serde_json::from_value(props)
+        .map_err(|_| "LineChart requires title, labels and series of label and values.")?;
+    if !label(&chart.title, 80)
+        || !chart.x_label.as_deref().is_none_or(|s| label(s, 44))
+        || !chart.unit.as_deref().is_none_or(|s| label(s, 24))
+        || !(2..=24).contains(&chart.labels.len())
+        || chart.labels.iter().any(|s| !label(s, 32))
+        || !(1..=3).contains(&chart.series.len())
+        || chart.series.iter().any(|series| {
+            !label(&series.label, 48)
+                || series.values.len() != chart.labels.len()
+                || series.values.iter().any(|v| !(-1e12..=1e12).contains(v))
+        })
+        || chart
+            .series
+            .iter()
+            .map(|s| &s.label)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != chart.series.len()
+    {
+        return Err(
+            "LineChart needs 2–24 labels and 1–3 distinctly named series with matching, bounded values.".into(),
+        );
+    }
+    let mut end = chart.series.iter().map(|series| {
+        format!(
+            "{}: {}{}",
+            series.label,
+            series.values[chart.labels.len() - 1],
+            chart
+                .unit
+                .as_deref()
+                .map_or(String::new(), |unit| format!(" {unit}"))
+        )
+    });
+    let last = &chart.labels[chart.labels.len() - 1];
+    Ok(format!(
+        "{last} — {}",
+        end.by_ref().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+fn flow_summary(props: serde_json::Value) -> Result<String, String> {
+    let diagram: FlowDiagram = serde_json::from_value(props)
+        .map_err(|_| "FlowDiagram requires a title, layers of nodes, and links.")?;
+    if !label(&diagram.title, 80)
+        || !(2..=6).contains(&diagram.layers.len())
+        || diagram
+            .layers
+            .iter()
+            .any(|layer| !(1..=3).contains(&layer.len()))
+        || diagram.layers.iter().map(Vec::len).sum::<usize>() > 12
+        || !(1..=24).contains(&diagram.links.len())
+    {
+        return Err("FlowDiagram needs 2–6 layers, up to 12 nodes and 1–24 links.".into());
+    }
+    let mut nodes = BTreeMap::new();
+    for (index, layer) in diagram.layers.iter().enumerate() {
+        for node in layer {
+            if !label(&node.id, 32)
+                || !node
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !label(&node.label, 64)
+                || !node.detail.as_deref().is_none_or(|s| label(s, 120))
+                || nodes.insert(&node.id, (index, &node.label)).is_some()
+            {
+                return Err("FlowDiagram needs uniquely identified, labeled nodes.".into());
+            }
+        }
+    }
+    let mut links = BTreeSet::new();
+    for link in &diagram.links {
+        let (Some((from, _)), Some((to, _))) = (nodes.get(&link.from), nodes.get(&link.to)) else {
+            return Err("FlowDiagram links must reference existing nodes.".into());
+        };
+        if from >= to
+            || !link.label.as_deref().is_none_or(|s| label(s, 64))
+            || !links.insert((&link.from, &link.to))
+        {
+            return Err("FlowDiagram links must be unique and point to a later layer.".into());
+        }
+    }
+    let layers = diagram
+        .layers
+        .iter()
+        .map(|layer| {
+            layer
+                .iter()
+                .map(|node| node.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect::<Vec<_>>();
+    Ok(format!("Layers: {}", layers.join(" → ")))
 }
 
 fn walk<'a>(

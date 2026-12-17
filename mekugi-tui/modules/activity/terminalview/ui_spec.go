@@ -149,6 +149,21 @@ func (w *inlineWalker) walk(id string, width int) []string {
 		// Keep the native writer's 1 KiB bound without clipping columns.
 		summary := cmp.Or(w.spec.FallbackText, p.Title, e.Type)
 		return terminalui.Hang(w.theme.Info()+"[WebUI]"+reset+" ", w.text(summary[:min(len(summary), 1024)]), width)
+	case "FlowDiagram", "LineChart":
+		kind := "Flow diagram"
+		if e.Type == "LineChart" {
+			kind = "Line chart"
+		}
+		title := kind
+		if p.Title != "" {
+			title += ": " + w.text(p.Title[:min(len(p.Title), 80)])
+		}
+		rows = terminalui.Hang(w.theme.Info()+"[WebUI]"+reset+" ", title, width)
+		rows = append(rows, terminalui.Wrap("This visual is not available in the terminal. Open this thread in WebUI.", width, false)...)
+		if summary := w.spec.FallbackText; summary != "" {
+			rows = append(rows, terminalui.Wrap(w.text(summary[:min(len(summary), 1024)]), width, false)...)
+		}
+		return rows
 	default:
 		return w.fallback(e, width)
 	}

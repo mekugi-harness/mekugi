@@ -10,6 +10,9 @@
   } from "@json-render/svelte";
   import UiElementView from "./UiElementView.svelte";
   import UiBarChart from "./UiBarChart.svelte";
+  import UiFlowDiagram from "./UiFlowDiagram.svelte";
+  import UiLineChart from "./UiLineChart.svelte";
+  import { flowDiagramProps, lineChartProps } from "./transcript-visual";
 
   // Only these validated components may render transcript data.
   const coreRegistry = {
@@ -24,7 +27,17 @@
     KeyValue: UiElementView,
     Table: UiElementView,
   } satisfies ComponentRegistry & Record<UiElement["type"], unknown>;
-  const registry = { ...coreRegistry, BarChart: UiBarChart };
+  const registry = {
+    ...coreRegistry,
+    BarChart: UiBarChart,
+    FlowDiagram: UiFlowDiagram,
+    LineChart: UiLineChart,
+  };
+  const extensions = {
+    BarChart: chartProps,
+    FlowDiagram: flowDiagramProps,
+    LineChart: lineChartProps,
+  };
 
   type ResponseElement = NonNullable<UiSpec["elements"][string]>;
   function isCore(node: ResponseElement): node is UiElement {
@@ -114,11 +127,12 @@
       const node = text(id) && Object.hasOwn(spec.elements, id) ? spec.elements[id] : undefined;
       if (
         id === spec.root &&
-        node?.type === "BarChart" &&
-        !node.children?.length &&
-        chartProps(node.props)
+        node &&
+        Object.hasOwn(extensions, node.type) &&
+        (node.children == null || (Array.isArray(node.children) && node.children.length === 0)) &&
+        extensions[node.type as keyof typeof extensions](node.props)
       ) {
-        elements[key] = { type: "BarChart", props: node.props };
+        elements[key] = { type: node.type, props: node.props };
         return key;
       }
       if (

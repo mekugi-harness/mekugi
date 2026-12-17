@@ -4,7 +4,7 @@ Display an inline visualization when requested or when it materially helps
 explain data. Call `functions.exec` with one line of source:
 
 ```js
-// @visualize {"version":1,"root":"comparison","elements":{"comparison":{"type":"Table","props":{"columns":["Part","Role"],"rows":[["Runtime","Runs tools"],["Clients","Show results"]]}}},"fallbackText":"Runtime runs tools; clients show results."}
+// @visualize {"version":1,"root":"flow","elements":{"flow":{"type":"FlowDiagram","props":{"title":"How a request runs","layers":[[{"id":"client","label":"Client"}],[{"id":"runtime","label":"Runtime"}]],"links":[{"from":"client","to":"runtime","label":"Request"}]}}},"fallbackText":"The client sends the request to the runtime."}
 ```
 
 This read-only directive publishes to the transcript; it neither runs JS nor
@@ -15,8 +15,15 @@ numeric values for a chart. Catalog (required props first; parentheses optional)
 - Card: title (subtitle, status, tone, badge); Stack: (direction horizontal/vertical, gap); Collapsible: label (defaultOpen).
 - Checklist: {}; CheckItem: label, status (id, index, detail); Text: body (muted, mono).
 - Badge: label (tone); Callout: tone info/warn/error, body (title).
-- KeyValue: rows [{key,value}]; Table: columns [string], rows [[string]]. Both clients render these.
-- BarChart: root only, title, rows [{label,value}] with 1–12 nonnegative numbers. WebUI draws bars; TUI shows a summary derived from those values.
+- KeyValue: rows [{key,value}]; Table: columns [string], rows [[string]]. Use for exact comparisons; both clients render these.
+- BarChart: title, rows [{label,value}] with 1–12 nonnegative numbers. Use to compare magnitudes. WebUI draws bars; TUI shows a summary derived from those values.
+- FlowDiagram: title, layers [[{id,label,detail?}]], links [{from,to,label?}]. Use for an architecture or directional process. Give nodes unique IDs, 2–6 layers, at most 3 nodes per layer, 12 total, and up to 24 forward links; link IDs must exist and point to later layers.
+- LineChart: title, labels [string], series [{label,values:[number]}], (xLabel, unit). Use for a trend with 2–24 ordered labels and 1–3 distinctly named series; each series has one number per label. WebUI lets readers inspect point values.
+
+Charts and diagrams are root-only without children. FlowDiagram and LineChart
+render in WebUI; the terminal says that it cannot show the visual, points to
+WebUI, and includes the text fallback. Give a short takeaway in fallbackText
+when an automatic summary would not convey the key point.
 
 Status is pending/active/blocked/done; optional tone is neutral/info/success/warn/error. Use a concise descriptive fallback. Limit the spec to 24 KiB, 64 nodes, depth 8. Do not echo the payload as Markdown.
 

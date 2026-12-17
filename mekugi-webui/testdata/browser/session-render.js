@@ -86,6 +86,31 @@ async (page) => {
       "last successful receipt with the worker log, and ask Support to " +
       "confirm the incident handoff before resuming delivery.",
   ].join("\n\n");
+  const authored = (id, type, props, fallbackText) => ({
+    id: "code-mode-visualization:" + id,
+    type: "functionCallOutput",
+    namespace: "functions",
+    name: "exec",
+    output: JSON.stringify({ version: 1, root: "view",
+      elements: { view: { type, props } }, fallbackText }),
+  });
+  const architecture = authored("flow", "FlowDiagram", {
+    title: "How a response reaches your terminal",
+    layers: [[{ id: "client", label: "Client", detail: "Request and context" }],
+      [{ id: "runtime", label: "Runtime", detail: "Runs tools" }],
+      [{ id: "model", label: "Model", detail: "Plan and answer" }]],
+    links: [{ from: "client", to: "runtime", label: "Request" },
+      { from: "runtime", to: "model", label: "Context" }],
+  }, "Client, runtime, and model cooperate on a single request.");
+  const trend = authored("line", "LineChart", {
+    title: "Conversation payload",
+    labels: ["Turn 1", "Turn 2", "Turn 3", "Turn 4", "Turn 5", "Turn 6"],
+    xLabel: "Conversation turn", unit: "K tokens",
+    series: [{ label: "Replay", values: [10, 28, 45, 62, 80, 100] },
+      { label: "Continuation", values: [18, 18, 18, 18, 18, 18] }],
+  }, "Replay rises to 100K tokens; continuation stays flat.");
+  const diagramFigure = page.locator('figure[data-visualization="flow"]');
+  const trendFigure = page.locator('figure[data-visualization="line"]');
   const turn = {
     id: "turn-review",
     status: "completed",
@@ -148,6 +173,8 @@ async (page) => {
         status: "completed",
         changes: [{ path: `${workspace}/${path}`, kind: { type: "update", move_path: null }, diff }],
       })),
+      architecture,
+      trend,
       {
         id: "reset", type: "contextCompaction", summaryFree: true,
         contextTokens: 171300, contextWindow: 285000,
@@ -157,6 +184,7 @@ async (page) => {
     ],
   };
   const family = [thread, ...descendants];
+  const history = [turn];
   const startupOptions = [];
   let control;
   await page.routeWebSocket("**/api/control", (socket) => {
@@ -173,7 +201,7 @@ async (page) => {
           break;
         case "thread/resume":
           control = socket;
-          send({ thread, model: "custom/vendor-model", initialTurnsPage: { data: [turn] } });
+          send({ thread, model: "custom/vendor-model", initialTurnsPage: { data: history } });
           break;
         case "model/list":
           send({ data: params.threadId === thread.id
@@ -197,7 +225,7 @@ async (page) => {
           send({ data: family });
           break;
         case "thread/turns/list":
-          send({ data: [turn] });
+          send({ data: history });
           break;
         case "server/diagnostics":
           send({ debugPath: `${workspace}/native/debug.log`, providerRequests: 19 });
@@ -303,6 +331,33 @@ async (page) => {
         document.documentElement.dataset.theme === theme, palette);
       await progress.scrollIntoViewIfNeeded();
       await inspection.waitFor();
+      for (const figure of [diagramFigure, trendFigure]) {
+        await figure.scrollIntoViewIfNeeded();
+        if (!await figure.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return box.width > 250 && box.left >= 0 && box.right <= innerWidth &&
+            document.documentElement.scrollWidth <= innerWidth;
+        })) throw new Error("An inline visual overflowed the transcript");
+      }
+      const expectedFlow = await diagramFigure.evaluate((figure) =>
+        figure.clientWidth - parseFloat(getComputedStyle(figure).paddingInline) * 2 >= 608
+          ? "horizontal" : "vertical");
+      if (!await diagramFigure.locator('[data-visual-layout="' + expectedFlow + '"]').isVisible())
+        throw new Error("Unexpected responsive flow orientation");
+      if (device === "Desktop" && palette === "dark") {
+        await diagramFigure.getByText("Show connections", { exact: true }).press("Enter");
+        await diagramFigure.getByText("· Context", { exact: true }).waitFor();
+        await diagramFigure.getByText("Show connections", { exact: true }).press("Enter");
+        const previous = trendFigure.getByRole("button", { name: "Previous point" });
+        const readout = trendFigure.locator('[aria-live="polite"]');
+        await previous.press("Enter");
+        await readout.getByText("Replay: 80 K tokens", { exact: false }).waitFor();
+        await trendFigure.getByRole("button", { name: "Next point" }).press("Enter");
+        await readout.getByText("Replay: 100 K tokens", { exact: false }).waitFor();
+        await trendFigure.getByText("View data table", { exact: true }).press("Enter");
+        await trendFigure.getByRole("table", { name: "Conversation payload data" }).waitFor();
+        await trendFigure.getByText("View data table", { exact: true }).press("Enter");
+      }
       const spacing = () => progress.evaluate(async (row) => {
         await document.fonts.ready;
         const prose = row.querySelector(".prose").getBoundingClientRect();
@@ -538,6 +593,11 @@ async (page) => {
     jsonrpc: "2.0", method, params: { threadId: thread.id, turnId: live.id, ...params },
   }));
   emit("turn/started", { turn: live });
+  const liveVisuals = [architecture, trend].map((source) => ({ ...source, id: source.id + "-live" }));
+  for (const [index, kind] of ["flow", "line"].entries()) {
+    emit("item/completed", { item: liveVisuals[index] });
+    await page.locator(`figure[data-visualization="${kind}"]`).nth(1).waitFor();
+  }
   emit("item/started", { item });
   const samples = page.locator("[data-entry]").filter({ hasText: "Example snippets" });
   const copyCode = samples.getByRole("button", { name: "Copy code" });
@@ -550,9 +610,14 @@ async (page) => {
       throw new Error("Streaming code should keep response copy without a per-fence toolbar");
   }
   emit("item/completed", { item });
-  emit("turn/completed", { turn: { ...live, status: "completed", items: [item] } });
+  const completed = { ...live, status: "completed", items: [...liveVisuals, item] };
+  history.push(completed);
+  emit("turn/completed", { turn: completed });
   await copyCode.nth(1).waitFor();
   if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
+  await page.reload();
+  await diagramFigure.nth(1).waitFor();
+  await trendFigure.nth(1).waitFor();
   return [
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
