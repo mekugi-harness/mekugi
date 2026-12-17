@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import Code from "./Code.svelte";
   import { atomicAttachmentInput, type PendingAttachment } from "./attachments";
   import { hasAttachmentPlaceholder, readDraft, renderDraft } from "./draft-editor";
 
@@ -17,7 +18,6 @@
     keyshortcuts,
     onkeydown,
     onpaste,
-    onscroll,
     onselection,
   }: {
     id: string;
@@ -33,13 +33,16 @@
     keyshortcuts?: string;
     onkeydown: (event: KeyboardEvent) => void;
     onpaste: (event: ClipboardEvent) => void;
-    onscroll?: (field: HTMLElement) => void;
     onselection?: (start: number, end: number) => void;
   } = $props();
 
   const rich = $derived(!shell && hasAttachmentPlaceholder(items));
   // Keep the routing prefix in the saved draft, never in the editable command.
   const visible = $derived(shell ? value.slice(1) : value);
+  const command = $derived(shell ? visible : "");
+  const shellText = "whitespace-pre-wrap wrap-break-word font-mono [scrollbar-gutter:stable]";
+  let syntax = $state<HTMLPreElement>();
+  let selectedText = $state(false);
   let textarea = $state<HTMLTextAreaElement>();
   let host = $state<HTMLDivElement>();
   let rendered: { host: HTMLDivElement; text: string; items: PendingAttachment[] } | undefined;
@@ -94,7 +97,9 @@
   }
 
   function reportTextareaSelection() {
-    if (textarea) onselection?.(textarea.selectionStart, textarea.selectionEnd);
+    if (!textarea) return;
+    selectedText = textarea.selectionStart !== textarea.selectionEnd;
+    onselection?.(textarea.selectionStart, textarea.selectionEnd);
   }
 
   function reportRichSelection() {
@@ -136,13 +141,31 @@
     oninput={onRichInput}
     {onkeydown}
     {onpaste}
-    onscroll={({ currentTarget }) => onscroll?.(currentTarget)}
   ></div>
 {:else}
+  {#if command}
+    <pre
+      class={[
+        className,
+        shellText,
+        "pointer-events-none absolute inset-0 overflow-hidden forced-colors:hidden",
+        selectedText && "invisible",
+      ]}
+      aria-hidden="true"
+      bind:this={syntax}><Code
+        code={command.endsWith("\n") ? command + " " : command}
+        lang="bash"
+      /></pre>
+  {/if}
   <textarea
     {id}
     data-slot="input-group-control"
-    class={className}
+    class={[
+      className,
+      "relative",
+      shell && [shellText, "overflow-x-hidden overflow-y-auto"],
+      !!command && !selectedText && "shell-highlighted",
+    ]}
     {style}
     bind:this={textarea}
     bind:value={() => visible, (next) => (value = shell ? "!" + next : next)}
@@ -165,13 +188,30 @@
     onselectionchange={reportTextareaSelection}
     {onkeydown}
     {onpaste}
-    onscroll={({ currentTarget }) => onscroll?.(currentTarget)}
+    onscroll={({ currentTarget }) => {
+      if (syntax) {
+        syntax.scrollTop = currentTarget.scrollTop;
+        syntax.scrollLeft = currentTarget.scrollLeft;
+      }
+    }}
     rows="2"
     {disabled}
     {placeholder}></textarea>
 {/if}
 
 <style>
+  .shell-highlighted {
+    color: transparent;
+    caret-color: var(--text);
+  }
+
+  @media (forced-colors: active) {
+    .shell-highlighted {
+      color: CanvasText;
+      caret-color: CanvasText;
+    }
+  }
+
   [data-placeholder]::before {
     content: attr(data-placeholder);
     position: absolute;

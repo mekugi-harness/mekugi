@@ -16,7 +16,6 @@
     type InitialInput,
     type PendingAttachment,
   } from "./attachments";
-  import Code from "./Code.svelte";
   import ComposerPresets from "./ComposerPresets.svelte";
   import DraftField from "./DraftField.svelte";
   import type { Machine } from "./hub.svelte";
@@ -90,8 +89,6 @@
   let settingsError = $state<string>();
   let tray = $state<ReturnType<typeof Attachments>>();
   let field = $state<ReturnType<typeof DraftField>>();
-  let syntax = $state<HTMLElement>();
-  let selectedText = $state(false);
   let controller = $state<AbortController>();
   let fileRequest = $state<AbortController>();
   let archiveTarget = $state<{ thread: string; pending: boolean; error?: string }>();
@@ -109,7 +106,6 @@
   const shell = $derived(text.startsWith("!"));
   const command = $derived(shell ? text.slice(1) : "");
   const addressee = $derived(inOneOff ? "One-off" : stream.label(agent));
-  const shellText = "whitespace-pre-wrap wrap-break-word font-mono [scrollbar-gutter:stable]";
 
   $effect(() => {
     const current = editor;
@@ -684,9 +680,8 @@
     if (prediction) void rewrite(prediction);
   }
 
-  function recordSelection(start: number, end: number) {
+  function recordSelection(start: number) {
     caret = start;
-    selectedText = start !== end;
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -815,20 +810,6 @@
       <div class="writing">
         <div class="draft flex min-h-[3.15rem] max-sm:min-h-11 min-w-0 items-start">
           <div class="relative min-w-0 flex-1">
-            {#if command}
-              <pre
-                class={[
-                  composerText,
-                  shellText,
-                  "pointer-events-none absolute inset-0 min-h-11 overflow-hidden py-3 text-base forced-colors:hidden",
-                  selectedText && "invisible",
-                ]}
-                aria-hidden="true"
-                bind:this={syntax}><Code
-                  code={command.endsWith("\n") ? command + " " : command}
-                  lang="bash"
-                /></pre>
-            {/if}
             {#if prediction}
               <span
                 id="composer-prediction"
@@ -840,23 +821,11 @@
               id="composer-text"
               label={shell ? "Shell command" : `Message ${addressee}`}
               bind:this={field}
-              class={[
-                composerText,
-                "relative min-h-11 py-3 text-base",
-                shell && shellText,
-                !!command && !selectedText && "shell-highlighted",
-                shell && "overflow-x-hidden overflow-y-auto",
-              ]}
+              class={[composerText, "min-h-11 py-3 text-base"]}
               {shell}
               style="caret-color: var(--text)"
               describedby={prediction ? "composer-prediction" : undefined}
               keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
-              onscroll={(target) => {
-                if (syntax) {
-                  syntax.scrollTop = target.scrollTop;
-                  syntax.scrollLeft = target.scrollLeft;
-                }
-              }}
               bind:value={text}
               {items}
               onselection={recordSelection}
@@ -1091,15 +1060,5 @@
   .tools {
     display: flex;
     align-items: center;
-  }
-
-  .relative > :global(.shell-highlighted) {
-    color: transparent;
-  }
-
-  @media (forced-colors: active) {
-    .relative > :global(.shell-highlighted) {
-      color: CanvasText;
-    }
   }
 </style>

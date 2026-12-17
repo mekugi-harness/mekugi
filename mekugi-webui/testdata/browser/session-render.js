@@ -228,10 +228,37 @@ async (page) => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const sidebar = page.getByRole("navigation", { name: "Threads" });
   await sidebar.getByRole("button", { name: "New thread", exact: true }).click();
+  // Real Bash coloring must appear in the editing field, without a painted prefix.
+  const bash = 'printf "%s" "$HOME"';
+  async function shellSyntax(field) {
+    const overlay = field.locator("..").locator('pre[aria-hidden="true"]');
+    await field.fill("!" + bash);
+    await overlay.locator('span[style*="--shiki-"]').first().waitFor({ timeout: 3000 });
+    if (await overlay.textContent() !== bash || await field.inputValue() !== bash)
+      throw new Error("The Bash draft or syntax overlay contains the routing prefix");
+    const tokens = await overlay.locator('span[style*="--shiki-"]').evaluateAll(
+      (spans) => new Set(spans.map((span) => getComputedStyle(span).color)).size,
+    );
+    if (tokens < 2)
+      throw new Error("The shell draft must render distinct Bash token colors");
+    const [paint, input] = await Promise.all([overlay.boundingBox(), field.boundingBox()]);
+    if (!paint || !input || Math.abs(paint.x - input.x) > 1 ||
+      Math.abs(paint.y - input.y) > 1 || Math.abs(paint.width - input.width) > 1)
+      throw new Error("The Bash syntax overlay must align with the editable field");
+    await field.selectText();
+    await overlay.waitFor({ state: "hidden" });
+    if (await field.evaluate((input) => getComputedStyle(input).color) === "rgba(0, 0, 0, 0)")
+      throw new Error("Selected shell text must remain readable");
+    await field.press("End");
+    await overlay.waitFor({ state: "visible" });
+    return overlay;
+  }
   const first = page.locator("#new-text");
-  await first.fill("!pwd");
+  const firstOverlay = await shellSyntax(first);
+  await first.fill("pwd");
   const firstShell = await first.ariaSnapshot();
   await page.getByRole("button", { name: "Exit shell" }).click();
+  await firstOverlay.waitFor({ state: "detached" });
   await page.getByLabel("First message").fill("Keep this draft until the model is selected.");
   const start = page.getByRole("button", { name: "Start thread", exact: true });
   const noDefault = page.getByText("No default model is available.", { exact: true });
@@ -268,7 +295,9 @@ async (page) => {
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
   const command = page.locator("#composer-text");
-  await command.fill("!");
+  const commandOverlay = await shellSyntax(command);
+  await command.fill("");
+  await commandOverlay.waitFor({ state: "detached" });
   const shellTarget = await page.locator('[data-slot="prompt-input"] [title="Release workstation"]').innerText();
   const shellPrompt = await command.getAttribute("placeholder");
   await command.press("Backspace");

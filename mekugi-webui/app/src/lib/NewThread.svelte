@@ -325,23 +325,25 @@
           previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
           disabled={busy || shell}
         />
-        <DraftField
-          id="new-text"
-          {shell}
-          label={shell ? "Shell command" : "First message"}
-          class={[`${composerText} min-h-[3.65rem] pt-3.5 pb-1.5 text-base`, shell && "font-mono"]}
-          bind:value={text}
-          {items}
-          {onkeydown}
-          onpaste={(event) => {
-            const files = event.clipboardData?.files;
-            if (!files?.length || busy || shell) return;
-            if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-            tray?.add(files);
-          }}
-          disabled={busy}
-          placeholder={shell ? `Shell command on ${machine.label}` : "Message main…"}
-        />
+        <div class="relative min-w-0">
+          <DraftField
+            id="new-text"
+            {shell}
+            label={shell ? "Shell command" : "First message"}
+            class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
+            bind:value={text}
+            {items}
+            {onkeydown}
+            onpaste={(event) => {
+              const files = event.clipboardData?.files;
+              if (!files?.length || busy || shell) return;
+              if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
+              tray?.add(files);
+            }}
+            disabled={busy}
+            placeholder={shell ? `Shell command on ${machine.label}` : "Message main…"}
+          />
+        </div>
         <InputGroup.Addon
           align="block-end"
           class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
