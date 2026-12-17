@@ -53,7 +53,18 @@ fn suffix<'a>(path: &'a Path, session_id: &str) -> Option<&'a str> {
 }
 
 pub fn matches(directory: &Path, path: &Path, session_id: &str) -> bool {
-    path.parent() == Some(directory) && suffix(path, session_id).is_some()
+    if suffix(path, session_id).is_none() {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    // Executor evidence resolves directory aliases. Compare only parents:
+    // the task itself can be absent, and a link in its place is not a task.
+    parent == directory
+        || directory.canonicalize().is_ok_and(|resolved| {
+            parent == resolved || parent.canonicalize().is_ok_and(|other| other == resolved)
+        })
 }
 
 pub fn paths(directory: &Path, session_id: &str) -> io::Result<Vec<PathBuf>> {

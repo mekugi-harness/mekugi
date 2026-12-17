@@ -2510,6 +2510,13 @@ async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
     let state = TempDir::new()?;
     let state_dir = state.path().canonicalize()?;
     let tasks = state_dir.join("agent-work");
+    #[cfg(unix)]
+    {
+        let target = state_dir.join("durable");
+        std::fs::create_dir(&target)?;
+        std::os::unix::fs::symlink(target, &tasks)?;
+    }
+    #[cfg(not(unix))]
     std::fs::create_dir(&tasks)?;
     let codex_home = TempDir::new()?;
     let provider = responses::start_mock_server().await;
@@ -2685,7 +2692,7 @@ async fn task_ledger_edits_survive_failure_paging_and_restart() -> Result<()> {
             .iter()
             .find(|f| f.change_ids == std::slice::from_ref(&receipt.change_id))
             .expect("receipt file");
-        assert_eq!(row.absolute_path, file.to_string_lossy());
+        assert_eq!(row.absolute_path, file.canonicalize()?.to_string_lossy());
         let spec = row.ui_spec.as_ref().expect("inline task card");
         let elements = serde_json::to_value(&spec.elements)?;
         assert!(

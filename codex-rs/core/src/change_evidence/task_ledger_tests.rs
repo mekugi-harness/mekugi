@@ -265,3 +265,34 @@ fn task_ledger_rolled_back_predecessor_never_publishes_or_blocks_another_path() 
     assert!(history.observe(op("recheck"), expected).is_none());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn task_ledger_aliases_resolve_only_the_directory() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let directory = root.join("agent-work");
+    let target = root.join("durable");
+    fs::create_dir(&target)?;
+    let mut op = operation(&root, "aliased", "turn");
+    op.task_directory = Some(directory.clone());
+    assert!(snapshot(&op)?.is_empty());
+    std::os::unix::fs::symlink(&target, &directory)?;
+    let file = target.join("codex-example.json");
+    fs::write(&file, b"one")?;
+    assert!(op.is_task_file(&file));
+    assert!(snapshot(&op)?.contains_key(&file));
+    fs::remove_file(&file)?;
+    assert!(op.is_task_file(&file));
+
+    let outside = root.join("codex-example.json");
+    fs::write(&outside, b"unrelated")?;
+    std::os::unix::fs::symlink(&outside, &file)?;
+    assert!(!op.is_task_file(&outside));
+    assert!(snapshot(&op).is_err());
+
+    fs::remove_file(&directory)?;
+    fs::create_dir(&directory)?;
+    assert!(!op.is_task_file(&file));
+    Ok(())
+}

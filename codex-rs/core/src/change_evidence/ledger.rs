@@ -35,7 +35,14 @@ fn snapshot(operation: &Operation) -> anyhow::Result<Files> {
     let Some(dir) = operation.task_directory.as_deref() else {
         return Ok(files);
     };
-    for path in task_ledger::paths(dir, &operation.metadata.session_id)? {
+    // Retain the same directory identity as the executor. Rewind refuses
+    // symlink ancestors, including aliases that have since been retargeted.
+    let directory = match dir.canonicalize() {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(error.into()),
+    };
+    for path in task_ledger::paths(&directory, &operation.metadata.session_id)? {
         let meta = fs::symlink_metadata(&path)?;
         anyhow::ensure!(
             meta.is_file(),
