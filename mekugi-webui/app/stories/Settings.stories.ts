@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { fn } from "storybook/test";
+import { hub, Machine } from "../src/lib/hub.svelte";
 import Settings from "../src/lib/Settings.svelte";
 import { preferences, presetValues } from "../src/lib/preferences.svelte";
 
@@ -27,3 +28,15 @@ export const DebugPreset: Story = {
 };
 export const AddMachine: Story = { args: { initial: "Machines" } };
 export const PhoneMenu: Story = { globals: { viewport: { value: "phone" } } };
+
+export const SavedMachines: Story = {
+  args: { initial: "Machines" },
+  beforeEach() {
+    const machine = new Machine("MacBook · Demo", "http://127.0.0.1:17778", "fixture", "demo");
+    machine.connection = "open";
+    hub.machines = [machine];
+    return () => {
+      hub.machines = [];
+    };
+  },
+};

@@ -38,6 +38,30 @@ Studio workbench
       - link "Check migration order data Waiting for input —":
         - /url: "#machine=<id>&thread=wait"
 
+Saved machines
+- list:
+  - listitem:
+    - strong: Studio
+    - text: Connected
+    - button "Actions for Studio"
+    - text: <host>/Studio
+  - listitem:
+    - strong: Runner
+    - text: Connected
+    - button "Actions for Runner"
+    - text: <host>/Runner
+  - listitem:
+    - strong: Archive
+    - text: Offline · retrying
+    - button "Actions for Archive"
+    - text: <host>/Archive
+    - paragraph: Fixture refusal
+
+Machine actions
+- menu "Actions for Runner":
+  - menuitem "Replace token"
+  - menuitem "Remove"
+
 Offline
 - main "Archive":
   - heading "Archive" [level=1]

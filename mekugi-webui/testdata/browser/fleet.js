@@ -151,6 +151,28 @@ async (page) => {
   const railHide = button("Hide sidebar", nav);
   const railShow = button("Show sidebar");
   const focused = (locator) => locator.evaluate((element) => element === document.activeElement);
+  await button("Manage machines", nav).click();
+  const saved = page.getByRole("dialog", { name: "Settings" });
+  const actions = button("Actions for Runner", saved);
+  await capture("Saved machines", saved.getByRole("list"));
+  await actions.press("Enter");
+  const menu = page.getByRole("menu", { name: "Actions for Runner" });
+  await menu.waitFor();
+  await page.clock.runFor(50);
+  await capture("Machine actions", menu);
+  await menu.getByRole("menuitem", { name: "Replace token" }).click();
+  check(await focused(saved.getByLabel("Access token")), "Token editor lost focus");
+  await button("Cancel", saved).click();
+  check(await focused(actions), "Cancel did not return to Runner actions");
+  await actions.click();
+  await page.clock.runFor(50);
+  await menu.getByRole("menuitem", { name: "Remove" }).click();
+  const confirmation = saved.getByRole("group", { name: "Remove Runner" });
+  check(await focused(button("Keep", confirmation)), "Removal did not default to Keep");
+  await button("Keep", confirmation).click();
+  check(await focused(actions), "Keep did not return to Runner actions");
+  await button("Close dialog", saved).click();
+
   await railSearch.press("Enter");
   await switcher.press("Escape");
   check(await focused(railSearch), "Sidebar search did not restore its keyboard trigger");

@@ -5,6 +5,8 @@
   import MachineForm from "./MachineForm.svelte";
   import Notice from "./ui/Notice.svelte";
   import Button from "./ui/Button.svelte";
+  import * as DropdownMenu from "./ui/dropdown-menu";
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Monitor from "@lucide/svelte/icons/monitor";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -37,9 +39,7 @@
           : next
             ? panel.querySelector<HTMLElement>("[data-first]")
             : previous && previous.kind !== "add"
-              ? panel.querySelector<HTMLElement>(
-                  `[data-action="${previous.kind}"][data-machine="${CSS.escape(previous.id)}"]`,
-                )
+              ? panel.querySelector<HTMLElement>(`[data-machine="${CSS.escape(previous.id)}"]`)
               : undefined;
       (target ?? panel.querySelector<HTMLElement>("[data-add]"))?.focus();
     });
@@ -57,17 +57,23 @@
 <div bind:this={panel}>
   {#if hub.storageError}<Notice role="alert" class="mb-3">{hub.storageError}</Notice>{/if}
   {#if hub.machines.length}
-    <h3 class="mb-1 text-[0.9375rem] leading-[1.5] font-[530]">Saved machines</h3>
-    <ul class="mb-5 grid grid-cols-1">
+    <div class="mb-1 flex flex-wrap items-center justify-between gap-1">
+      <h3 class="text-[0.9375rem] leading-[1.5] font-[530]">Saved machines</h3>
+      {#if editing?.kind !== "add"}
+        <Button variant="quiet" data-add icon="plus" onclick={() => edit({ kind: "add" })}
+          >Add machine</Button
+        >
+      {/if}
+    </div>
+    <ul class="grid grid-cols-1">
       {#each hub.machines as machine (machine.id)}
         {@const state = machine.state}
         {@const Status =
           state.tone === "open" ? CircleCheck : state.tone === "alert" ? TriangleAlert : Clock}
         <li class="grid grid-cols-1 gap-1.5 border-t border-rule px-1 py-2.5">
-          <div class="flex flex-wrap items-center gap-1.5">
+          <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1">
             <Monitor aria-hidden="true" size={15} strokeWidth={1.65} class="text-muted" />
-            <strong class="min-w-0 flex-1 basis-24 font-[530] wrap-anywhere">{machine.label}</strong
-            >
+            <strong class="truncate font-[530]" title={machine.label}>{machine.label}</strong>
             <span
               class={[
                 "flex items-center gap-1 text-[0.79rem]",
@@ -78,10 +84,47 @@
                     : "text-muted",
               ]}><Status aria-hidden="true" size={13} strokeWidth={1.65} />{state.text}</span
             >
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                {#snippet child({ props })}
+                  <Button
+                    variant="quiet"
+                    shape="icon"
+                    class="row-span-2"
+                    data-machine={machine.id}
+                    label="Actions for {machine.label}"
+                    {...props}
+                  >
+                    <Ellipsis aria-hidden="true" />
+                  </Button>
+                {/snippet}
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                collisionPadding={8}
+                loop
+                aria-label="Actions for {machine.label}"
+                onCloseAutoFocus={(event) => {
+                  if (editing && editing.kind !== "add" && editing.id === machine.id)
+                    event.preventDefault();
+                }}
+              >
+                <DropdownMenu.Item onSelect={() => edit({ kind: "replace", id: machine.id })}
+                  >Replace token</DropdownMenu.Item
+                >
+                <DropdownMenu.Item
+                  variant="destructive"
+                  onSelect={() => edit({ kind: "remove", id: machine.id })}
+                  >Remove</DropdownMenu.Item
+                >
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+            <span
+              class="col-span-2 col-start-2 truncate font-mono text-small text-muted"
+              title={machine.endpoint}>{machine.endpoint}</span
+            >
           </div>
-          <span class="{inset} font-mono text-small wrap-anywhere text-muted"
-            >{machine.endpoint}</span
-          >
           {#if machine.error && state.tone !== "open"}<p class="{inset} text-small text-negative">
               {machine.error}
             </p>{/if}
@@ -117,27 +160,10 @@
                   variant="danger"
                   onclick={() => {
                     hub.remove(machine.id);
-                    edit(undefined);
+                    edit(hub.machines.length ? undefined : { kind: "add" });
                   }}>Remove</Button
                 >
               </div>
-            </div>
-          {:else}
-            <div class="{inset} flex flex-wrap gap-2">
-              <Button
-                variant="quiet"
-                data-action="replace"
-                data-machine={machine.id}
-                aria-label="Replace token for {machine.label}"
-                onclick={() => edit({ kind: "replace", id: machine.id })}>Replace token</Button
-              >
-              <Button
-                variant="quiet-danger"
-                data-action="remove"
-                data-machine={machine.id}
-                aria-label="Remove {machine.label}"
-                onclick={() => edit({ kind: "remove", id: machine.id })}>Remove</Button
-              >
             </div>
           {/if}
         </li>
@@ -145,16 +171,12 @@
     </ul>
   {/if}
   {#if editing?.kind === "add"}
-    <section class="pt-1" aria-label="Add machine">
+    <section class={hub.machines.length ? "pt-5" : "pt-1"} aria-label="Add machine">
       {#if hub.machines.length}<h3 class="mb-3 font-semibold">Add machine</h3>{/if}
       <MachineForm
         onadded={onclose}
         oncancel={hub.machines.length ? () => edit(undefined) : undefined}
       />
     </section>
-  {:else}
-    <Button variant="quiet" data-add icon="plus" onclick={() => edit({ kind: "add" })}
-      >Add machine</Button
-    >
   {/if}
 </div>
