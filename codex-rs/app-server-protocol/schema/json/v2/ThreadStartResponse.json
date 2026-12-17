@@ -4798,6 +4798,46 @@
         }
       ]
     },
+    "UiExtensionElement": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "props": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": {
+          "not": {
+            "enum": [
+              "Card",
+              "Stack",
+              "Collapsible",
+              "Checklist",
+              "CheckItem",
+              "Text",
+              "Badge",
+              "Callout",
+              "KeyValue",
+              "Table"
+            ]
+          },
+          "type": "string"
+        }
+      },
+      "required": [
+        "props",
+        "type"
+      ],
+      "type": "object"
+    },
     "UiKeyValueProps": {
       "additionalProperties": false,
       "properties": {
@@ -4829,13 +4869,24 @@
       ],
       "type": "object"
     },
+    "UiResponseElement": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/UiElement"
+        },
+        {
+          "$ref": "#/definitions/UiExtensionElement"
+        }
+      ],
+      "description": "Responses preserve unknown catalog entries from retained edits without allowing malformed built-in props to masquerade as extensions."
+    },
     "UiSpec": {
       "additionalProperties": false,
       "description": "Flat json-render spec. Children reference keys in `elements`, not nested nodes. State is opaque data; a client that cannot render falls back to text.",
       "properties": {
         "elements": {
           "additionalProperties": {
-            "$ref": "#/definitions/UiElement"
+            "$ref": "#/definitions/UiResponseElement"
           },
           "type": "object"
         },
@@ -4856,9 +4907,9 @@
           ]
         },
         "version": {
+          "description": "Version 1 uses the core catalog. Clients fall back for other versions.",
           "format": "uint32",
-          "maximum": 1.0,
-          "minimum": 1.0,
+          "minimum": 0.0,
           "type": "integer"
         }
       },
