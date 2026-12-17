@@ -505,7 +505,7 @@ source = {shared:?}
     });
 }
 
-fn write_auth_projection_plugin(codex_home: &Path, name: &str, include_app: bool) {
+fn write_auth_projection_plugin(codex_home: &Path, name: &str, app_name: Option<&str>) {
     let plugin_root = codex_home
         .join("plugins/cache")
         .join("test")
@@ -528,21 +528,12 @@ fn write_auth_projection_plugin(codex_home: &Path, name: &str, include_app: bool
 }}"#
         ),
     );
-    if include_app {
-        write_auth_projection_app(codex_home, name, name);
+    if let Some(app_name) = app_name {
+        write_file(
+            &plugin_root.join(".app.json"),
+            &format!(r#"{{"apps":{{"{app_name}":{{"id":"connector_{name}"}}}}}}"#),
+        );
     }
-}
-
-fn write_auth_projection_app(codex_home: &Path, plugin_name: &str, app_name: &str) {
-    let plugin_root = codex_home
-        .join("plugins/cache")
-        .join("test")
-        .join(plugin_name)
-        .join("local");
-    write_file(
-        &plugin_root.join(".app.json"),
-        &format!(r#"{{"apps":{{"{app_name}":{{"id":"connector_{plugin_name}"}}}}}}"#),
-    );
 }
 
 fn app_declaration(name: &str, connector_id: &str) -> AppDeclaration {
@@ -579,66 +570,43 @@ fn sorted_effective_mcp_server_names(outcome: &PluginLoadOutcome) -> Vec<String>
 }
 
 #[tokio::test]
-async fn plugin_auth_projection_hides_apps_without_chatgpt_auth() {
-    let codex_home = TempDir::new().unwrap();
-    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
-    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
-    let config = auth_projection_config(codex_home.path()).await;
-    let manager = test_plugins_manager_with_options(
-        codex_home.path().to_path_buf(),
-        Some(Product::Codex),
-        Some(AuthMode::ApiKey),
-    );
+async fn plugin_auth_projection_keeps_mcp_across_auth_and_app_names() {
+    for (auth_mode, app_name) in [
+        (AuthMode::ApiKey, "sample"),
+        (AuthMode::Chatgpt, "sample"),
+        (AuthMode::Chatgpt, "sample_app"),
+    ] {
+        let codex_home = TempDir::new().unwrap();
+        write_auth_projection_plugin(codex_home.path(), "sample", Some(app_name));
+        write_auth_projection_plugin(codex_home.path(), "docs", None);
+        let config = auth_projection_config(codex_home.path()).await;
+        let manager = test_plugins_manager_with_options(
+            codex_home.path().to_path_buf(),
+            Some(Product::Codex),
+            Some(auth_mode),
+        );
 
-    let outcome = manager.plugins_for_config(&config).await;
+        let outcome = manager.plugins_for_config(&config).await;
 
-    assert!(outcome.effective_apps().is_empty());
-    assert_eq!(
-        sorted_effective_mcp_server_names(&outcome),
-        vec!["docs".to_string(), "sample".to_string()]
-    );
-    let sample = outcome
-        .capability_summaries()
-        .iter()
-        .find(|plugin| plugin.config_name == "sample@test")
-        .expect("sample plugin summary should exist");
-    assert_eq!(sample.mcp_server_names, vec!["sample".to_string()]);
-    assert!(sample.app_connector_ids.is_empty());
-}
-
-#[tokio::test]
-async fn plugin_auth_projection_keeps_matching_mcp_for_chatgpt() {
-    let codex_home = TempDir::new().unwrap();
-    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
-    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
-    let config = auth_projection_config(codex_home.path()).await;
-    let manager = test_plugins_manager_with_options(
-        codex_home.path().to_path_buf(),
-        Some(Product::Codex),
-        Some(AuthMode::Chatgpt),
-    );
-
-    let outcome = manager.plugins_for_config(&config).await;
-
-    assert!(outcome.effective_apps().is_empty());
-    assert_eq!(
-        sorted_effective_mcp_server_names(&outcome),
-        vec!["docs".to_string(), "sample".to_string()]
-    );
-    let sample = outcome
-        .capability_summaries()
-        .iter()
-        .find(|plugin| plugin.config_name == "sample@test")
-        .expect("sample plugin summary should exist");
-    assert_eq!(sample.mcp_server_names, vec!["sample".to_string()]);
-    assert!(sample.app_connector_ids.is_empty());
-    let docs = outcome
-        .capability_summaries()
-        .iter()
-        .find(|plugin| plugin.config_name == "docs@test")
-        .expect("docs plugin summary should exist");
-    assert_eq!(docs.mcp_server_names, vec!["docs".to_string()]);
-    assert!(docs.app_connector_ids.is_empty());
+        assert!(outcome.effective_apps().is_empty());
+        assert_eq!(
+            sorted_effective_mcp_server_names(&outcome),
+            vec!["docs".to_string(), "sample".to_string()],
+            "{auth_mode:?} with app {app_name}"
+        );
+        for name in ["sample", "docs"] {
+            let config_name = format!("{name}@test");
+            let summary = outcome
+                .capability_summaries()
+                .iter()
+                .find(|plugin| plugin.config_name == config_name)
+                .unwrap_or_else(|| {
+                    panic!("missing {config_name} for {auth_mode:?} with app {app_name}")
+                });
+            assert_eq!(summary.mcp_server_names, vec![name.to_string()]);
+            assert!(summary.app_connector_ids.is_empty());
+        }
+    }
 }
 
 #[tokio::test]
@@ -697,35 +665,6 @@ async fn agent_plugin_keeps_mcp_across_marketplaces_and_auth() {
         direct_servers.sort();
         assert_eq!(direct_servers, vec!["sample", "unrelated"]);
     }
-}
-
-#[tokio::test]
-async fn plugin_auth_projection_keeps_non_conflicting_mcp_for_chatgpt() {
-    let codex_home = TempDir::new().unwrap();
-    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ false);
-    write_auth_projection_app(codex_home.path(), "sample", "sample_app");
-    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
-    let config = auth_projection_config(codex_home.path()).await;
-    let manager = test_plugins_manager_with_options(
-        codex_home.path().to_path_buf(),
-        Some(Product::Codex),
-        Some(AuthMode::Chatgpt),
-    );
-
-    let outcome = manager.plugins_for_config(&config).await;
-
-    assert!(outcome.effective_apps().is_empty());
-    assert_eq!(
-        sorted_effective_mcp_server_names(&outcome),
-        vec!["docs".to_string(), "sample".to_string()]
-    );
-    let sample = outcome
-        .capability_summaries()
-        .iter()
-        .find(|plugin| plugin.config_name == "sample@test")
-        .expect("sample plugin summary should exist");
-    assert_eq!(sample.mcp_server_names, vec!["sample".to_string()]);
-    assert!(sample.app_connector_ids.is_empty());
 }
 
 #[tokio::test]
@@ -811,8 +750,8 @@ enabled = true
 #[tokio::test]
 async fn plugin_auth_projection_keeps_cached_mcp_when_auth_changes() {
     let codex_home = TempDir::new().unwrap();
-    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
-    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
+    write_auth_projection_plugin(codex_home.path(), "sample", Some("sample"));
+    write_auth_projection_plugin(codex_home.path(), "docs", None);
     let config = auth_projection_config(codex_home.path()).await;
     let auth_manager = test_auth_manager(/*auth_mode*/ None);
     set_test_auth_mode(&auth_manager, Some(AuthMode::Chatgpt)).await;
