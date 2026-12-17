@@ -1423,27 +1423,25 @@ fn task_revert_checks_all_paths_before_restoring_a_deleted_suffix_and_removing_a
         ChangeSourceKind::AgentFs,
         vec![created, deleted],
     );
-    let ids = [record.id];
-    let paths = [task, suffix];
+    let paths = [task.to_owned(), suffix.to_owned()];
+    let restore = |files: &[String], actor: &str| {
+        f.store.mutate_workspace_records(
+            MutationDirection::Revert,
+            std::slice::from_ref(&record),
+            files,
+            actor,
+            "sess-1",
+        )
+    };
     fs::write(f.ws.join(task), b"new").unwrap();
-    assert!(f.mutate(MutationDirection::Revert, &ids, &[task]).is_err());
-    assert!(
-        f.store
-            .mutate_workspace(
-                MutationDirection::Revert,
-                &ids,
-                &[task.into(), suffix.into()],
-                "other",
-                "sess-1"
-            )
-            .is_err()
-    );
+    assert!(restore(&paths[..1], "t1").is_err());
+    assert!(restore(&paths, "other").is_err());
     fs::write(f.ws.join(suffix), b"manual").unwrap();
-    assert!(f.mutate(MutationDirection::Revert, &ids, &paths).is_err());
+    assert!(restore(&paths, "t1").is_err());
     assert_eq!(fs::read(f.ws.join(task)).unwrap(), b"new");
     assert_eq!(fs::read(f.ws.join(suffix)).unwrap(), b"manual");
     fs::remove_file(f.ws.join(suffix)).unwrap();
-    let result = f.mutate(MutationDirection::Revert, &ids, &paths).unwrap();
+    let result = restore(&paths, "t1").unwrap();
     assert!(!f.ws.join(task).exists());
     assert_eq!(fs::read(f.ws.join(suffix)).unwrap(), b"prior");
     let receipt = result.recorded.unwrap();
@@ -1480,7 +1478,13 @@ fn task_drift_after_preview_rejects_even_mergeable_edits_and_preserves_workspace
         .validate_workspace_mutation(MutationDirection::Revert, std::slice::from_ref(&record))
         .unwrap();
     fs::write(f.ws.join(name), manual).unwrap();
-    let result = f.mutate(MutationDirection::Revert, &[record.id], &["a.txt", name]);
+    let result = f.store.mutate_workspace_records(
+        MutationDirection::Revert,
+        &[record],
+        &["a.txt".into(), name.into()],
+        "t1",
+        "sess-1",
+    );
     assert!(matches!(
         result,
         Err(ChangeHistoryError::DriftConflict { .. })

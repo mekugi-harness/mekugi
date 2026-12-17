@@ -67,7 +67,9 @@ impl ChangeHistoryStore {
 
     /// Revert or reapply the selected `ids` (optionally scoped to `path_filters`).
     ///
-    /// All referenced records and blobs are verified and all target files are
+    /// As in ordinary review, private task records do not participate in ID
+    /// ranges. Only rewind supplies an explicitly confirmed task selection.
+    /// All selected records and blobs are verified and all target files are
     /// merged/validated in memory before any file is written to disk. On drift,
     /// missing evidence, or corrupt evidence, fails explicitly without writing
     /// conflict markers or partially mutating the workspace.
@@ -79,11 +81,21 @@ impl ChangeHistoryStore {
         actor_thread_id: &str,
         actor_session_id: &str,
     ) -> Result<MutationOutcome, ChangeHistoryError> {
-        let records = self.load_records(ids)?;
-        self.mutate_workspace_records_with_ids(
+        let mut records = self.load_records(ids)?;
+        records.retain_mut(|record| {
+            let has_task = record
+                .files
+                .iter()
+                .any(|file| file.scope == ChangeScope::TaskLedger)
+                || record.metadata.call_id.starts_with("task-ledger:");
+            record
+                .files
+                .retain(|file| file.scope != ChangeScope::TaskLedger);
+            !record.files.is_empty() || !has_task
+        });
+        self.mutate_workspace_records(
             direction,
             &records,
-            ids,
             path_filters,
             actor_thread_id,
             actor_session_id,
@@ -106,26 +118,6 @@ impl ChangeHistoryStore {
         if records.is_empty() {
             return Err(ChangeHistoryError::EmptySelection);
         }
-        let ids: Vec<ChangeId> = records.iter().map(|record| record.id.clone()).collect();
-        self.mutate_workspace_records_with_ids(
-            direction,
-            records,
-            &ids,
-            path_filters,
-            actor_thread_id,
-            actor_session_id,
-        )
-    }
-
-    fn mutate_workspace_records_with_ids(
-        &self,
-        direction: MutationDirection,
-        records: &[ChangeRecord],
-        ids: &[ChangeId],
-        path_filters: &[String],
-        actor_thread_id: &str,
-        actor_session_id: &str,
-    ) -> Result<MutationOutcome, ChangeHistoryError> {
         // Task records are private to the owning main session. Naming a
         // surrounding range of workspace IDs must never mutate them implicitly.
         for record in records {
@@ -160,9 +152,9 @@ impl ChangeHistoryStore {
             MutationDirection::Revert => ChangeSourceKind::MchangesRevert,
             MutationDirection::Apply => ChangeSourceKind::MchangesApply,
         };
-        let id_list = ids
+        let id_list = records
             .iter()
-            .map(ChangeId::as_str)
+            .map(|record| record.id.as_str())
             .collect::<Vec<_>>()
             .join(" ");
         let verb = match direction {

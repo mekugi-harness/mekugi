@@ -2561,6 +2561,13 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(mode: TaskRewindMo
     let state = TempDir::new()?;
     let state_dir = state.path().canonicalize()?;
     let tasks = state_dir.join("agent-work");
+    #[cfg(unix)]
+    {
+        let target = state_dir.join("durable");
+        std::fs::create_dir(&target)?;
+        std::os::unix::fs::symlink(target, &tasks)?;
+    }
+    #[cfg(not(unix))]
     std::fs::create_dir(&tasks)?;
     let codex_home = TempDir::new()?;
     let provider = responses::start_mock_server().await;
@@ -2703,6 +2710,17 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(mode: TaskRewindMo
     assert_eq!(saved.file_count, 1);
     assert_eq!(saved.files[0].path, "build.txt");
     assert_eq!(saved.total_additions, 1);
+    let workspace: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert_eq!(workspace.change_ids, saved.files[0].change_ids);
     let receipt_params = ThreadChangesReadParams {
         receipt_item_ids: Some(ids.clone()),
         ..read.clone()
@@ -2725,7 +2743,7 @@ async fn task_ledger_edits_survive_failure_paging_and_restart(mode: TaskRewindMo
             .iter()
             .find(|f| f.change_ids == std::slice::from_ref(&receipt.change_id))
             .expect("receipt file");
-        assert_eq!(row.absolute_path, file.to_string_lossy());
+        assert_eq!(row.absolute_path, file.canonicalize()?.to_string_lossy());
         let spec = row.ui_spec.as_ref().expect("inline task card");
         let elements = serde_json::to_value(&spec.elements)?;
         assert!(

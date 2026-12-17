@@ -154,7 +154,7 @@ impl Journal {
             } else if let Some(pending) = edit.ledger
                 && let Some(session) = self.session.upgrade()
             {
-                pending.rolled_back(&session.services.task_ledger);
+                session.rollback_task_ledger(pending).await;
             }
         }
         let status = match first_error {

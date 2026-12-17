@@ -1,6 +1,6 @@
 //! Observe only Main's task files. A batch stays private until its original
 //! filesystem journal commits. A shell watch lives until exit, not yield.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -14,6 +14,7 @@ use codex_protocol::items::{FileChangeItem, TurnItem};
 use codex_protocol::protocol::{
     Event, EventMsg, ItemCompletedEvent, PatchApplyStatus, WarningEvent,
 };
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::Operation;
@@ -34,7 +35,14 @@ fn snapshot(operation: &Operation) -> anyhow::Result<Files> {
     let Some(dir) = operation.task_directory.as_deref() else {
         return Ok(files);
     };
-    for path in task_ledger::paths(dir, &operation.metadata.session_id)? {
+    // Retain the same directory identity as the executor. Rewind refuses
+    // symlink ancestors, including aliases that have since been retargeted.
+    let directory = match dir.canonicalize() {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(error.into()),
+    };
+    for path in task_ledger::paths(&directory, &operation.metadata.session_id)? {
         let meta = fs::symlink_metadata(&path)?;
         anyhow::ensure!(
             meta.is_file(),
@@ -56,14 +64,23 @@ fn snapshot(operation: &Operation) -> anyhow::Result<Files> {
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Observer(Arc<Mutex<History>>);
+pub(crate) struct Observer(Arc<ObserverState>);
+
+#[derive(Default)]
+struct ObserverState {
+    history: Mutex<History>,
+    delivery: tokio::sync::Mutex<()>,
+}
 
 #[derive(Default)]
 struct History {
     initialized: bool,
     files: Files,
+    retained: Files,
     valid: Files,
     group: Group,
+    queue: VecDeque<Queued>,
+    gaps: BTreeSet<PathBuf>,
 }
 
 // The weak lifetime expires even if approval is canceled or spawn fails.
@@ -83,16 +100,32 @@ pub(crate) struct Watch {
 }
 
 pub(crate) struct Pending {
+    changes: Arc<[Change]>,
+    decision: Option<oneshot::Sender<Disposition>>,
+    owner: Weak<Session>,
+}
+
+struct Queued {
+    observation: Observation,
+    decision: oneshot::Receiver<Disposition>,
+}
+
+enum Disposition {
+    Commit,
+    RolledBack,
+}
+
+struct Observation {
     operation: Operation,
-    changes: Vec<Change>,
+    changes: Arc<[Change]>,
     incomplete: Option<String>,
 }
 
+#[derive(Clone)]
 struct Change {
     path: PathBuf,
     before: Option<Image>,
     after: Option<Image>,
-    previous: Option<Image>,
 }
 
 impl History {
@@ -119,7 +152,6 @@ impl History {
                     path: path.clone(),
                     before: Some(image.clone()),
                     after: Some(image.clone()),
-                    previous: None,
                 });
             }
         }
@@ -133,15 +165,16 @@ impl History {
             start.metadata.call_id = format!("task-ledger:baseline:{}", Uuid::new_v4());
             start.metadata.turn_id.clear();
             start.metadata.summary = Some("ledger baseline".to_owned());
-            Pending {
+            Observation {
                 operation: start,
-                changes: baseline,
+                changes: baseline.into(),
                 incomplete: None,
             }
-            .record()?;
+            .record(&Files::new())?;
         }
 
         initial.initialized = true;
+        initial.retained.clone_from(&initial.files);
         *self = initial;
         Ok(())
     }
@@ -199,6 +232,7 @@ impl History {
                 }
             }
         }
+        self.retained.clone_from(&self.files);
         Ok(known)
     }
 
@@ -226,7 +260,7 @@ impl History {
         }
     }
 
-    fn observe(&mut self, mut operation: Operation, current: Files) -> Option<Pending> {
+    fn observe(&mut self, mut operation: Operation, current: Files) -> Option<Observation> {
         if self.files == current {
             return None;
         }
@@ -252,46 +286,151 @@ impl History {
             if before == after {
                 continue;
             }
-            let previous = self.valid.get(path).cloned();
-            if let Some(image) = after
-                && task_ledger::parse(&image.bytes).is_ok()
-            {
-                self.valid.insert(path.clone(), image.clone());
-            }
             changes.push(Change {
                 path: path.clone(),
                 before: before.cloned(),
                 after: after.cloned(),
-                previous,
             });
         }
         self.files = current;
-        Some(Pending {
+        Some(Observation {
             operation,
-            changes,
+            changes: changes.into(),
             incomplete,
         })
     }
-}
+    fn reserve(&mut self, observation: Observation, owner: Weak<Session>) -> Pending {
+        let (tx, decision) = oneshot::channel();
+        let changes = Arc::clone(&observation.changes);
+        self.queue.push_back(Queued {
+            observation,
+            decision,
+        });
+        Pending {
+            changes,
+            decision: Some(tx),
+            owner,
+        }
+    }
 
-impl Pending {
-    pub(crate) fn rolled_back(self, observer: &Observer) {
-        let mut history = observer.0.lock().unwrap_or_else(|e| e.into_inner());
-        for change in self.changes {
-            if history.files.get(&change.path) == change.after.as_ref() {
-                history.files.remove(&change.path);
-                history.valid.remove(&change.path);
-                if let Some(image) = change.before {
-                    history.files.insert(change.path.clone(), image);
-                }
-                if let Some(image) = change.previous {
-                    history.valid.insert(change.path, image);
+    fn rollback(&mut self, changes: &[Change]) {
+        for change in changes {
+            if self.files.get(&change.path) == change.after.as_ref() {
+                if let Some(image) = &change.before {
+                    self.files.insert(change.path.clone(), image.clone());
+                } else {
+                    self.files.remove(&change.path);
                 }
             }
         }
     }
 
-    fn record(self) -> anyhow::Result<ChangeRecord> {
+    // Assign durable sequence only from the decided prefix. Returning on an
+    // undecided entry keeps a later shell finish from blocking cell settlement.
+    fn drain(&mut self) -> Vec<(String, anyhow::Result<Option<ChangeRecord>>)> {
+        let mut deliveries = Vec::new();
+        while let Some(next) = self.queue.front_mut() {
+            let decision = match next.decision.try_recv() {
+                Ok(decision) => Some(decision),
+                Err(oneshot::error::TryRecvError::Closed) => None,
+                Err(oneshot::error::TryRecvError::Empty) => break,
+            };
+            let Some(Queued { observation, .. }) = self.queue.pop_front() else {
+                break;
+            };
+            let turn = observation.operation.metadata.turn_id.clone();
+            match decision {
+                Some(Disposition::Commit) => deliveries.push((turn, self.commit(observation))),
+                Some(Disposition::RolledBack) => {}
+                None => {
+                    self.gaps
+                        .extend(observation.changes.iter().map(|change| change.path.clone()));
+                    deliveries.push((
+                        turn,
+                        Err(anyhow::anyhow!(
+                            "A task edit did not settle before its operation ended"
+                        )),
+                    ));
+                }
+            }
+        }
+        deliveries
+    }
+
+    fn commit(&mut self, mut observation: Observation) -> anyhow::Result<Option<ChangeRecord>> {
+        // Rebase on the durable image, not on a rolled-back or abandoned
+        // observation. Parse-warning fallbacks likewise use retained states.
+        let changes: Arc<[Change]> = observation
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let before = self.retained.get(&change.path).cloned();
+                (before != change.after).then(|| Change {
+                    before,
+                    ..change.clone()
+                })
+            })
+            .collect();
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        if observation.incomplete.is_none()
+            && changes
+                .iter()
+                .any(|change| self.gaps.contains(&change.path))
+        {
+            observation.incomplete = Some("An earlier task edit could not be retained".into());
+        }
+        observation.changes = Arc::clone(&changes);
+        match observation.record(&self.valid) {
+            Ok(record) => {
+                for change in changes.iter() {
+                    self.gaps.remove(&change.path);
+                    if let Some(image) = &change.after {
+                        if task_ledger::parse(&image.bytes).is_ok() {
+                            self.valid.insert(change.path.clone(), image.clone());
+                        }
+                        self.retained.insert(change.path.clone(), image.clone());
+                    } else {
+                        self.retained.remove(&change.path);
+                    }
+                }
+                Ok(Some(record))
+            }
+            Err(error) => {
+                self.gaps
+                    .extend(changes.iter().map(|change| change.path.clone()));
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Pending {
+    fn finish(mut self, disposition: Disposition) {
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(disposition);
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // Closing the decision unblocks any ready successors even if this
+        // operation was canceled before reaching its normal disposition.
+        if let Some(tx) = self.decision.take() {
+            drop(tx);
+            if let Some(owner) = self.owner.upgrade()
+                && let Ok(handle) = tokio::runtime::Handle::try_current()
+            {
+                drop(handle.spawn(async move { owner.flush_task_ledger().await }));
+            }
+        }
+    }
+}
+
+impl Observation {
+    fn record(self, valid: &Files) -> anyhow::Result<ChangeRecord> {
         let mut operation = self.operation;
         let store = ChangeHistoryStore::open(operation.store_dir)?;
         let stage = |image: Option<&Image>| match image {
@@ -302,17 +441,17 @@ impl Pending {
             None => Ok(FileState::Missing),
         };
         let mut files = Vec::new();
-        for change in self.changes {
+        for change in self.changes.iter() {
             let before = stage(change.before.as_ref())?;
             let after = stage(change.after.as_ref())?;
             files.push(FileEvidence {
                 ui_spec: Some(crate::task_ledger_ui::project(
                     &change.path,
                     change.after.as_ref().map(|image| image.bytes.as_ref()),
-                    change.previous.as_ref().map(|image| image.bytes.as_ref()),
+                    valid.get(&change.path).map(|image| image.bytes.as_ref()),
                 )),
                 rel_path: change.path.display().to_string(),
-                abs_path: change.path,
+                abs_path: change.path.clone(),
                 moved_from: None,
                 kind: FileChangeKind::from_endpoints(&before, &after),
                 before,
@@ -365,18 +504,21 @@ impl Session {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn open_task_ledger(&self, cwd: &Path) {
+    pub(crate) async fn open_task_ledger(self: &Arc<Self>, cwd: &Path) {
         if !self.is_ledger_main() || self.task_ledger_dir().is_none() {
             return;
         }
         let turn = self.last_started_turn_id().await;
         let observation = self.ledger_boundary(cwd, turn.clone());
         let observer = self.services.task_ledger.clone();
+        let owner = Arc::downgrade(self);
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-            let mut history = observer.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut history = observer.0.history.lock().unwrap_or_else(|e| e.into_inner());
             let current = snapshot(&observation)?;
             history.establish_baseline(&observation, &current)?;
-            Ok(history.observe(observation, current))
+            Ok(history
+                .observe(observation, current)
+                .map(|edit| history.reserve(edit, owner)))
         })
         .await;
         match result {
@@ -388,13 +530,13 @@ impl Session {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn reconcile_task_ledger(&self, step: &StepContext) {
+    pub(crate) async fn reconcile_task_ledger(self: &Arc<Self>, step: &StepContext) {
         let _ = self.watch_task_ledger(step, None).await;
     }
 
     #[tracing::instrument(skip_all)]
     pub(crate) async fn watch_task_ledger(
-        &self,
+        self: &Arc<Self>,
         step: &StepContext,
         source: Option<(&str, ChangeSourceKind)>,
     ) -> Option<Watch> {
@@ -420,13 +562,16 @@ impl Session {
             op
         });
         let observer = self.services.task_ledger.clone();
+        let owner = Arc::downgrade(self);
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-            let mut history = observer.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut history = observer.0.history.lock().unwrap_or_else(|e| e.into_inner());
             let files = snapshot(&observation)?;
             history.establish_baseline(&observation, &files)?;
             let watch = operation.map(|op| history.begin(op));
             let external = if history.group.lifetime.strong_count() == 0 || watch.is_some() {
-                history.observe(observation, files)
+                history
+                    .observe(observation, files)
+                    .map(|edit| history.reserve(edit, owner))
             } else {
                 None
             };
@@ -448,7 +593,7 @@ impl Session {
 
     #[tracing::instrument(skip_all)]
     pub(crate) async fn finish_task_ledger(
-        &self,
+        self: &Arc<Self>,
         watch: Option<Watch>,
         exit_code: Option<i32>,
     ) -> Option<Pending> {
@@ -459,10 +604,13 @@ impl Session {
         operation.metadata.exit_code = exit_code;
         let turn = operation.metadata.turn_id.clone();
         let observer = self.services.task_ledger.clone();
+        let owner = Arc::downgrade(self);
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-            let mut history = observer.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut history = observer.0.history.lock().unwrap_or_else(|e| e.into_inner());
             let files = snapshot(&operation)?;
-            let pending = history.observe(operation, files);
+            let pending = history
+                .observe(operation, files)
+                .map(|edit| history.reserve(edit, owner));
             drop(lifetime);
             Ok(pending)
         })
@@ -476,13 +624,67 @@ impl Session {
     }
 
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn publish_task_ledger(&self, pending: Pending) {
-        let turn = pending.operation.metadata.turn_id.clone();
-        let record = match tokio::task::spawn_blocking(move || pending.record()).await {
-            Ok(Ok(record)) => record,
-            Ok(Err(err)) => return self.ledger_error(&turn, err).await,
-            Err(err) => return self.ledger_error(&turn, err).await,
-        };
+    pub(crate) async fn publish_task_ledger(self: &Arc<Self>, pending: Pending) {
+        pending.finish(Disposition::Commit);
+        // The caller can stop waiting, but the decided prefix and its
+        // transcript markers still belong to the session.
+        let owner = self.clone();
+        let _ = tokio::spawn(async move { owner.flush_task_ledger().await }).await;
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn rollback_task_ledger(self: &Arc<Self>, pending: Pending) {
+        let observer = self.services.task_ledger.clone();
+        let owner = self.clone();
+        let _ = tokio::spawn(async move {
+            let rollback = tokio::task::spawn_blocking(move || {
+                observer
+                    .0
+                    .history
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .rollback(&pending.changes);
+                pending.finish(Disposition::RolledBack);
+            })
+            .await;
+            if let Err(error) = rollback {
+                tracing::warn!(%error, "could not discard rolled-back task evidence");
+            }
+            owner.flush_task_ledger().await;
+        })
+        .await;
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn flush_task_ledger(self: &Arc<Self>) {
+        let observer = self.services.task_ledger.clone();
+        let _delivery = observer.0.delivery.lock().await;
+        let observer = observer.clone();
+        let deliveries = tokio::task::spawn_blocking(move || {
+            observer
+                .0
+                .history
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain()
+        })
+        .await;
+        match deliveries {
+            Ok(deliveries) => {
+                for (turn, result) in deliveries {
+                    match result {
+                        Ok(Some(record)) => self.deliver_task_ledger(turn, record).await,
+                        Ok(None) => {}
+                        Err(error) => self.ledger_error(&turn, error).await,
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not save task evidence"),
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn deliver_task_ledger(&self, turn: String, record: ChangeRecord) {
         self.send_event_raw(Event {
             id: turn.clone(),
             msg: EventMsg::ItemCompleted(ItemCompletedEvent {
