@@ -160,4 +160,5 @@ Task updates appear inline. Open Details to inspect the recorded change.
 If a file cannot be read as a task, the warning explains why. A checklist
 marked **Previous** describes an earlier valid version. Task updates
 stay out of Saved Diff and workspace counts, even when the same command
-edited project files.
+edited project files. Ordinary `mchanges revert` and `mchanges apply` ranges
+skip task edits. To restore them, use [rewind](sessions.md#rewind).

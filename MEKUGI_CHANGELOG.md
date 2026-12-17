@@ -368,11 +368,14 @@ git diff rust-v0.173.0 HEAD
   a separate notification. Native account eligibility gates automatic
   suggestions.
   `thread/revert` accepts verified IDs from `thread/revert/preview` to undo
-  captured edits without a shell turn. Task files are restored independently
-  of workspace edits. When the discarded items include task files, clients
-  must echo the preview's IDs and filenames or explicitly leave unsafe files
-  alone. Changed task files are never merged. If history replacement fails,
-  the server attempts to roll back undo and reports any partial effects. Captures distinguish earlier kept edits even within the same second.
+  captured edits without a shell turn. Stable requests change history
+  only. When rewinding past task edits, experimental clients must
+  confirm the IDs and filenames in the preview or explicitly leave task
+  files alone. A fork never restores its parent’s tasks. The server
+  never merges task JSON.
+  If history replacement fails, it attempts to roll back undo and reports
+  any partial effects. Captures distinguish earlier kept edits even within
+  the same second.
   Native one-off forks inherit the source model and reasoning effort by default.
   Their model brief includes the immediate source thread ID.
   One-off and BTW forks treat Main's inherited conversation as reference only.

@@ -40,7 +40,9 @@ It does not restore the entire workspace to an earlier state.
 If the discarded messages changed [task files](agent-tools.md#task-files),
 the preview names the files to restore or delete. **Keep workspace edits**
 and **Revert workspace edits** both restore those task files, so a discarded
-task cannot block your next turn. If a file changed outside the session or
+task cannot block your next turn. A fork leaves its parent's tasks alone.
+If a background terminal is still running, close it before restoring files.
+If a file changed outside the session or
 the recorded history is incomplete, cancel or choose **Rewind without
 changing task files**. That choice changes only the conversation and leaves
 any unfinished tasks in place. Mekugi never merges edits into task JSON.
