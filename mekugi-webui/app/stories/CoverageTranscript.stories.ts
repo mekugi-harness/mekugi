@@ -1,0 +1,147 @@
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect, fn } from "storybook/test";
+import type { Entry } from "../src/lib/protocol";
+import { preferences } from "../src/lib/preferences.svelte";
+import { itemToEntry, Stream } from "../src/lib/stream.svelte";
+import Transcript from "../src/lib/Transcript.svelte";
+
+const prompt: Entry = {
+  position: 1,
+  seq: 1,
+  turn: 1,
+  text: "Keep the thread list visible while reconnecting.",
+};
+const reply: Entry = {
+  position: 12,
+  seq: 12,
+  kind: "final",
+  text: "The list now stays visible until the connection is restored.",
+};
+const projected = (entry: NonNullable<ReturnType<typeof itemToEntry>>): Entry => entry;
+const thought = projected(
+  itemToEntry(
+    {
+      type: "reasoning",
+      id: "thought",
+      summary: ["Check how the thread list is retained when the connector disconnects."],
+      content: [],
+    },
+    2,
+    1,
+    "turn",
+  )!,
+);
+const command = projected(
+  itemToEntry(
+    {
+      type: "commandExecution",
+      id: "run",
+      command: "bun test",
+      cwd: "/work/mekugi",
+      processId: null,
+      pluginId: null,
+      scriptPath: null,
+      source: "agent",
+      status: "failed",
+      commandActions: [],
+      aggregatedOutput: "Expected visible thread list.",
+      exitCode: 1,
+      durationMs: 150,
+    },
+    3,
+    1,
+    "turn",
+  )!,
+);
+
+const meta = {
+  title: "Coverage/Conversation history",
+  component: Transcript,
+  args: { entries: [prompt, reply], onselect: fn() },
+  beforeEach() {
+    const previous = preferences.hooks;
+    preferences.hooks = "all";
+    return () => {
+      preferences.hooks = previous;
+    };
+  },
+} satisfies Meta<typeof Transcript>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const LoadingHistory: Story = {
+  render(args) {
+    // Create per mount because Storybook can rerender the same story with changed Controls.
+    const transcript = new Stream();
+    transcript.hydrating = true;
+    return { Component: Transcript, props: { ...args, transcript } };
+  },
+  args: { entries: [] },
+  async play({ canvas }) {
+    await expect(canvas.getByLabelText("Loading thread")).toBeVisible();
+  },
+};
+export const PublicReasoning: Story = {
+  args: { entries: [prompt, thought, reply] },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Check how the thread list/)).toBeVisible();
+  },
+};
+export const FailedActivity: Story = {
+  args: { entries: [prompt, command, reply] },
+  async play({ canvas }) {
+    await expect(canvas.getAllByText(/bun test/)[0]).toBeVisible();
+  },
+};
+export const HookFailure: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        position: 3,
+        seq: 3,
+        kind: "hook",
+        text: "Post-turn hook",
+        values: [
+          {
+            kind: "hook",
+            hook: { event: "Stop", status: "failed", name: "check-receipts" },
+            body: "No receipt for staged changes.",
+            failed: true,
+            tail: ["No receipt for staged changes."],
+          },
+        ],
+      },
+      reply,
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("failed", { exact: true })).toBeVisible();
+  },
+};
+export const AgentHandoff: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        position: 3,
+        seq: 3,
+        kind: "traffic",
+        traffic: {
+          kind: "start",
+          from: "/root",
+          to: "/root/check",
+          detail: "Verify reconnect behavior.",
+        },
+        text: "Verify reconnect behavior.",
+        assignment: true,
+        assignmentTo: "/root/check",
+        assignmentText: "Verify reconnect behavior.",
+      },
+      reply,
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getAllByText(/Verify reconnect behavior/)[0]).toBeVisible();
+  },
+};

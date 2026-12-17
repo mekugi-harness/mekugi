@@ -1,0 +1,156 @@
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect, fn } from "storybook/test";
+import Prompt from "../src/lib/Prompt.svelte";
+import type { Approval, QuestionCall } from "../src/lib/protocol";
+
+const command: Approval = {
+  id: "approval-command",
+  requestId: 1,
+  method: "item/commandExecution/requestApproval",
+  threadId: "preview",
+  title: "Approve shell command",
+  subject: "git status --short",
+  details: ["Read the working-tree status before summarizing changes."],
+  choices: [
+    { id: 0, label: "Allow once", decision: "accept" },
+    { id: 1, label: "Allow for this session", decision: "acceptForSession" },
+    { id: 2, label: "Deny", decision: "decline", deny: true },
+  ],
+};
+const question: QuestionCall = {
+  id: "question-release",
+  requestId: 2,
+  threadId: "preview",
+  blocking: true,
+  questions: [
+    {
+      id: "scope",
+      header: "Release scope",
+      question: "Which scope should be included?",
+      options: [
+        {
+          label: "Connector only",
+          description: "Keep all other exports intact.",
+          recommended: true,
+          preview: "## Connector only\n\nOnly the connector package changes.",
+        },
+        { label: "Entire workspace", description: "Include both clients." },
+      ],
+    },
+    { id: "note", header: "Release note", question: "What should the release note say?" },
+  ],
+};
+
+const meta = {
+  title: "Coverage/Approvals and questions",
+  component: Prompt,
+  args: { item: command, onquestion: fn(), onprevious: fn(), onnext: fn() },
+} satisfies Meta<typeof Prompt>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const CommandApproval: Story = {
+  async play({ canvas }) {
+    await expect(canvas.getByRole("heading", { name: command.title })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Allow for this session" })).toBeEnabled();
+  },
+};
+export const FileApproval: Story = {
+  args: {
+    item: {
+      ...command,
+      id: "approval-file",
+      method: "item/fileChange/requestApproval",
+      title: "Review file edits",
+      subject: "docs/connection.md\nREADME.md",
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/docs\/connection.md/)).toBeVisible();
+  },
+};
+export const ShellGuardApproval: Story = {
+  args: {
+    item: {
+      ...command,
+      id: "approval-shell-guard",
+      method: "shellGuard/requestApproval",
+      title: "Review guarded shell access",
+      subject: "head -n 3 /work/private/notes.txt",
+    },
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByRole("heading", { name: "Review guarded shell access" }),
+    ).toBeVisible();
+  },
+};
+export const HookTrust: Story = {
+  args: {
+    item: {
+      id: "approval-hook",
+      method: "hooks/trust",
+      key: "fixture-hook",
+      currentHash: "fixture-1",
+      threadId: "preview",
+      title: "Trust workspace hook?",
+      subject: "printf 'build complete\\n'",
+      details: ["The workspace changed this hook after your last review."],
+      choices: command.choices,
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/workspace changed this hook/)).toBeVisible();
+  },
+};
+export const UnavailableApproval: Story = {
+  args: { unavailable: true },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("button", { name: "Allow once" })).toBeDisabled();
+  },
+};
+export const DenialReason: Story = {
+  args: { item: { ...command, id: "approval-denial" } },
+  async play({ canvas, userEvent }) {
+    await userEvent.click(canvas.getByRole("button", { name: "Deny" }));
+    await expect(
+      canvas.getByRole("textbox", { name: "Reason for denial (optional)" }),
+    ).toBeVisible();
+  },
+};
+export const MultipleQuestions: Story = {
+  args: { item: question, total: 2 },
+  async play({ canvas }) {
+    await expect(canvas.getByText("1 of 2")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Next question" })).toBeEnabled();
+    await expect(canvas.getByRole("radio", { name: /Connector only/ })).toBeChecked();
+  },
+};
+export const WrittenAnswer: Story = {
+  args: { item: { ...question, id: "question-written" }, total: 2, position: 1, questionIndex: 1 },
+  async play({ canvas }) {
+    await expect(canvas.getByText("2 of 2")).toBeVisible();
+    await expect(canvas.getByRole("textbox")).toBeVisible();
+  },
+};
+export const SecretLocalOnly: Story = {
+  args: {
+    item: {
+      ...question,
+      id: "question-secret",
+      secretBlocked: true,
+      questions: [
+        {
+          id: "token",
+          header: "Access token",
+          question: "Enter the access token.",
+          isSecret: true,
+        },
+      ],
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Secret prompts can only be answered locally/)).toBeVisible();
+    await expect(canvas.queryByRole("textbox")).not.toBeInTheDocument();
+  },
+};
