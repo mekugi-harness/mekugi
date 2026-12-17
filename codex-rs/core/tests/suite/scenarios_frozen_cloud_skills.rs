@@ -46,20 +46,18 @@ async fn frozen_cloud_skills_with_named_executor_request_history() -> Result<()>
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace(
+                ev_custom_tool_call(
                     "list-skills",
-                    "skills",
-                    "list",
-                    r#"{"authority":{"kind":"cloud"}}"#,
+                    "exec",
+                    r#"text(JSON.stringify(await tools.skills__list({authority:{kind:"cloud"}})));"#,
                 ),
                 ev_completed("listed"),
             ]),
             sse(vec![
-                ev_function_call_with_namespace(
+                ev_custom_tool_call(
                     "read-work",
-                    "skills",
-                    "read",
-                    r#"{"package":"c0/work","source":{"kind":"cloud"}}"#,
+                    "exec",
+                    r#"text(JSON.stringify(await tools.skills__read({package:"c0/work",source:{kind:"cloud"}})));"#,
                 ),
                 ev_completed("read"),
             ]),
@@ -115,8 +113,7 @@ async fn frozen_cloud_skills_with_named_executor_request_history() -> Result<()>
     let requests = mock.requests();
     assert_eq!(requests.len(), 3);
     let output: serde_json::Value = serde_json::from_str(
-        &mock
-            .function_call_output_text("read-work")
+        &super::super::code_mode::custom_tool_output_last_non_empty_text(&requests[2], "read-work")
             .expect("frozen skill read"),
     )?;
     assert_eq!(

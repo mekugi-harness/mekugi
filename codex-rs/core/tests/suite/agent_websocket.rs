@@ -22,6 +22,7 @@ use codex_protocol::dynamic_tools::DynamicToolResponse;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::openai_models::ModelServiceTier;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -29,6 +30,7 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::WebSocketConnectionConfig;
+use core_test_support::responses::WebSocketTestServer;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_exec_command_call;
@@ -40,6 +42,7 @@ use core_test_support::responses::start_websocket_server_with_headers;
 use core_test_support::skip_if_no_network;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::test_codex;
+use core_test_support::tracing::NamedTraceEvents;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_successful_turn;
 use futures::future::BoxFuture;
@@ -94,6 +97,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
         ],
     ])
     .await;
+    server.allow_skipping_warmup(/*connection_index*/ 1);
     let tier_enabled = if tier == "ultrafast" {
         ultrafast_mode_enabled
     } else {
@@ -130,7 +134,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
                 .expect("configure Ultra Fast mode");
             config.service_tier = Some(tier.to_string());
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let mut created_threads = test.thread_manager.subscribe_thread_created();
     tokio::time::timeout(
@@ -170,17 +174,15 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
         handshakes[1].header(X_CODEX_ROUTING_HINT_HEADER),
         Some(expected_hint)
     );
-    let child_warmup = tokio::time::timeout(
-        Duration::from_secs(5),
-        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 0),
-    )
-    .await?
-    .body_json();
-    assert_eq!(child_warmup["generate"], false);
-    assert_eq!(
-        child_warmup["service_tier"].as_str(),
-        tier_enabled.then_some(tier)
-    );
+    server
+        .wait_for_generation(/*connection_index*/ 1, /*generation_index*/ 0)
+        .await?;
+    for request in &server.connections()[1] {
+        assert_eq!(
+            request.body_json()["service_tier"].as_str(),
+            tier_enabled.then_some(tier)
+        );
+    }
     assert_eq!(server.handshakes().len(), 2);
     child.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;
@@ -291,7 +293,7 @@ async fn pending_host_tier_settings_reply_does_not_block_interrupt() -> Result<(
                 .enable(Feature::FastMode)
                 .expect("fast mode");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -479,8 +481,14 @@ async fn pending_host_tier_settings_reply_does_not_block_interrupt() -> Result<(
     Ok(())
 }
 
+#[test_case::test_case(None, [Some("priority"), Some("flex")]; "inherit root changes")]
+#[test_case::test_case(Some(None), [None, None]; "explicit default")]
+#[test_case::test_case(Some(Some("priority")), [Some("priority"), Some("priority")]; "explicit priority")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step() -> Result<()> {
+async fn detached_host_child_service_tier_at_prewarm_and_each_step(
+    child_choice: Option<Option<&'static str>>,
+    expected: [Option<&'static str>; 2],
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_websocket_server(vec![
@@ -522,7 +530,7 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
                 .enable(Feature::FastMode)
                 .expect("fast mode");
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -590,14 +598,16 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
     assert_eq!(warmup["generate"], false);
     assert_eq!(warmup["service_tier"], "priority");
 
-    submit_thread_settings(
-        &child.thread,
-        ThreadSettingsOverrides {
-            service_tier: Some(None),
-            ..Default::default()
-        },
-    )
-    .await?;
+    if let Some(tier) = child_choice {
+        submit_thread_settings(
+            &child.thread,
+            ThreadSettingsOverrides {
+                service_tier: Some(tier.map(str::to_owned)),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
     assert_eq!(tier.current().await.as_deref(), Some("priority"));
 
     let request = TurnInputRequest::user_input(vec![UserInput::Text {
@@ -655,10 +665,10 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
     };
     assert_eq!(
         [
-            first.body_json()["service_tier"].clone(),
-            second.body_json()["service_tier"].clone(),
+            first.body_json().get("service_tier").cloned(),
+            second.body_json().get("service_tier").cloned(),
         ],
-        [json!("priority"), json!("flex")]
+        expected.map(|tier| tier.map(Value::from))
     );
     child.thread.shutdown_and_wait().await?;
     root.thread.shutdown_and_wait().await?;
@@ -689,7 +699,7 @@ async fn websocket_model_switch_to_responses_lite_omits_top_level_tools() -> Res
             model_info.node_repl_disabled = true;
         })
         .with_model("gpt-5.2");
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     test.submit_turn("non-lite turn").await?;
     test.codex
@@ -760,12 +770,13 @@ async fn websocket_model_switch_to_responses_lite_omits_top_level_tools() -> Res
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "current_thread")]
 async fn websocket_test_codex_shell_chain() -> Result<()> {
     skip_if_no_network!(Ok(()));
+    let mut claimed = NamedTraceEvents::subscribe("codex.startup_prewarm.claimed");
 
     let call_id = "exec-command-call";
-    let server = start_websocket_server(vec![vec![
+    let (server, release) = gated_websocket(vec![
         vec![
             ev_response_created("resp-1"),
             ev_exec_command_call(call_id, "echo websocket"),
@@ -776,38 +787,30 @@ async fn websocket_test_codex_shell_chain() -> Result<()> {
             ev_assistant_message("msg_1", "done"),
             ev_completed("resp-2"),
         ],
-    ]])
+    ])
     .await;
-
-    let mut builder = test_codex().with_windows_cmd_shell();
-
-    let test = builder.build_with_websocket_server(&server).await?;
-    test.submit_turn_with_permission_profile(
-        "run the echo command",
-        test.config.permissions.effective_permission_profile(),
-    )
-    .await?;
+    let test = test_codex()
+        .with_windows_cmd_shell()
+        .build_with_websocket_server(&server)
+        .await?;
+    tokio::try_join!(
+        test.submit_turn_with_permission_profile(
+            "run the echo command",
+            test.config.permissions.effective_permission_profile(),
+        ),
+        release_after_prewarm_claim(&mut claimed, release),
+    )?;
 
     let connection = server.single_connection();
     assert_eq!(connection.len(), 2);
 
-    let first_turn = connection
-        .first()
-        .expect("missing first turn request")
-        .body_json();
-    let second_turn = connection
-        .get(1)
-        .expect("missing second turn request")
-        .body_json();
-
-    assert_eq!(first_turn["type"].as_str(), Some("response.create"));
-    assert_eq!(second_turn["type"].as_str(), Some("response.create"));
-
-    let input_items = second_turn
-        .get("input")
-        .and_then(Value::as_array)
-        .expect("second response.create input array");
-    assert!(!input_items.is_empty());
+    let first = connection[0].body_json();
+    let second = connection[1].body_json();
+    assert_eq!(first["type"], "response.create");
+    assert!(!first["tools"].as_array().unwrap().is_empty());
+    assert_eq!(second["type"], "response.create");
+    assert_eq!(second["previous_response_id"], "resp-1");
+    assert!(!second["input"].as_array().unwrap().is_empty());
 
     server.shutdown().await;
     Ok(())
@@ -846,7 +849,7 @@ async fn websocket_first_turn_uses_startup_prewarm_and_create(
             model.use_responses_lite = true;
         });
     }
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
     test.submit_turn_with_permission_profile(
         "hello",
         test.config.permissions.effective_permission_profile(),
@@ -936,7 +939,7 @@ async fn websocket_country_changes_on_one_connection() -> Result<()> {
                 .enable(Feature::ResponsesWebsocketsV2)
                 .unwrap();
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let warmup = server
         .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)
@@ -1038,52 +1041,76 @@ async fn request_country_survives_websocket_to_http_fallback() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn websocket_first_turn_handles_handshake_delay_with_startup_prewarm() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_websocket_server_with_headers(vec![WebSocketConnectionConfig {
-        requests: vec![
-            vec![ev_response_created("warm-1"), ev_completed("warm-1")],
-            vec![
-                ev_response_created("resp-1"),
-                ev_assistant_message("msg_1", "hello"),
-                ev_completed("resp-1"),
-            ],
-        ],
-        response_headers: Vec::new(),
-        // Delay handshake so turn processing must tolerate websocket startup latency.
-        accept_delay: Some(Duration::from_millis(150)),
-        close_after_requests: true,
-    }])
+async fn gated_websocket(requests: Vec<Vec<Value>>) -> (WebSocketTestServer, oneshot::Sender<()>) {
+    let (release, gate) = oneshot::channel();
+    let server = core_test_support::responses::start_websocket_server_with_handshake_gate(
+        vec![WebSocketConnectionConfig {
+            requests,
+            response_headers: Vec::new(),
+            accept_delay: None,
+            close_after_requests: true,
+        }],
+        Some((/*connection_index*/ 0, gate)),
+    )
     .await;
+    (server, release)
+}
 
-    let mut builder = test_codex();
-    let test = builder.build_with_websocket_server(&server).await?;
-    test.submit_turn_with_permission_profile(
-        "hello",
-        test.config.permissions.effective_permission_profile(),
+async fn release_after_prewarm_claim(
+    claimed: &mut NamedTraceEvents,
+    release: oneshot::Sender<()>,
+) -> Result<()> {
+    // TurnStarted precedes resolve(). Keep the server gated until the turn claims the prewarm.
+    claimed.next().await?;
+    release.send(()).expect("release the gated websocket");
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn websocket_first_turn_skips_unsent_prewarm_during_handshake() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let mut claimed = NamedTraceEvents::subscribe("codex.startup_prewarm.claimed");
+    let (server, release) = gated_websocket(vec![vec![
+        ev_response_created("resp-1"),
+        ev_completed("resp-1"),
+    ]])
+    .await;
+    let test = super::reasoning_effort_override::override_builder()
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::ReasoningEffortOverride)
+                .expect("enable reasoning effort overrides");
+        })
+        .build_with_websocket_server(&server)
+        .await?;
+    assert!(
+        server
+            .wait_for_handshakes(/*expected*/ 1, Duration::from_secs(5))
+            .await
+    );
+    // The skipped warmup must not pin the startup effort on the first request.
+    submit_thread_settings(
+        &test.codex,
+        ThreadSettingsOverrides {
+            effort: Some(Some(ReasoningEffort::High)),
+            ..Default::default()
+        },
     )
     .await?;
+    test.start_text_turn("hello").await?;
+    release_after_prewarm_claim(&mut claimed, release).await?;
+    wait_for_successful_turn(&test.codex).await;
 
-    assert_eq!(server.handshakes().len(), 1);
-    let connection = server.single_connection();
-    assert_eq!(connection.len(), 2);
-    let warmup = connection
-        .first()
-        .expect("missing warmup request")
-        .body_json();
-    let turn = connection.get(1).expect("missing turn request").body_json();
-    assert_eq!(warmup["type"].as_str(), Some("response.create"));
-    assert_eq!(warmup["generate"].as_bool(), Some(false));
-    assert!(
-        turn["tools"]
-            .as_array()
-            .is_some_and(|tools| !tools.is_empty()),
-        "expected request tools to be populated"
-    );
-    assert_eq!(turn["type"].as_str(), Some("response.create"));
-
+    let requests = server.single_connection();
+    assert_eq!(requests.len(), 1);
+    let first = requests[0].body_json();
+    assert!(first.get("generate").is_none());
+    assert!(first.get("previous_response_id").is_none());
+    assert_eq!(first["reasoning"]["effort"], "high");
+    assert!(first["input"].as_array().unwrap().contains(
+        &super::reasoning_effort_override::effort_update(ReasoningEffort::High)
+    ));
     server.shutdown().await;
     Ok(())
 }
@@ -1119,7 +1146,7 @@ async fn websocket_v2_test_codex_shell_chain() -> Result<()> {
             .expect("test config should allow feature update");
     });
 
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
     test.submit_turn_with_permission_profile(
         "run the echo command",
         test.config.permissions.effective_permission_profile(),
@@ -1231,7 +1258,7 @@ async fn websocket_v2_first_turn_sends_full_create_when_tier_changes_after_start
             }
             config.service_tier = startup_tier.map(str::to_string);
         });
-    let test = builder.build_with_websocket_server(&server).await?;
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     let warmup = server
         .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)
@@ -1300,13 +1327,24 @@ async fn websocket_v2_next_turn_uses_updated_service_tier() -> Result<()> {
     ]])
     .await;
 
-    let mut builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::ResponsesWebsocketsV2)
-            .expect("test config should allow feature update");
-    });
-    let test = builder.build_with_websocket_server(&server).await?;
+    let mut builder = test_codex()
+        .with_model("gpt-5.4")
+        .with_model_info_override("gpt-5.4", |model| {
+            model.service_tiers.push(ModelServiceTier {
+                id: "priority".into(),
+                name: "Fast".into(),
+                description: "Priority processing".into(),
+            });
+        })
+        .with_config(|config| {
+            for feature in [Feature::ResponsesWebsocketsV2, Feature::FastMode] {
+                config
+                    .features
+                    .enable(feature)
+                    .expect("test should enable feature");
+            }
+        });
+    let test = builder.build_with_prewarmed_websocket(&server).await?;
 
     let warmup = server
         .wait_for_request(/*connection_index*/ 0, /*request_index*/ 0)

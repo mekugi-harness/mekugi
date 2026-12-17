@@ -19,6 +19,7 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
+use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_event_with_timeout;
 use http::Method;
 use http::StatusCode;
@@ -1021,7 +1022,7 @@ async fn websocket_provider_errors_are_terminal(
                 config.model_provider.request_max_retries = Some(2);
                 config.model_provider.stream_max_retries = Some(2);
             })
-            .build_with_websocket_server(&server)
+            .build_with_prewarmed_websocket(&server)
             .await?;
 
         submit_user_input(&test, "surface the provider error").await?;
@@ -1061,7 +1062,7 @@ async fn websocket_usage_limit_uses_outer_advice_and_can_be_interrupted() -> Res
             config.model_provider.request_max_retries = Some(2);
             config.model_provider.stream_max_retries = Some(2);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     submit_user_input(&test, "wait for the usage limit").await?;
@@ -1325,7 +1326,7 @@ async fn websocket_connection_limit_retries_with_local_backoff() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1409,7 +1410,7 @@ async fn websocket_failed_event_uses_header_over_plaintext_retry_after() -> Resu
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1556,7 +1557,7 @@ async fn websocket_error_uses_nested_retry_after() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1609,6 +1610,42 @@ async fn websocket_error_uses_nested_retry_after() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn terminal_http_429_includes_retry_advice() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(0);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    let earliest = chrono::Utc::now() + Duration::from_secs(60);
+    submit_user_input(&test, "surface the retry delay").await?;
+    let message = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::Error(error) => Some(error.message.clone()),
+        _ => None,
+    })
+    .await;
+    let latest = chrono::Utc::now() + Duration::from_secs(61);
+    let (_, retry_at) = message
+        .split_once(". Try again at ")
+        .expect("retry deadline");
+    let deadline =
+        chrono::NaiveDateTime::parse_from_str(retry_at, "%Y-%m-%d %H:%M:%S UTC.")?.and_utc();
+    assert!((earliest..=latest).contains(&deadline));
+    Ok(())
+}
+
 /// Headerless websocket rate limits remain terminal.
 #[tokio::test(flavor = "current_thread")]
 async fn websocket_rate_limit_without_retry_after_is_terminal() -> Result<()> {
@@ -1636,7 +1673,7 @@ async fn websocket_rate_limit_without_retry_after_is_terminal() -> Result<()> {
             config.model_provider.request_max_retries = Some(0);
             config.model_provider.stream_max_retries = Some(1);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     let warmup = server
@@ -1651,6 +1688,8 @@ async fn websocket_rate_limit_without_retry_after_is_terminal() -> Result<()> {
         match wait_for_event(&test.codex, |_| true).await {
             EventMsg::Error(error) => {
                 error_events += 1;
+                insta::assert_snapshot!(error.message, @"exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits.");
+
                 assert_eq!(
                     error.codex_error_info,
                     Some(CodexErrorInfo::ResponseTooManyFailedAttempts {
@@ -1717,7 +1756,7 @@ async fn websocket_capacity_advice_overrides_without_advancing_backoff(code: &st
                 Some(bundled_models_response().expect("bundled models.json should parse"));
             config.model_provider.stream_max_retries = Some(3);
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
 
     submit_user_input(&test, "retry the websocket capacity error").await?;

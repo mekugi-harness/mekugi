@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/host_turn_admission.rs
-assertion_line: 332
 expression: "context_snapshot::format_request_history_snapshot(\"The admitted turn receives input retained after denial and interruption, then completes its tool call.\",\n&responses::received_responses_requests(&server).await,\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: The admitted turn receives input retained after denial and interruption, then completes its tool call.
@@ -19,8 +18,12 @@ Scenario: The admitted turn receives input retained after denial and interruptio
     <turn_aborted>
     The previous turn was interrupted on purpose. Any running unified exec processes may still be running in...mands were aborted, they may have partially executed. [hash=cee256d92b55ad65]
     </turn_aborted>
-05:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+05:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 06:message/developer[3]:
     [01] <context_window>
     [02]

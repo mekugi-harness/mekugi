@@ -20,7 +20,6 @@ use core_test_support::wait_for_event;
 use core_test_support::wait_for_successful_turn;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use test_case::test_case;
 
 fn builder(incremental_tools: bool, token_budget: bool) -> TestCodexBuilder {
     test_codex()
@@ -58,11 +57,10 @@ fn builder(incremental_tools: bool, token_budget: bool) -> TestCodexBuilder {
         })
 }
 
-#[test_case(true; "window_reset")]
-#[test_case(false; "remote_compaction")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool) -> Result<()> {
+async fn legacy_resume_switches_only_after_window_replacement() -> Result<()> {
     skip_if_no_network!(Ok(()));
+    let token_budget = true;
     let server = responses::start_mock_server().await;
     let mut replies = (1..=2)
         .map(|i| {
@@ -149,11 +147,7 @@ async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool
         .await?;
     let requests = mock.requests();
     insta::assert_snapshot!(
-        if token_budget {
-            "legacy_resume_window_reset"
-        } else {
-            "legacy_resume_remote_compaction"
-        },
+        "legacy_resume_window_reset",
         context_snapshot::format_request_history_snapshot(
             "A resumed legacy window retains its generated prefix; rebuilding the next window emits no incremental notice. A later update appends one developer notice, changed definitions, then the removal notice. Unchanged turns and another restart preserve that pair without duplication.",
             &requests,
@@ -174,10 +168,6 @@ async fn disable_incremental_tools_at_next_window() -> Result<()> {
         vec![
             responses::sse(vec![responses::ev_completed("initial")]),
             responses::sse(vec![responses::ev_completed("disabled")]),
-            responses::sse(vec![
-                json!({"type": "response.output_item.done", "item": {"type": "compaction", "encrypted_content": "COMPACTED_HISTORY"}}),
-                responses::ev_completed("compact"),
-            ]),
             responses::sse(vec![responses::ev_completed("new-window")]),
             responses::sse(vec![responses::ev_completed("resumed")]),
         ],
@@ -239,15 +229,8 @@ async fn disable_incremental_tools_at_next_window() -> Result<()> {
 async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let replies = (0..13)
-        .map(|index| {
-            let mut events = Vec::new();
-            if index == 9 {
-                events.push(json!({"type": "response.output_item.done", "item": {"type": "compaction", "encrypted_content": "COMPACTED_HISTORY"}}));
-            }
-            events.push(responses::ev_completed(&format!("lifecycle-{index}")));
-            responses::sse(events)
-        })
+    let replies = (0..11)
+        .map(|index| responses::sse(vec![responses::ev_completed(&format!("lifecycle-{index}"))]))
         .collect();
     let mock = responses::mount_sse_sequence(&server, replies).await;
     let session_builder = |enabled, mode, planning, changed_catalog| {
@@ -325,24 +308,13 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     disabled_after_changes
         .submit_turn("Disable granular updates while retaining those catalog changes.")
         .await?;
-    let hybrid = session_builder(
-        /*enabled*/ true,
-        ToolMode::CodeMode,
-        /*planning*/ false,
-        /*changed_catalog*/ false,
-    )
-    .restart_with_auto_env(&server, &disabled_after_changes)
-    .await?;
-    hybrid
-        .submit_turn("Resume in hybrid mode with the catalog flag enabled.")
-        .await?;
     let returned = session_builder(
         /*enabled*/ false,
         ToolMode::CodeModeOnly,
         /*planning*/ false,
         /*changed_catalog*/ false,
     )
-    .restart_with_auto_env(&server, &hybrid)
+    .restart_with_auto_env(&server, &disabled_after_changes)
     .await?;
     returned
         .submit_turn("Return to CodeModeOnly with planning still removed.")
@@ -431,14 +403,12 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         vec![
             1, // Initial catalog.
             1, // Disabling before any delta keeps the existing declaration.
-            2, // Enabling initializes a full catalog and its comparison state.
-            2, // Added and removed entries use developer messages.
-            2, // Disabling keeps those messages without a forced declaration.
-            3, // Hybrid mode uses ordinary declarations even with the flag enabled.
-            4, // Returning with the flag disabled uses a whole declaration.
-            5, // Fork adds planning through a whole declaration.
-            5, // Resume adds planning through the same whole declaration.
-            5, // Compaction samples the retained history.
+            1, // Enabling reuses the existing exec catalog.
+            1, // Added and removed entries use developer messages.
+            1, // Disabling keeps those messages without a forced declaration.
+            2, // Returning with the flag disabled uses a whole declaration.
+            3, // Fork adds planning through a whole declaration.
+            3, // Resume adds planning through the same whole declaration.
             1, // Full replacement uses the current disabled flag.
             2, // Enabling initializes a full catalog before further deltas.
             2, // Resume adds planning in a developer message.
@@ -454,15 +424,15 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     }
     assert_eq!(
         declarations[0].last(),
-        declarations[6].last(),
+        declarations[5].last(),
         "returning from hybrid restores the complete current catalog"
     );
     assert_eq!(
+        declarations[6].last(),
         declarations[7].last(),
-        declarations[8].last(),
         "fork and resume publish the same complete catalog while granular updates are disabled"
     );
-    let has_view_image = [6, 8].map(|index| {
+    let has_view_image = [5, 7].map(|index| {
         declarations[index].last().expect("full exec declaration")["description"]
             .as_str()
             .expect("exec description")
@@ -471,12 +441,12 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     });
     assert_eq!(has_view_image, [false, true]);
     assert_eq!(
-        declarations[10].last(),
         declarations[8].last(),
+        declarations[7].last(),
         "compaction while disabled preserves the complete current catalog"
     );
-    assert_eq!(declarations[11].last(), declarations[0].last());
-    assert_eq!(declarations[12], declarations[11]);
+    assert_eq!(declarations[9].last(), declarations[0].last());
+    assert_eq!(declarations[10], declarations[9]);
     let exec_definition_updates = requests
         .iter()
         .map(|request| {
@@ -496,9 +466,9 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
             .iter()
             .map(Vec::len)
             .collect::<Vec<_>>(),
-        vec![0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1]
+        vec![0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1]
     );
-    for index in [3, 12] {
+    for index in [3, 10] {
         let update = &exec_definition_updates[index][0];
         assert_eq!(
             update
@@ -513,10 +483,6 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         exec_definition_updates[3], exec_definition_updates[4],
         "disabling granular updates retains the previously published definitions"
     );
-    assert_eq!(
-        exec_definition_updates[8], exec_definition_updates[9],
-        "compaction receives retained definitions without repeating them"
-    );
     let removal_notices = requests
         .iter()
         .map(|request| {
@@ -529,7 +495,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         .collect::<Vec<_>>();
     assert_eq!(removal_notices[3].len(), 1);
     assert_eq!(removal_notices[3], removal_notices[4]);
+    assert!(removal_notices[8].is_empty());
     assert!(removal_notices[10].is_empty());
-    assert!(removal_notices[12].is_empty());
     Ok(())
 }

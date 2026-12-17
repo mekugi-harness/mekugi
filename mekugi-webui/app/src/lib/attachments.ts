@@ -150,6 +150,20 @@ export function formatPathMention(path: string): string {
   return "@" + (path.includes("'") ? JSON.stringify(path) : "'" + path + "'");
 }
 
+export function formatPathReference(path: string): string {
+  if (
+    path !== "" &&
+    !/[\s'"`()[\]{}<>;,#]/.test(path) &&
+    !".:,!?".includes(path[path.length - 1])
+  ) {
+    return "@" + path;
+  }
+  if (/[\0\r\n]/.test(path)) {
+    return "@" + JSON.stringify(path);
+  }
+  return formatPathMention(path);
+}
+
 export function referenceLabel(item: PendingAttachment): string | undefined {
   return "file" in item && item.reference !== undefined
     ? (item.placeholder ?? `[Selected ${item.file.name}]`)

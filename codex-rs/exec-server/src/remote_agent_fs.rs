@@ -50,6 +50,7 @@ pub(super) async fn execute(
             client,
             handle_id,
             active: true,
+            unclaimed_slot: None,
             runtime: tokio::runtime::Handle::current(),
         })
     })
@@ -66,6 +67,7 @@ pub(super) async fn open_journal(
         client,
         handle_id: Uuid::new_v4().simple().to_string(),
         active: true,
+        unclaimed_slot: None,
         runtime: tokio::runtime::Handle::current(),
     };
     let response = handle

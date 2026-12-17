@@ -1668,6 +1668,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
             item: CoreTurnItem::UserMessage(UserMessageItem {
                 id: id.to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![codex_protocol::user_input::UserInput::Text {
                     text: format!("{id} needle"),
                     text_elements: Vec::new(),
@@ -1859,6 +1860,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: forked_thread_id.clone(),
                 cursor: None,
                 limit: None,
@@ -1914,6 +1916,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: forked_thread_id.clone(),
                 cursor: Some(search.data[0].turn_cursor.clone()),
                 limit: Some(1),
@@ -1943,6 +1946,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: nested_fork.id,
                 cursor: None,
                 limit: None,

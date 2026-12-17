@@ -3,28 +3,32 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Desktop-grade workbench palette inspired by Codex Desktop, Claude Desktop, and T3 Code,
-   grounded in Mekugi's terminal heritage: IBM Plex Sans for interface text, JetBrains Mono
-   without ligatures for code, quiet neutral surfaces with whisper-thin hairlines, and colour
-   reserved for data (tool kinds, diff counts, agent roles, failures, and live pulse). */
+/* Neutral workspace surfaces, with color reserved for state, actions, and code. */
 :root {
   color-scheme: light;
-  /* Washi Light (default light palette): warm paper shell, crisp sheet,
+  /* Scale the UI by usable CSS space, not device pixels. Cap wide/short
+     windows by height and keep the user's default font size as the floor. */
+  font-size: 100%;
+  /* Washi Light (default light palette): neutral shell, crisp sheet,
      disciplined semantic chroma with >= 4.5:1 text contrast. */
-  --ground: #f2f1ec;
-  --surface: #ffffff;
-  --raised: #f5f4ef;
-  --active: #eae8e1;
-  --border: #e2dfd7;
-  --rule: #eceae3;
-  --control: #ccc8bd;
-  --text: #16161a;
-  --muted: #5b5a63;
-  --primary: #5b44d4;
+  --ground: #f6f6f4;
+  --surface: #fdfdfc;
+  --raised: #eeeef0;
+  --composer: #fff;
+  --composer-edge: #d0d0d6;
+  --prompt: #e4e4e6;
+  --popover: #fff;
+  --active: #e4e4e6;
+  --border: #e1e1e4;
+  --rule: #e1e1e4;
+  --control: #d0d0d6;
+  --text: #19191e;
+  --muted: #57575f;
+  --primary: #6244d1;
   --on-primary: #ffffff;
   --accent: #5b44d4;
   --accent-tint: #efebfd;
-  --accent-ink: #4c36b8;
+  --accent-ink: #5540b5;
   --on-accent: #ffffff;
   --selection: #d9d2fa;
   --live: #0f6d4c;
@@ -32,7 +36,7 @@
   --live-ink: #116648;
   --working: #b47209;
   --working-tint: #fef6e4;
-  --working-ink: #8a5505;
+  --working-ink: #925203;
   --on-working: #ffffff;
   --kind-run: #0369a1;
   --kind-run-tint: #e6f4fb;
@@ -41,41 +45,71 @@
   --kind-write: #0f6d4c;
   --kind-write-tint: #e7f7f0;
   --marker-image: #9e3994;
-  --positive: #18794e;
-  --negative: #c4242a;
+  --positive: #08654e;
+  --negative: #aa2a39;
   --destructive: #831c1e;
   --pill-negative-bg: #ffedea;
   --pill-negative-ink: #831c1e;
   --pill-warning-bg: #fffbeb;
   --pill-warning-ink: #92400e;
   --pill-warning-edge: #fde68a;
-  --pill-neutral-bg: #eae8e1;
+  --pill-neutral-bg: #e9e9e7;
   --pill-neutral-ink: #35333d;
-  --swatch-sumi: #25221b;
-  --swatch-violet: #211a34;
-  --swatch-mono: #222226;
+  --swatch-sumi: var(--surface);
+  --swatch-violet: color-mix(in srgb, #7053da 32%, var(--popover));
+  --swatch-mono: color-mix(in srgb, var(--text) 26%, var(--surface));
   /* Role colours are the terminal's; on light grounds they keep their hue at
      a depth that reads on white. */
   --role-depth: 56%;
-  /* Rendered Markdown uses the terminal's colours: accent cyan for code and
-     links, and Bun's per-level heading palette. */
-  --md-code: #007078;
-  --md-h1: #8250df;
-  --md-h2: #007078;
-  --md-h3: #875000;
-  --md-h4: #0a6634;
-  --md-h5: #0969da;
+  /* File and web links share one treatment in the reading column. */
+  --md-code: #096473;
   --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
   --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
-  --composer-shadow: 0 2px 10px -2px rgba(20, 19, 26, 0.06), 0 1px 2px rgba(20, 19, 26, 0.04);
-  --composer-shadow-focus:
-    0 6px 22px -6px rgba(94, 71, 214, 0.16), 0 1px 3px rgba(20, 19, 26, 0.06);
-  --topbar: 48px;
+  --composer-shadow: 0 2px 7px #0000000c;
+  --composer-shadow-focus: none;
+  --topbar: 3.25rem;
   /* shadcn-svelte reads the same palette as the application compositions. */
   --background: var(--surface);
   --foreground: var(--text);
   --secondary: var(--raised);
   --radius: 0.4375rem;
+  --mk-ink: #323238;
+  --mk-sky: #096473;
+  --mk-sky-bg: #d4edf0;
+  --mk-warm: #844708;
+  --mk-warm-bg: #f6e8d6;
+  --mk-wash:
+    radial-gradient(10rem 5rem at 85% -25%,#cfc8ffaf,transparent 88%),radial-gradient(
+      8.1rem 4.1rem at 6% -10%,#c0dcff99,transparent 89%
+    );
+
+  /* New components and the existing kit share the active palette. */
+  --mk-plane: var(--surface);
+  --mk-nav: var(--ground);
+  --mk-well: var(--composer);
+  --mk-menu: var(--popover);
+  --mk-hover: var(--raised);
+  --mk-current: var(--active);
+  --mk-strong: var(--text);
+  --mk-meta: var(--muted);
+  --mk-rule: var(--rule);
+  --mk-edge: var(--composer-edge);
+  --mk-action: var(--primary);
+  --mk-focus: var(--accent-ink);
+  --mk-positive: var(--positive);
+  --mk-negative: var(--negative);
+  --mk-warning: var(--working-ink);
+}
+
+@media (min-width: 140rem) and (min-height: 73.75rem) {
+  :root {
+    font-size: 112.5%;
+  }
+}
+@media (min-width: 205rem) and (min-height: 100rem) {
+  :root {
+    font-size: 125%;
+  }
 }
 
 /* Until the theme owner marks the root, the page is still empty: a dark
@@ -83,28 +117,31 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --ground: #18191c;
+    --ground: #09090a;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* Sumi Dark (default dark palette): 3-tier warm obsidian surfaces, emerald
-     Live, bamboo-gold Working, desaturated tool verbs, indigo focus/CTA. */
-  --ground: #18191c;
-  --surface: #1e1f24;
-  --raised: #26282f;
-  --active: #2f323b;
-  --border: #323540;
-  --rule: #282a33;
-  --control: #454958;
-  --text: #eceef2;
-  --muted: #989ca9;
-  --primary: #6f5cf5;
+  /* Ink reading plane, graphite navigation, then raised artifacts and overlays. */
+  --ground: #09090a;
+  --surface: #050506;
+  --raised: #171719;
+  --composer: #111113;
+  --composer-edge: #38383d;
+  --prompt: #242426;
+  --popover: #1a1a1d;
+  --active: #242426;
+  --border: #252528;
+  --rule: #252528;
+  --control: #38383d;
+  --text: #f2f2f4;
+  --muted: #aaaab3;
+  --primary: #7053da;
   --on-primary: #ffffff;
   --accent: #8f7ef9;
   --accent-tint: #1e1c30;
-  --accent-ink: #b4a7fa;
+  --accent-ink: #ae9bff;
   --on-accent: #ffffff;
   --selection: #3f3673;
   --live: #34d399;
@@ -112,7 +149,7 @@
   --live-ink: #6ee7b7;
   --working: #e5a93c;
   --working-tint: #2b2213;
-  --working-ink: #f2c97d;
+  --working-ink: #f3bf65;
   --on-working: #16130b;
   --kind-run: #56ccf2;
   --kind-run-tint: #132c3b;
@@ -121,8 +158,8 @@
   --kind-write: #6ee7b7;
   --kind-write-tint: #122d24;
   --marker-image: #dc8fd3;
-  --positive: #56d8ad;
-  --negative: #f06a78;
+  --positive: #6ed8b6;
+  --negative: #ff9397;
   --destructive: #fca5a5;
   --pill-negative-bg: #2e161c;
   --pill-negative-ink: #fca5ae;
@@ -132,20 +169,20 @@
   --pill-neutral-bg: #232631;
   --pill-neutral-ink: #cdd0dc;
   --role-depth: 100%;
-  --md-code: #56d4dd;
-  --md-h1: #d2a8ff;
-  --md-h2: #56d4dd;
-  --md-h3: #f2c078;
-  --md-h4: #a5d6a7;
-  --md-h5: #79c0ff;
-  --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.68), 0 0 0 1px #2b2f3d;
+  --md-code: #70d2e1;
+  --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--border);
   --sheet-shadow: none;
-  --composer-shadow:
-    0 2px 12px -2px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --composer-shadow-focus:
-    0 6px 24px -6px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(143, 126, 249, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --composer-shadow: 0 2px 7px #0000000c;
+  --composer-shadow-focus: none;
+  --mk-ink: #d6d6db;
+  --mk-sky: #70d2e1;
+  --mk-sky-bg: #093239;
+  --mk-warm: #e5b576;
+  --mk-warm-bg: #3b2918;
+  --mk-wash:
+    radial-gradient(7.5rem 4.8rem at 84% -24%,#432970a3,transparent 85%),radial-gradient(
+      8.8rem 4.1rem at 8% -10%,#233c78a6,transparent 88%
+    );
 }
 
 /* Midnight Violet chroma preset: classic violet-tinted surfaces. */
@@ -164,8 +201,12 @@
 }
 :root[data-theme="dark"][data-palette="violet"] {
   --ground: #18171e;
-  --surface: #1e1d26;
+  --surface: #110f17;
   --raised: #272531;
+  --composer: #1c1925;
+  --composer-edge: #413b53;
+  --prompt: #2b2739;
+  --popover: #2b2937;
   --active: #312e3f;
   --border: #343144;
   --rule: #282635;
@@ -179,6 +220,12 @@
 
 /* Zen Mono chroma preset: pure neutral graphite with restrained status dots. */
 :root[data-palette="mono"] {
+  --mk-wash: none;
+  --mk-sky: var(--text);
+  --mk-warm: var(--text);
+  --mk-sky-bg: var(--active);
+  --mk-warm-bg: var(--active);
+  --primary: #515158;
   --ground: #f3f3f3;
   --raised: #f4f4f5;
   --active: #e8e8ea;
@@ -196,9 +243,14 @@
   --kind-write-tint: #ededef;
 }
 :root[data-theme="dark"][data-palette="mono"] {
+  --primary: #63636e;
   --ground: #18181a;
-  --surface: #1e1e20;
+  --surface: #101010;
   --raised: #27272a;
+  --composer: #19191b;
+  --composer-edge: #3b3b40;
+  --prompt: #262629;
+  --popover: #2a2a2c;
   --active: #323236;
   --border: #343439;
   --rule: #28282c;
@@ -215,8 +267,7 @@
 }
 
 @theme {
-  /* The right panel becomes a sheet below lg, as ThreadView's media query
-     also says. */
+  /* Page layout threshold. ThreadView budgets the inspector by available width. */
   --breakpoint-lg: 68.75rem;
 
   /* Interface text in Plex Sans, code in the terminal's face. Ordinary text
@@ -226,36 +277,36 @@
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   --text-*: initial;
-  --text-tiny: 11px;
-  --text-tiny--line-height: 16px;
-  --text-small: 12px;
-  --text-small--line-height: 16px;
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
-  --text-lg: 18px;
-  --text-lg--line-height: 24px;
-  --text-code: 13px;
-  --text-code--line-height: 20px;
-  --text-body: 14px;
-  --text-body--line-height: 20px;
+  --text-tiny: 0.6875rem;
+  --text-tiny--line-height: 1rem;
+  --text-small: 0.75rem;
+  --text-small--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem;
+  --text-code: 0.8125rem;
+  --text-code--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
   /* Titles, and text inputs on phones, which zoom on anything smaller. */
-  --text-base: 16px;
-  --text-base--line-height: 22px;
-  --text-heading: 24px;
-  --text-heading--line-height: 30px;
+  --text-base: 1rem;
+  --text-base--line-height: 1.375rem;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.875rem;
 
   --radius-chip: 5px;
   --radius-control: 7px;
-  --radius-card: 10px;
-  --radius-float: 12px;
-  --radius-composer: 20px;
+  --radius-card: 0.5625rem;
+  --radius-float: 0.9375rem;
+  --radius-composer: 1.0625rem;
   --radius-sheet: 14px;
 
-  --container-column: 760px;
-  --container-sidebar: 276px;
-  --container-side: 328px;
+  --container-column: 48.75rem;
+  --container-sidebar: 17rem;
+  --container-side: 20.5rem;
 
   --animate-blink: blink 1.3s ease-in-out infinite;
   @keyframes blink {
@@ -319,12 +370,15 @@
   --color-warning-edge: var(--pill-warning-edge);
   --color-neutral-tint: var(--pill-neutral-bg);
   --color-neutral-ink: var(--pill-neutral-ink);
-  --color-scrim: rgb(0 0 0 / 42%);
+  --color-scrim: rgb(0 0 0 / 52%);
   --color-background: var(--surface);
   --color-foreground: var(--text);
   --color-card: var(--surface);
   --color-card-foreground: var(--text);
-  --color-popover: var(--surface);
+  --color-composer: var(--composer);
+  --color-composer-edge: var(--composer-edge);
+  --color-prompt: var(--prompt);
+  --color-popover: var(--popover);
   --color-popover-foreground: var(--text);
   --color-primary-foreground: var(--on-primary);
   --color-secondary: var(--raised);
@@ -399,7 +453,8 @@
   body {
     background: var(--ground);
     color: var(--text);
-    font: 400 14px / 20px var(--font-sans);
+    font: 400 0.875rem / 1.25rem var(--font-sans);
+    letter-spacing: -0.009em;
     font-variant-ligatures: none;
     font-feature-settings:
       "calt" 0,
@@ -419,7 +474,7 @@
     height: 100%;
   }
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--mk-focus);
     outline-offset: 2px;
   }
   button:not(:disabled),
@@ -482,42 +537,25 @@
 
   /* Rendered Markdown from recorded messages, whose elements no template
      declares. */
-  /* Transcript prose sits a touch above regular weight, closer to the
-     terminal's even texture. */
   .prose {
-    overflow-wrap: break-word;
-    line-height: 22px;
-    font-weight: 450;
-    & > :first-child {
-      margin-top: 0;
+    overflow-wrap: anywhere;
+    color: var(--mk-ink);
+    font-size: 1rem;
+    line-height: 1.5625;
+    & :is(p, ul, ol, pre, blockquote, .table-scroll) {
+      margin: 0 0 0.75rem;
     }
-    & > :last-child {
-      margin-bottom: 0;
-    }
-    & :is(p, ul, ol, pre, blockquote, table) {
-      margin: 0 0 12px;
-    }
-    & :is(h1, h2, h3, h4) {
-      @apply mt-5 mb-2 text-body font-semibold tracking-[-0.01em];
-    }
-    & :is(h1, h2) {
-      @apply border-b border-rule pb-1;
-      font-size: 15.5px;
+    & :is(h1, h2, h3, h4, h5, h6) {
+      @apply mt-5 mb-1.5 font-[570] tracking-[-0.013em] text-ink;
     }
     & h1 {
-      color: var(--md-h1);
+      @apply text-[1.3125rem] leading-[1.8125rem];
     }
     & h2 {
-      color: var(--md-h2);
+      @apply text-[1.1875rem] leading-[1.625rem];
     }
     & h3 {
-      color: var(--md-h3);
-    }
-    & h4 {
-      color: var(--md-h4);
-    }
-    & h5 {
-      color: var(--md-h5);
+      @apply text-base leading-6;
     }
     & li::marker {
       color: var(--muted);
@@ -529,7 +567,10 @@
       @apply list-decimal pl-5;
     }
     & li + li {
-      @apply mt-1.5;
+      @apply mt-1;
+    }
+    & li > :is(ol, ul) {
+      @apply mt-1 mb-0;
     }
     & strong {
       @apply font-semibold;
@@ -549,13 +590,22 @@
     }
     /* Machine-local targets use the shared file details action. */
     & .file-link {
-      @apply font-mono text-code;
+      @apply font-mono text-code decoration-dotted;
     }
     & pre {
-      @apply overflow-x-auto rounded-card border border-rule bg-raised px-3.5 py-3 text-code leading-[20px];
+      @apply overflow-x-auto rounded-card bg-composer px-4 py-3.5 text-code leading-5;
+    }
+    & .code-header {
+      @apply flex flex-wrap items-center justify-between gap-1 rounded-t-card bg-composer py-1 pr-2 pl-4 text-small font-medium text-muted select-none;
+    }
+    & .code-header + pre {
+      @apply rounded-t-none pt-1;
+    }
+    & .code-header > [role="status"] {
+      margin: 0;
     }
     & pre code {
-      @apply p-0 text-inherit;
+      @apply bg-transparent p-0 text-inherit;
       font-size: inherit;
     }
     & :is(a, [data-file-link]) {
@@ -569,14 +619,55 @@
     & blockquote {
       @apply border-l-2 border-control pl-3.5 text-muted;
     }
+    & .table-scroll {
+      @apply overflow-x-auto;
+    }
     & table {
-      @apply block overflow-x-auto border-collapse;
+      @apply w-full border-collapse text-[0.9375rem] leading-6;
+      overflow-wrap: normal;
     }
     & :is(th, td) {
-      @apply border-b border-rule py-1.5 pr-4 text-left;
+      @apply border-b border-rule py-2 pr-5 text-left align-top;
     }
     & th {
-      @apply font-medium text-muted;
+      @apply font-semibold text-ink;
+    }
+    & > :first-child {
+      margin-top: 0;
+    }
+    & > :last-child {
+      margin-bottom: 0;
+    }
+  }
+  /* Authored responses get a document hierarchy, not the typography of
+     embedded diagnostics, prompts, agent envelopes or the details pane. */
+  .document .prose {
+    & h1 {
+      @apply text-[1.6875rem] leading-9 tracking-[-0.035em];
+    }
+    & h2 {
+      @apply text-[1.4375rem] leading-[1.875rem] tracking-[-0.03em];
+    }
+    & h3 {
+      @apply text-lg leading-7 tracking-[-0.02em];
+    }
+    & .table-scroll {
+      @apply rounded-xl bg-raised/60;
+    }
+    & :is(th, td) {
+      @apply border-0 px-4 py-2;
+    }
+    & th {
+      @apply bg-raised/70 text-sm;
+    }
+    & tbody tr + tr {
+      @apply border-t border-rule;
+    }
+    & .code-header {
+      @apply rounded-t-xl border-b border-rule bg-raised py-1.5;
+    }
+    & .code-header + pre {
+      @apply rounded-b-xl pt-3;
     }
   }
   .prose-inline {

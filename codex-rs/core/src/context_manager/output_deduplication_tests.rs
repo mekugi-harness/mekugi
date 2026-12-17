@@ -515,3 +515,208 @@ fn non_saving_source_identities_do_not_build_repeated_candidate_lists() {
         );
     }
 }
+
+#[tokio::test]
+async fn acquired_sources_with_clamped_or_skipped_ranges_deduplicate_with_accurate_line_numbers() {
+    use codex_login::CodexAuth;
+    use codex_protocol::protocol::ReloadSelection;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tokio_util::sync::CancellationToken;
+
+    let directory = tempfile::tempdir().unwrap();
+    let line_1 = format!("line 1: {}\n", "a".repeat(220));
+    let line_2 = format!("line 2: {}\n", "b".repeat(220));
+    let line_3 = format!("line 3: {}\n", "c".repeat(220));
+    std::fs::write(
+        directory.path().join("a.txt"),
+        format!("{line_1}{line_2}{line_3}"),
+    )
+    .unwrap();
+    let (session, turn, _events) =
+        crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+            CodexAuth::from_api_key("test"),
+            Vec::new(),
+            |config| {
+                config.cwd = AbsolutePathBuf::from_absolute_path(directory.path()).unwrap();
+            },
+        )
+        .await;
+    let step = crate::session::step_context::StepContext::for_test(turn);
+
+    let acquired = crate::context_sources::acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@a.txt#L9,L2-L3".to_owned()],
+        },
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let items = projected(vec![
+        tool(&acquired),
+        tool(&line_2),
+        tool(&format!("{line_2}{line_3}")),
+    ])
+    .await;
+    let second = output(&items[1]);
+    assert!(
+        second.contains("[identical to @a.txt#L2-L2 above]"),
+        "{second}"
+    );
+    assert!(!second.contains("#L9"), "{second}");
+    let third = output(&items[2]);
+    assert!(
+        third.contains("[identical to @a.txt#L2-L3 above]"),
+        "{third}"
+    );
+    assert!(!third.contains("#L9"), "{third}");
+
+    let acquired = crate::context_sources::acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@a.txt#L1-L100,L2-L3".to_owned()],
+        },
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let items = projected(vec![tool(&acquired), tool(&format!("{line_3}{line_2}"))]).await;
+    let second = output(&items[1]);
+    assert!(
+        second.contains("[identical to @a.txt#L3-L3,L2-L2 above]"),
+        "{second}"
+    );
+    assert!(!second.contains("#L4"), "{second}");
+
+    let acquired = crate::context_sources::acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@a.txt#L3-L100,L2-L3".to_owned()],
+        },
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let items = projected(vec![tool(&acquired), tool(&line_2)]).await;
+    let second = output(&items[1]);
+    assert!(
+        second.contains("[identical to @a.txt#L2-L2 above]"),
+        "{second}"
+    );
+    assert!(!second.contains("#L4"), "{second}");
+
+    let acquired = crate::context_sources::acquire_message(
+        &session,
+        &step,
+        "Read @a.txt#L0-L2",
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let message: ResponseItem = serde_json::from_value(json!({
+        "type": "agent_message",
+        "author": "/root",
+        "recipient": "/root/child",
+        "content": [{"type": "input_text", "text": acquired}],
+    }))
+    .unwrap();
+    let items = projected(vec![message, tool(&line_2)]).await;
+    let second = output(&items[1]);
+    assert!(
+        second.contains("[identical to @a.txt#L2-L2 above]"),
+        "{second}"
+    );
+    assert!(!second.contains("#L0"), "{second}");
+}
+
+#[tokio::test]
+async fn nested_same_named_files_with_clamped_ranges_stay_distinct_in_deduplication() {
+    use codex_login::CodexAuth;
+    use codex_protocol::protocol::ReloadSelection;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tokio_util::sync::CancellationToken;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(directory.path().join("a")).unwrap();
+    std::fs::create_dir_all(directory.path().join("b")).unwrap();
+    let a_notes = format!(
+        "alpha 1 {}\nalpha 2 {}\nalpha 3 {}\n",
+        "x".repeat(220),
+        "y".repeat(220),
+        "z".repeat(220),
+    );
+    let b_notes = format!(
+        "beta 1 {}\nbeta 2 {}\nbeta 3 {}\n",
+        "p".repeat(220),
+        "q".repeat(220),
+        "r".repeat(220),
+    );
+    std::fs::write(directory.path().join("a/state.txt"), "@notes.txt#L1-L100\n").unwrap();
+    std::fs::write(directory.path().join("b/state.txt"), "@notes.txt#L1-L3\n").unwrap();
+    std::fs::write(directory.path().join("a/notes.txt"), &a_notes).unwrap();
+    std::fs::write(directory.path().join("b/notes.txt"), &b_notes).unwrap();
+
+    let (session, turn, _events) =
+        crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+            CodexAuth::from_api_key("test"),
+            Vec::new(),
+            |config| {
+                config.cwd = AbsolutePathBuf::from_absolute_path(directory.path()).unwrap();
+            },
+        )
+        .await;
+    let step = crate::session::step_context::StepContext::for_test(turn);
+
+    let mut outcomes = Vec::new();
+    let acquired = crate::context_sources::acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@a/state.txt".to_owned(), "@b/state.txt".to_owned()],
+        },
+        &CancellationToken::new(),
+        Some(&mut outcomes),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        acquired.contains("Source \"@a/notes.txt#L1-L3\":"),
+        "{acquired}"
+    );
+    assert!(
+        acquired.contains("Source \"@b/notes.txt#L1-L3\":"),
+        "{acquired}"
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|outcome| outcome.reference.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "@a/state.txt",
+            "@b/state.txt",
+            "@notes.txt#L1-L100",
+            "@notes.txt#L1-L3",
+        ]
+    );
+
+    let items = projected(vec![tool(&acquired), tool(&a_notes), tool(&b_notes)]).await;
+    assert_eq!(
+        output(&items[1]),
+        "[call c1]\n[identical to @a/notes.txt#L1-L3 above]"
+    );
+    assert_eq!(
+        output(&items[2]),
+        "[call c2]\n[identical to @b/notes.txt#L1-L3 above]"
+    );
+}

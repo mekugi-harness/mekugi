@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -17,11 +18,15 @@ use codex_hooks::EnvironmentHookOutput;
 use codex_hooks::EnvironmentHookSource;
 use codex_hooks::HookEnvironmentExecutor;
 use codex_hooks::Hooks;
+use codex_utils_path_uri::LegacyAppPathString;
+use codex_utils_path_uri::PathConvention;
+use codex_utils_path_uri::Platform;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::session::session::Session;
+use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
 use crate::tools::sandboxing::ToolError;
@@ -34,13 +39,20 @@ const MAX_HOOK_OUTPUT_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn with_environment_hooks(
     session: &Arc<Session>,
+    turn: &Arc<TurnContext>,
     environments: &TurnEnvironmentSnapshot,
 ) -> Hooks {
-    with_tool_environment_hooks(session, environments, /*target_environments*/ &[])
+    with_tool_environment_hooks(
+        session,
+        turn,
+        environments,
+        /*target_environments*/ &[],
+    )
 }
 
 pub(crate) fn with_tool_environment_hooks(
     session: &Arc<Session>,
+    turn: &Arc<TurnContext>,
     environments: &TurnEnvironmentSnapshot,
     target_environments: &[&str],
 ) -> Hooks {
@@ -48,8 +60,49 @@ pub(crate) fn with_tool_environment_hooks(
         environment_hook_sources(environments, target_environments),
         Arc::new(EnvironmentCommandExecutor {
             environments: environments.clone(),
+            turn: Arc::clone(turn),
+            workspace_roots: Mutex::default(),
         }),
     )
+}
+
+/// Command hooks read directly from the filesystem. A list of roots cannot enforce
+/// nested read denials, so only report scope that a hook can enforce on its own.
+fn hook_workspace_roots(turn: &TurnContext, environment: &TurnEnvironment) -> Vec<String> {
+    let convention = match environment.executor_platform_os.as_deref() {
+        Some(os) => Platform::from_platform_os(Some(os)).path_convention(),
+        // Legacy executors report the shell path but not the OS.
+        None => environment.shell.as_ref().and_then(|shell| {
+            let path = LegacyAppPathString::from_path(&shell.shell_path);
+            if path.as_str().starts_with('/') {
+                Some(PathConvention::Posix)
+            } else {
+                path.infer_absolute_path_convention()
+            }
+        }),
+    };
+    let Some(convention) = convention else {
+        return Vec::new();
+    };
+    let sandbox = environment
+        .sandbox_context(turn.granted_permissions(&environment.selection.environment_id));
+    let policy = sandbox.permissions.file_system_sandbox_policy();
+    if policy.has_denied_read_restrictions_for_convention(Some(convention)) {
+        return Vec::new();
+    }
+    let context = sandbox.policy_context();
+    environment
+        .workspace_roots()
+        .iter()
+        .filter(|root| policy.resolve_access(root, &context).can_read())
+        .filter(|root| root.infer_path_convention() == Some(convention))
+        .filter_map(|root| {
+            let rendered = LegacyAppPathString::from_path_uri(root, convention).ok()?;
+            let round_trip = rendered.to_path_uri(convention).ok()?;
+            (round_trip.starts_with(root) && root.starts_with(&round_trip))
+                .then(|| rendered.into_string())
+        })
+        .collect()
 }
 
 pub(crate) fn environment_hook_sources(
@@ -73,6 +126,8 @@ pub(crate) fn environment_hook_sources(
 
 struct EnvironmentCommandExecutor {
     environments: TurnEnvironmentSnapshot,
+    turn: Arc<TurnContext>,
+    workspace_roots: Mutex<HashMap<String, Arc<[String]>>>,
 }
 
 impl EnvironmentCommandExecutor {
@@ -115,6 +170,32 @@ impl Drop for HookProcessGuard {
 }
 
 impl HookEnvironmentExecutor for EnvironmentCommandExecutor {
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned scope cache must not authorize roots"
+    )]
+    fn workspace_roots(&self, environment_id: Option<&str>) -> Arc<[String]> {
+        let environment = match environment_id {
+            Some(id) => self
+                .environments
+                .turn_environments()
+                .find(|environment| environment.selection.environment_id == id),
+            None => self.environments.local(),
+        };
+        let Some(environment) = environment else {
+            return Arc::default();
+        };
+        let mut roots = self
+            .workspace_roots
+            .lock()
+            .expect("hook scope cache lock poisoned");
+        Arc::clone(
+            roots
+                .entry(environment.selection.environment_id.clone())
+                .or_insert_with(|| hook_workspace_roots(&self.turn, environment).into()),
+        )
+    }
+
     fn execute(
         &self,
         environment_id: &str,

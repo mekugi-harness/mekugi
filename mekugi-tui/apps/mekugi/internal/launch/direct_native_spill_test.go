@@ -11,12 +11,14 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
 
-func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testing.T) {
+func TestDirectNativeSubmitsLargeUserMessagesRawAndProjectsSpilledPath(t *testing.T) {
 	tmpRoot := t.TempDir()
 	t.Setenv("TMPDIR", tmpRoot)
 
@@ -65,7 +67,17 @@ func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testi
 	ready := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.State.Text == "Ready" })
 	mainThread := ready.Frame.View.Main.ID
 
-	// 1. Large submit via turn/start spills and projects FileToken in optimistic first entry.
+	checkRaw := func(call rpcCall, wantMethod, wantThread, wantPayload string) {
+		t.Helper()
+		if call.method != wantMethod || call.threadID != wantThread || len(call.input) != 1 || call.input[0].Text != wantPayload {
+			t.Fatalf("unexpected call %+v, want %s on %s with raw text", call, wantMethod, wantThread)
+		}
+		if _, err := os.Stat(filepath.Join(tmpRoot, "mekugi-session-"+wantThread)); !os.IsNotExist(err) {
+			t.Fatalf("%s: expected no Go-side session tmp spill dir, stat err=%v", wantMethod, err)
+		}
+	}
+
+	// 1. Large submit sends raw text over JSON-RPC without Go-side spilling.
 	largeSubmit := strings.Repeat("a", 300)
 	if _, err := conn.Send(t.Context(), sessionapi.NativeTarget{}, sessionapi.NativeOperation{
 		Composer: &sessionapi.NativeComposerInput{
@@ -75,34 +87,26 @@ func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkSpill := func(call rpcCall, wantMethod, wantThread, wantPayload string) string {
-		t.Helper()
-		if call.method != wantMethod || call.threadID != wantThread || len(call.input) != 1 {
-			t.Fatalf("unexpected call %+v, want %s on %s", call, wantMethod, wantThread)
-		}
-		ref, err := attachments.ParseReference(call.input[0].Text)
-		if err != nil || ref.Path == "" {
-			t.Fatalf("%s: expected @path reference, got %q (err=%v)", wantMethod, call.input[0].Text, err)
-		}
-		wantDir := filepath.Join(tmpRoot, "mekugi-session-"+wantThread, attachments.UserMessagesSubdir)
-		if filepath.Dir(ref.Path) != wantDir {
-			t.Fatalf("%s: path %q not under %q", wantMethod, ref.Path, wantDir)
-		}
-		data, err := os.ReadFile(ref.Path)
-		if err != nil || string(data) != wantPayload {
-			t.Fatalf("%s: spilled file = %q (err=%v)", wantMethod, string(data), err)
-		}
-		return call.input[0].Text
-	}
-	firstMention := checkSpill(calls[0], "turn/start", mainThread, largeSubmit)
+	checkRaw(calls[0], "turn/start", mainThread, largeSubmit)
 	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool { return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) > 0 })
-	entry := ev.Frame.Main.Entries[0]
-	wantSpan := []activity.TextSpan{{Start: 0, End: len(firstMention), Kind: activity.FileToken}}
-	if entry.Text != firstMention || !slices.Equal(entry.Spans, wantSpan) {
-		t.Fatalf("optimistic entry = %q spans=%+v, want %q spans=%+v", entry.Text, entry.Spans, firstMention, wantSpan)
+	if ev.Frame.Main.Entries[0].Text != largeSubmit {
+		t.Fatalf("optimistic entry text = %q, want raw submit", ev.Frame.Main.Entries[0].Text)
 	}
 
-	// Mark turn-1 active so subsequent submits exercise steer and queue.
+	// Native item/started with spilledPath projects compact @path FileToken while item keeps full content.
+	spilledFile := filepath.Join(tmpRoot, "mekugi-session-"+mainThread, "user_messages", "msg-deadbeef")
+	conn.handleNotification(appserver.Message{
+		Method: "item/started",
+		Params: jsontext.Value(`{"threadId":"` + mainThread + `","turnId":"turn-1","item":{"type":"userMessage","id":"item-1","content":[{"type":"text","text":"` + largeSubmit + `"}],"spilledPath":"` + spilledFile + `"}}`),
+	})
+	rec := conn.itemsByID[directItemKey{mainThread, "item-1"}]
+	wantMention := attachments.FormatPathReference(spilledFile)
+	wantSpan := []activity.TextSpan{{Start: 0, End: len(wantMention), Kind: activity.FileToken}}
+	if rec == nil || rec.entry.Text != wantMention || !slices.Equal(rec.entry.Spans, wantSpan) {
+		t.Fatalf("spilled item entry = %+v, want %q spans=%+v", rec, wantMention, wantSpan)
+	}
+
+	// 2. Large steer, queue, and /oneoff pass raw text untouched.
 	conn.mu.Lock()
 	conn.activeTurn = "turn-1"
 	conn.busy = true
@@ -117,7 +121,7 @@ func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkSpill(calls[1], "turn/steer", mainThread, largeSteer)
+	checkRaw(calls[1], "turn/steer", mainThread, largeSteer)
 
 	largeQueue := strings.Repeat("c", 290)
 	if _, err := conn.Send(t.Context(), sessionapi.NativeTarget{}, sessionapi.NativeOperation{
@@ -128,9 +132,8 @@ func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkSpill(calls[2], "thread/queue/add", mainThread, largeQueue)
+	checkRaw(calls[2], "thread/queue/add", mainThread, largeQueue)
 
-	// /oneoff spills under the forked side thread's $SESSION_TMP.
 	largeOneoff := strings.Repeat("d", 270)
 	if _, err := conn.Send(t.Context(), sessionapi.NativeTarget{}, sessionapi.NativeOperation{
 		Composer: &sessionapi.NativeComposerInput{
@@ -140,32 +143,51 @@ func TestDirectNativeSpillsLargeUserMessagesOnSubmitSteerQueueAndOneoff(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkSpill(calls[3], "turn/start", calls[3].threadID, largeOneoff)
+	checkRaw(calls[3], "turn/start", calls[3].threadID, largeOneoff)
 	if calls[3].threadID == mainThread {
 		t.Fatalf("expected /oneoff to run on forked side thread, got main %q", mainThread)
 	}
-
-	// /btw stays inline because it disables environments.
-	largeBTW := strings.Repeat("e", 275)
-	if _, err := conn.Send(t.Context(), sessionapi.NativeTarget{}, sessionapi.NativeOperation{
-		Composer: &sessionapi.NativeComposerInput{
-			Intent: sessionpresentation.ComposerIntent{Operation: sessionpresentation.SubmitComposer},
-			Draft:  composer.Draft{Text: "/btw " + largeBTW},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if calls[4].method != "turn/start" || len(calls[4].input) != 1 || calls[4].input[0].Text != largeBTW {
-		t.Fatalf("/btw should stay inline, got %+v", calls[4])
-	}
 }
 
-func TestDirectNativeUserMessageProjectsFileTokenRange(t *testing.T) {
-	const mention = "@/tmp/mekugi-session-thr-1/user_messages/msg-a1b2c3d4"
-	raw := `[{"type":"text","text":"` + mention + `","text_elements":[{"byteRange":{"start":0,"end":53},"placeholder":"` + mention + `"}]}]`
-	text, spans := extractUserMessage(jsontext.Value(raw))
-	want := []activity.TextSpan{{Start: 0, End: len(mention), Kind: activity.FileToken}}
-	if text != mention || !slices.Equal(spans, want) {
-		t.Fatalf("extractUserMessage = %q, %+v; want %q, %+v", text, spans, mention, want)
+func TestDirectNativeSpilledUserMessageProjectsFileTokenAndExplicitTokens(t *testing.T) {
+	const spilledPath = "/tmp/dir with spaces/user_messages/msg-a1b2c3d4"
+	wantSpill := attachments.FormatPathReference(spilledPath)
+	parts := []directUserMessagePart{
+		{
+			Type: "text",
+			Text: "Inspect @main.go with $review and [Image shot.png]: " + strings.Repeat("x", 300),
+			Elements: []binding.InputTextElement{
+				{ByteRange: binding.InputByteRange{Start: 8, End: 16}, Placeholder: "@main.go"},
+				{ByteRange: binding.InputByteRange{Start: 22, End: 29}, Placeholder: "$review"},
+				{ByteRange: binding.InputByteRange{Start: 34, End: 50}, Placeholder: "[Image shot.png]"},
+			},
+		},
+		{Type: "text", Text: "@'notes.md'"},
+		{Type: "localImage"},
+		{Type: "image"},
+		{Type: "skill", Name: "review"},
+	}
+
+	got, spans := projectSpilledUserMessage(spilledPath, parts)
+	want := wantSpill + " @main.go $review [Image shot.png] @'notes.md' [Image 2]"
+	if got != want {
+		t.Fatalf("projectSpilledUserMessage = %q, want %q", got, want)
+	}
+	wantKinds := []activity.TokenKind{
+		activity.FileToken,
+		activity.FileToken,
+		activity.SkillToken,
+		activity.ImageToken,
+		activity.FileToken,
+		activity.ImageToken,
+	}
+	wantTokens := []string{wantSpill, "@main.go", "$review", "[Image shot.png]", "@'notes.md'", "[Image 2]"}
+	if len(spans) != len(wantTokens) {
+		t.Fatalf("spans len = %d (%+v), want %d", len(spans), spans, len(wantTokens))
+	}
+	for i, span := range spans {
+		if span.Kind != wantKinds[i] || got[span.Start:span.End] != wantTokens[i] {
+			t.Fatalf("span[%d] = (%v, %q), want (%v, %q)", i, span.Kind, got[span.Start:span.End], wantKinds[i], wantTokens[i])
+		}
 	}
 }

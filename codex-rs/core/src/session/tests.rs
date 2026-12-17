@@ -485,6 +485,7 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
     sess.set_session_startup_prewarm(
         crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
             handle,
+            /*warmup_claimed*/ Arc::default(),
             std::time::Instant::now(),
             crate::client::WEBSOCKET_CONNECT_TIMEOUT,
         ),
@@ -1201,6 +1202,7 @@ async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
                     r#async: false,
                     status_message: None,
                     on_failure: None,
+                    include_workspace_roots: false,
                     additional_context_limit: None,
                 }],
             },
@@ -1678,6 +1680,7 @@ async fn item_completion_without_a_start_uses_completion_timestamp() {
     let item = TurnItem::UserMessage(UserMessageItem {
         id: "missing-start".to_string(),
         client_id: None,
+        spilled_path: None,
         content: Vec::new(),
     });
 
@@ -4119,7 +4122,7 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
         .expect("thread should have rollout path")
 }
 
-async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
+pub(super) async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
     let rollout_path = open_thread_persistence(session).await;
     session
         .ensure_rollout_materialized(PersistContext::Standard)

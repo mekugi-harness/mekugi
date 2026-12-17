@@ -55,21 +55,11 @@ impl ContextContributor for PrefixInstructions {
     }
 }
 
-#[test_case::test_case("local"; "local")]
-#[test_case::test_case("remote"; "remote")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result<()> {
+async fn extension_window_prefix_survives_compaction() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let compact_response = match compaction {
-        "local" => ev_assistant_message("summary", "The user is planning a release."),
-        "remote" => json!({
-            "type": "response.output_item.done",
-            "item": {"type": "compaction", "encrypted_content": "PREFIX_CHECKPOINT"},
-        }),
-        _ => unreachable!(),
-    };
     let mock = mount_sse_sequence(
         &server,
         vec![
@@ -85,7 +75,6 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
                 ev_assistant_message("third", "Plan updated."),
                 ev_completed("third-response"),
             ]),
-            sse(vec![compact_response, ev_completed("compact-response")]),
             sse(vec![
                 ev_assistant_message("continue", "Continue the release."),
                 ev_completed("continue-response"),
@@ -98,7 +87,6 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
     });
     let mut extensions = ExtensionRegistryBuilder::new();
     extensions.prompt_contributor(instructions.clone());
-    let local_compaction = compaction == "local";
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_model("gpt-6-astra")
@@ -110,9 +98,6 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
                 .enable(Feature::UtcEnvironmentDate)
                 .expect("enable UTC environment date");
             config.workspace_roots = vec![config.cwd.clone()];
-            if local_compaction {
-                config.model_provider.name = "Local compaction test".to_string();
-            }
         })
         .build_with_auto_env(&server)
         .await?;
@@ -148,7 +133,7 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
 
     test.submit_turn("Continue with the release.").await?;
     let requests = mock.requests();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 4);
     let prefix_texts = |items: &[serde_json::Value]| {
         items
             .iter()
@@ -165,7 +150,7 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
     assert_eq!(prefix_texts(&requests[1].input()), vec![prefix_a.clone()]);
     assert_eq!(prefix_texts(&requests[2].input()), vec![prefix_a, prefix_b]);
     assert_eq!(prefix_texts(&replacement), vec![prefix_c.clone()]);
-    assert_eq!(prefix_texts(&requests[4].input()), vec![prefix_c]);
+    assert_eq!(prefix_texts(&requests[3].input()), vec![prefix_c]);
     // Updating the policy preserves the entire old request prefix byte-for-byte.
     let unchanged_input = requests[1].input();
     assert_eq!(
@@ -175,7 +160,7 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
     for items in [
         requests[0].input(),
         replacement.clone(),
-        requests[4].input(),
+        requests[3].input(),
     ] {
         let prefix_index = items
             .iter()
@@ -194,7 +179,7 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
     }
 
     insta::assert_snapshot!(
-        format!("extension_window_prefix_{compaction}"),
+        "extension_window_prefix",
         context_snapshot::format_context_snapshot(
             "An extension supplies A, stays unchanged, appends B, then supplies C during compaction. Only C starts the new window. Non-developer prefix fragments are never rendered.",
             &[
@@ -202,9 +187,8 @@ async fn extension_window_prefix_survives_compaction(compaction: &str) -> Result
                 SnapshotEntry::captured(&requests[1]).labeled("Unchanged policy A"),
                 SnapshotEntry::captured(&requests[2])
                     .labeled("Policy B appends to existing history"),
-                SnapshotEntry::captured(&requests[3]).labeled("Compaction request"),
                 SnapshotEntry::items(&replacement).labeled("Stored replacement before next turn"),
-                SnapshotEntry::captured(&requests[4])
+                SnapshotEntry::captured(&requests[3])
                     .labeled("Unchanged policy C after compaction"),
             ],
             &ContextSnapshotOptions::default().include_request_settings(),

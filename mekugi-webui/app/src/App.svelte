@@ -7,7 +7,7 @@
   import MachineTarget from "./lib/MachineTarget.svelte";
   import Workbench from "./lib/Workbench.svelte";
   import Mark from "./lib/Mark.svelte";
-  import MachineSettings from "./lib/MachineSettings.svelte";
+  import Settings, { provideSettings, type SettingsPage } from "./lib/Settings.svelte";
   import NewThread from "./lib/NewThread.svelte";
   import QuickSwitcher from "./lib/QuickSwitcher.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -28,22 +28,48 @@
     return () => media.removeEventListener("change", change);
   });
 
-  let settings = $state<{ focus?: Machine }>();
+  let settings = $state<{ page?: SettingsPage; focus?: Machine }>();
+  let settingsTrigger: HTMLElement | null;
   let switcher = $state(false);
   let switcherTrigger: HTMLElement | null;
   let firstInput = $state.raw<{ machine: string; input: InitialInput }>();
 
   const machine = $derived(hub.selected);
   const thread = $derived(view.session);
-  function manage(focus?: Machine) {
+  function manage(trigger: HTMLElement, focus?: Machine) {
+    openSettings("Machines", focus, trigger);
+  }
+  function openSettings(page?: SettingsPage, focus?: Machine, trigger?: HTMLElement) {
+    settingsTrigger =
+      trigger ??
+      (switcher
+        ? switcherTrigger
+        : document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null);
     hide();
-    settings = { focus };
+    settings = { page, focus };
+  }
+  provideSettings(openSettings);
+  function restoreFocus(trigger: HTMLElement | null) {
+    if (trigger?.isConnected && trigger !== document.body) trigger.focus();
+    else
+      document
+        .querySelector<HTMLElement>(
+          '[aria-current="location"], button[aria-label="Show sidebar"], button[aria-label="Settings"]',
+        )
+        ?.focus();
+  }
+  function closeSettings() {
+    settings = undefined;
+    void tick().then(() => restoreFocus(settingsTrigger));
   }
   const hide = () => {
     if (!wide) sidebar = false;
   };
-  function openSwitcher() {
-    switcherTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  function openSwitcher(trigger?: HTMLElement) {
+    switcherTrigger =
+      trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     hide();
     switcher = true;
   }
@@ -51,14 +77,7 @@
     switcher = false;
     void tick().then(() => {
       if (settings || document.activeElement !== document.body) return;
-      if (switcherTrigger?.isConnected && switcherTrigger !== document.body)
-        switcherTrigger.focus();
-      else
-        document
-          .querySelector<HTMLElement>(
-            '[aria-current="location"], button[aria-label="Show sidebar"]',
-          )
-          ?.focus();
+      restoreFocus(switcherTrigger);
     });
   }
   // Below the breakpoint the sidebar is a modal drawer: it takes focus, the
@@ -73,7 +92,14 @@
         drawer.querySelector<HTMLElement>("button")
       )?.focus();
   });
-  function closeDrawer() {
+  function openSidebar() {
+    sidebar = true;
+    if (wide)
+      void tick().then(() =>
+        drawer?.querySelector<HTMLElement>('button[aria-label="Hide sidebar"]')?.focus(),
+      );
+  }
+  function closeSidebar() {
     sidebar = false;
     void tick().then(() =>
       document.querySelector<HTMLElement>('button[aria-label="Show sidebar"]')?.focus(),
@@ -82,7 +108,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (modal && !switcher && !settings && event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
-      closeDrawer();
+      closeSidebar();
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
@@ -94,7 +120,7 @@
       }
       if (event.key === "\\" && !settings && !switcher) {
         event.preventDefault();
-        if (modal) closeDrawer();
+        if (sidebar && (modal || drawer?.contains(document.activeElement))) closeSidebar();
         else sidebar = !sidebar;
       }
     }
@@ -110,11 +136,11 @@
       <div
         bind:this={drawer}
         class={wide
-          ? "min-h-0 w-sidebar flex-none border-r border-rule/70 bg-ground"
-          : "fixed inset-y-0 left-0 z-30 w-[min(var(--container-sidebar),86vw)] border-r border-rule bg-ground shadow-float"}
+          ? "min-h-0 w-sidebar flex-none border-r border-rule bg-ground"
+          : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground shadow-float"}
       >
         <Sidebar
-          onhide={() => (modal ? closeDrawer() : (sidebar = false))}
+          onhide={closeSidebar}
           onmachines={manage}
           onswitcher={openSwitcher}
           onnavigate={hide}
@@ -122,7 +148,7 @@
       </div>
       {#if !wide}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the sidebar's own button also hides it) -->
-        <div class="fixed inset-0 z-29 bg-scrim backdrop-blur-[2px]" onclick={closeDrawer}></div>
+        <div class="fixed inset-0 z-29 bg-scrim backdrop-blur-[2px]" onclick={closeSidebar}></div>
       {/if}
     {/if}
 
@@ -137,7 +163,7 @@
             {machine}
             id={thread}
             {sidebar}
-            onsidebar={() => (sidebar = true)}
+            onsidebar={openSidebar}
             initial={firstInput?.machine === machine.id &&
             firstInput.input.started.thread.id === thread
               ? firstInput.input
@@ -147,20 +173,26 @@
         {/key}
       {:else if machine && !view.newThread}
         {#key machine}
-          <Workbench {machine} {sidebar} onsidebar={() => (sidebar = true)} onmachines={manage} />
+          <Workbench {machine} {sidebar} onsidebar={openSidebar} onmachines={manage} />
         {/key}
       {:else}
-        <header class="flex h-bar flex-none items-center gap-1 px-2 pt-safe">
+        <header
+          class="flex h-bar flex-none items-center gap-2 border-b border-rule px-4 pt-safe max-sm:px-1"
+        >
           {#if !sidebar}<Button
               variant="quiet"
               icon="sidebar"
               label="Show sidebar"
               tooltip
-              onclick={() => (sidebar = true)}
+              onclick={openSidebar}
             />{/if}
           {#if machine}
-            <MachineTarget {machine} />
-            <span class="text-small text-muted">{machine.state.text}</span>
+            <MachineTarget {machine} threadTitle="New thread" />
+            {#if machine.connection !== "open"}
+              <span class="truncate text-small text-muted">{machine.state.text}</span>
+            {/if}
+            <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
+            <span class="shrink-0 text-[0.94rem] font-[540] max-sm:hidden">New thread</span>
           {/if}
         </header>
         {#if machine}
@@ -174,7 +206,7 @@
           {/key}
         {:else if hub.machines.length}
           <main
-            class="mx-auto grid min-h-0 w-full max-w-[500px] gap-5 overflow-y-auto px-5 pt-[10dvh] pb-8"
+            class="mx-auto grid min-h-0 w-full max-w-[31.25rem] gap-5 overflow-y-auto px-5 pt-[10dvh] pb-8"
             aria-labelledby="choose-heading"
           >
             <h1 id="choose-heading" class="text-heading font-semibold tracking-tight">
@@ -185,8 +217,10 @@
                 own threads.</Notice
               >{/if}
             <MachineList details onnavigate={hide} />
-            <Button class="justify-self-start" icon="sliders" onclick={() => manage()}
-              >Manage machines</Button
+            <Button
+              class="justify-self-start"
+              icon="sliders"
+              onclick={(event) => manage(event.currentTarget)}>Manage machines</Button
             >
           </main>
         {:else}
@@ -223,12 +257,8 @@
 </Tooltip.Provider>
 
 {#if switcher}
-  <QuickSwitcher
-    onclose={closeSwitcher}
-    onmachines={() => (settings = {})}
-    ontogglesidebar={() => (sidebar = !sidebar)}
-  />
+  <QuickSwitcher onclose={closeSwitcher} ontogglesidebar={() => (sidebar = !sidebar)} />
 {/if}
 {#if settings}
-  <MachineSettings focus={settings.focus} onclose={() => (settings = undefined)} />
+  <Settings initial={settings.page} focus={settings.focus} onclose={closeSettings} />
 {/if}

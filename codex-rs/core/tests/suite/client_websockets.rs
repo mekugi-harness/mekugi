@@ -473,7 +473,7 @@ async fn responses_websocket_resume_prewarm_reuses_and_repairs_connection() -> a
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_user_instructions_provider(instructions.clone())
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let envelope = "<mekugi-file-attachments-v1>\n[\"Attached file x: frozen bytes\"]\n</mekugi-file-attachments-v1>";
     test.submit_text_turn(envelope).await?;
@@ -618,7 +618,6 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
             harness.summary,
             /*service_tier*/ None,
             &responses_metadata,
-            /*reuse_response*/ true,
         )
         .await
         .expect("websocket prewarm failed");
@@ -707,7 +706,6 @@ async fn responses_websocket_request_prewarm_uses_caller_supplied_metadata() {
             harness.summary,
             /*service_tier*/ None,
             &responses_metadata,
-            /*reuse_response*/ true,
         )
         .await
         .expect("websocket prewarm failed");
@@ -752,7 +750,6 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
             harness.summary,
             /*service_tier*/ None,
             &prewarm_responses_metadata,
-            /*reuse_response*/ true,
         )
         .await
         .expect("websocket prewarm failed");
@@ -1186,7 +1183,6 @@ async fn responses_websocket_prewarm_reuses_advisory_model_and_tier_routing_hint
             harness.summary,
             warmup_tier.map(str::to_string),
             &responses_metadata,
-            /*reuse_response*/ true,
         )
         .await
         .expect("websocket prewarm failed");
@@ -1608,7 +1604,7 @@ async fn responses_websocket_usage_limit_error_emits_rate_limit_event() {
         config.model_provider.stream_max_retries = Some(0);
     });
     let test = builder
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await
         .expect("build websocket codex");
 
@@ -1708,7 +1704,7 @@ async fn responses_websocket_invalid_request_error_with_status_is_forwarded() {
         config.model_provider.stream_max_retries = Some(0);
     });
     let test = builder
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await
         .expect("build websocket codex");
 
@@ -1761,7 +1757,7 @@ async fn responses_websocket_connection_limit_error_reconnects_and_completes() {
         config.model_provider.stream_max_retries = Some(1);
     });
     let test = builder
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await
         .expect("build websocket codex");
 

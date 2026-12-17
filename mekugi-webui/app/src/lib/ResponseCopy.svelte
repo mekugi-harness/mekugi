@@ -2,20 +2,16 @@
   import { onDestroy } from "svelte";
   import Button from "./ui/Button.svelte";
   import Icon from "./ui/Icon.svelte";
-  import { revealed, rowAction } from "./ui/styles";
+  import { rowAction } from "./ui/styles";
 
-  // Copies a response's text. In a transcript row it sits in the row's
-  // gutter, below Details when the row has it, and only a failure takes
-  // space under the row; elsewhere it follows the response.
+  // The inline transcript action and the labeled dock action share feedback.
   let {
     text,
-    gutter = false,
-    below = false,
+    variant = "dock",
     resolveText,
   }: {
     text: string;
-    gutter?: boolean;
-    below?: boolean;
+    variant?: "dock" | "inline" | "code";
     resolveText?: () => Promise<string>;
   } = $props();
   let feedback = $state<"copied" | "failed">();
@@ -42,39 +38,38 @@
   }
   const icon = $derived(feedback === "copied" ? "check" : feedback === "failed" ? "close" : "copy");
   const label = $derived(
-    feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed" : "Copy response",
+    feedback === "copied"
+      ? "Copied"
+      : feedback === "failed"
+        ? "Copy failed"
+        : variant === "code"
+          ? "Copy code"
+          : "Copy response",
   );
 </script>
 
 {#snippet status()}
-  <p
-    role="status"
-    class={feedback === "failed"
-      ? ["text-small text-negative", gutter && "ml-19 max-sm:ml-0"]
-      : "sr-only"}
-  >
+  <p role="status" class={feedback === "failed" ? "text-small text-negative" : "sr-only"}>
     {feedback === "copied"
-      ? "Response copied."
+      ? variant === "code"
+        ? "Code copied."
+        : "Response copied."
       : feedback === "failed"
-        ? "Could not copy the response. Select its text and copy it manually, or allow clipboard access and retry."
+        ? "Could not copy. Select the text and copy it manually, or allow clipboard access and retry."
         : ""}
   </p>
 {/snippet}
 
-{#if gutter}
+{#if variant !== "dock"}
   <button
     type="button"
-    class={[
-      rowAction,
-      "absolute -right-9 max-sm:-right-10",
-      below ? "top-9 max-sm:top-11" : "top-1",
-      feedback === "failed" ? "text-negative" : "text-muted",
-      !feedback && revealed,
-    ]}
+    class={[rowAction, feedback === "failed" ? "text-negative" : "text-muted"]}
     aria-label={label}
     title={label}
-    onclick={copy}><Icon name={icon} size={14} /></button
+    onclick={copy}
   >
+    <Icon name={icon} size={15} />
+  </button>
   {@render status()}
 {:else}
   <div class="mt-1 flex flex-wrap items-center gap-2">

@@ -215,6 +215,7 @@ pub(crate) struct ThreadScopedOutgoingMessageSender {
     outgoing: Arc<OutgoingMessageSender>,
     connection_ids: Arc<Vec<ConnectionId>>,
     thread_id: ThreadId,
+    pub(crate) live_items: Option<crate::live_items::LiveItems>,
     pub(crate) family_activity: Option<crate::thread_activity::FamilyActivity>,
 }
 
@@ -262,6 +263,7 @@ impl ThreadScopedOutgoingMessageSender {
             outgoing,
             connection_ids: Arc::new(connection_ids),
             thread_id,
+            live_items: None,
             family_activity: None,
         }
     }
@@ -280,6 +282,10 @@ impl ThreadScopedOutgoingMessageSender {
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
+        // Also track when detached: there may be no current subscribers.
+        if let Some(items) = &self.live_items {
+            items.observe(&notification);
+        }
         if let Some(activity) = &self.family_activity {
             activity.publish(&notification, &self.outgoing).await;
         }

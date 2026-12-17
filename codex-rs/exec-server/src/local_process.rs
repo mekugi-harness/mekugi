@@ -1191,7 +1191,7 @@ mod tests {
                 .await
                 .err()
                 .expect("empty native command");
-            assert_eq!(error, invalid_params("argv must not be empty".into()));
+            assert_eq!(error, invalid_params("command must not be empty".into()));
         }
     }
 

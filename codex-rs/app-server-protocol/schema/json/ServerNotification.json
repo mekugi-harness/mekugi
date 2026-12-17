@@ -998,6 +998,7 @@
             "apiKeySpendLimitExceeded",
             "projectSpendLimitExceeded",
             "organizationSpendLimitExceeded",
+            "gatewaySpendLimitExceeded",
             "rateLimitExceeded",
             "flexUnavailable",
             "serverOverloaded",
@@ -5721,6 +5722,13 @@
             },
             "id": {
               "type": "string"
+            },
+            "spilledPath": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "enum": [

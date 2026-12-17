@@ -1,22 +1,25 @@
 ---
 source: core/tests/suite/scenarios_agent_eviction_tests.rs
-assertion_line: 275
 expression: "format!(\"{history}\\n\\nResumed worker mailbox:\\n{mailbox}\")"
 ---
 Scenario: A parent with no configured environment delegates an API migration, queues a note while the worker is idle, and follows up after idle eviction. The worker temporarily attaches a workspace, then resumes with no environment, its earlier answer, and the unread note. Complete model streams are grouped as parent, then worker.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=decd85c18fe45fcf):
-        - namespace/functions; hash=67a35d9be2e425ab
+00:additional_tools/developer (1; hash=8d65da0c41e5d22c):
+        - namespace/functions; hash=9faab15a02cf79f0
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -54,16 +57,19 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 -- request 7 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=decd85c18fe45fcf):
-        - namespace/functions; hash=67a35d9be2e425ab
+01:additional_tools/developer (1; hash=1f5cbe0a2fee5d16):
+        - namespace/functions; hash=b26268e9d08ccaaa
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/new_context
 02:message/developer:
     <MODEL_INSTRUCTIONS>
-03:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+03:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 04:message/developer[3]:
     [01] <context_window>
     [02]

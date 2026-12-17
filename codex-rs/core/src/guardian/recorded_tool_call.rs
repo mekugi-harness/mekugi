@@ -30,6 +30,8 @@ use crate::tools::handlers::resolve_tool_environment;
 use crate::tools::handlers::selected_executor;
 use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
+use crate::tools::prepare_native_review_request;
+use crate::tools::registry::NativeReview;
 use crate::tools::registry::PreToolUseError;
 use crate::tools::registry::apply_pre_tool_use;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -57,7 +59,7 @@ pub(crate) async fn review_tool_call(
         }
         _ => {
             return Err(CodexErr::InvalidRequest(
-                "expected a completed plaintext exec_command, request_permissions, or MCP call with a nonempty call ID".into(),
+                "expected a completed plaintext exec_command, request_permissions, native agent, or MCP call with a nonempty call ID".into(),
             ));
         }
     };
@@ -85,7 +87,8 @@ pub(crate) async fn review_tool_call(
             .map_err(tool_error)?
             .ok_or_else(|| {
                 CodexErr::InvalidRequest(
-                    "expected an exec_command, request_permissions, or MCP call".into(),
+                    "expected an exec_command, request_permissions, native agent, or MCP call"
+                        .into(),
                 )
             })?;
         let tool = step
@@ -96,7 +99,8 @@ pub(crate) async fn review_tool_call(
                 CodexErr::InvalidRequest("the requested tool is unavailable on this thread".into())
             })?;
         let advertised_mcp_tool = tool.runtime.mcp_tool_info();
-        if !is_supported_builtin && advertised_mcp_tool.is_none() {
+        let requires_native_review = tool.native_review == NativeReview::Required;
+        if !is_supported_builtin && advertised_mcp_tool.is_none() && !requires_native_review {
             return Err(CodexErr::InvalidRequest(
                 "unsupported tool for direct review".into(),
             ));
@@ -132,6 +136,11 @@ pub(crate) async fn review_tool_call(
                 .await
                 .map_err(tool_error)?;
             (None, request)
+        } else if requires_native_review {
+            (
+                None,
+                prepare_native_review_request(&invocation).map_err(tool_error)?,
+            )
         } else {
             let name = invocation.tool_name.name.as_str();
             let (requirement, action) = match (name, &invocation.payload) {

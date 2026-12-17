@@ -1,0 +1,108 @@
+---
+source: core/tests/suite/scenarios_restored_history_prewarm.rs
+expression: "context_snapshot::format_context_snapshot(\"The resumed warm-up keeps a base response. The first generation sends the original, interrupted, and injected images in order.\",\n&entries,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
+---
+Scenario: The resumed warm-up keeps a base response. The first generation sends the original, interrupted, and injected images in order.
+
+## Window 1
+Settings:
+  generate: false
+  include: ["reasoning.encrypted_content"]
+  model: "gpt-5.5"
+  parallel_tool_calls: true
+  prompt_cache_key: "<PROMPT_CACHE_KEY 1>"
+  reasoning: {"summary":"auto"}
+  store: false
+  stream: true
+  tool_choice: "auto"
+  tools (6; hash=a7d3f3924540e0b3):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=d52124ccd458178e
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
+    - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
+    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - web_search; hash=b24567c220fd75ba
+  type: "response.create"
+-- request 1 (request; initial warm-up) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+
+## Window 2 (after request 1: input diverged at item 00)
+Settings: relative to window 1
+  generate: <removed>
+  previous_response_id: "initial"
+-- request 2 (request; original image submitted) --
+00:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+01:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/user:
+    <input_image:detail,file_id>
+
+## Window 3 (after request 2: input diverged at item 00)
+Settings: same as window 1
+-- request 3 (request; warm-up before interrupt) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+
+## Window 4 (after request 3: input repeated)
+Settings: same as window 1
+-- request 4 (request; resumed base warm-up) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+
+## Window 5 (after request 4: input diverged at item 00)
+Settings: relative to window 4
+  generate: <removed>
+  previous_response_id: "restored"
+-- request 5 (request; generation after injection) --
+00:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+01:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/user:
+    <input_image:detail,file_id>
+06:message/assistant:
+    seen
+07:message/user:
+    <input_image:detail,file_id>
+08:message/developer:
+    <turn_aborted>
+    The previous turn was interrupted on purpose. Any running unified exec processes may still be running in...mands were aborted, they may have partially executed. [hash=cee256d92b55ad65]
+    </turn_aborted>
+09:message/user:
+    <input_image:detail,file_id>
+10:message/user:
+    continue

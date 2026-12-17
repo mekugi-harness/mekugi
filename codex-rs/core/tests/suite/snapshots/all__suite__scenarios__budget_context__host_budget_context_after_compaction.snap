@@ -6,30 +6,33 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=a7c46a0959d54866):
-        - namespace/functions; hash=81846de5bc4e7474
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
-        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
-          - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-03:message/developer:
-    <MULTI_AGENT_ROLE>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -40,56 +43,54 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/release" />
       </subagents>
     </environment_context>
-06:message/user:
+07:message/user:
     Start planning the release.
-07:message/developer:
+08:message/developer:
     <rollout_budget>
     You have 1000 weighted tokens left in the shared session token budget.
     </rollout_budget>
-08:configuration_update:reasoning={"effort":"low"}
+09:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:message/user:
+10:message/user:
     Continue planning.
 -- request 3 (turn) --
-10:message/developer:
+11:message/developer:
     <rollout_budget>
     You have 400 weighted tokens left in the shared session token budget.
     </rollout_budget>
-11:message/user:
+12:message/user:
     Check the release plan.
--- request 4 (compaction) --
-12:compaction_trigger
 
-## Window 2 (after request 4: input diverged at item 02)
--- request 5 (turn) --
-00:additional_tools/developer (3; hash=a7c46a0959d54866):
-        - namespace/functions; hash=81846de5bc4e7474
+## Window 2 (after request 3: input diverged at item 03)
+-- request 4 (turn) --
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
-        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
-          - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/user:
-    Start planning the release.
-03:message/user:
-    Continue planning.
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 2>
+        Previous context window id: <UUID 1>
+
+    [03] </context_window>
 04:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-05:message/developer:
     <MULTI_AGENT_ROLE>
-06:message/developer:
+05:message/developer:
     <MULTI_AGENT_MODE>
-07:message/user:
+06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -101,20 +102,30 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/testing" />
       </subagents>
     </environment_context>
-08:message/user:
+07:message/user:
+    <prior_user_turns>
+    Earlier user messages (verbatim):
+
+    Prior user message:
+    Start planning the release.
+
+    Prior user message:
+    Continue planning.
+
+    Prior user message:
     Check the release plan.
-09:compaction:encrypted=true; chars=25; hash=455278c90f6b4d93
-10:message/developer:
+    </prior_user_turns>
+08:message/developer:
     <rollout_budget>
     You have 350 weighted tokens left in the shared session token budget.
     </rollout_budget>
-11:message/user:
+09:message/user:
     Continue from the compacted plan.
--- request 6 (turn) --
-12:message/user:
+-- request 5 (turn) --
+10:message/user:
     Finish the release plan.
--- request 7 (turn) --
-13:message/user:
+-- request 6 (turn) --
+11:message/user:
     <environment_context>
       <cwd><CWD>/roster-check</cwd>
       <shell><HOST_SHELL></shell>
@@ -122,5 +133,5 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-14:message/user:
+12:message/user:
     Check the unavailable roster.

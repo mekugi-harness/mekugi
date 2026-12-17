@@ -172,11 +172,15 @@ func TestDirectNativeErrorHistoryScopesLiveNotifications(t *testing.T) {
 		t.Helper()
 		server.send(t, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	}
-	failure := map[string]any{"message": "Provider disconnected", "additionalDetails": "Additional decisive text"}
+	failure := map[string]any{
+		"codexErrorInfo":    "gatewaySpendLimitExceeded",
+		"message":           "\x1b[31mSpend limit reached\x1b[0m\nAsk \x1b]8;;https://hidden.example\x07https://help.example\x1b]8;;\x07",
+		"additionalDetails": "Additional decisive text",
+	}
 	sendNotification("error", map[string]any{"threadId": "thr-main", "turnId": "live", "willRetry": true, "error": map[string]any{"message": "Temporary connection problem"}})
 	sendNotification("error", map[string]any{"threadId": "thr-main", "turnId": "live", "willRetry": false, "error": failure})
 	sendNotification("turn/completed", map[string]any{"threadId": "thr-main", "turn": map[string]any{"id": "live", "status": "failed", "error": failure}})
-	const full = "Provider disconnected · Additional decisive text"
+	const full = "Spend limit reached\nAsk https://help.example · Additional decisive text"
 	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Feedback.Text != "" })
 	if entries := ev.Frame.Main.Entries; len(entries) != 1 || entries[0].Kind != "error" || entries[0].Values[0].Body != full {
 		t.Fatalf("live terminal history did not merge the completion and keep its full error: %+v", entries)

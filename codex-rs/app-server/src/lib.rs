@@ -120,6 +120,7 @@ mod gateway_oauth_notifications;
 mod http_resources;
 mod image_url;
 pub mod in_process;
+mod live_items;
 mod log_write_warning;
 #[cfg(unix)]
 mod managed_daemon;
@@ -137,6 +138,7 @@ mod server_request_error;
 mod skills_watcher;
 mod startup_warnings;
 mod thread_activity;
+mod thread_image_references;
 mod thread_sample;
 mod thread_state;
 mod thread_status;
@@ -1186,6 +1188,7 @@ pub async fn run_main_with_transport_options(
                                     continue;
                                 };
                                 daemon_runtime_status.set_connections(connections.len());
+                                connection_state.session.disconnect.cancel();
                                 let stdio_closed = connection_state.origin == ConnectionOrigin::Stdio;
                                 connection_state.session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx

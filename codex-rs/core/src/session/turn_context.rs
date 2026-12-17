@@ -1265,6 +1265,29 @@ impl Session {
             overridden_direct_only_tool_namespaces;
         turn_context.code_mode_available = self.services.code_mode_service.is_available();
         turn_context.extension_data.insert(trusted_plugin_roots);
+        let layout = turn_context.config.skill_catalog_layout;
+        if layout != codex_config::SkillCatalogLayout::Legacy {
+            let host_descriptions = plugin_outcome
+                .plugins()
+                .iter()
+                .filter(|plugin| plugin.is_active())
+                .filter_map(|plugin| {
+                    let description = codex_plugin::prompt_safe_plugin_description(
+                        plugin.manifest_description.as_deref(),
+                    )?;
+                    Some((
+                        (plugin.config_name.clone(), plugin.remote_plugin_id.clone()),
+                        description,
+                    ))
+                })
+                .collect();
+            turn_context
+                .extension_data
+                .insert(codex_skills_extension::GroupedSkills {
+                    layout,
+                    host_descriptions,
+                });
+        }
         turn_context.realtime_active = self.conversation.running_state().await.is_some();
 
         turn_context.final_output_json_schema = options.final_output_json_schema;

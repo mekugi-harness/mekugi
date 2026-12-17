@@ -730,6 +730,7 @@ fn finds_published_user_and_generated_and_tool_images() {
             ThreadItem::untimed(ThreadItemPayload::UserMessage {
                 id: "user-1".to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Image {
                     image: ImageReference::Inline {
                         url: user_url.clone(),

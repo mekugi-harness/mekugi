@@ -12,7 +12,10 @@ use codex_protocol::models::input_text;
 pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
     let mut projected = Vec::with_capacity(items.len());
     for envelope in items {
-        let mut item = envelope.item;
+        let ResponseItemEnvelope { mut item, metadata } = envelope;
+        let spilled_path = metadata
+            .as_ref()
+            .and_then(|meta| meta.spilled_user_message_path.as_ref());
         match &mut item {
             ResponseItem::Message {
                 role,
@@ -30,11 +33,22 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
                     }
                     true
                 });
+                let spill_note = spilled_path.map(|path| {
+                    format!(
+                        "[Verbatim user message saved at {}]",
+                        crate::session::user_message_spill::format_path_reference(path)
+                    )
+                });
                 if !frames.is_empty() {
                     // Attribution indices describe the original parts.
                     *internal_chat_message_metadata_passthrough = None;
+                }
+                if spill_note.is_some() || !frames.is_empty() {
                     if !content.is_empty() {
                         projected.push(item);
+                    }
+                    if let Some(note) = spill_note {
+                        projected.push(message("user", vec![input_text(note)], None));
                     }
                     projected.extend(
                         frames
@@ -52,8 +66,7 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
                 internal_chat_message_metadata_passthrough,
                 ..
             } if !name.is_empty()
-                && !envelope
-                    .metadata
+                && !metadata
                     .as_ref()
                     .is_some_and(|m| m.additional_context_tool_output)
                 // Explicit stock untrusted-context outputs keep their native role.
@@ -220,3 +233,7 @@ fn legacy_skill_name(frame: &str) -> Option<String> {
         && (rest.starts_with(" (UTF-8 bytes ") || rest.starts_with(": CONTENT NOT ATTACHED (")))
     .then_some(name)
 }
+
+#[cfg(test)]
+#[path = "request_input_tests.rs"]
+mod tests;

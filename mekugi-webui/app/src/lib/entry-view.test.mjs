@@ -18,7 +18,7 @@ const { default: ValueRow } = await load("$lib/ValueRow.svelte");
 
 const view = (values, kind = "tool") =>
   render(EntryView, {
-    props: { entry: { seq: 1, kind, values }, at: "", stamp: "", owner: "/root" },
+    props: { entry: { seq: 1, kind, values }, owner: "/root" },
   }).body;
 const edit = (path, sources) => ({ kind: "op", verb: "Edit", path, sources, effect: true });
 const tags = (html, name) => html.split(`>${name}<`).length - 1;
@@ -139,8 +139,6 @@ test("shared transcript values preserve repeated identities, reads and attachmen
           props: {
             entry: { seq, agent: "/oneoff", ...entry },
             owner: "/oneoff",
-            at: "",
-            stamp: "",
           },
         }).body,
     )
@@ -190,8 +188,6 @@ test("deferred replies keep their authored summary and Details disclosure", () =
           },
         ],
       },
-      at: "",
-      stamp: "",
       owner: "/root",
     },
   }).body;
@@ -339,8 +335,6 @@ test("traffic paints the published local recipient and start target", () => {
         traffic: { kind: "message", from: "/root/sender", to: "/root/worker", incoming: true },
         values: [{ kind: "message", from: "/root/sender", to: "Main", body: "Incoming message" }],
       },
-      at: "",
-      stamp: "",
       owner: "/root/worker",
     },
   }).body;
@@ -356,8 +350,6 @@ test("traffic paints the published local recipient and start target", () => {
         traffic: { kind: "start", to: "/root/worker", detail: "started" },
         values: [{ kind: "start" }],
       },
-      at: "",
-      stamp: "",
       owner: "/root",
     },
   }).body;
@@ -395,8 +387,6 @@ test("delivered final answers retain both published endpoints", () => {
         },
         values: [{ kind: "final", from: "/root/reviewer", to: "/root/worker", body: "Reviewed." }],
       },
-      at: "",
-      stamp: "",
       owner: "/root/worker",
     },
   }).body;
@@ -593,7 +583,7 @@ test("native collaboration and reset outcomes render in the transcript", () => {
   const rendered = items.map((item, index) => {
     const entry = itemToEntry(item, index, 1, "turn");
     const body = render(EntryView, {
-      props: { entry, at: "", stamp: "", owner: "/root" },
+      props: { entry, owner: "/root" },
     }).body;
     return text(body).replace(/\s+/g, " ").trim();
   });
@@ -618,7 +608,7 @@ test("actual mailbox delivery shows the named participants and the authored repl
     "turn",
   );
   const html = render(EntryView, {
-    props: { entry, at: "", stamp: "", owner: "/root" },
+    props: { entry, owner: "/root" },
   }).body;
   assert.match(text(html), /worker\s*→\s*main\s*Reply delivered\s*Found the cause/);
   assert.match(
@@ -683,9 +673,6 @@ test("user messages compose Message with right alignment and retain marked conte
   const html = render(EntryView, {
     props: {
       entry: { seq: 1, agent: "You", kind: "text", turn: 2, text: "A **message**." },
-      at: "12:34",
-      stamp: "Time",
-      turn: 2,
       owner: "/root",
     },
   }).body;
@@ -693,7 +680,35 @@ test("user messages compose Message with right alignment and retain marked conte
   assert.match(html, /data-slot="message-header"/);
   assert.match(html, /<strong>message<\/strong>/);
   assert.match(html, /Turn 2/);
-  assert.match(html, /12:34/);
+});
+
+test("plain prompts need no Details but retained uploads, selections and images remain inspectable", async () => {
+  const { textUploadSnapshot } = await load("$lib/attachments.ts");
+  const prompt = { type: "text", text: "Review.", text_elements: [] };
+  const source = textUploadSnapshot(
+    [{ source: "textUpload", name: "app.ts", data: "let n=1" }],
+    "id",
+  );
+  const renderPrompt = (...extra) => {
+    const entry = itemToEntry(
+      { type: "userMessage", id: "prompt", content: [prompt, ...extra] },
+      1,
+      1,
+      "t1",
+    );
+    return render(Transcript, { props: { entries: [entry], onselect() {} } }).body;
+  };
+  assert.doesNotMatch(renderPrompt(), /aria-label="Details"/);
+  for (const part of [
+    { ...prompt, text: source },
+    { type: "localImage", path: "/workspace/image.png" },
+    {
+      ...prompt,
+      text: "[Selected 1]",
+      text_elements: [{ byteRange: { start: 0, end: 12 }, placeholder: "[Selected 1]" }],
+    },
+  ])
+    assert.match(renderPrompt(part), /aria-label="Details"/);
 });
 
 test("user messages keep unquoted text after an explicit quote, with or without attachments", () => {
@@ -703,7 +718,7 @@ test("user messages keep unquoted text after an explicit quote, with or without 
     if (withImage) content.push({ type: "localImage", path: "/workspace/shot.png" });
     const entry = itemToEntry({ id: "user", type: "userMessage", content }, 1, 1, "t1");
     const html = render(EntryView, {
-      props: { entry, at: "", stamp: "", owner: "/root" },
+      props: { entry, owner: "/root" },
     }).body;
     assert.match(
       html,
@@ -720,7 +735,7 @@ test("user messages keep unquoted text after an explicit quote, with or without 
     "t1",
   );
   const html = render(EntryView, {
-    props: { entry, at: "", stamp: "", owner: "/root" },
+    props: { entry, owner: "/root" },
   }).body;
   assert.match(html, /Quoted second line\nWhere did it come from\?<\/p>\s*<\/blockquote>/);
 });
@@ -741,8 +756,6 @@ test("an untitled summary is titled by its first line and folds only further lin
     render(EntryView, {
       props: {
         entry: itemToEntry({ id: "r", type: "reasoning", summary, content: [] }, 1, 1, "t"),
-        at: "",
-        stamp: "",
         owner: "/root",
       },
     }).body.replace(/<!--[^]*?-->/g, "");
@@ -847,10 +860,27 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     "t1",
   );
   const userImageHtml = render(EntryView, {
-    props: { entry: userImage, at: "", stamp: "", owner: "/root" },
+    props: { entry: userImage, owner: "/root" },
   }).body;
   assert.match(userImageHtml, /\[Image 1\]/);
   assert.match(userImageHtml, /Loading image 1/);
+
+  const spilledEntry = itemToEntry(
+    {
+      id: "user-spilled",
+      type: "userMessage",
+      spilledPath: "/tmp/mekugi-session-t1/user_messages/msg-a1b2c3d4",
+      content: [{ type: "text", text: "LARGE_SECRET_BODY_" + "z".repeat(300), text_elements: [] }],
+    },
+    7,
+    1,
+    "t1",
+  );
+  const spilledHtml = render(EntryView, {
+    props: { entry: spilledEntry, at: "", stamp: "", owner: "/root" },
+  }).body;
+  assert.match(spilledHtml, /@\/tmp\/mekugi-session-t1\/user_messages\/msg-a1b2c3d4/);
+  assert.doesNotMatch(spilledHtml, /LARGE_SECRET_BODY_/);
 
   const reply = itemToEntry(
     { id: "msg1", type: "agentMessage", text: "Hello **world**", phase: null },
@@ -917,7 +947,7 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     /\/home\/yusing\/\.codex\/hooks\/bin\/ledger_stop_gate/,
   );
   const completedHookHtml = render(EntryView, {
-    props: { entry: completedHook, at: "", stamp: "", owner: "/root" },
+    props: { entry: completedHook, owner: "/root" },
   }).body;
   assert.match(completedHookHtml, /gate context/);
   assert.match(completedHookHtml, /bg-raised/);
@@ -952,7 +982,7 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
   assert.equal(hookRunItem?.outcome, "error");
   assert.deepEqual(hookRunItem?.values?.[0]?.tail, ["Task file unfinished"]);
   const blockedHookHtml = render(EntryView, {
-    props: { entry: hookRunItem, at: "", stamp: "", owner: "/root" },
+    props: { entry: hookRunItem, owner: "/root" },
   }).body;
   assert.match(blockedHookHtml, /Task file unfinished/);
   assert.match(blockedHookHtml, /bg-negative-tint/);
@@ -1170,6 +1200,23 @@ test("Transcript respects Thoughts modes and filters hidden completed thought se
   }
 });
 
+test("edit rows abbreviate the workspace without hiding external destinations", () => {
+  for (const [verb, path, shown] of [
+    ["Edit", "/repo/src/main.ts", "src/main.ts"],
+    ["Edit", "/repo-other/main.ts", "/repo-other/main.ts"],
+    ["Move", "/repo/file => /other/file", "/repo/file => /other/file"],
+  ]) {
+    const html = render(ValueRow, {
+      props: { value: { kind: "op", verb, path }, workspace: "/repo" },
+    }).body;
+    assert.ok(html.includes('title="' + path + '"'));
+    assert.equal(
+      text(html).replaceAll("&gt;", ">").replace(/\s+/g, " ").trim(),
+      verb + " " + shown,
+    );
+  }
+});
+
 test("ValueRow omits workspace root workdir and renders relative subdirectory workdir", () => {
   const rootHtml = render(ValueRow, {
     props: {
@@ -1224,7 +1271,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   const runningHtml = render(EntryView, {
-    props: { entry: runningCmd, at: "", stamp: "", owner: "/root", workspace: "/repo" },
+    props: { entry: runningCmd, owner: "/root", workspace: "/repo" },
   }).body;
   assert.match(runningHtml, /sleep 1/);
   assert.match(runningHtml, />Running</);
@@ -1316,7 +1363,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   assert.equal(batchResult.tail?.length, 5);
   assert.equal(batchResult.tailOmitted, 1);
   const batchHtml = render(EntryView, {
-    props: { entry: batch, at: "", stamp: "", owner: "/root", workspace: "/repo" },
+    props: { entry: batch, owner: "/root", workspace: "/repo" },
   }).body;
   assert.match(batchHtml, />Read<[\s\S]*>Skill<[\s\S]*>Ran</);
   assert.doesNotMatch(batchHtml, /cat a|skills-mgr get/);
@@ -1339,7 +1386,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   const editHtml = render(EntryView, {
-    props: { entry: fileEdit, at: "", stamp: "", owner: "/root", workspace: "/repo" },
+    props: { entry: fileEdit, owner: "/root", workspace: "/repo" },
   }).body;
   assert.match(editHtml, /src\/app\.ts/);
   assert.match(editHtml, /hello\.txt/);
@@ -1363,7 +1410,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   const mcpHtml = render(EntryView, {
-    props: { entry: mcpFail, at: "", stamp: "", owner: "/root" },
+    props: { entry: mcpFail, owner: "/root" },
   }).body;
   assert.match(mcpHtml, /docs:lookup/);
   assert.match(mcpHtml, /Arguments/);
@@ -1419,7 +1466,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   const dynHtml = render(EntryView, {
-    props: { entry: dynTool, at: "", stamp: "", owner: "/root" },
+    props: { entry: dynTool, owner: "/root" },
   }).body;
   assert.match(dynHtml, /custom:ping/);
   assert.deepEqual(dynTool.values[0].tail, ["pong", "[Audio unavailable]"]);
@@ -1431,7 +1478,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   // and subAgentActivity renders the structured subagent traffic card.
   const compact = itemToEntry({ id: "cmp-1", type: "contextCompaction" }, 5, 1, "t1");
   const compactHtml = render(EntryView, {
-    props: { entry: compact, at: "", stamp: "", owner: "/root" },
+    props: { entry: compact, owner: "/root" },
   }).body;
   assert.match(compactHtml, /◉.*Context compacted/);
   const reset = itemToEntry(
@@ -1472,7 +1519,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   const subHtml = render(EntryView, {
-    props: { entry: sub, at: "", stamp: "", owner: "/root" },
+    props: { entry: sub, owner: "/root" },
   }).body;
   assert.match(subHtml, /data-ai-element="subagent"/);
   assert.match(subHtml, /Run tests/);
@@ -1491,7 +1538,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   );
   assert.equal(execErr?.kind, "error");
   const errHtml = render(EntryView, {
-    props: { entry: execErr, at: "", stamp: "", owner: "/root" },
+    props: { entry: execErr, owner: "/root" },
   }).body;
   assert.match(errHtml, /exec script failed/);
   assert.match(errHtml, /SyntaxError: Unexpected token/);
@@ -1561,8 +1608,6 @@ test("command step details restore Go-era read lines, search styling, and fallba
     context,
     props: {
       entry: multiRead,
-      at: "",
-      stamp: "",
       owner: "/root",
       workspace: "/workspace",
     },
@@ -1612,8 +1657,6 @@ test("command step details restore Go-era read lines, search styling, and fallba
     context,
     props: {
       entry: fsRead,
-      at: "",
-      stamp: "",
       owner: "/root",
       workspace: "/workspace",
     },
@@ -1902,6 +1945,69 @@ test("attachment Details resolve only the selected item's retained content", asy
     ).toMatchSnapshot();
   } finally {
     streams.current = old;
+  }
+});
+
+test("only a complete successful inspection batch folds, with all steps and output kept", () => {
+  const values = commandValues({
+    command: "cat a && rg token b",
+    cwd: "/repo",
+    display: {
+      segments: ["cat a", "rg token b"],
+      stepKinds: ["read", "search"],
+      stepSubjects: ["a", "token"],
+    },
+    status: "completed",
+    exitCode: 0,
+    aggregatedOutput: "the combined output",
+  });
+  const summary = /<details[^>]*>\s*<summary[^>]*>\s*1 read step · 1 search step/;
+  const folded = view(values);
+  assert.match(folded, summary);
+  assert.match(text(folded), /Read.*a.*Search.*token/s);
+  assert.match(text(folded), /the combined output/);
+  const [read, search, exit] = values;
+  for (const result of [
+    { exitCode: undefined },
+    { exitCode: 1 },
+    { failed: true },
+    { running: true },
+    { approval: "pending" },
+    { approval: "approved" },
+  ]) {
+    assert.doesNotMatch(view([read, search, { ...exit, ...result }]), summary);
+  }
+  for (const step of [
+    { workdir: "/other" },
+    { live: true },
+    { skipped: true },
+    { pending: true },
+    { verb: "Ran" },
+    { approval: "approvedForSession" },
+  ]) {
+    assert.doesNotMatch(view([read, { ...search, ...step }, exit]), summary);
+  }
+  assert.doesNotMatch(view([...values, edit("a", ["sed"])]), summary);
+});
+
+test("timestamp modes retain the prompt time, suppress adjacent duplicates and respect Off", () => {
+  const previous = preferences.timestamps;
+  const entries = [0, 1, 1].map((minute, seq) => ({
+    seq: seq + 1,
+    kind: "text",
+    text: "Example",
+    turn: seq === 0 ? 1 : undefined,
+    observed: Date.UTC(2026, 0, 1, 10, minute),
+  }));
+  try {
+    for (const mode of ["auto", "hover", "off"]) {
+      preferences.setTimestamps(mode);
+      const html = render(Transcript, { props: { entries } }).body;
+      const times = html.match(/<time [^>]*>/g) ?? [];
+      assert.equal(times.length, mode === "off" ? 0 : 2);
+    }
+  } finally {
+    preferences.setTimestamps(previous);
   }
 });
 

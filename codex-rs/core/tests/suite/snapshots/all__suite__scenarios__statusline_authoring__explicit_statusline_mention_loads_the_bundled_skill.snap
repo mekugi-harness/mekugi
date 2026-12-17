@@ -1,24 +1,26 @@
 ---
 source: core/tests/suite/scenarios_statusline_authoring_tests.rs
-assertion_line: 44
 expression: "context_snapshot::format_request_history_snapshot(\"A user requests the bundled statusline skill by name.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: A user requests the bundled statusline skill by name.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c96114fb676eac88):
-        - namespace/functions; hash=37580ae3e337d854
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
+02:message/developer[3]:
     [01] <SKILLS_INSTRUCTIONS>
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -38,9 +40,20 @@ Scenario: A user requests the bundled statusline skill by name.
 08:message/assistant[2]:
     [01] Tool context: context.attachments
     [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
-        <mekugi-source-v1 bytes="113" bodies="">
+        <mekugi-source-v1 bytes="2852" bodies="70:2851">
 
-        Source "$create-statusline": CONTENT NOT ATTACHED: "skills-mgr get: skill \\"create-statusline\\" is not enabled"
+        Source "@<SYSTEM_SKILLS_ROOT>/create-statusline/SKILL.md":
+        ---
+        name: create-statusline
+        description: Build and enable a custom MCP statusline for the Codex CLI. Use when someone wants a provider that displays information in the terminal footer.
+        ---
+        <OMITTED 11 LINES; ~410 TOKENS; hash=bcbae3e1b21f8cc8>
+        ### Enable and verify
+
+        Install the provider through an installed plugin or register the stdio command on the connected app-serv...l` on the connected app server, then restart the TUI. [hash=e0f5170a5aeda287]
+
+        Exercise `tools/list` and `resources/read` with a representative snapshot. After adding the server, star... file, restart its stdio process to load the changes. [hash=4d64fb913d86fc64]
+
 
         </mekugi-source-v1>
 09:configuration_update:reasoning={"effort":"low"}

@@ -9,11 +9,15 @@
   import { semantic } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText } from "./transport";
+  import ModelControl from "./ModelControl.svelte";
   import Picker from "./ui/Picker.svelte";
-  import { settingToggle } from "./ui/select/styles";
 
-  let { disabled = false, onerror }: { disabled?: boolean; onerror: (message?: string) => void } =
-    $props();
+  let {
+    disabled = false,
+    shellTarget,
+    onerror,
+  }: { disabled?: boolean; shellTarget?: string; onerror: (message?: string) => void } = $props();
+  let available = $state(0);
   const stream = $derived(streams.current);
   let busy = $state(false);
   let threadModels = $state.raw<Model[]>([]);
@@ -70,9 +74,6 @@
   const selectedModel = $derived(
     threadModels.find((m) => m.id === currentModel || m.model === currentModel),
   );
-  const efforts = $derived(
-    selectedModel?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
-  );
   const fast = $derived(currentTier === "fast" || currentTier === "priority");
   const fastTier = $derived(
     selectedModel?.serviceTiers?.find((tier) => tier.id === "priority" || tier.id === "fast")?.id,
@@ -92,73 +93,60 @@
   }
 </script>
 
-{#if session}
-  {#if threadModels.length}
-    <Picker
-      label="Model"
-      class="max-w-36"
-      confirmed
-      value={currentModel}
-      text={selectedModel?.displayName || currentModel || "Model"}
-      groups={[
-        {
-          choices: threadModels
-            .filter((m) => !m.hidden)
-            .map((m) => ({ value: m.id || m.model, label: m.displayName || m.model || m.id })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(value) => void update({ model: value })}
-    />
-  {:else if currentModel}
-    <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
+{#snippet permissions()}
+  <Picker
+    label="Permissions"
+    class="max-w-36"
+    confirmed
+    value={currentProfile}
+    text={currentProfile || "Permissions"}
+    groups={[
+      {
+        choices: profiles.map((profile) => ({
+          value: profile.id,
+          label: profile.id,
+          detail: profile.description ?? undefined,
+          disabled: !profile.allowed,
+        })),
+      },
+    ]}
+    disabled={disabled || busy}
+    onchange={(permissions) => void update({ permissions })}
+  />
+{/snippet}
+
+<!-- Use the space left by the actual tools and send controls, not the viewport.
+     The same desktop can be a wide chat or a narrow split with Changes open. -->
+<div bind:clientWidth={available} class="flex min-w-0 flex-1 items-center justify-end gap-0.5">
+  {#if shellTarget}
+    <span class="truncate px-1 text-small text-muted" title={shellTarget}>
+      <span class:sr-only={available < 220}>Shell on </span><span class="font-medium text-ink"
+        >{shellTarget}</span
+      >
+    </span>
+  {:else if session}
+    {#if threadModels.some((item) => !item.hidden)}
+      <ModelControl
+        models={threadModels.filter((item) => !item.hidden)}
+        model={currentModel}
+        effort={currentEffort}
+        {fast}
+        profile={currentProfile}
+        compact={available < 88}
+        showEffort={available >= 170}
+        disabled={disabled || busy}
+        onmodel={(model) => void update({ model })}
+        oneffort={(effort) => void update({ effort: effort as ReasoningEffort })}
+        onfast={fastTier
+          ? () => void update({ serviceTier: fast ? "default" : fastTier })
+          : undefined}
+        extra={profiles.length ? permissions : undefined}
+      />
+    {:else}
+      {#if currentModel}
+        <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
+      {/if}
+      {#if profiles.length}{@render permissions()}{/if}
+    {/if}
   {/if}
-  {#if efforts.length}
-    <Picker
-      label="Reasoning effort"
-      class="flex-none"
-      confirmed
-      value={currentEffort}
-      text={currentEffort || selectedModel?.defaultReasoningEffort || "Effort"}
-      groups={[
-        {
-          choices: efforts.map((value) => ({ value, label: value })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(value) => void update({ effort: value as ReasoningEffort })}
-    />
-  {/if}
-  {#if profiles.length}
-    <Picker
-      label="Permissions"
-      class="max-w-36"
-      confirmed
-      value={currentProfile}
-      text={currentProfile || "Permissions"}
-      groups={[
-        {
-          choices: profiles.map((profile) => ({
-            value: profile.id,
-            label: profile.id,
-            detail: profile.description ?? undefined,
-            disabled: !profile.allowed,
-          })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(permissions) => void update({ permissions })}
-    />
-  {/if}
-  {#if fastTier}
-    <button
-      type="button"
-      class={settingToggle}
-      aria-pressed={fast}
-      disabled={disabled || busy}
-      onclick={() => void update({ serviceTier: fast ? "default" : fastTier })}
-    >
-      Fast
-    </button>
-  {/if}
-{/if}
+</div>

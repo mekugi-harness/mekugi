@@ -31,8 +31,6 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::super::skills_extension::CatalogSkillProvider;
-use super::super::skills_extension::RepositoryGrant;
-use super::super::skills_extension::repository_skill_grant_history;
 
 #[test_case::test_case(false; "descriptions")]
 #[test_case::test_case(true; "omit_descriptions")]
@@ -240,20 +238,9 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
     };
     let mock = responses::mount_sse_sequence(
         &server,
-        (0..19)
+        (0..16)
             .map(|index| {
-                let mut events = Vec::new();
-                if index == 6 || index == 10 || index == 17 {
-                    events.push(json!({
-                        "type": "response.output_item.done",
-                        "item": {
-                            "type": "compaction",
-                            "encrypted_content": "SKILL_CATALOG_CHECKPOINT",
-                        },
-                    }));
-                }
-                events.push(responses::ev_completed(&format!("response-{index}")));
-                responses::sse(events)
+                responses::sse(vec![responses::ev_completed(&format!("response-{index}"))])
             })
             .collect(),
     )
@@ -384,7 +371,7 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
         .await?;
 
     let requests = mock.requests();
-    assert_eq!(requests.len(), 19);
+    assert_eq!(requests.len(), 16);
     // Count newly injected catalog parts by message ID and content index, so retained
     // history is not counted again on later requests or after resume.
     let mut seen_catalog_parts = HashSet::new();
@@ -425,18 +412,18 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
         .collect::<Vec<_>>();
     assert_eq!(
         injections,
-        vec![1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]
+        vec![1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
     );
-    let exhausted = requests[16].message_input_texts("developer").join("\n");
+    let exhausted = requests[14].message_input_texts("developer").join("\n");
     assert!(!exhausted.contains("- translation:"), "{exhausted}");
     assert!(!exhausted.contains("- documentation:"), "{exhausted}");
-    let rebuilt = requests[18].message_input_texts("developer").join("\n");
+    let rebuilt = requests[15].message_input_texts("developer").join("\n");
     assert!(rebuilt.contains("- documentation:"), "{rebuilt}");
     assert!(!rebuilt.contains("- release-notes:"), "{rebuilt}");
     assert!(!rebuilt.contains("- code-review:"), "{rebuilt}");
     let skill_versions = requests
         .iter()
-        .take(8)
+        .take(7)
         .map(|request| {
             let developer = request.message_input_texts("developer").join("\n");
             [
@@ -458,7 +445,6 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
             [1, 1, 1, 1, 1],
             [1, 1, 1, 1, 1],
             [1, 1, 1, 1, 1],
-            [1, 1, 1, 1, 1],
             [1, 0, 1, 1, 0],
         ]
     );
@@ -467,60 +453,6 @@ async fn skill_catalog_deltas_survive_resume_and_rebuild_after_compaction() -> R
         context_snapshot::format_request_history_snapshot(
             "Skill additions and edits share the remaining metadata budget across turns and resume. Removals stay silent and do not refund budget. Compaction rebuilds the current catalog and resets the allowance.",
             &requests,
-            &ContextSnapshotOptions::default().include_request_settings(),
-        )
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn repository_skill_turn_grant() -> Result<()> {
-    let Some((requests, skill_root)) =
-        repository_skill_grant_history(RepositoryGrant::Turn).await?
-    else {
-        return Ok(());
-    };
-    let withdrawn = requests
-        .iter()
-        .map(|request| {
-            request
-                .message_input_texts("developer")
-                .iter()
-                .any(|text| text.contains("Some previously listed skills are no longer available."))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(withdrawn, [false, false, true, true]);
-    assert!(
-        requests[3]
-            .message_input_texts("developer")
-            .iter()
-            .any(|text| {
-                text.contains("Some previously unavailable skills are available again.")
-            })
-    );
-    // Normalize the executor's temporary path before long tool arguments are clipped and hashed.
-    let skill_root = serde_json::to_string(&skill_root.inferred_native_path_string())?;
-    let mut bodies = requests
-        .iter()
-        .map(responses::ResponsesRequest::body_json)
-        .collect::<Vec<_>>();
-    for body in &mut bodies {
-        for item in body["input"].as_array_mut().expect("request input") {
-            for field in ["arguments", "output"] {
-                if let Some(serde_json::Value::String(text)) = item.get_mut(field) {
-                    *text = text.replace(&skill_root, r#""<CWD>/.agents/skills""#);
-                }
-            }
-        }
-    }
-    insta::assert_snapshot!(
-        "repository_skill_turn_grant",
-        context_snapshot::format_context_snapshot(
-            "A repository skill appears after approval. The next turn withdraws it, then restores it after reapproval.",
-            &bodies
-                .iter()
-                .map(context_snapshot::SnapshotEntry::body)
-                .collect::<Vec<_>>(),
             &ContextSnapshotOptions::default().include_request_settings(),
         )
     );

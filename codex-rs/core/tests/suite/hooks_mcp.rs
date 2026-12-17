@@ -89,6 +89,7 @@ pub(super) async fn failed_mcp_hook_scenario(
 ) -> Result<Vec<core_test_support::responses::ResponsesRequest>> {
     let server = start_mock_server().await;
     let call_id = "failed-mcp-hook-echo";
+    let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -110,7 +111,6 @@ pub(super) async fn failed_mcp_hook_scenario(
         ],
     )
     .await;
-    let rmcp_test_server_bin = remote_aware_stdio_server_bin()?;
     let test = test_codex()
         .with_pre_build_hook(move |home| {
             let hooks = json!({"hooks": {event: [{

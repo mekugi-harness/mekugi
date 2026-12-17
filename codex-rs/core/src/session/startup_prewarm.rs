@@ -1,10 +1,13 @@
 //! Background model warmup shared by startup and idle-thread resume.
 //! One scheduled task owns the prepared client session until the next regular
 //! turn consumes it; shutdown and turn cancellation use the same handoff.
-//! Warmup settings are captured when the worker constructs its turn.
+//! Scheduling captures the client and its socket generation. The worker
+//! captures settings and skips speculative warmup if the turn claims it first.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -27,16 +30,12 @@ use crate::session::turn::build_prompt;
 use codex_features::Feature;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::BaseInstructions;
-use codex_protocol::models::ContentItem;
-use codex_protocol::models::FunctionCallOutputContentItem;
-use codex_protocol::models::ImageReference;
-use codex_protocol::models::ResponseItem;
 
 #[derive(Debug)]
 pub(crate) enum PrewarmInput {
     Base,
     History,
-    Restoring(tokio::sync::oneshot::Receiver<crate::context_manager::ContextManager>),
+    Restoring(tokio::sync::oneshot::Receiver<()>),
 }
 
 impl PrewarmInput {
@@ -51,6 +50,9 @@ impl PrewarmInput {
 
 pub(crate) struct SessionStartupPrewarmHandle {
     task: AbortOnDropHandle<CodexResult<ModelClientSession>>,
+    // The first swap chooses whether to send a speculative request. No data is
+    // published through this flag.
+    warmup_claimed: Arc<AtomicBool>,
     started_at: Instant,
     timeout: Duration,
 }
@@ -64,11 +66,13 @@ pub(crate) enum SessionStartupPrewarmResolution {
 impl SessionStartupPrewarmHandle {
     pub(crate) fn new(
         task: JoinHandle<CodexResult<ModelClientSession>>,
+        warmup_claimed: Arc<AtomicBool>,
         started_at: Instant,
         timeout: Duration,
     ) -> Self {
         Self {
             task: AbortOnDropHandle::new(task),
+            warmup_claimed,
             started_at,
             timeout,
         }
@@ -86,13 +90,23 @@ impl SessionStartupPrewarmHandle {
     ) -> SessionStartupPrewarmResolution {
         let Self {
             mut task,
+            warmup_claimed,
             started_at,
             timeout,
         } = self;
+        let finished = task.is_finished();
+        let state = if finished {
+            "finished"
+        } else if warmup_claimed.swap(true, Ordering::Relaxed) {
+            "in_flight"
+        } else {
+            "before_warmup"
+        };
+        tracing::debug!(name: "codex.startup_prewarm.claimed", state, "regular turn claimed the startup prewarm");
         let age_at_first_turn = started_at.elapsed();
         let remaining = timeout.saturating_sub(age_at_first_turn);
 
-        if task.is_finished() {
+        if finished {
             Self::resolution_from_join_result(task.await)
         } else {
             match tokio::select! {
@@ -117,6 +131,9 @@ impl SessionStartupPrewarmHandle {
         result: std::result::Result<CodexResult<ModelClientSession>, tokio::task::JoinError>,
     ) -> SessionStartupPrewarmResolution {
         match result {
+            Ok(Ok(session)) if !session.is_websocket_generation_active() => {
+                SessionStartupPrewarmResolution::Unavailable
+            }
             Ok(Ok(prewarmed_session)) => {
                 SessionStartupPrewarmResolution::Ready(Box::new(prewarmed_session))
             }
@@ -182,6 +199,7 @@ impl Session {
 
         let started_at = Instant::now();
         let startup_prewarm_session = Arc::clone(self);
+        let client_session = self.services.model_client.new_session();
         let input_label = input.as_str();
         let prewarm_span = info_span!(
             "startup_prewarm",
@@ -190,12 +208,23 @@ impl Session {
             prewarm.input = input_label,
         )
         .or_current();
+        let warmup_claimed = Arc::new(AtomicBool::new(false));
+        let worker_claim = Arc::clone(&warmup_claimed);
         let startup_prewarm = tokio::spawn(
-            async move { schedule_startup_prewarm_inner(startup_prewarm_session, input).await }
-                .instrument(prewarm_span),
+            async move {
+                schedule_startup_prewarm_inner(
+                    startup_prewarm_session,
+                    client_session,
+                    input,
+                    &worker_claim,
+                )
+                .await
+            }
+            .instrument(prewarm_span),
         );
         state.set_session_startup_prewarm(SessionStartupPrewarmHandle::new(
             startup_prewarm,
+            warmup_claimed,
             started_at,
             websocket_connect_timeout,
         ));
@@ -213,40 +242,12 @@ impl Session {
     }
 }
 
-fn has_file_image(item: &ResponseItem) -> bool {
-    match item {
-        ResponseItem::Message { content, .. } => content.iter().any(|part| {
-            matches!(
-                part,
-                ContentItem::InputImage {
-                    image: ImageReference::File { .. },
-                    ..
-                }
-            )
-        }),
-        ResponseItem::FunctionCallOutput { output, .. }
-        | ResponseItem::CustomToolCallOutput { output, .. } => {
-            output.content_items().is_some_and(|content| {
-                content.iter().any(|part| {
-                    matches!(
-                        part,
-                        FunctionCallOutputContentItem::InputImage {
-                            image: ImageReference::File { .. },
-                            ..
-                        }
-                    )
-                })
-            })
-        }
-        _ => false,
-    }
-}
-
 async fn schedule_startup_prewarm_inner(
     session: Arc<Session>,
+    mut client_session: ModelClientSession,
     input: PrewarmInput,
+    warmup_claimed: &AtomicBool,
 ) -> CodexResult<ModelClientSession> {
-    let mut client_session = session.services.model_client.new_session();
     let websocket_ready = client_session.is_websocket_prewarmed().await;
     if websocket_ready {
         return Ok(client_session);
@@ -303,30 +304,26 @@ async fn schedule_startup_prewarm_inner(
         context_window_id,
     );
     // Start the handshake with the expected route while capturing tools for generate=false.
-    let restoring = matches!(input, PrewarmInput::Restoring(_));
     let loaded_history = matches!(input, PrewarmInput::History);
-    let ((step_context, base_instructions, restored_history), ()) = tokio::try_join!(
+    let ((step_context, base_instructions), ()) = tokio::try_join!(
         async {
             // Restoration can change settings and the context window. Only the handshake
             // may use their provisional values.
-            let (prompt_context, restored_history) = if let PrewarmInput::Restoring(ready) = input {
-                let snapshot = ready
+            let prompt_context = if let PrewarmInput::Restoring(ready) = input {
+                ready
                     .await
                     .map_err(|_| codex_protocol::error::CodexErr::TurnAborted)?;
-                (
-                    session
-                        .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
-                        .await,
-                    Some(snapshot),
-                )
+                session
+                    .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
+                    .await
             } else {
-                (Arc::clone(&startup_turn_context), None)
+                Arc::clone(&startup_turn_context)
             };
             let base_instructions = instructions.await.text;
             let step_context = session
                 .capture_step_context(prompt_context, &startup_cancellation_token)
                 .await?;
-            Ok((step_context, base_instructions, restored_history))
+            Ok((step_context, base_instructions))
         },
         client_session.preconnect_websocket(
             &preconnect_model_info,
@@ -335,16 +332,12 @@ async fn schedule_startup_prewarm_inner(
         ),
     )?;
     // A 426 disables WebSockets for the session. Generation will prepare its own HTTP input.
-    if restoring && !session.services.model_client.responses_websocket_enabled() {
+    if !client_session.is_websocket_generation_active() {
         return Ok(client_session);
     }
     let mut savings = crate::context_manager::OutputDeduplicationSavings::default();
-    let history = if loaded_history {
-        Some(session.clone_history().await)
-    } else {
-        restored_history
-    };
-    let prompt_input = if let Some(snapshot) = history {
+    let prompt_input = if loaded_history {
+        let snapshot = session.clone_history().await;
         // Use the same history projection and tool metadata as a sampling request.
         let projected = snapshot
             .for_prompt_annotated(
@@ -362,14 +355,6 @@ async fn schedule_startup_prewarm_inner(
     } else {
         Vec::new()
     };
-    // Only file images can benefit from the socket's normalized-image cache.
-    let warm_restored_images = restoring && prompt_input.iter().any(has_file_image);
-    let prompt_input = if restoring && !warm_restored_images {
-        Vec::new()
-    } else {
-        prompt_input
-    };
-    let reuse_response = !warm_restored_images;
     let startup_prompt = build_prompt(
         prompt_input,
         step_context.as_ref(),
@@ -386,7 +371,13 @@ async fn schedule_startup_prewarm_inner(
         .responses_metadata(step_context.as_ref(), CodexResponsesRequestKind::Prewarm)
         .await;
     session.record_output_deduplication(savings);
-    // Prewarm establishes the request baseline before the first turn can change effort.
+    // Keep an established connection when a turn races the handshake. A skipped
+    // warmup must not set the effort baseline. Explicit history uploads still run.
+    if !client_session.is_websocket_generation_active()
+        || (warmup_claimed.swap(true, Ordering::Relaxed) && startup_prompt.input.is_empty())
+    {
+        return Ok(client_session);
+    }
     client_session
         .prewarm_websocket(
             &Arc::new(startup_prompt),
@@ -397,7 +388,6 @@ async fn schedule_startup_prewarm_inner(
             step_context.settings.reasoning_summary,
             step_context.settings.service_tier.clone(),
             &responses_metadata,
-            reuse_response,
         )
         .await?;
     Ok(client_session)

@@ -717,6 +717,7 @@ impl ThreadHistoryBuilder {
         self.push_item_in_current_turn(ThreadItemPayload::UserMessage {
             id,
             client_id: payload.client_id.clone(),
+            spilled_path: payload.spilled_path.clone(),
             content,
         });
     }
@@ -2414,6 +2415,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![
                     UserInput::Text {
                         text: "First turn".into(),
@@ -2458,6 +2460,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-4".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "Second turn".into(),
                     text_elements: Vec::new(),
@@ -2611,6 +2614,7 @@ mod tests {
         let events = vec![RolloutItem::EventMsg(EventMsg::UserMessage(
             UserMessageEvent {
                 client_id: None,
+                spilled_path: None,
                 message: "inspect these".into(),
                 images: Some(vec!["https://example.com/image.png".into()]),
                 image_details: vec![Some(ImageDetail::Original)],
@@ -2635,6 +2639,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![
                     UserInput::Text {
                         text: "inspect these".into(),
@@ -2688,6 +2693,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![
                     UserInput::Image {
                         image: ImageReference::Inline {
@@ -2759,6 +2765,7 @@ mod tests {
                 item: CoreTurnItem::UserMessage(CoreUserMessageItem {
                     id: "user-item-id".to_string(),
                     client_id: None,
+                    spilled_path: None,
                     content: Vec::new(),
                 }),
                 started_at_ms: 0,
@@ -2787,6 +2794,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "hello".into(),
                     text_elements: Vec::new(),
@@ -3133,6 +3141,7 @@ mod tests {
                 item: CoreTurnItem::UserMessage(CoreUserMessageItem {
                     id: "user-item-id".to_string(),
                     client_id: Some("client-message-1".to_string()),
+                    spilled_path: None,
                     content: vec![codex_protocol::user_input::UserInput::Text {
                         text: "hello".into(),
                         text_elements: Vec::new(),
@@ -3171,6 +3180,7 @@ mod tests {
             [ThreadItem::untimed(ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: Some("client-message-1".to_string()),
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "hello".into(),
                     text_elements: Vec::new(),
@@ -3305,6 +3315,7 @@ mod tests {
                     ThreadItem::untimed(ThreadItemPayload::UserMessage {
                         id: "item-1".into(),
                         client_id: None,
+                        spilled_path: None,
                         content: vec![UserInput::Text {
                             text: "generate an image".into(),
                             text_elements: Vec::new(),
@@ -3455,6 +3466,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-1".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "Please do the thing".into(),
                     text_elements: Vec::new(),
@@ -3482,6 +3494,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-3".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "Let's try again".into(),
                     text_elements: Vec::new(),
@@ -3573,6 +3586,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "First".into(),
                         text_elements: Vec::new(),
@@ -3595,6 +3609,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-3".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "Third".into(),
                         text_elements: Vec::new(),
@@ -3711,6 +3726,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "Start".into(),
                         text_elements: Vec::new(),
@@ -3719,6 +3735,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-2".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "Steer".into(),
                         text_elements: Vec::new(),
@@ -4632,6 +4649,7 @@ mod tests {
             ThreadItemPayload::UserMessage {
                 id: "item-2".into(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![UserInput::Text {
                     text: "second".into(),
                     text_elements: Vec::new(),
@@ -4865,6 +4883,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "apply patch".into(),
                         text_elements: Vec::new(),
@@ -4939,6 +4958,7 @@ mod tests {
                 &ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "apply patch".into(),
                         text_elements: Vec::new(),
@@ -5111,6 +5131,7 @@ mod tests {
                     items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
                         id: "item-1".into(),
                         client_id: None,
+                        spilled_path: None,
                         content: vec![UserInput::Text {
                             text: "first".into(),
                             text_elements: Vec::new(),
@@ -5137,6 +5158,7 @@ mod tests {
                     items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
                         id: "item-2".into(),
                         client_id: None,
+                        spilled_path: None,
                         content: vec![UserInput::Text {
                             text: "second".into(),
                             text_elements: Vec::new(),
@@ -5571,6 +5593,7 @@ mod tests {
                 items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "hello".into(),
                         text_elements: Vec::new(),
@@ -5692,6 +5715,7 @@ mod tests {
                 items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
                     id: "item-1".into(),
                     client_id: None,
+                    spilled_path: None,
                     content: vec![UserInput::Text {
                         text: "retry me".into(),
                         text_elements: Vec::new(),
@@ -6091,6 +6115,7 @@ mod tests {
                     item: ThreadItem::untimed(ThreadItemPayload::UserMessage {
                         id: "item-1".into(),
                         client_id: Some("client-message-1".into()),
+                        spilled_path: None,
                         content: vec![UserInput::Text {
                             text: "hello".into(),
                             text_elements: Vec::new(),

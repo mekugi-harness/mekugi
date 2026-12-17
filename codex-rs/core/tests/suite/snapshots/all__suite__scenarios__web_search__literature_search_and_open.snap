@@ -15,14 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (7; hash=46f625a5bb5584c7):
-    - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
-    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
-    - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
-    - namespace/web: Tools in the web namespace.; hash=23f88ffe27a48384
-      - function/run
-    - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
+  tools (4; hash=ff4fbf0e688935e1):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=29b89e1068229441
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
+    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -30,15 +27,33 @@ Settings:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-02:message/user:
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+06:message/user:
     Find the FlashAttention-2 paper and open it to check the reported speedup.
 -- request 2 (turn) --
-04:function_call/web.run:{"literature_search_query":[{"domains":["arxiv.org"],"q":"FlashAttention-2"}]}
-05:function_call_output:[turn0academia0] FlashAttention-2 by Tri Dao
+07:custom_tool_call/exec:text(await tools.web__run({"literature_search_query":[{"domains":["arxiv.org"],"q":"FlashAttention-2"}]}));
+08:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | [turn0academia0] FlashAttention-2 by Tri Dao
 -- request 3 (turn) --
-06:function_call/web.run:{"open":[{"ref_id":"turn0academia0"}]}
-07:function_call_output:FlashAttention-2 reports a 2x speedup over FlashAttention.
+09:custom_tool_call/exec:text(await tools.web__run({"open":[{"ref_id":"turn0academia0"}]}));
+10:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | FlashAttention-2 reports a 2x speedup over FlashAttention.

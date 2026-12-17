@@ -323,10 +323,11 @@ impl CommandAction {
 /// A thread item and its recorded lifecycle times. The payload stays flat on the wire.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadItem {
+#[schemars(rename = "ThreadItem")]
+#[ts(export_to = "v2/", concrete(Payload = ThreadItemPayload))]
+pub struct ThreadItem<Payload = ThreadItemPayload> {
     #[serde(flatten)]
-    pub payload: ThreadItemPayload,
+    pub payload: Payload,
     /// Unix timestamp in milliseconds when the item started, if recorded.
     #[serde(default)]
     #[ts(type = "number | null", optional)]
@@ -414,6 +415,8 @@ pub enum ThreadItemPayload {
     UserMessage {
         id: String,
         client_id: Option<String>,
+        #[serde(default)]
+        spilled_path: Option<String>,
         content: Vec<UserInput>,
     },
     #[serde(rename_all = "camelCase")]
@@ -1118,6 +1121,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
             CoreTurnItem::UserMessage(user) => Self::UserMessage {
                 id: user.id,
                 client_id: user.client_id,
+                spilled_path: user.spilled_path,
                 content: user.content.into_iter().map(UserInput::from).collect(),
             },
             CoreTurnItem::HookPrompt(hook_prompt) => Self::HookPrompt {

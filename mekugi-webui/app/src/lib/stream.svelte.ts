@@ -6,7 +6,12 @@ import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
 import { contextResetLabel, duration } from "./format";
 import { workspacePath } from "./diff";
-import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
+import {
+  formatPathReference,
+  selectionAppendix,
+  textUploadFrames,
+  type InitialInput,
+} from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
 import {
@@ -188,6 +193,131 @@ function userMessageImages(content: UserInput[]): string[] {
   });
 }
 
+const lineRangeSuffix = /^#L\d+(?:-L?\d+)?(?:,L\d+(?:-L?\d+)?)*$/;
+
+function isStandalonePathReference(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("@") || trimmed.length < 2 || trimmed.startsWith("@@")) return false;
+  if (trimmed[1] === "'") {
+    const end = trimmed.indexOf("'", 2);
+    if (end <= 2) return false;
+    const body = trimmed.slice(2, end);
+    if (/[\r\n]/.test(body)) return false;
+    const suffix = trimmed.slice(end + 1);
+    return suffix === "" || lineRangeSuffix.test(suffix);
+  }
+  if (trimmed[1] === '"') {
+    const body = trimmed.slice(1);
+    let escaped = false;
+    for (let i = 1; i < body.length; i++) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (body[i] === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (body[i] === '"') {
+        try {
+          JSON.parse(body.slice(0, i + 1));
+        } catch {
+          return false;
+        }
+        const suffix = body.slice(i + 1);
+        return suffix === "" || lineRangeSuffix.test(suffix);
+      }
+    }
+    return false;
+  }
+  return !/\s/.test(trimmed);
+}
+
+function projectSpilledUserMessage(
+  spilledPath: string,
+  content: UserInput[],
+  images: string[],
+): { text: string; spans: TextSpan[] } {
+  const skillLabels = new Set<string>();
+  let imagesRemaining = 0;
+  for (const input of content) {
+    if (input.type === "localImage" || input.type === "image") imagesRemaining++;
+    else if (input.type === "skill") skillLabels.add(`$${input.name}`);
+  }
+
+  const tokens: string[] = [];
+  const spans: TextSpan[] = [];
+  let offset = 0;
+  const emit = (token: string, Kind: number) => {
+    if (!token) return;
+    if (tokens.length > 0) offset += 1;
+    const len = encoder.encode(token).length;
+    spans.push({ Start: offset, End: offset + len, Kind });
+    tokens.push(token);
+    offset += len;
+  };
+
+  emit(formatPathReference(spilledPath), 1);
+
+  const emittedSkills = new Set<string>();
+  let markedImages = 0;
+  for (const input of content) {
+    if (input.type === "text") {
+      if (input.text.startsWith(selectionAppendix) || textUploadFrames(input.text).length) continue;
+      const elements = input.text_elements ?? [];
+      if (elements.length) {
+        const bytes = encoder.encode(input.text);
+        // ES2022 has no toSorted; sorted is a fresh array.
+        // oxlint-disable-next-line unicorn/no-array-sort
+        const sorted = [...elements].sort((a, b) => a.byteRange.start - b.byteRange.start);
+        let prevEnd = 0;
+        for (const element of sorted) {
+          const { start, end } = element.byteRange;
+          const label = element.placeholder;
+          if (
+            !label ||
+            start < prevEnd ||
+            end <= start ||
+            end > bytes.length ||
+            decoder.decode(bytes.subarray(start, end)) !== label
+          )
+            continue;
+          prevEnd = end;
+          if (label.startsWith("[Selected ")) {
+            emit(label, 2);
+          } else if (
+            markedImages < imagesRemaining &&
+            label.startsWith("[Image ") &&
+            label.endsWith("]")
+          ) {
+            markedImages++;
+            emit(label, 0);
+          } else if (skillLabels.has(label) && !emittedSkills.has(label)) {
+            emittedSkills.add(label);
+            emit(label, 1);
+          } else if (label.startsWith("@")) {
+            emit(label, 1);
+          }
+        }
+      } else if (isStandalonePathReference(input.text)) {
+        emit(input.text.trim(), 1);
+      }
+    } else if (input.type === "skill") {
+      const label = `$${input.name}`;
+      if (!emittedSkills.has(label)) {
+        emittedSkills.add(label);
+        emit(label, 1);
+      }
+    } else if (input.type === "mention") {
+      emit(`@${input.name}`, 1);
+    }
+  }
+  for (let i = markedImages; i < images.length; i++) {
+    emit(`[Image ${i + 1}]`, 0);
+  }
+  return { text: tokens.join(" "), spans };
+}
+
 function sourceValue(
   reference: string,
   diagnostic?: string | null,
@@ -232,8 +362,20 @@ export function itemToEntry(
           images,
         };
       }
+      if (item.spilledPath) {
+        const projected = projectSpilledUserMessage(item.spilledPath, item.content, images);
+        return {
+          ...base,
+          kind: "user",
+          turn: turnIndex,
+          text: projected.text,
+          ...(projected.spans.length ? { spans: projected.spans } : {}),
+          images: images.length ? images : undefined,
+        };
+      }
       const parts: string[] = [];
       const spans: TextSpan[] = [];
+      let upload = false;
       let offset = 0;
       for (const input of item.content) {
         if (input.type === "text") {
@@ -250,7 +392,10 @@ export function itemToEntry(
           }
           if (input.text.startsWith(selectionAppendix) && spans.some((span) => span.Kind === 2))
             continue;
-          if (textUploadFrames(input.text).length) continue;
+          if (textUploadFrames(input.text).length) {
+            upload = true;
+            continue;
+          }
           const tail = lastSelection < 0 ? "" : decoder.decode(bytes.subarray(lastSelection));
           const appendix = tail.indexOf(selectionAppendix);
           const display =
@@ -275,6 +420,9 @@ export function itemToEntry(
       return {
         ...base,
         kind: "user",
+        // A plain prompt is already shown in full. Only expose its retained
+        // content when the bubble carries a preview or omitted an upload.
+        content: upload || spans.length || images.length ? base.content : undefined,
         turn: turnIndex,
         text: parts.join("\n"),
         ...(spans.length ? { spans } : {}),
@@ -303,6 +451,7 @@ export function itemToEntry(
         ...base,
         kind: "assistant",
         text: item.text,
+        running: live || undefined,
       };
     case "functionCallOutput": {
       if (

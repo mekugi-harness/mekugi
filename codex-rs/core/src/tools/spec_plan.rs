@@ -161,13 +161,19 @@ pub(crate) fn build_tool_router(
         standalone_web_search_tool.as_slice(),
     );
 
-    finalize_tool_router(
+    let router = finalize_tool_router(
         turn_context,
         model_info,
         registry,
         hosted_specs,
         &session.services.tool_search_handler_cache,
-    )
+    )?;
+    if crate::skills::pathless_host_skills_enabled(turn_context, model_info)
+        && router.exposes_tool(&ToolName::namespaced("skills", "read"))
+    {
+        step_store.insert(codex_skills_extension::PathlessHostSkills);
+    }
+    Ok(router)
 }
 
 fn code_mode_only_strict_3p_tools(turn_context: &TurnContext) -> bool {

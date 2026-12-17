@@ -60,7 +60,18 @@ pub(super) fn normalize(settings: &mut Arc<StepSettings>, catalog: &[ModelInfo])
         && matches!(tier, "priority" | "ultrafast")
         && !model.supports_service_tier(tier)
     {
-        Arc::make_mut(settings).service_tier = Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into());
+        let drop_choice = settings
+            .service_tier_choices
+            .get(&settings.model)
+            .is_some_and(|choice| choice == tier);
+        let settings = Arc::make_mut(settings);
+        settings.service_tier = Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into());
+        if drop_choice {
+            Arc::make_mut(&mut settings.service_tier_choices).insert(
+                settings.model.clone(),
+                SERVICE_TIER_DEFAULT_REQUEST_VALUE.into(),
+            );
+        }
     }
 }
 

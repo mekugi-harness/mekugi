@@ -181,6 +181,51 @@ pub struct ElasticBudgetConfig {
 }
 
 impl ElasticBudgetConfig {
+    /// Built-in section limits used when scoring opts in without a custom table.
+    pub fn built_in() -> Result<Self, ElasticSectionLimitsError> {
+        use ElasticSection as Section;
+
+        let mut policy = Self::default();
+        for (section, total, entry) in [
+            (Section::TranscriptMessages, 20_000, 5_000),
+            (Section::TranscriptTools, 10_000, 1_000),
+            (Section::RootConversationMessages, 16_000, 1_000),
+            (Section::NodeReplEvidence, 12_000, 6_000),
+        ] {
+            let limits =
+                ElasticSectionLimits::new(total, entry)?.with_max_total_section_tokens(total)?;
+            policy.sections.insert(section, limits);
+        }
+        for (section, minimum, entry) in [
+            (Section::RetainedUserInstructions, 16_000, 900),
+            (Section::TrustedUserAnswers, 8_000, 8_000),
+            (Section::SenderUserMessages, 8_000, 8_000),
+            (Section::PlannedAction, 4_000, 4_000),
+            (Section::PreviousReviews, 8_000, 8_000),
+            (Section::TrustedTools, 2_000, 2_000),
+            (Section::TrustedSkills, 2_000, 2_000),
+            (Section::TranscriptImages, 20_000, 9_000),
+            (Section::PermissionContext, 2_000, 2_000),
+        ] {
+            policy
+                .sections
+                .insert(section, ElasticSectionLimits::new(minimum, entry)?);
+        }
+        Ok(policy)
+    }
+
+    /// Nested tools whose enclosing exec outputs have a dedicated reservation.
+    pub fn selected_exec_tools(&self) -> &[String] {
+        if self
+            .sections
+            .contains_key(&ElasticSection::TranscriptSelectedExecResults)
+        {
+            &self.selected_exec_tool_names
+        } else {
+            &[]
+        }
+    }
+
     /// Includes fallback policies for sections omitted from the configured map.
     pub fn total_minimum_tokens(&self) -> u128 {
         ElasticSection::ALL
@@ -426,6 +471,9 @@ impl ComposedContext {
                         }
                         SectionContent::Other(item) => cost.add_content(item),
                     }),
+                SectionDelivery::DeveloperEntries(group) => group
+                    .content()
+                    .fold(SectionCost::default(), SectionCost::add_content),
                 SectionDelivery::Message(message) => match &message.content.item {
                     ResponseItem::Message { content, .. } => content
                         .iter()
@@ -544,6 +592,9 @@ pub(super) fn section_tokens(section: &SectionOutput) -> usize {
             .iter()
             .map(|item| section_content_tokens(&item.content))
             .fold(content_framing_tokens(content.len()), usize::saturating_add),
+        SectionDelivery::DeveloperEntries(group) => {
+            TruncationPolicy::Bytes(group.wire_bytes()).token_budget()
+        }
         SectionDelivery::Message(message) => {
             crate::native_tool_call::estimate_tokens(&message.content.item)
         }

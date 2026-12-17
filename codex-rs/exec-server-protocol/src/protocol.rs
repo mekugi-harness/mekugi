@@ -679,7 +679,7 @@ pub struct FsOpenParams {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireFsOpenParams {
-    handle_id: String,
+    pub handle_id: String,
     path: PathUri,
     #[serde(default)]
     mode: FsOpenMode,
@@ -721,6 +721,12 @@ pub struct FsWriteBlockParams {
 #[serde(rename_all = "camelCase")]
 pub struct FsWriteBlockResponse {}
 
+/// `fs/close` prevents a pending `fs/open` from installing its handle. A replacement
+/// that already started can still truncate the file after `fs/close` succeeds.
+/// Wait for the original `fs/open` response before retrying the replacement.
+///
+/// Older executors may still install the handle after acknowledging
+/// the close. If the open succeeds, close the handle again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsCloseParams {
@@ -1578,7 +1584,6 @@ mod tests {
             "prependPathDirs": ["file:///C:/tools/bin", "file:///D:/tools/bin"],
             "temporaryDirectories": ["file:///C:/Temp", "file:///D:/Temp"],
             "capabilities": {
-                "networkProxyLaunch": false,
                 "capabilityDiscoverySandbox": false,
                 "capabilityDiscoveryV2": false,
                 "environmentConfigRead": false,
@@ -1589,8 +1594,10 @@ mod tests {
                 "windowsMxc": false,
             },
         });
-        let info: EnvironmentInfo = serde_json::from_value(expected.clone())
-            .expect("environment info with executor metadata should deserialize");
+        let mut legacy = expected.clone();
+        legacy["capabilities"]["networkProxyLaunch"] = serde_json::json!(true);
+        let info: EnvironmentInfo = serde_json::from_value(legacy)
+            .expect("executor metadata with a retired capability should deserialize");
 
         assert_eq!(
             serde_json::to_value(info).expect("environment info should serialize"),

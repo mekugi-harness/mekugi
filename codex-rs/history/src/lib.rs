@@ -215,6 +215,11 @@ pub struct CodexHarnessMetadata {
     /// Sender context captured by the host when this task message was accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_user_messages: Option<Box<SenderUserMessages>>,
+
+    /// Native scratch copy of a large user prompt under `$SESSION_TMP/user_messages/`.
+    /// Projected as a compact path note on model input without replacing user text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spilled_user_message_path: Option<PathBuf>,
 }
 
 /// Facts that connect an ordinary accepted input to its originating realtime frames.

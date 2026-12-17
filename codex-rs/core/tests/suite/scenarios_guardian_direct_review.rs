@@ -447,10 +447,19 @@ pub(in crate::suite) fn model_input(
             metadata.remove("create_time");
         }
     }
-    Ok(serde_json::to_string_pretty(&input)?.replace(
+    let rendered = serde_json::to_string_pretty(&input)?.replace(
         &format!("Reviewed Codex session id: {parent}"),
         "Reviewed Codex session id: <PARENT>",
-    ))
+    );
+    let rendered = regex_lite::Regex::new(
+        r"(First|Current) context window id: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    )?
+    .replace_all(&rendered, "$1 context window id: <CONTEXT_WINDOW_ID>")
+    .into_owned();
+    let rendered = regex_lite::Regex::new(r#"/tmp/mekugi-session-[^\s<"\\]+"#)?
+        .replace_all(&rendered, "/tmp/mekugi-session-<SESSION>")
+        .into_owned();
+    Ok(rendered)
 }
 
 #[cfg(not(target_os = "windows"))]

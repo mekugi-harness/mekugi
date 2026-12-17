@@ -9,6 +9,8 @@ pub struct ResolvedIncrementalToolMessages {
     pub tool_update_hint: String,
     pub removed_tools_header: String,
     pub removed_namespaces_header: String,
+    pub deferred_tools_exec_header: String,
+    pub deferred_tools_search_header: String,
     pub namespace_instructions_prefix: String,
     pub namespace_instructions_cleared: String,
     pub exec_tools_update_hint: String,
@@ -39,6 +41,14 @@ impl ResolvedIncrementalToolMessages {
             removed_namespaces_header: resolve(
                 messages.and_then(|m| m.removed_namespaces_header.as_ref()),
                 "The following namespaces are no longer available. Do not call tools in them unless those tools are declared in a later update:",
+            ),
+            deferred_tools_exec_header: resolve(
+                messages.and_then(|m| m.deferred_tools_exec_header.as_ref()),
+                "The following tools are now deferred. Find them in ALL_TOOLS:",
+            ),
+            deferred_tools_search_header: resolve(
+                messages.and_then(|m| m.deferred_tools_search_header.as_ref()),
+                "The following tools are now deferred. They are available through tool_search:",
             ),
             namespace_instructions_prefix: resolve(
                 messages.and_then(|m| m.namespace_instructions_prefix.as_ref()),

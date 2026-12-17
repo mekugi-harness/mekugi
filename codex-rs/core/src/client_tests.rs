@@ -1713,7 +1713,7 @@ async fn websocket_git_status_published_during_handshake(warmup: bool) -> anyhow
         session
             .prewarm_websocket(
                 &prompt, &model, /*effort*/ None, summary, /*service_tier*/ None,
-                &metadata, /*reuse_response*/ true,
+                &metadata,
             )
             .await?;
     } else {
@@ -2986,7 +2986,7 @@ async fn inference_tools_changes_follow_full_specs_across_turns() {
     .enumerate()
     {
         if index == 4 {
-            session.try_switch_fallback_transport();
+            session.try_switch_fallback_transport(&CodexErr::Timeout);
             drop(session);
             session = client.new_session();
         }
@@ -3000,4 +3000,62 @@ async fn inference_tools_changes_follow_full_specs_across_turns() {
             "step {index}"
         );
     }
+}
+
+#[test]
+fn child_reply_summary_message_matcher_identifies_only_saved_summary_rule() {
+    use crate::context::ContextualUserFragment;
+    use crate::context::DeveloperInstructions;
+
+    let saved: ResponseItem = ContextualUserFragment::into(DeveloperInstructions::new(
+        crate::mekugi_guidance::CHILD_REPLY_SUMMARY,
+    ));
+    assert!(super::is_child_reply_summary_message(&saved));
+
+    let other_dev: ResponseItem =
+        ContextualUserFragment::into(DeveloperInstructions::new("Other developer guidance."));
+    assert!(!super::is_child_reply_summary_message(&other_dev));
+
+    let user_msg = ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![codex_protocol::models::ContentItem::InputText {
+            text: crate::mekugi_guidance::CHILD_REPLY_SUMMARY.to_string(),
+        }],
+        phase: None,
+        encrypted_content: None,
+        status: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert!(!super::is_child_reply_summary_message(&user_msg));
+}
+
+#[tokio::test(start_paused = true)]
+async fn fallback_reopens_only_at_request_start_and_rejects_stale_sessions() {
+    let mut client = test_model_client(SessionSource::Cli);
+    let mut provider =
+        create_oss_provider_with_base_url("https://example.invalid/v1", WireApi::Responses);
+    provider.supports_websockets = true;
+    Arc::get_mut(&mut client.state).unwrap().provider =
+        create_model_provider(provider, /*auth_manager*/ None);
+    let mut warmup = client.new_session();
+    assert!(
+        client
+            .new_session()
+            .try_switch_fallback_transport(&CodexErr::Timeout)
+    );
+    tokio::time::advance(Duration::from_secs(299)).await;
+    client.retry_websocket_at_request_start();
+    assert!(!client.responses_websocket_enabled());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(!client.responses_websocket_enabled());
+    client.retry_websocket_at_request_start();
+    assert!(client.new_session().is_websocket_generation_active());
+    assert!(!warmup.is_websocket_generation_active());
+    assert!(!warmup.try_switch_fallback_transport(&CodexErr::Timeout));
+    assert!(client.responses_websocket_enabled());
+    assert!(warmup.force_http_fallback(super::HttpFallback::Session));
+    tokio::time::advance(Duration::from_secs(600)).await;
+    client.retry_websocket_at_request_start();
+    assert!(!client.responses_websocket_enabled());
 }

@@ -467,6 +467,7 @@ async fn injected_child_final_survives_parent_interrupt() -> Result<()> {
             .expect("keep mail queued during sampling");
         // Mail must be durable even when no interruption marker is written.
         config.agent_interrupt_message_enabled = false;
+        config.multi_agent_v2.disable_native_tools = true;
     });
     let (test, mut attempts) =
         root_with_admission(&server, builder, /*session_reader*/ None).await?;
@@ -560,16 +561,27 @@ async fn tree_suspension_leaves_an_ephemeral_turn_running() -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(false; "without instructions")]
+#[test_case::test_case(true; "with instructions")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn suspending_root_during_roster_read_preserves_the_recoverable_prompt() -> Result<()> {
+async fn suspending_root_during_roster_read_preserves_the_recoverable_prompt(
+    with_instructions: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::MultiAgentV2)
-            .expect("enable multi-agent V2");
-    });
+    let builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            if with_instructions {
+                std::fs::write(home.join("AGENTS.md"), "Preserve this prompt.")
+                    .expect("write AGENTS.md");
+            }
+        })
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable multi-agent V2");
+        });
     let roster = Arc::new(PendingRosterRead::default());
     let (test, mut attempts) = root_with_admission(&server, builder, Some(roster.clone())).await?;
     let prompt = "Save this admitted prompt across handoff.";

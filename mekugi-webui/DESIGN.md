@@ -8,10 +8,14 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 - Build from the locally owned shadcn-svelte primitives (`app/src/lib/ui/`) and Mekugi/AI Elements
   compositions; Session API publications and semantic controls remain the source of data and
   actions.
-- Keep Nova shapes, quiet neutral surfaces, whisper-thin structural hairlines, elevated inset sheet
-  and floating composer framing, and 44px phone touch targets. Use spacing, typography, and surface
-  tones for hierarchy instead of nested card frames; reserve borders for text inputs, floating
-  overlays, code/diff wells, workbench docks, and structural pane dividers.
+- Give the conversation one flat reading surface. Use IBM Plex Sans for UI and prose,
+  JetBrains Mono for commands and code. Reserve color for state, links, and actions, not
+  heading levels. Keep one floating composer, quiet neutral surfaces, and 44px phone targets.
+  The reading canvas is ink-dark or near-white. Set navigation and the open inspector
+  apart with a graphite or paper ground. Lift the composer and opaque menus above the
+  canvas, not whole messages or lists. Apply the same hierarchy to alternate palettes.
+  Place hairlines at structural divisions and inside inputs, code, and diff wells, not around
+  every group. Overlays can use elevation; selected navigation rows use a tonal change.
 - Support keyboard-first desktop navigation: `Cmd/Ctrl+K` opens the Quick Switcher across machines,
   threads, and actions; `Cmd/Ctrl+\` toggles the sidebar; `Cmd/Ctrl+.` toggles the right workbench
   panel.
@@ -21,31 +25,58 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   values in components. Keep `ui-muted`/`ui-accent` distinct from muted text and violet accent ink,
   and give destructive hover fills readable ink.
 - **Tailwind gotcha**: use literal class names only (never assemble classes with string operations).
-- Page chrome uses icon buttons, chips, or segments (theme toggle cycles System/Light/Dark in
-  Machines); native inputs belong in dialogs/forms wrapped in `Field`. Keep one glyph per meaning.
+- Page chrome uses icon buttons, chips, or segments. Native inputs belong in dialogs/forms
+  wrapped in `Field`. Keep one glyph per meaning.
 
 ## Layout, space, and alignment
 
+- Keep the 17rem desktop rail stable: group Search and Hide sidebar beside the
+  Mekugi wordmark, with a separate New thread action below and ahead of the list.
+  Put machines and Settings at the foot. Keep the selected machine
+  unmistakable, even in a long fleet. Keep thread titles in focus on a separate line.
+  Show the project icon and name above it, time since the last update at the far edge,
+  and the machine below. Disambiguate equal workspace names with their path suffix.
+  Hide unavailable update times rather than substituting thread creation.
+  Use quiet section labels and compact thread rows, a tonal fill for selection,
+  and trailing status indicators only when they carry information.
+  Let the narrow drawer return focus on dismissal.
+- The single session header pairs a quiet machine target with a stronger thread title,
+  including while the sidebar is hidden. Keep Agents and Changes directly accessible.
+  Reopen selected Details from the header or, on phones, Session details. Don't mount
+  an inspector by default. Budget the dock against the available pane *before* it
+  opens: leave at least 528px for reading and 400px for file inspection or use a sheet.
 - Reserve no space for hidden content; conditional padding applies only when rendered.
 - **Svelte `:empty` gotcha**: `:empty` fails on Svelte whitespace/comment nodes; hide empty rows
   with `not-has-[>:first-child>*]:hidden` or `{#if}`.
-- Hover-revealed transcript actions stay in the right gutter (`rowAction`/`revealed`), taking no
-  in-flow row; only failures take space beneath a row.
+- Place icon-only Copy and Details controls after the reply or beside the item
+  they act on. Revealing an action must not shift the text. Keep failures beside the action that failed.
 - Shared grid/subgrid columns span empty neighbors; elide leading path segments via `Path` while
   keeping full text selectable/copyable.
 - Size toolbar breakpoints from measured widths (desktop tools fit one row with side panel open;
   phone keeps Stop/Send on the tools row). Center-align mixed-height wrapping flex rows.
 - Scroll the region that grows (card bodies scroll under pinned headers; never scroll multiple cards
   together).
-- Transcript rows use a 60px time gutter, 16px gap, content column, and action gutter; markers sit
-  at the content edge without invented bullets/indents. Center controls ("Show earlier entries") on
-  the content column. Keep secondary facts inline when they fit; give clickable rows horizontal
-  padding so hover clears carets and trailing text.
+- Center the transcript and composer on one 48.75rem maximum-width rail, with 1.5rem insets
+  (1rem on phones). Grow type, controls and rails together as CSS space allows,
+  guarding the text measure. Phone layout and browser text/zoom settings still
+  apply; never use physical screen resolution or DPR as a size input. Do not reserve empty timestamp or action columns. Clock visibility
+  follows the display preference; preserve keyboard and touch access to row actions.
+- Keep assistant replies unboxed and user prompts distinguishable. Set prose at
+  1rem with 1.5625 line height; use weight and spacing for headings. Disclose routine completed work without
+  obscuring running tasks, failures, file edits or requests for input. Preserve reading
+  position while inspecting details.
+- Place the draft above one row of tools. Show machine and workspace above the first message. Group attachments,
+  presets and shell entry under +. Keep model and effort in reach; Stop and Send stay separate, and shell mode identifies the execution machine.
+- Use one global Settings destination for appearance, conversation defaults and machine
+  management. Keep thread-specific commands in the session and operational controls
+  by their target; opening preferences must not change the active connection or draft.
 
 ## Type, focus, dialogs, and content
 
-- Match sibling text size/weight in a row; keep composer pickers/Fast toggle visually consistent
-  with new-thread pickers; give icon-only controls tooltips and accessible names. Render agent names
+- Match sibling text size/weight in a row; use the same model panel for starting and
+  continuing a thread. Show the model list beside reasoning, stacked on a phone;
+  offer Standard/Fast only where a supported thread tier can be changed.
+  For icon buttons, give icon-only controls tooltips and accessible names. Render agent names
   through `AgentName` (`quiet` in secondary text) and empty states in muted ink.
 - **Focus**: only interactive controls show focus rings. Never make containers focusable to park
   focus (temporary hand-off rows drop `tabindex` on blur; self-focused dialogs show no ring).

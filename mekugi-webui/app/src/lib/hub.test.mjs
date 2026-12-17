@@ -96,6 +96,23 @@ function thread(id, name = id) {
   return { id, name, status: { type: "idle" } };
 }
 
+test("the sidebar keeps the last update distinct from creation across partial refreshes", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  const item = { ...thread("first"), createdAt: 100, updatedAt: 450 };
+  machine.request = async () => ({ data: [item, thread("second")] });
+  try {
+    await machine.refreshThreads();
+    assert.equal(machine.sessions[0].started, 100_000);
+    assert.equal(machine.sessions[0].updated, 450_000);
+    assert.equal(machine.sessions[1].updated, undefined);
+    delete item.updatedAt;
+    await machine.refreshThreads();
+    assert.equal(machine.sessions[0].updated, 450_000);
+  } finally {
+    machine.close();
+  }
+});
+
 test("sidebar pages publish in order without clearing the old tail before completion", async () => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture");
   const replies = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
@@ -171,8 +188,11 @@ test("live sidebar changes take precedence over an in-flight thread list", async
     notify("thread/status/changed", { threadId: "archived", status: { type: "idle" } });
     notify("thread/status/changed", { threadId: "first", status: { type: "idle" } });
     notify("thread/started", { thread: thread("absent") });
-    tail.resolve({ data: [thread("deleted"), thread("started", "Old title")] });
+    tail.resolve({
+      data: [thread("deleted"), { ...thread("started", "Old title"), updatedAt: 324 }],
+    });
     await refresh;
+    assert.equal(machine.sessions.find((item) => item.id === "started").updated, 324_000);
     assert.deepEqual(
       machine.sessions.map(({ id, title, status, waiting }) => [id, title, status.text, waiting]),
       [
@@ -482,6 +502,7 @@ test("reconnect syncs changed and archived threads without rescanning unchanged 
       ["t-11", "t-10", "t-9", "t-8", "t-7", "t-6", "t-5", "t-4", "t-3", "t-1"],
     );
     assert.equal(machine.sessions.find(({ id }) => id === "t-3").title, "Renamed 3");
+    assert.equal(machine.sessions.find(({ id }) => id === "t-3").updated, 112_000);
 
     // Second reconnect with no changes stops on the first page (1 non-archived + 1 archived = 2 RPCs).
     const beforeQuietReconnect = requests.length;

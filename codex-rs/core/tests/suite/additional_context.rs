@@ -42,6 +42,97 @@ use std::collections::BTreeMap;
 use wiremock::matchers::body_partial_json;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accepted_context_precedes_new_instructions_across_resume() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let captured = mount_sse_sequence(
+        &server,
+        ["fresh", "resumed", "steady"]
+            .map(|id| sse(vec![ev_response_created(id), ev_completed(id)]))
+            .to_vec(),
+    )
+    .await;
+    let mut builder = test_codex().with_pre_build_hook(|home| {
+        std::fs::write(home.join("AGENTS.md"), "First workspace guidance.")
+            .expect("write instructions");
+    });
+    let original = builder.build(&server).await?;
+    original
+        .codex
+        .start_or_steer_turn(browser_context_turn())
+        .await?;
+    wait_for_event_match(&original.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_)).then_some(())
+    })
+    .await;
+    std::fs::write(
+        original.codex_home_path().join("AGENTS.md"),
+        "Revised workspace guidance.",
+    )?;
+    let resumed = builder.restart(&server, &original).await?;
+    resumed
+        .codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "inspect changed workspace".to_owned(),
+                text_elements: Vec::new(),
+            }])
+            .with_additional_context(BTreeMap::from([(
+                "workspace_info".to_owned(),
+                AdditionalContextEntry::new(
+                    "opened project".to_owned(),
+                    AdditionalContextKind::Application,
+                ),
+            )])),
+        )
+        .await?;
+    wait_for_event_match(&resumed.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_)).then_some(())
+    })
+    .await;
+    resumed.submit_text_turn("unchanged instructions").await?;
+    let requests = captured.requests();
+    assert_eq!(requests.len(), 3);
+    let first = requests[0].body_json()["input"].to_string();
+    let grouped = requests[0].message_input_text_groups("user");
+    assert!(grouped.iter().any(|group| {
+        group
+            .iter()
+            .any(|text| text.contains("First workspace guidance."))
+            && group.iter().any(|text| {
+                text.starts_with(codex_protocol::protocol::ENVIRONMENT_CONTEXT_OPEN_TAG)
+            })
+    }));
+    let initial = first
+        .find("First workspace guidance.")
+        .expect("initial AGENTS.md");
+    assert!(first.find("tab one").expect("browser context") < initial);
+    assert!(initial < first.find("inspect context").expect("accepted prompt"));
+    for request in &requests[1..] {
+        let input = request.body_json()["input"].to_string();
+        let update = input
+            .find("Revised workspace guidance.")
+            .expect("updated AGENTS.md");
+        assert!(input.find("opened project").expect("application context") < update);
+        assert!(
+            update
+                < input
+                    .find("inspect changed workspace")
+                    .expect("resumed prompt")
+        );
+        assert_eq!(input.matches("Revised workspace guidance.").count(), 1);
+    }
+    let rollout = std::fs::read_to_string(resumed.codex.rollout_path().expect("rollout path"))?;
+    assert!(
+        rollout.find("opened project").expect("recorded context")
+            < rollout
+                .find("Revised workspace guidance.")
+                .expect("recorded instructions")
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn additional_context_is_model_visible_but_not_a_user_message_item() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

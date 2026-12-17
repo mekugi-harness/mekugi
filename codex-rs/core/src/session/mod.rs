@@ -274,6 +274,7 @@ pub(crate) mod turn_context;
 mod turn_input;
 mod turn_suspension;
 pub(crate) mod usage_metrics;
+pub(crate) mod user_message_spill;
 mod world_state;
 use self::code_mode_warning::unsupported_code_mode_warning;
 pub(crate) use self::environment::ThreadEnvironmentDefaults;
@@ -3970,6 +3971,7 @@ impl Session {
             .map(|envelope| envelope.item.clone())
             .collect::<Vec<_>>();
         let mut progress_deliveries = Vec::new();
+        let mut pending_handoff = None;
         {
             let mut state = self.state.lock().await;
             // Resolve a compact reply at the same boundary as its ordinary user input.
@@ -4021,7 +4023,7 @@ impl Session {
                         });
                 }
             }
-            if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
+            if let Some(RealtimeRecord::Handoff(prepared)) = realtime {
                 let envelope = if let Some(cached) = &prepared.cached_envelope {
                     cached.clone()
                 } else {
@@ -4032,7 +4034,7 @@ impl Session {
                     };
                     envelope.clone()
                 };
-                let envelope = self
+                let (envelope, guard) = self
                     .record_realtime_handoff_input(
                         &mut state,
                         &turn_context.sub_id,
@@ -4042,6 +4044,7 @@ impl Session {
                         policy,
                     )
                     .await?;
+                pending_handoff = Some((prepared, guard));
                 if realtime_initial_settings {
                     state.take_initial_settings_pending();
                 }
@@ -4100,8 +4103,9 @@ impl Session {
                 codex_protocol::feature_use::FeatureUseEvent::ProgressDelivered,
             );
         }
-        if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
-            self.finish_realtime_handoff(prepared, &items[0]).await;
+        if let Some((prepared, guard)) = pending_handoff {
+            self.finish_realtime_handoff(prepared, &items[0], guard)
+                .await;
         } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
             let settings_guard =
                 if has_user_turn_boundary && self.reference_context_item().await.is_none() {
@@ -4366,6 +4370,21 @@ impl Session {
                 self.host_skills_for_step(&turn_context, &environments)
                     .await,
             );
+            if turn_context
+                .config
+                .features
+                .enabled(Feature::HostSkillsRead)
+                || (turn_context
+                    .config
+                    .features
+                    .enabled(Feature::PathlessHostSkills)
+                    && crate::skills::pathless_host_skills_enabled(
+                        &turn_context,
+                        &settings.model_info,
+                    ))
+            {
+                extension_data.insert(self.host_skill_reads(&turn_context, &environments));
+            }
             // Only skill discovery may use a turn's temporary file access. Plugin servers and
             // hooks use the session inventory because they can outlive the step.
             let turn_skill_discovery =
@@ -5496,11 +5515,24 @@ impl Session {
         &self,
         step_context: &StepContext,
     ) -> CodexResult<Arc<WorldState>> {
+        self.record_step_context(step_context, /*with_input*/ false)
+            .await
+    }
+
+    #[instrument(level = "trace", skip_all)]
+    async fn record_step_context(
+        &self,
+        step_context: &StepContext,
+        with_input: bool,
+    ) -> CodexResult<Arc<WorldState>> {
         let previous = loop {
             if let Some(previous) = self.reference_context_item().await {
                 break previous;
             }
-            if let Some(world_state) = self.try_publish_initial_context(step_context).await? {
+            if let Some(world_state) = self
+                .try_publish_initial_context(step_context, with_input)
+                .await?
+            {
                 return Ok(world_state);
             }
             // Another publisher installed the prefix. Render this turn against its baseline.
@@ -5508,19 +5540,32 @@ impl Session {
         let world_state = self
             .build_world_state_for_step(step_context, /*new_window*/ false)
             .await?;
-        let (snapshot, mut fragments, world_state_item) = self
+        let (snapshot, mut fragments, mut world_state_item) = self
             .state
             .lock()
             .await
             .history
             .render_step_world_state(&world_state);
         world_state.resolve_host_roster(&mut fragments).await;
-        let items = crate::context_manager::updates::merge_world_state_updates(fragments);
-        self.state
-            .lock()
-            .await
-            .history
-            .set_world_state_baseline(snapshot);
+        let mut items = crate::context_manager::updates::merge_world_state_updates(fragments);
+        {
+            let mut state = self.state.lock().await;
+            if with_input
+                && let Some(checkpoint) = &mut world_state_item
+                && world_state::PendingInstructions::stage(
+                    &step_context.turn,
+                    &mut items,
+                    checkpoint,
+                )
+            {
+                state.history.apply_world_state_item(checkpoint);
+                if !checkpoint.full && checkpoint.state.is_empty() {
+                    world_state_item = None;
+                }
+            } else {
+                state.history.set_world_state_baseline(snapshot);
+            }
+        }
         self.publish_step_context(step_context, items, world_state_item, Some(&previous))
             .await;
         Ok(Arc::new(world_state))
@@ -5531,6 +5576,7 @@ impl Session {
     async fn try_publish_initial_context(
         &self,
         step_context: &StepContext,
+        with_input: bool,
     ) -> CodexResult<Option<Arc<WorldState>>> {
         let world_state = self
             .build_world_state_for_step(step_context, /*new_window*/ true)
@@ -5547,18 +5593,26 @@ impl Session {
             return Ok(None);
         }
         let mut items = crate::context_manager::updates::merge_world_state_updates(updates);
+        let mut checkpoint = WorldStateItem::full(snapshot.into_object());
+        if with_input {
+            world_state::PendingInstructions::stage(
+                &step_context.turn,
+                &mut items,
+                &mut checkpoint,
+            );
+        }
         {
             let mut state = self.state.lock().await;
             // Recovery may need to append full instructions after a surviving prefix.
             if state.history.annotated_items().is_empty() {
                 self.context_ids.assign_prefix_ids(items.iter_mut());
             }
-            state.history.set_world_state_baseline(snapshot.clone());
+            state.history.apply_world_state_item(&checkpoint);
         }
         self.publish_step_context(
             step_context,
             items,
-            Some(WorldStateItem::full(snapshot.into_object())),
+            Some(checkpoint),
             /*previous*/ None,
         )
         .await;
@@ -6004,11 +6058,36 @@ impl Session {
             Some(id) => self.pending_realtime_handoff(id, input).await,
             None => None,
         };
+        let spilled_path = if metadata.origin == codex_history::UserInputOrigin::User
+            && turn_context
+                .initial_environments
+                .turn_environments()
+                .next()
+                .is_some()
+            && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+            && let Some(payload) = user_message_spill::extract_spill_payload(input)
+        {
+            let session_id = self.session_id();
+            let codex_home = turn_context.config.codex_home.to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                user_message_spill::write_spill_payload(session_id, &codex_home, &payload)
+            })
+            .await
+            .unwrap_or_else(|err| {
+                warn!(%err, "user message spill task failed");
+                None
+            })
+        } else {
+            None
+        };
         let display_input = input
             .iter()
             .map(ResolvedUserInput::to_user_input)
             .collect::<Vec<_>>();
         let mut user_message_item = UserMessageItem::new(&display_input);
+        user_message_item.spilled_path = spilled_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
         let (mut response_item, user_image_content_indices) =
             Self::response_item_from_user_input_with_image_positions(input);
         if let Some(uuid) = metadata.response_item_uuid {
@@ -6026,12 +6105,18 @@ impl Session {
                 codex_history::HEARTBEAT_CONTENT_KIND.to_owned(),
             )]);
         }
+        let mut harness_metadata = metadata.acceptance_order.map(|order| CodexHarnessMetadata {
+            user_input_order: Some(order),
+            ..Default::default()
+        });
+        if let Some(path) = spilled_path {
+            harness_metadata
+                .get_or_insert_with(CodexHarnessMetadata::default)
+                .spilled_user_message_path = Some(path);
+        }
         let envelope = ResponseItemEnvelope {
             item: response_item,
-            metadata: metadata.acceptance_order.map(|order| CodexHarnessMetadata {
-                user_input_order: Some(order),
-                ..Default::default()
-            }),
+            metadata: harness_metadata,
         };
         let prepared_items = self
             .prepare_conversation_items_for_history(turn_context, model_info, vec![envelope])

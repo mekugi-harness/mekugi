@@ -312,6 +312,7 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.clone(),
                 cursor: None,
                 limit: Some(10),
@@ -1562,6 +1563,7 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
         .request(|request_id| ClientRequest::ThreadItemsList {
             request_id,
             params: ThreadItemsListParams {
+                defer_images: false,
                 thread_id: thread.id.clone(),
                 turn_id: None,
                 cursor: items_backwards_cursor.map(ThreadItemsListCursor::Opaque),
@@ -1877,6 +1879,7 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread.id.clone(),
                 cursor: None,
                 limit: None,
@@ -1957,6 +1960,7 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread.id.clone(),
                 cursor: None,
                 limit: None,
@@ -2034,6 +2038,7 @@ async fn turn_ids_from_cursor(
         .request(|request_id| ClientRequest::ThreadTurnsList {
             request_id,
             params: ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor,
                 limit: None,
@@ -2186,6 +2191,7 @@ async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> 
         .request(|request_id| ClientRequest::ThreadItemsList {
             request_id,
             params: ThreadItemsListParams {
+                defer_images: false,
                 thread_id: thread.id.clone(),
                 turn_id: Some(turn_id),
                 cursor: None,

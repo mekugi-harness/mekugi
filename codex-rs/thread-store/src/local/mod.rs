@@ -118,6 +118,7 @@ use crate::StoredThreadSection;
 use crate::StoredThreadSectionsPage;
 use crate::ThreadAttachmentOwnerPage;
 use crate::ThreadAttachmentPage;
+use crate::ThreadHistoryHead;
 use crate::ThreadMetadataPatch;
 use crate::ThreadOccurrenceSearchPage;
 use crate::ThreadPage;
@@ -882,6 +883,10 @@ impl ThreadStore for LocalThreadStore {
 
     fn supports_paginated_history_lists(&self) -> bool {
         self.state_db.is_some()
+    }
+
+    fn read_history_head(&self, thread_id: ThreadId) -> ThreadStoreFuture<'_, ThreadHistoryHead> {
+        Box::pin(thread_history::read_history_head(self, thread_id))
     }
 
     fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreFuture<'_, TurnPage> {
@@ -2564,6 +2569,7 @@ mod tests {
             item: TurnItem::UserMessage(UserMessageItem {
                 id: "item-1".to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: Vec::new(),
             }),
             started_at_ms: Some(0),

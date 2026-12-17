@@ -231,6 +231,7 @@ export type Listed = {
   title?: string;
   workspace?: string;
   started?: number;
+  updated?: number;
   status: Status;
   waiting?: number;
 };

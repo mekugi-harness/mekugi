@@ -1802,3 +1802,278 @@ async fn oversized_retained_input_stops_turn_before_resampling() -> Result<()> {
     assert!(responses.single_request().body_contains_text(&prompt));
     Ok(())
 }
+
+async fn collect_user_item_until_turn_complete(
+    codex: &codex_core::CodexThread,
+) -> Result<codex_protocol::items::UserMessageItem> {
+    let mut user_item = None;
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(30), codex.next_event())
+            .await
+            .expect("timeout waiting for turn event")
+            .expect("event stream ended")
+            .msg;
+        match ev {
+            EventMsg::ItemCompleted(ItemCompletedEvent {
+                item: TurnItem::UserMessage(item),
+                ..
+            }) => {
+                user_item = Some(item);
+            }
+            EventMsg::TurnComplete(_) => break,
+            _ => {}
+        }
+    }
+    user_item.ok_or_else(|| anyhow::anyhow!("expected ItemCompleted(TurnItem::UserMessage)"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_user_message_spill_preserves_model_history_resets_and_retained_context() -> Result<()>
+{
+    skip_if_no_network!(Ok(()));
+
+    use anyhow::Context as _;
+    use codex_history::RetainedContextEntry;
+    use codex_protocol::shell_environment::session_tmp_path;
+    use core_test_support::responses::mount_response_handler;
+    use core_test_support::responses::sse_response;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    let constraint = "Do not publish.";
+    let prompt_256 = format!("{constraint} {}", "a".repeat(256 - constraint.len() - 1));
+    assert_eq!(prompt_256.len(), 256);
+
+    // 1. 256-byte prompt stays unspilled with no spill file or path note.
+    let server_256 = start_mock_server().await;
+    let responses_256 = mount_sse_once(
+        &server_256,
+        sse(vec![
+            ev_response_created("r-256"),
+            ev_assistant_message("a-256", "Within limit."),
+            ev_completed("r-256"),
+        ]),
+    )
+    .await;
+    let test_256 = test_codex()
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("test config should allow token budget");
+        })
+        .build(&server_256)
+        .await?;
+    test_256
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: prompt_256.clone(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let user_256 = collect_user_item_until_turn_complete(&test_256.codex).await?;
+    assert_eq!(user_256.spilled_path, None);
+    assert_eq!(user_256.message(), prompt_256);
+    assert!(
+        !session_tmp_path(test_256.session_configured.session_id)
+            .join("user_messages")
+            .exists()
+    );
+    let user_texts_256 = responses_256.single_request().message_input_texts("user");
+    assert_eq!(
+        user_texts_256
+            .iter()
+            .filter(|text| text.contains(constraint))
+            .count(),
+        1
+    );
+    assert!(user_texts_256.iter().any(|text| text == &prompt_256));
+    assert!(
+        user_texts_256
+            .iter()
+            .all(|text| !text.contains("[Verbatim user message saved at"))
+    );
+    let _ = std::fs::remove_dir_all(session_tmp_path(test_256.session_configured.session_id));
+
+    // 2. 257-byte prompt spills natively while keeping verbatim text across model calls,
+    //    empty-reload new_context resets (even after spill deletion), RetainedContext, and TurnItem.
+    let prompt_257 = format!("{constraint} {}", "b".repeat(257 - constraint.len() - 1));
+    assert_eq!(prompt_257.len(), 257);
+
+    let server = start_mock_server().await;
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let spill_dir_cell = Arc::new(OnceLock::<PathBuf>::new());
+    let captured_spill_path = Arc::new(Mutex::new(None::<PathBuf>));
+
+    let prompt_for_handler = prompt_257.clone();
+    let call_count_handler = Arc::clone(&call_count);
+    let spill_dir_handler = Arc::clone(&spill_dir_cell);
+    let captured_spill_handler = Arc::clone(&captured_spill_path);
+    let responses = mount_response_handler(&server, move |_request| {
+        let call_idx = call_count_handler.fetch_add(1, Ordering::SeqCst);
+        match call_idx {
+            0 => {
+                let spill_dir = spill_dir_handler.get().expect("spill dir initialized");
+                let mut entries: Vec<PathBuf> = std::fs::read_dir(spill_dir)
+                    .expect("read user_messages dir")
+                    .map(|entry| entry.expect("dir entry").path())
+                    .collect();
+                assert_eq!(entries.len(), 1, "expected 1 spilled file in {spill_dir:?}");
+                let spilled = entries.pop().expect("single spill entry");
+                let name = spilled
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .expect("file name");
+                assert!(name.starts_with("msg-"), "unexpected spill name: {name}");
+                let saved = std::fs::read_to_string(&spilled).expect("read spilled file");
+                assert_eq!(saved, prompt_for_handler);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let mode = std::fs::metadata(&spilled)
+                        .expect("spill metadata")
+                        .permissions()
+                        .mode();
+                    assert_eq!(mode & 0o777, 0o600);
+                }
+                *captured_spill_handler.lock().expect("lock spill path") = Some(spilled.clone());
+                // Delete before new_context executes mid-turn to prove projection never reads disk.
+                std::fs::remove_file(&spilled).expect("remove spilled file");
+
+                sse_response(sse(vec![
+                    ev_response_created("r-t1-0"),
+                    ev_function_call("reset-1", "new_context", r#"{"reload":{"sources":[]}}"#),
+                    ev_completed("r-t1-0"),
+                ]))
+            }
+            1 => sse_response(sse(vec![
+                ev_response_created("r-t1-1"),
+                ev_assistant_message("a-t1", "Turn 1 complete."),
+                ev_completed("r-t1-1"),
+            ])),
+            2 => sse_response(sse(vec![
+                ev_response_created("r-t2-0"),
+                ev_function_call("reset-2", "new_context", r#"{"reload":{"sources":[]}}"#),
+                ev_completed("r-t2-0"),
+            ])),
+            3 => sse_response(sse(vec![
+                ev_response_created("r-t2-1"),
+                ev_assistant_message("a-t2", "Turn 2 complete."),
+                ev_completed("r-t2-1"),
+            ])),
+            other => panic!("unexpected provider request index {other}"),
+        }
+    })
+    .await;
+
+    let test = test_codex()
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("test config should allow token budget");
+        })
+        .build(&server)
+        .await?;
+    let session_tmp = session_tmp_path(test.session_configured.session_id);
+    spill_dir_cell
+        .set(session_tmp.join("user_messages"))
+        .expect("spill dir cell unset");
+
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: prompt_257.clone(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let user_257 = collect_user_item_until_turn_complete(&test.codex).await?;
+
+    let spilled_path = captured_spill_path
+        .lock()
+        .expect("lock spill path")
+        .clone()
+        .context("spilled file should have been captured")?;
+    let spilled_str = spilled_path.to_string_lossy().into_owned();
+    let spill_filename = spilled_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("spill filename")?
+        .to_owned();
+
+    assert_eq!(user_257.spilled_path.as_deref(), Some(spilled_str.as_str()));
+    assert_eq!(
+        user_257.content,
+        vec![UserInput::Text {
+            text: prompt_257.clone(),
+            text_elements: Vec::new(),
+        }]
+    );
+
+    let turn1_requests = responses.requests();
+    assert_eq!(turn1_requests.len(), 2);
+    for (idx, req) in turn1_requests.iter().enumerate() {
+        let user_texts = req.message_input_texts("user");
+        assert_eq!(
+            user_texts
+                .iter()
+                .filter(|text| text.contains(constraint))
+                .count(),
+            1,
+            "request {idx} should include exact constraint once in role=user: {user_texts:?}"
+        );
+        assert!(
+            user_texts.iter().any(|text| text == &prompt_257),
+            "request {idx} missing verbatim 257B prompt"
+        );
+        assert!(
+            user_texts.iter().any(|text| {
+                text.starts_with("[Verbatim user message saved at @")
+                    && text.contains(&format!("user_messages/{spill_filename}"))
+                    && text.ends_with(']')
+            }),
+            "request {idx} missing spill path note: {user_texts:?}"
+        );
+        let assistant_texts = req.message_input_texts("assistant");
+        assert!(
+            assistant_texts
+                .iter()
+                .all(|text| !text.contains("Tool context: attachments")
+                    && !text.contains(constraint)),
+            "request {idx} must not synthesize Tool context: attachments duplicate"
+        );
+    }
+
+    // Turn 2: start a new turn and trigger empty new_context reset; verify prior completed turn stays verbatim.
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Follow-up turn 2.".to_owned(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let _user_turn2 = collect_user_item_until_turn_complete(&test.codex).await?;
+
+    let all_requests = responses.requests();
+    assert_eq!(all_requests.len(), 4);
+    let turn2_reset_user_texts = all_requests[3].message_input_texts("user");
+    let expected_prior = format!("Prior user message:\n{prompt_257}");
+    assert!(
+        turn2_reset_user_texts
+            .iter()
+            .any(|text| text.contains("<prior_user_turns>") && text.contains(&expected_prior)),
+        "expected verbatim 257B prompt in <prior_user_turns>: {turn2_reset_user_texts:?}"
+    );
+
+    let snapshot = test.codex.conversation_history_snapshot().await;
+    let retained = snapshot
+        .retained_context()
+        .context("expected live retained context")?;
+    assert!(retained.ordered_entries().any(|(_, entry)| {
+        matches!(entry, RetainedContextEntry::UserMessage(msg) if msg.text == prompt_257)
+    }));
+
+    let _ = std::fs::remove_dir_all(session_tmp);
+    Ok(())
+}

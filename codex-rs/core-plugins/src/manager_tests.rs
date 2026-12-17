@@ -607,7 +607,7 @@ async fn plugin_auth_projection_hides_apps_without_chatgpt_auth() {
 }
 
 #[tokio::test]
-async fn plugin_auth_projection_hides_matching_mcp_with_chatgpt_apps_route() {
+async fn plugin_auth_projection_keeps_matching_mcp_for_chatgpt() {
     let codex_home = TempDir::new().unwrap();
     write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
     write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
@@ -620,24 +620,18 @@ async fn plugin_auth_projection_hides_matching_mcp_with_chatgpt_apps_route() {
 
     let outcome = manager.plugins_for_config(&config).await;
 
-    assert_eq!(
-        outcome.effective_apps(),
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(outcome.effective_apps().is_empty());
     assert_eq!(
         sorted_effective_mcp_server_names(&outcome),
-        vec!["docs".to_string()]
+        vec!["docs".to_string(), "sample".to_string()]
     );
     let sample = outcome
         .capability_summaries()
         .iter()
         .find(|plugin| plugin.config_name == "sample@test")
         .expect("sample plugin summary should exist");
-    assert!(sample.mcp_server_names.is_empty());
-    assert_eq!(
-        sample.app_connector_ids,
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert_eq!(sample.mcp_server_names, vec!["sample".to_string()]);
+    assert!(sample.app_connector_ids.is_empty());
     let docs = outcome
         .capability_summaries()
         .iter()
@@ -648,12 +642,12 @@ async fn plugin_auth_projection_hides_matching_mcp_with_chatgpt_apps_route() {
 }
 
 #[tokio::test]
-async fn agent_plugin_app_routing_respects_marketplace_and_auth() {
-    for (marketplace, uses_apps, apps_enabled) in [
-        (REMOTE_GLOBAL_MARKETPLACE_NAME, true, true),
-        (REMOTE_GLOBAL_MARKETPLACE_NAME, true, false),
-        ("test", false, true),
-        ("test", false, false),
+async fn agent_plugin_keeps_mcp_across_marketplaces_and_auth() {
+    for (marketplace, apps_enabled) in [
+        (REMOTE_GLOBAL_MARKETPLACE_NAME, true),
+        (REMOTE_GLOBAL_MARKETPLACE_NAME, false),
+        ("test", true),
+        ("test", false),
     ] {
         let codex_home = TempDir::new().unwrap();
         let plugin_root = codex_home
@@ -681,22 +675,13 @@ async fn agent_plugin_app_routing_respects_marketplace_and_auth() {
             Some(AuthMode::Chatgpt),
         )
         .await;
-        let expected_apps = if uses_apps {
-            vec![AppConnectorId("connector_sample".to_string())]
-        } else {
-            Vec::new()
-        };
-        let expected_mcp = if uses_apps {
-            vec!["unrelated".to_string()]
-        } else {
-            vec!["sample".to_string(), "unrelated".to_string()]
-        };
-        assert_eq!(outcome.effective_apps(), expected_apps);
+        let expected_mcp = vec!["sample".to_string(), "unrelated".to_string()];
+        assert!(outcome.effective_apps().is_empty());
         assert_eq!(sorted_effective_mcp_server_names(&outcome), expected_mcp);
         let [summary] = outcome.capability_summaries() else {
             panic!("expected one installed plugin");
         };
-        assert_eq!(summary.app_connector_ids, expected_apps);
+        assert!(summary.app_connector_ids.is_empty());
         assert_eq!(summary.mcp_server_names, expected_mcp);
 
         // Remote curated plugins are not selected in API-key mode, but the standalone
@@ -715,7 +700,7 @@ async fn agent_plugin_app_routing_respects_marketplace_and_auth() {
 }
 
 #[tokio::test]
-async fn plugin_auth_projection_keeps_non_conflicting_mcp_with_chatgpt_apps_route() {
+async fn plugin_auth_projection_keeps_non_conflicting_mcp_for_chatgpt() {
     let codex_home = TempDir::new().unwrap();
     write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ false);
     write_auth_projection_app(codex_home.path(), "sample", "sample_app");
@@ -729,10 +714,7 @@ async fn plugin_auth_projection_keeps_non_conflicting_mcp_with_chatgpt_apps_rout
 
     let outcome = manager.plugins_for_config(&config).await;
 
-    assert_eq!(
-        outcome.effective_apps(),
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(outcome.effective_apps().is_empty());
     assert_eq!(
         sorted_effective_mcp_server_names(&outcome),
         vec!["docs".to_string(), "sample".to_string()]
@@ -743,14 +725,11 @@ async fn plugin_auth_projection_keeps_non_conflicting_mcp_with_chatgpt_apps_rout
         .find(|plugin| plugin.config_name == "sample@test")
         .expect("sample plugin summary should exist");
     assert_eq!(sample.mcp_server_names, vec!["sample".to_string()]);
-    assert_eq!(
-        sample.app_connector_ids,
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(sample.app_connector_ids.is_empty());
 }
 
 #[tokio::test]
-async fn plugin_auth_projection_preserves_duplicate_connector_declaration_names() {
+async fn plugin_auth_projection_keeps_mcp_names_with_duplicate_connector_ids() {
     let codex_home = TempDir::new().unwrap();
     let plugin_root = codex_home
         .path()
@@ -812,28 +791,25 @@ enabled = true
 
     let outcome = manager.plugins_for_config(&config).await;
 
-    assert_eq!(
-        outcome.effective_apps(),
-        vec![AppConnectorId("connector_shared".to_string())]
-    );
+    assert!(outcome.effective_apps().is_empty());
     assert_eq!(
         sorted_effective_mcp_server_names(&outcome),
-        vec!["other".to_string()]
+        vec!["foo".to_string(), "foo2".to_string(), "other".to_string()]
     );
     let sample = outcome
         .capability_summaries()
         .iter()
         .find(|plugin| plugin.config_name == "sample@test")
         .expect("sample plugin summary should exist");
-    assert_eq!(sample.mcp_server_names, vec!["other".to_string()]);
     assert_eq!(
-        sample.app_connector_ids,
-        vec![AppConnectorId("connector_shared".to_string())]
+        sample.mcp_server_names,
+        vec!["foo".to_string(), "foo2".to_string(), "other".to_string()]
     );
+    assert!(sample.app_connector_ids.is_empty());
 }
 
 #[tokio::test]
-async fn plugin_auth_projection_reprojects_cached_plugins_when_auth_changes() {
+async fn plugin_auth_projection_keeps_cached_mcp_when_auth_changes() {
     let codex_home = TempDir::new().unwrap();
     write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
     write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
@@ -849,46 +825,11 @@ async fn plugin_auth_projection_reprojects_cached_plugins_when_auth_changes() {
     let chatgpt_outcome = manager.plugins_for_config(&config).await;
     assert_eq!(
         sorted_effective_mcp_server_names(&chatgpt_outcome),
-        vec!["docs".to_string()]
-    );
-    assert_eq!(
-        chatgpt_outcome.effective_apps(),
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
-    assert_eq!(
-        chatgpt_outcome.capability_summaries(),
-        &[
-            PluginCapabilitySummary {
-                config_name: "docs@test".to_string(),
-                display_name: "docs".to_string(),
-                plugin_namespace: Some("docs".to_string()),
-                description: None,
-                has_skills: false,
-                mcp_server_names: vec!["docs".to_string()],
-                app_connector_ids: Vec::new(),
-            },
-            PluginCapabilitySummary {
-                config_name: "sample@test".to_string(),
-                display_name: "sample".to_string(),
-                plugin_namespace: Some("sample".to_string()),
-                description: None,
-                has_skills: false,
-                mcp_server_names: Vec::new(),
-                app_connector_ids: vec![AppConnectorId("connector_sample".to_string())],
-            },
-        ]
-    );
-
-    set_test_auth_mode(&auth_manager, Some(AuthMode::ApiKey)).await;
-    let api_key_outcome = manager.plugins_for_config(&config).await;
-
-    assert_eq!(
-        sorted_effective_mcp_server_names(&api_key_outcome),
         vec!["docs".to_string(), "sample".to_string()]
     );
-    assert!(api_key_outcome.effective_apps().is_empty());
+    assert!(chatgpt_outcome.effective_apps().is_empty());
     assert_eq!(
-        api_key_outcome.capability_summaries(),
+        chatgpt_outcome.capability_summaries(),
         &[
             PluginCapabilitySummary {
                 config_name: "docs@test".to_string(),
@@ -909,6 +850,19 @@ async fn plugin_auth_projection_reprojects_cached_plugins_when_auth_changes() {
                 app_connector_ids: Vec::new(),
             },
         ]
+    );
+
+    set_test_auth_mode(&auth_manager, Some(AuthMode::ApiKey)).await;
+    let api_key_outcome = manager.plugins_for_config(&config).await;
+
+    assert_eq!(
+        sorted_effective_mcp_server_names(&api_key_outcome),
+        vec!["docs".to_string(), "sample".to_string()]
+    );
+    assert!(api_key_outcome.effective_apps().is_empty());
+    assert_eq!(
+        api_key_outcome.capability_summaries(),
+        chatgpt_outcome.capability_summaries()
     );
 }
 
@@ -1165,7 +1119,7 @@ async fn load_plugins_loads_default_skills_and_mcp_servers() {
                     tools: HashMap::new(),
                 },
             )]),
-            apps: vec![app_declaration("example", "connector_example")],
+            apps: Vec::new(),
             hook_sources: Vec::new(),
             hook_load_warnings: Vec::new(),
             error: None,
@@ -1180,7 +1134,7 @@ async fn load_plugins_loads_default_skills_and_mcp_servers() {
             description: Some("Plugin that includes the sample MCP server and Skills".to_string(),),
             has_skills: true,
             mcp_server_names: vec!["sample".to_string()],
-            app_connector_ids: vec![AppConnectorId("connector_example".to_string())],
+            app_connector_ids: Vec::new(),
         }]
     );
     assert_eq!(
@@ -1192,10 +1146,7 @@ async fn load_plugins_loads_default_skills_and_mcp_servers() {
         vec![plugin_root.join("skills").abs()]
     );
     assert_eq!(outcome.effective_mcp_servers().len(), 1);
-    assert_eq!(
-        outcome.effective_apps(),
-        vec![AppConnectorId("connector_example".to_string())]
-    );
+    assert!(outcome.effective_apps().is_empty());
 }
 
 #[tokio::test]
@@ -2525,10 +2476,7 @@ async fn load_plugins_uses_manifest_configured_component_paths() {
                 },
             )])
         );
-        assert_eq!(
-            outcome.plugins()[0].apps,
-            vec![app_declaration("custom-app", "connector_custom")]
-        );
+        assert!(outcome.plugins()[0].apps.is_empty());
     }
 }
 
@@ -2722,7 +2670,7 @@ async fn load_plugin_skills_dedupes_overlapping_manifest_roots() {
         interface: None,
     };
     let plugin_id = PluginId::parse("sample@test").expect("plugin id should parse");
-    let resolved = load_plugin_skill_inventory(
+    let inventory = load_plugin_skill_inventory(
         &plugin_root,
         &PluginIdentity {
             plugin_id: plugin_id.as_key(),
@@ -2734,8 +2682,16 @@ async fn load_plugin_skills_dedupes_overlapping_manifest_roots() {
         /*plugin_skill_snapshots*/ None,
         test_skill_root_loader().as_ref(),
     )
-    .await
-    .resolve(&SkillConfigRules::default());
+    .await;
+    assert_eq!(
+        inventory.roots,
+        vec![
+            plugin_root.join("skills"),
+            plugin_root.join("skills/abc"),
+            plugin_root.join("skills/edk"),
+        ]
+    );
+    let resolved = inventory.resolve(&SkillConfigRules::default());
 
     let skill_paths = resolved
         .skills
@@ -2874,10 +2830,7 @@ async fn load_plugins_ignores_manifest_component_paths_without_dot_slash() {
             },
         )])
     );
-    assert_eq!(
-        outcome.plugins()[0].apps,
-        vec![app_declaration("default-app", "connector_default")]
-    );
+    assert!(outcome.plugins()[0].apps.is_empty());
 }
 
 #[tokio::test]
@@ -3043,6 +2996,18 @@ async fn effective_apps_dedupes_connector_ids_across_plugins() {
     let outcome =
         load_plugins_from_config(&config_toml, codex_home.path(), Some(AuthMode::Chatgpt)).await;
 
+    assert!(outcome.effective_apps().is_empty());
+    // Local manifests do not supply Apps. Exercise the typed projection directly.
+    let mut plugins = outcome.plugins().to_vec();
+    let [first, second] = plugins.as_mut_slice() else {
+        panic!("expected two active plugins");
+    };
+    first.apps = vec![app_declaration("example", "connector_example")];
+    second.apps = vec![
+        app_declaration("chat", "connector_example"),
+        app_declaration("gmail", "connector_gmail"),
+    ];
+    let outcome = PluginLoadOutcome::from_plugins(plugins);
     assert_eq!(
         outcome.effective_apps(),
         vec![
@@ -3088,6 +3053,15 @@ async fn effective_apps_preserves_app_config_order() {
     )
     .await;
 
+    assert!(outcome.effective_apps().is_empty());
+    // Local manifests do not supply Apps. Exercise the typed projection directly.
+    let mut plugin = outcome.plugins()[0].clone();
+    plugin.apps = vec![
+        app_declaration("slack", "connector_slack"),
+        app_declaration("github", "connector_github"),
+        app_declaration("chat", "connector_slack"),
+    ];
+    let outcome = PluginLoadOutcome::from_plugins(vec![plugin]);
     assert_eq!(
         outcome.effective_apps(),
         vec![
@@ -4530,7 +4504,7 @@ enabled = true
 }
 
 #[tokio::test]
-async fn read_plugin_for_config_filters_mcp_servers_for_codex_backend_auth() {
+async fn read_plugin_for_config_keeps_mcp_across_auth_modes() {
     let tmp = tempfile::tempdir().unwrap();
     let repo_root = tmp.path().join("repo");
     fs::create_dir_all(repo_root.join(".git")).unwrap();
@@ -4588,12 +4562,9 @@ plugins = true
     .unwrap();
     assert_eq!(
         chatgpt_outcome.plugin.mcp_server_names,
-        vec!["other-mcp".to_string()]
+        vec!["other-mcp".to_string(), "sample-mcp".to_string()]
     );
-    assert_eq!(
-        chatgpt_outcome.plugin.apps,
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(chatgpt_outcome.plugin.apps.is_empty());
 
     let api_key_outcome = test_plugins_manager_with_options(
         tmp.path().to_path_buf(),
@@ -4680,10 +4651,7 @@ plugins = true
         .await
         .unwrap();
 
-    assert_eq!(
-        outcome.plugin.apps,
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(outcome.plugin.apps.is_empty());
     assert_eq!(
         outcome.plugin.mcp_server_names,
         vec!["sample-mcp".to_string()]
@@ -4712,10 +4680,7 @@ plugins = true
         .read_plugin_detail_for_marketplace_plugin(&config, "debug", listed_plugin)
         .await
         .unwrap();
-    assert_eq!(
-        listed_detail.apps,
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
+    assert!(listed_detail.apps.is_empty());
     assert_eq!(
         listed_detail.mcp_server_names,
         vec!["sample-mcp".to_string()]
@@ -5139,17 +5104,8 @@ enabled = false
     assert!(outcome.plugin.installed);
     assert_eq!(outcome.plugin.skills.len(), 1);
     assert_eq!(outcome.plugin.skills[0].name, "toolkit:search");
-    assert_eq!(
-        outcome.plugin.apps,
-        vec![AppConnectorId("connector_calendar".to_string())]
-    );
-    assert_eq!(
-        outcome.plugin.app_category_by_id,
-        HashMap::from([(
-            "connector_calendar".to_string(),
-            "First Category".to_string()
-        )])
-    );
+    assert!(outcome.plugin.apps.is_empty());
+    assert!(outcome.plugin.app_category_by_id.is_empty());
     assert_eq!(
         outcome.plugin.hooks,
         vec![
@@ -5756,7 +5712,7 @@ source = "{remote_repo_url}"
         description: Some("Before upgrade".to_string()),
         has_skills: true,
         mcp_server_names: vec!["sample-docs".to_string()],
-        app_connector_ids: vec!["connector_calendar".to_string()],
+        app_connector_ids: Vec::new(),
     };
     assert_eq!(
         manager

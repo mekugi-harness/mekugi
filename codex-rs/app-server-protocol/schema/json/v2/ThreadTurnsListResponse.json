@@ -283,6 +283,7 @@
             "apiKeySpendLimitExceeded",
             "projectSpendLimitExceeded",
             "organizationSpendLimitExceeded",
+            "gatewaySpendLimitExceeded",
             "rateLimitExceeded",
             "flexUnavailable",
             "serverOverloaded",
@@ -1964,6 +1965,13 @@
             },
             "id": {
               "type": "string"
+            },
+            "spilledPath": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "enum": [
@@ -4263,6 +4271,14 @@
         "$ref": "#/definitions/Turn"
       },
       "type": "array"
+    },
+    "itemsRevision": {
+      "default": null,
+      "description": "Opaque revision of persisted items for notLoaded and experimental summary pages. To reuse cached items across resume, read this value before fetching items and again after both the reads and resume finish. All three values (including the resume revision) must be non-null and equal. Use fresh turn headers and cursors. Reuse only the same item range and output options, and only reuse summaries for completed turns that still have the same ordered turn IDs.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "nextCursor": {
       "description": "Opaque cursor to pass to the next call to continue after the last turn. if None, there are no more turns to return.",

@@ -101,11 +101,14 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 			connectNativeBrowser(t, browser, <-socket)
 			browser.steps(func(steps *browserSteps) {
 				steps.fill("#composer-text", "draft survives settings")
+				steps.action("page.getByTitle(%q, { exact: true }).click()", "Model settings")
 				steps.waitVisible(`button[title="Permissions"]`)
 				steps.clickRole("combobox", "Permissions")
 				steps.clickRole("option", ":read-only")
 				steps.waitFor(`document.querySelector('button[title="Permissions"]')?.textContent.includes(':read-only') && document.querySelector('#composer-text')?.value === 'draft survives settings'`)
 				steps.waitHidden(`[role="listbox"][aria-label="Permissions"]`)
+				steps.press("Escape")
+				steps.waitFor(`document.activeElement?.title === 'Model settings' && document.activeElement.ariaLabel.includes(':read-only')`)
 			})
 		},
 		duringTurn: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
@@ -123,14 +126,20 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 				steps.waitVisible(`button[aria-label="Steer turn"]`)
 				steps.resize(1120, 900)
 				steps.clickRole("button", "Changes")
+				steps.waitFor(`[...document.querySelectorAll('[role="dialog"]')].some(panel => panel.textContent.includes('Saved Diff'))`)
+				steps.press("Escape")
+				steps.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Changes'`)
+				// Exercise the dock just above the new minimum reading and inspection width.
+				steps.resize(1200, 900)
+				steps.clickRole("button", "Changes")
 				steps.waitFor(`(() => {
 				const form = document.querySelector('#composer-text')?.closest('form');
 				const bounds = form?.getBoundingClientRect();
 				const controls = [...(form?.querySelectorAll('button') ?? [])].filter(
-					button => /^(Attach|Permissions|Interrupt turn|Steer turn)$/.test(button.ariaLabel ?? button.title));
+					button => button.title === "Model settings" || /^(Attach|Interrupt turn|Steer turn)$/.test(button.ariaLabel));
 				return !!document.querySelector('nav[aria-label=Threads]') &&
 					[...document.querySelectorAll('aside')].some(panel => panel.textContent.includes('Saved Diff')) &&
-					controls.length >= 3 && controls.every(button => {
+					controls.length === 4 && controls.every(button => {
 						const box = button.getBoundingClientRect();
 						return box.width > 0 && box.left >= bounds.left && box.right <= bounds.right;
 					});

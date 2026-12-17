@@ -176,6 +176,7 @@ pub use thread_spawn::ThreadSpawnError;
 pub use thread_spawn::ThreadSpawnResult;
 pub(crate) mod web_search;
 pub use agent::control::ThreadEvictionOutcome;
+pub use agent::control::ThreadEvictionPolicy;
 pub use thread_manager::AgentTreeShutdown;
 pub use thread_manager::AgentTreeShutdownFailure;
 pub use thread_manager::AgentTreeShutdownFailureReason;

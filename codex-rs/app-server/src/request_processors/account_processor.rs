@@ -1,3 +1,4 @@
+use super::config_processor::ReloadScope;
 use super::config_processor::refresh_guardian_policy;
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
@@ -826,7 +827,8 @@ impl AccountRequestProcessor {
             payload.error = Some(error.to_string());
         }
         if logged_in && auth_changes.borrow().owner_generation == owner_generation {
-            refresh_guardian_policy(&self.thread_manager).await;
+            refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All)
+                .await;
         }
         if logged_in && auth_changes.borrow().owner_generation == owner_generation {
             Self::maybe_refresh_plugin_caches_for_current_config(
@@ -896,7 +898,7 @@ impl AccountRequestProcessor {
         self.model_catalog.invalidate().await;
         *self.workspace_routing.lock().await = None;
 
-        refresh_guardian_policy(&self.thread_manager).await;
+        refresh_guardian_policy(&self.config_manager, &self.thread_manager, ReloadScope::All).await;
         Self::maybe_refresh_plugin_caches_for_current_config(
             &self.config_manager,
             &self.thread_manager,

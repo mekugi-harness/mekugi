@@ -1,24 +1,30 @@
+use super::mcp_processor::McpRequests;
 use super::thread_processor::THREAD_ITEMS_MAX_LIMIT;
 use super::thread_processor::thread_turns_page_size;
 use super::*;
 use crate::bespoke_event_handling::complete_command_execution_item;
 use crate::extensions::send_thread_warning;
 use crate::thread_state::ListenerStateCandidate;
+use crate::thread_state::ListenerSubscriptionPolicy;
+use crate::thread_state::SubscriptionState;
 use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadQueueChangedNotification;
 use codex_core::AwayModeState;
 use codex_core::ThreadEvictionOutcome;
+use codex_core::ThreadEvictionPolicy;
 use codex_core::ThreadRegistration;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::models::plaintext_agent_message_content;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
+use codex_thread_store::ThreadHistoryHead;
 use futures::FutureExt;
 use std::borrow::Cow;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 #[cfg(test)]
 #[path = "thread_listener_shutdown_tests.rs"]
@@ -94,10 +100,12 @@ impl AutoTitle {
     }
 }
 
+// The active listener watches retaining subscriptions. After shutdown the relay
+// watches all notification recipients, including passive observers.
 struct UnloadingState {
     delay: Duration,
-    has_subscribers_rx: watch::Receiver<bool>,
-    has_subscribers: (bool, Instant),
+    subscribers: watch::Receiver<(SubscriptionState, Instant)>,
+    relay_only: bool,
     thread_status_rx: watch::Receiver<ThreadStatus>,
     is_active: (bool, Instant),
     retain_while_away: Option<watch::Receiver<AwayModeState>>,
@@ -106,69 +114,63 @@ struct UnloadingState {
 impl UnloadingState {
     fn new(
         delay: Duration,
-        has_subscribers_rx: watch::Receiver<bool>,
+        subscribers: watch::Receiver<(SubscriptionState, Instant)>,
         thread_status_rx: watch::Receiver<ThreadStatus>,
         retain_while_away: Option<watch::Receiver<AwayModeState>>,
     ) -> Self {
-        let has_subscribers = (*has_subscribers_rx.borrow(), Instant::now());
         let is_active = (
             matches!(*thread_status_rx.borrow(), ThreadStatus::Active { .. }),
             Instant::now(),
         );
         Self {
             delay,
-            has_subscribers_rx,
-            has_subscribers,
+            subscribers,
+            relay_only: false,
             thread_status_rx,
             is_active,
             retain_while_away,
         }
     }
 
-    fn unloading_target(&self) -> Option<Instant> {
-        if self
-            .retain_while_away
-            .as_ref()
-            .is_some_and(|away| away.borrow().enabled)
-        {
-            return None;
-        }
-        match (self.has_subscribers, self.is_active) {
-            ((false, has_no_subscribers_since), (false, is_inactive_since)) => {
-                std::cmp::max(has_no_subscribers_since, is_inactive_since).checked_add(self.delay)
-            }
-            _ => None,
-        }
-    }
-
-    fn sync_receiver_values(&mut self) {
-        let has_subscribers = *self.has_subscribers_rx.borrow();
-        if self.has_subscribers.0 != has_subscribers {
-            self.has_subscribers = (has_subscribers, Instant::now());
-        }
-
+    fn unloading_target(&mut self) -> Option<(Instant, ThreadEvictionPolicy)> {
         let is_active = matches!(*self.thread_status_rx.borrow(), ThreadStatus::Active { .. });
         if self.is_active.0 != is_active {
             self.is_active = (is_active, Instant::now());
         }
+        if is_active
+            || self
+                .retain_while_away
+                .as_ref()
+                .is_some_and(|away| away.borrow().enabled)
+        {
+            return None;
+        }
+        let (state, since) = *self.subscribers.borrow();
+        let policy = match state {
+            SubscriptionState::Owned => return None,
+            SubscriptionState::Observed if self.relay_only => return None,
+            SubscriptionState::Observed => ThreadEvictionPolicy::PreserveSessionState,
+            SubscriptionState::Unsubscribed => ThreadEvictionPolicy::Standard,
+        };
+        Some((since.max(self.is_active.1).checked_add(self.delay)?, policy))
     }
 
-    fn should_unload_now(&mut self) -> bool {
-        self.sync_receiver_values();
-        self.unloading_target()
-            .is_some_and(|target| target <= Instant::now())
+    fn due_policy(&mut self) -> Option<ThreadEvictionPolicy> {
+        let (target, policy) = self.unloading_target()?;
+        (target <= Instant::now()).then_some(policy)
     }
 
     fn note_thread_activity_observed(&mut self) {
         if !self.is_active.0 {
-            self.is_active = (false, Instant::now());
+            // A zero delay still needs backoff when a live resource prevents eviction.
+            let backoff = Duration::from_secs(/*secs*/ 1).saturating_sub(self.delay);
+            self.is_active = (false, Instant::now() + backoff);
         }
     }
 
     async fn wait_for_unloading_trigger(&mut self) -> bool {
         loop {
-            self.sync_receiver_values();
-            let unloading_target = self.unloading_target();
+            let unloading_target = self.unloading_target().map(|(target, _)| target);
             if let Some(target) = unloading_target
                 && target <= Instant::now()
             {
@@ -177,7 +179,7 @@ impl UnloadingState {
             }
             let unloading_sleep = async {
                 if let Some(target) = unloading_target {
-                    tokio::time::sleep_until(target.into()).await;
+                    tokio::time::sleep_until(target).await;
                 } else {
                     futures::future::pending::<()>().await;
                 }
@@ -194,17 +196,15 @@ impl UnloadingState {
                         self.retain_while_away = None;
                     }
                 },
-                changed = self.has_subscribers_rx.changed() => {
+                changed = self.subscribers.changed() => {
                     if changed.is_err() {
                         return false;
                     }
-                    self.sync_receiver_values();
                 },
                 changed = self.thread_status_rx.changed() => {
                     if changed.is_err() {
                         return false;
                     }
-                    self.sync_receiver_values();
                 },
             }
         }
@@ -473,6 +473,34 @@ async fn start_listener(
                 raw_events_enabled,
             } => (true, *connection_ids, *raw_events_enabled),
         };
+        // Child creation notifications run concurrently. Core already knows the ancestry
+        // even when a nested parent's listener has not been installed yet.
+        let mut ancestors = Vec::new();
+        let subscription_policy = if created
+            && is_v2_child
+            && !config_snapshot.ephemeral
+            && let Some(parent) = config_snapshot.parent_thread_id
+        {
+            ancestors.push(parent);
+            // The agent registry retains paths even after a parent loses its resident slot.
+            if let Some(path) = conversation.session_source().get_agent_path()
+                && let Some((mut ancestor, _)) = path.rsplit_once('/')
+            {
+                while let Some((next, _)) = ancestor.rsplit_once('/')
+                    && !next.is_empty()
+                {
+                    if let Ok(id) = conversation.resolve_agent_reference(next).await {
+                        ancestors.push(id);
+                    }
+                    ancestor = next;
+                }
+            }
+            ListenerSubscriptionPolicy::ObserveChild(&ancestors)
+        } else if created {
+            ListenerSubscriptionPolicy::OnlyWhenInstalling
+        } else {
+            ListenerSubscriptionPolicy::Always
+        };
         // Publish the drain receiver before a cold resume can start a replacement.
         let _admission_guard = if created {
             Some(ThreadState::lock_goal_resume(&thread_state).await)
@@ -520,11 +548,6 @@ async fn start_listener(
                 }
             }
         }
-        let subscription_policy = if created {
-            crate::thread_state::ListenerSubscriptionPolicy::OnlyWhenInstalling
-        } else {
-            crate::thread_state::ListenerSubscriptionPolicy::Always
-        };
         let installed = listener_task_context
             .thread_state_manager
             .subscribe_and_install_listener(
@@ -574,15 +597,12 @@ async fn start_listener(
                 },
             )
             .await;
-        let ((listener_command_rx, listener_generation), has_subscribers_rx, attached) =
-            match installed {
-                Ok(Some((Some(listener), has_subscribers_rx, attached))) => {
-                    (listener, has_subscribers_rx, attached)
-                }
-                Ok(Some((None, _, attached))) => return ListenerStartOutcome::Started { attached },
-                Ok(None) => return ListenerStartOutcome::Stale,
-                Err(()) => return ListenerStartOutcome::Rejected,
-            };
+        let ((listener_command_rx, listener_generation), subscribers, attached) = match installed {
+            Ok(Some((Some(listener), subscribers, attached))) => (listener, subscribers, attached),
+            Ok(Some((None, _, attached))) => return ListenerStartOutcome::Started { attached },
+            Ok(None) => return ListenerStartOutcome::Stale,
+            Err(()) => return ListenerStartOutcome::Rejected,
+        };
         drop(pending);
         // A cold V2 resume can install the child's listener before its creation callback runs.
         if created || is_v2_child {
@@ -603,7 +623,7 @@ async fn start_listener(
             listener_generation,
             UnloadingState::new(
                 config.thread_unload_delay,
-                has_subscribers_rx,
+                subscribers,
                 thread_status_rx,
                 retain_while_away,
             ),
@@ -705,14 +725,14 @@ async fn start_listener(
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays
                     // synchronized with the conversation.
-                    let (raw_events_enabled, terminal_summary, stale_terminal) = {
+                    let (raw_events_enabled, terminal_summary, stale_terminal, live_items) = {
                         let mut thread_state = thread_state.lock().await;
                         thread_state.track_current_turn_event(&event.id, &event.msg);
                         let terminal = matches!(event.msg, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
                             .then(|| thread_state.turn_summaries.get(&event.id).cloned().unwrap_or_default());
                         let stale_terminal = terminal.is_some()
                             && thread_state.last_started_turn_id.as_deref().is_some_and(|id| id != event.id);
-                        (thread_state.experimental_raw_events, terminal, stale_terminal)
+                        (thread_state.experimental_raw_events, terminal, stale_terminal, thread_state.live_items.clone())
                     };
                     // Plaintext agent mail is part of the standard transcript,
                     // not a request for the rest of the raw provider stream.
@@ -739,6 +759,7 @@ async fn start_listener(
                         conversation_id,
                     );
 
+                    thread_outgoing.live_items = live_items;
                     if !stale_terminal {
                         thread_outgoing.family_activity.clone_from(&family_activity);
                     }
@@ -766,9 +787,11 @@ async fn start_listener(
                         }
                         mcp_result_ids.push(call.call_id.clone());
                         (mcp_result_ids.len() == THREAD_ITEMS_MAX_LIMIT).then(|| ThreadItemsReadParams {
+                            defer_images: false,
                             thread_id: conversation_id.to_string(),
                             turn_id: mcp_turn_id.clone(),
                             item_ids: std::mem::take(&mut mcp_result_ids),
+                            defer_output: None,
                         })
                     } else {
                         None
@@ -807,25 +830,44 @@ async fn start_listener(
                     let Some(_idle_guard) = idle_guard else {
                         break false;
                     };
-                    if !unloading_state.should_unload_now() {
+                    if unloading_state.due_policy().is_none() {
                         continue;
                     }
                     if matches!(conversation.agent_status().await, AgentStatus::Running) {
                         unloading_state.note_thread_activity_observed();
                         continue;
                     }
-                    {
+                    let policy = {
                         let mut pending_thread_unloads = pending_thread_unloads.lock().await;
                         if pending_thread_unloads.contains_key(&conversation_id) {
                             continue;
                         }
-                        if !unloading_state.should_unload_now() {
+                        let Some(policy) = unloading_state.due_policy() else {
                             continue;
-                        }
+                        };
                         pending_thread_unloads.insert(conversation_id, watch::channel(()).0);
-                    }
+                        policy
+                    };
                     if is_v2_child {
-                        let eviction = thread_manager.try_evict_v2_thread(Arc::clone(&conversation));
+                        let _requests = if policy == ThreadEvictionPolicy::PreserveSessionState {
+                            let requests = conversation.thread_extension_data().get_or_init(tokio::sync::RwLock::<McpRequests>::default);
+                            // Only this listener starts response handlers. Keep delivering
+                            // their queued resolutions while any observer is subscribed.
+                            let pending_responses = {
+                                let state = thread_state.lock().await;
+                                !state.response_tasks.is_empty() || !state.tracked_approvals.is_empty() || !state.shell_guard_requests.is_empty()
+                            };
+                            let guard = requests.try_write_owned();
+                            if pending_responses || guard.is_err() {
+                                pending_thread_unloads.lock().await.remove(&conversation_id);
+                                unloading_state.note_thread_activity_observed();
+                                continue;
+                            }
+                            guard.ok()
+                        } else {
+                            None
+                        };
+                        let eviction = thread_manager.try_evict_v2_thread_with_policy(Arc::clone(&conversation), policy);
                         tokio::pin!(eviction);
                         let result = match tokio::time::timeout(
                             Duration::from_secs(/*secs*/ 10), &mut eviction,
@@ -852,7 +894,7 @@ async fn start_listener(
                         };
                         {
                             let mut pending = pending_thread_unloads.lock().await;
-                            if !thread_state_manager.remove_unsubscribed_listener(
+                            if !thread_state_manager.remove_unowned_listener(
                                 conversation_id, &thread_state, listener_generation,
                             ).await {
                                 pending.remove(&conversation_id);
@@ -934,8 +976,10 @@ async fn start_listener(
                     command,
                 )
             };
-            // Preserve the existing queue for late request resolutions and ordered
-            // notifications until normal listener cancellation or replacement.
+            // The relay no longer holds the runtime. Every recipient, including an
+            // automatic observer, can still be waiting for a late request resolution.
+            unloading_state.relay_only = true;
+            unloading_state.is_active = (false, Instant::now());
             loop {
                 tokio::select! {
                     biased;
@@ -964,7 +1008,7 @@ async fn start_listener(
                                 continue;
                             }
                             let mut pending = pending_thread_unloads.lock().await;
-                            if !unloading_state.should_unload_now() {
+                            if unloading_state.due_policy().is_none() {
                                 continue;
                             }
                             if let Some(existing) = pending.get(&conversation_id) {
@@ -976,7 +1020,7 @@ async fn start_listener(
                                     _ = completion.changed() => continue,
                                 }
                             }
-                            if !thread_state_manager.remove_unsubscribed_listener(
+                            if !thread_state_manager.remove_unowned_listener(
                                 conversation_id, &thread_state, listener_generation,
                             ).await {
                                 break;
@@ -1153,11 +1197,14 @@ async fn handle_thread_listener_command(
             let subscribers = thread_state_manager
                 .subscribed_connection_ids(conversation_id)
                 .await;
-            let outgoing = ThreadScopedOutgoingMessageSender::new(
+            let mut outgoing = ThreadScopedOutgoingMessageSender::new(
                 Arc::clone(outgoing),
                 subscribers,
                 conversation_id,
             );
+            outgoing
+                .live_items
+                .clone_from(&thread_state.lock().await.live_items);
             complete_command_execution_item(
                 &conversation_id,
                 turn_id,
@@ -1203,7 +1250,7 @@ async fn handle_pending_thread_resume_request(
     replays: &mut JoinSet<()>,
     mut pending: crate::thread_state::PendingThreadResumeRequest,
 ) {
-    let (active_turn_metadata, mut active_turn, active_page_params) = {
+    let (active_turn_metadata, mut active_turn, active_page_params, mut unfinished) = {
         let state = thread_state.lock().await;
         let active_page_params = pending.initial_turns_page.as_ref().filter(|params| {
             pending
@@ -1229,6 +1276,11 @@ async fn handle_pending_thread_resume_request(
             state.active_turn_metadata_snapshot(),
             active_turn,
             active_page_params,
+            state
+                .live_items
+                .as_ref()
+                .map(|items| items.snapshot())
+                .unwrap_or_default(),
         )
     };
     if let Some(store) = pending.resume_cursor_store.as_deref()
@@ -1246,6 +1298,10 @@ async fn handle_pending_thread_resume_request(
             return;
         }
     }
+    if let Some(turn) = &mut active_turn {
+        crate::live_items::overlay(turn, &unfinished);
+    }
+    let active_id = active_turn.as_ref().map(|turn| turn.id.clone());
     tracing::debug!(
         thread_id = %conversation_id,
         request_id = ?pending.request_id,
@@ -1332,7 +1388,19 @@ async fn handle_pending_thread_resume_request(
     if pending.initial_turns_page.is_none() {
         initial_turns_page = None;
     }
+    // The forwarded event ID may differ from the inline review's persisted turn ID.
+    if let Some(active_id) = active_id {
+        for turn in thread
+            .turns
+            .iter()
+            .chain(initial_turns_page.iter().flat_map(|page| &page.data))
+            .filter(|turn| turn.id == active_id)
+        {
+            unfinished.retain(|start| !turn.items.iter().any(|item| item.id() == start.item.id()));
+        }
+    }
     if pending.redact_resume_payloads {
+        unfinished.retain_mut(|start| retain_redacted_resume_item(&mut start.item));
         redact_thread_resume_payloads(&mut thread.turns);
         if let Some(initial_turns_page) = initial_turns_page.as_mut() {
             redact_thread_resume_payloads(&mut initial_turns_page.data);
@@ -1363,23 +1431,21 @@ async fn handle_pending_thread_resume_request(
         }
     }
 
-    let (turns_backwards_cursor, items_backwards_cursor) = if let Some(thread_store) =
-        pending.resume_cursor_store.as_ref()
-    {
-        match super::thread_processor::ThreadRequestProcessor::paginated_resume_backwards_cursors(
+    let history_head = if let Some(thread_store) = pending.resume_cursor_store.as_ref() {
+        match super::thread_processor::ThreadRequestProcessor::read_history_head(
             thread_store.as_ref(),
             conversation_id,
         )
         .await
         {
-            Ok(cursors) => cursors,
+            Ok(history_head) => history_head,
             Err(error) => {
                 outgoing.send_error(request_id, error).await;
                 return;
             }
         }
     } else {
-        (None, None)
+        ThreadHistoryHead::default()
     };
 
     let config_snapshot = pending.config_snapshot;
@@ -1428,15 +1494,29 @@ async fn handle_pending_thread_resume_request(
         reasoning_effort,
         multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
         initial_turns_page,
-        turns_backwards_cursor,
-        items_backwards_cursor,
+        turns_backwards_cursor: history_head.turns_backwards_cursor,
+        items_backwards_cursor: history_head.items_backwards_cursor,
+        items_revision: history_head.items_revision,
     };
     // Retire the previous replay before the new response can reach this client.
     // The connection retains the receipt for any write already queued.
-    let stopped = thread_state_manager
+    let mut stopped = thread_state_manager
         .begin_resume_replay(conversation_id, connection_id)
         .await;
     outgoing.send_response(request_id, response).await;
+    if let Some(stop) = &mut stopped {
+        let recipients = [connection_id];
+        for item in unfinished {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => return,
+                () = outgoing.send_server_notification_to_connections(
+                    &recipients,
+                    ServerNotification::ItemStarted(item),
+                ) => {}
+            }
+        }
+    }
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.
     if let Some(token_usage_turn_id) = token_usage_turn_id {
@@ -1624,9 +1704,11 @@ async fn read_evicted_items(
     ids: &[HistoryItemId<'_>],
 ) -> Result<codex_app_server_protocol::ThreadItemsReadResponse, JSONRPCErrorError> {
     let params = ThreadItemsReadParams {
+        defer_images: false,
         thread_id: thread_id.to_string(),
         turn_id: turn_id.to_owned(),
         item_ids: ids.iter().map(|id| id.0.to_string()).collect(),
+        defer_output: None,
     };
     ThreadRequestProcessor::read_thread_items(store, params).await
 }

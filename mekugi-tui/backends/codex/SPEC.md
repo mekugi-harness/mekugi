@@ -18,12 +18,10 @@
 - `backends/codex/binding` decodes native notifications, items, transcripts, history, static
   transparent JS tool invocations, execution outcomes, and native-trace receipts into neutral
   values without executing effects or substituting printed output for host provenance.
-- `backends/codex/responses` owns Responses envelopes, connection-local history, and stream framing
-  under [Responses transport](../../../docs/contracts/responses-transport.md).
-- `backends/codex/messagehistory` shares Codex's `history.jsonl` with stock locking/retention.
-- Native runtime enforces JavaScript-only mode (`code_mode_only`), owns V2 collaboration/waits
-  ([coordination contract](../../../docs/contracts/coordination.md)), and owns demand-read
-  launch-local `featureUse/read` counters.
+- Native runtime enforces JavaScript-only mode (`code_mode_only`), owns Responses transport
+  ([Responses transport](../../../docs/contracts/responses-transport.md)) and V2
+  collaboration/waits ([coordination contract](../../../docs/contracts/coordination.md)), and owns
+  demand-read launch-local `featureUse/read` counters.
 
 ### Native shell hooks and approvals
 
@@ -42,10 +40,3 @@
 - User text, assistant prose, images, stored history, UI, and evidence consumers retain originals.
   Appending input preserves projected prefixes; reset/removal restores literals. Net saved
   bytes/estimated tokens report via native FeatureUse.
-
-### Retained rollout evidence
-
-- `backends/codex/rollout` reads plain and Zstandard-compressed rollouts with regular-file/identity
-  validation (no named-pipe blocking, 64 KiB metadata bound, 8 MiB tail for context/resume
-  settings, 64 MiB limit for offline inspection/replay, 100k-entry thread discovery cap under
-  `$CODEX_HOME/{sessions,archived_sessions}`). Reads never resume threads or replay effects.

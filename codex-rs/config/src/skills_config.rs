@@ -39,6 +39,10 @@ pub struct ScopedSkillsConfig {
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct SkillsConfig {
+    /// How to list plugin skills. Defaults to the original per-skill rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_layout: Option<SkillCatalogLayout>,
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled: Option<BundledSkillsConfig>,
 
@@ -60,6 +64,18 @@ pub struct SkillsConfig {
 pub struct BundledSkillsConfig {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+}
+
+/// Local presentation only: this does not enable skills or change how to read them.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillCatalogLayout {
+    #[default]
+    Legacy,
+    /// One description per plugin, with complete read routes for each visible skill.
+    Descriptions,
+    /// Also show child names when the catalog budget permits.
+    DescriptionsAndNames,
 }
 
 impl Default for BundledSkillsConfig {

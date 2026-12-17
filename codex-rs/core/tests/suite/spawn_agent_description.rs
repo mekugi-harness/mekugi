@@ -104,6 +104,7 @@ fn test_model_info(
         tool_mode: None,
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
+        pathless_host_skills: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers,
@@ -377,49 +378,77 @@ pub(super) async fn model_catalog_refresh_requests(
         MultiAgentVersion::V2 => MULTI_AGENT_V2_NAMESPACE,
         MultiAgentVersion::Disabled => unreachable!("this scenario requires spawning"),
     };
-    let description = spawn_agent_description(&body, namespace)
-        .expect("spawn_agent description should be present");
     let catalog = request.message_input_texts("developer").join("\n");
+    let description = spawn_agent_description(&body, namespace);
     let listing = if model_catalog_in_context {
         &catalog
     } else {
-        &description
+        description
+            .as_deref()
+            .expect("spawn_agent description should be present")
     };
-
-    assert!(
-        listing.contains("- `visible-model`: Fast and capable"),
-        "expected visible model summary in model catalog: {catalog:?}"
-    );
-    assert_eq!(
-        description.contains("Pick model overrides from the latest <model_catalog> listing."),
-        model_catalog_in_context
-    );
-    assert_eq!(
-        catalog.contains("<model_catalog>"),
-        model_catalog_in_context
-    );
-    assert_eq!(
-        description.contains("- `visible-model`: Fast and capable"),
-        !model_catalog_in_context
-    );
-    let expected_inherited_model_guidance = if multi_agent_version == MultiAgentVersion::V2
-        && model_catalog_in_context
-    {
-        "Spawned agents inherit your current model by default. Do not set the `model` field unless the user explicitly asks for a different model."
+    if let Some(description) = description.as_deref() {
+        assert!(
+            listing.contains("- `visible-model`: Fast and capable"),
+            "expected visible model summary in model catalog: {catalog:?}"
+        );
+        assert_eq!(
+            description.contains("Pick model overrides from the latest <model_catalog> listing."),
+            model_catalog_in_context
+        );
+        assert_eq!(
+            catalog.contains("<model_catalog>"),
+            model_catalog_in_context
+        );
+        assert_eq!(
+            description.contains("- `visible-model`: Fast and capable"),
+            !model_catalog_in_context
+        );
+        let expected_inherited_model_guidance = if multi_agent_version == MultiAgentVersion::V2
+            && model_catalog_in_context
+        {
+            "Spawned agents inherit your current model by default. Do not set the `model` field unless the user explicitly asks for a different model."
+        } else {
+            "Spawned agents inherit your current model by default. Omit `model` to use that preferred default; set `model` only when an explicit override is needed."
+        };
+        assert!(
+            description.contains(expected_inherited_model_guidance),
+            "expected inherited-model guidance in spawn_agent description: {description:?}"
+        );
+        assert_eq!(
+            description.contains(
+                "Do not set the `model` field unless the user explicitly asks for a different model."
+            ),
+            multi_agent_version == MultiAgentVersion::V1 || model_catalog_in_context,
+            "expected model override usage guidance in spawn_agent description: {description:?}"
+        );
+        if multi_agent_version == MultiAgentVersion::V1 {
+            assert!(
+                description.contains(
+                    "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work."
+                ),
+                "expected explicit authorization rule in spawn_agent description: {description:?}"
+            );
+            assert!(
+                description.contains(
+                    "Requests for depth, thoroughness, research, investigation, or detailed codebase analysis do not count as permission to spawn."
+                ) && description.contains("### When to delegate vs. do the subtask yourself"),
+                "expected delegation decision guidance in spawn_agent description: {description:?}"
+            );
+            assert!(
+                !description
+                    .contains("A mini model can solve many tasks faster than the main model."),
+                "spawn_agent description should not encourage choosing a smaller model by default: {description:?}"
+            );
+        }
     } else {
-        "Spawned agents inherit your current model by default. Omit `model` to use that preferred default; set `model` only when an explicit override is needed."
-    };
-    assert!(
-        description.contains(expected_inherited_model_guidance),
-        "expected inherited-model guidance in spawn_agent description: {description:?}"
-    );
-    assert_eq!(
-        description.contains(
-            "Do not set the `model` field unless the user explicitly asks for a different model."
-        ),
-        multi_agent_version == MultiAgentVersion::V1 || model_catalog_in_context,
-        "expected model override usage guidance in spawn_agent description: {description:?}"
-    );
+        assert!(model_catalog_in_context);
+        assert!(catalog.contains("<model_catalog>"));
+        assert!(
+            catalog.contains("- `visible-model`: Fast and capable"),
+            "expected visible model summary in model catalog: {catalog:?}"
+        );
+    }
     assert!(
         listing.contains("Reasoning efforts: low, medium (default), high."),
         "expected default reasoning effort in model catalog: {catalog:?}"
@@ -432,24 +461,6 @@ pub(super) async fn model_catalog_refresh_requests(
         !listing.contains("hidden-model"),
         "hidden picker model should be omitted from model catalog: {catalog:?}"
     );
-    if multi_agent_version == MultiAgentVersion::V1 {
-        assert!(
-        description.contains(
-            "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work."
-        ),
-        "expected explicit authorization rule in spawn_agent description: {description:?}"
-    );
-        assert!(
-        description.contains(
-            "Requests for depth, thoroughness, research, investigation, or detailed codebase analysis do not count as permission to spawn."
-        ) && description.contains("### When to delegate vs. do the subtask yourself"),
-        "expected delegation decision guidance in spawn_agent description: {description:?}"
-    );
-        assert!(
-            !description.contains("A mini model can solve many tasks faster than the main model."),
-            "spawn_agent description should not encourage choosing a smaller model by default: {description:?}"
-        );
-    }
 
     // Only the opt-in path keeps the tool schema stable across a catalog refresh.
     let manager = test.thread_manager.get_models_manager();

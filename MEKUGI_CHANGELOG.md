@@ -15,7 +15,7 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
-- The native workspace targets the 0.177.1 model client contract for GPT-6.3
+- The native workspace targets the 0.178.0 model client contract for GPT-6.3
   Astra. This version drives catalog discovery, cache compatibility and request
   metadata; it is distinct from the full source import baseline above.
   The runtime recognizes the stream's buffering-release event and estimates
@@ -291,6 +291,13 @@ git diff rust-v0.173.0 HEAD
   report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
   sources through the same native acquisition path.
+- User prompts exceeding 256 bytes (when the turn has environments and is not a
+  basic/Guardian source) are spilled natively at admission to
+  `$SESSION_TMP/user_messages/` while retaining verbatim user text across
+  `ResponseItem`, `RetainedContext`, thread metadata, and context resets. Model
+  requests project a `[Verbatim user message saved at @...]` note in `user`
+  role, and `ThreadItem` `userMessage` adds nullable `spilledPath` (`null`
+  when unspilled or absent in older items).
 - Experimental `thread/compact/start.mode` can replace active work or queue
   compaction until idle. After a successful compact the runtime resumes the
   interrupted turn if no queued draft takes precedence. Existing compact and
@@ -497,6 +504,7 @@ git diff rust-v0.173.0 HEAD
 
 | Release | Fork commit |
 | --- | --- |
+| `rust-v0.178.0` | `e1b4096e76` (retained changes) |
 | `rust-v0.173.0` | `69d3534579` |
 | `rust-v0.172.0` | `08d4ba3328` |
 | `rust-v0.171.0` | `221fbc5eed` |

@@ -1224,7 +1224,7 @@ impl CodexThread {
         let history = self.session.clone_history().await;
         let tool_call = history.raw_items().next_back().cloned().ok_or_else(|| {
             CodexErr::InvalidRequest(
-                "expected a final plaintext exec_command, request_permissions, or MCP call".into(),
+                "expected a final plaintext exec_command, request_permissions, native agent, or MCP call".into(),
             )
         })?;
         crate::guardian::review_tool_call(&self.session, history, &tool_call, cancellation).await
@@ -1838,6 +1838,13 @@ impl CodexThread {
     }
 
     pub async fn increment_out_of_band_elicitation_count(&self) -> CodexResult<i64> {
+        // Publish the pause before idle eviction can inspect this runtime.
+        let _pin = self
+            .session
+            .services
+            .local_agent_runtime
+            .pin_v2_residency(self)
+            .await?;
         let mut elicitations = self.out_of_band_elicitations.lock().await;
         let incremented = elicitations.count.checked_add(1).ok_or_else(|| {
             CodexErr::Fatal("out-of-band elicitation count overflowed".to_string())

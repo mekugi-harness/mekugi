@@ -1,23 +1,70 @@
 //! Immutable, policy-checked skill catalogs captured for one step.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::HostSkillsSnapshot;
 use crate::aliases::SkillCatalogAliases;
 use crate::catalog::SkillAuthority;
 use crate::catalog::SkillCatalog;
+use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillSourceKind;
 use crate::catalog::merge_catalogs;
+use codex_extension_api::ExtensionData;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
 /// Fully prepared before tool construction; retained unchanged by all step consumers.
-#[derive(Debug)]
 pub(crate) struct SkillsStepState {
     pub(crate) discovery_v2: bool,
     pub(crate) tools_enabled: bool,
     pub(crate) catalog: SkillStepCatalog,
     pub(crate) host_catalog: Option<SkillCatalog>,
+    pub(crate) host_reads: Option<HostReads>,
     pub(crate) cloud_status: CatalogStatus,
     pub(crate) config: crate::SkillsExtensionConfig,
+}
+
+impl SkillsStepState {
+    pub(crate) fn pathless_host_skills(&self, step_store: &ExtensionData) -> bool {
+        self.host_reads.is_some() && step_store.get::<crate::PathlessHostSkills>().is_some()
+    }
+
+    /// Disambiguate only the copy rendered to the model; original package identities stay intact.
+    pub(crate) fn apply_host_read_names(&self, catalog: &mut SkillCatalog) {
+        let mut taken: HashSet<&str> = self
+            .catalog
+            .merged
+            .entries
+            .iter()
+            .filter(|entry| entry.is_model_visible())
+            .flat_map(|entry| [entry.name.as_str(), crate::tools::listed_name(&entry.name)])
+            .collect();
+        let mut ambiguous = HashSet::new();
+        for entry in catalog
+            .entries
+            .iter()
+            .filter(|entry| entry.is_model_visible())
+        {
+            if !taken.insert(entry.name.as_str()) {
+                ambiguous.insert(entry.name.clone());
+            }
+        }
+        drop(taken);
+        for entry in &mut catalog.entries {
+            if entry.authority.kind == SkillSourceKind::Host
+                && (ambiguous.contains(&entry.name) || entry.reserved_read_name())
+            {
+                entry.host_read_name = Some(entry.read_locator());
+            }
+        }
+    }
+}
+
+pub(crate) struct HostReads {
+    pub(crate) runtime: Arc<crate::HostSkillsRead>,
+    pub(crate) snapshot: Arc<HostSkillsSnapshot>,
 }
 
 /// Policy-checked, enabled skill routes for one step. Hidden skills remain explicitly readable.
@@ -73,26 +120,32 @@ impl SkillStepCatalog {
         }
     }
 
+    pub(crate) fn entries_for(
+        &self,
+        authority: SkillToolAuthoritySelector,
+    ) -> impl Iterator<Item = &SkillCatalogEntry> + Clone {
+        self.merged
+            .entries
+            .iter()
+            .filter(move |entry| authority.matches(&entry.authority))
+    }
+
+    pub(crate) fn warnings_for(&self, authority: SkillToolAuthoritySelector) -> &[String] {
+        match authority {
+            SkillToolAuthoritySelector::Cloud => self.cloud_warnings.as_deref().unwrap_or_default(),
+            SkillToolAuthoritySelector::Executor => &self.executor_warnings,
+        }
+    }
+
     /// Selects one authority from the prepared catalog without consulting thread state.
     pub(crate) fn select_from_catalog(
         &self,
         authority: SkillToolAuthoritySelector,
     ) -> SkillCatalog {
-        let entries = self
-            .merged
-            .entries
-            .iter()
-            .filter(|entry| authority.matches(&entry.authority))
-            .cloned()
-            .collect();
-        let warnings = match authority {
-            SkillToolAuthoritySelector::Cloud => self.cloud_warnings.clone().unwrap_or_default(),
-            SkillToolAuthoritySelector::Executor => self.executor_warnings.clone(),
-        };
         SkillCatalog {
             is_partial: self.merged.is_partial,
-            entries,
-            warnings,
+            entries: self.entries_for(authority).cloned().collect(),
+            warnings: self.warnings_for(authority).to_vec(),
         }
     }
 }
@@ -104,12 +157,18 @@ pub(crate) enum SkillToolAuthoritySelector {
     Executor,
 }
 
+impl From<SkillToolAuthoritySelector> for SkillSourceKind {
+    fn from(selector: SkillToolAuthoritySelector) -> Self {
+        match selector {
+            SkillToolAuthoritySelector::Cloud => Self::Cloud,
+            SkillToolAuthoritySelector::Executor => Self::Executor,
+        }
+    }
+}
+
 impl SkillToolAuthoritySelector {
     pub(crate) fn matches(self, authority: &SkillAuthority) -> bool {
-        match self {
-            Self::Cloud => authority.kind == SkillSourceKind::Cloud,
-            Self::Executor => authority.kind == SkillSourceKind::Executor,
-        }
+        authority.kind == SkillSourceKind::from(self)
     }
 }
 

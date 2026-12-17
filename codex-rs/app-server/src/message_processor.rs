@@ -184,7 +184,7 @@ pub(crate) struct MessageProcessor {
 
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
-    disconnect: CancellationToken,
+    pub(crate) disconnect: CancellationToken,
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
     pub(crate) origin: crate::transport::ConnectionOrigin,
     pub(crate) mcp_event_streams: McpEventStreams,
@@ -413,7 +413,6 @@ impl MessageProcessor {
         let thread_list_state_permit = Arc::new(ThreadListState::default());
         let request_serialization_queues = RequestSerializationQueues::default();
         let config_processor = ConfigRequestProcessor::new(
-            outgoing.clone(),
             config_manager.clone(),
             thread_manager.clone(),
             Arc::clone(&model_catalog),
@@ -1180,11 +1179,11 @@ impl MessageProcessor {
             ClientRequest::ConfigBatchWrite { params, .. } => {
                 self.config_processor.batch_write(params).await.map(Some)
             }
-            ClientRequest::ExperimentalFeatureEnablementSet { params, .. } => {
-                self.config_processor
-                    .experimental_feature_enablement_set(request_id.clone(), params)
-                    .await
-            }
+            ClientRequest::ExperimentalFeatureEnablementSet { params, .. } => self
+                .config_processor
+                .set_experimental_feature_enablement(params)
+                .await
+                .map(|response| Some(response.into())),
             ClientRequest::RemoteControlEnable { params, .. } => self
                 .remote_control_processor
                 .enable(
@@ -1675,13 +1674,12 @@ impl MessageProcessor {
                 let response = self
                     .search_processor
                     .fuzzy_file_search(
+                        connection_id,
+                        &session.disconnect,
                         codex_app_server_protocol::FuzzyFileSearchParams {
                             query,
                             roots: vec![workspace],
-                            cancellation_token: Some(format!(
-                                "thread-files:{:?}:{}",
-                                request_id.connection_id, params.thread_id,
-                            )),
+                            cancellation_token: Some(format!("thread-files:{}", params.thread_id)),
                         },
                         mode,
                     )
@@ -1715,7 +1713,9 @@ impl MessageProcessor {
                 self.thread_processor.thread_read_state_update(params).await
             }
             ClientRequest::ThreadTurnsList { params, .. } => {
-                self.thread_processor.thread_turns_list(params).await
+                self.thread_processor
+                    .thread_turns_list(params, session.experimental_api_enabled())
+                    .await
             }
             ClientRequest::ThreadItemsList { params, .. } => {
                 self.thread_processor
@@ -1724,6 +1724,9 @@ impl MessageProcessor {
             }
             ClientRequest::ThreadItemsRead { params, .. } => {
                 self.thread_processor.thread_items_read(params).await
+            }
+            ClientRequest::ThreadImageRead { params, .. } => {
+                self.thread_processor.thread_image_read(params).await
             }
             ClientRequest::ThreadShellCommand { params, .. } => {
                 self.thread_processor.thread_shell_command(params).await
@@ -1871,7 +1874,9 @@ impl MessageProcessor {
                 self.turn_processor.thread_inject_items(params).await
             }
             ClientRequest::TurnSteer { params, .. } => {
-                self.turn_processor.turn_steer(&request_id, params).await
+                self.turn_processor
+                    .turn_steer(&request_id, params, &self.thread_processor.background_tasks)
+                    .await
             }
             ClientRequest::TurnSettingsUpdate { params, .. } => {
                 self.turn_processor.turn_settings_update(params).await
@@ -2059,7 +2064,12 @@ impl MessageProcessor {
             }
             ClientRequest::FuzzyFileSearch { params, .. } => self
                 .search_processor
-                .fuzzy_file_search(params, FuzzyFileSearchMode::ExplicitRoots)
+                .fuzzy_file_search(
+                    connection_id,
+                    &session.disconnect,
+                    params,
+                    FuzzyFileSearchMode::ExplicitRoots,
+                )
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::FuzzyFileSearchSessionStart { params, .. } => self

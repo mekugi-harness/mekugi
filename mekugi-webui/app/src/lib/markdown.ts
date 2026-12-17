@@ -124,6 +124,10 @@ function createMarkdown(breaks: boolean) {
     return defaultLinkOpen(tokens, i, options, env, self);
   };
 
+  // Keep the table's native column sizing. Only its wrapper scrolls on narrow panes.
+  instance.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n';
+  instance.renderer.rules.table_close = () => "</table></div>\n";
+
   // Images become links, so opening a recording never fetches from the hosts it names.
   instance.renderer.rules.image = (tokens, i) => {
     const src = String(tokens[i].attrGet("src") ?? "");

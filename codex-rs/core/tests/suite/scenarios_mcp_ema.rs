@@ -342,7 +342,6 @@ http_headers = {{ Authorization = "Bearer ordinary-access" }}
             }
         })
         .with_model_info_override("gpt-6-astra", |model| {
-            model.tool_mode = Some(ToolMode::Direct);
             model.use_responses_lite = false;
             model.supports_search_tool = false;
         })
@@ -545,17 +544,17 @@ http_headers = {{ Authorization = "Bearer ordinary-access" }}
         assert_eq!(request.server_name, "enterprise");
         assert_eq!(mock.requests().len(), 1, "the tool must wait for approval");
         let request_to_model = mock.single_request();
+        let exec_description = request_to_model.body_json()["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|tool| tool["name"] == "exec"))
+            .and_then(|tool| tool["description"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         assert_eq!(
             (
-                request_to_model
-                    .tool_by_name("mcp__enterprise", "calendar_create_event")
-                    .is_some(),
-                request_to_model
-                    .tool_by_name("mcp__enterprise", "calendar_list_events")
-                    .is_some(),
-                request_to_model
-                    .tool_by_name("mcp__ordinary", "calendar_create_event")
-                    .is_some(),
+                exec_description.contains("mcp__enterprise__calendar_create_event"),
+                exec_description.contains("mcp__enterprise__calendar_list_events"),
+                exec_description.contains("mcp__ordinary__calendar_create_event"),
             ),
             (false, true, true),
         );

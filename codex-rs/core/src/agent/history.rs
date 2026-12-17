@@ -559,6 +559,15 @@ pub(super) async fn prepare_forked_history(
                 "You are now a newly spawned child agent. The preceding conversation is inherited parent context. Follow your own role, identity, and task below; earlier identities, tasks, and action-specific approvals belong to your ancestors. Inherited tool calls are historical records; live tool sessions and process handles are not inherited. Report your result to your parent.",
             )).into(),
         ));
+        if config
+            .features
+            .enabled(codex_features::Feature::ChildReplySummary)
+        {
+            let guidance = ContextualUserFragment::into(DeveloperInstructions::new(
+                crate::mekugi_guidance::CHILD_REPLY_SUMMARY,
+            ));
+            forked_rollout_items.push(RolloutItem::ResponseItem(guidance.into()));
+        }
     }
     // Full forks reuse the parent's reference context instead of rebuilding it. If that
     // context omitted the parent's developer fragment, append the child's override so its

@@ -861,12 +861,11 @@ func TestConnectorRejectsLocalDaemonStatusEndpoint(t *testing.T) {
 	}
 }
 
-func TestConnectorSpillsLargeUserMessages(t *testing.T) {
+func TestConnectorForwardsLargeUserMessagesUntouched(t *testing.T) {
 	socket := rpcUpstream(t, func(conn *websocket.Conn) {
 		echo(t, conn)
 	})
-	// Spills follow TMPDIR. Set it after the upstream socket exists: under a
-	// long test directory the socket path exceeds macOS's sun_path limit.
+	// Ensure no connector-side spill files are written under TMPDIR.
 	tmpRoot := t.TempDir()
 	t.Setenv("TMPDIR", tmpRoot)
 	c, tokenPath := connect(t, socket, "https://ui.example")
@@ -888,38 +887,11 @@ func TestConnectorSpillsLargeUserMessages(t *testing.T) {
 		{"thread/queue/add", ""},
 	} {
 		msg := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{"threadId":"thr-web","input":[{"type":"text","text":%q}]%s}}`, i+2, tc.method, large, tc.extra)
-		got := exchange(t, conn, msg)
-		var echoed struct {
-			Params struct {
-				Input []struct {
-					Type         string `json:"type"`
-					Text         string `json:"text"`
-					TextElements []struct {
-						Placeholder string `json:"placeholder"`
-					} `json:"text_elements"`
-				} `json:"input"`
-			} `json:"params"`
-		}
-		if err := json.Unmarshal([]byte(got), &echoed); err != nil {
-			t.Fatalf("%s: unmarshal echoed request: %v", tc.method, err)
-		}
-		if len(echoed.Params.Input) != 1 || !strings.HasPrefix(echoed.Params.Input[0].Text, "@") {
-			t.Fatalf("%s: expected spilled @path attachment, got %s", tc.method, got)
-		}
-		path := strings.TrimPrefix(echoed.Params.Input[0].Text, "@")
-		wantDir := filepath.Join(tmpRoot, "mekugi-session-thr-web", "user_messages")
-		if filepath.Dir(path) != wantDir {
-			t.Fatalf("%s: spill path %q not under %q", tc.method, path, wantDir)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil || string(data) != large {
-			t.Fatalf("%s: spilled file = %q (err=%v)", tc.method, string(data), err)
+		if got := exchange(t, conn, msg); got != msg {
+			t.Fatalf("%s: connector rewrote large user message:\ngot:  %s\nwant: %s", tc.method, got, msg)
 		}
 	}
-
-	// /btw turns send environments: [] and must stay inline.
-	btwMsg := fmt.Sprintf(`{"jsonrpc":"2.0","id":10,"method":"turn/start","params":{"threadId":"thr-btw","environments":[],"input":[{"type":"text","text":%q}]}}`, large)
-	if got := exchange(t, conn, btwMsg); got != btwMsg {
-		t.Fatalf("/btw request should stay inline, got %s", got)
+	if _, err := os.Stat(filepath.Join(tmpRoot, "mekugi-session-thr-web")); !os.IsNotExist(err) {
+		t.Fatalf("expected connector not to create session tmp spill dir, stat err=%v", err)
 	}
 }

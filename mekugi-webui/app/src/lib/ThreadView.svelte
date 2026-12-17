@@ -1,6 +1,6 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
@@ -14,7 +14,7 @@
   import type { Machine } from "./hub.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
-  import Path from "./Path.svelte";
+  import * as DialogPrimitive from "./ui/dialog";
   import { preferences } from "./preferences.svelte";
   import Prompt from "./Prompt.svelte";
   import type { Entry, ThreadForkResponse } from "./protocol";
@@ -27,13 +27,11 @@
   import Transcript from "./Transcript.svelte";
   import { errorText } from "./transport";
   import Alert from "./ui/Alert.svelte";
-  import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
   import Dot from "./ui/Dot.svelte";
   import Field from "./ui/Field.svelte";
-  import Popover from "./ui/Popover.svelte";
-  import { Separator } from "./ui/separator";
+  import SessionTitle from "./SessionTitle.svelte";
   import { input as inputStyle } from "./ui/styles";
   import { open, show, view } from "./view.svelte";
 
@@ -55,6 +53,9 @@
 
   let selectedQuestion = $state<string>();
   let panel = $state<"agents" | "changes" | "details" | undefined>();
+  let inspectorHeader = $state<HTMLElement>();
+  let dock = $state<HTMLElement>();
+  let inspectorOpener: HTMLElement | undefined;
   let selectedEntry = $state<Entry | undefined>();
   let selectedLink = $state<DetailLink>();
   let focusChangePath = $state<string>();
@@ -66,7 +67,10 @@
   let forkError = $state<string>();
   let forking = $state(false);
   let wall = $state(Date.now());
-  let narrow = $state(false);
+  // Measure before the dock consumes space so toggling it cannot change its own breakpoint.
+  let paneWidth = $state(0);
+  const narrow = $derived(paneWidth < 928);
+  const phone = new MediaQuery("(width < 40rem)");
   let composer = $state<ReturnType<typeof Composer>>();
 
   type OneOff = { thread: string; initial?: InitialInput; firstTurn?: string };
@@ -81,15 +85,6 @@
   const stream = $derived(streams.current);
 
   $effect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(max-width: 68.74rem)");
-    const sync = () => (narrow = mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  });
-
-  $effect(() => {
     const timer = setInterval(() => (wall = Date.now()), 1000);
     return () => clearInterval(timer);
   });
@@ -102,6 +97,7 @@
       const side = showingSide ? oneOff : undefined;
       semantic.connect(thread, owner, main);
       streams.connect(thread, owner, (side?.initial ?? initial)?.started, side?.firstTurn);
+      inspectorOpener = undefined;
       selectedEntry = undefined;
       selectedLink = undefined;
       renameOpen = false;
@@ -293,7 +289,33 @@
     check: (paths) => commandFiles?.check(paths),
   });
 
-  function openChanges(paths: string[] = []) {
+  function showInspector(next: NonNullable<typeof panel>, from = document.activeElement) {
+    if (!narrow && from instanceof HTMLElement && !dock?.contains(from)) {
+      inspectorOpener = from === document.body ? undefined : from;
+    }
+    panel = next;
+  }
+
+  async function closeInspector() {
+    const closing = panel;
+    const restore = dock?.contains(document.activeElement);
+    const opener = inspectorOpener;
+    inspectorOpener = undefined;
+    panel = undefined;
+    if (!closing || !restore) return;
+    await tick();
+    if (panel || !inspectorHeader?.isConnected) return;
+    if (opener?.isConnected && opener.getClientRects().length)
+      opener.focus({ preventScroll: true });
+    if (document.activeElement === document.body) {
+      const target =
+        inspectorHeader.querySelector<HTMLButtonElement>(`[data-inspector-trigger="${closing}"]`) ??
+        inspectorHeader.querySelector<HTMLButtonElement>('[data-inspector-trigger="agents"]');
+      target?.focus();
+    }
+  }
+
+  function openChanges(paths: string[] = [], from?: HTMLElement) {
     let clearedCaller = false;
     if (paths.length && stream.reviewCaller && !resolveChangePath(paths, true)) {
       stream.selectChangeCaller("");
@@ -301,7 +323,7 @@
     }
     focusChangePath = resolveChangePath(paths) ?? paths[0];
     const opening = panel !== "changes";
-    panel = "changes";
+    showInspector("changes", from);
     if (opening && !clearedCaller) stream.refreshChanges();
   }
 
@@ -315,13 +337,13 @@
     }
     selectedEntry = entry;
     selectedLink = undefined;
-    panel = "details";
+    showInspector("details");
   }
 
   setContext(detailLinks, (link: DetailLink) => {
     selectedEntry = undefined;
     selectedLink = link;
-    panel = "details";
+    showInspector("details");
   });
 
   function addReference(text: string, description: string, source: string): boolean {
@@ -329,6 +351,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === "h") {
@@ -344,7 +367,8 @@
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === ".") {
       event.preventDefault();
-      panel = panel ? undefined : "agents";
+      if (panel) void closeInspector();
+      else showInspector("agents");
     }
   }
 
@@ -443,9 +467,11 @@
         ? 0
         : event.key === "End"
           ? tabs.length - 1
-          : event.key === "ArrowRight" || event.key === "ArrowLeft"
-            ? 1 - current
-            : -1;
+          : event.key === "ArrowRight"
+            ? (current + 1) % tabs.length
+            : event.key === "ArrowLeft"
+              ? (current + tabs.length - 1) % tabs.length
+              : -1;
     if (next < 0) return;
     event.preventDefault();
     tabs[next]?.focus();
@@ -468,103 +494,98 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet inspectorActions(close?: () => void)}
+  <Button
+    variant="quiet"
+    icon="agents"
+    label="Agents ({stream.roster.agents.length})"
+    title="Agents"
+    tooltip={!close}
+    data-inspector-trigger="agents"
+    aria-pressed={panel === "agents"}
+    onclick={(event) => {
+      close?.();
+      if (panel === "agents") void closeInspector();
+      else showInspector("agents", event.currentTarget);
+    }}
+  >
+    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
+    {#if stream.roster.agents.length > 1}
+      <span class="text-small font-medium tabular-nums max-sm:hidden"
+        >{stream.roster.agents.length}</span
+      >
+    {/if}
+  </Button>
+  <Button
+    variant="quiet"
+    icon="diff"
+    label="Changes"
+    title="Changes"
+    tooltip={!close}
+    data-inspector-trigger="changes"
+    aria-pressed={panel === "changes"}
+    onclick={(event) => {
+      close?.();
+      if (panel === "changes") void closeInspector();
+      else openChanges([], event.currentTarget);
+    }}
+  >
+    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Changes</span>
+    {#if net && (net.Added || net.Removed)}
+      <span class="hidden font-mono text-small font-medium tabular-nums @min-[720px]/chrome:inline">
+        <span class="text-positive">+{net.Added}</span>
+        <span class="text-negative">−{net.Removed}</span>
+      </span>
+    {:else if stream.review?.fileCount}
+      <span class="text-small font-medium tabular-nums max-sm:hidden"
+        >{stream.review.fileCount}</span
+      >
+    {/if}
+  </Button>
+  {#if selectedEntry || selectedLink}
+    <Button
+      variant="quiet"
+      icon="inspector"
+      label="Details"
+      title="Details"
+      tooltip
+      data-inspector-trigger="details"
+      aria-pressed={panel === "details"}
+      onclick={(event) => {
+        close?.();
+        if (panel === "details") void closeInspector();
+        else showInspector("details", event.currentTarget);
+      }}
+    />
+  {/if}
+  {#if session}
+    <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+  {/if}
+{/snippet}
+
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="@container/chrome flex h-13 flex-none items-center gap-2 border-b border-rule/70 px-4 max-sm:h-auto max-sm:flex-wrap max-sm:gap-x-1 max-sm:gap-y-0 max-sm:px-2"
+    bind:this={inspectorHeader}
+    class="@container/chrome flex h-bar flex-none items-center gap-2 border-b border-rule px-4 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
-    <div class="flex min-w-0 flex-1 items-center gap-2">
-      <div class="max-w-[50%] min-w-0 flex-none"><MachineTarget {machine} /></div>
-      <span class="text-control" aria-hidden="true">/</span>
-      <h1 class="min-w-0 truncate text-body font-semibold tracking-[-0.01em]" {title}>
-        {title}
-      </h1>
-      {#if session?.workspace}
-        <span
-          class="hidden max-w-[25%] truncate font-mono text-small text-muted @min-[820px]/chrome:inline"
-        >
-          <Path path={basename(session.workspace)} title={session.workspace} />
-        </span>
-      {/if}
-    </div>
-    <div class="flex min-w-0 flex-none items-center gap-1 max-sm:basis-full max-sm:justify-end">
+    <div class="flex min-w-0 flex-1 items-center gap-2 max-sm:gap-0">
+      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:max-w-none max-sm:flex-1">
+        <MachineTarget {machine} threadTitle={title} />
+      </div>
+      <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
       {#if session}
-        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
-      {/if}
-      {#if machine.connection !== "open" || (session && status)}
-        <div class="flex min-w-0 max-w-52 max-sm:mr-auto">
-          {#if machine.connection !== "open"}
-            <Badge size="chrome" class="max-w-full" title={machine.state.text}>
-              <span class="truncate">{machine.state.text}</span>
-            </Badge>
-          {:else}
-            {@const tone = stream.status.alert
-              ? "alert"
-              : stream.status.running
-                ? "running"
-                : "idle"}
-            <Badge
-              variant={tone === "alert" ? "destructive" : tone === "running" ? "working" : "quiet"}
-              size="chrome"
-              class="max-w-full"
-              title={status}
-            >
-              <Dot {tone} /><span class="truncate">{status}</span>
-            </Badge>
-          {/if}
-        </div>
-      {/if}
-      <Separator orientation="vertical" class="mx-0.5 h-4 bg-rule max-sm:hidden" />
-      <Button
-        variant="quiet"
-        icon="agents"
-        label="Agents ({stream.roster.agents.length})"
-        title="Agents"
-        tooltip
-        aria-pressed={panel === "agents"}
-        onclick={() => (panel = panel === "agents" ? undefined : "agents")}
-      >
-        <span class="text-small font-medium tabular-nums">{stream.roster.agents.length}</span>
-      </Button>
-      <Button
-        variant="quiet"
-        icon="diff"
-        label="Changes"
-        title="Changes"
-        tooltip
-        aria-pressed={panel === "changes"}
-        onclick={() => {
-          const opening = panel !== "changes";
-          panel = opening ? "changes" : undefined;
-          if (opening) stream.refreshChanges();
-        }}
-      >
-        {#if net && (net.Added || net.Removed)}
-          <span class="font-mono text-small font-medium tabular-nums max-sm:hidden">
-            <span class="text-positive">+{net.Added}</span>
-            <span class="text-negative">−{net.Removed}</span>
-          </span>
-        {:else if stream.review?.fileCount}
-          <span class="text-small font-medium tabular-nums max-sm:hidden"
-            >{stream.review.fileCount}</span
-          >
-        {/if}
-      </Button>
-      {#if selectedEntry || selectedLink}
-        <Button
-          variant="quiet"
-          size="sm"
-          aria-pressed={panel === "details"}
-          onclick={() => (panel = panel === "details" ? undefined : "details")}
-        >
-          Details
-        </Button>
-      {/if}
-      {#if session}
-        <Popover label="Session details" icon="info">
+        <SessionTitle {title}>
           {#snippet children(close, visible)}
+            {#if phone.current}
+              <div
+                class="flex flex-wrap items-center justify-between border-b border-rule px-2 py-1"
+              >
+                {@render inspectorActions(close)}
+              </div>
+            {/if}
             <SessionInfo {session} {root} {status} {machine} {visible} alert={stream.status.alert}>
               {#if visible}
                 <SessionFeatures {machine} thread={session.thread} />
@@ -600,7 +621,33 @@
             </div>
             {#if forkError}<Alert class="mx-4 mb-3">{forkError}</Alert>{/if}
           {/snippet}
-        </Popover>
+        </SessionTitle>
+      {:else}
+        <h1 class="min-w-0 truncate text-base font-semibold max-sm:sr-only" {title}>{title}</h1>
+      {/if}
+    </div>
+    <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
+      {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
+        {@const label = machine.connection !== "open" ? machine.state.text : status}
+        <span
+          class={[
+            "mr-1 inline-flex min-w-0 items-center gap-1.5 text-small",
+            machine.connection !== "open" && "max-sm:hidden",
+          ]}
+          title={label}
+        >
+          <Dot
+            tone={machine.connection !== "open"
+              ? machine.state.tone || "warn"
+              : stream.status.alert
+                ? "alert"
+                : "running"}
+          />
+          <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
+        </span>
+      {/if}
+      {#if !phone.current || !session}
+        {@render inspectorActions()}
       {/if}
     </div>
   </header>
@@ -608,7 +655,7 @@
   {#if oneOff}
     {@const conversationTab =
       "min-w-20 rounded-t-control border-b-2 border-transparent px-3 py-1 text-muted transition-colors hover:bg-active hover:text-ink aria-selected:border-accent aria-selected:text-ink max-sm:min-h-11"}
-    <div class="mx-auto flex w-full max-w-column items-center gap-1 px-4 pt-2 max-sm:px-2">
+    <div class="mx-auto flex w-full max-w-column items-center gap-1 px-6 pt-2 max-sm:px-4">
       <div
         role="tablist"
         aria-label="Conversation"
@@ -645,7 +692,7 @@
       />
     </div>
     {#if sideError}
-      <div class="mx-auto w-full max-w-column px-4 pt-1 max-sm:px-2">
+      <div class="mx-auto w-full max-w-column px-6 pt-1 max-sm:px-4">
         <Alert>{sideError}</Alert>
       </div>
     {/if}
@@ -656,6 +703,7 @@
     </div>
   {:else}
     <div
+      bind:clientWidth={paneWidth}
       class="flex min-h-0 flex-1"
       role={oneOff ? "tabpanel" : undefined}
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
@@ -667,7 +715,7 @@
           </div>
         {/if}
         {#if stream.error}
-          <div class="mx-auto w-full max-w-column px-4 pt-3 max-sm:px-2">
+          <div class="mx-auto w-full max-w-column px-6 pt-3 max-sm:px-4">
             <Alert>{stream.error}</Alert>
           </div>
         {/if}
@@ -705,7 +753,7 @@
           <ThreadDocks />
         {/key}
         {#if hasPrompts}
-          <div class="mx-auto grid w-full max-w-column gap-2 px-4 pt-2 max-sm:px-2">
+          <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
                 item={approval}
@@ -811,34 +859,87 @@
                   }
                 : undefined}
               onclose={() => {
-                panel = undefined;
+                void closeInspector();
                 selectedEntry = undefined;
                 selectedLink = undefined;
               }}
             />
           {/if}
         {/snippet}
-        {#if narrow}
-          <Dialog
-            title={panel === "agents" ? "Agents" : panel === "changes" ? "Changes" : "Details"}
-            onclose={() => (panel = undefined)}
-          >
-            <div class="max-h-[70vh] overflow-y-auto">
-              {@render panelContent()}
+        {#snippet inspector()}
+          <div class="flex min-h-12 shrink-0 items-center border-b border-rule px-3">
+            <div
+              role="tablist"
+              aria-label="Inspector"
+              class="flex min-w-0 flex-1 items-stretch gap-3 self-stretch"
+            >
+              {#each ["agents", "changes", "details"] as const as target (target)}
+                {#if target !== "details" || selectedEntry || selectedLink}
+                  <button
+                    type="button"
+                    role="tab"
+                    id={tabId + "-inspector-" + target}
+                    aria-selected={panel === target}
+                    aria-controls={tabId + "-inspector"}
+                    tabindex={panel === target ? 0 : -1}
+                    class="min-w-11 border-b-2 border-transparent text-body text-muted capitalize hover:text-ink aria-selected:border-ink aria-selected:text-ink"
+                    onkeydown={navigateTabs}
+                    onclick={() => {
+                      if (target === "changes") openChanges();
+                      else showInspector(target);
+                    }}>{target}</button
+                  >
+                {/if}
+              {/each}
             </div>
-          </Dialog>
-        {:else}
-          <aside
-            class={[
-              "flex-none border-l border-rule bg-surface",
-              panel === "agents"
-                ? "w-side"
-                : panel === "details"
-                  ? "w-[min(480px,40vw)]"
-                  : "w-[min(640px,46vw)]",
-            ]}
+            {#if panel !== "details"}
+              <Button
+                variant="quiet"
+                icon="close"
+                label="Close inspector"
+                tooltip
+                onclick={closeInspector}
+              />
+            {/if}
+          </div>
+          <div
+            role="tabpanel"
+            id={tabId + "-inspector"}
+            aria-labelledby={tabId + "-inspector-" + panel}
+            class="min-h-0 flex-1"
           >
             {@render panelContent()}
+          </div>
+        {/snippet}
+        {#if narrow}
+          <DialogPrimitive.Root
+            open
+            onOpenChange={(open) => {
+              if (!open) void closeInspector();
+            }}
+          >
+            <DialogPrimitive.Content
+              showCloseButton={false}
+              aria-describedby={undefined}
+              class="flex h-[min(82dvh,52rem)] flex-col overflow-hidden bg-ground p-0 sm:top-[var(--topbar)] sm:right-0 sm:left-auto sm:h-[calc(100dvh-var(--topbar))] sm:max-h-none sm:w-[29rem] sm:translate-x-0 sm:translate-y-0 sm:rounded-none"
+            >
+              <DialogPrimitive.Title class="sr-only"
+                >{panel === "agents"
+                  ? "Agents"
+                  : panel === "changes"
+                    ? "Changes"
+                    : "Details"}</DialogPrimitive.Title
+              >
+              {@render inspector()}
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Root>
+        {:else}
+          <aside
+            bind:this={dock}
+            aria-label="Inspector"
+            class="flex w-[clamp(25rem,24.7vw,34rem)] max-w-[calc(100%-528px)] flex-none flex-col overflow-hidden border-l border-rule bg-ground"
+          >
+            {@render inspector()}
           </aside>
         {/if}
       {/if}

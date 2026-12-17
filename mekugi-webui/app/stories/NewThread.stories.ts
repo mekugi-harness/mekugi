@@ -1,0 +1,25 @@
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect } from "storybook/test";
+import NewThreadFixture from "./NewThreadFixture.svelte";
+
+const meta = {
+  title: "Workspace/New thread",
+  component: NewThreadFixture,
+  args: { state: "ready", draft: "", workspace: "/projects/atlas" },
+} satisfies Meta<typeof NewThreadFixture>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+export const Ready: Story = {
+  async play({ canvas }) {
+    await expect(
+      await canvas.findByRole("button", { name: /Model settings: Atlas/ }),
+    ).toBeVisible();
+  },
+};
+export const Draft: Story = { args: { draft: "Review the last commit for keyboard navigation." } };
+export const NoWorkspace: Story = { args: { workspace: "" } };
+export const Loading: Story = { args: { state: "loading" } };
+export const CatalogFailed: Story = { args: { state: "failed" } };
+export const Offline: Story = {
+  args: { state: "offline", draft: "Resume when the machine reconnects." },
+};

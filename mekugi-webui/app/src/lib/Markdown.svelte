@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { getContext, untrack } from "svelte";
+  import { getContext, mount, unmount, untrack } from "svelte";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
+  import ResponseCopy from "./ResponseCopy.svelte";
   import { highlightWithin } from "./highlight";
   import { block, inline as renderInline, userBlock } from "./markdown";
 
@@ -13,6 +14,7 @@
     inline = false,
     breaks = false,
     userMessage = false,
+    codeHeaders = false,
     spans,
     context,
   }: {
@@ -21,6 +23,7 @@
     inline?: boolean;
     breaks?: boolean;
     userMessage?: boolean;
+    codeHeaders?: boolean;
     spans?: import("./protocol").Entry["spans"];
     context?: import("markdown-it").Env;
   } = $props();
@@ -34,9 +37,28 @@
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
   let linkError = $state<string>();
   // Fenced code names its language as a language-NAME class.
+  const language = (code: Element) => /language-(\S+)/.exec(code.className)?.[1];
   const fences = (rendered: string) => (node: HTMLElement) => {
-    if (rendered.includes("<pre>"))
-      highlightWithin(node, "pre > code", (code) => /language-(\S+)/.exec(code.className)?.[1]);
+    if (!rendered.includes("<pre>")) return;
+    highlightWithin(node, "pre > code", language);
+    if (!codeHeaders) return;
+
+    // Keep controls outside the scrolling pre and copy the original text before highlighting.
+    const headers = Array.from(node.querySelectorAll("pre > code"), (code) => {
+      const bar = document.createElement("div");
+      bar.className = "code-header";
+      bar.textContent = language(code) ?? "Code";
+      code.parentElement!.before(bar);
+      const button = mount(ResponseCopy, {
+        target: bar,
+        props: { text: code.textContent ?? "", variant: "code" },
+      });
+      return () => {
+        void unmount(button);
+        bar.remove();
+      };
+    });
+    return () => headers.forEach((remove) => remove());
   };
   // File-shaped spans become links once the workspace confirms a regular
   // file, as the terminal admits them. Each path is asked about once.

@@ -14,8 +14,6 @@ use tracing::trace;
 use tracing::trace_span;
 
 use super::McpConnectionSet;
-use super::catalog_telemetry::emit_binding_catalog;
-use super::catalog_telemetry::tool_definition_json_bytes;
 use crate::McpServerKey;
 use crate::binding::McpBinding;
 use crate::binding::PreparedMcpCall;
@@ -294,12 +292,6 @@ impl McpConnectionSet {
     ) -> McpBinding {
         let mut listed_tools = Vec::new();
         let mut clients = HashMap::new();
-        let catalog_log_enabled = tracing::enabled!(
-            target: "codex_otel.trace_safe",
-            tracing::Level::INFO
-        );
-        let catalog_measurement_enabled = catalog_log_enabled;
-        let product_sku = "unknown";
         let optional_mcp_startup_grace = config.optional_mcp_startup_grace;
         let server_snapshots = join_all(self.servers.iter().map(|(server_name, view)| async move {
             if !view
@@ -390,8 +382,8 @@ impl McpConnectionSet {
             } else {
                 None
             };
-            let (client, server_tools, catalog_source) = if let Some(cached_tools) = cached_tools {
-                (None, cached_tools, "cached")
+            let (client, server_tools) = if let Some(cached_tools) = cached_tools {
+                (None, cached_tools)
             } else {
                 // A server may opt out of caching after the first pass. Required catalog
                 // readiness must then wait for discovery rather than silently omit its tools.
@@ -414,31 +406,8 @@ impl McpConnectionSet {
                 (
                     Some((Arc::new(client), snapshot)),
                     server_tools,
-                    "live",
                 )
             };
-            let raw_definition_json_bytes = if catalog_measurement_enabled {
-                tool_definition_json_bytes(server_tools.iter().map(|tool| &tool.tool))
-            } else {
-                0
-            };
-            if catalog_log_enabled {
-                let plugin_id = self.plugin_id_for_server(server_name);
-                emit_binding_catalog(
-                    product_sku,
-                    if server_name.name() == CODEX_APPS_MCP_SERVER_NAME {
-                        "codex_apps"
-                    } else if plugin_id.is_some() {
-                        "plugin"
-                    } else {
-                        "configured"
-                    },
-                    plugin_id,
-                    catalog_source,
-                    server_tools.len(),
-                    raw_definition_json_bytes,
-                );
-            }
             let server_tools = server_tools
                 .into_iter()
                 .map(|mut tool| {
@@ -455,17 +424,11 @@ impl McpConnectionSet {
                 server_name.clone(),
                 client,
                 server_tools,
-                raw_definition_json_bytes,
             ))
         }))
         .instrument(tracing::info_span!("mcp.binding.catalog_capture"))
         .await;
-        let mut raw_definition_json_bytes = 0usize;
-        for (server_name, client, server_tools, server_definition_json_bytes) in
-            server_results.into_iter().flatten()
-        {
-            raw_definition_json_bytes =
-                raw_definition_json_bytes.saturating_add(server_definition_json_bytes);
+        for (server_name, client, server_tools) in server_results.into_iter().flatten() {
             if let Some((client, snapshot)) = client {
                 clients.insert(server_name, (client, snapshot));
             }

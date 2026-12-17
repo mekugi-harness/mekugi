@@ -126,7 +126,14 @@ impl<'a> CatalogRenderingContext<'a> {
         } else {
             SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
         }
-        .with_omitted_descriptions(step_state.config.omit_descriptions);
+        .with_omitted_descriptions(step_state.config.omit_descriptions)
+        .with_layout(
+            input
+                .turn_store
+                .get::<crate::GroupedSkills>()
+                .map(|group| group.layout)
+                .unwrap_or_default(),
+        );
         Some(Self {
             input,
             step_state,
@@ -137,11 +144,15 @@ impl<'a> CatalogRenderingContext<'a> {
         })
     }
 
+    fn catalog_deltas_enabled(&self) -> bool {
+        self.step_state.config.catalog_deltas_enabled || self.render_policy.grouped()
+    }
+
     fn render_world_state_catalogs(
         &self,
         include_stock_host: bool,
     ) -> [RenderedCatalogContribution; 3] {
-        let catalogs = CatalogContributions {
+        let mut catalogs = CatalogContributions {
             executor: CatalogContribution {
                 catalog: self
                     .step_state
@@ -168,6 +179,22 @@ impl<'a> CatalogRenderingContext<'a> {
                     }
                 }),
         };
+        if self.step_state.pathless_host_skills(self.input.step_store) {
+            self.step_state
+                .apply_host_read_names(&mut catalogs.host.catalog);
+        }
+        if let Some(group) = self.input.turn_store.get::<crate::GroupedSkills>() {
+            for entry in &mut catalogs.host.catalog.entries {
+                if entry.is_model_visible()
+                    && let Some(id) = &entry.plugin_id
+                {
+                    entry.plugin_description = group
+                        .host_descriptions
+                        .get(&(id.clone(), entry.remote_plugin_id.clone()))
+                        .cloned();
+                }
+            }
+        }
         let total_limit = self.metadata_budget.limit();
         let default_cloud_limit = total_limit - total_limit / FILESYSTEM_BUDGET_DIVISOR;
         let executor_aliases = Some(
@@ -234,7 +261,7 @@ impl<'a> CatalogRenderingContext<'a> {
                 self.render_with_cloud_limit(&catalogs, &executor, allocation.cloud_limit);
         }
 
-        if self.step_state.config.catalog_deltas_enabled {
+        if self.catalog_deltas_enabled() {
             let cloud = PreparedSkillCatalog::with_alias_plan(
                 &catalogs.cloud.catalog,
                 self.render_policy,
@@ -245,11 +272,7 @@ impl<'a> CatalogRenderingContext<'a> {
                         .for_authority(SkillToolAuthoritySelector::Cloud),
                 ),
             );
-            let host = PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            );
+            let host = PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy());
             let grants = self
                 .input
                 .step_store
@@ -291,6 +314,13 @@ impl<'a> CatalogRenderingContext<'a> {
         })
     }
 
+    fn host_render_policy(&self) -> SkillCatalogRenderPolicy {
+        SkillCatalogRenderPolicy::CORE_COMPATIBLE
+            .with_layout(self.render_policy.layout)
+            .with_omitted_descriptions(self.step_state.config.omit_descriptions)
+            .with_pathless_host_skills(self.step_state.pathless_host_skills(self.input.step_store))
+    }
+
     /// Propose a smaller cloud cap only when omitted filesystem entries can fit without
     /// losing any cloud entries. Description truncation alone never triggers rebalancing.
     /// Within one cloud catalog and total budget, the cap can only shrink, so VM
@@ -323,11 +353,7 @@ impl<'a> CatalogRenderingContext<'a> {
                 self.render_policy,
                 cloud_aliases,
             ),
-            &PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            ),
+            &PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy()),
             self.metadata_budget,
             self.include_usage,
         );
@@ -381,11 +407,7 @@ impl<'a> CatalogRenderingContext<'a> {
         let mut rendered = render_prepared_skill_catalogs(
             executor,
             &PreparedSkillCatalog::new(&SkillCatalog::default(), self.render_policy),
-            &PreparedSkillCatalog::new(
-                &catalogs.host.catalog,
-                SkillCatalogRenderPolicy::CORE_COMPATIBLE
-                    .with_omitted_descriptions(self.step_state.config.omit_descriptions),
-            ),
+            &PreparedSkillCatalog::new(&catalogs.host.catalog, self.host_render_policy()),
             filesystem_budget,
             self.include_usage,
         );
@@ -411,7 +433,7 @@ impl<'a> CatalogRenderingContext<'a> {
             .map(|rendered| rendered.report.clone())
             .unwrap_or_default();
         let include_instructions = self.step_state.config.include_instructions;
-        let catalog_deltas_enabled = self.step_state.config.catalog_deltas_enabled;
+        let catalog_deltas_enabled = self.catalog_deltas_enabled();
         let warning_emitter = Arc::clone(&self.warning_emitter);
         let on_render = move |render_report: &crate::render::SkillRenderReport| {
             if !include_instructions || status != CatalogStatus::Enabled {
@@ -552,7 +574,7 @@ pub(crate) async fn render_world_state_sections(
         // the same remaining budget instead of publishing another initial catalog.
         .filter(|catalog| {
             (catalog.kind == CatalogKind::Host && managed.is_some())
-                || context.step_state.config.catalog_deltas_enabled
+                || context.catalog_deltas_enabled()
                 || catalog.status != CatalogStatus::Unavailable
         })
         .map(|catalog| {

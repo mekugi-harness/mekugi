@@ -21,6 +21,7 @@ const {
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
 const { Stream, ThreadStreams, itemToEntry } = await import("./stream.svelte.ts");
+const { formatPathReference } = await import("./attachments.ts");
 const { SideAnswer } = await import("./side-answer.svelte.ts");
 const { TransportError } = await import("./transport.ts");
 
@@ -291,6 +292,78 @@ test("selected text reaches the model but live and saved messages show only its 
     assert.equal(entry.text, text);
     assert.deepEqual(entry.spans, [{ Start: 4, End: 23, Kind: 2 }]);
   }
+});
+
+test("formatPathReference and itemToEntry project spilledPath compactly with explicit tokens", () => {
+  assert.equal(
+    formatPathReference("/tmp/mekugi-session-thr/user_messages/msg-deadbeef"),
+    "@/tmp/mekugi-session-thr/user_messages/msg-deadbeef",
+  );
+  assert.equal(
+    formatPathReference("/tmp/dir with space/user_messages/msg-1"),
+    "@'/tmp/dir with space/user_messages/msg-1'",
+  );
+  assert.equal(formatPathReference("/tmp/a'b/msg-1"), '@"/tmp/a\'b/msg-1"');
+  assert.equal(formatPathReference("/tmp/msg."), "@'/tmp/msg.'");
+
+  const spilledPath = "/tmp/dir with space/user_messages/msg-deadbeef";
+  const wantSpill = formatPathReference(spilledPath);
+  const bodyPrefix = "Inspect @main.go with $review and [Selected diff] plus [Image shot.png]: ";
+  const body = bodyPrefix + "x".repeat(300);
+  const encoder = new TextEncoder();
+  const byteSpan = (needle) => {
+    const start = encoder.encode(body.slice(0, body.indexOf(needle))).length;
+    return {
+      byteRange: { start, end: start + encoder.encode(needle).length },
+      placeholder: needle,
+    };
+  };
+  const spilledItem = {
+    type: "userMessage",
+    id: "u-spilled",
+    spilledPath,
+    content: [
+      {
+        type: "text",
+        text: body,
+        text_elements: [
+          byteSpan("@main.go"),
+          byteSpan("$review"),
+          byteSpan("[Selected diff]"),
+          byteSpan("[Image shot.png]"),
+        ],
+      },
+      { type: "text", text: "\n\n---\nUser selections:\n- diff:\n  ```\n  +ok\n  ```" },
+      { type: "text", text: "@'notes.md'#L1-L3,L10", text_elements: [] },
+      { type: "skill", name: "review", path: "/ws/SKILL.md" },
+      { type: "mention", name: "docs.md", path: "/ws/docs.md" },
+      { type: "localImage", path: "/ws/shot.png" },
+      { type: "image", url: "data:image/png;base64,AA==" },
+    ],
+  };
+  const entry = itemToEntry(spilledItem, 1, 1, "turn");
+  const wantTokens = [
+    [wantSpill, 1],
+    ["@main.go", 1],
+    ["$review", 1],
+    ["[Selected diff]", 2],
+    ["[Image shot.png]", 0],
+    ["@'notes.md'#L1-L3,L10", 1],
+    ["@docs.md", 1],
+    ["[Image 2]", 0],
+  ];
+  assert.equal(entry.text, wantTokens.map(([token]) => token).join(" "));
+  let offset = 0;
+  const wantSpans = wantTokens.map(([token, Kind], index) => {
+    if (index > 0) offset += 1;
+    const len = encoder.encode(token).length;
+    const span = { Start: offset, End: offset + len, Kind };
+    offset += len;
+    return span;
+  });
+  assert.deepEqual(entry.spans, wantSpans);
+  const rewindEntry = itemToEntry({ ...spilledItem, spilledPath: null }, 0, 0, "turn");
+  assert.ok(rewindEntry.text.startsWith(bodyPrefix));
 });
 
 test("re-enabling predictions ignores the previous reply for the same turn", async () => {
@@ -1712,6 +1785,35 @@ test("a retry notice belongs to the active turn and clears on model progress", a
     params: { threadId: thread.id, turn: { ...turn, status: "interrupted" } },
   });
   assert.equal(stream.retryNotice, undefined);
+  await stream.close();
+});
+
+test("a gateway spend cap ends the turn with the provider's instructions", async () => {
+  const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread }),
+    "thread/subtree/list": () => ({ data: [] }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const turn = { id: "turn-1", status: "inProgress", itemsView: "full", items: [] };
+  machine.emitNotification({ method: "turn/started", params: { threadId: thread.id, turn } });
+  const error = {
+    codexErrorInfo: "gatewaySpendLimitExceeded",
+    message: "Ask in #ai-access.\nSee https://help.example/budget",
+  };
+  machine.emitNotification({
+    method: "error",
+    params: { threadId: thread.id, turnId: turn.id, willRetry: false, error },
+  });
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: thread.id, turn: { ...turn, status: "failed", error } },
+  });
+  assert.equal(stream.retryNotice, undefined);
+  assert.equal(stream.status.failure, error.message);
+  assert.equal(stream.status.alert, true);
   await stream.close();
 });
 

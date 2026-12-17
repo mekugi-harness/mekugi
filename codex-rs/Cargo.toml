@@ -124,7 +124,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "0.177.1"
+version = "0.178.0"
 # Track the edition for all workspace crates in one place. Individual
 # crates can still override this value, but keeping it here means new
 # crates created with `cargo new -w ...` automatically inherit the 2024
@@ -296,7 +296,7 @@ file-id = "0.2.3"
 flate2 = "1.1.8"
 futures = { version = "0.3", default-features = false }
 gethostname = "1.1.0"
-gix = { version = "0.89.0", default-features = false, features = ["sha1"] }
+gix = { version = "0.90.0", default-features = false, features = ["sha1"] }
 gix-url = "0.40.0"
 glob = "0.3"
 globset = "0.4"
@@ -350,7 +350,7 @@ regex = "1.12.3"
 regex-automata = { version = "0.4.13", default-features = false, features = ["std", "syntax", "unicode", "nfa-pikevm"] }
 regex-lite = "0.1.8"
 reqwest = { version = "0.12", features = ["blocking", "cookies", "gzip", "json", "rustls-tls", "rustls-tls-native-roots", "stream", "zstd"] }
-rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "b11a40d889e022087d7f2b8cd23aa28e19ceaf5b", version = "=3.6.0", default-features = false, features = [
+rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "f68d901718a0df0d05ac8d205bc883d93f09aa3e", version = "=3.12.1", default-features = false, features = [
     "auth",
     "auth-enterprise-managed",
     "base64",
