@@ -2,6 +2,7 @@
     Release checks active [4 tasks]
     Local verification
     │ ✓ 1. Build
+    │   Artifacts verified
     │ ◉ 2. Verify retained edits on reconnect and compare against the
     │      original source
     │   Check both clients.
@@ -16,7 +17,6 @@
     │ Snapshot │ Pending
     │ ▸ Details
     │ [WebUI] Test timings
-
 
 
 

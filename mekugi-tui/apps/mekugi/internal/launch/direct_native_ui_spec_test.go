@@ -15,7 +15,8 @@ const inlineEditItem = `{"type":"fileChange","id":"edit","status":"completed","c
 		"version":1,"root":"card","state":{"selected":false},"elements":{
 			"card":{"type":"Card","props":{"title":"Release checks","subtitle":"Local verification","status":"active","badge":"4 tasks"},"children":["list","meta","note","info","table","more","chart"]},
 			"list":{"type":"Checklist","props":{},"children":["one","two","three","four"]},
-			"one":{"type":"CheckItem","props":{"id":"build","index":1,"label":"Build","status":"done"}},
+			"one":{"type":"CheckItem","props":{"id":"build","index":1,"label":"Build","status":"done"},"children":["proof"]},
+			"proof":{"type":"Text","props":{"body":"Artifacts verified"}},
 			"two":{"type":"CheckItem","props":{"index":2,"label":"Verify retained edits on reconnect and compare against the original source","status":"active","detail":"Check both clients."}},
 			"three":{"type":"CheckItem","props":{"index":3,"label":"Publish","status":"blocked"}},
 			"four":{"type":"CheckItem","props":{"index":4,"label":"Review","status":"pending"}},

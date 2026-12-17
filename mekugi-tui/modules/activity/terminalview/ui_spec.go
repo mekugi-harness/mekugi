@@ -126,24 +126,24 @@ func (w *inlineWalker) walk(id string, width int) []string {
 		if p.Detail != "" {
 			rows = append(rows, terminalui.Hang("  ", terminalui.Dim+w.text(p.Detail)+reset, width)...)
 		}
-		return rows
+		indent = "  "
 	case "Text":
 		body := w.text(p.Body)
 		if p.Muted {
 			body = terminalui.Dim + body + reset
 		}
-		return terminalui.Wrap(body, width, p.Mono)
+		rows = terminalui.Wrap(body, width, p.Mono)
 	case "Badge":
-		return terminalui.Wrap(w.tone(p.Tone)+"["+w.text(p.Label)+"]"+reset, width, false)
+		rows = terminalui.Wrap(w.tone(p.Tone)+"["+w.text(p.Label)+"]"+reset, width, false)
 	case "Callout":
 		title := w.tone(p.Tone) + "[" + w.text(p.Tone) + "]" + reset
 		if p.Title != "" {
 			title += " " + w.text(p.Title)
 		}
 		rows = terminalui.Wrap(title, width, false)
-		return append(rows, terminalui.Hang("  ", w.text(p.Body), width)...)
+		rows = append(rows, terminalui.Hang("  ", w.text(p.Body), width)...)
 	case "KeyValue", "Table":
-		return w.grid(e, width)
+		rows = w.grid(e, width)
 	default:
 		return w.fallback(e, width)
 	}

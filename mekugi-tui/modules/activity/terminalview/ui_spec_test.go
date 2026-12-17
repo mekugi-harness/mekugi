@@ -35,6 +35,34 @@ func TestUISnapshotInlineUIRepeatedEdits(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/inline-ui-repeated-edits.txt", rows, 34)
 }
 
+func TestInlineUIPrimitiveChildren(t *testing.T) {
+	for _, parent := range []shared.UIElement{
+		{Type: "CheckItem", Props: shared.UIProps{Label: "Parent", Status: "done"}},
+		{Type: "Text", Props: shared.UIProps{Body: "Parent"}},
+		{Type: "Badge", Props: shared.UIProps{Label: "Parent"}},
+		{Type: "Callout", Props: shared.UIProps{Tone: "info", Body: "Parent"}},
+		{Type: "KeyValue", Props: shared.UIProps{Rows: []shared.UIRow{{Key: "Key", Value: "Parent"}}}},
+		{Type: "Table", Props: shared.UIProps{Columns: []string{"Column"}, Rows: []shared.UIRow{{Cells: []string{"Parent"}}}}},
+	} {
+		t.Run(parent.Type, func(t *testing.T) {
+			parent.Children = []string{"child", "preview"}
+			spec := &shared.UISpec{Version: 1, Root: "parent", Elements: map[string]shared.UIElement{
+				"parent":  parent,
+				"child":   {Type: "Text", Props: shared.UIProps{Body: "Child"}},
+				"preview": {Type: "Chart", Props: shared.UIProps{Title: "Result"}},
+			}}
+			rows := (&Painter{}).inlineUI(spec, 40, false)
+			got := make([]string, len(rows))
+			for i, line := range rows {
+				got[i] = strings.TrimSpace(ansi.Strip(line))
+			}
+			if len(got) < 3 || !strings.Contains(got[len(got)-3], "Parent") || got[len(got)-2] != "Child" || got[len(got)-1] != "[WebUI] Result" {
+				t.Fatalf("expected parent, child and web fallback in order: %q", got)
+			}
+		})
+	}
+}
+
 func TestInlineUIFallbackAndTraversal(t *testing.T) {
 	p := Painter{}
 	spec := &shared.UISpec{Version: 1, Root: "root", FallbackText: "Diagram\x1b[2J\nsummary", Elements: map[string]shared.UIElement{
