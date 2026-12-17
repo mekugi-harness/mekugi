@@ -1961,6 +1961,17 @@ async fn startup_prewarm_connects_before_delayed_mcp_tools_then_reuses_socket(
         fixture.workspace_path("allow-prewarm-mcp-initialize"),
         b"ready",
     )?;
+    let declares_echo = |body: &Value| {
+        let exec = if use_responses_lite {
+            responses::namespace_child_tool(body, "functions", "exec")
+        } else {
+            body["tools"]
+                .as_array()
+                .and_then(|tools| tools.iter().find(|tool| tool["name"] == "exec"))
+        };
+        exec.and_then(|tool| tool["description"].as_str())
+            .is_some_and(|description| description.contains("mcp__delayed_prewarm__echo(args:"))
+    };
     if turn_during_discovery {
         core_test_support::wait_for_successful_turn(&fixture.codex).await;
         assert_eq!(server.handshakes().len(), 1);
@@ -1969,15 +1980,10 @@ async fn startup_prewarm_connects_before_delayed_mcp_tools_then_reuses_socket(
         let first = requests[0].body_json();
         assert!(first.get("generate").is_none());
         assert!(first.get("previous_response_id").is_none());
-        let tools = first["tools"]
-            .as_array()
-            .context("missing first turn tools")?;
-        assert!(tools.iter().any(|tool| {
-            tool["name"] == "exec"
-                && tool["description"].as_str().is_some_and(|description| {
-                    description.contains("mcp__delayed_prewarm__echo(args:")
-                })
-        }));
+        assert!(
+            declares_echo(&first),
+            "first turn should expose echo through exec"
+        );
         fixture.codex.shutdown_and_wait().await?;
         server.shutdown().await;
         return Ok(());
@@ -2036,8 +2042,8 @@ async fn startup_prewarm_connects_before_delayed_mcp_tools_then_reuses_socket(
         &prewarm
     };
     assert!(
-        responses::namespace_child_tool(tool_body, namespace, "echo").is_some(),
-        "startup should declare the discovered MCP echo tool before sampling: {tool_body:?}"
+        declares_echo(tool_body),
+        "startup should expose the discovered MCP echo tool through exec before sampling"
     );
     let handshakes = server.handshakes();
     assert_eq!(handshakes.len(), connection_index + 1);
