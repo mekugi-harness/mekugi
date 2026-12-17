@@ -31,6 +31,8 @@ fn task_files(bytes: &[u8]) -> Files {
     )])
 }
 
+// The executor sees ordinary filesystem endpoints. Only the retained card
+// receives TaskLedger scope and the strict rewind drift check.
 fn staged_task_write(
     store: &ChangeHistoryStore,
     path: &Path,
@@ -54,7 +56,7 @@ fn staged_task_write(
         after,
         coverage: CoverageStatus::Complete,
         moved_from: None,
-        scope: ChangeScope::TaskLedger,
+        scope: codex_change_history::classify_change_scope(path, store.root(), None),
     })
 }
 
@@ -453,6 +455,7 @@ fn task_ledger_shell_patch_excludes_real_same_file_rollback() -> anyhow::Result<
         assert_eq!(deliveries.len(), 1);
         let retained = deliveries.into_iter().next().unwrap().1?;
         assert!(retained.metadata.call_id.starts_with("task-ledger:group:"));
+        assert_eq!(retained.files[0].scope, ChangeScope::TaskLedger);
         assert!(retained.incomplete.is_none());
         assert_eq!(
             store.read_file_state(&retained.id, &retained.files[0].after)?,
@@ -546,7 +549,7 @@ fn task_ledger_removal_rollback_preserves_updates_while_approval_waits() -> anyh
         )?,
         after: FileState::Missing,
         coverage: CoverageStatus::Complete,
-        scope: ChangeScope::TaskLedger,
+        scope: codex_change_history::classify_change_scope(&path, store.root(), None),
         moved_from: None,
     };
     fs::remove_file(&path)?;
