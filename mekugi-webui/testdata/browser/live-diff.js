@@ -160,12 +160,21 @@ async (page) => {
   await tools.click();
   await page.getByRole("menuitem", { name: /Shell on Live Diff workstation/ }).click();
   await actions.getByText("Live Diff workstation", { exact: true }).waitFor();
-  if (await draft.inputValue() !== "!date") throw new Error("Shell mode lost the draft");
+  if (await draft.inputValue() !== "date" || await actions.locator("pre").innerText() !== "date")
+    throw new Error("Expected only the command in the shell field and highlight");
   await actions.getByRole("button", { name: "Exit shell", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "composer-text" &&
     document.activeElement.value === "date");
   await draft.fill("");
   await page.setViewportSize({ width: 1280, height: 900 });
+  await draft.pressSequentially("!");
+  const target = actions.getByTitle("Live Diff workstation", { exact: true });
+  if (await target.innerText() !== "Shell on Live Diff workstation")
+    throw new Error("The shell target needs a space before its name");
+  if (await draft.inputValue() || await draft.getAttribute("placeholder") !== "Shell command on Live Diff workstation")
+    throw new Error("The shell prompt should not include the mode prefix");
+  await draft.press("Backspace");
+  await settings.waitFor();
   await settings.click();
   await page.getByTitle("Permissions", { exact: true }).waitFor();
   await page.keyboard.press("Escape");

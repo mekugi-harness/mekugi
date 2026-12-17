@@ -223,6 +223,10 @@ async (page) => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const sidebar = page.getByRole("navigation", { name: "Threads" });
   await sidebar.getByRole("button", { name: "New thread", exact: true }).click();
+  const first = page.locator("#new-text");
+  await first.fill("!pwd");
+  const firstShell = await first.ariaSnapshot();
+  await page.getByRole("button", { name: "Exit shell" }).click();
   await page.getByLabel("First message").fill("Keep this draft until the model is selected.");
   const start = page.getByRole("button", { name: "Start thread", exact: true });
   const noDefault = page.getByText("No default model is available.", { exact: true });
@@ -258,6 +262,11 @@ async (page) => {
     throw new Error(`Unexpected model or reasoning sent at startup: ${JSON.stringify(startupOptions)}`);
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
+  const command = page.locator("#composer-text");
+  await command.fill("!");
+  const shellTarget = await page.locator('[data-slot="prompt-input"] [title="Release workstation"]').innerText();
+  const shellPrompt = await command.getAttribute("placeholder");
+  await command.press("Backspace");
   await page.getByTitle("Model settings", { exact: true }).click();
   await page.getByRole("radio", { name: "Vendor model", exact: true }).waitFor();
   if (await page.getByRole("radio", { name: "GPT fixture", exact: true }).count()) {
@@ -554,6 +563,7 @@ async (page) => {
   await copyCode.nth(1).waitFor();
   if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
   return [
+    `Shell composer\n${firstShell}\n${shellPrompt}\n${shellTarget}`,
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
     `Edit rows\n${edits}`,

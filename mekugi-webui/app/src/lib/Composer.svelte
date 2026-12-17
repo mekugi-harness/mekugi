@@ -107,8 +107,7 @@
   let readingPresets = $state(false);
   const touch = matchMedia("(pointer: coarse)").matches;
   const shell = $derived(text.startsWith("!"));
-  const bareShell = $derived(text === "!");
-  const highlightShell = $derived(shell && !bareShell && !selectedText);
+  const command = $derived(shell ? text.slice(1) : "");
   const addressee = $derived(inOneOff ? "One-off" : stream.label(agent));
   const shellText = "whitespace-pre-wrap wrap-break-word font-mono [scrollbar-gutter:stable]";
 
@@ -195,7 +194,10 @@
       : undefined,
   );
   const canSend = $derived(
-    !disabled && !fileRequest && !tray?.checkingPath() && (!!text.trim() || !!activeItems.length),
+    !disabled &&
+      !fileRequest &&
+      !tray?.checkingPath() &&
+      (shell ? !!command.trim() : !!text.trim() || !!activeItems.length),
   );
 
   type CompletionChoice = {
@@ -792,6 +794,7 @@
     {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
   </p>
   <ComposerCard
+    {shell}
     accepts={!disabled && !shell}
     onfiles={(files) => tray?.add(files)}
     onsubmit={() => void send()}
@@ -812,7 +815,7 @@
       <div class="writing">
         <div class="draft flex min-h-[3.15rem] max-sm:min-h-11 min-w-0 items-start">
           <div class="relative min-w-0 flex-1">
-            {#if shell && !bareShell}
+            {#if command}
               <pre
                 class={[
                   composerText,
@@ -822,17 +825,11 @@
                 ]}
                 aria-hidden="true"
                 bind:this={syntax}><Code
-                  code={text.endsWith("\n") ? text + " " : text}
+                  code={command.endsWith("\n") ? command + " " : command}
                   lang="bash"
                 /></pre>
             {/if}
-            {#if bareShell}
-              <span
-                id="composer-shell-target"
-                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base font-mono leading-(--text-base--line-height) text-muted max-sm:px-3.5"
-                ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
-              >
-            {:else if prediction}
+            {#if prediction}
               <span
                 id="composer-prediction"
                 class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base leading-(--text-base--line-height) text-muted max-sm:px-3.5"
@@ -847,16 +844,12 @@
                 composerText,
                 "relative min-h-11 py-3 text-base",
                 shell && shellText,
-                highlightShell && "shell-highlighted",
+                !!command && !selectedText && "shell-highlighted",
                 shell && "overflow-x-hidden overflow-y-auto",
               ]}
-              plain={shell}
+              {shell}
               style="caret-color: var(--text)"
-              describedby={bareShell
-                ? "composer-shell-target"
-                : prediction
-                  ? "composer-prediction"
-                  : undefined}
+              describedby={prediction ? "composer-prediction" : undefined}
               keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
               onscroll={(target) => {
                 if (syntax) {
@@ -875,13 +868,15 @@
                 tray?.add(files);
               }}
               {disabled}
-              placeholder={shell || prediction
-                ? ""
-                : asking
-                  ? "Answer the prompt above, or write a follow-up…"
-                  : stoppable
-                    ? "Steer the active turn…"
-                    : `Message ${addressee}`}
+              placeholder={shell
+                ? `Shell command on ${machine.label}`
+                : prediction
+                  ? ""
+                  : asking
+                    ? "Answer the prompt above, or write a follow-up…"
+                    : stoppable
+                      ? "Steer the active turn…"
+                      : `Message ${addressee}`}
             />
           </div>
           {#if prediction}

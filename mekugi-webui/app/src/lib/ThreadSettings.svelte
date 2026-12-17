@@ -120,7 +120,7 @@
 <div bind:clientWidth={available} class="flex min-w-0 flex-1 items-center justify-end gap-0.5">
   {#if shellTarget}
     <span class="truncate px-1 text-small text-muted" title={shellTarget}>
-      <span class:sr-only={available < 220}>Shell on </span><span class="font-medium text-ink"
+      <span class:sr-only={available < 220}>Shell on{" "}</span><span class="font-medium text-ink"
         >{shellTarget}</span
       >
     </span>

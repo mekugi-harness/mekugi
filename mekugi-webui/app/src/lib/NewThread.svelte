@@ -58,6 +58,8 @@
   let model = $state(savedDraft.model ?? "");
   let effort = $state(savedDraft.effort ?? "");
   let text = $state(savedDraft.text);
+  const shell = $derived(text.startsWith("!"));
+  const emptyShell = $derived(shell && !text.slice(1).trim());
   let items = $state<PendingAttachment[]>(savedDraft.items);
   let pathing = $state(false);
   let error = $state<string>();
@@ -107,7 +109,7 @@
   }
 
   async function start() {
-    if (controller || !connected || !workspace.trim() || tray?.checkingPath()) return;
+    if (controller || !connected || !workspace.trim() || tray?.checkingPath() || emptyShell) return;
     const pending = new AbortController();
     controller = pending;
     error = undefined;
@@ -236,6 +238,7 @@
       !tray?.checkingPath() &&
       !!models &&
       !!workspace.trim() &&
+      !emptyShell &&
       (!!text.trim() || !!activeItems.length),
   );
 </script>
@@ -308,7 +311,8 @@
         {/if}
       </div>
       <ComposerCard
-        accepts={!busy}
+        {shell}
+        accepts={!busy && !shell}
         onfiles={(files) => tray?.add(files)}
         onsubmit={() => void start()}
       >
@@ -319,46 +323,58 @@
           bind:pathing
           machine={machine.label}
           previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
-          disabled={busy}
+          disabled={busy || shell}
         />
         <DraftField
           id="new-text"
-          label="First message"
-          class="{composerText} min-h-[3.65rem] pt-3.5 pb-1.5 text-base"
+          {shell}
+          label={shell ? "Shell command" : "First message"}
+          class={[`${composerText} min-h-[3.65rem] pt-3.5 pb-1.5 text-base`, shell && "font-mono"]}
           bind:value={text}
           {items}
           {onkeydown}
           onpaste={(event) => {
             const files = event.clipboardData?.files;
-            if (!files?.length || busy) return;
+            if (!files?.length || busy || shell) return;
             if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
             tray?.add(files);
           }}
           disabled={busy}
-          placeholder="Message main…"
+          placeholder={shell ? `Shell command on ${machine.label}` : "Message main…"}
         />
         <InputGroup.Addon
           align="block-end"
           class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
         >
-          <Menu label="More ways to start" icon="plus" disabled={busy}>
-            {#snippet children(close)}
-              <MenuItem
-                icon="attach"
-                onclick={() => {
-                  close();
-                  tray?.pick();
-                }}>Attach files</MenuItem
-              >
-              <MenuItem
-                icon="folder"
-                onclick={() => {
-                  close();
-                  pathing = true;
-                }}>Attach path on {machine.label}</MenuItem
-              >
-            {/snippet}
-          </Menu>
+          {#if shell}
+            <Button
+              variant="quiet"
+              icon="close"
+              label="Exit shell"
+              tooltip
+              disabled={busy}
+              onclick={() => (text = text.slice(1))}>Shell</Button
+            >
+          {:else}
+            <Menu label="More ways to start" icon="plus" disabled={busy}>
+              {#snippet children(close)}
+                <MenuItem
+                  icon="attach"
+                  onclick={() => {
+                    close();
+                    tray?.pick();
+                  }}>Attach files</MenuItem
+                >
+                <MenuItem
+                  icon="folder"
+                  onclick={() => {
+                    close();
+                    pathing = true;
+                  }}>Attach path on {machine.label}</MenuItem
+                >
+              {/snippet}
+            </Menu>
+          {/if}
           {#if models}
             <div class="ml-auto min-w-0">
               <ModelControl
@@ -384,7 +400,7 @@
             variant="primary"
             shape="round"
             icon="send"
-            label="Start thread"
+            label={shell ? "Start thread and run shell command" : "Start thread"}
             size="lg"
             disabled={!ready}
           />

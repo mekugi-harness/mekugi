@@ -17,6 +17,13 @@ export const Ready: Story = {
   },
 };
 export const Draft: Story = { args: { draft: "Review the last commit for keyboard navigation." } };
+export const Shell: Story = {
+  args: { draft: "!git status" },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("textbox", { name: "Shell command" })).toHaveValue("git status");
+  },
+};
+export const EmptyShell: Story = { args: { draft: "!" } };
 export const NoWorkspace: Story = { args: { workspace: "" } };
 export const Loading: Story = { args: { state: "loading" } };
 export const CatalogFailed: Story = { args: { state: "failed" } };

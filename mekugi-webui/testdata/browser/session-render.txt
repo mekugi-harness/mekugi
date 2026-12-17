@@ -1,3 +1,10 @@
+Shell composer
+- textbox "Shell command":
+  - /placeholder: Shell command on Release workstation
+  - text: pwd
+Shell command on Release workstation
+Shell on Release workstation
+
 Session metrics
 Started: 2026-08-25 09:30
 Turns: 3

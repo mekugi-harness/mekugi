@@ -11,7 +11,7 @@
     class: className,
     style,
     disabled,
-    plain = false,
+    shell = false,
     placeholder,
     describedby,
     keyshortcuts,
@@ -27,7 +27,7 @@
     class: string | (string | false | undefined)[];
     style?: string;
     disabled: boolean;
-    plain?: boolean;
+    shell?: boolean;
     placeholder: string;
     describedby?: string;
     keyshortcuts?: string;
@@ -37,7 +37,9 @@
     onselection?: (start: number, end: number) => void;
   } = $props();
 
-  const rich = $derived(!plain && hasAttachmentPlaceholder(items));
+  const rich = $derived(!shell && hasAttachmentPlaceholder(items));
+  // Keep the routing prefix in the saved draft, never in the editable command.
+  const visible = $derived(shell ? value.slice(1) : value);
   let textarea = $state<HTMLTextAreaElement>();
   let host = $state<HTMLDivElement>();
   let rendered: { host: HTMLDivElement; text: string; items: PendingAttachment[] } | undefined;
@@ -143,8 +145,19 @@
     class={className}
     {style}
     bind:this={textarea}
-    bind:value
-    use:atomicAttachmentInput={() => ({ text: value, items })}
+    bind:value={() => visible, (next) => (value = shell ? "!" + next : next)}
+    use:atomicAttachmentInput={() => ({ text: visible, items })}
+    onbeforeinput={(event) => {
+      if (
+        shell &&
+        !event.isComposing &&
+        event.inputType === "deleteContentBackward" &&
+        event.currentTarget.selectionEnd === 0
+      ) {
+        event.preventDefault();
+        value = visible;
+      }
+    }}
     aria-describedby={describedby}
     aria-keyshortcuts={keyshortcuts}
     oninput={reportTextareaSelection}
