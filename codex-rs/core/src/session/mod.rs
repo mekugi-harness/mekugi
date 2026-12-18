@@ -573,6 +573,11 @@ pub(crate) fn assign_missing_item_id(
     }
 }
 
+/// Internal thread extension marker attached only to server-owned
+/// composer prediction sample forks so remote callers cannot spoof
+/// rollout-budget exemption via `thread_source`.
+pub struct ComposerPredictionBudgetExempt;
+
 impl Session {
     /// Builds the `x-codex-beta-features` header value for this session.
     ///
@@ -5833,7 +5838,13 @@ impl Session {
     }
 
     pub(crate) async fn is_chatgpt_exempt_composer_prediction(&self) -> bool {
-        if !self.services.auth_manager.current_auth_uses_codex_backend() {
+        if self
+            .services
+            .thread_extension_data
+            .get::<ComposerPredictionBudgetExempt>()
+            .is_none()
+            || !self.services.auth_manager.current_auth_uses_codex_backend()
+        {
             return false;
         }
         let state = self.state.lock().await;

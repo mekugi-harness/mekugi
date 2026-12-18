@@ -11957,6 +11957,11 @@ async fn composer_predictions_are_budget_exempt_on_chatgpt_auth_only() {
             .await
             .session_configuration
             .thread_source = Some(ThreadSource::Feature("composer_predictions".to_string()));
+        assert!(!session.is_chatgpt_exempt_composer_prediction().await);
+        session
+            .services
+            .thread_extension_data
+            .insert(ComposerPredictionBudgetExempt);
         assert_eq!(
             session.is_chatgpt_exempt_composer_prediction().await,
             expected

@@ -729,6 +729,7 @@ impl ThreadRequestProcessor {
         &self,
         params: ThreadSampleParams,
         automatic_prediction: bool,
+        composer_prediction_budget_exempt: bool,
         rpc_gate: Arc<ConnectionRpcGate>,
         context: RequestContext,
     ) -> Result<ThreadSampleResponse, JSONRPCErrorError> {
@@ -773,6 +774,7 @@ impl ThreadRequestProcessor {
                 parent,
                 samples: Arc::clone(&self.sample_responses),
                 params,
+                budget_exempt: composer_prediction_budget_exempt,
                 trace: context.request_trace(),
                 cancellation: context.cancellation,
             },

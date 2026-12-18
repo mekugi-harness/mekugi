@@ -1361,6 +1361,7 @@ impl MessageProcessor {
                 .thread_sample(
                     params,
                     /*automatic_prediction*/ false,
+                    /*composer_prediction_budget_exempt*/ false,
                     Arc::clone(&session.rpc_gate),
                     request_context,
                 )
@@ -1544,6 +1545,7 @@ impl MessageProcessor {
                             ..Default::default()
                         },
                         params.automatic,
+                        /*composer_prediction_budget_exempt*/ true,
                         Arc::clone(&session.rpc_gate),
                         request_context,
                     )

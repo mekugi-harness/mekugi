@@ -76,6 +76,7 @@ pub(crate) struct SampleTask {
     pub(crate) parent: Arc<CodexThread>,
     pub(crate) samples: Arc<SampleResponseRegistry>,
     pub(crate) params: ThreadSampleParams,
+    pub(crate) budget_exempt: bool,
     pub(crate) trace: Option<W3cTraceContext>,
     pub(crate) cancellation: CancellationToken,
 }
@@ -114,6 +115,7 @@ impl SampleTask {
             parent,
             samples,
             params,
+            budget_exempt,
             trace,
             cancellation,
         } = self;
@@ -256,6 +258,11 @@ impl SampleTask {
         options
             .thread_extension_init
             .insert(codex_core::AutoCompactionDisabled);
+        if budget_exempt && is_composer_prediction {
+            options
+                .thread_extension_init
+                .insert(codex_core::ComposerPredictionBudgetExempt);
+        }
         if params.disable_mcp
             && model.use_responses_lite
             && parent_history
