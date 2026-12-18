@@ -48,6 +48,8 @@ export type { ThreadPresetWriteResponse } from "@codex-protocol/v2/ThreadPresetW
 export type { ThreadReadResponse } from "@codex-protocol/v2/ThreadReadResponse";
 export type { ThreadRevertResponse } from "@codex-protocol/v2/ThreadRevertResponse";
 export type { ThreadSetNameParams } from "@codex-protocol/v2/ThreadSetNameParams";
+export type { ThreadTitleSuggestParams } from "@codex-protocol/v2/ThreadTitleSuggestParams";
+export type { ThreadTitleSuggestResponse } from "@codex-protocol/v2/ThreadTitleSuggestResponse";
 export type { ThreadSettings } from "@codex-protocol/v2/ThreadSettings";
 export type { ThreadStartParams } from "@codex-protocol/v2/ThreadStartParams";
 export type { ThreadStatus } from "@codex-protocol/v2/ThreadStatus";
@@ -115,6 +117,7 @@ export type RemoteHumanMethod =
   | "thread/archive"
   | "thread/unsubscribe"
   | "thread/name/set"
+  | "thread/title/suggest"
   | "thread/presets/list"
   | "thread/presets/write"
   | "thread/queue/add"
@@ -228,6 +231,7 @@ export type Status = {
 export type Listed = {
   id: string;
   title?: string;
+  description?: string;
   workspace?: string;
   started?: number;
   updated?: number;

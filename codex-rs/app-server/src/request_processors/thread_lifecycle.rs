@@ -62,37 +62,73 @@ impl AutoTitle {
         prompt: &str,
     ) -> Option<()> {
         let store = manager.thread_store();
-        let read = || {
-            store.read_thread(StoreReadThreadParams {
-                thread_id: self.thread_id,
-                include_archived: false,
-                include_history: false,
-            })
+        let has_name = || async {
+            store
+                .read_thread(StoreReadThreadParams {
+                    thread_id: self.thread_id,
+                    include_archived: false,
+                    include_history: false,
+                })
+                .await
+                .is_ok_and(|existing| existing.name.is_some())
         };
-        if read().await.ok()?.name.is_some() {
+        if has_name().await {
             return None;
         }
-        let name = thread.generate_title(turn, prompt).await?;
-        let _permit = self.permit.acquire_exclusive().await.ok()?;
-        if read().await.ok()?.name.is_some() {
-            return None;
-        }
-        manager
-            .update_thread_metadata(
-                self.thread_id,
-                StoreThreadMetadataPatch {
-                    name: Some(Some(name.clone())),
-                    ..Default::default()
-                },
-                false,
-            )
+        let codex_core::title::GeneratedTitle { title, description } = thread
+            .generate_title(turn, prompt)
             .await
-            .ok()?;
+            .or_else(|| codex_core::title::GeneratedTitle::provisional(prompt))?;
+        let _permit = self.permit.acquire_exclusive().await.ok()?;
+        if has_name().await {
+            return None;
+        }
+        for attempt in 0..2 {
+            match manager
+                .update_thread_metadata(
+                    self.thread_id,
+                    StoreThreadMetadataPatch {
+                        name: Some(Some(title.clone())),
+                        description: description.clone().map(Some),
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .await
+            {
+                Ok(_) => break,
+                Err(err) if attempt == 0 => {
+                    let msg = err.to_string().to_ascii_lowercase();
+                    if !(msg.contains("rollout")
+                        || msg.contains("empty")
+                        || msg.contains("unavailable"))
+                    {
+                        tracing::warn!(
+                            thread_id = %self.thread_id,
+                            "failed to persist auto-generated thread title: {err}"
+                        );
+                        return None;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if has_name().await {
+                        return None;
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        thread_id = %self.thread_id,
+                        "failed to persist auto-generated thread title after retry: {err}"
+                    );
+                    return None;
+                }
+            }
+        }
         outgoing
             .send_server_notification(ServerNotification::ThreadNameUpdated(
                 ThreadNameUpdatedNotification {
                     thread_id: self.thread_id.to_string(),
-                    thread_name: Some(name),
+                    thread_name: Some(title),
+                    thread_description: description,
                 },
             ))
             .await;
@@ -655,7 +691,7 @@ async fn start_listener(
             .thread_extension_data()
             .get::<AutoTitle>()
             .is_some_and(|title| title.thread_id == conversation_id);
-        let mut title_prompt = None;
+        let mut deferred_title_prompt: Option<(String, String)> = None;
         let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
         let mut mcp_turn_id = String::new();
@@ -703,23 +739,49 @@ async fn start_listener(
                     };
 
                     if can_auto_title {
-                        match &event.msg {
-                            EventMsg::UserMessage(user) if title_prompt.is_none() && !user.message.trim().is_empty() => {
-                                title_prompt = Some(user.message.chars().take(4096).collect::<String>());
-                            }
-                            EventMsg::RawResponseCompleted(_) if title_prompt.is_some() => {
-                                can_auto_title = false;
-                                if let (Some(title), Some(prompt)) = (conversation.thread_extension_data().remove::<AutoTitle>(), title_prompt.take()) {
-                                    let thread = Arc::clone(&conversation);
-                                    let manager = Arc::clone(&thread_manager);
-                                    let outgoing = Arc::clone(&outgoing_for_task);
-                                    let turn = event.id.clone();
-                                    title_task = async move {
-                                        title.generate(&thread, &manager, &outgoing, &turn, &prompt).await;
-                                    }.boxed();
+                        let prompt_to_generate = match &event.msg {
+                            EventMsg::UserMessage(user) if deferred_title_prompt.is_none() => {
+                                let cleaned = codex_core::title::clean_title_prompt(&user.message);
+                                if cleaned.is_empty() {
+                                    None
+                                } else if conversation.has_rollout_budget() {
+                                    deferred_title_prompt = Some((event.id.clone(), cleaned));
+                                    None
+                                } else {
+                                    Some(cleaned)
                                 }
                             }
-                            _ => {}
+                            EventMsg::RawResponseCompleted(_)
+                                if deferred_title_prompt
+                                    .as_ref()
+                                    .is_some_and(|(turn_id, _)| turn_id == &event.id) =>
+                            {
+                                deferred_title_prompt.take().map(|(_, prompt)| prompt)
+                            }
+                            _ => None,
+                        };
+                        if let Some(cleaned_prompt) = prompt_to_generate {
+                            can_auto_title = false;
+                            if let Some(title) =
+                                conversation.thread_extension_data().remove::<AutoTitle>()
+                            {
+                                let thread = Arc::clone(&conversation);
+                                let manager = Arc::clone(&thread_manager);
+                                let outgoing = Arc::clone(&outgoing_for_task);
+                                let turn = event.id.clone();
+                                title_task = async move {
+                                    title
+                                        .generate(
+                                            &thread,
+                                            &manager,
+                                            &outgoing,
+                                            &turn,
+                                            &cleaned_prompt,
+                                        )
+                                        .await;
+                                }
+                                .boxed();
+                            }
                         }
                     }
                     // Track the event before emitting any typed translations

@@ -183,6 +183,7 @@ impl ThreadMetadataBuilder {
             },
             name: (guardian_review && self.history_mode == ThreadHistoryMode::Paginated)
                 .then(|| crate::GUARDIAN_THREAD_TITLE.to_string()),
+            description: None,
             preview: guardian_review.then(|| crate::GUARDIAN_THREAD_PREVIEW.to_string()),
             sandbox_policy: serde_json::to_string(&PermissionProfile::read_only())
                 .unwrap_or_default(),

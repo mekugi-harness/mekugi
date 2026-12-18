@@ -168,6 +168,8 @@ pub struct ThreadMetadata {
     pub title: String,
     /// Explicit user-facing thread name, if one was set.
     pub name: Option<String>,
+    /// Compact search-oriented summary generated alongside the thread title, if set.
+    pub description: Option<String>,
     /// Best available user-facing preview for discovery and list display.
     pub preview: Option<String>,
     /// Serialized permission profile or legacy sandbox value.
@@ -300,6 +302,9 @@ impl ThreadMetadata {
         if self.name != other.name {
             diffs.push("name");
         }
+        if self.description != other.description {
+            diffs.push("description");
+        }
         if self.preview != other.preview {
             diffs.push("preview");
         }
@@ -374,6 +379,7 @@ pub(crate) struct ThreadRow {
     cli_version: String,
     title: String,
     name: Option<String>,
+    description: Option<String>,
     preview: String,
     sandbox_policy: String,
     approval_mode: String,
@@ -417,6 +423,7 @@ impl ThreadRow {
             cli_version: row.try_get("cli_version")?,
             title: row.try_get("title")?,
             name: row.try_get("name")?,
+            description: row.try_get("description")?,
             preview: row.try_get("preview")?,
             sandbox_policy: row.try_get("sandbox_policy")?,
             approval_mode: row.try_get("approval_mode")?,
@@ -464,6 +471,7 @@ impl TryFrom<ThreadRow> for ThreadMetadata {
             cli_version,
             title,
             name,
+            description,
             preview,
             sandbox_policy,
             approval_mode,
@@ -528,6 +536,7 @@ impl TryFrom<ThreadRow> for ThreadMetadata {
             cli_version,
             title,
             name,
+            description,
             preview: (!preview.is_empty()).then_some(preview),
             sandbox_policy,
             approval_mode,
@@ -636,6 +645,7 @@ mod tests {
             cli_version: "0.0.0".to_string(),
             title: String::new(),
             name: None,
+            description: None,
             preview: String::new(),
             sandbox_policy: "read-only".to_string(),
             approval_mode: "on-request".to_string(),
@@ -680,6 +690,7 @@ mod tests {
             cli_version: "0.0.0".to_string(),
             title: String::new(),
             name: None,
+            description: None,
             preview: None,
             sandbox_policy: "read-only".to_string(),
             approval_mode: "on-request".to_string(),

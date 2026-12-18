@@ -1399,6 +1399,9 @@ impl MessageProcessor {
                     .thread_set_name(request_id.clone(), params)
                     .await
             }
+            ClientRequest::ThreadTitleSuggest { params, .. } => {
+                self.thread_processor.thread_title_suggest(params).await
+            }
             ClientRequest::ThreadGoalSet { .. }
             | ClientRequest::ThreadGoalGet { .. }
             | ClientRequest::ThreadGoalClear { .. } => {
@@ -2174,6 +2177,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/delete"
             | "thread/unsubscribe"
             | "thread/name/set"
+            | "thread/title/suggest"
             | "thread/prediction/request"
             | "thread/queue/add"
             | "thread/queue/shellCommand"
@@ -2294,6 +2298,7 @@ mod remote_human_authority_tests {
             "thread/read",
             "thread/list",
             "thread/items/read",
+            "thread/title/suggest",
             "featureUse/read",
             "server/diagnostics",
             "thread/files/search",

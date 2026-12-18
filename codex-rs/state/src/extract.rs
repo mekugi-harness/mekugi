@@ -838,6 +838,7 @@ mod tests {
             cli_version: "0.0.0".to_string(),
             title: String::new(),
             name: None,
+            description: None,
             preview: None,
             sandbox_policy: serde_json::to_string(&PermissionProfile::read_only())
                 .unwrap_or_default(),

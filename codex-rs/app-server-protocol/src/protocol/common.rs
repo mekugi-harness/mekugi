@@ -654,6 +654,11 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadSetNameResponse,
     },
+    ThreadTitleSuggest => "thread/title/suggest" {
+        params: v2::ThreadTitleSuggestParams,
+        serialization: None,
+        response: v2::ThreadTitleSuggestResponse,
+    },
     #[experimental("thread/prediction/request")]
     ThreadPredictionRequest => "thread/prediction/request" {
         params: v2::ThreadPredictionRequestParams,
@@ -3490,6 +3495,7 @@ mod tests {
                     agent_role: None,
                     git_info: None,
                     name: None,
+                    description: None,
                     daybreak_enabled: None,
                     daybreak_program_propagation_enrolled: None,
                     turns: Vec::new(),

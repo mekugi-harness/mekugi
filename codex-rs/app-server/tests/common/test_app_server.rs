@@ -111,6 +111,7 @@ use codex_app_server_protocol::ThreadShellCommandParams;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadTimelineListParams;
+use codex_app_server_protocol::ThreadTitleSuggestParams;
 use codex_app_server_protocol::ThreadTurnsListParams;
 use codex_app_server_protocol::ThreadUnarchiveParams;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
@@ -310,6 +311,8 @@ impl TestAppServer {
             "CODEX_APP_SERVER_MANAGED_CONFIG_PATH",
             codex_home.join("managed_config.toml"),
         );
+        // Keep unrelated mock-server tests hermetic unless they opt back into default-on auto-title.
+        cmd.env("MEKUGI_AUTO_TITLE", "0");
         cmd.env_remove(CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR);
         cmd.args(args);
 
@@ -633,6 +636,15 @@ impl TestAppServer {
     ) -> anyhow::Result<i64> {
         let params = Some(serde_json::to_value(params)?);
         self.send_request("thread/name/set", params).await
+    }
+
+    /// Send a `thread/title/suggest` JSON-RPC request.
+    pub async fn send_thread_title_suggest_request(
+        &mut self,
+        params: ThreadTitleSuggestParams,
+    ) -> anyhow::Result<i64> {
+        let params = Some(serde_json::to_value(params)?);
+        self.send_request("thread/title/suggest", params).await
     }
 
     /// Send a `thread/metadata/update` JSON-RPC request.

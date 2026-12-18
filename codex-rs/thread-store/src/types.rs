@@ -760,6 +760,9 @@ pub struct StoredThread {
     pub preview: String,
     /// Optional user-facing thread name/title.
     pub name: Option<String>,
+    /// Optional compact search-oriented summary generated alongside the thread title.
+    #[serde(default)]
+    pub description: Option<String>,
     /// Model provider id associated with the thread.
     pub model_provider: String,
     /// Latest observed model, if known.
@@ -882,6 +885,13 @@ pub struct ThreadMetadataPatch {
         with = "optional_option"
     )]
     pub name: ClearableField<String>,
+    /// Replacement compact search-oriented thread description.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "optional_option"
+    )]
+    pub description: ClearableField<String>,
     /// Known local rollout path for stores that expose one.
     pub rollout_path: Option<PathBuf>,
     /// Best available preview text for discovery/listing.
@@ -977,6 +987,9 @@ impl ThreadMetadataPatch {
     pub fn merge(&mut self, next: Self) {
         if next.name.is_some() {
             self.name = next.name;
+        }
+        if next.description.is_some() {
+            self.description = next.description;
         }
         if next.rollout_path.is_some() {
             self.rollout_path = next.rollout_path;
@@ -1074,6 +1087,7 @@ impl ThreadMetadataPatch {
 
     pub(crate) fn is_empty_except_updated_at_and_token_usage(&self) -> bool {
         self.name.is_none()
+            && self.description.is_none()
             && self.rollout_path.is_none()
             && self.preview.is_none()
             && self.title.is_none()

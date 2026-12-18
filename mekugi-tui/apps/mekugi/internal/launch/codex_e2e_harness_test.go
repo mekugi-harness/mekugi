@@ -178,8 +178,8 @@ func (p browserWarmupProvider) respond(ctx context.Context, body []byte, headers
 		} `json:"input"`
 	}
 	reply := ""
-	if bytes.Contains(body, []byte("Generate a concise session title")) {
-		reply = "Browser fixture"
+	if bytes.Contains(body, []byte("Generate a concise session title")) || bytes.Contains(body, []byte("short, concise title")) {
+		reply = `{"title":"Browser fixture"}`
 	} else if json.Unmarshal(body, &request) == nil {
 		for _, item := range slices.Backward(request.Input) {
 			if item.Role != "user" {

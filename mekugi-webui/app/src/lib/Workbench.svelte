@@ -47,7 +47,7 @@
       (s) =>
         (filter === "all" || filter === activity(s)) &&
         (!term ||
-          [threadName(s), s.workspace, s.id, statusText(s.status)].some((value) =>
+          [threadName(s), s.description, s.workspace, s.id, statusText(s.status)].some((value) =>
             value?.toLowerCase().includes(term),
           )),
     );

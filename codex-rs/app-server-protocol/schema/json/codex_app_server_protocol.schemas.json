@@ -403,6 +403,30 @@
             },
             "method": {
               "enum": [
+                "thread/title/suggest"
+              ],
+              "title": "Thread/title/suggestRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadTitleSuggestParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/title/suggestRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/goal/set"
               ],
               "title": "Thread/goal/setRequestMethod",
@@ -24055,6 +24079,13 @@
             ],
             "description": "Working directory captured for the thread."
           },
+          "description": {
+            "description": "Optional compact search-oriented summary generated alongside the thread title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ephemeral": {
             "description": "Whether the thread is ephemeral and should not be materialized on disk.",
             "type": "boolean"
@@ -27419,6 +27450,12 @@
       "ThreadNameUpdatedNotification": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
+          "threadDescription": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "threadId": {
             "type": "string"
           },
@@ -29714,6 +29751,38 @@
             "type": "object"
           }
         ]
+      },
+      "ThreadTitleSuggestParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "title": "ThreadTitleSuggestParams",
+        "type": "object"
+      },
+      "ThreadTitleSuggestResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ThreadTitleSuggestResponse",
+        "type": "object"
       },
       "ThreadTokenUsage": {
         "properties": {

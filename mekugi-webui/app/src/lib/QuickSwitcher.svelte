@@ -69,7 +69,14 @@
       for (const s of machine.sessions ?? []) {
         const title = threadName(s);
         const workspace = s.workspace ? basename(s.workspace) : undefined;
-        const haystack = [title, s.workspace ?? "", machine.label, s.id, statusText(s.status)]
+        const haystack = [
+          title,
+          s.description ?? "",
+          s.workspace ?? "",
+          machine.label,
+          s.id,
+          statusText(s.status),
+        ]
           .join(" ")
           .toLowerCase();
         if (q && !haystack.includes(q)) continue;

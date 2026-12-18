@@ -73,6 +73,8 @@ pub struct ThreadItem {
     pub first_user_message: Option<String>,
     /// Best available user-facing preview for discovery and list display.
     pub preview: Option<String>,
+    /// Compact search-oriented summary generated alongside the thread title, when available.
+    pub description: Option<String>,
     /// The user-selected section in SQLite-owned metadata.
     pub section: Option<codex_state::ThreadSection>,
     /// Canonical project assignment in SQLite-owned metadata.
@@ -788,6 +790,7 @@ async fn build_thread_item(
             attached_to_thread_id: summary.attached_to_thread_id,
             first_user_message,
             preview,
+            description: None,
             section: None,
             project_id: None,
             daybreak_enabled: None,
