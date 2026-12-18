@@ -93,7 +93,7 @@ pub struct TaskStateItem {
     pub task: TaskLedger,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskStartInput {
     pub title: String,
@@ -107,7 +107,7 @@ pub struct TaskStartInput {
     pub items: Vec<TaskItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskItemPatch {
     pub id: String,
@@ -121,7 +121,7 @@ pub struct TaskItemPatch {
     pub evidence: Option<Option<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskUpdateInput {
     #[serde(default)]
@@ -199,14 +199,11 @@ fn normalize_constraints(constraints: Option<Vec<String>>) -> Result<Option<Vec<
     if list.is_empty() {
         return Ok(None);
     }
-    let mut normalized = Vec::with_capacity(list.len());
-    for (index, entry) in list.iter().enumerate() {
-        normalized.push(normalize_non_empty(
-            &format!("constraints[{index}]"),
-            entry,
-        )?);
-    }
-    Ok(Some(normalized))
+    list.iter()
+        .enumerate()
+        .map(|(i, entry)| normalize_non_empty(&format!("constraints[{i}]"), entry))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 fn apply_upsert_items(
@@ -301,24 +298,15 @@ impl TaskLedger {
             match item.status {
                 TaskItemStatus::Pending => pending_count += 1,
                 TaskItemStatus::Active => active_count += 1,
-                TaskItemStatus::Done => {
-                    if item.evidence.is_none() {
-                        return Err(format!(
-                            "items[{}] with status `done` requires non-empty evidence",
-                            item.id
-                        ));
-                    }
-                    done_count += 1;
+                TaskItemStatus::Done | TaskItemStatus::Blocked if item.evidence.is_none() => {
+                    return Err(format!(
+                        "items[{}] with status `{}` requires non-empty evidence",
+                        item.id,
+                        item.status.as_str()
+                    ));
                 }
-                TaskItemStatus::Blocked => {
-                    if item.evidence.is_none() {
-                        return Err(format!(
-                            "items[{}] with status `blocked` requires non-empty evidence",
-                            item.id
-                        ));
-                    }
-                    blocked_count += 1;
-                }
+                TaskItemStatus::Done => done_count += 1,
+                TaskItemStatus::Blocked => blocked_count += 1,
             }
         }
 
@@ -439,14 +427,7 @@ impl TaskLedger {
         if input.items.is_some() && input.upsert_items.is_some() {
             return Err("cannot pass both `items` and `upsert_items` in one update".to_string());
         }
-        if input.title.is_none()
-            && input.status.is_none()
-            && input.note.is_none()
-            && input.constraints.is_none()
-            && input.resume_context.is_none()
-            && input.items.is_none()
-            && input.upsert_items.is_none()
-        {
+        if input == TaskUpdateInput::default() {
             return Err("task.update requires at least one field to update".to_string());
         }
 
@@ -536,29 +517,18 @@ impl TaskLedger {
         }
         let _ = writeln!(out, "Items:");
         for item in &self.items {
-            match &item.evidence {
-                Some(evidence) => {
-                    let _ = writeln!(
-                        out,
-                        "- [{}] {} (source: {}): {} | evidence: {}",
-                        item.status.as_str(),
-                        item.id,
-                        item.source,
-                        item.outcome,
-                        evidence
-                    );
-                }
-                None => {
-                    let _ = writeln!(
-                        out,
-                        "- [{}] {} (source: {}): {}",
-                        item.status.as_str(),
-                        item.id,
-                        item.source,
-                        item.outcome
-                    );
-                }
+            let _ = write!(
+                out,
+                "- [{}] {} (source: {}): {}",
+                item.status.as_str(),
+                item.id,
+                item.source,
+                item.outcome
+            );
+            if let Some(evidence) = &item.evidence {
+                let _ = write!(out, " | evidence: {evidence}");
             }
+            out.push('\n');
         }
         let _ = write!(
             out,
@@ -605,23 +575,24 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
-    fn sample_items() -> Vec<TaskItem> {
-        vec![
-            TaskItem {
-                id: "1".to_string(),
-                outcome: "Implement model".to_string(),
-                source: "user".to_string(),
-                status: TaskItemStatus::Active,
-                evidence: None,
-            },
-            TaskItem {
-                id: "2".to_string(),
-                outcome: "Run tests".to_string(),
-                source: "spec".to_string(),
-                status: TaskItemStatus::Pending,
-                evidence: None,
-            },
-        ]
+    fn item(id: &str, outcome: &str, status: TaskItemStatus, evidence: Option<&str>) -> TaskItem {
+        TaskItem {
+            id: id.to_string(),
+            outcome: outcome.to_string(),
+            source: "user".to_string(),
+            status,
+            evidence: evidence.map(str::to_string),
+        }
+    }
+
+    fn start_input(status: Option<TaskStatus>, items: Vec<TaskItem>) -> TaskStartInput {
+        TaskStartInput {
+            title: "Task".to_string(),
+            note: "Note".to_string(),
+            status,
+            items,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -631,10 +602,13 @@ mod tests {
             TaskStartInput {
                 title: "  Build native task ledger  ".to_string(),
                 note: "  Starting implementation  ".to_string(),
-                status: None,
                 constraints: Some(vec!["No top-level tool".to_string()]),
                 resume_context: Some("Check protocol crate".to_string()),
-                items: sample_items(),
+                items: vec![
+                    item("1", "Implement model", TaskItemStatus::Active, None),
+                    item("2", "Run tests", TaskItemStatus::Pending, None),
+                ],
+                ..Default::default()
             },
         )
         .expect("start succeeds");
@@ -646,28 +620,21 @@ mod tests {
         let updated = TaskLedger::apply_update(
             Some(&started),
             TaskUpdateInput {
-                title: None,
-                status: None,
                 note: Some("Model done, running tests".to_string()),
-                constraints: None,
-                resume_context: None,
-                items: None,
                 upsert_items: Some(vec![
                     TaskItemPatch {
                         id: "1".to_string(),
-                        outcome: None,
-                        source: None,
                         status: Some(TaskItemStatus::Done),
                         evidence: Some(Some("task_ledger.rs added".to_string())),
+                        ..Default::default()
                     },
                     TaskItemPatch {
                         id: "2".to_string(),
-                        outcome: None,
-                        source: None,
                         status: Some(TaskItemStatus::Active),
-                        evidence: None,
+                        ..Default::default()
                     },
                 ]),
+                ..Default::default()
             },
         )
         .expect("update succeeds");
@@ -690,10 +657,9 @@ mod tests {
                 resume_context: Some(None),
                 upsert_items: Some(vec![TaskItemPatch {
                     id: "2".to_string(),
-                    outcome: None,
-                    source: None,
                     status: Some(TaskItemStatus::Done),
                     evidence: Some(Some("nextest green".to_string())),
+                    ..Default::default()
                 }]),
             },
         )
@@ -709,78 +675,36 @@ mod tests {
     fn rejects_multiple_active_items_and_missing_evidence() {
         let two_active = TaskLedger::start(
             None,
-            TaskStartInput {
-                title: "Task".to_string(),
-                note: "Note".to_string(),
-                status: Some(TaskStatus::Active),
-                constraints: None,
-                resume_context: None,
-                items: vec![
-                    TaskItem {
-                        id: "1".to_string(),
-                        outcome: "A".to_string(),
-                        source: "user".to_string(),
-                        status: TaskItemStatus::Active,
-                        evidence: None,
-                    },
-                    TaskItem {
-                        id: "2".to_string(),
-                        outcome: "B".to_string(),
-                        source: "user".to_string(),
-                        status: TaskItemStatus::Active,
-                        evidence: None,
-                    },
+            start_input(
+                Some(TaskStatus::Active),
+                vec![
+                    item("1", "A", TaskItemStatus::Active, None),
+                    item("2", "B", TaskItemStatus::Active, None),
                 ],
-            },
+            ),
         )
         .expect_err("two active items rejected");
         assert!(two_active.contains("at most one"));
 
         let missing_done_evidence = TaskLedger::start(
             None,
-            TaskStartInput {
-                title: "Task".to_string(),
-                note: "Note".to_string(),
-                status: Some(TaskStatus::Active),
-                constraints: None,
-                resume_context: None,
-                items: vec![
-                    TaskItem {
-                        id: "1".to_string(),
-                        outcome: "A".to_string(),
-                        source: "user".to_string(),
-                        status: TaskItemStatus::Done,
-                        evidence: None,
-                    },
-                    TaskItem {
-                        id: "2".to_string(),
-                        outcome: "B".to_string(),
-                        source: "user".to_string(),
-                        status: TaskItemStatus::Pending,
-                        evidence: None,
-                    },
+            start_input(
+                Some(TaskStatus::Active),
+                vec![
+                    item("1", "A", TaskItemStatus::Done, None),
+                    item("2", "B", TaskItemStatus::Pending, None),
                 ],
-            },
+            ),
         )
         .expect_err("done without evidence rejected");
         assert!(missing_done_evidence.contains("requires non-empty evidence"));
 
         let missing_blocked_evidence = TaskLedger::start(
             None,
-            TaskStartInput {
-                title: "Task".to_string(),
-                note: "Note".to_string(),
-                status: Some(TaskStatus::Blocked),
-                constraints: None,
-                resume_context: None,
-                items: vec![TaskItem {
-                    id: "1".to_string(),
-                    outcome: "A".to_string(),
-                    source: "user".to_string(),
-                    status: TaskItemStatus::Blocked,
-                    evidence: Some("   ".to_string()),
-                }],
-            },
+            start_input(
+                Some(TaskStatus::Blocked),
+                vec![item("1", "A", TaskItemStatus::Blocked, Some("   "))],
+            ),
         )
         .expect_err("blocked without evidence rejected");
         assert!(missing_blocked_evidence.contains("non-empty"));
@@ -790,20 +714,15 @@ mod tests {
     fn blocked_task_is_not_unfinished_and_rejects_unknown_fields() {
         let blocked = TaskLedger::start(
             None,
-            TaskStartInput {
-                title: "Deploy".to_string(),
-                note: "Waiting for credentials".to_string(),
-                status: Some(TaskStatus::Blocked),
-                constraints: None,
-                resume_context: None,
-                items: vec![TaskItem {
-                    id: "1".to_string(),
-                    outcome: "Push image".to_string(),
-                    source: "user".to_string(),
-                    status: TaskItemStatus::Blocked,
-                    evidence: Some("registry auth token missing".to_string()),
-                }],
-            },
+            start_input(
+                Some(TaskStatus::Blocked),
+                vec![item(
+                    "1",
+                    "Push image",
+                    TaskItemStatus::Blocked,
+                    Some("registry auth token missing"),
+                )],
+            ),
         )
         .expect("blocked task valid");
         assert!(!blocked.is_unfinished());
@@ -820,33 +739,18 @@ mod tests {
     fn noop_update_preserves_revision_and_matches_content() {
         let started = TaskLedger::start(
             None,
-            TaskStartInput {
-                title: "Ship feature".to_string(),
-                note: "Working on step 1".to_string(),
-                status: None,
-                constraints: Some(vec!["keep diff small".to_string()]),
-                resume_context: None,
-                items: vec![TaskItem {
-                    id: "1".to_string(),
-                    outcome: "Implement".to_string(),
-                    source: "user".to_string(),
-                    status: TaskItemStatus::Active,
-                    evidence: None,
-                }],
-            },
+            start_input(
+                None,
+                vec![item("1", "Implement", TaskItemStatus::Active, None)],
+            ),
         )
         .expect("start valid");
 
         let noop = TaskLedger::apply_update(
             Some(&started),
             TaskUpdateInput {
-                title: None,
-                status: None,
-                note: Some("  Working on step 1  ".to_string()),
-                constraints: None,
-                resume_context: None,
-                items: None,
-                upsert_items: None,
+                note: Some("  Note  ".to_string()),
+                ..Default::default()
             },
         )
         .expect("noop update valid");
@@ -856,13 +760,8 @@ mod tests {
         let changed = TaskLedger::apply_update(
             Some(&started),
             TaskUpdateInput {
-                title: None,
-                status: None,
                 note: Some("Working on step 2".to_string()),
-                constraints: None,
-                resume_context: None,
-                items: None,
-                upsert_items: None,
+                ..Default::default()
             },
         )
         .expect("changed update valid");

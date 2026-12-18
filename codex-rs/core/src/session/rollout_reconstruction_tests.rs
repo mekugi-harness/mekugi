@@ -3161,49 +3161,47 @@ async fn hangup_input_replays_once_and_does_not_create_a_rollback_boundary() {
     );
 }
 
-#[tokio::test]
-async fn reconstruct_history_replays_task_state_compaction_and_rollback() {
-    use codex_protocol::task_ledger::TaskItem;
-    use codex_protocol::task_ledger::TaskItemStatus;
-    use codex_protocol::task_ledger::TaskLedger;
-    use codex_protocol::task_ledger::TaskStartInput;
-    use codex_protocol::task_ledger::TaskStateItem;
-    use codex_protocol::task_ledger::TaskStatus;
-    use codex_protocol::task_ledger::TaskTransitionKind;
-    use codex_protocol::task_ledger::TaskUpdateInput;
+fn compacted_item_with_task(
+    message: &str,
+    replacement_history: Vec<ResponseItemEnvelope>,
+    window_number: u64,
+    task_state: Option<codex_protocol::task_ledger::TaskLedger>,
+) -> RolloutItem {
+    RolloutItem::Compacted(Box::new(CompactedItem {
+        message: message.to_string(),
+        replacement_history: Some(replacement_history),
+        guardian_history: None,
+        retained_context: None,
+        mcp_resource_origins: None,
+        window_number: Some(window_number),
+        first_window_id: None,
+        previous_window_id: None,
+        window_id: None,
+        compaction_response_id: None,
+        latest_token_usage_record: None,
+        resume_metadata: task_state.map(|task| codex_history::CompactionResumeMetadata {
+            pending_async_questions: Vec::new(),
+            question_id_high_water_mark: None,
+            next_item_ordinal: None,
+            rejected_audio_file_ids: Default::default(),
+            dynamic_tools: None,
+            observation_clock_floor_ms: None,
+            multi_agent_version: None,
+            last_started_turn_id: None,
+            turn_attribution: None,
+            previous_turn_settings: None,
+            task_state: Some(task),
+        }),
+    }))
+}
 
-    let (session, turn) = make_session_and_context().await;
-    let user_turn_1 = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "turn 1".to_string(),
-        }],
-        status: None,
-        phase: None,
-        encrypted_content: None,
-        internal_chat_message_metadata_passthrough: None,
-    };
-    let user_turn_2 = ResponseItem::Message {
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "turn 2".to_string(),
-        }],
-        status: None,
-        phase: None,
-        encrypted_content: None,
-        internal_chat_message_metadata_passthrough: None,
-    };
-
-    let rev1 = TaskLedger::start(
+fn sample_task_ledger(title: &str, note: &str) -> codex_protocol::task_ledger::TaskLedger {
+    use codex_protocol::task_ledger::*;
+    TaskLedger::start(
         None,
         TaskStartInput {
-            title: "Ship native tasks".to_string(),
-            note: "Initial plan".to_string(),
-            status: Some(TaskStatus::Active),
-            constraints: Some(vec!["No hooks in PR 1".to_string()]),
-            resume_context: Some("Check rollout replay".to_string()),
+            title: title.to_string(),
+            note: note.to_string(),
             items: vec![TaskItem {
                 id: "1".to_string(),
                 outcome: "Wire protocol".to_string(),
@@ -3211,47 +3209,49 @@ async fn reconstruct_history_replays_task_state_compaction_and_rollback() {
                 status: TaskItemStatus::Active,
                 evidence: None,
             }],
+            ..Default::default()
         },
     )
-    .expect("valid rev1");
+    .expect("valid sample ledger")
+}
+
+#[tokio::test]
+async fn reconstruct_history_replays_task_state_compaction_and_rollback() {
+    use codex_protocol::task_ledger::*;
+
+    let (session, turn) = make_session_and_context().await;
+    let user_turn_1 = user_message("turn 1");
+    let user_turn_2 = user_message("turn 2");
+    let rev1 = sample_task_ledger("Ship native tasks", "Initial plan");
     let rev2 = TaskLedger::apply_update(
         Some(&rev1),
         TaskUpdateInput {
-            title: None,
-            status: None,
             note: Some("Updated in turn 2".to_string()),
-            constraints: None,
-            resume_context: None,
-            items: None,
-            upsert_items: None,
+            ..Default::default()
         },
     )
     .expect("valid rev2");
-
-    // Replay across two turns + rollback of turn 2 should restore rev1.
-    let records_with_rollback = vec![
+    let turn_started = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-1".to_string(),
+            turn_id: id.to_string(),
             root_turn_id: None,
             trace_id: None,
             started_at: None,
             model_context_window: None,
             turn_attribution: None,
-        })),
+        }))
+    };
+
+    // Replay across two turns + rollback of turn 2 should restore rev1.
+    let records_with_rollback = vec![
+        turn_started("turn-1"),
         RolloutItem::ResponseItem(user_turn_1.clone().into()),
         RolloutItem::TaskState(TaskStateItem {
             turn_id: Some("turn-1".to_string()),
             transition: TaskTransitionKind::Started,
             task: rev1.clone(),
         }),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-2".to_string(),
-            root_turn_id: None,
-            trace_id: None,
-            started_at: None,
-            model_context_window: None,
-            turn_attribution: None,
-        })),
+        turn_started("turn-2"),
         RolloutItem::ResponseItem(user_turn_2.clone().into()),
         RolloutItem::TaskState(TaskStateItem {
             turn_id: Some("turn-2".to_string()),
@@ -3268,32 +3268,12 @@ async fn reconstruct_history_replays_task_state_compaction_and_rollback() {
     assert_eq!(restored.task_ledger, Some(rev1.clone()));
 
     // Compaction resume_metadata restores task state even when earlier TaskState items precede compaction.
-    let compacted_records = vec![RolloutItem::Compacted(Box::new(CompactedItem {
-        message: "compacted".to_string(),
-        replacement_history: Some(vec![user_turn_1.into()]),
-        guardian_history: None,
-        retained_context: None,
-        mcp_resource_origins: None,
-        window_number: Some(2),
-        first_window_id: None,
-        previous_window_id: None,
-        window_id: None,
-        compaction_response_id: None,
-        latest_token_usage_record: None,
-        resume_metadata: Some(codex_history::CompactionResumeMetadata {
-            pending_async_questions: Vec::new(),
-            question_id_high_water_mark: None,
-            next_item_ordinal: None,
-            rejected_audio_file_ids: Default::default(),
-            dynamic_tools: None,
-            observation_clock_floor_ms: None,
-            multi_agent_version: None,
-            last_started_turn_id: None,
-            turn_attribution: None,
-            previous_turn_settings: None,
-            task_state: Some(rev2.clone()),
-        }),
-    }))];
+    let compacted_records = vec![compacted_item_with_task(
+        "compacted",
+        vec![user_turn_1.into()],
+        2,
+        Some(rev2.clone()),
+    )];
     let restored_compacted = session
         .reconstruct_history_from_rollout(&turn, &compacted_records)
         .await;
@@ -3354,10 +3334,6 @@ async fn native_task_stop_gate_eligibility_excludes_non_root_side_and_replay() {
 
 #[tokio::test]
 async fn commit_task_transition_honors_cancellation_before_admission() {
-    use codex_protocol::task_ledger::TaskItem;
-    use codex_protocol::task_ledger::TaskItemStatus;
-    use codex_protocol::task_ledger::TaskLedger;
-    use codex_protocol::task_ledger::TaskStartInput;
     use codex_protocol::task_ledger::TaskTransitionKind;
     use tokio_util::sync::CancellationToken;
 
@@ -3374,24 +3350,11 @@ async fn commit_task_transition_honors_cancellation_before_admission() {
                 Some("turn-cancel".to_string()),
                 TaskTransitionKind::Started,
                 &token_clone,
-                |current| {
-                    TaskLedger::start(
-                        current,
-                        TaskStartInput {
-                            title: "Should not commit".to_string(),
-                            note: "Cancelled before admission".to_string(),
-                            status: None,
-                            constraints: None,
-                            resume_context: None,
-                            items: vec![TaskItem {
-                                id: "1".to_string(),
-                                outcome: "Never persisted".to_string(),
-                                source: "user".to_string(),
-                                status: TaskItemStatus::Active,
-                                evidence: None,
-                            }],
-                        },
-                    )
+                |_| {
+                    Ok(sample_task_ledger(
+                        "Should not commit",
+                        "Cancelled before admission",
+                    ))
                 },
             )
             .await
@@ -3411,35 +3374,15 @@ async fn commit_task_transition_honors_cancellation_before_admission() {
 
 #[tokio::test]
 async fn native_task_recovery_envelope_is_excluded_from_agent_fork_prefix() {
-    use codex_history::CompactedItem;
     use codex_protocol::protocol::MultiAgentVersion;
-    use codex_protocol::task_ledger::TaskItem;
-    use codex_protocol::task_ledger::TaskItemStatus;
-    use codex_protocol::task_ledger::TaskLedger;
-    use codex_protocol::task_ledger::TaskStartInput;
 
     let (session, turn) = make_session_and_context().await;
-    let ledger = TaskLedger::start(
-        None,
-        TaskStartInput {
-            title: "Parent deployment".to_string(),
-            note: "Do not leak to delegate".to_string(),
-            status: None,
-            constraints: None,
-            resume_context: None,
-            items: vec![TaskItem {
-                id: "1".to_string(),
-                outcome: "Deploy".to_string(),
-                source: "user".to_string(),
-                status: TaskItemStatus::Active,
-                evidence: None,
-            }],
-        },
-    )
-    .expect("valid ledger");
     {
         let mut state = session.state.lock().await;
-        state.task_ledger = Some(ledger);
+        state.task_ledger = Some(sample_task_ledger(
+            "Parent deployment",
+            "Do not leak to delegate",
+        ));
         state.task_context_injection_pending = true;
     }
 
@@ -3464,20 +3407,7 @@ async fn native_task_recovery_envelope_is_excluded_from_agent_fork_prefix() {
     let mut items = vec![
         RolloutItem::ResponseItem(recovery_envelope.clone()),
         RolloutItem::ResponseItem(ordinary_dev.clone()),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(vec![recovery_envelope, ordinary_dev]),
-            retained_context: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: Some(1),
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-        })),
+        compacted_item_with_task("", vec![recovery_envelope, ordinary_dev], 1, None),
     ];
     let prefix_len = items.len();
     crate::agent::sanitize_agent_fork_prefix(&mut items, prefix_len, MultiAgentVersion::V2);

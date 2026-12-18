@@ -802,24 +802,10 @@ pub(crate) async fn run_turn(
                         if native_task_stop_stalled_attempts
                             <= MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
                         {
-                            let mut continuation_item = ResponseItem::Message {
-                                id: None,
-                                role: "developer".to_string(),
-                                content: vec![codex_protocol::models::ContentItem::InputText {
-                                    text: unfinished_task.render_stop_continuation_prompt(),
-                                }],
-                                status: None,
-                                encrypted_content: None,
-                                phase: None,
-                                internal_chat_message_metadata_passthrough: None,
-                            };
-                            sess.assign_missing_response_item_id(&mut continuation_item);
-                            let mut continuation_envelope =
-                                codex_history::ResponseItemEnvelope::new(continuation_item);
-                            continuation_envelope
-                                .metadata
-                                .get_or_insert_default()
-                                .retain_in_children = Some(false);
+                            let mut continuation_envelope = Session::native_task_developer_envelope(
+                                unfinished_task.render_stop_continuation_prompt(),
+                            );
+                            sess.assign_missing_response_item_id(&mut continuation_envelope.item);
                             sess.record_annotated_conversation_items(
                                 &turn_context,
                                 &step_context.settings.model_info,

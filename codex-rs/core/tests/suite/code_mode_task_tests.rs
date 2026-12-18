@@ -9,13 +9,29 @@ use core_test_support::responses::mount_sse_sequence;
 use pretty_assertions::assert_eq;
 
 fn task_test_builder() -> TestCodexBuilder {
-    let mut builder = test_codex().with_config(|config| {
-        config.features.enable(Feature::CodeMode).unwrap();
-        config.features.enable(Feature::CodeModeHost).unwrap();
-        let _ = config.features.disable(Feature::CodexHooks);
-    });
-    builder = builder.with_model("gpt-5.1-codex");
-    builder
+    test_codex()
+        .with_config(|config| {
+            config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::CodeModeHost).unwrap();
+            let _ = config.features.disable(Feature::CodexHooks);
+        })
+        .with_model("gpt-5.1-codex")
+}
+
+fn sse_exec(resp_id: &str, call_id: &str, js: &str) -> String {
+    sse(vec![
+        ev_response_created(resp_id),
+        ev_custom_tool_call(call_id, "exec", js),
+        ev_completed(resp_id),
+    ])
+}
+
+fn sse_msg(resp_id: &str, msg_id: &str, text: &str) -> String {
+    sse(vec![
+        ev_response_created(resp_id),
+        ev_assistant_message(msg_id, text),
+        ev_completed(resp_id),
+    ])
 }
 
 fn parse_last_json_output(req: &ResponsesRequest, call_id: &str) -> Result<Value> {
@@ -59,15 +75,8 @@ async fn native_task_lifecycle_invalid_call_and_stop_gate_enforces_unfinished_ta
     let test = builder.build(&server).await?;
 
     // Turn 1: quick question without a task stops normally in 1 model call.
-    let quick_mock = mount_sse_sequence(
-        &server,
-        vec![sse(vec![
-            ev_response_created("resp-quick"),
-            ev_assistant_message("msg-quick", "42"),
-            ev_completed("resp-quick"),
-        ])],
-    )
-    .await;
+    let quick_mock =
+        mount_sse_sequence(&server, vec![sse_msg("resp-quick", "msg-quick", "42")]).await;
 
     test.submit_turn("What is 6 * 7?").await?;
     let quick_requests = quick_mock.requests();
@@ -122,26 +131,10 @@ text(JSON.stringify({ rev: done.revision, status: done.status }));
     let task_mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_custom_tool_call("call-start", "exec", start_and_invalid_js),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-premature", "Trying to stop early"),
-                ev_completed("resp-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-3"),
-                ev_custom_tool_call("call-complete", "exec", complete_js),
-                ev_completed("resp-3"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-4"),
-                ev_assistant_message("msg-final", "Task completed."),
-                ev_completed("resp-4"),
-            ]),
+            sse_exec("resp-1", "call-start", start_and_invalid_js),
+            sse_msg("resp-2", "msg-premature", "Trying to stop early"),
+            sse_exec("resp-3", "call-complete", complete_js),
+            sse_msg("resp-4", "msg-final", "Task completed."),
         ],
     )
     .await;
@@ -219,16 +212,8 @@ text("blocked");
     let turn1_mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-b1"),
-                ev_custom_tool_call("call-block", "exec", block_js),
-                ev_completed("resp-b1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-b2"),
-                ev_assistant_message("msg-b2", "Blocked on PROD_TOKEN."),
-                ev_completed("resp-b2"),
-            ]),
+            sse_exec("resp-b1", "call-block", block_js),
+            sse_msg("resp-b2", "msg-b2", "Blocked on PROD_TOKEN."),
         ],
     )
     .await;
@@ -247,16 +232,8 @@ text(JSON.stringify({ rev: t.revision, status: t.status, resume_context: t.resum
     let turn2_mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-r1"),
-                ev_custom_tool_call("call-read", "exec", read_js),
-                ev_completed("resp-r1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-r2"),
-                ev_assistant_message("msg-r2", "Still blocked."),
-                ev_completed("resp-r2"),
-            ]),
+            sse_exec("resp-r1", "call-read", read_js),
+            sse_msg("resp-r2", "msg-r2", "Still blocked."),
         ],
     )
     .await;
@@ -305,16 +282,8 @@ text("seeded");
     mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-p1"),
-                ev_custom_tool_call("call-seed", "exec", seed_js),
-                ev_completed("resp-p1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-p2"),
-                ev_assistant_message("msg-p2", "Paused."),
-                ev_completed("resp-p2"),
-            ]),
+            sse_exec("resp-p1", "call-seed", seed_js),
+            sse_msg("resp-p2", "msg-p2", "Paused."),
         ],
     )
     .await;
@@ -338,16 +307,8 @@ text("parent-updated");
     mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-p3"),
-                ev_custom_tool_call("call-pm", "exec", parent_mutate_js),
-                ev_completed("resp-p3"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-p4"),
-                ev_assistant_message("msg-p4", "Parent updated."),
-                ev_completed("resp-p4"),
-            ]),
+            sse_exec("resp-p3", "call-pm", parent_mutate_js),
+            sse_msg("resp-p4", "msg-p4", "Parent updated."),
         ],
     )
     .await;
@@ -363,16 +324,8 @@ text(JSON.stringify({ beforeRev: before.revision, beforeNote: before.note, after
     let fork_mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-f1"),
-                ev_custom_tool_call("call-fork", "exec", fork_check_js),
-                ev_completed("resp-f1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-f2"),
-                ev_assistant_message("msg-f2", "Fork updated."),
-                ev_completed("resp-f2"),
-            ]),
+            sse_exec("resp-f1", "call-fork", fork_check_js),
+            sse_msg("resp-f2", "msg-f2", "Fork updated."),
         ],
     )
     .await;
@@ -403,16 +356,8 @@ text(JSON.stringify({ rev: t.revision, note: t.note }));
     let parent_verify_mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-p5"),
-                ev_custom_tool_call("call-pv", "exec", parent_verify_js),
-                ev_completed("resp-p5"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-p6"),
-                ev_assistant_message("msg-p6", "Parent intact."),
-                ev_completed("resp-p6"),
-            ]),
+            sse_exec("resp-p5", "call-pv", parent_verify_js),
+            sse_msg("resp-p6", "msg-p6", "Parent intact."),
         ],
     )
     .await;
@@ -453,26 +398,14 @@ text(JSON.stringify({ seenTitle: current.title, seenResume: current.resume_conte
     let mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-nc-1"),
-                ev_custom_tool_call("call-nc-start", "exec", start_js),
-                ev_completed("resp-nc-1"),
-            ]),
+            sse_exec("resp-nc-1", "call-nc-start", start_js),
             sse(vec![
                 ev_response_created("resp-nc-2"),
                 responses::ev_function_call("call-nc-reset", "new_context", "{}"),
                 ev_completed("resp-nc-2"),
             ]),
-            sse(vec![
-                ev_response_created("resp-nc-3"),
-                ev_custom_tool_call("call-nc-complete", "exec", read_and_complete_js),
-                ev_completed("resp-nc-3"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-nc-4"),
-                ev_assistant_message("msg-nc-4", "Done after new_context."),
-                ev_completed("resp-nc-4"),
-            ]),
+            sse_exec("resp-nc-3", "call-nc-complete", read_and_complete_js),
+            sse_msg("resp-nc-4", "msg-nc-4", "Done after new_context."),
         ],
     )
     .await;
@@ -532,41 +465,13 @@ text(JSON.stringify({ rev: updated.revision }));
     let mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-st-1"),
-                ev_custom_tool_call("call-st-start", "exec", start_js),
-                ev_completed("resp-st-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-2"),
-                ev_assistant_message("msg-st-2", "Trying to stop #1"),
-                ev_completed("resp-st-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-3"),
-                ev_custom_tool_call("call-st-read", "exec", read_js),
-                ev_completed("resp-st-3"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-4"),
-                ev_assistant_message("msg-st-4", "Trying to stop #2"),
-                ev_completed("resp-st-4"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-5"),
-                ev_custom_tool_call("call-st-noop", "exec", noop_update_js),
-                ev_completed("resp-st-5"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-6"),
-                ev_assistant_message("msg-st-6", "Trying to stop #3"),
-                ev_completed("resp-st-6"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-st-7"),
-                ev_assistant_message("msg-st-7", "Trying to stop #4"),
-                ev_completed("resp-st-7"),
-            ]),
+            sse_exec("resp-st-1", "call-st-start", start_js),
+            sse_msg("resp-st-2", "msg-st-2", "Trying to stop #1"),
+            sse_exec("resp-st-3", "call-st-read", read_js),
+            sse_msg("resp-st-4", "msg-st-4", "Trying to stop #2"),
+            sse_exec("resp-st-5", "call-st-noop", noop_update_js),
+            sse_msg("resp-st-6", "msg-st-6", "Trying to stop #3"),
+            sse_msg("resp-st-7", "msg-st-7", "Trying to stop #4"),
         ],
     )
     .await;
@@ -621,30 +526,14 @@ text(JSON.stringify({ rev: current.revision, note: current.note, aStatus: curren
     let mock1 = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-par-1"),
-                ev_custom_tool_call("call-par-1", "exec", parallel_js),
-                ev_completed("resp-par-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-par-2"),
-                ev_assistant_message("msg-par-2", "Stopping with active item b"),
-                ev_completed("resp-par-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-par-3"),
-                ev_custom_tool_call(
-                    "call-par-block",
-                    "exec",
-                    r#"await task.update({ status: "blocked", upsert_items: [{ id: "b", outcome: "Second item", source: "user", status: "blocked", evidence: "waiting" }] }); text("ok");"#,
-                ),
-                ev_completed("resp-par-3"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-par-4"),
-                ev_assistant_message("msg-par-4", "Blocked on item b"),
-                ev_completed("resp-par-4"),
-            ]),
+            sse_exec("resp-par-1", "call-par-1", parallel_js),
+            sse_msg("resp-par-2", "msg-par-2", "Stopping with active item b"),
+            sse_exec(
+                "resp-par-3",
+                "call-par-block",
+                r#"await task.update({ status: "blocked", upsert_items: [{ id: "b", outcome: "Second item", source: "user", status: "blocked", evidence: "waiting" }] }); text("ok");"#,
+            ),
+            sse_msg("resp-par-4", "msg-par-4", "Blocked on item b"),
         ],
     )
     .await;
@@ -663,16 +552,8 @@ text(JSON.stringify({ rev: current.revision, note: current.note, aStatus: curren
     let mock2 = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-par-res-1"),
-                ev_custom_tool_call("call-par-res-1", "exec", resume_check_js),
-                ev_completed("resp-par-res-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-par-res-2"),
-                ev_assistant_message("msg-par-res-2", "Confirmed"),
-                ev_completed("resp-par-res-2"),
-            ]),
+            sse_exec("resp-par-res-1", "call-par-res-1", resume_check_js),
+            sse_msg("resp-par-res-2", "msg-par-res-2", "Confirmed"),
         ],
     )
     .await;

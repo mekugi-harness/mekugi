@@ -688,30 +688,37 @@ impl Session {
         &self,
         turn_context: &TurnContext,
     ) -> bool {
-        if turn_context.session_source.is_non_root_agent() {
-            return false;
-        }
-        if turn_context.root_capabilities_restricted {
-            return false;
-        }
-        if turn_context
-            .config
-            .features
-            .enabled(codex_features::Feature::OutputTokenReplay)
+        if turn_context.session_source.is_non_root_agent()
+            || turn_context.root_capabilities_restricted
+            || turn_context
+                .config
+                .features
+                .enabled(codex_features::Feature::OutputTokenReplay)
         {
             return false;
         }
-        let state = self.state.lock().await;
-        if state
+        self.state
+            .lock()
+            .await
             .session_configuration
             .thread_source
             .as_ref()
             .and_then(crate::client::SideFork::from_source)
-            .is_some()
-        {
-            return false;
-        }
-        true
+            .is_none()
+    }
+
+    pub(crate) fn native_task_developer_envelope(text: String) -> ResponseItemEnvelope {
+        let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
+            id: None,
+            role: "developer".to_string(),
+            content: vec![codex_protocol::models::ContentItem::InputText { text }],
+            status: None,
+            encrypted_content: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        });
+        envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
+        envelope
     }
 
     pub(crate) async fn unfinished_task_for_voluntary_stop(
@@ -748,19 +755,9 @@ impl Session {
                 .filter(|task| task.is_recoverable())
                 .cloned()?
         };
-        let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
-            id: None,
-            role: "developer".to_string(),
-            content: vec![codex_protocol::models::ContentItem::InputText {
-                text: task.render_context_fragment(),
-            }],
-            status: None,
-            encrypted_content: None,
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        });
-        envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
-        Some(envelope)
+        Some(Self::native_task_developer_envelope(
+            task.render_context_fragment(),
+        ))
     }
 
     pub(crate) async fn resolve_startup_model(
@@ -5064,19 +5061,10 @@ impl Session {
                     .as_ref()
                     .filter(|task| task.is_recoverable())
                 {
-                    let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
-                        id: None,
-                        role: "developer".to_string(),
-                        content: vec![codex_protocol::models::ContentItem::InputText {
-                            text: task.render_context_fragment(),
-                        }],
-                        status: None,
-                        encrypted_content: None,
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,
-                    });
-                    envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
-                    items.insert(insert_at.min(items.len()), envelope);
+                    items.insert(
+                        insert_at.min(items.len()),
+                        Self::native_task_developer_envelope(task.render_context_fragment()),
+                    );
                 }
             }
             let context = state
