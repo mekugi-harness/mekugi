@@ -464,6 +464,43 @@ fn mchanges_hides_ephemeral_and_unattributed_from_agent_views_but_allows_explici
 }
 
 #[test]
+fn mchanges_review_keeps_only_ordinary_files_in_a_mixed_task_capture() {
+    let fixture = Fixture::new();
+    let mut ledger = fixture.file("codex-session.json", None, Some(b"private task contents\n"));
+    ledger.scope = ChangeScope::TaskLedger;
+    let record = fixture.record(
+        "main",
+        "mixed",
+        None,
+        ChangeSourceKind::AgentFs,
+        None,
+        vec![
+            ledger,
+            fixture.file("workspace.txt", None, Some(b"normal edit\n")),
+        ],
+    );
+    let review = fixture.run(&[record.id.as_str()]);
+    assert_eq!(review.exit_code, 0, "{}", review.stderr);
+    assert!(review.stdout.contains("+normal edit"), "{}", review.stdout);
+    assert!(!review.stdout.contains("codex-session.json"));
+    assert!(!review.stdout.contains("private task contents"));
+
+    let task = fixture.ws.join("codex-session.json");
+    let workspace = fixture.ws.join("workspace.txt");
+    fs::write(&task, b"private task contents\n").unwrap();
+    fs::write(&workspace, b"normal edit\n").unwrap();
+    let refused = fixture.run(&["revert", record.id.as_str()]);
+    assert_ne!(refused.exit_code, 0);
+    assert!(
+        refused
+            .stderr
+            .contains("task files require task-aware rewind")
+    );
+    assert_eq!(fs::read(task).unwrap(), b"private task contents\n");
+    assert_eq!(fs::read(workspace).unwrap(), b"normal edit\n");
+}
+
+#[test]
 fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() {
     let f = Fixture::new();
     f.record(

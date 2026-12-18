@@ -87,6 +87,7 @@ impl ShellEvidenceRoots {
         let mut operation = Operation::start(
             &context.session,
             &context.step_context,
+            environment.environment(),
             context.call_id.clone(),
             ChangeSourceKind::GitShell,
             root.workspace.clone(),

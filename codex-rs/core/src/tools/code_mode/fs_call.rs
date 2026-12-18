@@ -98,6 +98,7 @@ pub(super) async fn execute(
             crate::change_evidence::Operation::start(
                 &session,
                 &step,
+                environment.environment(),
                 call_id.clone(),
                 codex_change_history::ChangeSourceKind::AgentFs,
                 cwd.into_path_buf(),

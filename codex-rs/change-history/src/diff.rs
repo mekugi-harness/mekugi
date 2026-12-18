@@ -161,6 +161,11 @@ pub(crate) fn compose_mutation_transitions(
         path_filters,
         &mut CompositionMode::Mutation,
         |record, file| {
+            if file.scope == ChangeScope::TaskLedger {
+                return Err(ChangeHistoryError::TaskLedgerMutation(
+                    file.abs_path.clone(),
+                ));
+            }
             for state in [&file.before, &file.after] {
                 if matches!(state, FileState::Unknown) {
                     return Err(ChangeHistoryError::MissingEvidence {
@@ -180,6 +185,11 @@ pub(crate) fn compose_mutation_transitions(
 }
 
 impl FileEvidence {
+    /// Only regular edit evidence crosses a thread handoff.
+    pub fn is_shareable(&self) -> bool {
+        matches!(self.scope, ChangeScope::Workspace | ChangeScope::External) && self.is_reviewable()
+    }
+
     /// Old byte-only binary captures were excluded from review. Typed entry
     /// captures always have a reviewable identity, even without a text patch.
     pub fn is_reviewable(&self) -> bool {

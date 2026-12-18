@@ -64,6 +64,8 @@ pub use store::StagedBlobWriter;
 /// session's native change-history store directory.
 pub const MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR: &str = "MEKUGI_CHANGE_HISTORY_DIR";
 
+mod task_ledger_capture;
+
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;

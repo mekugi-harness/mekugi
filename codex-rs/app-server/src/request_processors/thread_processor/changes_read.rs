@@ -211,7 +211,13 @@ fn read_changes(
         return Ok(response);
     }
     let mut records = store.load_indexed_records(&ids).map_err(read_error)?;
+    let include_task_ledger = !params.caller_counts_only
+        && (mode == CapturePageMode::Receipts
+            || (!params.catalog_only && params.item_id.is_some()));
     records.retain_mut(|record| {
+        if !include_task_ledger && record.is_task_ledger_only() {
+            return false;
+        }
         if params.item_id.is_none() && (params.catalog_only || selected_paths.is_some()) {
             codex_change_history::normalize_review_moves(record);
         }
@@ -219,6 +225,7 @@ fn read_changes(
             codex_change_history::ChangeScope::Workspace => true,
             codex_change_history::ChangeScope::External => include_external,
             codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
+            codex_change_history::ChangeScope::TaskLedger => include_task_ledger,
         };
         let roots = if !params.caller_counts_only && selected_paths.is_none() {
             record.tree_roots()

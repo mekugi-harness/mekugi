@@ -73,6 +73,89 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
 }
 
 #[test]
+fn task_files_stay_inspectable_on_exact_receipts_but_out_of_review() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let dir = root.join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let file = |name: &str, scope| PendingFileChange {
+        rel_path: name.into(),
+        abs_path: root.join(name),
+        moved_from: None,
+        before: FileSnapshot::Missing,
+        after: FileSnapshot::Present(format!("{name}\n").into_bytes()),
+        coverage: CoverageStatus::Complete,
+        scope,
+    };
+    for (id, files) in [
+        (
+            "ledger-only",
+            vec![file("codex-session.json", ChangeScope::TaskLedger)],
+        ),
+        (
+            "mixed",
+            vec![
+                file("codex-session-2.json", ChangeScope::TaskLedger),
+                file("workspace.txt", ChangeScope::Workspace),
+            ],
+        ),
+    ] {
+        store
+            .record_change(
+                ChangeMetadata {
+                    thread_id: "thread".into(),
+                    session_id: "session".into(),
+                    turn_id: "turn".into(),
+                    call_id: id.into(),
+                    author: None,
+                    source_kind: ChangeSourceKind::AgentFs,
+                    workspace_root: root.to_owned(),
+                    created_at: 0,
+                    exit_code: None,
+                    summary: None,
+                },
+                files,
+            )
+            .unwrap();
+    }
+    let read = |mode: serde_json::Value| {
+        let mut params = serde_json::json!({"threadId":"thread","includeExternal":true});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(mode.as_object().unwrap().clone());
+        read_changes(
+            dir.clone(),
+            None,
+            None,
+            serde_json::from_value(params).unwrap(),
+            None,
+        )
+        .unwrap()
+    };
+    for mode in [
+        serde_json::json!({}),
+        serde_json::json!({"perCapture":true,"catalogOnly":true}),
+    ] {
+        let review = read(mode);
+        assert_eq!(review.files.len(), 1);
+        assert_eq!(review.files[0].path, "workspace.txt");
+    }
+    let receipt = read(serde_json::json!({"receiptItemIds":["ledger-only"]}));
+    assert_eq!(receipt.files.len(), 1);
+    assert_eq!(receipt.files[0].path, "codex-session.json");
+    let inspect = read(serde_json::json!({"itemId":"mixed","perCapture":true}));
+    assert_eq!(inspect.files.len(), 2);
+    assert!(
+        inspect
+            .files
+            .iter()
+            .any(|file| file.path == "codex-session-2.json"
+                && file.unified_diff.contains("+codex-session-2.json"))
+    );
+}
+
+#[test]
 fn inline_ui_follows_exact_retained_receipt_and_leaves_original_patch_inspectable() {
     use serde_json::json;
 

@@ -54,6 +54,18 @@ impl TaskLedger {
         self.directory.join(format!("{}.json", self.stem))
     }
 
+    /// Does this verified host endpoint belong to the declared session?
+    pub fn owns_path(&self, path: &Path) -> bool {
+        let Some(parent) = path.parent().filter(|_| self.number(path).is_some()) else {
+            return false;
+        };
+        parent == self.directory
+            || fs::canonicalize(&self.directory)
+                .ok()
+                .zip(fs::canonicalize(parent).ok())
+                .is_some_and(|(declared, observed)| declared == observed)
+    }
+
     fn number<'a>(&self, path: &'a Path) -> Option<&'a str> {
         let rest = path
             .file_name()?

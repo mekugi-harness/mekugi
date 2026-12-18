@@ -29,6 +29,9 @@ pub enum ChangeHistoryError {
     #[error("workspace drift detected for `{}`: {reason}", path.display())]
     DriftConflict { path: PathBuf, reason: String },
 
+    #[error("task files require task-aware rewind: {}", .0.display())]
+    TaskLedgerMutation(PathBuf),
+
     #[error("no files matched the requested path filter")]
     NoMatchingPaths,
 

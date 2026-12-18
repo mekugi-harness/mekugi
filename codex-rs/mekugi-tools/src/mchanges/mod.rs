@@ -331,8 +331,12 @@ fn run_read(
         if explicit_ids && !visible(entry) {
             continue;
         }
+        if record.is_task_ledger_only() {
+            continue;
+        }
         record.files.retain(|file| {
-            file.is_reviewable()
+            file.scope != ChangeScope::TaskLedger
+                && file.is_reviewable()
                 && (view == ReadView::List || explicit_ids || file.scope != ChangeScope::Ephemeral)
         });
         if record.files.is_empty() {

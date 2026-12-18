@@ -132,6 +132,9 @@ git diff rust-v0.173.0 HEAD
   format before model sampling. A voluntary stop uses the same typed task
   schema; malformed or unfinished owned tasks continue the current turn.
   Absence of a file and non-Main threads do not gate completion.
+- Main's Code Mode task-file edits retain a typed inline checklist or warning
+  with their exact edit receipts. Workspace review and agent handoffs exclude
+  task files without hiding neighboring ordinary edits.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`, the root session's store at
   `$CODEX_HOME/change-history/<session-id>`, so receipts and rewind captures
   survive reboots. A root thread's store is removed when it is archived or

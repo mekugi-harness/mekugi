@@ -220,8 +220,9 @@ impl ThreadRequestProcessor {
             // The index already scoped whole operations, including structural and
             // incomplete evidence. Legacy directory receipts alone are not undo data.
             records.retain(|record| {
-                is_whole_operation(record.metadata.source_kind)
-                    || record.files.iter().any(|file| !file.scope.is_ephemeral())
+                !record.is_task_ledger_only()
+                    && (is_whole_operation(record.metadata.source_kind)
+                        || record.files.iter().any(|file| !file.scope.is_ephemeral()))
             });
             if records.iter().all(is_legacy_binary_only) {
                 return Err(invalid_request("No captured edits to revert"));

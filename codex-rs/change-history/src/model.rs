@@ -49,6 +49,8 @@ pub enum ChangeScope {
     /// Retained for review, but omitted from default mchanges reads when the
     /// whole capture is temporary.
     Ephemeral,
+    /// Main's task file is inspectable on its own retained transcript item.
+    TaskLedger,
 }
 
 impl ChangeScope {
@@ -61,6 +63,7 @@ impl ChangeScope {
             Self::Workspace => "workspace",
             Self::External => "external",
             Self::Ephemeral => "ephemeral",
+            Self::TaskLedger => "task_ledger",
         }
     }
 }
@@ -558,6 +561,15 @@ pub struct ChangeRecord {
 }
 
 impl ChangeRecord {
+    /// Task-file records are private to their exact transcript receipt.
+    pub fn is_task_ledger_only(&self) -> bool {
+        !self.files.is_empty()
+            && self
+                .files
+                .iter()
+                .all(|file| file.scope == ChangeScope::TaskLedger)
+    }
+
     /// Directory additions and removals whose descendants belong to the same fs operation.
     pub fn tree_roots(&self) -> std::collections::HashSet<PathBuf> {
         if self.metadata.source_kind != ChangeSourceKind::AgentFs {

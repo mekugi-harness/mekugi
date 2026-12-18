@@ -80,6 +80,202 @@ use wiremock::matchers::path;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+#[tokio::test]
+async fn authored_task_receipts_retain_exact_cards_and_keep_ordinary_edits_in_review() -> Result<()>
+{
+    use codex_app_server_protocol::{ThreadChangesReadParams, ThreadChangesReadResponse};
+    use serde_json::json;
+
+    skip_if_remote!(Ok(()), "uses an isolated app-server host task file");
+    let workspace = TempDir::new()?;
+    let root = workspace.path().canonicalize()?;
+    let state_home = TempDir::new()?;
+    let state = state_home.path().canonicalize()?;
+    let tasks = state.join("agent-work");
+    #[cfg(unix)]
+    {
+        let target = state.join("durable");
+        std::fs::create_dir(&target)?;
+        std::os::unix::fs::symlink(target, &tasks)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(&tasks)?;
+    let provider = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("danger-full-access")
+        .write(home.path())?;
+    let server = || {
+        TestAppServer::builder()
+            .with_codex_home(home.path())
+            .with_env_overrides(&[("XDG_STATE_HOME", state.to_str())])
+    };
+    let mut app = server().build().await?;
+    initialize_experimental(&mut app).await?;
+    let mut environment = app.auto_env_params()?;
+    environment.cwd = AbsolutePathBuf::from_absolute_path(&root)?.into();
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                environments: Some(vec![environment]),
+                history_mode: Some(ThreadHistoryMode::Paginated),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let filename = format!("codex-{}-2.json", thread.session_id);
+    let task_path = tasks.join(&filename);
+    let valid = |title| {
+        json!({
+            "title":title,"cwd":root,"status":"done","note":"Checked",
+            "lines":[{"id":"L1","outcome":"Verify release","source":"Request","status":"done","evidence":"passed"}]
+        })
+    };
+    let replies = [
+        ("first", valid("Original release").to_string()),
+        ("bad", "wrong JSON".into()),
+        ("bad-again", "still wrong JSON".into()),
+        ("final", valid("Final release").to_string()),
+    ]
+    .into_iter()
+    .map(|(id, data)| {
+        let mut code = format!(
+            "const path = [{}, {}].join('/'); await fs.writeFile(path, {});",
+            json!(tasks),
+            json!(filename),
+            json!(data),
+        );
+        if id == "first" {
+            code.push_str(r#" await fs.writeFile("workspace.txt", "legitimate edit");"#);
+        }
+        responses::sse(vec![
+            responses::ev_custom_tool_call(id, "exec", &code),
+            responses::ev_completed(id),
+        ])
+    })
+    .chain([responses::sse_completed("done")])
+    .collect();
+    let _mock = responses::mount_sse_sequence(&provider, replies).await;
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Save the release result".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    let mut ids = Vec::new();
+    let turn_id = loop {
+        let JSONRPCMessage::Notification(event) =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??
+        else {
+            continue;
+        };
+        if event.method == "item/completed" {
+            let completed: ItemCompletedNotification =
+                serde_json::from_value(event.params.expect("item/completed parameters"))?;
+            if let ThreadItemPayload::FileChange { id, .. } = completed.item.payload {
+                ids.push(id);
+            }
+        } else if event.method == "turn/completed" {
+            let completed: TurnCompletedNotification =
+                serde_json::from_value(event.params.expect("turn/completed parameters"))?;
+            assert_eq!(completed.turn.status, TurnStatus::Completed);
+            break completed.turn.id;
+        }
+    };
+    assert!(!ids.is_empty());
+    let review = ThreadChangesReadParams {
+        thread_id: thread.id.clone(),
+        include_external: Some(true),
+        include_ephemeral: Some(true),
+        caller_thread_id: None,
+        item_id: None,
+        receipt_item_ids: None,
+        caller_counts_only: false,
+        per_capture: false,
+        catalog_only: false,
+        paths: None,
+        limit: None,
+        cursor: None,
+    };
+    let review_result: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: review.clone(),
+        })
+        .await?;
+    assert_eq!(review_result.file_count, 1);
+    assert_eq!(review_result.files[0].path, "workspace.txt");
+    let workspace_rewind: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: turn_id,
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert_eq!(
+        workspace_rewind.change_ids,
+        review_result.files[0].change_ids
+    );
+    let receipt = ThreadChangesReadParams {
+        receipt_item_ids: Some(ids),
+        ..review
+    };
+    let live: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: receipt.clone(),
+        })
+        .await?;
+    let cards: Vec<_> = live
+        .files
+        .iter()
+        .filter_map(|file| file.ui_spec.as_ref())
+        .collect();
+    assert_eq!(cards.len(), 4);
+    let cards = serde_json::to_string(&cards)?;
+    assert_eq!(cards.matches("Previous: Original release").count(), 2);
+    assert!(cards.contains("Final release"));
+    assert!(cards.contains("Checklist"));
+    assert!(cards.contains("Callout"));
+    assert!(live.files.iter().all(|file| file.unified_diff.is_empty()));
+
+    // Changing the live task file must not change any of its old transcript items.
+    app.shutdown_gracefully().await?;
+    std::fs::write(task_path, valid("External edit").to_string())?;
+    let mut cold = server().build().await?;
+    initialize_experimental(&mut cold).await?;
+    let _: ThreadResumeResponse = cold
+        .request(|request_id| ClientRequest::ThreadResume {
+            request_id,
+            params: ThreadResumeParams {
+                thread_id: thread.id,
+                ..Default::default()
+            },
+        })
+        .await?;
+    let replayed: ThreadChangesReadResponse = cold
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: receipt,
+        })
+        .await?;
+    assert_eq!(replayed, live);
+    Ok(())
+}
+
 #[test_case::test_case(false; "keep_edits")]
 #[test_case::test_case(true; "revert_edits")]
 #[tokio::test]

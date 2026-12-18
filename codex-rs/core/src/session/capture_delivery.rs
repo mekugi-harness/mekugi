@@ -4,8 +4,8 @@
 use super::Session;
 use crate::agent_communication::FinalCaptureAttachment;
 use codex_change_history::{
-    ChangeHistoryStore, ChangeId, ChangeIndexEntry, ChangeRecord, ChangeScope, FileState,
-    compose_diff, expand_id_spec, normalize_abs_path,
+    ChangeHistoryStore, ChangeId, ChangeIndexEntry, ChangeRecord, ChangeScope, FileEvidence,
+    FileState, compose_diff, expand_id_spec, normalize_abs_path,
 };
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::ThreadId;
@@ -61,18 +61,21 @@ pub(crate) async fn read_change_source(
                 !record.metadata.is_unattributed() && record.metadata.thread_id != recipient
             });
         }
+        records.retain(has_handoff_evidence);
         for record in &mut records {
-            record
-                .files
-                .retain(|file| file.is_reviewable() && file.scope != ChangeScope::Ephemeral);
+            record.files.retain(FileEvidence::is_shareable);
         }
-        records.retain(|record| !record.files.is_empty() || record.incomplete.is_some());
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?
             .ok_or_else(|| anyhow::anyhow!("source exceeded the retained change attachment budget"))
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())
+}
+
+fn has_handoff_evidence(record: &ChangeRecord) -> bool {
+    record.files.iter().any(FileEvidence::is_shareable)
+        || (record.incomplete.is_some() && !record.is_task_ledger_only())
 }
 
 fn render_composed_change_source(
@@ -228,12 +231,7 @@ impl FinalCaptureAttachment {
                     .parse::<ChangeId>()
                     .ok()
                     .and_then(|id| loaded.get(&id))
-                    .is_none_or(|record| {
-                        record.incomplete.is_some()
-                            || record.files.iter().any(|file| {
-                                file.is_reviewable() && file.scope != ChangeScope::Ephemeral
-                            })
-                    })
+                    .is_none_or(|record| has_handoff_evidence(record))
             });
             Ok((Self { store_dir, changes }, diagnostics))
         })
@@ -262,10 +260,11 @@ impl FinalCaptureAttachment {
             let store = ChangeHistoryStore::open_existing(dir)?;
             let mut records = store.load_records(&ids?)?;
             let mut text = String::new();
+            records.retain(has_handoff_evidence);
             for record in &mut records {
-                record
-                    .files
-                    .retain(|file| file.scope != ChangeScope::Ephemeral);
+                record.files.retain(|file| {
+                    matches!(file.scope, ChangeScope::Workspace | ChangeScope::External)
+                });
                 let Some(body) =
                     render_change_record(&store, record, 16_000usize.saturating_sub(text.len()))?
                 else {
@@ -347,12 +346,10 @@ impl Session {
                 .read_records_best_effort(&entry_ids)
                 .unwrap_or_default();
             for entry in entries {
-                if loaded.get(&entry.id).is_some_and(|record| {
-                    record.incomplete.is_none()
-                        && !record.files.iter().any(|file| {
-                            file.is_reviewable() && file.scope != ChangeScope::Ephemeral
-                        })
-                }) {
+                if loaded
+                    .get(&entry.id)
+                    .is_some_and(|record| !has_handoff_evidence(record))
+                {
                     continue;
                 }
                 if let Some(&i) = positions.get(&entry.thread_id) {
@@ -641,7 +638,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn child_handoff_and_progress_include_a_binary_only_operation() -> anyhow::Result<()> {
+    async fn child_handoff_and_progress_keep_a_binary_edit_without_the_task_file()
+    -> anyhow::Result<()> {
         use codex_change_history::{
             ChangeMetadata, ChangeSourceKind, CoverageStatus, EntryKind, FileChangeKind,
             FileEvidence,
@@ -665,17 +663,33 @@ mod tests {
                 exit_code: None,
                 summary: None,
             },
-            vec![FileEvidence {
-                ui_spec: None,
-                rel_path: "output.bin".into(),
-                abs_path: workspace.path().join("output.bin"),
-                moved_from: None,
-                kind: FileChangeKind::Add,
-                before: FileState::Missing,
-                after: store.stage_blob(&b"\x00raw"[..], EntryKind::Regular { mode: 0o640 })?,
-                coverage: CoverageStatus::Complete,
-                scope: ChangeScope::Workspace,
-            }],
+            vec![
+                FileEvidence {
+                    ui_spec: None,
+                    rel_path: "output.bin".into(),
+                    abs_path: workspace.path().join("output.bin"),
+                    moved_from: None,
+                    kind: FileChangeKind::Add,
+                    before: FileState::Missing,
+                    after: store.stage_blob(&b"\x00raw"[..], EntryKind::Regular { mode: 0o640 })?,
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                },
+                FileEvidence {
+                    ui_spec: None,
+                    rel_path: "codex-session.json".into(),
+                    abs_path: workspace.path().join("codex-session.json"),
+                    moved_from: None,
+                    kind: FileChangeKind::Add,
+                    before: FileState::Missing,
+                    after: store.stage_blob(
+                        &b"private task contents"[..],
+                        EntryKind::Regular { mode: 0o600 },
+                    )?,
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::TaskLedger,
+                },
+            ],
             None,
             None,
         )?;
@@ -691,6 +705,8 @@ mod tests {
             body.contains("Binary files /dev/null and b/output.bin differ"),
             "{body}"
         );
+        assert!(!body.contains("codex-session.json"));
+        assert!(!body.contains("private task contents"));
         assert_eq!(delivered, vec![interval(&record.id, record.sequence)]);
         let progress = session
             .select_progress_ranges(vec![ProgressActor {
