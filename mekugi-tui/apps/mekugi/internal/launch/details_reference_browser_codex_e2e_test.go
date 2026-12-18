@@ -121,7 +121,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 	}
 	browser.registerMachine("Details fixture", token)
 	runAppServerPreviewWith(t, provider, nil, appServerPreview{
-		managedRuntime: true, integration: &integration, workspace: workspace,
+		managedRuntime: true, chatgptAuth: true, integration: &integration, workspace: workspace,
 		completedText: "Reference me.", saveBeforePrompt: true,
 		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + codexHome, "TMPDIR=" + shortTempDir(t)},
 		beforePrompt: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
