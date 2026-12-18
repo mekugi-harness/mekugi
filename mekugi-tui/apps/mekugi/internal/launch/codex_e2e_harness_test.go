@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -150,6 +151,7 @@ type appServerPreviewHook func(t *testing.T, outer io.Writer, await func(string)
 
 type appServerPreview struct {
 	managedRuntime            bool
+	chatgptAuth               bool
 	integration               *appServerIntegration
 	environment               []string
 	codexArgs                 []string
@@ -222,7 +224,24 @@ func runAppServerPreviewWith(t *testing.T, provider fixtureResponsesProvider, _ 
 	if workspace == "" {
 		workspace = t.TempDir()
 	}
-	args := []string{"app-server", "-c", `model_providers.preview={name="preview",base_url=` + strconv.Quote(server.URL+"/v1") + `,wire_api="responses",requires_openai_auth=false}`, "-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false"}
+	var args []string
+	if options.chatgptAuth {
+		writeFixtureChatGPTAuth(t, environment)
+		args = []string{
+			"app-server",
+			"-c", "openai_base_url=" + strconv.Quote(server.URL+"/v1"),
+			"-c", "chatgpt_base_url=" + strconv.Quote(server.URL),
+			"-c", `model_provider="openai"`,
+			"-c", `cli_auth_credentials_store="file"`,
+			"-c", `model="gpt-6-astra"`,
+			"-c", "features.plugins=false",
+			"-c", "features.enable_request_compression=false",
+			"-c", "features.responses_websockets=false",
+			"-c", "features.responses_websockets_v2=false",
+		}
+	} else {
+		args = []string{"app-server", "-c", `model_providers.preview={name="preview",base_url=` + strconv.Quote(server.URL+"/v1") + `,wire_api="responses",requires_openai_auth=false}`, "-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false"}
+	}
 	if options.managedRuntime {
 		args = args[1:]
 	}
@@ -396,7 +415,7 @@ func (p *toolFrontendCodexProvider) respond(_ context.Context, body []byte, head
 		item = map[string]any{
 			"type": "message", "id": "frontend-prediction", "role": "assistant", "status": "completed",
 			"content": []any{map[string]any{
-				"type": "output_text", "text": p.prediction, "annotations": []any{},
+				"type": "output_text", "text": `{"suggestion":` + strconv.Quote(p.prediction) + `}`, "annotations": []any{},
 			}},
 		}
 	case !p.callSent:
@@ -526,3 +545,37 @@ func startAppResumeTerminalWithDirectNative(t *testing.T, newCommand func(contex
 	session.socket = socket
 	return session
 }
+
+func writeFixtureChatGPTAuth(t *testing.T, environment []string) {
+	t.Helper()
+	codexHome := ""
+	for _, entry := range environment {
+		if value, ok := strings.CutPrefix(entry, "CODEX_HOME="); ok {
+			codexHome = value
+		}
+	}
+	if codexHome == "" {
+		t.Fatal("chatgptAuth preview requires CODEX_HOME")
+	}
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"fixture@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"pro","chatgpt_user_id":"user-fixture","chatgpt_account_id":"acct-fixture"}}`))
+	sig := base64.RawURLEncoding.EncodeToString([]byte("signature"))
+	auth, err := json.Marshal(map[string]any{
+		"auth_mode":      "chatgpt",
+		"OPENAI_API_KEY": nil,
+		"tokens": map[string]any{
+			"id_token":      header + "." + payload + "." + sig,
+			"access_token":  "chatgpt-fixture-token",
+			"refresh_token": "chatgpt-fixture-refresh",
+			"account_id":    "acct-fixture",
+		},
+		"last_refresh": time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), auth, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+

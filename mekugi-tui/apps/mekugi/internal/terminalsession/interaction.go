@@ -381,6 +381,10 @@ func (in FrameInput) arrowAction(key string) byte {
 		}
 	case "\x1b[C", "\x1bOC":
 		if shell.Focus == 0 && shell.Auxiliary != nil {
+			v := in.Main.session
+			if v.Draft.Available && v.Draft.Prediction != "" && v.Questions.Call == nil && !v.Approvals.Open {
+				return 0
+			}
 			return StatDiff
 		}
 	case keyLeft, keyLeftApplication:

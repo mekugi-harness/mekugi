@@ -127,6 +127,22 @@
     }
   });
 
+  $effect(() => {
+    const current = stream;
+    const latestTurnId = current.latestCompletedTurnId;
+    if (
+      displayed === id &&
+      current.threadId === id &&
+      current.attached &&
+      !current.activeTurnId &&
+      semantic.connection === "open" &&
+      !semantic.awaitingHookReview &&
+      latestTurnId
+    ) {
+      untrack(() => semantic.requestCatchUpPrediction(latestTurnId));
+    }
+  });
+
   const session = $derived(stream.session);
   const title = $derived(
     showingSide

@@ -518,3 +518,27 @@ test("HTTP resources send Mekugi-Protocol header and bearer token for content an
   }
   connector.close();
 });
+
+test("aborting thread/prediction/request sends thread/sample/cancel", async () => {
+  globalThis.WebSocket = FakeSocket;
+  const connector = new Connector("https://box.example", "token-1");
+  let predictionRequestId = null;
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method === "initialize") socket.reply(message, initResponse);
+    else if (message.method === "thread/prediction/request") predictionRequestId = message.id;
+    else if (message.method === "thread/sample/cancel") socket.reply(message, { canceled: true });
+  };
+  const controller = new AbortController();
+  const pending = connector.request(
+    "thread/prediction/request",
+    { threadId: "t1", automatic: true },
+    { signal: controller.signal },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.notEqual(predictionRequestId, null);
+  controller.abort();
+  await assert.rejects(pending, { kind: "canceled" });
+  const cancel = FakeSocket.instances[0].sent.find((m) => m.method === "thread/sample/cancel");
+  assert.deepEqual(cancel?.params, { requestId: predictionRequestId });
+  connector.close();
+});

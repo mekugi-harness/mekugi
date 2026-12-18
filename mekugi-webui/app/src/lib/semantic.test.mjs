@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+const storage = new Map();
 globalThis.localStorage = {
-  length: 0,
-  key: () => null,
-  getItem: () => null,
-  setItem: () => {},
-  removeItem: () => {},
+  get length() {
+    return storage.size;
+  },
+  key: (index) => [...storage.keys()][index] ?? null,
+  getItem: (key) => storage.get(key) ?? null,
+  setItem: (key, value) => storage.set(key, String(value)),
+  removeItem: (key) => storage.delete(key),
 };
 globalThis.location = { hash: "", pathname: "/", search: "" };
 globalThis.history = { pushState: () => {}, replaceState: () => {} };
@@ -52,9 +55,9 @@ function fakeMachine(handlers = {}) {
       openListeners.add(fn);
       return () => openListeners.delete(fn);
     },
-    async request(method, params) {
+    async request(method, params, options) {
       requests.push({ method, params });
-      if (handlers[method]) return handlers[method](params);
+      if (handlers[method]) return handlers[method](params, options);
       if (method === "hooks/list") return { bypassHookTrust: false, data: [] };
       return {};
     },
@@ -367,34 +370,78 @@ test("formatPathReference and itemToEntry project spilledPath compactly with exp
 });
 
 test("re-enabling predictions ignores the previous reply for the same turn", async () => {
+  storage.clear();
   const replies = [];
   const machine = fakeMachine({
-    "thread/prediction/request": () => {
+    "thread/prediction/request": (_params, options) => {
       const reply = Promise.withResolvers();
-      replies.push(reply);
+      replies.push({ reply, signal: options?.signal });
       return reply.promise;
     },
   });
   const control = new ThreadControl();
+  assert.equal(control.predictionsEnabled, true);
   control.connect("main", machine);
   const completed = {
     method: "turn/completed",
     params: { threadId: "main", turn: { id: "turn", status: "completed" } },
   };
-  control.setPredictions(true);
   machine.emitNotification(completed);
   control.setPredictions(false);
+  assert.equal(storage.get("mekugi.predictions"), "false");
+  assert.equal(replies[0].signal?.aborted, true);
   control.setPredictions(true);
+  assert.equal(storage.get("mekugi.predictions"), "true");
   machine.emitNotification(completed);
   assert.equal(replies.length, 2);
-  replies[1].resolve({ text: "Current suggestion" });
-  replies[0].resolve({ text: "Stale suggestion" });
+  assert.deepEqual(
+    machine.requests.filter((r) => r.method === "thread/prediction/request")[0].params,
+    { threadId: "main", sourceTurnId: "turn", automatic: true, trigger: "live" },
+  );
+  replies[1].reply.resolve({ text: "Current suggestion" });
+  replies[0].reply.resolve({ text: "Stale suggestion" });
   await new Promise(setImmediate);
   assert.equal(control.prediction, "Current suggestion");
   control.release();
 });
 
+test("catch-up prediction sets automatic/trigger, persists off state, and aborts on turn start or release", async () => {
+  storage.clear();
+  const signals = [];
+  const machine = fakeMachine({
+    "thread/prediction/request": (_params, options) => {
+      signals.push(options?.signal);
+      return new Promise(() => {});
+    },
+  });
+  const control = new ThreadControl();
+  control.connect("main", machine);
+  control.requestCatchUpPrediction("turn-idle", 0);
+  const predCalls = machine.requests.filter((r) => r.method === "thread/prediction/request");
+  assert.equal(predCalls.length, 1);
+  assert.deepEqual(predCalls[0].params, {
+    threadId: "main",
+    sourceTurnId: "turn-idle",
+    automatic: true,
+    trigger: "catch_up",
+  });
+  assert.equal(signals[0]?.aborted, false);
+  machine.emitNotification({
+    method: "turn/started",
+    params: { threadId: "main", turn: { id: "turn-2", status: "inProgress" } },
+  });
+  assert.equal(signals[0]?.aborted, true);
+  control.requestCatchUpPrediction("turn-2", 0);
+  assert.equal(signals[1]?.aborted, false);
+  control.release();
+  assert.equal(signals[1]?.aborted, true);
+  storage.set("mekugi.predictions", "false");
+  assert.equal(new ThreadControl().predictionsEnabled, false);
+  storage.clear();
+});
+
 test("predictions survive failed sends and clear on successful send or archive", async () => {
+  storage.clear();
   let failNext = true;
   const machine = fakeMachine({
     "thread/prediction/request": () => ({ text: "Run the tests" }),

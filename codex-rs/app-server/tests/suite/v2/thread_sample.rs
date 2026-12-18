@@ -229,6 +229,7 @@ async fn prediction_samples_the_current_turn_without_extending_history() -> Resu
                 thread_id: thread_id.clone(),
                 source_turn_id: turn_id,
                 automatic: false,
+                trigger: None,
             },
         }),
     )
@@ -312,6 +313,66 @@ async fn automatic_prediction_uses_the_current_openai_account() -> Result<()> {
     .await??;
     assert!(error.error.message.contains("ChatGPT account"));
     assert_eq!(requests.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn prediction_request_emits_composer_predictions_metadata_and_structured_abstention()
+-> Result<()> {
+    let server = responses::start_mock_server().await;
+    let requests = responses::mount_sse_sequence(
+        &server,
+        [
+            ("first", "The first answer."),
+            ("pred-json", r#"{"suggestion":"Run the test suite"}"#),
+            ("pred-null", r#"{"suggestion":null}"#),
+        ]
+        .map(|(id, text)| {
+            responses::sse(vec![
+                responses::ev_assistant_message(id, text),
+                responses::ev_completed(id),
+            ])
+        })
+        .to_vec(),
+    )
+    .await;
+    let home = TempDir::new()?;
+    let mut client = client(&home, &server, /*overrides*/ false).await?;
+    let (thread_id, turn_id) = ready_parent(&mut client, ThreadStartParams::default()).await?;
+
+    for (trigger, expected) in [(Some("catch_up"), Some("Run the test suite")), (None, None)] {
+        let reply: ThreadPredictionRequestResponse = timeout(
+            WAIT,
+            client.request(|request_id| ClientRequest::ThreadPredictionRequest {
+                request_id,
+                params: ThreadPredictionRequestParams {
+                    thread_id: thread_id.clone(),
+                    source_turn_id: turn_id.clone(),
+                    automatic: false,
+                    trigger: trigger.map(str::to_string),
+                },
+            }),
+        )
+        .await??;
+        assert_eq!(reply.text.as_deref(), expected);
+    }
+
+    let recorded = requests.requests();
+    assert_eq!(recorded.len(), 3);
+    let meta = |idx: usize| -> Result<Value> {
+        Ok(serde_json::from_str(
+            &recorded[idx]
+                .header("x-codex-turn-metadata")
+                .expect("turn metadata"),
+        )?)
+    };
+    let meta_first = meta(1)?;
+    assert_eq!(meta_first["thread_source"], "composer_predictions");
+    assert_eq!(meta_first["turn_trigger"], "composer_predictions");
+    assert_eq!(meta_first["prediction_source_thread_id"], thread_id);
+    assert_eq!(meta_first["prediction_source_turn_id"], turn_id);
+    assert_eq!(meta_first["prediction_trigger"], "catch_up");
+    assert_eq!(meta(2)?["prediction_trigger"], "live");
     Ok(())
 }
 

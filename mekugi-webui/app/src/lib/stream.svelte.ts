@@ -1463,11 +1463,7 @@ export class Stream {
   live = $state.raw<Preview[]>([]);
   processes = $state.raw<BackgroundTerminal[]>([]);
   activeTurnId = $state<string | undefined>();
-
-  get latestCompletedTurnId(): string | undefined {
-    const turn = this.#turns.at(-1);
-    return turn?.status === "completed" ? turn.id : undefined;
-  }
+  latestCompletedTurnId = $state<string | undefined>();
 
   // Stable row seeds for grouping; each mounted row reads its current entry separately.
   transcriptEntries = $derived.by(() => {
@@ -2969,6 +2965,12 @@ export class Stream {
     });
     this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
     this.main = main;
+    this.#syncLatestCompletedTurn();
+  }
+
+  #syncLatestCompletedTurn(): void {
+    const turn = this.#turns.at(-1);
+    this.latestCompletedTurnId = turn?.status === "completed" ? turn.id : undefined;
   }
 
   showFrom(threadId: string, turnId: string): void {
@@ -3047,6 +3049,7 @@ export class Stream {
     } else {
       this.#turns.push({ ...turn, items: [...turn.items] });
     }
+    this.#syncLatestCompletedTurn();
   }
 
   #upsertItem(turnId: string, item: ThreadItem): void {
@@ -3065,6 +3068,7 @@ export class Stream {
       };
       this.#turns.push(created);
       turn = created;
+      this.#syncLatestCompletedTurn();
     }
     if (item.type === "contextResetOutcome") {
       turn.items = turn.items.filter((existing) => {

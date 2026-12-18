@@ -6,6 +6,8 @@ use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use crate::request_processors::build_legacy_api_turns_from_rollout_items;
 use codex_app_server_protocol::JSONRPCErrorError;
+use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSampleResponse;
 use codex_app_server_protocol::TurnStatus;
@@ -37,6 +39,8 @@ use codex_protocol::turn_input::TurnStartOptions;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::InitialHistory;
 use codex_rollout::ResumedHistory;
+use codex_thread_store::ItemSortKey;
+use codex_thread_store::ListItemsParams;
 use codex_thread_store::ListTurnsParams;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::SortDirection;
@@ -72,6 +76,7 @@ pub(crate) struct SampleTask {
     pub(crate) parent: Arc<CodexThread>,
     pub(crate) samples: Arc<SampleResponseRegistry>,
     pub(crate) params: ThreadSampleParams,
+    pub(crate) budget_exempt: bool,
     pub(crate) trace: Option<W3cTraceContext>,
     pub(crate) cancellation: CancellationToken,
 }
@@ -110,6 +115,7 @@ impl SampleTask {
             parent,
             samples,
             params,
+            budget_exempt,
             trace,
             cancellation,
         } = self;
@@ -136,11 +142,22 @@ impl SampleTask {
             })
             .await
             .map_err(|error| invalid_request(error.to_string()))?;
+        let is_composer_prediction = matches!(
+            params.thread_source.as_ref(),
+            Some(codex_app_server_protocol::ThreadSource::Feature(feature))
+                if feature == "composer_predictions"
+        );
+        let mut ended_with_compaction = false;
         let latest_turn_in_progress = match snapshot.history_mode {
             ThreadHistoryMode::Legacy => build_legacy_api_turns_from_rollout_items(&history.items)
                 .last()
                 .filter(|turn| turn.id == params.expected_turn_id)
-                .map(|turn| turn.status == TurnStatus::InProgress),
+                .map(|turn| {
+                    if is_composer_prediction {
+                        ended_with_compaction = turn_ended_with_compaction(&turn.items);
+                    }
+                    turn.status == TurnStatus::InProgress
+                }),
             // Paginated context can omit the turn start. Use the status observed at admission.
             ThreadHistoryMode::Paginated => store
                 .list_turns(ListTurnsParams {
@@ -167,6 +184,41 @@ impl SampleTask {
                 "sample source turn must be the latest finished turn"
             }));
         };
+        if is_composer_prediction && !source_in_progress {
+            if matches!(snapshot.history_mode, ThreadHistoryMode::Paginated) {
+                let page = store
+                    .list_items(ListItemsParams {
+                        item_ids: None,
+                        thread_id: id,
+                        turn_id: Some(params.expected_turn_id.clone()),
+                        include_archived: false,
+                        position: None,
+                        page_size: 64,
+                        sort_direction: SortDirection::Desc,
+                        sort_key: ItemSortKey::CreatedAtOrdinal,
+                        after_updated_at_ordinal: None,
+                        before_updated_at_ordinal: None,
+                    })
+                    .await
+                    .map_err(|error| invalid_request(error.to_string()))?;
+                ended_with_compaction = page
+                    .items
+                    .iter()
+                    .filter_map(|s| serde_json::from_slice::<ThreadItem>(&s.item_json).ok())
+                    .find_map(|item| compaction_or_message(&item.payload))
+                    .unwrap_or(false);
+            }
+            if ended_with_compaction {
+                return Ok(ThreadSampleResponse {
+                    source_turn_id: params.expected_turn_id,
+                    response_id: String::new(),
+                    text: None,
+                    input_tokens: None,
+                    cached_input_tokens: None,
+                    output_tokens: None,
+                });
+            }
+        }
         let (mut options, settings) = Box::pin(async {
             manager
                 .fork_options_from_parent(id)
@@ -206,6 +258,11 @@ impl SampleTask {
         options
             .thread_extension_init
             .insert(codex_core::AutoCompactionDisabled);
+        if budget_exempt && is_composer_prediction {
+            options
+                .thread_extension_init
+                .insert(codex_core::ComposerPredictionBudgetExempt);
+        }
         if params.disable_mcp
             && model.use_responses_lite
             && parent_history
@@ -450,4 +507,53 @@ async fn collect_response(mut upstream: ModelResponseStream) -> SampleResult {
         }
     }
     Err(internal_error("sample stream ended before completion"))
+}
+
+fn compaction_or_message(payload: &ThreadItemPayload) -> Option<bool> {
+    match payload {
+        ThreadItemPayload::ContextCompaction { .. } => Some(true),
+        ThreadItemPayload::AgentMessage { .. } => Some(false),
+        _ => None,
+    }
+}
+
+fn turn_ended_with_compaction(items: &[ThreadItem]) -> bool {
+    items
+        .iter()
+        .rev()
+        .find_map(|item| compaction_or_message(&item.payload))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_ended_with_compaction;
+    use codex_app_server_protocol::ThreadItem;
+    use codex_app_server_protocol::ThreadItemPayload;
+
+    #[test]
+    fn turn_ended_with_compaction_tracks_latest_message_or_compaction_item() {
+        let msg = ThreadItem::untimed(ThreadItemPayload::AgentMessage {
+            moderation: None,
+            id: "m1".into(),
+            text: "done".into(),
+            phase: None,
+            memory_citation: None,
+            delivery: None,
+            questions: None,
+        });
+        let cmp = ThreadItem::untimed(ThreadItemPayload::ContextCompaction {
+            id: "c1".into(),
+            summary_free: true,
+            context_tokens: None,
+            context_window: None,
+            summary: None,
+            source_acquisition: None,
+        });
+        assert!(!turn_ended_with_compaction(&[]));
+        assert!(!turn_ended_with_compaction(std::slice::from_ref(&msg)));
+        assert!(turn_ended_with_compaction(std::slice::from_ref(&cmp)));
+        assert!(turn_ended_with_compaction(&[msg.clone(), cmp.clone()]));
+        assert!(!turn_ended_with_compaction(&[cmp, msg]));
+    }
 }

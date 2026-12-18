@@ -185,17 +185,57 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 
 	finish("thr-main", "turn-3")
 	request("turn-3")
+	conn.wire.mu.Lock()
+	inFlight := make([]string, 0, len(conn.wire.pending))
+	for key := range conn.wire.pending {
+		inFlight = append(inFlight, key)
+	}
+	conn.wire.mu.Unlock()
 	server.send(t, map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{
 		"threadId": "thr-main", "turn": map[string]string{"id": "turn-4", "status": "inProgress"},
 	}})
 	accept(func(event sessionapi.NativeEvent) bool { return event.Frame.Facts.Busy })
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		conn.wire.mu.Lock()
+		remaining := 0
+		for _, key := range inFlight {
+			if _, ok := conn.wire.pending[key]; ok {
+				remaining++
+			}
+		}
+		conn.wire.mu.Unlock()
+		if remaining < len(inFlight) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("in-flight prediction did not observe cancellation before reply")
+		}
+	}
 	reply("The old turn's prediction")
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		server.mu.Lock()
+		canceled := len(server.params["thread/sample/cancel"]) > 0
+		server.mu.Unlock()
+		if canceled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("turn/started did not send thread/sample/cancel for in-flight prediction")
+		}
+	}
 	finish("thr-main", "turn-4")
 	request("turn-4")
 	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
 		t.Fatalf("the new turn inherited an older suggestion: %q", got)
 	}
 	result("The new turn's prediction")
+
+	// ArrowRight on an empty composer accepts the active prediction (just like Tab).
+	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[C"})
+	if got := client.editor("main").Text; got != "The new turn's prediction" {
+		t.Fatalf("ArrowRight did not accept prediction: got %q, want %q", got, "The new turn's prediction")
+	}
+	client.editor("main").Take()
 
 	server.send(t, map[string]any{"jsonrpc": "2.0", "method": "account/updated", "params": map[string]string{
 		"authMode": "apikey",

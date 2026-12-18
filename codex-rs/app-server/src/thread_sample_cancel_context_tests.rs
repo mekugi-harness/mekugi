@@ -9,6 +9,7 @@ async fn thread_sample_cancel_only_signals_matching_request_contexts() {
     let outgoing = OutgoingMessageSender::new(tx);
     for method in [
         "thread/sample",
+        "thread/prediction/request",
         "thread/sample/cancel",
         "userVerification/status",
         "userVerification/enroll",
@@ -48,7 +49,10 @@ async fn thread_sample_cancel_only_signals_matching_request_contexts() {
         }
         outgoing.cancel_thread_sample_request(&target).await;
         outgoing.cancel_thread_sample_request(&target).await;
-        assert_eq!(cancellation.is_cancelled(), method == "thread/sample");
+        assert_eq!(
+            cancellation.is_cancelled(),
+            matches!(method, "thread/sample" | "thread/prediction/request")
+        );
         assert_eq!(outgoing.request_context_count().await, 1);
         outgoing.connection_closed(ConnectionId(1)).await;
         assert_eq!(outgoing.request_context_count().await, 0);

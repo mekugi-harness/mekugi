@@ -74,3 +74,29 @@ func TestDockedShellEditing(t *testing.T) {
 		t.Fatalf("backspace at command start: %+v", editor.Draft)
 	}
 }
+
+func TestComposerKeyArrowRightAcceptsPredictionOnlyWhenEmpty(t *testing.T) {
+	var (
+		main       Main
+		prompts    Prompts
+		transcript = activityui.NewView()
+	)
+	view := sessionpresentation.View{
+		Version: sessionpresentation.Version{Attachment: 1, Revision: 2},
+		Draft: conversationmodel.DraftView{
+			Revision: 1, Available: true, Prediction: "Run the unit tests",
+		},
+	}
+	main.Update(view)
+	if right := main.ComposerKey("\x1b[C", &prompts, transcript); right.Command.Operation != sessionpresentation.AcceptPrediction {
+		t.Fatalf("ArrowRight on empty composer should accept prediction: %+v", right)
+	}
+	if enter := main.ComposerKey("\r", &prompts, transcript); enter.Command.Operation != sessionpresentation.SubmitComposer {
+		t.Fatalf("Enter should still submit rather than accept prediction: %+v", enter)
+	}
+	view.Draft.Draft = composer.Draft{Text: "hi"}
+	main.Update(view)
+	if rightNonEmpty := main.ComposerKey("\x1b[C", &prompts, transcript); rightNonEmpty.Command.Operation != sessionpresentation.NoComposerOperation || rightNonEmpty.Editor.Action.Kind != composer.MoveAction {
+		t.Fatalf("ArrowRight on non-empty composer should move cursor: %+v", rightNonEmpty)
+	}
+}

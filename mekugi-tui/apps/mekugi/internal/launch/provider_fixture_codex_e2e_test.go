@@ -83,14 +83,14 @@ func fixtureModelCatalog() []byte {
 // This is the local provider, not a relay. Nothing is rewritten or forwarded.
 func fixtureResponsesHandler(provider fixtureResponsesProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+		if r.Method == http.MethodGet && (r.URL.Path == "/v1/models" || strings.HasSuffix(r.URL.Path, "/models")) {
 			if catalog := fixtureModelCatalog(); len(catalog) > 0 {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write(catalog)
 				return
 			}
 		}
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/responses") {
 			http.NotFound(w, r)
 			return
 		}

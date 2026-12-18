@@ -74,6 +74,7 @@ use codex_app_server_protocol::ThreadSampleCancelResponse;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSearchCancelResponse;
 use codex_app_server_protocol::ThreadSearchParams;
+use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::experimental_required_message;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_core::ThreadManager;
@@ -1360,6 +1361,7 @@ impl MessageProcessor {
                 .thread_sample(
                     params,
                     /*automatic_prediction*/ false,
+                    /*composer_prediction_budget_exempt*/ false,
                     Arc::clone(&session.rpc_gate),
                     request_context,
                 )
@@ -1508,23 +1510,51 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::ThreadPredictionRequest { params, .. } => {
-                let sample = self.thread_processor.thread_sample(
-                    ThreadSampleParams {
-                        thread_id: params.thread_id,
-                        expected_turn_id: params.source_turn_id,
-                        prompt: concat!(
-                            "Predict the next message the user is likely to send in this conversation. ",
-                            "Output only the suggested user message, with no framing or explanation."
-                        ).to_string(),
-                        disable_mcp: true,
-                        ..Default::default()
-                    },
-                    params.automatic,
-                    Arc::clone(&session.rpc_gate),
-                    request_context,
-                ).await?;
+                let trigger = params
+                    .trigger
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("live");
+                let responsesapi_client_metadata = HashMap::from([
+                    (
+                        "prediction_source_thread_id".to_string(),
+                        params.thread_id.clone(),
+                    ),
+                    (
+                        "prediction_source_turn_id".to_string(),
+                        params.source_turn_id.clone(),
+                    ),
+                    ("prediction_trigger".to_string(), trigger.to_string()),
+                ]);
+                let sample = self
+                    .thread_processor
+                    .thread_sample(
+                        ThreadSampleParams {
+                            thread_id: params.thread_id,
+                            expected_turn_id: params.source_turn_id,
+                            prompt: COMPOSER_PREDICTION_PROMPT.to_string(),
+                            effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+                            thread_source: Some(ThreadSource::Feature(
+                                "composer_predictions".to_string(),
+                            )),
+                            turn_trigger: Some("composer_predictions".to_string()),
+                            responsesapi_client_metadata: Some(responsesapi_client_metadata),
+                            disable_mcp: true,
+                            interrupt_on_cancel: Some(true),
+                            ..Default::default()
+                        },
+                        params.automatic,
+                        /*composer_prediction_budget_exempt*/ true,
+                        Arc::clone(&session.rpc_gate),
+                        request_context,
+                    )
+                    .await?;
                 Ok(Some(
-                    ThreadPredictionRequestResponse { text: sample.text }.into(),
+                    ThreadPredictionRequestResponse {
+                        text: parse_composer_prediction(sample.text),
+                    }
+                    .into(),
                 ))
             }
             ClientRequest::FeatureUseRead { params, .. } => {
@@ -2179,6 +2209,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/name/set"
             | "thread/title/suggest"
             | "thread/prediction/request"
+            | "thread/sample/cancel"
             | "thread/queue/add"
             | "thread/queue/shellCommand"
             | "thread/queue/list"
@@ -2310,6 +2341,8 @@ mod remote_human_authority_tests {
             "turn/start",
             "turn/steer",
             "turn/interrupt",
+            "thread/prediction/request",
+            "thread/sample/cancel",
         ] {
             assert!(
                 is_allowed_for_remote_human(allowed),
@@ -2317,4 +2350,62 @@ mod remote_human_authority_tests {
             );
         }
     }
+
+    #[test]
+    fn parse_composer_prediction_handles_structured_json_abstention_and_fallback() {
+        use super::parse_composer_prediction;
+        for (raw, expected) in [
+            (r#"{"suggestion":"Run the tests"}"#, Some("Run the tests")),
+            (
+                "```json\n{\"suggestion\": \"  Ship it  \"}\n```",
+                Some("Ship it"),
+            ),
+            (r#"{"suggestion":null}"#, None),
+            (r#"{"suggestion":"   "}"#, None),
+            (r#"{"other":"value"}"#, None),
+            (r#"{"suggestion":"#, None),
+            ("null", None),
+            (
+                "Could you show an example?",
+                Some("Could you show an example?"),
+            ),
+        ] {
+            assert_eq!(
+                parse_composer_prediction(Some(raw.to_string())).as_deref(),
+                expected,
+                "raw={raw:?}"
+            );
+        }
+    }
+}
+
+const COMPOSER_PREDICTION_PROMPT: &str = concat!(
+    "Predict the next message the user is likely to send in this conversation. ",
+    "If the task is complete with no clear follow-up or you are not confident what the user would ask next, return null for suggestion. ",
+    "Keep the suggestion concise and natural as a direct user message with no framing.\n\n",
+    "Return only JSON matching this schema: ",
+    "{\"type\":\"object\",\"properties\":{\"suggestion\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"suggestion\"],\"additionalProperties\":false}."
+);
+
+fn parse_composer_prediction(raw: Option<String>) -> Option<String> {
+    let raw = raw?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = trimmed
+        .strip_prefix("```")
+        .and_then(|s| s.split_once('\n').map(|(_, body)| body))
+        .and_then(|s| s.strip_suffix("```"))
+        .map_or(trimmed, str::trim);
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate) {
+        return value
+            .get("suggestion")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+    (!candidate.starts_with(['{', '[']) && !candidate.eq_ignore_ascii_case("null"))
+        .then(|| trimmed.to_string())
 }
