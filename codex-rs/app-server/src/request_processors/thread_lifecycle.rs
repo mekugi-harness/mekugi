@@ -706,7 +706,7 @@ async fn start_listener(
             .thread_extension_data()
             .get::<AutoTitle>()
             .is_some_and(|title| title.thread_id == conversation_id);
-        let mut deferred_title_prompt: Option<String> = None;
+        let mut deferred_title_prompt: Option<(String, String)> = None;
         let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
         let mut mcp_turn_id = String::new();
@@ -760,13 +760,19 @@ async fn start_listener(
                                 if cleaned.is_empty() {
                                     None
                                 } else if conversation.has_rollout_budget() {
-                                    deferred_title_prompt = Some(cleaned);
+                                    deferred_title_prompt = Some((event.id.clone(), cleaned));
                                     None
                                 } else {
                                     Some(cleaned)
                                 }
                             }
-                            EventMsg::RawResponseCompleted(_) => deferred_title_prompt.take(),
+                            EventMsg::RawResponseCompleted(_)
+                                if deferred_title_prompt
+                                    .as_ref()
+                                    .is_some_and(|(turn_id, _)| turn_id == &event.id) =>
+                            {
+                                deferred_title_prompt.take().map(|(_, prompt)| prompt)
+                            }
                             _ => None,
                         };
                         if let Some(cleaned_prompt) = prompt_to_generate {

@@ -56,7 +56,10 @@ impl Session {
     }
 
     pub(crate) fn has_rollout_budget(&self) -> bool {
-        if self.native_rollout_budget().is_some() {
+        if self
+            .native_rollout_budget()
+            .is_some_and(|budget| budget.config().is_some())
+        {
             return true;
         }
         matches!(
