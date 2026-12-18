@@ -47,6 +47,7 @@ impl Harness {
 
     fn ev(path: &str, before: FileState, after: FileState) -> FileEvidence {
         FileEvidence {
+            ui_spec: None,
             kind: FileChangeKind::from_endpoints(&before, &after),
             rel_path: path.into(),
             abs_path: PathBuf::from("/workspace").join(path),
