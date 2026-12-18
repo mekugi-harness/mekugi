@@ -420,11 +420,11 @@ pub(crate) async fn run_turn(
     }
     if let Some(mut task_recovery_item) = sess.take_pending_task_recovery_item(&turn_context).await
     {
-        sess.assign_missing_response_item_id(&mut task_recovery_item);
-        sess.record_conversation_items(
+        sess.assign_missing_response_item_id(&mut task_recovery_item.item);
+        sess.record_annotated_conversation_items(
             &turn_context,
             &first_step_context.settings.model_info,
-            std::slice::from_ref(&task_recovery_item),
+            vec![task_recovery_item],
         )
         .await;
     }
@@ -439,7 +439,7 @@ pub(crate) async fn run_turn(
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
     const MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS: usize = 3;
-    let mut native_task_stop_revision: Option<u64> = None;
+    let mut native_task_stop_snapshot: Option<codex_protocol::task_ledger::TaskLedger> = None;
     let mut native_task_stop_stalled_attempts: usize = 0;
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
@@ -610,7 +610,6 @@ pub(crate) async fn run_turn(
                     stop_ran: false,
                 };
                 if model_needs_follow_up {
-                    native_task_stop_stalled_attempts = 0;
                     sess.input_queue
                         .accept_mailbox_delivery_for_current_turn(
                             &sess.active_turn,
@@ -791,11 +790,14 @@ pub(crate) async fn run_turn(
                     if let Some(unfinished_task) =
                         sess.unfinished_task_for_voluntary_stop(&turn_context).await
                     {
-                        if native_task_stop_revision != Some(unfinished_task.revision) {
-                            native_task_stop_revision = Some(unfinished_task.revision);
-                            native_task_stop_stalled_attempts = 1;
-                        } else {
+                        let unchanged = native_task_stop_snapshot
+                            .as_ref()
+                            .is_some_and(|prev| prev.has_same_content(&unfinished_task));
+                        if unchanged {
                             native_task_stop_stalled_attempts += 1;
+                        } else {
+                            native_task_stop_snapshot = Some(unfinished_task.clone());
+                            native_task_stop_stalled_attempts = 1;
                         }
                         if native_task_stop_stalled_attempts
                             <= MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
@@ -812,10 +814,16 @@ pub(crate) async fn run_turn(
                                 internal_chat_message_metadata_passthrough: None,
                             };
                             sess.assign_missing_response_item_id(&mut continuation_item);
-                            sess.record_conversation_items(
+                            let mut continuation_envelope =
+                                codex_history::ResponseItemEnvelope::new(continuation_item);
+                            continuation_envelope
+                                .metadata
+                                .get_or_insert_default()
+                                .retain_in_children = Some(false);
+                            sess.record_annotated_conversation_items(
                                 &turn_context,
                                 &step_context.settings.model_info,
-                                std::slice::from_ref(&continuation_item),
+                                vec![continuation_envelope],
                             )
                             .await;
                             sess.input_queue
@@ -838,6 +846,9 @@ pub(crate) async fn run_turn(
                             )
                             .await;
                         }
+                    } else {
+                        native_task_stop_snapshot = None;
+                        native_task_stop_stalled_attempts = 0;
                     }
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)

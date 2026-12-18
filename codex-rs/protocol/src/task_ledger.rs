@@ -473,7 +473,21 @@ impl TaskLedger {
             apply_upsert_items(&mut next.items, patches)?;
         }
 
-        next.validated()
+        let mut validated = next.validated()?;
+        if validated.has_same_content(existing) {
+            validated.revision = existing.revision;
+        }
+        Ok(validated)
+    }
+
+    /// Returns whether two validated task ledgers have identical content ignoring `revision`.
+    pub fn has_same_content(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.status == other.status
+            && self.note == other.note
+            && self.constraints == other.constraints
+            && self.resume_context == other.resume_context
+            && self.items == other.items
     }
 
     /// Completes the current task after verifying every item is `done` with evidence.
@@ -800,5 +814,59 @@ mod tests {
         )
         .expect_err("unknown field rejected");
         assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn noop_update_preserves_revision_and_matches_content() {
+        let started = TaskLedger::start(
+            None,
+            TaskStartInput {
+                title: "Ship feature".to_string(),
+                note: "Working on step 1".to_string(),
+                status: None,
+                constraints: Some(vec!["keep diff small".to_string()]),
+                resume_context: None,
+                items: vec![TaskItem {
+                    id: "1".to_string(),
+                    outcome: "Implement".to_string(),
+                    source: "user".to_string(),
+                    status: TaskItemStatus::Active,
+                    evidence: None,
+                }],
+            },
+        )
+        .expect("start valid");
+
+        let noop = TaskLedger::apply_update(
+            Some(&started),
+            TaskUpdateInput {
+                title: None,
+                status: None,
+                note: Some("  Working on step 1  ".to_string()),
+                constraints: None,
+                resume_context: None,
+                items: None,
+                upsert_items: None,
+            },
+        )
+        .expect("noop update valid");
+        assert_eq!(noop.revision, started.revision);
+        assert!(noop.has_same_content(&started));
+
+        let changed = TaskLedger::apply_update(
+            Some(&started),
+            TaskUpdateInput {
+                title: None,
+                status: None,
+                note: Some("Working on step 2".to_string()),
+                constraints: None,
+                resume_context: None,
+                items: None,
+                upsert_items: None,
+            },
+        )
+        .expect("changed update valid");
+        assert_eq!(changed.revision, started.revision + 1);
+        assert!(!changed.has_same_content(&started));
     }
 }

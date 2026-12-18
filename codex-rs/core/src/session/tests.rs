@@ -5703,6 +5703,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
         thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        task_ledger_persistence: Semaphore::new(/*permits*/ 1),
         code_mode_message_tasks: Default::default(),
         features: config.features.clone(),
 
@@ -7867,6 +7868,7 @@ where
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
         thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        task_ledger_persistence: Semaphore::new(/*permits*/ 1),
         code_mode_message_tasks: Default::default(),
         features: config.features.clone(),
 

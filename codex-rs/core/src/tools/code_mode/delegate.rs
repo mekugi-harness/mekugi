@@ -513,9 +513,14 @@ impl CoreTurnHost {
                     .await
                     .map(CodeModeToolResult::from)
                 } else {
-                    super::task_call::execute(session, step_context, invocation.input)
-                        .await
-                        .map(CodeModeToolResult::from)
+                    super::task_call::execute(
+                        session,
+                        step_context,
+                        invocation.input,
+                        cancellation_token,
+                    )
+                    .await
+                    .map(CodeModeToolResult::from)
                 }
             });
         }

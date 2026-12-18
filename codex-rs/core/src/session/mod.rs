@@ -621,32 +621,67 @@ impl Session {
         self.state.lock().await.task_ledger.clone()
     }
 
+    pub(super) async fn acquire_task_ledger_persistence_lock(
+        &self,
+    ) -> tokio::sync::SemaphorePermit<'_> {
+        self.task_ledger_persistence
+            .acquire()
+            .await
+            .unwrap_or_else(|_| unreachable!("task ledger persistence semaphore is never closed"))
+    }
+
     pub(crate) async fn commit_task_transition(
         &self,
         turn_id: Option<String>,
         transition: codex_protocol::task_ledger::TaskTransitionKind,
+        cancellation_token: &CancellationToken,
         compute: impl FnOnce(
             Option<&codex_protocol::task_ledger::TaskLedger>,
         ) -> Result<codex_protocol::task_ledger::TaskLedger, String>,
     ) -> Result<codex_protocol::task_ledger::TaskLedger, String> {
-        let committed = {
-            let mut state = self.state.lock().await;
+        let _task_guard = tokio::select! {
+            biased;
+            _ = cancellation_token.cancelled() => {
+                return Err("code mode nested tool call cancelled".to_string());
+            }
+            permit = self.acquire_task_ledger_persistence_lock() => permit,
+        };
+        if cancellation_token.is_cancelled() {
+            return Err("code mode nested tool call cancelled".to_string());
+        }
+
+        let (next, unchanged) = {
+            let state = self.state.lock().await;
             let next = compute(state.task_ledger.as_ref())?;
-            state.task_ledger = Some(next.clone());
-            state.task_context_injection_pending = false;
-            next
+            let unchanged = state
+                .task_ledger
+                .as_ref()
+                .is_some_and(|existing| existing == &next);
+            (next, unchanged)
         };
 
-        self.persist_rollout_items(&[RolloutItem::TaskState(
-            codex_protocol::task_ledger::TaskStateItem {
-                turn_id,
-                transition,
-                task: committed.clone(),
-            },
-        )])
-        .await;
+        if !unchanged {
+            let persisted = self
+                .persist_rollout_items(&[RolloutItem::TaskState(
+                    codex_protocol::task_ledger::TaskStateItem {
+                        turn_id,
+                        transition,
+                        task: next.clone(),
+                    },
+                )])
+                .await;
+            if !persisted {
+                return Err("failed to persist task ledger transition".to_string());
+            }
+        }
 
-        Ok(committed)
+        {
+            let mut state = self.state.lock().await;
+            state.task_ledger = Some(next.clone());
+            state.task_context_injection_pending = false;
+        }
+
+        Ok(next)
     }
 
     pub(crate) async fn is_native_task_stop_gate_eligible(
@@ -697,7 +732,7 @@ impl Session {
     pub(crate) async fn take_pending_task_recovery_item(
         &self,
         turn_context: &TurnContext,
-    ) -> Option<ResponseItem> {
+    ) -> Option<ResponseItemEnvelope> {
         if !self.is_native_task_stop_gate_eligible(turn_context).await {
             return None;
         }
@@ -713,7 +748,7 @@ impl Session {
                 .filter(|task| task.is_recoverable())
                 .cloned()?
         };
-        Some(ResponseItem::Message {
+        let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
             id: None,
             role: "developer".to_string(),
             content: vec![codex_protocol::models::ContentItem::InputText {
@@ -723,7 +758,9 @@ impl Session {
             encrypted_content: None,
             phase: None,
             internal_chat_message_metadata_passthrough: None,
-        })
+        });
+        envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
+        Some(envelope)
     }
 
     pub(crate) async fn resolve_startup_model(
@@ -4992,6 +5029,7 @@ impl Session {
         // Wait for accepted updates to finish persisting, then keep later updates from
         // overtaking the current settings snapshot while its checkpoint is written.
         let _settings_guard = thread_settings::acquire_persistence_lock(self).await;
+        let _task_guard = self.acquire_task_ledger_persistence_lock().await;
         let observation_clock_floor_ms = match &self.realtime_history {
             Some(history) => history.lock().await.observation_clock.floor_ms(),
             None => None,
@@ -5571,7 +5609,7 @@ impl Session {
                 .as_ref()
                 .filter(|task| task.is_recoverable())
                 .map(|task| {
-                    ResponseItemEnvelope::new(ResponseItem::Message {
+                    let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
                         id: None,
                         role: "developer".to_string(),
                         content: vec![codex_protocol::models::ContentItem::InputText {
@@ -5581,7 +5619,9 @@ impl Session {
                         encrypted_content: None,
                         phase: None,
                         internal_chat_message_metadata_passthrough: None,
-                    })
+                    });
+                    envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
+                    envelope
                 })
         } else {
             None

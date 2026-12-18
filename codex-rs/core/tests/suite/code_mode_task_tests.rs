@@ -497,3 +497,194 @@ text(JSON.stringify({ seenTitle: current.title, seenResume: current.resume_conte
     assert_eq!(parsed["doneStatus"], "completed");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_task_stop_gate_stall_limit_survives_reads_and_noop_updates() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = MockServer::start().await;
+    let test = task_test_builder().build(&server).await?;
+
+    let start_js = r#"
+const started = await task.start({
+  title: "Stall test task",
+  note: "Initial note",
+  items: [{ id: "1", outcome: "Finish work", source: "user", status: "active" }],
+});
+text(JSON.stringify({ rev: started.revision }));
+"#;
+    let read_js = r#"
+const current = await task.get();
+text(JSON.stringify({ rev: current.revision }));
+"#;
+    let noop_update_js = r#"
+const updated = await task.update({ note: "  Initial note  " });
+text(JSON.stringify({ rev: updated.revision }));
+"#;
+
+    // 1: start task
+    // 2: stop attempt 1 -> continuation 1
+    // 3: task.get() (read-only follow-up must not reset stall count)
+    // 4: stop attempt 2 -> continuation 2
+    // 5: identical no-op task.update() (must not bump revision or reset stall count)
+    // 6: stop attempt 3 -> continuation 3
+    // 7: stop attempt 4 -> hits MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS (3) and exits cleanly
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-st-1"),
+                ev_custom_tool_call("call-st-start", "exec", start_js),
+                ev_completed("resp-st-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-2"),
+                ev_assistant_message("msg-st-2", "Trying to stop #1"),
+                ev_completed("resp-st-2"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-3"),
+                ev_custom_tool_call("call-st-read", "exec", read_js),
+                ev_completed("resp-st-3"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-4"),
+                ev_assistant_message("msg-st-4", "Trying to stop #2"),
+                ev_completed("resp-st-4"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-5"),
+                ev_custom_tool_call("call-st-noop", "exec", noop_update_js),
+                ev_completed("resp-st-5"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-6"),
+                ev_assistant_message("msg-st-6", "Trying to stop #3"),
+                ev_completed("resp-st-6"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-st-7"),
+                ev_assistant_message("msg-st-7", "Trying to stop #4"),
+                ev_completed("resp-st-7"),
+            ]),
+        ],
+    )
+    .await;
+
+    test.submit_turn("Work on stall test task").await?;
+
+    let reqs = mock.requests();
+    assert_eq!(
+        reqs.len(),
+        7,
+        "expected stall limit to stop after 3 continuations"
+    );
+    let noop_parsed = parse_last_json_output(&reqs[5], "call-st-noop")?;
+    assert_eq!(noop_parsed["rev"], 1, "no-op update should keep revision 1");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_task_parallel_updates_preserve_both_changes_on_cold_resume() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = MockServer::start().await;
+    let mut builder = task_test_builder();
+    let test = builder.build(&server).await?;
+
+    let parallel_js = r#"
+await task.start({
+  title: "Parallel updates",
+  note: "Initial",
+  items: [
+    { id: "a", outcome: "First item", source: "user", status: "active" },
+    { id: "b", outcome: "Second item", source: "user", status: "pending" },
+  ],
+});
+await Promise.all([
+  task.update({ note: "Updated note from branch 1" }),
+  task.update({
+    upsert_items: [
+      { id: "a", outcome: "First item", source: "user", status: "done", evidence: "branch 2 done" },
+      { id: "b", outcome: "Second item", source: "user", status: "active" },
+    ],
+  }),
+]);
+const after = await task.get();
+text(JSON.stringify({ rev: after.revision, note: after.note, aStatus: after.items[0].status, bStatus: after.items[1].status }));
+"#;
+    let resume_check_js = r#"
+const current = await task.get();
+text(JSON.stringify({ rev: current.revision, note: current.note, aStatus: current.items[0].status, bStatus: current.items[1].status }));
+"#;
+
+    let mock1 = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-par-1"),
+                ev_custom_tool_call("call-par-1", "exec", parallel_js),
+                ev_completed("resp-par-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-par-2"),
+                ev_assistant_message("msg-par-2", "Stopping with active item b"),
+                ev_completed("resp-par-2"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-par-3"),
+                ev_custom_tool_call(
+                    "call-par-block",
+                    "exec",
+                    r#"await task.update({ status: "blocked", upsert_items: [{ id: "b", outcome: "Second item", source: "user", status: "blocked", evidence: "waiting" }] }); text("ok");"#,
+                ),
+                ev_completed("resp-par-3"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-par-4"),
+                ev_assistant_message("msg-par-4", "Blocked on item b"),
+                ev_completed("resp-par-4"),
+            ]),
+        ],
+    )
+    .await;
+
+    test.submit_turn("Run parallel task updates").await?;
+
+    let reqs1 = mock1.requests();
+    let parsed1 = parse_last_json_output(&reqs1[1], "call-par-1")?;
+    assert_eq!(parsed1["rev"], 3);
+    assert_eq!(parsed1["note"], "Updated note from branch 1");
+    assert_eq!(parsed1["aStatus"], "done");
+    assert_eq!(parsed1["bStatus"], "active");
+
+    // Cold resume and verify both parallel updates survived in order.
+    let resumed = builder.restart(&server, &test).await?;
+    let mock2 = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-par-res-1"),
+                ev_custom_tool_call("call-par-res-1", "exec", resume_check_js),
+                ev_completed("resp-par-res-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-par-res-2"),
+                ev_assistant_message("msg-par-res-2", "Confirmed"),
+                ev_completed("resp-par-res-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    resumed
+        .submit_turn("Check restored parallel updates")
+        .await?;
+    let reqs2 = mock2.requests();
+    let parsed2 = parse_last_json_output(&reqs2[1], "call-par-res-1")?;
+    assert_eq!(parsed2["rev"], 4);
+    assert_eq!(parsed2["note"], "Updated note from branch 1");
+    assert_eq!(parsed2["aStatus"], "done");
+    assert_eq!(parsed2["bStatus"], "blocked");
+    Ok(())
+}

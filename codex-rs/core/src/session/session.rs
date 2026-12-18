@@ -84,6 +84,9 @@ pub(crate) struct Session {
     /// Orders accepted settings commits and their persisted events with compaction checkpoints.
     /// Keep this separate from `state` so storage I/O does not block runtime state access.
     pub(super) thread_settings_persistence: Semaphore,
+    /// Orders native task ledger transitions and rollout appends with compaction checkpoints.
+    /// Keep this separate from `state` so storage I/O does not block runtime state access.
+    pub(super) task_ledger_persistence: Semaphore,
     pub(super) code_mode_message_tasks: CodeModeMessageTasks,
     /// The set of enabled features should be invariant for the lifetime of the
     /// session.
@@ -1747,6 +1750,7 @@ impl Session {
                 state: Mutex::new(state),
                 initial_context_publication: Semaphore::new(/*permits*/ 1),
                 thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+                task_ledger_persistence: Semaphore::new(/*permits*/ 1),
                 code_mode_message_tasks: CodeModeMessageTasks::default(),
                 features: config.features.clone(),
                 isolation,

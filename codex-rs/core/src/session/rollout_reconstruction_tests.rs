@@ -3351,3 +3351,147 @@ async fn native_task_stop_gate_eligibility_excludes_non_root_side_and_replay() {
             .await
     );
 }
+
+#[tokio::test]
+async fn commit_task_transition_honors_cancellation_before_admission() {
+    use codex_protocol::task_ledger::TaskItem;
+    use codex_protocol::task_ledger::TaskItemStatus;
+    use codex_protocol::task_ledger::TaskLedger;
+    use codex_protocol::task_ledger::TaskStartInput;
+    use codex_protocol::task_ledger::TaskTransitionKind;
+    use tokio_util::sync::CancellationToken;
+
+    let (session, _turn) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let hold_permit = session.acquire_task_ledger_persistence_lock().await;
+
+    let token = CancellationToken::new();
+    let session_clone = Arc::clone(&session);
+    let token_clone = token.clone();
+    let handle = tokio::spawn(async move {
+        session_clone
+            .commit_task_transition(
+                Some("turn-cancel".to_string()),
+                TaskTransitionKind::Started,
+                &token_clone,
+                |current| {
+                    TaskLedger::start(
+                        current,
+                        TaskStartInput {
+                            title: "Should not commit".to_string(),
+                            note: "Cancelled before admission".to_string(),
+                            status: None,
+                            constraints: None,
+                            resume_context: None,
+                            items: vec![TaskItem {
+                                id: "1".to_string(),
+                                outcome: "Never persisted".to_string(),
+                                source: "user".to_string(),
+                                status: TaskItemStatus::Active,
+                                evidence: None,
+                            }],
+                        },
+                    )
+                },
+            )
+            .await
+    });
+
+    tokio::task::yield_now().await;
+    token.cancel();
+    drop(hold_permit);
+
+    let err = handle
+        .await
+        .expect("task join")
+        .expect_err("cancelled transition must fail");
+    assert!(err.contains("cancelled"), "unexpected error: {err}");
+    assert!(session.current_task_ledger().await.is_none());
+}
+
+#[tokio::test]
+async fn native_task_recovery_envelope_is_excluded_from_agent_fork_prefix() {
+    use codex_history::CompactedItem;
+    use codex_protocol::protocol::MultiAgentVersion;
+    use codex_protocol::task_ledger::TaskItem;
+    use codex_protocol::task_ledger::TaskItemStatus;
+    use codex_protocol::task_ledger::TaskLedger;
+    use codex_protocol::task_ledger::TaskStartInput;
+
+    let (session, turn) = make_session_and_context().await;
+    let ledger = TaskLedger::start(
+        None,
+        TaskStartInput {
+            title: "Parent deployment".to_string(),
+            note: "Do not leak to delegate".to_string(),
+            status: None,
+            constraints: None,
+            resume_context: None,
+            items: vec![TaskItem {
+                id: "1".to_string(),
+                outcome: "Deploy".to_string(),
+                source: "user".to_string(),
+                status: TaskItemStatus::Active,
+                evidence: None,
+            }],
+        },
+    )
+    .expect("valid ledger");
+    {
+        let mut state = session.state.lock().await;
+        state.task_ledger = Some(ledger);
+        state.task_context_injection_pending = true;
+    }
+
+    let recovery_envelope = session
+        .take_pending_task_recovery_item(&turn)
+        .await
+        .expect("recovery envelope");
+    assert_eq!(recovery_envelope.child_retention(), Some(false));
+
+    let ordinary_dev = ResponseItemEnvelope::new(ResponseItem::Message {
+        id: None,
+        role: "developer".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "Ordinary developer note".to_string(),
+        }],
+        status: None,
+        encrypted_content: None,
+        phase: None,
+        internal_chat_message_metadata_passthrough: None,
+    });
+
+    let mut items = vec![
+        RolloutItem::ResponseItem(recovery_envelope.clone()),
+        RolloutItem::ResponseItem(ordinary_dev.clone()),
+        RolloutItem::Compacted(Box::new(CompactedItem {
+            message: String::new(),
+            replacement_history: Some(vec![recovery_envelope, ordinary_dev]),
+            retained_context: None,
+            guardian_history: None,
+            mcp_resource_origins: None,
+            window_number: Some(1),
+            first_window_id: None,
+            previous_window_id: None,
+            window_id: None,
+            compaction_response_id: None,
+            latest_token_usage_record: None,
+            resume_metadata: None,
+        })),
+    ];
+    let prefix_len = items.len();
+    crate::agent::sanitize_agent_fork_prefix(&mut items, prefix_len, MultiAgentVersion::V2);
+
+    // Top-level recovery envelope removed; ordinary developer message preserved.
+    assert_eq!(items.len(), 2);
+    match &items[1] {
+        RolloutItem::Compacted(compacted) => {
+            let history = compacted
+                .replacement_history
+                .as_ref()
+                .expect("replacement history");
+            assert_eq!(history.len(), 1);
+        }
+        other => panic!("expected compacted item, got {other:?}"),
+    }
+}
