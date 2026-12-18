@@ -8,6 +8,7 @@
     id,
     label,
     value = $bindable(""),
+    composing = $bindable(false),
     items,
     class: className,
     style,
@@ -23,6 +24,7 @@
     id: string;
     label: string;
     value?: string;
+    composing?: boolean;
     items: PendingAttachment[];
     class: string | (string | false | undefined)[];
     style?: string;
@@ -139,6 +141,8 @@
     aria-describedby={describedby}
     aria-keyshortcuts={keyshortcuts}
     oninput={onRichInput}
+    oncompositionstart={() => (composing = true)}
+    oncompositionend={() => (composing = false)}
     {onkeydown}
     {onpaste}
   ></div>
@@ -184,6 +188,8 @@
     aria-describedby={describedby}
     aria-keyshortcuts={keyshortcuts}
     oninput={reportTextareaSelection}
+    oncompositionstart={() => (composing = true)}
+    oncompositionend={() => (composing = false)}
     onselect={reportTextareaSelection}
     onselectionchange={reportTextareaSelection}
     {onkeydown}

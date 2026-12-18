@@ -5832,6 +5832,20 @@ impl Session {
             && codex_http_client::is_openai_api_url(&config.chatgpt_base_url)
     }
 
+    pub(crate) async fn is_chatgpt_exempt_composer_prediction(&self) -> bool {
+        if !self.services.auth_manager.current_auth_uses_codex_backend() {
+            return false;
+        }
+        let state = self.state.lock().await;
+        let cfg = &state.session_configuration;
+        cfg.original_config_do_not_use.ephemeral
+            && matches!(
+                cfg.thread_source.as_ref(),
+                Some(ThreadSource::Feature(feature)) if feature == "composer_predictions"
+            )
+            && Self::on_builtin_openai(&cfg.original_config_do_not_use)
+    }
+
     pub(crate) async fn record_observed_response_completed(
         &self,
         turn_context: &TurnContext,
@@ -5841,6 +5855,9 @@ impl Session {
         usage_metadata: Option<&ResponseUsageMetadata>,
         request_duration_ms: Option<i64>,
     ) {
+        if self.is_chatgpt_exempt_composer_prediction().await {
+            return;
+        }
         self.send_event(
             turn_context,
             EventMsg::RawResponseCompleted(RawResponseCompletedEvent {

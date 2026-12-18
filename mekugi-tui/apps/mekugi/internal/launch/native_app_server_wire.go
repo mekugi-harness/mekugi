@@ -339,8 +339,27 @@ func (w *nativeAppServerWire) Call(ctx context.Context, method string, params an
 		w.mu.Lock()
 		delete(w.pending, key)
 		w.mu.Unlock()
+		if method == "thread/prediction/request" || method == "thread/sample" {
+			go w.cancelThreadSample(idNum)
+		}
 		return ctx.Err()
 	}
+}
+
+func (w *nativeAppServerWire) cancelThreadSample(requestID uint64) {
+	select {
+	case <-w.closed:
+		return
+	default:
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = w.writeJSON(ctx, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      w.nextID.Add(1),
+		"method":  "thread/sample/cancel",
+		"params":  map[string]uint64{"requestId": requestID},
+	})
 }
 
 func (w *nativeAppServerWire) Notify(ctx context.Context, method string, params any) error {

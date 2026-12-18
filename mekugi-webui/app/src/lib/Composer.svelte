@@ -170,8 +170,11 @@
   );
   const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
   const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
+  let composing = $state(false);
   const prediction = $derived(
-    !inOneOff && !text && !disabled && !asking && !stoppable ? semantic.prediction : undefined,
+    !inOneOff && !text && !composing && !disabled && !asking && !stoppable
+      ? semantic.prediction
+      : undefined,
   );
   const activeItems = $derived(activeAttachments(text, items));
   const presetsAvailable = $derived(
@@ -685,7 +688,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.isComposing || (event.key === "Enter" && event.keyCode === 229)) return;
+    if (event.isComposing || event.keyCode === 229) return;
     if (fileRequest && event.key === "Escape") {
       fileRequest.abort();
       fileRequest = undefined;
@@ -827,6 +830,7 @@
               describedby={prediction ? "composer-prediction" : undefined}
               keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
               bind:value={text}
+              bind:composing
               {items}
               onselection={recordSelection}
               {onkeydown}

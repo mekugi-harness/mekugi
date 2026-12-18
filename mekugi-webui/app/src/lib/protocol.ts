@@ -134,6 +134,7 @@ export type RemoteHumanMethod =
   | "thread/revert"
   | "thread/revert/preview"
   | "thread/prediction/request"
+  | "thread/sample/cancel"
   | "thread/list"
   | "thread/subtree/list"
   | "thread/changes/read"

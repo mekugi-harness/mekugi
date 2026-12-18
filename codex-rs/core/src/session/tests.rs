@@ -11939,3 +11939,27 @@ fn title_request_metadata_emits_thread_title_turn_metadata() {
     let headers = metadata.compatibility_headers();
     assert!(headers.contains_key("x-codex-turn-metadata"));
 }
+
+#[tokio::test]
+async fn composer_predictions_are_budget_exempt_on_chatgpt_auth_only() {
+    for (auth, expected) in [
+        (CodexAuth::create_dummy_chatgpt_auth_for_testing(), true),
+        (CodexAuth::from_api_key("test-api-key"), false),
+    ] {
+        let (session, _, _) =
+            make_session_and_context_with_auth_and_config_and_rx(auth, Vec::new(), |config| {
+                config.ephemeral = true
+            })
+            .await;
+        session
+            .state
+            .lock()
+            .await
+            .session_configuration
+            .thread_source = Some(ThreadSource::Feature("composer_predictions".to_string()));
+        assert_eq!(
+            session.is_chatgpt_exempt_composer_prediction().await,
+            expected
+        );
+    }
+}

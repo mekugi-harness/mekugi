@@ -99,6 +99,9 @@ impl Session {
         turn_id: &str,
         usage: &SamplingUsage,
     ) -> CodexResult<()> {
+        if self.is_chatgpt_exempt_composer_prediction().await {
+            return Ok(());
+        }
         let result = match usage.charge.posting {
             ChargePosting::Unposted => self.record_numeric_usage(turn_id, usage).await,
             ChargePosting::Posted => Ok(()),

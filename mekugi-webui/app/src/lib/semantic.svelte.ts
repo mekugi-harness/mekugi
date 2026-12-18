@@ -464,6 +464,16 @@ export function serverRequestToPrompt(
   }
 }
 
+const predictionsStorageKey = "mekugi.predictions";
+
+function readPredictionsEnabled(): boolean {
+  try {
+    return localStorage.getItem(predictionsStorageKey) !== "false";
+  } catch {
+    return true;
+  }
+}
+
 export class ThreadControl {
   // A warm stream can be open before controls attach to its machine.
   #id = $state<string>();
@@ -481,7 +491,12 @@ export class ThreadControl {
   #asyncPromptDrafts = new Map<string, PromptState>();
   #recoveryByMachine = new WeakMap<Machine, Map<string, RecoveryDraft[]>>();
   #answersByMachine = new WeakMap<Machine, Map<string, SideAnswer>>();
-  #predictionRequest?: { threadId: string; sourceTurnId: string };
+  #predictionRequest?: {
+    threadId: string;
+    sourceTurnId: string;
+    controller: AbortController;
+  };
+  #predictionTimer?: ReturnType<typeof setTimeout>;
 
   #hookReview?: AbortController;
   #hookReviewPending = $state(false);
@@ -497,7 +512,7 @@ export class ThreadControl {
   queued = $state.raw<QueuedSubmission[]>([]);
   recoveries = $state.raw<RecoveryDraft[]>([]);
   sideAnswer = $state.raw<SideAnswer>();
-  predictionsEnabled = $state(false);
+  predictionsEnabled = $state(readPredictionsEnabled());
   prediction = $state<string>();
 
   get connection(): Connection {
@@ -735,7 +750,7 @@ export class ThreadControl {
           notification.params.threadId === this.#id &&
           notification.params.turn.status === "completed"
         ) {
-          this.#requestPrediction(notification.params.turn.id);
+          this.#requestPrediction(notification.params.turn.id, "live");
         }
         break;
       case "serverRequest/resolved": {
@@ -785,16 +800,32 @@ export class ThreadControl {
   setPredictions(enabled: boolean): void {
     if (this.predictionsEnabled === enabled) return;
     this.predictionsEnabled = enabled;
-    if (enabled) this.#requestPrediction(streams.current.latestCompletedTurnId);
+    try {
+      localStorage.setItem(predictionsStorageKey, String(enabled));
+    } catch {
+      // Ignore unavailable storage.
+    }
+    if (enabled) this.#requestPrediction(streams.current.latestCompletedTurnId, "catch_up");
     else this.#clearPrediction();
   }
 
+  requestCatchUpPrediction(turnId: string | undefined, delayMs = 250): void {
+    this.#requestPrediction(turnId, "catch_up", delayMs);
+  }
+
   #clearPrediction(): void {
+    clearTimeout(this.#predictionTimer);
+    this.#predictionTimer = undefined;
+    this.#predictionRequest?.controller.abort();
     this.#predictionRequest = undefined;
     this.prediction = undefined;
   }
 
-  #requestPrediction(turnId: string | undefined): void {
+  #requestPrediction(
+    turnId: string | undefined,
+    trigger: "live" | "catch_up" = "live",
+    delayMs = 0,
+  ): void {
     const machine = this.#machine;
     const threadId = this.#id;
     if (
@@ -806,11 +837,27 @@ export class ThreadControl {
       this.#predictionRequest?.sourceTurnId === turnId
     )
       return;
-    const request = { threadId, sourceTurnId: turnId };
+    clearTimeout(this.#predictionTimer);
+    this.#predictionTimer = undefined;
+    if (delayMs > 0) {
+      this.#predictionTimer = setTimeout(() => {
+        this.#predictionTimer = undefined;
+        if (this.#machine === machine && this.#id === threadId)
+          this.#requestPrediction(turnId, trigger);
+      }, delayMs);
+      return;
+    }
+    this.#predictionRequest?.controller.abort();
+    const controller = new AbortController();
+    const request = { threadId, sourceTurnId: turnId, controller };
     this.#predictionRequest = request;
     this.prediction = undefined;
     void machine
-      .request<ThreadPredictionRequestResponse>("thread/prediction/request", request)
+      .request<ThreadPredictionRequestResponse>(
+        "thread/prediction/request",
+        { threadId, sourceTurnId: turnId, automatic: true, trigger },
+        { signal: controller.signal },
+      )
       .then(({ text }) => {
         if (request === this.#predictionRequest) this.prediction = text?.trim() || undefined;
       })

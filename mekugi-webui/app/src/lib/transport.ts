@@ -139,6 +139,8 @@ const READ_ONLY_METHODS = new Set<RemoteHumanMethod>([
   "thread/read",
   "thread/turns/list",
   "thread/queue/list",
+  "thread/prediction/request",
+  "thread/sample/cancel",
 ]);
 
 function readOnly(method: RemoteHumanMethod): boolean {
@@ -362,6 +364,14 @@ class Channel {
       };
       const abort = () => {
         finish();
+        if (method === "thread/prediction/request") {
+          this.#sendRaw({
+            jsonrpc: "2.0",
+            id: String(++this.#next),
+            method: "thread/sample/cancel",
+            params: { requestId: id },
+          });
+        }
         reject(mutation ? new TransportError(unknownOutcome, "unknown") : canceled());
       };
       const timer = setTimeout(abort, mutation ? 120_000 : 15_000);

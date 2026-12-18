@@ -105,7 +105,9 @@ impl RequestContext {
                 "process/spawn" | "process/writeStdin" | "process/resizePty" | "process/kill"
             ),
             cancellation_scope: match method {
-                "thread/sample" => RequestCancellationScope::ThreadSample,
+                "thread/sample" | "thread/prediction/request" => {
+                    RequestCancellationScope::ThreadSample
+                }
                 "thread/search" => RequestCancellationScope::ThreadSearch,
                 "thread/search/stream" => RequestCancellationScope::ThreadSearchStream,
                 _ => RequestCancellationScope::Unavailable,

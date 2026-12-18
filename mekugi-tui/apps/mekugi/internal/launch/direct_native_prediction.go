@@ -2,6 +2,7 @@ package launch
 
 import (
 	"cmp"
+	"context"
 	"strings"
 )
 
@@ -9,13 +10,18 @@ type directPrediction struct {
 	turn, text string
 	attempted  bool
 	pending    bool
+	gen        uint64
+	cancel     context.CancelFunc
 }
 
-// A reset invalidates the current attempt. Keep its slot occupied until the
-// RPC settles so rapid turn or preference changes cannot stack samples.
+// A reset invalidates and cancels the current attempt to reclaim the slot.
 func (c *directNativeConnection) resetPredictionLocked(turn string) {
 	p := &c.prediction
-	p.turn, p.text, p.attempted = turn, "", false
+	p.gen++
+	if p.cancel != nil {
+		p.cancel()
+	}
+	*p = directPrediction{turn: turn, gen: p.gen}
 }
 
 func (c *directNativeConnection) predictionAllowedLocked(thread, turn string) bool {
@@ -35,21 +41,27 @@ func (c *directNativeConnection) requestPrediction(thread, turn string) {
 	if c.prediction.pending || c.prediction.attempted || !c.predictionAllowedLocked(thread, turn) {
 		return
 	}
-	c.prediction.pending, c.prediction.attempted = true, true
+	ctx, cancel := context.WithCancel(c.ctx)
+	c.prediction.gen++
+	c.prediction.cancel, c.prediction.pending, c.prediction.attempted = cancel, true, true
 	c.publishLocked()
-	go c.samplePrediction(thread, turn)
+	go c.samplePrediction(c.prediction.gen, thread, turn, ctx, cancel)
 }
 
-func (c *directNativeConnection) samplePrediction(thread, turn string) {
+func (c *directNativeConnection) samplePrediction(gen uint64, thread, turn string, ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
 	var reply struct {
 		Text string `json:"text"`
 	}
-	err := c.wire.Call(c.ctx, "thread/prediction/request", map[string]any{
+	err := c.wire.Call(ctx, "thread/prediction/request", map[string]any{
 		"threadId": thread, "sourceTurnId": turn, "automatic": true,
 	}, &reply)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.prediction.pending = false
+	if c.prediction.gen != gen {
+		return
+	}
+	c.prediction.pending, c.prediction.cancel = false, nil
 	if err == nil && c.prediction.attempted && c.predictionAllowedLocked(thread, turn) {
 		c.prediction.text = strings.TrimSpace(reply.Text)
 	}

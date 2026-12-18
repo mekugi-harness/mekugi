@@ -113,6 +113,10 @@ func (m *Main) ComposerKey(key string, prompts *Prompts, transcript *activityui.
 		if view.Draft.Available && view.Draft.Prediction != "" && view.Questions.Call == nil && !view.Approvals.Open {
 			operation = sessionpresentation.AcceptPrediction
 		}
+	case "\x1b[C", "\x1bOC":
+		if view.Draft.Available && view.Draft.Prediction != "" && draft.Text == "" && view.Questions.Call == nil && !view.Approvals.Open {
+			operation = sessionpresentation.AcceptPrediction
+		}
 	}
 	if operation != sessionpresentation.NoComposerOperation {
 		intent := sessionpresentation.ComposerIntent{Thread: view.Input.ID, Version: view.Version, Target: target, Operation: operation}

@@ -190,12 +190,30 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 	}})
 	accept(func(event sessionapi.NativeEvent) bool { return event.Frame.Facts.Busy })
 	reply("The old turn's prediction")
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		server.mu.Lock()
+		canceled := len(server.params["thread/sample/cancel"]) > 0
+		server.mu.Unlock()
+		if canceled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("turn/started did not send thread/sample/cancel for in-flight prediction")
+		}
+	}
 	finish("thr-main", "turn-4")
 	request("turn-4")
 	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
 		t.Fatalf("the new turn inherited an older suggestion: %q", got)
 	}
 	result("The new turn's prediction")
+
+	// ArrowRight on an empty composer accepts the active prediction (just like Tab).
+	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[C"})
+	if got := client.editor("main").Text; got != "The new turn's prediction" {
+		t.Fatalf("ArrowRight did not accept prediction: got %q, want %q", got, "The new turn's prediction")
+	}
+	client.editor("main").Take()
 
 	server.send(t, map[string]any{"jsonrpc": "2.0", "method": "account/updated", "params": map[string]string{
 		"authMode": "apikey",
