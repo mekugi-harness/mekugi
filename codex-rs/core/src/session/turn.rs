@@ -418,6 +418,16 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
+    if let Some(mut task_recovery_item) = sess.take_pending_task_recovery_item(&turn_context).await
+    {
+        sess.assign_missing_response_item_id(&mut task_recovery_item.item);
+        sess.record_annotated_conversation_items(
+            &turn_context,
+            &first_step_context.settings.model_info,
+            vec![task_recovery_item],
+        )
+        .await;
+    }
 
     let mut last_agent_message: Option<String> = None;
     let mut work = TurnWork::new(
@@ -428,6 +438,9 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
+    const MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS: usize = 3;
+    let mut native_task_stop_snapshot: Option<codex_protocol::task_ledger::TaskLedger> = None;
+    let mut native_task_stop_stalled_attempts: usize = 0;
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
@@ -774,6 +787,55 @@ pub(crate) async fn run_turn(
 
                 if !needs_follow_up {
                     last_agent_message.clone_from(&completion_hooks.last_assistant_message);
+                    if let Some(unfinished_task) =
+                        sess.unfinished_task_for_voluntary_stop(&turn_context).await
+                    {
+                        let unchanged = native_task_stop_snapshot
+                            .as_ref()
+                            .is_some_and(|prev| prev.has_same_content(&unfinished_task));
+                        if unchanged {
+                            native_task_stop_stalled_attempts += 1;
+                        } else {
+                            native_task_stop_snapshot = Some(unfinished_task.clone());
+                            native_task_stop_stalled_attempts = 1;
+                        }
+                        if native_task_stop_stalled_attempts
+                            <= MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
+                        {
+                            let mut continuation_envelope = Session::native_task_developer_envelope(
+                                unfinished_task.render_stop_continuation_prompt(),
+                            );
+                            sess.assign_missing_response_item_id(&mut continuation_envelope.item);
+                            sess.record_annotated_conversation_items(
+                                &turn_context,
+                                &step_context.settings.model_info,
+                                vec![continuation_envelope],
+                            )
+                            .await;
+                            sess.input_queue
+                                .accept_mailbox_delivery_for_current_turn(
+                                    &sess.active_turn,
+                                    &turn_context.sub_id,
+                                )
+                                .await;
+                            continue;
+                        } else {
+                            sess.send_event(
+                                &turn_context,
+                                EventMsg::Warning(WarningEvent {
+                                    message: format!(
+                                        "Native task ledger `{}` remained unchanged across {} voluntary stop attempts; allowing turn to finish.",
+                                        unfinished_task.title,
+                                        MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
+                                    ),
+                                }),
+                            )
+                            .await;
+                        }
+                    } else {
+                        native_task_stop_snapshot = None;
+                        native_task_stop_stalled_attempts = 0;
+                    }
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)
                         .await;

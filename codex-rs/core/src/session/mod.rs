@@ -611,7 +611,153 @@ impl Session {
             last_started_turn_id: state.last_started_turn_id.clone(),
             turn_attribution: state.turn_attribution.clone(),
             previous_turn_settings: state.previous_turn_settings(),
+            task_state: state.task_ledger.clone(),
         }
+    }
+
+    pub(crate) async fn current_task_ledger(
+        &self,
+    ) -> Option<codex_protocol::task_ledger::TaskLedger> {
+        self.state.lock().await.task_ledger.clone()
+    }
+
+    pub(super) async fn acquire_task_ledger_persistence_lock(
+        &self,
+    ) -> tokio::sync::SemaphorePermit<'_> {
+        self.task_ledger_persistence
+            .acquire()
+            .await
+            .unwrap_or_else(|_| unreachable!("task ledger persistence semaphore is never closed"))
+    }
+
+    pub(crate) async fn commit_task_transition(
+        &self,
+        turn_id: Option<String>,
+        transition: codex_protocol::task_ledger::TaskTransitionKind,
+        cancellation_token: &CancellationToken,
+        compute: impl FnOnce(
+            Option<&codex_protocol::task_ledger::TaskLedger>,
+        ) -> Result<codex_protocol::task_ledger::TaskLedger, String>,
+    ) -> Result<codex_protocol::task_ledger::TaskLedger, String> {
+        let _task_guard = tokio::select! {
+            biased;
+            _ = cancellation_token.cancelled() => {
+                return Err("code mode nested tool call cancelled".to_string());
+            }
+            permit = self.acquire_task_ledger_persistence_lock() => permit,
+        };
+        if cancellation_token.is_cancelled() {
+            return Err("code mode nested tool call cancelled".to_string());
+        }
+
+        let (next, unchanged) = {
+            let state = self.state.lock().await;
+            let next = compute(state.task_ledger.as_ref())?;
+            let unchanged = state
+                .task_ledger
+                .as_ref()
+                .is_some_and(|existing| existing == &next);
+            (next, unchanged)
+        };
+
+        if !unchanged {
+            let persisted = self
+                .persist_rollout_items(&[RolloutItem::TaskState(
+                    codex_protocol::task_ledger::TaskStateItem {
+                        turn_id,
+                        transition,
+                        task: next.clone(),
+                    },
+                )])
+                .await;
+            if !persisted {
+                return Err("failed to persist task ledger transition".to_string());
+            }
+        }
+
+        {
+            let mut state = self.state.lock().await;
+            state.task_ledger = Some(next.clone());
+            state.task_context_injection_pending = false;
+        }
+
+        Ok(next)
+    }
+
+    pub(crate) async fn is_native_task_stop_gate_eligible(
+        &self,
+        turn_context: &TurnContext,
+    ) -> bool {
+        if turn_context.session_source.is_non_root_agent()
+            || turn_context.root_capabilities_restricted
+            || turn_context
+                .config
+                .features
+                .enabled(codex_features::Feature::OutputTokenReplay)
+        {
+            return false;
+        }
+        self.state
+            .lock()
+            .await
+            .session_configuration
+            .thread_source
+            .as_ref()
+            .and_then(crate::client::SideFork::from_source)
+            .is_none()
+    }
+
+    pub(crate) fn native_task_developer_envelope(text: String) -> ResponseItemEnvelope {
+        let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
+            id: None,
+            role: "developer".to_string(),
+            content: vec![codex_protocol::models::ContentItem::InputText { text }],
+            status: None,
+            encrypted_content: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        });
+        envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
+        envelope
+    }
+
+    pub(crate) async fn unfinished_task_for_voluntary_stop(
+        &self,
+        turn_context: &TurnContext,
+    ) -> Option<codex_protocol::task_ledger::TaskLedger> {
+        if !self.is_native_task_stop_gate_eligible(turn_context).await {
+            return None;
+        }
+        let state = self.state.lock().await;
+        state
+            .task_ledger
+            .as_ref()
+            .filter(|task| task.is_unfinished())
+            .cloned()
+    }
+
+    pub(crate) async fn take_pending_task_recovery_item(
+        &self,
+        turn_context: &TurnContext,
+    ) -> Option<ResponseItemEnvelope> {
+        if !self.is_native_task_stop_gate_eligible(turn_context).await {
+            return None;
+        }
+        let task = {
+            let mut state = self.state.lock().await;
+            if !state.task_context_injection_pending {
+                return None;
+            }
+            state.task_context_injection_pending = false;
+            state
+                .task_ledger
+                .as_ref()
+                .filter(|task| task.is_recoverable())
+                .cloned()?
+        };
+        Some(Self::native_task_developer_envelope(
+            task.render_context_fragment(),
+        ))
     }
 
     pub(crate) async fn resolve_startup_model(
@@ -1905,6 +2051,7 @@ impl Session {
             reference_context_item,
             turn_attribution,
             world_state_baseline,
+            task_ledger,
             window_number,
             first_window_id,
             previous_window_id,
@@ -1979,6 +2126,10 @@ impl Session {
             if !turn_context.root_capabilities_restricted {
                 state.pending_async_questions = pending_questions;
             }
+            state.task_context_injection_pending = task_ledger
+                .as_ref()
+                .is_some_and(codex_protocol::task_ledger::TaskLedger::is_recoverable);
+            state.task_ledger = task_ledger;
             state.last_started_turn_id = last_started_turn_id;
             state.turn_attribution = turn_attribution;
             state.restored_turn_routing = restored_turn_routing;
@@ -4850,13 +5001,34 @@ impl Session {
         state.replace_history(items, reference_context_item);
     }
 
+    #[cfg(test)]
     pub(crate) async fn replace_compacted_history<'a>(
+        &self,
+        items: Vec<ResponseItemEnvelope>,
+        reference_context_item: TurnContextItem,
+        world_state_baseline: WorldStateSnapshot,
+        rejected_audio_file_ids: std::collections::BTreeSet<String>,
+        installation: impl Into<CompactedHistoryInstallation<'a>>,
+    ) -> bool {
+        self.replace_compacted_history_with_task_recovery(
+            items,
+            reference_context_item,
+            world_state_baseline,
+            rejected_audio_file_ids,
+            installation,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn replace_compacted_history_with_task_recovery<'a>(
         &self,
         mut items: Vec<ResponseItemEnvelope>,
         reference_context_item: TurnContextItem,
         world_state_baseline: WorldStateSnapshot,
         rejected_audio_file_ids: std::collections::BTreeSet<String>,
         installation: impl Into<CompactedHistoryInstallation<'a>>,
+        native_task_recovery_insert_at: Option<usize>,
     ) -> bool {
         let installation = installation.into();
         let CompactedHistoryInstallation::Complete(metadata, trace) = installation;
@@ -4875,12 +5047,26 @@ impl Session {
         // Wait for accepted updates to finish persisting, then keep later updates from
         // overtaking the current settings snapshot while its checkpoint is written.
         let _settings_guard = thread_settings::acquire_persistence_lock(self).await;
+        let _task_guard = self.acquire_task_ledger_persistence_lock().await;
         let observation_clock_floor_ms = match &self.realtime_history {
             Some(history) => history.lock().await.observation_clock.floor_ms(),
             None => None,
         };
         let (compacted_item, world_state_baseline) = {
             let mut state = self.state.lock().await;
+            if let Some(insert_at) = native_task_recovery_insert_at {
+                state.task_context_injection_pending = false;
+                if let Some(task) = state
+                    .task_ledger
+                    .as_ref()
+                    .filter(|task| task.is_recoverable())
+                {
+                    items.insert(
+                        insert_at.min(items.len()),
+                        Self::native_task_developer_envelope(task.render_context_fragment()),
+                    );
+                }
+            }
             let context = state
                 .additional_context
                 .restore_compacted_items(state.history.annotated_items(), &mut items);
@@ -5446,6 +5632,8 @@ impl Session {
             updates.push(WorldStateUpdate::fragment(shells));
         }
         let (window_number, window_ids) = self.state.lock().await.start_new_context_window();
+        let inject_native_task_recovery =
+            self.is_native_task_stop_gate_eligible(turn_context).await;
         let (context_updates, world_state_snapshot) = self
             .assemble_initial_context(step_context, (snapshot, updates))
             .await;
@@ -5461,16 +5649,18 @@ impl Session {
             envelope.metadata.get_or_insert_default().source_acquisition = Some(receipt);
             envelope
         });
-        let context_items =
+        let mut context_items: Vec<ResponseItemEnvelope> =
             crate::context_manager::updates::merge_world_state_updates(context_updates)
                 .into_iter()
                 .map(ResponseItemEnvelope::new)
                 .chain(prior_user_turns)
-                .chain(retained_inputs)
-                .chain(reload_items)
                 .collect();
+        let native_task_recovery_insert_at =
+            inject_native_task_recovery.then_some(context_items.len());
+        context_items.extend(retained_inputs);
+        context_items.extend(reload_items);
         let turn_context_item = step_context.to_turn_context_item();
-        self.replace_compacted_history(
+        self.replace_compacted_history_with_task_recovery(
             context_items,
             turn_context_item,
             world_state_snapshot,
@@ -5487,6 +5677,7 @@ impl Session {
                 },
                 Some((trace, &history)),
             ),
+            native_task_recovery_insert_at,
         )
         .await;
         self.recompute_token_usage(turn_context).await;

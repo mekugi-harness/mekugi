@@ -11,6 +11,7 @@ mod preview_diff;
 mod preview_fs;
 mod preview_source;
 mod response_adapter;
+mod task_call;
 mod telemetry;
 mod tool_definitions;
 mod wait_handler;

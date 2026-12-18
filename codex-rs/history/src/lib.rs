@@ -48,6 +48,8 @@ use codex_protocol::realtime::RealtimeItem;
 use codex_protocol::realtime::RealtimeItemContent;
 use codex_protocol::realtime::SessionInputReason;
 use codex_protocol::security_risk::SecurityRiskScore;
+pub use codex_protocol::task_ledger::TaskLedger;
+pub use codex_protocol::task_ledger::TaskStateItem;
 use codex_protocol::turn_input::InjectedResponseItem;
 use codex_protocol::turn_input::ItemRetention;
 use schemars::JsonSchema;
@@ -469,6 +471,7 @@ pub enum RolloutItem {
     WorldState(WorldStateItem),
     SecurityRiskScore(SecurityRiskScore),
     RetainedContext(RetainedContextEvent),
+    TaskState(TaskStateItem),
     EventMsg(EventMsg),
     /// Sparse, model-invisible facts used to reconstruct realtime presentation.
     RealtimeItem(RealtimeItem),

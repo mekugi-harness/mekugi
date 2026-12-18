@@ -481,14 +481,17 @@ impl CoreTurnHost {
         cancellation_token: CancellationToken,
     ) -> impl std::future::Future<Output = Result<CodeModeToolResult, String>> + Send + 'static
     {
-        if invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
-            && invocation.tool_name.name == "call"
-        {
+        let is_fs_call = invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
+            && invocation.tool_name.name == "call";
+        let is_task_call = invocation.tool_name.namespace.as_deref() == Some("__mekugi_task")
+            && invocation.tool_name.name == "call";
+        if is_fs_call || is_task_call {
             let session = Arc::clone(&self.session);
-            let journal = (!matches!(
-                invocation.fs_operation(),
-                Some("readFile" | "recordUnchanged")
-            ))
+            let journal = (is_fs_call
+                && !matches!(
+                    invocation.fs_operation(),
+                    Some("readFile" | "recordUnchanged")
+                ))
             .then(|| {
                 session.services.code_mode_service.fs_journal(
                     &invocation.cell_id,
@@ -497,17 +500,28 @@ impl CoreTurnHost {
                 )
             });
             return futures::future::Either::Left(async move {
-                super::fs_call::execute(
-                    session,
-                    step_context,
-                    invocation.cell_id,
-                    call_id,
-                    invocation.input,
-                    cancellation_token,
-                    journal,
-                )
-                .await
-                .map(CodeModeToolResult::from)
+                if is_fs_call {
+                    super::fs_call::execute(
+                        session,
+                        step_context,
+                        invocation.cell_id,
+                        call_id,
+                        invocation.input,
+                        cancellation_token,
+                        journal,
+                    )
+                    .await
+                    .map(CodeModeToolResult::from)
+                } else {
+                    super::task_call::execute(
+                        session,
+                        step_context,
+                        invocation.input,
+                        cancellation_token,
+                    )
+                    .await
+                    .map(CodeModeToolResult::from)
+                }
             });
         }
         let invocation = submit_nested_tool(

@@ -11,6 +11,10 @@ fn is_fs_name(namespace: Option<&str>, name: &str) -> bool {
     namespace == Some("__mekugi_fs") && name == "call"
 }
 
+fn is_task_name(namespace: Option<&str>, name: &str) -> bool {
+    namespace == Some("__mekugi_task") && name == "call"
+}
+
 impl CodeModeNestedToolCall {
     pub fn fs_operation(&self) -> Option<&str> {
         if self.tool_kind != CodeModeToolKind::Function
@@ -29,6 +33,14 @@ impl ToolCall {
                 .tool_name
                 .as_ref()
                 .is_some_and(|name| is_fs_name(name.namespace.as_deref(), &name.name))
+    }
+
+    pub fn is_task_call(&self) -> bool {
+        self.tool_kind == ToolKind::Function as i32
+            && self
+                .tool_name
+                .as_ref()
+                .is_some_and(|name| is_task_name(name.namespace.as_deref(), &name.name))
     }
 }
 

@@ -79,6 +79,13 @@ Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promis
 `await utils.updateJson(path, updater)` reads JSON and writes the callback’s returned value through `fs`.
 Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
 `await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks."#;
+const TASK_DESCRIPTION: &str = r#"### `task`
+Use global `task` for multi-step work that spans turns or tool calls (skip it for quick questions or single-step answers). Task state is owned natively by Mekugi in session history, survives `new_context` and resume, and blocks voluntary stops while `status` is `"pending"` or `"active"`.
+- `await task.get(): Promise<TaskLedger | null>`
+- `await task.start({ title, note, status?: "pending" | "active" | "blocked", constraints?: string[], resume_context?: string, items: TaskItem[] }): Promise<TaskLedger>`
+- `await task.update({ title?, status?: "pending" | "active" | "blocked", note?, constraints?: string[] | null, resume_context?: string | null, items?: TaskItem[], upsert_items?: TaskItemPatch[] }): Promise<TaskLedger>`
+- `await task.complete(input?: { note?: string, resume_context?: string | null, upsert_items?: TaskItemPatch[] }): Promise<TaskLedger>`
+Each `TaskItem` has `{ id, outcome, source, status: "pending" | "active" | "done" | "blocked", evidence?: string }`. Rules: non-empty `items`, unique `id`s, at most one `"active"` item, and non-empty `evidence` required for `"done"` and `"blocked"` items. Mark all items `"done"` with evidence before `task.complete()`, or set `status: "blocked"` with blocked-item evidence if genuinely blocked."#;
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   Only pass a JavaScript cell ID.
 - Each wait returns only new output. Reuse the same `cell_id` after another
@@ -366,10 +373,15 @@ pub fn build_exec_tool_description_and_definitions(
     let mut entries = Vec::new();
     if code_mode_only {
         sections.push(FS_DESCRIPTION.to_string());
+        sections.push(TASK_DESCRIPTION.to_string());
         if incremental_exec_enabled {
             entries.push(ExecDefinition {
                 key: "Global: fs".to_string(),
                 description: FS_DESCRIPTION.to_string(),
+            });
+            entries.push(ExecDefinition {
+                key: "Global: task".to_string(),
+                description: TASK_DESCRIPTION.to_string(),
             });
         }
     }
@@ -975,15 +987,17 @@ bar"
                 .collect::<Vec<_>>(),
             vec![
                 "Global: fs",
+                "Global: task",
                 "Namespace instructions: mcp__sample",
                 "Tool: tools.mcp__sample__alpha_tool",
                 "Tool: tools.mcp__sample__beta",
             ]
         );
         assert_eq!(entries[0].description, super::FS_DESCRIPTION);
+        assert_eq!(entries[1].description, super::TASK_DESCRIPTION);
         let catalog_start = description.find("## mcp__sample\n").unwrap();
         assert_eq!(
-            entries[1..]
+            entries[2..]
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()
@@ -1017,7 +1031,7 @@ bar"
                 .iter()
                 .filter(|entry| entry.key.starts_with("Namespace instructions:"))
                 .collect::<Vec<_>>(),
-            vec![&entries[1]],
+            vec![&entries[2]],
         );
     }
 
