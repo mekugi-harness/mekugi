@@ -225,5 +225,5 @@ func routerFaultCodexEnvironment(t *testing.T) []string {
 		environment = append(environment, entry)
 	}
 	// Release builds stage helper executables only outside their temp root.
-	return append(environment, "HOME="+configRoot, "CODEX_HOME="+configRoot, "XDG_CONFIG_HOME="+configRoot, "TMPDIR="+t.TempDir())
+	return append(environment, "HOME="+configRoot, "CODEX_HOME="+configRoot, "XDG_CONFIG_HOME="+configRoot, "TMPDIR="+t.TempDir(), "MEKUGI_AUTO_TITLE=0")
 }

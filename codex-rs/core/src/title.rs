@@ -23,6 +23,16 @@ pub struct GeneratedTitle {
     pub description: Option<String>,
 }
 
+impl GeneratedTitle {
+    /// Derive a 60-character provisional fallback title with no description.
+    pub fn provisional(raw: &str) -> Option<Self> {
+        Some(Self {
+            title: derive_provisional_title(raw)?,
+            description: None,
+        })
+    }
+}
+
 /// ChatGPT Desktop `MJuY` title generation instructions (tool-free variant without
 /// `codex_apps` OAuth connector instructions).
 pub const TITLE_SYSTEM_PROMPT: &str = r#"You are a helpful assistant. You will be presented with a user prompt, and your job is to provide a short title for a task that will be created from that prompt.
@@ -87,20 +97,16 @@ pub fn build_initial_title_input(raw_prompt: &str) -> String {
 
 /// Format the user input for on-demand `EQUN`-style title suggestion from recent turns.
 pub fn build_suggest_title_input(previous_title: Option<&str>, user_turns: &[String]) -> String {
-    let cleaned_turns: Vec<String> = user_turns
+    let mut cleaned_turns: Vec<String> = user_turns
         .iter()
         .rev()
-        .filter_map(|turn| {
-            let cleaned = clean_title_prompt(turn);
-            (!cleaned.is_empty()).then_some(cleaned)
-        })
+        .map(|turn| clean_title_prompt(turn))
+        .filter(|cleaned| !cleaned.is_empty())
         .take(SUGGEST_TITLE_MAX_TURNS)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
         .collect();
+    cleaned_turns.reverse();
     let payload = json!({
-        "previousTitle": previous_title.and_then(sanitize_title),
+        "previousTitle": previous_title.and_then(|s| sanitize(s, TITLE_MAX_OUTPUT_CHARS)),
         "turns": cleaned_turns,
     });
     format!(
@@ -121,42 +127,28 @@ pub fn clean_title_prompt(raw: &str) -> String {
     ] {
         text = unwrap_xml_tag(&text, tag);
     }
-    let mut lines = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("[from:") && trimmed.ends_with(']') {
-            continue;
-        }
-        lines.push(line);
-    }
-    let cleaned = lines.join("\n");
-    cleaned.trim().chars().take(TITLE_MAX_INPUT_CHARS).collect()
+    text.lines()
+        .filter(|line| {
+            let t = line.trim();
+            !(t.starts_with("[from:") && t.ends_with(']'))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .chars()
+        .take(TITLE_MAX_INPUT_CHARS)
+        .collect()
 }
 
 /// Derive a 60-character single-line provisional/fallback title from a user prompt:
 /// strips wrappers and Markdown syntax, collapses whitespace, removes surrounding
 /// quotes and trailing punctuation, and caps at `TITLE_MAX_OUTPUT_CHARS`.
 pub fn derive_provisional_title(raw: &str) -> Option<String> {
-    let cleaned = clean_title_prompt(raw);
-    if cleaned.is_empty() {
-        return None;
-    }
-    let plain = strip_markdown(&cleaned);
-    sanitize_single_line(&plain, TITLE_MAX_OUTPUT_CHARS)
+    sanitize(&clean_title_prompt(raw), TITLE_MAX_OUTPUT_CHARS)
 }
 
-/// Sanitize a model-generated or user-visible title to a clean single line
-/// capped at `TITLE_MAX_OUTPUT_CHARS`.
-pub fn sanitize_title(raw: &str) -> Option<String> {
-    let plain = strip_markdown(raw);
-    sanitize_single_line(&plain, TITLE_MAX_OUTPUT_CHARS)
-}
-
-/// Sanitize a model-generated search description to a clean single line
-/// capped at `DESCRIPTION_MAX_OUTPUT_CHARS`.
-pub fn sanitize_description(raw: &str) -> Option<String> {
-    let plain = strip_markdown(raw);
-    sanitize_single_line(&plain, DESCRIPTION_MAX_OUTPUT_CHARS)
+fn sanitize(raw: &str, max_chars: usize) -> Option<String> {
+    sanitize_single_line(&strip_markdown(raw), max_chars)
 }
 
 #[derive(Deserialize)]
@@ -176,8 +168,14 @@ pub fn parse_generated_title(raw: &str) -> Option<GeneratedTitle> {
     }
 
     if let Some(parsed) = parse_json_payload(trimmed) {
-        let title = parsed.title.as_deref().and_then(sanitize_title)?;
-        let description = parsed.description.as_deref().and_then(sanitize_description);
+        let title = parsed
+            .title
+            .as_deref()
+            .and_then(|s| sanitize(s, TITLE_MAX_OUTPUT_CHARS))?;
+        let description = parsed
+            .description
+            .as_deref()
+            .and_then(|s| sanitize(s, DESCRIPTION_MAX_OUTPUT_CHARS));
         return Some(GeneratedTitle { title, description });
     }
 
@@ -186,35 +184,28 @@ pub fn parse_generated_title(raw: &str) -> Option<GeneratedTitle> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())?;
-    let title = sanitize_title(first_line)?;
     Some(GeneratedTitle {
-        title,
+        title: sanitize(first_line, TITLE_MAX_OUTPUT_CHARS)?,
         description: None,
     })
 }
 
 fn parse_json_payload(text: &str) -> Option<RawTitlePayload> {
-    if let Ok(payload) = serde_json::from_str::<RawTitlePayload>(text) {
-        return Some(payload);
-    }
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    serde_json::from_str::<RawTitlePayload>(&text[start..=end]).ok()
+    serde_json::from_str(text).ok().or_else(|| {
+        let (start, end) = (text.find('{')?, text.rfind('}')?);
+        (end > start)
+            .then(|| serde_json::from_str(&text[start..=end]).ok())
+            .flatten()
+    })
 }
 
 fn strip_code_fences(text: &str) -> &str {
     let trimmed = text.trim();
-    if let Some(rest) = trimmed.strip_prefix("```") {
-        let body = rest
-            .split_once('\n')
-            .map(|(_, after)| after)
-            .unwrap_or(rest);
-        return body.trim_end().strip_suffix("```").unwrap_or(body).trim();
-    }
-    trimmed
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    let body = rest.split_once('\n').map_or(rest, |(_, after)| after);
+    body.trim_end().strip_suffix("```").unwrap_or(body).trim()
 }
 
 fn unwrap_xml_tag(text: &str, tag: &str) -> String {
@@ -270,85 +261,75 @@ fn strip_markdown(input: &str) -> String {
 
 fn strip_inline_markdown(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0;
+    let (mut out, mut i) = (String::with_capacity(line.len()), 0);
     while i < chars.len() {
-        let is_image = chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '[';
-        if is_image || chars[i] == '[' {
-            let bracket_start = if is_image { i + 1 } else { i };
-            if let Some(bracket_end) = chars[bracket_start + 1..]
+        let bracket = match (chars[i], chars.get(i + 1)) {
+            ('!', Some('[')) => Some(i + 1),
+            ('[', _) => Some(i),
+            _ => None,
+        };
+        if let Some(b) = bracket
+            && let Some(e) = chars[b + 1..]
                 .iter()
                 .position(|&c| c == ']')
-                .map(|p| bracket_start + 1 + p)
-                && bracket_end + 1 < chars.len()
-                && chars[bracket_end + 1] == '('
-                && let Some(paren_end) = chars[bracket_end + 2..]
+                .map(|p| b + 1 + p)
+            && chars.get(e + 1) == Some(&'(')
+            && let Some(p) = chars[e + 2..]
+                .iter()
+                .position(|&c| c == ')')
+                .map(|p| e + 2 + p)
+        {
+            out.extend(
+                chars[b + 1..e]
                     .iter()
-                    .position(|&c| c == ')')
-                    .map(|p| bracket_end + 2 + p)
-            {
-                for &c in &chars[bracket_start + 1..bracket_end] {
-                    if !matches!(c, '*' | '`' | '~') {
-                        out.push(c);
-                    }
-                }
-                i = paren_end + 1;
-                continue;
-            }
-        }
-        let c = chars[i];
-        if matches!(c, '`' | '*' | '~') {
-            i += 1;
+                    .copied()
+                    .filter(|c| !matches!(c, '*' | '`' | '~')),
+            );
+            i = p + 1;
             continue;
         }
-        if c == '_' && i + 1 < chars.len() && chars[i + 1] == '_' {
+        if chars[i] == '_' && chars.get(i + 1) == Some(&'_') {
             i += 2;
             continue;
         }
-        out.push(c);
+        if !matches!(chars[i], '`' | '*' | '~') {
+            out.push(chars[i]);
+        }
         i += 1;
     }
     out
 }
 
+fn is_trailing_punct(c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | ':' | ';' | ',' | '。' | '！' | '？')
+}
+
 fn sanitize_single_line(raw: &str, max_chars: usize) -> Option<String> {
+    const QUOTE_PAIRS: [(char, char); 4] = [
+        ('"', '"'),
+        ('\'', '\''),
+        ('\u{201c}', '\u{201d}'),
+        ('\u{2018}', '\u{2019}'),
+    ];
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut s = collapsed.trim();
     loop {
-        let trimmed_punct = s
-            .trim_end_matches(|c: char| {
-                matches!(c, '.' | '!' | '?' | ':' | ';' | ',' | '。' | '！' | '？')
-            })
-            .trim();
-        if trimmed_punct.len() != s.len() {
-            s = trimmed_punct;
+        let trimmed = s.trim_end_matches(is_trailing_punct).trim();
+        if trimmed.len() != s.len() {
+            s = trimmed;
             continue;
         }
-        let stripped = s
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| s.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .or_else(|| {
-                s.strip_prefix('\u{201c}')
-                    .and_then(|v| v.strip_suffix('\u{201d}'))
-            })
-            .or_else(|| {
-                s.strip_prefix('\u{2018}')
-                    .and_then(|v| v.strip_suffix('\u{2019}'))
-            });
-        match stripped {
+        match QUOTE_PAIRS
+            .iter()
+            .find_map(|&(l, r)| s.strip_prefix(l)?.strip_suffix(r))
+        {
             Some(inner) => s = inner.trim(),
             None => break,
         }
     }
-    if s.is_empty() {
-        return None;
-    }
     let capped: String = s.chars().take(max_chars).collect();
     let final_str = capped
-        .trim_end_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '.' | '!' | '?' | ':' | ';' | ',' | '。' | '！' | '？')
-        })
+        .trim_end_matches(|c: char| c.is_whitespace() || is_trailing_punct(c))
         .trim();
     crate::util::normalize_thread_name(final_str)
 }

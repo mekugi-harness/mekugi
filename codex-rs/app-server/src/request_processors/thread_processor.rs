@@ -2336,49 +2336,35 @@ impl ThreadRequestProcessor {
             .await
             .ok();
         let previous_title = stored.as_ref().and_then(|s| s.name.clone());
-        let mut user_turns = self.collect_recent_user_turns(thread_id).await;
-        if user_turns.is_empty()
-            && let Some(stored) = stored.as_ref()
-        {
-            let fallback = stored
-                .first_user_message
-                .as_deref()
-                .filter(|msg| !msg.trim().is_empty())
-                .unwrap_or(stored.preview.as_str());
-            let cleaned = codex_core::title::clean_title_prompt(fallback);
-            if !cleaned.is_empty() {
-                user_turns.push(cleaned);
-            }
-        }
+        let user_turns = self
+            .collect_recent_user_turns(thread_id, stored.as_ref())
+            .await;
         if user_turns.is_empty() {
             return Err(invalid_request(
                 "thread has no user messages to suggest a title from",
             ));
         }
-        let generated = match thread
+        let generated = thread
             .suggest_title(previous_title.as_deref(), &user_turns)
             .await
-        {
-            Some(generated) => generated,
-            None => {
+            .or_else(|| {
                 let latest = user_turns.last().map(String::as_str).unwrap_or_default();
-                let fallback_title = codex_core::title::derive_provisional_title(latest)
-                    .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
-                codex_core::title::GeneratedTitle {
-                    title: fallback_title,
-                    description: None,
-                }
-            }
-        };
+                codex_core::title::GeneratedTitle::provisional(latest)
+            })
+            .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
         Ok(ThreadTitleSuggestResponse {
             title: generated.title,
             description: generated.description,
         })
     }
 
-    async fn collect_recent_user_turns(&self, thread_id: ThreadId) -> Vec<String> {
+    async fn collect_recent_user_turns(
+        &self,
+        thread_id: ThreadId,
+        stored: Option<&codex_thread_store::StoredThread>,
+    ) -> Vec<String> {
         let mut turns = Vec::new();
-        if let Ok(stored) = self
+        if let Ok(with_history) = self
             .thread_store
             .read_thread(StoreReadThreadParams {
                 thread_id,
@@ -2386,15 +2372,16 @@ impl ThreadRequestProcessor {
                 include_history: true,
             })
             .await
-            && let Some(history) = stored.history
+            && let Some(history) = with_history.history
         {
-            for item in history.items {
+            for item in &history.items {
                 if let RolloutItem::ResponseItem(item) = item
                     && let Some(codex_protocol::items::TurnItem::UserMessage(user)) =
                         codex_core::parse_turn_item(&item.item)
                 {
-                    let event = user.as_legacy_user_message_event();
-                    let cleaned = codex_core::title::clean_title_prompt(&event.message);
+                    let cleaned = codex_core::title::clean_title_prompt(
+                        &user.as_legacy_user_message_event().message,
+                    );
                     if !cleaned.is_empty() {
                         turns.push(cleaned);
                     }
@@ -2433,6 +2420,19 @@ impl ThreadRequestProcessor {
                         }
                     }
                 }
+            }
+        }
+        if turns.is_empty()
+            && let Some(stored) = stored
+        {
+            let fallback = stored
+                .first_user_message
+                .as_deref()
+                .filter(|msg| !msg.trim().is_empty())
+                .unwrap_or(stored.preview.as_str());
+            let cleaned = codex_core::title::clean_title_prompt(fallback);
+            if !cleaned.is_empty() {
+                turns.push(cleaned);
             }
         }
         if turns.len() > codex_core::title::SUGGEST_TITLE_MAX_TURNS {

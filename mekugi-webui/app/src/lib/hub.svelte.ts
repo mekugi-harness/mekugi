@@ -114,31 +114,28 @@ function mergeListing(listed: Listed, change: NonNullable<ListingChange>): Liste
   return change.updated || !listed.updated ? change : { ...change, updated: listed.updated };
 }
 
-function provisionalTitle(preview: string | null | undefined): string | undefined {
-  if (!preview) return undefined;
-  const collapsed = preview
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*(?:>+\s*|#+\s+|[-*+]\s+)+/, ""))
-    .join(" ")
-    .replace(/[`~]/g, " ")
-    .replace(/\*\*|__/g, "")
-    .replace(/\s+/g, " ")
+const stripTrailingTitlePunct = (s: string) =>
+  s
     .trim()
     .replace(/[.!?:;,。！？]+$/, "")
     .trim();
-  if (!collapsed) return undefined;
-  const chars = Array.from(collapsed);
-  if (chars.length <= 60) return collapsed;
-  return (
-    chars
-      .slice(0, 60)
-      .join("")
-      .trim()
-      .replace(/[.!?:;,。！？]+$/, "")
-      .trim() || undefined
+
+function provisionalTitle(preview: string | null | undefined): string | undefined {
+  if (!preview) return undefined;
+  const collapsed = stripTrailingTitlePunct(
+    preview
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:>+\s*|#+\s+|[-*+]\s+)+/, ""))
+      .join(" ")
+      .replace(/[`~]/g, " ")
+      .replace(/\*\*|__/g, "")
+      .replace(/\s+/g, " "),
   );
+  return collapsed
+    ? stripTrailingTitlePunct(Array.from(collapsed).slice(0, 60).join("")) || undefined
+    : undefined;
 }
 
 function threadToListed(thread: Thread): Listed {

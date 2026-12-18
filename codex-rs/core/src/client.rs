@@ -655,92 +655,74 @@ impl ModelClient {
         Option<codex_protocol::protocol::TokenUsage>,
         Option<codex_protocol::ResponseUsageMetadata>,
     )> {
-        if let Some(result) = self
-            .sample_title_once(
-                text,
-                model,
-                metadata,
-                Some(crate::title::title_output_schema()),
-            )
-            .await
-        {
-            return Some(result);
-        }
-        // Safe fallback for custom providers that reject strict JSON output_schema.
-        self.sample_title_once(text, model, metadata, None).await
-    }
-
-    async fn sample_title_once(
-        &self,
-        text: &str,
-        model: &ModelInfo,
-        metadata: &CodexResponsesMetadata,
-        output_schema: Option<serde_json::Value>,
-    ) -> Option<(
-        String,
-        String,
-        Option<codex_protocol::protocol::TokenUsage>,
-        Option<codex_protocol::ResponseUsageMetadata>,
-    )> {
-        let prompt = Arc::new(Prompt {
-            input: vec![
-                codex_protocol::models::ResponseInputItem::Message {
-                    role: "user".to_string(),
-                    content: vec![codex_protocol::models::ContentItem::InputText {
-                        text: text.to_owned(),
-                    }],
-                    phase: None,
-                }
-                .into(),
-            ],
-            base_instructions: codex_protocol::models::BaseInstructions {
-                text: crate::title::TITLE_SYSTEM_PROMPT.to_string(),
-                provenance: None,
-            },
-            output_schema,
-            output_schema_strict: true,
-            ..Default::default()
-        });
-        let mut stream = ResponsesHttpExecutor::new(self)
-            .stream_responses_http(
-                &Arc::new(OnceLock::new()),
-                self.auth_owner(),
-                /*event_sender*/ None,
-                &prompt,
-                model,
-                SamplingOptions {
-                    reasoning_effort: Some(ReasoningEffortConfig::Low),
-                    reasoning_summary: ReasoningSummaryConfig::None,
-                    service_tier: None,
+        // Retry once without strict JSON output_schema for custom providers that reject it.
+        for output_schema in [Some(crate::title::title_output_schema()), None] {
+            let prompt = Arc::new(Prompt {
+                input: vec![
+                    codex_protocol::models::ResponseInputItem::Message {
+                        role: "user".to_string(),
+                        content: vec![codex_protocol::models::ContentItem::InputText {
+                            text: text.to_owned(),
+                        }],
+                        phase: None,
+                    }
+                    .into(),
+                ],
+                base_instructions: codex_protocol::models::BaseInstructions {
+                    text: crate::title::TITLE_SYSTEM_PROMPT.to_string(),
+                    provenance: None,
                 },
-                metadata,
-                &InferenceTraceContext::disabled(),
-            )
-            .await
-            .ok()?
-            .into_raw_stream()
-            .ok()?;
-        let mut name = String::new();
-        while let Some(event) = stream.next().await {
-            match event.ok()? {
-                ResponseEvent::OutputItemDone(ResponseItem::Message { role, content, .. })
-                    if role == "assistant" =>
-                {
-                    for part in content {
-                        if let codex_protocol::models::ContentItem::OutputText { text, .. } = part {
-                            name.push_str(&text);
+                output_schema,
+                output_schema_strict: true,
+                ..Default::default()
+            });
+            let Ok(response) = ResponsesHttpExecutor::new(self)
+                .stream_responses_http(
+                    &Arc::new(OnceLock::new()),
+                    self.auth_owner(),
+                    /*event_sender*/ None,
+                    &prompt,
+                    model,
+                    SamplingOptions {
+                        reasoning_effort: Some(ReasoningEffortConfig::Low),
+                        reasoning_summary: ReasoningSummaryConfig::None,
+                        service_tier: None,
+                    },
+                    metadata,
+                    &InferenceTraceContext::disabled(),
+                )
+                .await
+            else {
+                continue;
+            };
+            let Ok(mut stream) = response.into_raw_stream() else {
+                continue;
+            };
+            let mut name = String::new();
+            while let Some(Ok(event)) = stream.next().await {
+                match event {
+                    ResponseEvent::OutputItemDone(ResponseItem::Message {
+                        role, content, ..
+                    }) if role == "assistant" => {
+                        for part in content {
+                            if let codex_protocol::models::ContentItem::OutputText {
+                                text, ..
+                            } = part
+                            {
+                                name.push_str(&text);
+                            }
                         }
                     }
+                    ResponseEvent::Completed {
+                        response_id,
+                        token_usage,
+                        usage_metadata,
+                        ..
+                    } => {
+                        return Some((name, response_id, token_usage, usage_metadata));
+                    }
+                    _ => {}
                 }
-                ResponseEvent::Completed {
-                    response_id,
-                    token_usage,
-                    usage_metadata,
-                    ..
-                } => {
-                    return Some((name, response_id, token_usage, usage_metadata));
-                }
-                _ => {}
             }
         }
         None

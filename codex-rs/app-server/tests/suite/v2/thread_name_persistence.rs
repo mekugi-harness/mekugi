@@ -88,6 +88,59 @@ async fn start_title_aware_mock_server(
     server
 }
 
+async fn start_title_app(
+    server: &MockServer,
+    auto_title: Option<&str>,
+) -> Result<(TempDir, TestAppServer, String)> {
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", auto_title)])
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
+    Ok((home, app, thread.id))
+}
+
+async fn run_user_turn(app: &mut TestAppServer, thread_id: &str, text: &str) -> Result<()> {
+    let completed = timeout(
+        READ_TIMEOUT,
+        app.start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread_id.to_string(),
+            input: vec![UserInput::Text {
+                text: text.into(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        }),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    Ok(())
+}
+
+async fn resume_thread(app: &mut TestAppServer, thread_id: &str) -> Result<ThreadResumeResponse> {
+    let id = app
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.to_string(),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    timeout(READ_TIMEOUT, app.read_response(id)).await?
+}
+
+async fn recorded_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .expect("wiremock should record requests")
+        .iter()
+        .filter_map(|req| serde_json::from_slice(&req.body).ok())
+        .collect()
+}
+
 #[tokio::test]
 async fn named_empty_paginated_thread_resumes_after_restart() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
@@ -178,28 +231,9 @@ async fn automatic_title_default_on_persists_structured_name_and_description() -
         Some(r#"{"title":"Repair Search Index","description":"Rebuild corrupted search index entries"}"#),
     )
     .await;
-    let home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        // Explicitly unset MEKUGI_AUTO_TITLE to verify default-on behavior.
-        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", None)])
-        .build_initialized()
-        .await?;
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
-    let completed = timeout(
-        READ_TIMEOUT,
-        app.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "Repair the search index".into(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
-    )
-    .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    // Explicitly unset MEKUGI_AUTO_TITLE to verify default-on behavior.
+    let (home, mut app, thread_id) = start_title_app(&server, None).await?;
+    run_user_turn(&mut app, &thread_id, "Repair the search index").await?;
 
     let notification = timeout(
         READ_TIMEOUT,
@@ -208,29 +242,22 @@ async fn automatic_title_default_on_persists_structured_name_and_description() -
     .await??;
     let updated: ThreadNameUpdatedNotification =
         serde_json::from_value(notification.params.expect("notification params"))?;
-    assert_eq!(updated.thread_id, thread.id);
+    assert_eq!(updated.thread_id, thread_id);
     assert_eq!(updated.thread_name.as_deref(), Some("Repair Search Index"));
     assert_eq!(
         updated.thread_description.as_deref(),
         Some("Rebuild corrupted search index entries")
     );
 
-    let requests = server
-        .received_requests()
-        .await
-        .expect("wiremock should record requests");
-    let bodies: Vec<serde_json::Value> = requests
-        .iter()
-        .filter_map(|req| serde_json::from_slice(&req.body).ok())
-        .collect();
+    let bodies = recorded_bodies(&server).await;
     let title_req = bodies
         .iter()
-        .find(|body| is_title_request(body))
-        .expect("title request should be sent");
+        .find(|b| is_title_request(b))
+        .expect("title request");
     let answer_req = bodies
         .iter()
-        .find(|body| !is_title_request(body))
-        .expect("answer request should be sent");
+        .find(|b| !is_title_request(b))
+        .expect("answer request");
     assert_eq!(title_req["model"], answer_req["model"]);
     assert_eq!(title_req["text"]["format"]["type"], "json_schema");
     assert_eq!(
@@ -250,14 +277,7 @@ async fn automatic_title_default_on_persists_structured_name_and_description() -
         .with_codex_home(home.path())
         .build_initialized()
         .await?;
-    let resume = app
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let resumed: ThreadResumeResponse = timeout(READ_TIMEOUT, app.read_response(resume)).await??;
+    let resumed = resume_thread(&mut app, &thread_id).await?;
     assert_eq!(resumed.thread.name.as_deref(), Some("Repair Search Index"));
     assert_eq!(
         resumed.thread.description.as_deref(),
@@ -275,50 +295,16 @@ async fn automatic_title_opt_out_skips_title_request() -> Result<()> {
         Some(r#"{"title":"Should Not Run","description":"Unused"}"#),
     )
     .await;
-    let home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", Some("0"))])
-        .build_initialized()
-        .await?;
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
-    let completed = timeout(
-        READ_TIMEOUT,
-        app.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "Run headless check".into(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
-    )
-    .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    let (_home, mut app, thread_id) = start_title_app(&server, Some("0")).await?;
+    run_user_turn(&mut app, &thread_id, "Run headless check").await?;
 
-    let requests = server
-        .received_requests()
+    let title_count = recorded_bodies(&server)
         .await
-        .expect("wiremock should record requests");
-    let title_count = requests
         .iter()
-        .filter(|req| {
-            serde_json::from_slice::<serde_json::Value>(&req.body)
-                .ok()
-                .is_some_and(|body| is_title_request(&body))
-        })
+        .filter(|b| is_title_request(b))
         .count();
     assert_eq!(title_count, 0);
-
-    let resume = app
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let resumed: ThreadResumeResponse = timeout(READ_TIMEOUT, app.read_response(resume)).await??;
+    let resumed = resume_thread(&mut app, &thread_id).await?;
     assert_eq!(resumed.thread.name, None);
     Ok(())
 }
@@ -326,27 +312,13 @@ async fn automatic_title_opt_out_skips_title_request() -> Result<()> {
 #[tokio::test]
 async fn automatic_title_falls_back_to_provisional_title_on_llm_failure() -> Result<()> {
     let server = start_title_aware_mock_server("Done", 21, None).await;
-    let home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", None)])
-        .build_initialized()
-        .await?;
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
-    let completed = timeout(
-        READ_TIMEOUT,
-        app.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "**Fix** [auth](https://example.com) timeout in login flow!".into(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
+    let (_home, mut app, thread_id) = start_title_app(&server, None).await?;
+    run_user_turn(
+        &mut app,
+        &thread_id,
+        "**Fix** [auth](https://example.com) timeout in login flow!",
     )
-    .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    .await?;
 
     let notification = timeout(
         READ_TIMEOUT,
@@ -355,21 +327,14 @@ async fn automatic_title_falls_back_to_provisional_title_on_llm_failure() -> Res
     .await??;
     let updated: ThreadNameUpdatedNotification =
         serde_json::from_value(notification.params.expect("notification params"))?;
-    assert_eq!(updated.thread_id, thread.id);
+    assert_eq!(updated.thread_id, thread_id);
     assert_eq!(
         updated.thread_name.as_deref(),
         Some("Fix auth timeout in login flow")
     );
     assert_eq!(updated.thread_description, None);
 
-    let resume = app
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let resumed: ThreadResumeResponse = timeout(READ_TIMEOUT, app.read_response(resume)).await??;
+    let resumed = resume_thread(&mut app, &thread_id).await?;
     assert_eq!(
         resumed.thread.name.as_deref(),
         Some("Fix auth timeout in login flow")
@@ -386,40 +351,25 @@ async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Re
         Some(r#"{"title":"Worker Pool Memory Leak","description":"Debug memory growth in worker pool"}"#),
     )
     .await;
-    let home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", Some("0"))])
-        .build_initialized()
-        .await?;
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
+    let (_home, mut app, thread_id) = start_title_app(&server, Some("0")).await?;
 
     let set_name_id = app
         .send_thread_set_name_request(ThreadSetNameParams {
-            thread_id: thread.id.clone(),
+            thread_id: thread_id.clone(),
             name: "Old Title".to_string(),
         })
         .await?;
     let _: ThreadSetNameResponse = timeout(READ_TIMEOUT, app.read_response(set_name_id)).await??;
-
-    let completed = timeout(
-        READ_TIMEOUT,
-        app.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "Investigate memory leak in worker pool".into(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
+    run_user_turn(
+        &mut app,
+        &thread_id,
+        "Investigate memory leak in worker pool",
     )
-    .await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    .await?;
 
     let suggest_id = app
         .send_thread_title_suggest_request(ThreadTitleSuggestParams {
-            thread_id: thread.id.clone(),
+            thread_id: thread_id.clone(),
         })
         .await?;
     let suggested: ThreadTitleSuggestResponse =
@@ -430,15 +380,11 @@ async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Re
         Some("Debug memory growth in worker pool")
     );
 
-    let requests = server
-        .received_requests()
-        .await
-        .expect("wiremock should record requests");
-    let suggest_req = requests
+    let bodies = recorded_bodies(&server).await;
+    let suggest_req = bodies
         .iter()
-        .filter_map(|req| serde_json::from_slice::<serde_json::Value>(&req.body).ok())
-        .find(is_title_request)
-        .expect("suggest title request should be sent");
+        .find(|b| is_title_request(b))
+        .expect("suggest request");
     let suggest_prompt = suggest_req["input"]
         .as_array()
         .and_then(|items| items.last())
@@ -447,14 +393,7 @@ async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Re
     assert!(suggest_prompt.contains(r#""previousTitle":"Old Title""#));
     assert!(suggest_prompt.contains("Investigate memory leak in worker pool"));
 
-    let resume = app
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let resumed: ThreadResumeResponse = timeout(READ_TIMEOUT, app.read_response(resume)).await??;
+    let resumed = resume_thread(&mut app, &thread_id).await?;
     assert_eq!(resumed.thread.name.as_deref(), Some("Old Title"));
     Ok(())
 }

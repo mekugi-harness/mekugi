@@ -62,34 +62,27 @@ impl AutoTitle {
         prompt: &str,
     ) -> Option<()> {
         let store = manager.thread_store();
-        let read = || {
-            store.read_thread(StoreReadThreadParams {
-                thread_id: self.thread_id,
-                include_archived: false,
-                include_history: false,
-            })
+        let has_name = || async {
+            store
+                .read_thread(StoreReadThreadParams {
+                    thread_id: self.thread_id,
+                    include_archived: false,
+                    include_history: false,
+                })
+                .await
+                .is_ok_and(|existing| existing.name.is_some())
         };
-        if let Ok(existing) = read().await
-            && existing.name.is_some()
-        {
+        if has_name().await {
             return None;
         }
-        let provisional = codex_core::title::derive_provisional_title(prompt);
-        let generated = match thread.generate_title(turn, prompt).await {
-            Some(generated) => generated,
-            None => codex_core::title::GeneratedTitle {
-                title: provisional?,
-                description: None,
-            },
-        };
-        let codex_core::title::GeneratedTitle { title, description } = generated;
+        let codex_core::title::GeneratedTitle { title, description } = thread
+            .generate_title(turn, prompt)
+            .await
+            .or_else(|| codex_core::title::GeneratedTitle::provisional(prompt))?;
         let _permit = self.permit.acquire_exclusive().await.ok()?;
-        if let Ok(existing) = read().await
-            && existing.name.is_some()
-        {
+        if has_name().await {
             return None;
         }
-        let mut persisted = false;
         for attempt in 0..2 {
             match manager
                 .update_thread_metadata(
@@ -103,16 +96,13 @@ impl AutoTitle {
                 )
                 .await
             {
-                Ok(_) => {
-                    persisted = true;
-                    break;
-                }
+                Ok(_) => break,
                 Err(err) if attempt == 0 => {
-                    let message = err.to_string().to_ascii_lowercase();
-                    let retryable = message.contains("rollout")
-                        || message.contains("empty")
-                        || message.contains("unavailable");
-                    if !retryable {
+                    let msg = err.to_string().to_ascii_lowercase();
+                    if !(msg.contains("rollout")
+                        || msg.contains("empty")
+                        || msg.contains("unavailable"))
+                    {
                         tracing::warn!(
                             thread_id = %self.thread_id,
                             "failed to persist auto-generated thread title: {err}"
@@ -120,9 +110,7 @@ impl AutoTitle {
                         return None;
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
-                    if let Ok(existing) = read().await
-                        && existing.name.is_some()
-                    {
+                    if has_name().await {
                         return None;
                     }
                 }
@@ -134,9 +122,6 @@ impl AutoTitle {
                     return None;
                 }
             }
-        }
-        if !persisted {
-            return None;
         }
         outgoing
             .send_server_notification(ServerNotification::ThreadNameUpdated(
