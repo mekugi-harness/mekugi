@@ -25,7 +25,7 @@ func TestAppServerSessionTitleManualNativeCodexE2E(t *testing.T) {
 		cmd := exec.CommandContext(ctx, codex,
 			"-c", `model_providers.preview={name="preview",base_url=`+strconv.Quote(server.URL+"/v1")+`,wire_api="responses",requires_openai_auth=false}`,
 			"-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false")
-		cmd.Env, cmd.Dir = append(environment, "MEKUGI_AUTO_TITLE=1"), workspace
+		cmd.Env, cmd.Dir = environment, workspace
 		return cmd
 	}
 	const title = "My manually renamed session"

@@ -1499,6 +1499,7 @@ fn fill_missing_thread_item_metadata(item: &mut ThreadItem, state_item: ThreadIt
         thread_id: _state_thread_id,
         first_user_message,
         preview,
+        description,
         section,
         project_id,
         daybreak_enabled,
@@ -1538,6 +1539,9 @@ fn fill_missing_thread_item_metadata(item: &mut ThreadItem, state_item: ThreadIt
     }
     if item.first_user_message.is_none() {
         item.first_user_message = first_user_message;
+    }
+    if item.description.is_none() {
+        item.description = description;
     }
     item.section = section;
     item.project_id = project_id;
@@ -2263,6 +2267,7 @@ pub fn thread_item_from_state_metadata(
         thread_id: Some(item.id),
         first_user_message: item.first_user_message,
         preview: item.preview,
+        description: item.description,
         section: item.section,
         project_id: item.project_id,
         daybreak_enabled: item.daybreak_enabled,

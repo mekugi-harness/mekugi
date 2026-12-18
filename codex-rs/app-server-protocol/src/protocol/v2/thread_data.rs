@@ -342,6 +342,10 @@ pub struct Thread {
     pub git_info: Option<GitInfo>,
     /// Optional user-facing thread title.
     pub name: Option<String>,
+    /// Optional compact search-oriented summary generated alongside the thread title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
     /// Saved Daybreak choice, independent of turn execution. Null if unset.
     #[experimental("thread.daybreakEnabled")]
     pub daybreak_enabled: Option<bool>,
@@ -404,6 +408,8 @@ struct ThreadCompatibility {
     agent_role: Option<String>,
     git_info: Option<GitInfo>,
     name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
     daybreak_enabled: Option<bool>,
     daybreak_program_propagation_enrolled: Option<bool>,
     turns: Vec<Turn>,
@@ -454,6 +460,7 @@ impl<'de> Deserialize<'de> for Thread {
             agent_role: thread.agent_role,
             git_info: thread.git_info,
             name: thread.name,
+            description: thread.description,
             daybreak_enabled: thread.daybreak_enabled,
             daybreak_program_propagation_enrolled: thread.daybreak_program_propagation_enrolled,
             turns: thread.turns,

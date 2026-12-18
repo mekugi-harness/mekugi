@@ -5171,6 +5171,13 @@
           ],
           "description": "Working directory captured for the thread."
         },
+        "description": {
+          "description": "Optional compact search-oriented summary generated alongside the thread title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ephemeral": {
           "description": "Whether the thread is ephemeral and should not be materialized on disk.",
           "type": "boolean"
@@ -6867,6 +6874,12 @@
     },
     "ThreadNameUpdatedNotification": {
       "properties": {
+        "threadDescription": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "threadId": {
           "type": "string"
         },

@@ -67,6 +67,7 @@ SELECT
     threads.cli_version,
     threads.title,
     threads.name,
+    threads.description,
     threads.preview,
     threads.sandbox_policy,
     threads.approval_mode,
@@ -702,6 +703,7 @@ INSERT INTO threads (
     cli_version,
     title,
     name,
+    description,
     preview,
     sandbox_policy,
     approval_mode,
@@ -719,7 +721,7 @@ INSERT INTO threads (
     project_id,
     daybreak_enabled,
     attached_thread_parent_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
             "#,
         )
@@ -757,6 +759,7 @@ ON CONFLICT(id) DO NOTHING
         .bind(metadata.cli_version.as_str())
         .bind(metadata.title.as_str())
         .bind(metadata.name.as_deref())
+        .bind(metadata.description.as_deref())
         .bind(preview)
         .bind(metadata.sandbox_policy.as_str())
         .bind(metadata.approval_mode.as_str())
@@ -789,6 +792,20 @@ ON CONFLICT(id) DO NOTHING
     ) -> anyhow::Result<bool> {
         let result = sqlx::query("UPDATE threads SET daybreak_enabled = ? WHERE id = ?")
             .bind(daybreak_enabled)
+            .bind(thread_id.to_string())
+            .execute_with_busy_retry(self.pool.as_ref())
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Set or clear the search-oriented thread description without altering rollout metadata.
+    pub async fn set_thread_description(
+        &self,
+        thread_id: ThreadId,
+        description: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let result = sqlx::query("UPDATE threads SET description = ? WHERE id = ?")
+            .bind(description)
             .bind(thread_id.to_string())
             .execute_with_busy_retry(self.pool.as_ref())
             .await?;
@@ -1078,6 +1095,7 @@ INSERT INTO threads (
     cli_version,
     title,
     name,
+    description,
     preview,
     sandbox_policy,
     approval_mode,
@@ -1095,7 +1113,7 @@ INSERT INTO threads (
     project_id,
     daybreak_enabled,
     attached_thread_parent_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     attached_thread_parent_id = COALESCE(excluded.attached_thread_parent_id, threads.attached_thread_parent_id),
     rollout_path = excluded.rollout_path,
@@ -1126,6 +1144,7 @@ ON CONFLICT(id) DO UPDATE SET
     cwd = excluded.cwd,
     cli_version = excluded.cli_version,
     title = excluded.title,
+    description = COALESCE(excluded.description, threads.description),
     preview = COALESCE(NULLIF(excluded.preview, ''), threads.preview),
     sandbox_policy = excluded.sandbox_policy,
     approval_mode = excluded.approval_mode,
@@ -1173,6 +1192,7 @@ ON CONFLICT(id) DO UPDATE SET
         .bind(metadata.cli_version.as_str())
         .bind(metadata.title.as_str())
         .bind(metadata.name.as_deref())
+        .bind(metadata.description.as_deref())
         .bind(preview)
         .bind(metadata.sandbox_policy.as_str())
         .bind(metadata.approval_mode.as_str())
@@ -1567,6 +1587,7 @@ SELECT
     threads.cli_version,
     threads.title,
     threads.name,
+    threads.description,
     threads.preview,
     threads.sandbox_policy,
     threads.approval_mode,

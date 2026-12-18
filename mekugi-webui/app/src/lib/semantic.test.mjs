@@ -3018,6 +3018,31 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   control.release();
 });
 
+test("ThreadControl.suggestTitle requests thread/title/suggest without renaming", async () => {
+  const machine = fakeMachine({
+    "thread/title/suggest": () => ({
+      title: "Fix login 500 error",
+      description: "Auth login endpoint 500 error debugging",
+    }),
+  });
+  const control = new ThreadControl();
+  control.connect("t1", machine);
+  const suggestion = await control.suggestTitle();
+  assert.deepEqual(suggestion, {
+    title: "Fix login 500 error",
+    description: "Auth login endpoint 500 error debugging",
+  });
+  assert.deepEqual(
+    machine.requests.filter((r) => r.method === "thread/title/suggest").map((r) => r.params),
+    [{ threadId: "t1" }],
+  );
+  assert.equal(
+    machine.requests.some((r) => r.method === "thread/name/set"),
+    false,
+  );
+  control.release();
+});
+
 test("Stream preserves command stepDetails across restored and live rows and indexes Saved Diff paths beyond page 1", async () => {
   const stepDisplay = {
     script: 'mcat "src/my file.go" 1:2 5:8',

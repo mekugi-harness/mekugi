@@ -1908,6 +1908,7 @@ fn fill_missing_thread_item_metadata_preserves_identity_and_prefers_state_git_fi
         first_user_message: Some("filesystem message".to_string()),
         preview: Some("filesystem preview".to_string()),
         project_id: None,
+        description: None,
         daybreak_enabled: None,
         section: None,
         cwd: None,
@@ -1938,6 +1939,7 @@ fn fill_missing_thread_item_metadata_preserves_identity_and_prefers_state_git_fi
         first_user_message: Some("state message".to_string()),
         preview: Some("state preview".to_string()),
         project_id: None,
+        description: None,
         daybreak_enabled: Some(true),
         section: Some(codex_state::ThreadSection {
             id: codex_state::PINNED_THREAD_SECTION_ID.to_string(),

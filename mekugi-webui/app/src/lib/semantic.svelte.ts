@@ -38,6 +38,8 @@ import type {
   ThreadQueueListResponse,
   ThreadRevertResponse,
   ThreadSetNameParams,
+  ThreadTitleSuggestParams,
+  ThreadTitleSuggestResponse,
   ThreadSettingsUpdateParams,
   ToolRequestUserInputResponse,
   TurnInterruptParams,
@@ -1195,6 +1197,27 @@ export class ThreadControl {
       return undefined;
     } catch (err) {
       return errorText(err, true);
+    } finally {
+      this.pending = Math.max(0, this.pending - 1);
+    }
+  }
+
+  async suggestTitle(): Promise<{ title?: string; description?: string; error?: string }> {
+    const id = this.#id;
+    const machine = this.#machine;
+    if (!id || !machine) return { error: "Open a thread on an execution machine first." };
+    this.pending++;
+    try {
+      const params: ThreadTitleSuggestParams = { threadId: id };
+      const response = await machine.request<ThreadTitleSuggestResponse>(
+        "thread/title/suggest",
+        params,
+      );
+      const title = response?.title?.trim();
+      if (!title) return { error: "No title suggestion was returned." };
+      return { title, description: response.description ?? undefined };
+    } catch (err) {
+      return { error: errorText(err, true) };
     } finally {
       this.pending = Math.max(0, this.pending - 1);
     }

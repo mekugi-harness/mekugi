@@ -166,7 +166,11 @@ test("live sidebar changes take precedence over an in-flight thread list", async
   try {
     startMachine.call(machine);
     const refresh = machine.refreshThreads();
-    notify("thread/name/updated", { threadId: "first", threadName: "New name" });
+    notify("thread/name/updated", {
+      threadId: "first",
+      threadName: "New name",
+      threadDescription: "Searchable thread summary",
+    });
     notify("thread/status/changed", {
       threadId: "first",
       status: { type: "active", activeFlags: ["waitingOnUserInput"] },
@@ -176,11 +180,16 @@ test("live sidebar changes take precedence over an in-flight thread list", async
     first.resolve({ data: [thread("first"), thread("archived")], nextCursor: "tail" });
     await tailRequested.promise;
     assert.deepEqual(
-      machine.sessions.map(({ id, title, waiting }) => [id, title, waiting]),
+      machine.sessions.map(({ id, title, description, waiting }) => [
+        id,
+        title,
+        description,
+        waiting,
+      ]),
       [
-        ["started", "Live title", undefined],
-        ["first", "New name", 1],
-        ["archived", "archived", undefined],
+        ["started", "Live title", undefined, undefined],
+        ["first", "New name", "Searchable thread summary", 1],
+        ["archived", "archived", undefined, undefined],
       ],
     );
 

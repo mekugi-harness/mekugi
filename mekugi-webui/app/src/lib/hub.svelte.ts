@@ -29,7 +29,10 @@ import type { PendingAttachment } from "./attachments";
 import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
-type ListingChange = Listed | Partial<Pick<Listed, "title" | "status" | "waiting">> | null;
+type ListingChange =
+  | Listed
+  | Partial<Pick<Listed, "title" | "description" | "status" | "waiting">>
+  | null;
 const storagePrefix = "mekugi.machine.v1:";
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
@@ -111,10 +114,34 @@ function mergeListing(listed: Listed, change: NonNullable<ListingChange>): Liste
   return change.updated || !listed.updated ? change : { ...change, updated: listed.updated };
 }
 
+function provisionalTitle(preview: string | null | undefined): string | undefined {
+  if (!preview) return undefined;
+  const collapsed = preview
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*~#>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?:;,。！？]+$/, "")
+    .trim();
+  if (!collapsed) return undefined;
+  const chars = Array.from(collapsed);
+  if (chars.length <= 60) return collapsed;
+  return (
+    chars
+      .slice(0, 60)
+      .join("")
+      .trim()
+      .replace(/[.!?:;,。！？]+$/, "")
+      .trim() || undefined
+  );
+}
+
 function threadToListed(thread: Thread): Listed {
   return {
     id: thread.id,
-    title: thread.name || thread.preview || undefined,
+    title: thread.name || provisionalTitle(thread.preview) || undefined,
+    description: thread.description || undefined,
     workspace: thread.cwd || undefined,
     started: thread.createdAt ? thread.createdAt * 1000 : undefined,
     updated:
@@ -537,8 +564,11 @@ export class Machine {
         break;
       }
       case "thread/name/updated": {
-        const { threadId, threadName } = notification.params;
-        if (threadName) this.#changeListing(threadId, { title: threadName });
+        const { threadId, threadName, threadDescription } = notification.params;
+        const change: Partial<Pick<Listed, "title" | "description">> = {};
+        if (threadName) change.title = threadName;
+        if (threadDescription) change.description = threadDescription;
+        if (change.title || change.description) this.#changeListing(threadId, change);
         break;
       }
       case "thread/archived":

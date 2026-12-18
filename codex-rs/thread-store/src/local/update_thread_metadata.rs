@@ -540,6 +540,9 @@ async fn apply_metadata_update(
             if let Some(daybreak_enabled) = patch.daybreak_enabled {
                 metadata.daybreak_enabled = Some(daybreak_enabled);
             }
+            if let Some(description) = patch.description.clone() {
+                metadata.description = description;
+            }
             let memory_mode = patch.memory_mode.map(memory_mode_as_str);
             let recency_at = existing.as_ref().and(advance_recency_at);
             let upsert_result = state_db
@@ -633,6 +636,16 @@ async fn apply_metadata_update(
                         "thread metadata unavailable before Daybreak update: {thread_id}"
                     ),
                 });
+            }
+            if let Some(description) = patch.description.as_ref() {
+                let _ = state_db
+                    .set_thread_description(thread_id, description.as_deref())
+                    .await
+                    .map_err(|err| ThreadStoreError::Internal {
+                        message: format!(
+                            "failed to update thread description for {thread_id}: {err}"
+                        ),
+                    })?;
             }
             Ok(())
         }

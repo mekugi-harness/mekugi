@@ -151,6 +151,7 @@ pub(super) fn stored_thread_from_rollout_item(
         preview,
         name: codex_state::is_guardian_review_source(&source)
             .then(|| codex_state::GUARDIAN_THREAD_TITLE.to_string()),
+        description: item.description,
         model_provider: item
             .model_provider
             .filter(|provider| !provider.is_empty())

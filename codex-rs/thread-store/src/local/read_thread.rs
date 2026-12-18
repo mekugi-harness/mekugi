@@ -59,6 +59,9 @@ pub(super) async fn read_thread(
     let daybreak_enabled = sqlite_metadata
         .as_ref()
         .and_then(|metadata| metadata.daybreak_enabled);
+    let description = sqlite_metadata
+        .as_ref()
+        .and_then(|metadata| metadata.description.clone());
     if let Some(metadata) = sqlite_metadata
         && (params.include_archived
             || (metadata.archived_at.is_none()
@@ -92,6 +95,9 @@ pub(super) async fn read_thread(
             if thread.name.is_some() {
                 rollout_thread.name = thread.name;
             }
+            if thread.description.is_some() {
+                rollout_thread.description = thread.description;
+            }
             rollout_thread.project_id = thread.project_id;
             rollout_thread.daybreak_enabled = thread.daybreak_enabled;
             rollout_thread.model = thread.model;
@@ -121,6 +127,7 @@ pub(super) async fn read_thread(
             })?;
 
     let mut thread = read_thread_from_rollout_path(store, path).await?;
+    thread.description = description;
     thread.daybreak_enabled = daybreak_enabled;
     if let Some((model, reasoning_effort)) = persisted_model_settings {
         thread.model = model;
@@ -177,6 +184,9 @@ pub(super) async fn read_thread_by_rollout_path(
             thread.section_entered_at = metadata.section_entered_at;
             thread.project_id = metadata.project_id;
             thread.daybreak_enabled = metadata.daybreak_enabled;
+            if metadata.description.is_some() {
+                thread.description = metadata.description;
+            }
             thread.model = metadata.model;
             thread.reasoning_effort = metadata.reasoning_effort;
             if !metadata.cwd.as_os_str().is_empty()
@@ -460,6 +470,7 @@ pub(super) fn stored_thread_from_state_metadata(
         parent_thread_id,
         preview,
         name,
+        description: metadata.description,
         model_provider: if metadata.model_provider.is_empty() {
             store.config.default_model_provider_id.clone()
         } else {
@@ -569,6 +580,7 @@ fn stored_thread_from_meta_line(
         parent_thread_id: meta_line.meta.parent_thread_id,
         preview: String::new(),
         name: None,
+        description: None,
         model_provider: meta_line
             .meta
             .model_provider

@@ -69,30 +69,81 @@ impl AutoTitle {
                 include_history: false,
             })
         };
-        if read().await.ok()?.name.is_some() {
+        if let Ok(existing) = read().await
+            && existing.name.is_some()
+        {
             return None;
         }
-        let name = thread.generate_title(turn, prompt).await?;
+        let provisional = codex_core::title::derive_provisional_title(prompt);
+        let generated = match thread.generate_title(turn, prompt).await {
+            Some(generated) => generated,
+            None => codex_core::title::GeneratedTitle {
+                title: provisional?,
+                description: None,
+            },
+        };
+        let codex_core::title::GeneratedTitle { title, description } = generated;
         let _permit = self.permit.acquire_exclusive().await.ok()?;
-        if read().await.ok()?.name.is_some() {
+        if let Ok(existing) = read().await
+            && existing.name.is_some()
+        {
             return None;
         }
-        manager
-            .update_thread_metadata(
-                self.thread_id,
-                StoreThreadMetadataPatch {
-                    name: Some(Some(name.clone())),
-                    ..Default::default()
-                },
-                false,
-            )
-            .await
-            .ok()?;
+        let mut persisted = false;
+        for attempt in 0..2 {
+            match manager
+                .update_thread_metadata(
+                    self.thread_id,
+                    StoreThreadMetadataPatch {
+                        name: Some(Some(title.clone())),
+                        description: description.clone().map(Some),
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .await
+            {
+                Ok(_) => {
+                    persisted = true;
+                    break;
+                }
+                Err(err) if attempt == 0 => {
+                    let message = err.to_string().to_ascii_lowercase();
+                    let retryable = message.contains("rollout")
+                        || message.contains("empty")
+                        || message.contains("unavailable");
+                    if !retryable {
+                        tracing::warn!(
+                            thread_id = %self.thread_id,
+                            "failed to persist auto-generated thread title: {err}"
+                        );
+                        return None;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if let Ok(existing) = read().await
+                        && existing.name.is_some()
+                    {
+                        return None;
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        thread_id = %self.thread_id,
+                        "failed to persist auto-generated thread title after retry: {err}"
+                    );
+                    return None;
+                }
+            }
+        }
+        if !persisted {
+            return None;
+        }
         outgoing
             .send_server_notification(ServerNotification::ThreadNameUpdated(
                 ThreadNameUpdatedNotification {
                     thread_id: self.thread_id.to_string(),
-                    thread_name: Some(name),
+                    thread_name: Some(title),
+                    thread_description: description,
                 },
             ))
             .await;
@@ -655,7 +706,6 @@ async fn start_listener(
             .thread_extension_data()
             .get::<AutoTitle>()
             .is_some_and(|title| title.thread_id == conversation_id);
-        let mut title_prompt = None;
         let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
         let mut mcp_turn_id = String::new();
@@ -702,24 +752,32 @@ async fn start_listener(
                         }
                     };
 
-                    if can_auto_title {
-                        match &event.msg {
-                            EventMsg::UserMessage(user) if title_prompt.is_none() && !user.message.trim().is_empty() => {
-                                title_prompt = Some(user.message.chars().take(4096).collect::<String>());
-                            }
-                            EventMsg::RawResponseCompleted(_) if title_prompt.is_some() => {
-                                can_auto_title = false;
-                                if let (Some(title), Some(prompt)) = (conversation.thread_extension_data().remove::<AutoTitle>(), title_prompt.take()) {
-                                    let thread = Arc::clone(&conversation);
-                                    let manager = Arc::clone(&thread_manager);
-                                    let outgoing = Arc::clone(&outgoing_for_task);
-                                    let turn = event.id.clone();
-                                    title_task = async move {
-                                        title.generate(&thread, &manager, &outgoing, &turn, &prompt).await;
-                                    }.boxed();
+                    if can_auto_title
+                        && let EventMsg::UserMessage(user) = &event.msg
+                    {
+                        let cleaned_prompt = codex_core::title::clean_title_prompt(&user.message);
+                        if !cleaned_prompt.is_empty() {
+                            can_auto_title = false;
+                            if let Some(title) =
+                                conversation.thread_extension_data().remove::<AutoTitle>()
+                            {
+                                let thread = Arc::clone(&conversation);
+                                let manager = Arc::clone(&thread_manager);
+                                let outgoing = Arc::clone(&outgoing_for_task);
+                                let turn = event.id.clone();
+                                title_task = async move {
+                                    title
+                                        .generate(
+                                            &thread,
+                                            &manager,
+                                            &outgoing,
+                                            &turn,
+                                            &cleaned_prompt,
+                                        )
+                                        .await;
                                 }
+                                .boxed();
                             }
-                            _ => {}
                         }
                     }
                     // Track the event before emitting any typed translations

@@ -5732,7 +5732,30 @@ impl Session {
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
-    pub(crate) async fn generate_title(&self, turn_id: &str, prompt: &str) -> Option<String> {
+    pub(crate) async fn generate_title(
+        &self,
+        turn_id: &str,
+        prompt: &str,
+    ) -> Option<crate::title::GeneratedTitle> {
+        let input = crate::title::build_initial_title_input(prompt);
+        self.sample_thread_title(Some(turn_id), &input).await
+    }
+
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub(crate) async fn suggest_title(
+        &self,
+        previous_title: Option<&str>,
+        user_turns: &[String],
+    ) -> Option<crate::title::GeneratedTitle> {
+        let input = crate::title::build_suggest_title_input(previous_title, user_turns);
+        self.sample_thread_title(None, &input).await
+    }
+
+    async fn sample_thread_title(
+        &self,
+        turn_id: Option<&str>,
+        input: &str,
+    ) -> Option<crate::title::GeneratedTitle> {
         self.check_rollout_budget().ok()?;
         let config = self.get_config().await;
         let builtin_openai = Self::on_builtin_openai(&config);
@@ -5751,17 +5774,17 @@ impl Session {
         // The title is not a continuation of the execution thread or its cache.
         let request_id = Uuid::new_v4().to_string();
         let metadata = Self::title_request_metadata(self.installation_id.clone(), request_id);
-        let (name, response_id, token_usage, usage_metadata) = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
+        let (raw, response_id, token_usage, usage_metadata) = tokio::time::timeout(
+            crate::title::TITLE_GENERATION_TIMEOUT,
             self.services
                 .model_client
-                .sample_title(prompt, &model, &metadata),
+                .sample_title(input, &model, &metadata),
         )
         .await
         .ok()??;
         let chatgpt_exempt =
             builtin_openai && self.services.auth_manager.current_auth_uses_codex_backend();
-        if !chatgpt_exempt {
+        if !chatgpt_exempt && let Some(turn_id) = turn_id {
             self.record_rollout_budget_usage(
                 turn_id,
                 &crate::client_common::SamplingUsage {
@@ -5794,7 +5817,7 @@ impl Session {
             )
             .await;
         }
-        crate::util::normalize_thread_name(&name.split_whitespace().collect::<Vec<_>>().join(" "))
+        crate::title::parse_generated_title(&raw)
     }
 
     fn on_builtin_openai(config: &Config) -> bool {

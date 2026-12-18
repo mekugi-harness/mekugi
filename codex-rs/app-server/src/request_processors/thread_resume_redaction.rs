@@ -239,6 +239,7 @@ mod tests {
             project_id: None,
             daybreak_enabled: None,
             daybreak_program_propagation_enrolled: None,
+            description: None,
             history_mode: Default::default(),
             model_provider: "mock_provider".to_string(),
             model: None,

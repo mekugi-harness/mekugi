@@ -886,6 +886,15 @@ impl ThreadRequestProcessor {
         }
     }
 
+    pub(crate) async fn thread_title_suggest(
+        &self,
+        params: ThreadTitleSuggestParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.thread_title_suggest_response_inner(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
     pub(crate) async fn thread_metadata_update(
         &self,
         params: ThreadMetadataUpdateParams,
@@ -1660,16 +1669,21 @@ impl ThreadRequestProcessor {
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);
         let error_request_id = request_id.clone();
-        let title_permit = (codex_protocol::config_types::CallerEnvironment::lookup(
+        let auto_title_disabled = codex_protocol::config_types::CallerEnvironment::lookup(
             typesafe_overrides
                 .family
                 .as_ref()
                 .map(|family| &family.environment),
             "MEKUGI_AUTO_TITLE",
         )
-        .as_deref()
-            == Some("1"))
-        .then(|| Arc::clone(&self.thread_list_state_permit));
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off"
+            )
+        });
+        let title_permit =
+            (!auto_title_disabled).then(|| Arc::clone(&self.thread_list_state_permit));
         let thread_start_task = async move {
             if let Err(error) = Self::thread_start_task(
                 listener_task_context,
@@ -2296,8 +2310,135 @@ impl ThreadRequestProcessor {
             Some(ThreadNameUpdatedNotification {
                 thread_id: thread_id.to_string(),
                 thread_name: Some(name),
+                thread_description: None,
             }),
         ))
+    }
+
+    async fn thread_title_suggest_response_inner(
+        &self,
+        params: ThreadTitleSuggestParams,
+    ) -> Result<ThreadTitleSuggestResponse, JSONRPCErrorError> {
+        let thread_id = ThreadId::from_string(&params.thread_id)
+            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+        let thread = self
+            .thread_manager
+            .get_thread(thread_id)
+            .await
+            .map_err(|err| invalid_request(format!("thread not loaded: {err}")))?;
+        let stored = self
+            .thread_store
+            .read_thread(StoreReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: false,
+            })
+            .await
+            .ok();
+        let previous_title = stored.as_ref().and_then(|s| s.name.clone());
+        let mut user_turns = self.collect_recent_user_turns(thread_id).await;
+        if user_turns.is_empty()
+            && let Some(stored) = stored.as_ref()
+        {
+            let fallback = stored
+                .first_user_message
+                .as_deref()
+                .filter(|msg| !msg.trim().is_empty())
+                .unwrap_or(stored.preview.as_str());
+            let cleaned = codex_core::title::clean_title_prompt(fallback);
+            if !cleaned.is_empty() {
+                user_turns.push(cleaned);
+            }
+        }
+        if user_turns.is_empty() {
+            return Err(invalid_request(
+                "thread has no user messages to suggest a title from",
+            ));
+        }
+        let generated = match thread
+            .suggest_title(previous_title.as_deref(), &user_turns)
+            .await
+        {
+            Some(generated) => generated,
+            None => {
+                let latest = user_turns.last().map(String::as_str).unwrap_or_default();
+                let fallback_title = codex_core::title::derive_provisional_title(latest)
+                    .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
+                codex_core::title::GeneratedTitle {
+                    title: fallback_title,
+                    description: None,
+                }
+            }
+        };
+        Ok(ThreadTitleSuggestResponse {
+            title: generated.title,
+            description: generated.description,
+        })
+    }
+
+    async fn collect_recent_user_turns(&self, thread_id: ThreadId) -> Vec<String> {
+        let mut turns = Vec::new();
+        if let Ok(page) = self
+            .thread_store
+            .list_turns(StoreListTurnsParams {
+                thread_id,
+                include_archived: false,
+                cursor: None,
+                page_size: 20,
+                sort_direction: codex_thread_store::SortDirection::Desc,
+                items_view: codex_thread_store::StoredTurnItemsView::Summary,
+            })
+            .await
+        {
+            for turn in page.turns.into_iter().rev() {
+                for stored_item in turn.items {
+                    if let Ok(ThreadItemPayload::UserMessage { content, .. }) =
+                        serde_json::from_slice::<ThreadItemPayload>(&stored_item.item_json)
+                    {
+                        let text = content
+                            .into_iter()
+                            .filter_map(|part| match part {
+                                V2UserInput::Text { text, .. } => Some(text),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let cleaned = codex_core::title::clean_title_prompt(&text);
+                        if !cleaned.is_empty() {
+                            turns.push(cleaned);
+                        }
+                    }
+                }
+            }
+        }
+        if turns.is_empty()
+            && let Ok(stored) = self
+                .thread_store
+                .read_thread(StoreReadThreadParams {
+                    thread_id,
+                    include_archived: false,
+                    include_history: true,
+                })
+                .await
+            && let Some(history) = stored.history
+        {
+            for item in history.items {
+                if let RolloutItem::ResponseItem(item) = item
+                    && let Some(codex_protocol::items::TurnItem::UserMessage(user)) =
+                        codex_core::parse_turn_item(&item.item)
+                {
+                    let event = user.as_legacy_user_message_event();
+                    let cleaned = codex_core::title::clean_title_prompt(&event.message);
+                    if !cleaned.is_empty() {
+                        turns.push(cleaned);
+                    }
+                }
+            }
+        }
+        if turns.len() > codex_core::title::SUGGEST_TITLE_MAX_TURNS {
+            turns.drain(0..(turns.len() - codex_core::title::SUGGEST_TITLE_MAX_TURNS));
+        }
+        turns
     }
 
     async fn thread_memory_mode_set_response_inner(
