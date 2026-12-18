@@ -285,8 +285,9 @@ func (c *nativeClient) refreshView(now time.Time) {
 	if details, ok := c.localDetails.DetailView(c.localDetailID); ok {
 		frame.Details = &sessionapi.NativeDetails{View: details}
 	}
-	if view.Input.ID != view.Main.ID || view.Displayed.ID != view.Main.ID || ordinary.Text != "" ||
-		ordinary.Revision() != frame.Facts.PredictionRevision || c.renderer.terminal.Main.PredictionsDisabled {
+	if view.Input.ID != view.Main.ID || view.Displayed.ID != view.Main.ID ||
+		ordinary.Text != "" || len(ordinary.Images) != 0 || !c.inputAvailable() ||
+		c.renderer.terminal.Main.PredictionsDisabled {
 		frame.View.Draft.Prediction = ""
 	}
 	frame.View.Status.ShellMode = view.ReadOnly == sessionpresentation.Editable && !view.Admission.ReadOnly &&

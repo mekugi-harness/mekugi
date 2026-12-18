@@ -41,7 +41,7 @@ import (
 type nativeSessionConnection interface {
 	Next() (sessionapi.NativeEvent, error)
 	Send(ctx context.Context, target sessionapi.NativeTarget, operation sessionapi.NativeOperation) (sessionapi.NativeResult, error)
-	requestPrediction(thread, turn string, revision uint64)
+	requestPrediction(thread, turn string)
 	Reconnect(ctx context.Context) (nativeSessionConnection, error)
 	replacedDraftThread() string
 	Close() error
@@ -1194,7 +1194,6 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Usage:              mainUsage.NativeUsage,
 			Archived:           c.archived,
 			PredictionTurn:     predictionTurn,
-			PredictionRevision: c.prediction.revision,
 			ActionRequired:     len(approvals) > 0 || len(questions) > 0,
 			Busy:               c.busy,
 		},

@@ -151,6 +151,14 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 			"threadId": threadID,
 			"command":  cmd,
 		}, nil)
+		if err == nil {
+			c.mu.Lock()
+			if c.mainThread == threadID {
+				c.resetPredictionLocked("")
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+		}
 		if refusal, ok := errors.AsType[*nativeAppServerRPCError](err); ok {
 			switch refusal.Code {
 			case -32600, -32601, -32602:

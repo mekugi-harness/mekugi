@@ -748,7 +748,10 @@ export class ThreadControl {
       case "thread/closed":
       case "thread/archived":
       case "thread/deleted":
-        if (notification.params.threadId === this.#id) this.#clearPrompts();
+        if (notification.params.threadId === this.#id) {
+          this.#clearPrompts();
+          this.#clearPrediction();
+        }
         break;
       case "thread/queue/changed":
         if (notification.params.threadId === this.#id) void this.#refreshQueue();
@@ -885,6 +888,7 @@ export class ThreadControl {
     this.error = undefined;
     try {
       const turn = await this.#submitDraft(machine, id, draft, activeTurn, options.signal);
+      if (this.#machine === machine && this.#id === id) this.#clearPrediction();
       if (turn) options.onStarted?.(turn.id);
       return undefined;
     } catch (err) {

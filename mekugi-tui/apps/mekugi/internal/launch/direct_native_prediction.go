@@ -7,7 +7,6 @@ import (
 
 type directPrediction struct {
 	turn, text string
-	revision   uint64
 	attempted  bool
 	pending    bool
 }
@@ -30,7 +29,7 @@ func (c *directNativeConnection) predictionAllowedLocked(thread, turn string) bo
 
 // requestPrediction stages a native sample without blocking terminal input or
 // serializing other commands behind the auxiliary model response.
-func (c *directNativeConnection) requestPrediction(thread, turn string, revision uint64) {
+func (c *directNativeConnection) requestPrediction(thread, turn string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.prediction.pending || c.prediction.attempted || !c.predictionAllowedLocked(thread, turn) {
@@ -38,10 +37,10 @@ func (c *directNativeConnection) requestPrediction(thread, turn string, revision
 	}
 	c.prediction.pending, c.prediction.attempted = true, true
 	c.publishLocked()
-	go c.samplePrediction(thread, turn, revision)
+	go c.samplePrediction(thread, turn)
 }
 
-func (c *directNativeConnection) samplePrediction(thread, turn string, revision uint64) {
+func (c *directNativeConnection) samplePrediction(thread, turn string) {
 	var reply struct {
 		Text string `json:"text"`
 	}
@@ -53,7 +52,6 @@ func (c *directNativeConnection) samplePrediction(thread, turn string, revision 
 	c.prediction.pending = false
 	if err == nil && c.prediction.attempted && c.predictionAllowedLocked(thread, turn) {
 		c.prediction.text = strings.TrimSpace(reply.Text)
-		c.prediction.revision = revision
 	}
 	c.publishLocked()
 }
@@ -71,6 +69,6 @@ func (c *nativeClient) acquirePrediction() {
 	}
 	editor := c.editor("main")
 	if editor.Text == "" && len(editor.Images) == 0 {
-		c.connection.requestPrediction(view.Main.ID, turn, editor.Revision())
+		c.connection.requestPrediction(view.Main.ID, turn)
 	}
 }

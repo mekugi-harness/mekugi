@@ -394,6 +394,66 @@ test("re-enabling predictions ignores the previous reply for the same turn", asy
   control.release();
 });
 
+test("predictions survive failed sends and clear on successful send or archive", async () => {
+  let failNext = true;
+  const machine = fakeMachine({
+    "thread/prediction/request": () => ({ text: "Run the tests" }),
+    "turn/start": () => {
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error("temporary failure"));
+      }
+      return { turn: { id: "turn-2", status: "inProgress" } };
+    },
+    "thread/shellCommand": () => ({}),
+  });
+  const control = new ThreadControl();
+  control.connect("main", machine);
+  await control.reviewHooks(true);
+  control.setPredictions(true);
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: "main", turn: { id: "turn-1", status: "completed" } },
+  });
+  await new Promise(setImmediate);
+  assert.equal(control.prediction, "Run the tests");
+
+  // A failed send does not discard the prediction.
+  const failed = await control.sendInput("hello");
+  assert.ok(failed);
+  assert.equal(control.prediction, "Run the tests");
+
+  // A successful send clears the prediction immediately, even before turn/started.
+  const sent = await control.sendInput("hello");
+  assert.equal(sent, undefined);
+  assert.equal(control.prediction, undefined);
+
+  // A successful shell command also clears the prediction.
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: "main", turn: { id: "turn-2", status: "completed" } },
+  });
+  await new Promise(setImmediate);
+  assert.equal(control.prediction, "Run the tests");
+  const shellSent = await control.sendInput("!ls");
+  assert.equal(shellSent, undefined);
+  assert.equal(control.prediction, undefined);
+
+  // Archiving the thread clears the prediction.
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: "main", turn: { id: "turn-3", status: "completed" } },
+  });
+  await new Promise(setImmediate);
+  assert.equal(control.prediction, "Run the tests");
+  machine.emitNotification({
+    method: "thread/archived",
+    params: { threadId: "main" },
+  });
+  assert.equal(control.prediction, undefined);
+  control.release();
+});
+
 function countChangedEntries(before, after) {
   return before.reduce((acc, entry, idx) => acc + (entry === after[idx] ? 0 : 1), 0);
 }

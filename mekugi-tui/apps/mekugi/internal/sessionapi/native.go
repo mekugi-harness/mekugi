@@ -145,7 +145,6 @@ type NativeSessionFacts struct {
 	Archived           bool
 	Notifications      NativeNotificationSettings
 	PredictionTurn     string
-	PredictionRevision uint64
 	ActionRequired     bool
 	Busy               bool
 }

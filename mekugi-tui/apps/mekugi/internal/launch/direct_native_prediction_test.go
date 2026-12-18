@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 )
@@ -109,20 +110,52 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 	if err := terminal.Frame.Write(io.Discard, rendered, terminal.Width, terminal.Faint); err != nil {
 		t.Fatal(err)
 	}
+	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "a"})
+	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
+		t.Fatalf("typing should hide the active prediction: %q", got)
+	}
+	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x7f"})
+	if got := client.renderer.frame.View.Draft.Prediction; got != suggestion {
+		t.Fatalf("backspacing to empty should restore the prediction: got %q, want %q", got, suggestion)
+	}
 	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\t"})
 	if got := client.editor("main").Text; got != suggestion || len(client.calls) != 0 {
 		t.Fatalf("Tab should edit locally without a submission: draft=%q, calls=%d", got, len(client.calls))
+	}
+	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
+		t.Fatalf("accepting the prediction should hide ghost text while draft is non-empty: %q", got)
 	}
 
 	client.editor("main").Take()
 	finish("thr-main", "turn-2")
 	request("turn-2")
 	client.editor("main").InsertText("private draft")
-	client.editor("main").Take()
 	result("Arrived after typing")
 	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
-		t.Fatalf("a changed draft revision admitted a late suggestion: %q", got)
+		t.Fatalf("a non-empty draft should hide a late suggestion: %q", got)
 	}
+	client.editor("main").Take()
+	client.refresh(time.Now())
+	if got := client.renderer.frame.View.Draft.Prediction; got != "Arrived after typing" {
+		t.Fatalf("clearing the draft without sending should show the preserved suggestion: got %q", got)
+	}
+	shellDraft := client.editor("main")
+	shellDraft.InsertText("!echo ok")
+	if _, err := conn.Send(ctx, client.event.Target(), sessionapi.NativeOperation{
+		Composer: &sessionapi.NativeComposerInput{
+			Intent: sessionpresentation.ComposerIntent{Thread: "thr-main", Operation: sessionpresentation.SubmitComposer},
+			Draft:  shellDraft.Take(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accept(func(event sessionapi.NativeEvent) bool { return event.Frame.View.Draft.Prediction == "" })
+	if got := client.renderer.frame.View.Draft.Prediction; got != "" {
+		t.Fatalf("submitting a shell command should clear the prediction: %q", got)
+	}
+	finish("thr-main", "turn-2b")
+	request("turn-2b")
+	result("Ready before toggle")
 
 	command := func(text string) error {
 		_, err := conn.Send(ctx, client.event.Target(), sessionapi.NativeOperation{Command: &text})
@@ -144,7 +177,7 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 		t.Fatal("the disabled toggle left a prediction visible or eligible")
 	}
 	toggle("Predictions enabled")
-	request("turn-2")
+	request("turn-2b")
 	result("Restored on re-enable")
 	if got := client.renderer.frame.View.Draft.Prediction; got != "Restored on re-enable" {
 		t.Fatalf("the enabled toggle did not restore suggestions: %q", got)
