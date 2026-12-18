@@ -11,6 +11,7 @@ use super::ResponseItemEnvelope;
 use super::RolloutItem;
 use super::SecurityRiskScore;
 use super::SessionMetaLine;
+use super::TaskStateItem;
 use super::TokenUsageRecord;
 use super::TurnContextItem;
 use super::WorldStateItem;
@@ -70,6 +71,9 @@ pub(super) enum RolloutItemWire<'a> {
     },
     RetainedContext {
         payload: Cow<'a, crate::RetainedContextEvent>,
+    },
+    TaskState {
+        payload: Cow<'a, TaskStateItem>,
     },
     SecurityRiskScore {
         payload: Cow<'a, SecurityRiskScore>,
@@ -268,6 +272,9 @@ impl<'a> From<&'a RolloutItem> for RolloutItemWire<'a> {
             RolloutItem::RetainedContext(payload) => Self::RetainedContext {
                 payload: Cow::Borrowed(payload),
             },
+            RolloutItem::TaskState(payload) => Self::TaskState {
+                payload: Cow::Borrowed(payload),
+            },
             RolloutItem::SecurityRiskScore(payload) => Self::SecurityRiskScore {
                 payload: Cow::Borrowed(payload),
             },
@@ -358,6 +365,7 @@ impl From<RolloutItemWire<'_>> for RolloutItem {
             RolloutItemWire::RetainedContext { payload } => {
                 Self::RetainedContext(payload.into_owned())
             }
+            RolloutItemWire::TaskState { payload } => Self::TaskState(payload.into_owned()),
             RolloutItemWire::SecurityRiskScore { payload } => {
                 Self::SecurityRiskScore(payload.into_owned())
             }

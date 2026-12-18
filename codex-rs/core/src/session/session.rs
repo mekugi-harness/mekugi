@@ -1495,6 +1495,7 @@ impl Session {
                     | RolloutItem::RealtimeItem(_)
                     | RolloutItem::TokenUsageRecord(_)
                     | RolloutItem::RetainedContext(_)
+                    | RolloutItem::TaskState(_)
                     | RolloutItem::SecurityRiskScore(_) => {}
                 }
             }

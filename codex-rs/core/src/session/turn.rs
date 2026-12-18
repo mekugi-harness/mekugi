@@ -418,6 +418,16 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
+    if let Some(mut task_recovery_item) = sess.take_pending_task_recovery_item(&turn_context).await
+    {
+        sess.assign_missing_response_item_id(&mut task_recovery_item);
+        sess.record_conversation_items(
+            &turn_context,
+            &first_step_context.settings.model_info,
+            std::slice::from_ref(&task_recovery_item),
+        )
+        .await;
+    }
 
     let mut last_agent_message: Option<String> = None;
     let mut work = TurnWork::new(
@@ -428,6 +438,9 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
+    const MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS: usize = 3;
+    let mut native_task_stop_revision: Option<u64> = None;
+    let mut native_task_stop_stalled_attempts: usize = 0;
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
@@ -597,6 +610,7 @@ pub(crate) async fn run_turn(
                     stop_ran: false,
                 };
                 if model_needs_follow_up {
+                    native_task_stop_stalled_attempts = 0;
                     sess.input_queue
                         .accept_mailbox_delivery_for_current_turn(
                             &sess.active_turn,
@@ -774,6 +788,57 @@ pub(crate) async fn run_turn(
 
                 if !needs_follow_up {
                     last_agent_message.clone_from(&completion_hooks.last_assistant_message);
+                    if let Some(unfinished_task) =
+                        sess.unfinished_task_for_voluntary_stop(&turn_context).await
+                    {
+                        if native_task_stop_revision != Some(unfinished_task.revision) {
+                            native_task_stop_revision = Some(unfinished_task.revision);
+                            native_task_stop_stalled_attempts = 1;
+                        } else {
+                            native_task_stop_stalled_attempts += 1;
+                        }
+                        if native_task_stop_stalled_attempts
+                            <= MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
+                        {
+                            let mut continuation_item = ResponseItem::Message {
+                                id: None,
+                                role: "developer".to_string(),
+                                content: vec![codex_protocol::models::ContentItem::InputText {
+                                    text: unfinished_task.render_stop_continuation_prompt(),
+                                }],
+                                status: None,
+                                encrypted_content: None,
+                                phase: None,
+                                internal_chat_message_metadata_passthrough: None,
+                            };
+                            sess.assign_missing_response_item_id(&mut continuation_item);
+                            sess.record_conversation_items(
+                                &turn_context,
+                                &step_context.settings.model_info,
+                                std::slice::from_ref(&continuation_item),
+                            )
+                            .await;
+                            sess.input_queue
+                                .accept_mailbox_delivery_for_current_turn(
+                                    &sess.active_turn,
+                                    &turn_context.sub_id,
+                                )
+                                .await;
+                            continue;
+                        } else {
+                            sess.send_event(
+                                &turn_context,
+                                EventMsg::Warning(WarningEvent {
+                                    message: format!(
+                                        "Native task ledger `{}` remained unchanged across {} voluntary stop attempts; allowing turn to finish.",
+                                        unfinished_task.title,
+                                        MAX_NATIVE_TASK_STOP_STALLED_ATTEMPTS
+                                    ),
+                                }),
+                            )
+                            .await;
+                        }
+                    }
                     let stop_outcome = completion_hooks
                         .run_stop(&sess, &step_context, stop_hook_active)
                         .await;

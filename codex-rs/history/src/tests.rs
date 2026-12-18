@@ -725,6 +725,7 @@ fn compacted_resume_metadata_presence_round_trips_empty_values() -> Result<()> {
         last_started_turn_id: None,
         turn_attribution: None,
         previous_turn_settings: None,
+        task_state: None,
     };
     let item = CompactedItem {
         message: "summary".to_string(),
@@ -842,6 +843,7 @@ fn compacted_metadata_remains_compatible_with_legacy_response_item_readers() -> 
             last_started_turn_id: Some("turn-1".to_string()),
             turn_attribution: None,
             previous_turn_settings: None,
+            task_state: None,
         }),
     })))?;
 
@@ -1115,7 +1117,7 @@ fn rollout_item_variants_preserve_existing_payload_shapes() -> Result<()> {
 fn rollout_item_schema_matches_tagged_payload_and_sibling_metadata() -> Result<()> {
     let schema = serde_json::to_value(schemars::schema_for!(RolloutItem))?;
     let variants = schema["oneOf"].as_array().expect("rollout variants");
-    assert_eq!(variants.len(), 13);
+    assert_eq!(variants.len(), 14);
 
     for variant in variants {
         let required = variant["required"].as_array().expect("required fields");

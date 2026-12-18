@@ -1835,6 +1835,7 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
                             cyber_access_program: None,
                             realtime_active: Some(false),
                         }),
+                        task_state: None,
                     }),
                 })),
                 RolloutItem::WorldState(WorldStateItem::full(object!({
@@ -3157,5 +3158,196 @@ async fn hangup_input_replays_once_and_does_not_create_a_rollback_boundary() {
             .map(|item| &item.item)
             .collect::<Vec<_>>(),
         vec![&turn_a, &tail.item]
+    );
+}
+
+#[tokio::test]
+async fn reconstruct_history_replays_task_state_compaction_and_rollback() {
+    use codex_protocol::task_ledger::TaskItem;
+    use codex_protocol::task_ledger::TaskItemStatus;
+    use codex_protocol::task_ledger::TaskLedger;
+    use codex_protocol::task_ledger::TaskStartInput;
+    use codex_protocol::task_ledger::TaskStateItem;
+    use codex_protocol::task_ledger::TaskStatus;
+    use codex_protocol::task_ledger::TaskTransitionKind;
+    use codex_protocol::task_ledger::TaskUpdateInput;
+
+    let (session, turn) = make_session_and_context().await;
+    let user_turn_1 = ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "turn 1".to_string(),
+        }],
+        status: None,
+        phase: None,
+        encrypted_content: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    let user_turn_2 = ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "turn 2".to_string(),
+        }],
+        status: None,
+        phase: None,
+        encrypted_content: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+
+    let rev1 = TaskLedger::start(
+        None,
+        TaskStartInput {
+            title: "Ship native tasks".to_string(),
+            note: "Initial plan".to_string(),
+            status: Some(TaskStatus::Active),
+            constraints: Some(vec!["No hooks in PR 1".to_string()]),
+            resume_context: Some("Check rollout replay".to_string()),
+            items: vec![TaskItem {
+                id: "1".to_string(),
+                outcome: "Wire protocol".to_string(),
+                source: "user".to_string(),
+                status: TaskItemStatus::Active,
+                evidence: None,
+            }],
+        },
+    )
+    .expect("valid rev1");
+    let rev2 = TaskLedger::apply_update(
+        Some(&rev1),
+        TaskUpdateInput {
+            title: None,
+            status: None,
+            note: Some("Updated in turn 2".to_string()),
+            constraints: None,
+            resume_context: None,
+            items: None,
+            upsert_items: None,
+        },
+    )
+    .expect("valid rev2");
+
+    // Replay across two turns + rollback of turn 2 should restore rev1.
+    let records_with_rollback = vec![
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn-1".to_string(),
+            root_turn_id: None,
+            trace_id: None,
+            started_at: None,
+            model_context_window: None,
+            turn_attribution: None,
+        })),
+        RolloutItem::ResponseItem(user_turn_1.clone().into()),
+        RolloutItem::TaskState(TaskStateItem {
+            turn_id: Some("turn-1".to_string()),
+            transition: TaskTransitionKind::Started,
+            task: rev1.clone(),
+        }),
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn-2".to_string(),
+            root_turn_id: None,
+            trace_id: None,
+            started_at: None,
+            model_context_window: None,
+            turn_attribution: None,
+        })),
+        RolloutItem::ResponseItem(user_turn_2.clone().into()),
+        RolloutItem::TaskState(TaskStateItem {
+            turn_id: Some("turn-2".to_string()),
+            transition: TaskTransitionKind::Updated,
+            task: rev2.clone(),
+        }),
+        RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
+            num_turns: 1,
+        })),
+    ];
+    let restored = session
+        .reconstruct_history_from_rollout(&turn, &records_with_rollback)
+        .await;
+    assert_eq!(restored.task_ledger, Some(rev1.clone()));
+
+    // Compaction resume_metadata restores task state even when earlier TaskState items precede compaction.
+    let compacted_records = vec![RolloutItem::Compacted(Box::new(CompactedItem {
+        message: "compacted".to_string(),
+        replacement_history: Some(vec![user_turn_1.into()]),
+        guardian_history: None,
+        retained_context: None,
+        mcp_resource_origins: None,
+        window_number: Some(2),
+        first_window_id: None,
+        previous_window_id: None,
+        window_id: None,
+        compaction_response_id: None,
+        latest_token_usage_record: None,
+        resume_metadata: Some(codex_history::CompactionResumeMetadata {
+            pending_async_questions: Vec::new(),
+            question_id_high_water_mark: None,
+            next_item_ordinal: None,
+            rejected_audio_file_ids: Default::default(),
+            dynamic_tools: None,
+            observation_clock_floor_ms: None,
+            multi_agent_version: None,
+            last_started_turn_id: None,
+            turn_attribution: None,
+            previous_turn_settings: None,
+            task_state: Some(rev2.clone()),
+        }),
+    }))];
+    let restored_compacted = session
+        .reconstruct_history_from_rollout(&turn, &compacted_records)
+        .await;
+    assert_eq!(restored_compacted.task_ledger, Some(rev2));
+}
+
+#[tokio::test]
+async fn native_task_stop_gate_eligibility_excludes_non_root_side_and_replay() {
+    use codex_protocol::protocol::SubAgentSource;
+    use codex_protocol::protocol::ThreadSource;
+
+    let (session, mut turn) = make_session_and_context().await;
+    assert!(session.is_native_task_stop_gate_eligible(&turn).await);
+
+    // SubAgent delegate excluded.
+    let original_source = turn.session_source.clone();
+    turn.session_source = SessionSource::SubAgent(SubAgentSource::Review);
+    assert!(!session.is_native_task_stop_gate_eligible(&turn).await);
+    turn.session_source = original_source;
+
+    // Root capabilities restricted excluded.
+    turn.root_capabilities_restricted = true;
+    assert!(!session.is_native_task_stop_gate_eligible(&turn).await);
+    turn.root_capabilities_restricted = false;
+
+    // OutputTokenReplay excluded.
+    let mut replay_config = (*turn.config).clone();
+    replay_config
+        .features
+        .enable(codex_features::Feature::OutputTokenReplay)
+        .expect("enable replay feature");
+    turn.config = Arc::new(replay_config);
+    assert!(!session.is_native_task_stop_gate_eligible(&turn).await);
+
+    // Side / One-off thread_source excluded.
+    let (side_session, side_turn) = make_session_and_context().await;
+    {
+        let mut state = side_session.state.lock().await;
+        state.session_configuration.thread_source =
+            Some(ThreadSource::Feature("mekugi_side".to_string()));
+    }
+    assert!(
+        !side_session
+            .is_native_task_stop_gate_eligible(&side_turn)
+            .await
+    );
+    {
+        let mut state = side_session.state.lock().await;
+        state.session_configuration.thread_source =
+            Some(ThreadSource::Feature("mekugi_side_question".to_string()));
+    }
+    assert!(
+        !side_session
+            .is_native_task_stop_gate_eligible(&side_turn)
+            .await
     );
 }

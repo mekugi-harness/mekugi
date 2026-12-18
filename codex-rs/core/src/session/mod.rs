@@ -611,7 +611,119 @@ impl Session {
             last_started_turn_id: state.last_started_turn_id.clone(),
             turn_attribution: state.turn_attribution.clone(),
             previous_turn_settings: state.previous_turn_settings(),
+            task_state: state.task_ledger.clone(),
         }
+    }
+
+    pub(crate) async fn current_task_ledger(
+        &self,
+    ) -> Option<codex_protocol::task_ledger::TaskLedger> {
+        self.state.lock().await.task_ledger.clone()
+    }
+
+    pub(crate) async fn commit_task_transition(
+        &self,
+        turn_id: Option<String>,
+        transition: codex_protocol::task_ledger::TaskTransitionKind,
+        compute: impl FnOnce(
+            Option<&codex_protocol::task_ledger::TaskLedger>,
+        ) -> Result<codex_protocol::task_ledger::TaskLedger, String>,
+    ) -> Result<codex_protocol::task_ledger::TaskLedger, String> {
+        let committed = {
+            let mut state = self.state.lock().await;
+            let next = compute(state.task_ledger.as_ref())?;
+            state.task_ledger = Some(next.clone());
+            state.task_context_injection_pending = false;
+            next
+        };
+
+        self.persist_rollout_items(&[RolloutItem::TaskState(
+            codex_protocol::task_ledger::TaskStateItem {
+                turn_id,
+                transition,
+                task: committed.clone(),
+            },
+        )])
+        .await;
+
+        Ok(committed)
+    }
+
+    pub(crate) async fn is_native_task_stop_gate_eligible(
+        &self,
+        turn_context: &TurnContext,
+    ) -> bool {
+        if turn_context.session_source.is_non_root_agent() {
+            return false;
+        }
+        if turn_context.root_capabilities_restricted {
+            return false;
+        }
+        if turn_context
+            .config
+            .features
+            .enabled(codex_features::Feature::OutputTokenReplay)
+        {
+            return false;
+        }
+        let state = self.state.lock().await;
+        if state
+            .session_configuration
+            .thread_source
+            .as_ref()
+            .and_then(crate::client::SideFork::from_source)
+            .is_some()
+        {
+            return false;
+        }
+        true
+    }
+
+    pub(crate) async fn unfinished_task_for_voluntary_stop(
+        &self,
+        turn_context: &TurnContext,
+    ) -> Option<codex_protocol::task_ledger::TaskLedger> {
+        if !self.is_native_task_stop_gate_eligible(turn_context).await {
+            return None;
+        }
+        let state = self.state.lock().await;
+        state
+            .task_ledger
+            .as_ref()
+            .filter(|task| task.is_unfinished())
+            .cloned()
+    }
+
+    pub(crate) async fn take_pending_task_recovery_item(
+        &self,
+        turn_context: &TurnContext,
+    ) -> Option<ResponseItem> {
+        if !self.is_native_task_stop_gate_eligible(turn_context).await {
+            return None;
+        }
+        let task = {
+            let mut state = self.state.lock().await;
+            if !state.task_context_injection_pending {
+                return None;
+            }
+            state.task_context_injection_pending = false;
+            state
+                .task_ledger
+                .as_ref()
+                .filter(|task| task.is_recoverable())
+                .cloned()?
+        };
+        Some(ResponseItem::Message {
+            id: None,
+            role: "developer".to_string(),
+            content: vec![codex_protocol::models::ContentItem::InputText {
+                text: task.render_context_fragment(),
+            }],
+            status: None,
+            encrypted_content: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        })
     }
 
     pub(crate) async fn resolve_startup_model(
@@ -1905,6 +2017,7 @@ impl Session {
             reference_context_item,
             turn_attribution,
             world_state_baseline,
+            task_ledger,
             window_number,
             first_window_id,
             previous_window_id,
@@ -1979,6 +2092,10 @@ impl Session {
             if !turn_context.root_capabilities_restricted {
                 state.pending_async_questions = pending_questions;
             }
+            state.task_context_injection_pending = task_ledger
+                .as_ref()
+                .is_some_and(codex_protocol::task_ledger::TaskLedger::is_recoverable);
+            state.task_ledger = task_ledger;
             state.last_started_turn_id = last_started_turn_id;
             state.turn_attribution = turn_attribution;
             state.restored_turn_routing = restored_turn_routing;
@@ -5446,6 +5563,29 @@ impl Session {
             updates.push(WorldStateUpdate::fragment(shells));
         }
         let (window_number, window_ids) = self.state.lock().await.start_new_context_window();
+        let recovered_task_item = if self.is_native_task_stop_gate_eligible(turn_context).await {
+            let mut state = self.state.lock().await;
+            state.task_context_injection_pending = false;
+            state
+                .task_ledger
+                .as_ref()
+                .filter(|task| task.is_recoverable())
+                .map(|task| {
+                    ResponseItemEnvelope::new(ResponseItem::Message {
+                        id: None,
+                        role: "developer".to_string(),
+                        content: vec![codex_protocol::models::ContentItem::InputText {
+                            text: task.render_context_fragment(),
+                        }],
+                        status: None,
+                        encrypted_content: None,
+                        phase: None,
+                        internal_chat_message_metadata_passthrough: None,
+                    })
+                })
+        } else {
+            None
+        };
         let (context_updates, world_state_snapshot) = self
             .assemble_initial_context(step_context, (snapshot, updates))
             .await;
@@ -5466,6 +5606,7 @@ impl Session {
                 .into_iter()
                 .map(ResponseItemEnvelope::new)
                 .chain(prior_user_turns)
+                .chain(recovered_task_item)
                 .chain(retained_inputs)
                 .chain(reload_items)
                 .collect();

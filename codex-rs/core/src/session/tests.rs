@@ -3409,6 +3409,7 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
         | RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
         | RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RealtimeItem(_)
@@ -3514,6 +3515,7 @@ async fn record_initial_history_assigns_and_persists_id_for_forked_response_item
         | RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
         | RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RealtimeItem(_)
@@ -5006,6 +5008,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
             root_turn_id: turn_context_baseline.root_turn_id.clone(),
         }),
         previous_turn_settings: Some(previous_turn_settings),
+        task_state: None,
     };
     let expected_settings = ThreadSettingsAppliedEvent {
         thread_id: Some(session.thread_id()),
