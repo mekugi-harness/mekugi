@@ -11944,3 +11944,229 @@ fn title_request_metadata_emits_thread_title_turn_metadata() {
     let headers = metadata.compatibility_headers();
     assert!(headers.contains_key("x-codex-turn-metadata"));
 }
+
+#[tokio::test]
+async fn compaction_task_recovery_waits_for_inflight_completion_before_rendering() {
+    use codex_protocol::task_ledger::TaskCompleteInput;
+    use codex_protocol::task_ledger::TaskItem;
+    use codex_protocol::task_ledger::TaskItemPatch;
+    use codex_protocol::task_ledger::TaskItemStatus;
+    use codex_protocol::task_ledger::TaskLedger;
+    use codex_protocol::task_ledger::TaskStartInput;
+    use codex_protocol::task_ledger::TaskStatus;
+    use codex_protocol::task_ledger::TaskUpdateInput;
+
+    let (mut session, turn_context) = make_session_and_context().await;
+    let rollout_path = attach_thread_persistence(&mut session).await;
+    let turn_context = Arc::new(turn_context);
+    let turn_context_baseline = turn_context.to_turn_context_item();
+    let world_state = Arc::new(build_world_state_from_turn_context(&session, &turn_context).await);
+
+    let active_task = TaskLedger::start(
+        None,
+        TaskStartInput {
+            title: "Race test task".to_string(),
+            note: "Still active".to_string(),
+            status: None,
+            constraints: None,
+            resume_context: None,
+            items: vec![TaskItem {
+                id: "1".to_string(),
+                outcome: "Finish work".to_string(),
+                source: "user".to_string(),
+                status: TaskItemStatus::Active,
+                evidence: None,
+            }],
+        },
+    )
+    .expect("start task");
+    let completed_task = TaskLedger::complete(
+        Some(&active_task),
+        TaskCompleteInput {
+            note: Some("Finished".to_string()),
+            resume_context: None,
+            upsert_items: Some(vec![TaskItemPatch {
+                id: "1".to_string(),
+                outcome: None,
+                source: None,
+                status: Some(TaskItemStatus::Done),
+                evidence: Some(Some("verified".to_string())),
+            }]),
+        },
+    )
+    .expect("complete task");
+
+    session.state.lock().await.task_ledger = Some(active_task);
+    let (window_number, window_ids) = session.state.lock().await.start_new_context_window();
+
+    // Hold the task persistence permit to simulate an in-flight completion commit.
+    let permit = session.acquire_task_ledger_persistence_lock().await;
+    let mut reset_fut = Box::pin(session.replace_compacted_history_with_task_recovery(
+        vec![
+            ResponseItemEnvelope::new(user_message("prefix")),
+            ResponseItemEnvelope::new(user_message("retained")),
+        ],
+        turn_context_baseline.clone(),
+        world_state.render_full().0,
+        /*rejected_audio_file_ids*/ Default::default(),
+        CompactedHistoryInstallation::Complete(
+            CompactedHistoryMetadata {
+                input_goal_ids: Default::default(),
+                message: String::new(),
+                window_number,
+                window_ids,
+                compaction_response_id: None,
+                compaction_model_hash: None,
+                reviewer_compaction_hash: None,
+            },
+            None,
+        ),
+        Some(1),
+    ));
+    assert!(
+        futures::poll!(reset_fut.as_mut()).is_pending(),
+        "compaction reset must wait for in-flight task persistence permit"
+    );
+
+    // Publish the completion and release the permit before the reset snapshots task_ledger.
+    session.state.lock().await.task_ledger = Some(completed_task.clone());
+    drop(permit);
+    assert!(reset_fut.await);
+
+    let live_history = session.clone_history().await.annotated_items().to_vec();
+    let has_task_reminder = |items: &[ResponseItemEnvelope]| {
+        items.iter().any(|entry| match &entry.item {
+            ResponseItem::Message { role, content, .. } if role == "developer" => {
+                content.iter().any(|part| match part {
+                    codex_protocol::models::ContentItem::InputText { text } => {
+                        text.contains("<native_task_state>")
+                    }
+                    _ => false,
+                })
+            }
+            _ => false,
+        })
+    };
+    assert!(
+        !has_task_reminder(&live_history),
+        "completed task must not inject a stale active reminder into replacement history"
+    );
+
+    session.flush_rollout().await.expect("flush checkpoints");
+    let (items, _, _) = RolloutRecorder::load_rollout_items(&rollout_path)
+        .await
+        .expect("read checkpoints");
+    let compacted = items
+        .into_iter()
+        .rev()
+        .find_map(|item| match item {
+            RolloutItem::Compacted(compacted) => Some(compacted),
+            _ => None,
+        })
+        .expect("compacted rollout item");
+    let replacement = compacted
+        .replacement_history
+        .as_ref()
+        .expect("replacement history");
+    assert!(
+        !has_task_reminder(replacement),
+        "compacted rollout replacement history must not contain stale active task reminder"
+    );
+    let saved_task = compacted
+        .resume_metadata
+        .as_ref()
+        .and_then(|meta| meta.task_state.as_ref())
+        .expect("saved task state");
+    assert_eq!(saved_task, &completed_task);
+    assert_eq!(saved_task.revision, 2);
+    assert_eq!(saved_task.status, TaskStatus::Completed);
+
+    // Now verify an in-flight active update is rendered at the requested prompt position
+    // from the same committed snapshot stored in resume_metadata.
+    let active_v1 = TaskLedger::start(
+        None,
+        TaskStartInput {
+            title: "Active reset task".to_string(),
+            note: "rev 1 note".to_string(),
+            status: None,
+            constraints: None,
+            resume_context: None,
+            items: vec![TaskItem {
+                id: "a".to_string(),
+                outcome: "Step A".to_string(),
+                source: "user".to_string(),
+                status: TaskItemStatus::Active,
+                evidence: None,
+            }],
+        },
+    )
+    .expect("start active v1");
+    let active_v2 = TaskLedger::apply_update(
+        Some(&active_v1),
+        TaskUpdateInput {
+            title: None,
+            status: None,
+            note: Some("rev 2 committed note".to_string()),
+            constraints: None,
+            resume_context: None,
+            items: None,
+            upsert_items: None,
+        },
+    )
+    .expect("update active v2");
+    session.state.lock().await.task_ledger = Some(active_v1);
+    let (window_number, window_ids) = session.state.lock().await.start_new_context_window();
+
+    let permit = session.acquire_task_ledger_persistence_lock().await;
+    let mut reset_fut = Box::pin(session.replace_compacted_history_with_task_recovery(
+        vec![
+            ResponseItemEnvelope::new(user_message("prefix")),
+            ResponseItemEnvelope::new(user_message("retained")),
+        ],
+        turn_context_baseline,
+        world_state.render_full().0,
+        /*rejected_audio_file_ids*/ Default::default(),
+        CompactedHistoryInstallation::Complete(
+            CompactedHistoryMetadata {
+                input_goal_ids: Default::default(),
+                message: String::new(),
+                window_number,
+                window_ids,
+                compaction_response_id: None,
+                compaction_model_hash: None,
+                reviewer_compaction_hash: None,
+            },
+            None,
+        ),
+        Some(1),
+    ));
+    assert!(futures::poll!(reset_fut.as_mut()).is_pending());
+    session.state.lock().await.task_ledger = Some(active_v2.clone());
+    drop(permit);
+    assert!(reset_fut.await);
+
+    let live_history = session.clone_history().await.annotated_items().to_vec();
+    assert_eq!(live_history.len(), 3);
+    assert_eq!(
+        live_history[1]
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.retain_in_children),
+        Some(false)
+    );
+    match &live_history[1].item {
+        ResponseItem::Message { role, content, .. } => {
+            assert_eq!(role, "developer");
+            let text = content
+                .iter()
+                .find_map(|part| match part {
+                    codex_protocol::models::ContentItem::InputText { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .expect("developer text");
+            assert!(text.contains("rev 2 committed note"));
+            assert!(!text.contains("rev 1 note"));
+        }
+        other => panic!("expected developer task recovery at index 1, got {other:?}"),
+    }
+}

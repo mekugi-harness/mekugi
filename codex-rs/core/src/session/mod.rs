@@ -5004,13 +5004,34 @@ impl Session {
         state.replace_history(items, reference_context_item);
     }
 
+    #[cfg(test)]
     pub(crate) async fn replace_compacted_history<'a>(
+        &self,
+        items: Vec<ResponseItemEnvelope>,
+        reference_context_item: TurnContextItem,
+        world_state_baseline: WorldStateSnapshot,
+        rejected_audio_file_ids: std::collections::BTreeSet<String>,
+        installation: impl Into<CompactedHistoryInstallation<'a>>,
+    ) -> bool {
+        self.replace_compacted_history_with_task_recovery(
+            items,
+            reference_context_item,
+            world_state_baseline,
+            rejected_audio_file_ids,
+            installation,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn replace_compacted_history_with_task_recovery<'a>(
         &self,
         mut items: Vec<ResponseItemEnvelope>,
         reference_context_item: TurnContextItem,
         world_state_baseline: WorldStateSnapshot,
         rejected_audio_file_ids: std::collections::BTreeSet<String>,
         installation: impl Into<CompactedHistoryInstallation<'a>>,
+        native_task_recovery_insert_at: Option<usize>,
     ) -> bool {
         let installation = installation.into();
         let CompactedHistoryInstallation::Complete(metadata, trace) = installation;
@@ -5036,6 +5057,28 @@ impl Session {
         };
         let (compacted_item, world_state_baseline) = {
             let mut state = self.state.lock().await;
+            if let Some(insert_at) = native_task_recovery_insert_at {
+                state.task_context_injection_pending = false;
+                if let Some(task) = state
+                    .task_ledger
+                    .as_ref()
+                    .filter(|task| task.is_recoverable())
+                {
+                    let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
+                        id: None,
+                        role: "developer".to_string(),
+                        content: vec![codex_protocol::models::ContentItem::InputText {
+                            text: task.render_context_fragment(),
+                        }],
+                        status: None,
+                        encrypted_content: None,
+                        phase: None,
+                        internal_chat_message_metadata_passthrough: None,
+                    });
+                    envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
+                    items.insert(insert_at.min(items.len()), envelope);
+                }
+            }
             let context = state
                 .additional_context
                 .restore_compacted_items(state.history.annotated_items(), &mut items);
@@ -5601,31 +5644,8 @@ impl Session {
             updates.push(WorldStateUpdate::fragment(shells));
         }
         let (window_number, window_ids) = self.state.lock().await.start_new_context_window();
-        let recovered_task_item = if self.is_native_task_stop_gate_eligible(turn_context).await {
-            let mut state = self.state.lock().await;
-            state.task_context_injection_pending = false;
-            state
-                .task_ledger
-                .as_ref()
-                .filter(|task| task.is_recoverable())
-                .map(|task| {
-                    let mut envelope = ResponseItemEnvelope::new(ResponseItem::Message {
-                        id: None,
-                        role: "developer".to_string(),
-                        content: vec![codex_protocol::models::ContentItem::InputText {
-                            text: task.render_context_fragment(),
-                        }],
-                        status: None,
-                        encrypted_content: None,
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,
-                    });
-                    envelope.metadata.get_or_insert_default().retain_in_children = Some(false);
-                    envelope
-                })
-        } else {
-            None
-        };
+        let inject_native_task_recovery =
+            self.is_native_task_stop_gate_eligible(turn_context).await;
         let (context_updates, world_state_snapshot) = self
             .assemble_initial_context(step_context, (snapshot, updates))
             .await;
@@ -5641,17 +5661,18 @@ impl Session {
             envelope.metadata.get_or_insert_default().source_acquisition = Some(receipt);
             envelope
         });
-        let context_items =
+        let mut context_items: Vec<ResponseItemEnvelope> =
             crate::context_manager::updates::merge_world_state_updates(context_updates)
                 .into_iter()
                 .map(ResponseItemEnvelope::new)
                 .chain(prior_user_turns)
-                .chain(recovered_task_item)
-                .chain(retained_inputs)
-                .chain(reload_items)
                 .collect();
+        let native_task_recovery_insert_at =
+            inject_native_task_recovery.then_some(context_items.len());
+        context_items.extend(retained_inputs);
+        context_items.extend(reload_items);
         let turn_context_item = step_context.to_turn_context_item();
-        self.replace_compacted_history(
+        self.replace_compacted_history_with_task_recovery(
             context_items,
             turn_context_item,
             world_state_snapshot,
@@ -5668,6 +5689,7 @@ impl Session {
                 },
                 Some((trace, &history)),
             ),
+            native_task_recovery_insert_at,
         )
         .await;
         self.recompute_token_usage(turn_context).await;
