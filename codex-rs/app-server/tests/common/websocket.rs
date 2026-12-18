@@ -76,7 +76,9 @@ pub async fn spawn_websocket_server_with_env(
         .stderr(Stdio::piped())
         .env("CODEX_HOME", codex_home)
         .env("RUST_LOG", "warn")
-        .env("OTEL_METRIC_EXPORT_INTERVAL", "200");
+        .env("OTEL_METRIC_EXPORT_INTERVAL", "200")
+        // Keep unrelated mock-server tests hermetic unless they opt back into default-on auto-title.
+        .env("MEKUGI_AUTO_TITLE", "0");
     for (key, value) in env_overrides {
         cmd.env(key, value);
     }
