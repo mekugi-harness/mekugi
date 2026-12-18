@@ -706,6 +706,7 @@ async fn start_listener(
             .thread_extension_data()
             .get::<AutoTitle>()
             .is_some_and(|title| title.thread_id == conversation_id);
+        let mut deferred_title_prompt: Option<String> = None;
         let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
         let mut mcp_turn_id = String::new();
@@ -752,11 +753,23 @@ async fn start_listener(
                         }
                     };
 
-                    if can_auto_title
-                        && let EventMsg::UserMessage(user) = &event.msg
-                    {
-                        let cleaned_prompt = codex_core::title::clean_title_prompt(&user.message);
-                        if !cleaned_prompt.is_empty() {
+                    if can_auto_title {
+                        let prompt_to_generate = match &event.msg {
+                            EventMsg::UserMessage(user) if deferred_title_prompt.is_none() => {
+                                let cleaned = codex_core::title::clean_title_prompt(&user.message);
+                                if cleaned.is_empty() {
+                                    None
+                                } else if conversation.has_rollout_budget() {
+                                    deferred_title_prompt = Some(cleaned);
+                                    None
+                                } else {
+                                    Some(cleaned)
+                                }
+                            }
+                            EventMsg::RawResponseCompleted(_) => deferred_title_prompt.take(),
+                            _ => None,
+                        };
+                        if let Some(cleaned_prompt) = prompt_to_generate {
                             can_auto_title = false;
                             if let Some(title) =
                                 conversation.thread_extension_data().remove::<AutoTitle>()

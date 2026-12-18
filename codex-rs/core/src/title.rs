@@ -175,9 +175,8 @@ pub fn parse_generated_title(raw: &str) -> Option<GeneratedTitle> {
         return None;
     }
 
-    if let Some(parsed) = parse_json_payload(trimmed)
-        && let Some(title) = parsed.title.as_deref().and_then(sanitize_title)
-    {
+    if let Some(parsed) = parse_json_payload(trimmed) {
+        let title = parsed.title.as_deref().and_then(sanitize_title)?;
         let description = parsed.description.as_deref().and_then(sanitize_description);
         return Some(GeneratedTitle { title, description });
     }
@@ -419,6 +418,12 @@ mod tests {
                 title: "Locate foo_bar".to_string(),
                 description: None,
             })
+        );
+
+        assert_eq!(parse_generated_title("{\"title\": \"\"}"), None);
+        assert_eq!(
+            parse_generated_title("{\"title\": \"   \", \"description\": \"desc\"}"),
+            None
         );
     }
 

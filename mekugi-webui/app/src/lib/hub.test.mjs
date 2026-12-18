@@ -564,3 +564,22 @@ test("removing a selected machine never redirects to another saved machine", asy
   assert.equal(view.machine, undefined);
   assert.equal(view.newThread, false);
 });
+
+test("untitled thread provisional titles preserve literal symbols like C#", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  try {
+    machine.request = async () => ({
+      data: [
+        {
+          ...thread("csharp"),
+          name: null,
+          preview: "# Fix C# parser for a > b.",
+        },
+      ],
+    });
+    await machine.refreshThreads();
+    assert.equal(machine.sessions[0].title, "Fix C# parser for a > b");
+  } finally {
+    machine.close();
+  }
+});

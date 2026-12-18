@@ -2378,17 +2378,41 @@ impl ThreadRequestProcessor {
 
     async fn collect_recent_user_turns(&self, thread_id: ThreadId) -> Vec<String> {
         let mut turns = Vec::new();
-        if let Ok(page) = self
+        if let Ok(stored) = self
             .thread_store
-            .list_turns(StoreListTurnsParams {
+            .read_thread(StoreReadThreadParams {
                 thread_id,
                 include_archived: false,
-                cursor: None,
-                page_size: 20,
-                sort_direction: codex_thread_store::SortDirection::Desc,
-                items_view: codex_thread_store::StoredTurnItemsView::Summary,
+                include_history: true,
             })
             .await
+            && let Some(history) = stored.history
+        {
+            for item in history.items {
+                if let RolloutItem::ResponseItem(item) = item
+                    && let Some(codex_protocol::items::TurnItem::UserMessage(user)) =
+                        codex_core::parse_turn_item(&item.item)
+                {
+                    let event = user.as_legacy_user_message_event();
+                    let cleaned = codex_core::title::clean_title_prompt(&event.message);
+                    if !cleaned.is_empty() {
+                        turns.push(cleaned);
+                    }
+                }
+            }
+        }
+        if turns.is_empty()
+            && let Ok(page) = self
+                .thread_store
+                .list_turns(StoreListTurnsParams {
+                    thread_id,
+                    include_archived: false,
+                    cursor: None,
+                    page_size: 20,
+                    sort_direction: codex_thread_store::SortDirection::Desc,
+                    items_view: codex_thread_store::StoredTurnItemsView::Summary,
+                })
+                .await
         {
             for turn in page.turns.into_iter().rev() {
                 for stored_item in turn.items {
@@ -2407,30 +2431,6 @@ impl ThreadRequestProcessor {
                         if !cleaned.is_empty() {
                             turns.push(cleaned);
                         }
-                    }
-                }
-            }
-        }
-        if turns.is_empty()
-            && let Ok(stored) = self
-                .thread_store
-                .read_thread(StoreReadThreadParams {
-                    thread_id,
-                    include_archived: false,
-                    include_history: true,
-                })
-                .await
-            && let Some(history) = stored.history
-        {
-            for item in history.items {
-                if let RolloutItem::ResponseItem(item) = item
-                    && let Some(codex_protocol::items::TurnItem::UserMessage(user)) =
-                        codex_core::parse_turn_item(&item.item)
-                {
-                    let event = user.as_legacy_user_message_event();
-                    let cleaned = codex_core::title::clean_title_prompt(&event.message);
-                    if !cleaned.is_empty() {
-                        turns.push(cleaned);
                     }
                 }
             }

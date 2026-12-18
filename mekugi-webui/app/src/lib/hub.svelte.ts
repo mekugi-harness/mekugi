@@ -119,7 +119,11 @@ function provisionalTitle(preview: string | null | undefined): string | undefine
   const collapsed = preview
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*~#>]/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:>+\s*|#+\s+|[-*+]\s+)+/, ""))
+    .join(" ")
+    .replace(/[`~]/g, " ")
+    .replace(/\*\*|__/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[.!?:;,。！？]+$/, "")

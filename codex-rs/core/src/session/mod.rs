@@ -5773,7 +5773,8 @@ impl Session {
         };
         // The title is not a continuation of the execution thread or its cache.
         let request_id = Uuid::new_v4().to_string();
-        let metadata = Self::title_request_metadata(self.installation_id.clone(), request_id);
+        let metadata =
+            Self::title_request_metadata(self.installation_id.clone(), request_id.clone());
         let (raw, response_id, token_usage, usage_metadata) = tokio::time::timeout(
             crate::title::TITLE_GENERATION_TIMEOUT,
             self.services
@@ -5784,9 +5785,10 @@ impl Session {
         .ok()??;
         let chatgpt_exempt =
             builtin_openai && self.services.auth_manager.current_auth_uses_codex_backend();
-        if !chatgpt_exempt && let Some(turn_id) = turn_id {
+        if !chatgpt_exempt {
+            let usage_turn_id = turn_id.unwrap_or(&request_id);
             self.record_rollout_budget_usage(
-                turn_id,
+                usage_turn_id,
                 &crate::client_common::SamplingUsage {
                     provider: token_usage.clone(),
                     charge: Default::default(),
@@ -5799,7 +5801,7 @@ impl Session {
                 .and_then(|metadata| metadata.service_tier.clone());
             self.send_event_raw_with_persistence(
                 Event {
-                    id: turn_id.to_owned(),
+                    id: usage_turn_id.to_owned(),
                     msg: EventMsg::RawResponseCompleted(RawResponseCompletedEvent {
                         thread_id: Some(self.thread_id),
                         completed_at: Some(crate::turn_timing::now_unix_timestamp_ms() / 1000),
