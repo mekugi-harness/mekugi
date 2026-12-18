@@ -14,6 +14,8 @@ use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingStream;
 use crate::compact_token_budget::AutoCompactionDisabled;
 use crate::context::ContextualUserFragment;
+use crate::context::InternalContextSource;
+use crate::context::InternalModelContextFragment;
 use crate::context::UserVerificationNotice;
 use crate::context_manager::rejected_audio;
 use crate::cyber_access_program;
@@ -428,6 +430,7 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
+    let mut ledger_reminder: Option<String> = None;
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
@@ -546,6 +549,23 @@ pub(crate) async fn run_turn(
             sess.record_reasoning_effort_override(step_context.as_ref())
                 .await;
 
+            // Record after any context rollover so the new sampling window can see it.
+            if let Some(reason) = ledger_reminder.take() {
+                let fragment = InternalModelContextFragment::new(
+                    InternalContextSource::from_static("task_ledger"),
+                    reason
+                        .chars()
+                        .take(1024)
+                        .collect::<String>()
+                        .replace('<', r"\u003c"),
+                );
+                sess.record_conversation_items(
+                    &turn_context,
+                    &step_context.settings.model_info,
+                    &[ContextualUserFragment::into(fragment)],
+                )
+                .await;
+            }
             super::token_budget::maybe_record_context_usage(&sess, step_context.as_ref()).await;
 
             // The next request includes already-recorded history even when queued inputs
@@ -631,6 +651,28 @@ pub(crate) async fn run_turn(
                 .instrument(trace_span!("run_turn.collect_post_sampling_state"))
                 .await;
                 let needs_follow_up = model_needs_follow_up || has_pending_input;
+                // An interruption or forced completion takes its existing exit above.
+                // Nothing opens a task file until the model had the Main declaration.
+                if !needs_follow_up && let Some(ledger) = sess.task_ledger.clone() {
+                    if cancellation_token.is_cancelled() {
+                        return Err(CodexErr::TurnAborted);
+                    }
+                    ledger_reminder = tokio::task::spawn_blocking(move || ledger.stop_reason())
+                        .or_cancel(&cancellation_token)
+                        .await??
+                        .map_err(|err| {
+                            CodexErr::Fatal(format!("Task ledger check failed: {err}"))
+                        })?;
+                    if ledger_reminder.is_some() {
+                        sess.input_queue
+                            .accept_mailbox_delivery_for_current_turn(
+                                &sess.active_turn,
+                                &turn_context.sub_id,
+                            )
+                            .await;
+                    }
+                }
+                let needs_follow_up = needs_follow_up || ledger_reminder.is_some();
                 let token_limit_reached = token_status.token_limit_reached;
 
                 trace!(
@@ -1762,7 +1804,7 @@ async fn run_sampling_request(
             )
             .await;
         let savings = projected.savings;
-        let mut prompt_input = projected.into_request_items();
+        let mut prompt_input = projected.into_request_items(sess.task_ledger.as_ref());
         sess.services
             .executed_tool_calls
             .attach_to_prompt(&mut prompt_input, &mut executed_tool_calls_by_output);

@@ -62,6 +62,7 @@ use serde_json::json;
 use std::path::Path;
 use std::path::PathBuf;
 use tempfile::TempDir;
+use test_case::test_case;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
@@ -550,6 +551,120 @@ tui.notifications = false
     assert_eq!(cold.model_provider, "mock_provider");
     assert_eq!(cold.reasoning_effort, Some(ReasoningEffort::Medium));
     assert_eq!(cold.service_tier.as_deref(), Some("flex"));
+    Ok(())
+}
+
+#[test_case(false; "family_home")]
+#[test_case(true; "family_xdg")]
+#[tokio::test]
+async fn task_ledger_is_declared_before_it_gates_voluntary_stop(use_xdg: bool) -> Result<()> {
+    use codex_app_server_protocol::ThreadFamilyParams;
+    use codex_app_server_protocol::TurnStatus;
+    use core_test_support::responses;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let provider = responses::start_mock_server().await;
+    let daemon = TempDir::new()?;
+    let caller = TempDir::new()?;
+    let state = caller.path().join(if use_xdg {
+        "profile-state"
+    } else {
+        ".local/state"
+    });
+    let directory = state.join("agent-work");
+    create_config_toml(daemon.path(), &provider.uri(), "", "")?;
+    std::fs::write(
+        caller.path().join("team.config.toml"),
+        "model = 'mock-model'\n",
+    )?;
+    let mut server = TestAppServer::builder()
+        .with_codex_home(daemon.path())
+        .build_initialized()
+        .await?;
+    let mut environment = std::collections::HashMap::from([
+        ("CODEX_HOME".into(), caller.path().display().to_string()),
+        ("HOME".into(), caller.path().display().to_string()),
+    ]);
+    if use_xdg {
+        environment.insert("XDG_STATE_HOME".into(), state.display().to_string());
+    }
+    let thread = server
+        .start_thread(ThreadStartParams {
+            family: Some(ThreadFamilyParams {
+                require_custom_provider: true,
+                profile: Some("team".into()),
+                environment,
+            }),
+            cwd: Some(caller.path().display().to_string()),
+            model_provider: Some("mock_provider".into()),
+            ..Default::default()
+        })
+        .await?
+        .thread;
+
+    let ledger = directory.join(format!("codex-{}.json", thread.session_id));
+    let numbered = directory.join(format!("codex-{}-2.json", thread.session_id));
+    assert!(!directory.exists());
+    let task = json!({"title":"Delivery","cwd":caller.path(),"status":"active","note":"Track shipment",
+        "lines":[{"id":"L1","outcome":"Verify delivery","source":"Request","status":"active"}]});
+    let mut settled = task.clone();
+    settled["status"] = json!("blocked");
+    settled["note"] = json!("Tracking number missing");
+    settled["lines"][0]["status"] = json!("blocked");
+    settled["lines"][0]["evidence"] = json!("No tracking number supplied");
+    let fixture_file = ledger.clone();
+    let bad_file = numbered.clone();
+    let attempt = AtomicUsize::new(0);
+    let replies = responses::mount_response_handler(&provider, move |_| {
+        let i = attempt.fetch_add(1, Ordering::SeqCst);
+        match i {
+            0 => {
+                std::fs::create_dir_all(&directory).unwrap();
+                std::fs::write(&fixture_file, task.to_string()).unwrap();
+                std::fs::write(&bad_file, b"not JSON").unwrap();
+            }
+            1 => std::fs::remove_file(&bad_file).unwrap(),
+            2 => std::fs::write(&fixture_file, settled.to_string()).unwrap(),
+            _ => panic!("expected exactly two gate continuations"),
+        }
+        let id = format!("receipt-{i}");
+        responses::sse_response(responses::sse(vec![
+            responses::ev_response_created(&id),
+            responses::ev_assistant_message(&format!("message-{i}"), "Shipment update"),
+            responses::ev_completed(&id),
+        ]))
+    })
+    .await;
+    let complete = timeout(
+        DEFAULT_READ_TIMEOUT,
+        server.start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id,
+            input: vec![V2UserInput::Text {
+                text: "Check and follow up on the shipment".into(),
+                text_elements: vec![],
+            }],
+            ..Default::default()
+        }),
+    )
+    .await??;
+    assert_eq!(complete.turn.status, TurnStatus::Completed);
+    let requests = replies.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        let developer = request.message_input_texts("developer");
+        let guides: Vec<_> = developer
+            .iter()
+            .filter(|text| text.starts_with("## Mekugi task ledger (Main)"))
+            .collect();
+        assert_eq!(guides.len(), 1);
+        assert!(guides[0].contains(&serde_json::to_string(&ledger)?));
+        assert!(!guides[0].contains("XDG_STATE_HOME"));
+    }
+    assert!(!requests[0].body_contains_text("Fix task file"));
+    assert!(requests[1].body_contains_text("Fix task file"));
+    assert!(requests[1].body_contains_text(numbered.to_str().unwrap()));
+    assert!(!requests[1].body_contains_text("continue unfinished work starting"));
+    assert!(requests[2].body_contains_text("continue unfinished work starting at line L1"));
     Ok(())
 }
 

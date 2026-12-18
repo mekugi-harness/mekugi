@@ -42,11 +42,14 @@ fn projects_spilled_path_note_without_replacing_user_text_or_reading_disk() {
         ..Default::default()
     };
 
-    let projected = project(vec![user_message_envelope(
-        vec![input_text(original_text.clone())],
-        Some(missing_path),
-        Some(passthrough.clone()),
-    )]);
+    let projected = project(
+        vec![user_message_envelope(
+            vec![input_text(original_text.clone())],
+            Some(missing_path),
+            Some(passthrough.clone()),
+        )],
+        /*owns_task_ledger*/ false,
+    );
 
     assert_eq!(
         projected,
@@ -89,11 +92,14 @@ fn projects_spilled_path_alongside_file_attachment_frames() {
         ..Default::default()
     };
 
-    let projected = project(vec![user_message_envelope(
-        vec![input_text(prompt.clone()), input_text(upload.to_owned())],
-        Some(spilled_path),
-        Some(passthrough),
-    )]);
+    let projected = project(
+        vec![user_message_envelope(
+            vec![input_text(prompt.clone()), input_text(upload.to_owned())],
+            Some(spilled_path),
+            Some(passthrough),
+        )],
+        /*owns_task_ledger*/ false,
+    );
 
     assert_eq!(
         projected,
@@ -139,11 +145,14 @@ fn leaves_unspilled_user_message_and_passthrough_intact() {
         ..Default::default()
     };
 
-    let projected = project(vec![user_message_envelope(
-        vec![input_text("short message".to_owned())],
-        None,
-        Some(passthrough.clone()),
-    )]);
+    let projected = project(
+        vec![user_message_envelope(
+            vec![input_text("short message".to_owned())],
+            None,
+            Some(passthrough.clone()),
+        )],
+        /*owns_task_ledger*/ false,
+    );
 
     assert_eq!(
         projected,
@@ -157,4 +166,30 @@ fn leaves_unspilled_user_message_and_passthrough_intact() {
             internal_chat_message_metadata_passthrough: Some(passthrough),
         }]
     );
+}
+
+#[test]
+fn only_main_keeps_its_latest_ledger_declaration() {
+    let message = |role: &str, content| ResponseItemEnvelope {
+        item: super::message(role, content, None),
+        metadata: None,
+    };
+    let declaration = |path| input_text(format!("## Mekugi task ledger (Main)\nUse {path}"));
+    let original = message(
+        "developer",
+        vec![
+            declaration("source.json"),
+            input_text("Other instructions".to_owned()),
+        ],
+    );
+    let current = message("developer", vec![declaration("current.json")]);
+    let user = message("user", vec![declaration("quoted.json")]);
+    let inputs = vec![original, user.clone(), current.clone()];
+    let main = project(inputs.clone(), /*owns_task_ledger*/ true);
+    let child = project(inputs, /*owns_task_ledger*/ false);
+    assert_eq!(child.len(), 2);
+    assert_eq!(main[0], child[0]);
+    assert_eq!(main[1], user.item);
+    assert_eq!(child[1], user.item);
+    assert_eq!(main[2], current.item);
 }

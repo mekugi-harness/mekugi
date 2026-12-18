@@ -5689,6 +5689,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     };
 
     let session = Session {
+        task_ledger: None,
         thread_id,
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
@@ -7853,6 +7854,7 @@ where
     };
 
     let session = Arc::new(Session {
+        task_ledger: None,
         thread_id,
         context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,

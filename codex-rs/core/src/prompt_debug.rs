@@ -121,7 +121,7 @@ async fn build_prompt_input_from_session(
             sess.services.image_store.as_ref(),
         )
         .await
-        .into_request_items();
+        .into_request_items(sess.task_ledger.as_ref());
     let base_instructions = sess.get_base_instructions().await;
     let prompt = build_prompt(
         prompt_input,

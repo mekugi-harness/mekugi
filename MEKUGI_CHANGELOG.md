@@ -128,6 +128,10 @@ git diff rust-v0.173.0 HEAD
 - Exact edit receipts can include an optional versioned `uiSpec` alongside
   retained per-file evidence. Existing clients can ignore it; capture identity,
   raw patches and rewind behavior are unchanged.
+- Eligible Main threads get their resolved task-file path and native ledger
+  format before model sampling. A voluntary stop uses the same typed task
+  schema; malformed or unfinished owned tasks continue the current turn.
+  Absence of a file and non-Main threads do not gate completion.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`, the root session's store at
   `$CODEX_HOME/change-history/<session-id>`, so receipts and rewind captures
   survive reboots. A root thread's store is removed when it is archived or

@@ -346,7 +346,7 @@ async fn schedule_startup_prewarm_inner(
             )
             .await;
         savings = projected.savings;
-        let mut history = projected.into_request_items();
+        let mut history = projected.into_request_items(session.task_ledger.as_ref());
         session
             .services
             .executed_tool_calls

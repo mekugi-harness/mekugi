@@ -25,6 +25,7 @@ use crate::context::world_state::PersistentModeState;
 use crate::context::world_state::PersistentTurnBudgetState;
 use crate::context::world_state::PluginsInstructionsState;
 use crate::context::world_state::RealtimeState;
+use crate::context::world_state::TaskLedgerState;
 use crate::context::world_state::ToolsState;
 use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldState;
@@ -631,6 +632,9 @@ impl Session {
             }),
         );
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
+            if let Some(ledger) = self.task_ledger.as_ref().and_then(TaskLedgerState::new) {
+                world_state.add_section(ledger);
+            }
             world_state.add_section(ManagedDeveloperInstructionsState::new(
                 turn_context
                     .config

@@ -68,6 +68,7 @@ pub(crate) struct AgentOutcomeReporting {
 ///
 /// A session has at most 1 running task at a time, and can be interrupted by user input.
 pub(crate) struct Session {
+    pub(crate) task_ledger: Option<codex_change_history::task_ledger::TaskLedger>,
     pub(crate) thread_id: ThreadId,
     pub(crate) context_ids: ThreadContextIds,
     pub(crate) agent_runtime: AgentRuntimeServices,
@@ -1734,7 +1735,21 @@ impl Session {
                 ),
             };
             let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
+            let task_ledger = if !session_configuration.root_capabilities_restricted
+                && matches!(session_configuration.thread_source, None | Some(ThreadSource::User))
+                && session_id == SessionId::from(thread_id)
+                && !crate::guardian::is_basic_session_source(&session_configuration.session_source)
+            {
+                codex_change_history::task_ledger::TaskLedger::resolve(
+                    config.family.as_ref().map(|family| family.environment.values()),
+                    session_configuration.cwd().as_path(),
+                    &session_id.to_string(),
+                )
+            } else {
+                None
+            };
             let sess = Arc::new(Session {
+                task_ledger,
                 thread_id,
                 context_ids,
                 agent_runtime,

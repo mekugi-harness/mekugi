@@ -110,8 +110,11 @@ impl PromptHistory {
     }
 
     /// Prepare provider input only after all consumers of native metadata.
-    pub(crate) fn into_request_items(self) -> Vec<ResponseItem> {
-        super::request_input::project(self.items)
+    pub(crate) fn into_request_items(
+        self,
+        task_ledger: Option<&codex_change_history::task_ledger::TaskLedger>,
+    ) -> Vec<ResponseItem> {
+        super::request_input::project(self.items, task_ledger.is_some())
     }
 }
 

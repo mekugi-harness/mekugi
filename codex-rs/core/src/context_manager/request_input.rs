@@ -1,6 +1,10 @@
 //! Expand submitted snapshots on the detached, normalized model input. Never
 //! reopen their source paths or replace the items retained for history/review.
 
+use crate::context::world_state::TaskLedgerState;
+use crate::context::world_state::WorldStateSection;
+use codex_context_fragments::set_annotated_content;
+use codex_context_fragments::to_annotated_content;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -9,7 +13,22 @@ use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::input_text;
 
-pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
+pub(super) fn project(
+    items: Vec<ResponseItemEnvelope>,
+    owns_task_ledger: bool,
+) -> Vec<ResponseItem> {
+    // A Main fork publishes its own declaration after the retained prefix.
+    // A Side or delegate cannot use any inherited Main declaration.
+    let keep = usize::from(owns_task_ledger);
+    let mut declarations = items
+        .iter()
+        .filter_map(|envelope| match &envelope.item {
+            ResponseItem::Message { role, content, .. } if role == "developer" => Some(content),
+            _ => None,
+        })
+        .flatten()
+        .filter(|part| is_task_declaration(part))
+        .count();
     let mut projected = Vec::with_capacity(items.len());
     for envelope in items {
         let ResponseItemEnvelope { mut item, metadata } = envelope;
@@ -17,6 +36,26 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
             .as_ref()
             .and_then(|meta| meta.spilled_user_message_path.as_ref());
         match &mut item {
+            ResponseItem::Message { role, content, .. }
+                if role == "developer"
+                    && declarations > keep
+                    && content.iter().any(is_task_declaration) =>
+            {
+                if let Some(mut parts) = to_annotated_content(&mut item) {
+                    parts.retain(|part| {
+                        if declarations > keep && is_task_declaration(part.content()) {
+                            declarations -= 1;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if parts.is_empty() {
+                        continue;
+                    }
+                    set_annotated_content(&mut item, parts);
+                }
+            }
             ResponseItem::Message {
                 role,
                 content,
@@ -110,6 +149,11 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
         projected.push(item);
     }
     projected
+}
+
+fn is_task_declaration(part: &ContentItem) -> bool {
+    matches!(part, ContentItem::InputText { text }
+        if TaskLedgerState::matches_retained_fragment("developer", text))
 }
 
 fn output_text(text: String) -> ContentItem {

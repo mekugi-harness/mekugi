@@ -1,5 +1,17 @@
 # Agent tools and change review
 
+## Main task ledger
+
+For eligible project work, Mekugi gives Main the resolved path and native task
+format before its first model request. Main creates and updates the file with
+existing filesystem or shell tools. Delegates, Side and One-off threads do not
+own that ledger. A later unrelated task uses the next numbered file.
+
+At voluntary completion, Mekugi checks this session's files. An invalid file
+must be corrected before pending work can settle. Pending or active work
+continues in the same turn, unless the task is recorded as done or blocked.
+Absence of a file does not block, and interrupts are not gated.
+
 ## Filesystem edits
 
 Agents edit files in JavaScript with the built-in `fs` promises subset.
