@@ -185,10 +185,32 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 
 	finish("thr-main", "turn-3")
 	request("turn-3")
+	conn.wire.mu.Lock()
+	inFlight := make([]string, 0, len(conn.wire.pending))
+	for key := range conn.wire.pending {
+		inFlight = append(inFlight, key)
+	}
+	conn.wire.mu.Unlock()
 	server.send(t, map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{
 		"threadId": "thr-main", "turn": map[string]string{"id": "turn-4", "status": "inProgress"},
 	}})
 	accept(func(event sessionapi.NativeEvent) bool { return event.Frame.Facts.Busy })
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		conn.wire.mu.Lock()
+		remaining := 0
+		for _, key := range inFlight {
+			if _, ok := conn.wire.pending[key]; ok {
+				remaining++
+			}
+		}
+		conn.wire.mu.Unlock()
+		if remaining < len(inFlight) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("in-flight prediction did not observe cancellation before reply")
+		}
+	}
 	reply("The old turn's prediction")
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		server.mu.Lock()
