@@ -28,7 +28,8 @@ func (r *nativeEditReceipt) project() {
 	for _, file := range r.files {
 		path, chunk := file.absolutePath(), file.chunk
 		action := chunk.Review.Action()
-		if chunk.Review.Incomplete != "" {
+		verb := action.Title()
+		if chunk.Review.Incomplete != "" && file.uiSpec == nil {
 			if incompletePaths == nil {
 				incompletePaths = make(map[string]struct{})
 			}
@@ -39,11 +40,18 @@ func (r *nativeEditReceipt) project() {
 		if action == diffmodel.ReviewMove {
 			name = pathdisplay.ForWorkspace(chunk.Workspace, chunk.Review.BeforePath) + " => " + name
 		}
-		label := fmt.Sprintf("%s +%d -%d", activity.SourceCode(name), file.added, file.removed)
+		label, outcome := activity.SourceCode(name), ""
+		if chunk.Review.Incomplete != "" {
+			outcome, action = "capture incomplete", ""
+		} else if file.added >= 0 && file.removed >= 0 {
+			label += fmt.Sprintf(" +%d -%d", file.added, file.removed)
+		}
 		r.edits = append(r.edits, activity.Value{
 			Effect: true, Exited: true, Path: path, EditTarget: path, EditAction: action,
 			GitCaptureID: file.gitCaptureID,
-			Content:      activityfeed.Content{Kind: "op", Verb: action.Title(), Label: label},
+			EditOutcome:  outcome,
+			UISpec:       file.uiSpec,
+			Content:      activityfeed.Content{Kind: "op", Verb: verb, Label: label},
 		})
 	}
 	if count := len(incompletePaths); count > 0 {

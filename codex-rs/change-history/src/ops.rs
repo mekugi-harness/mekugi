@@ -160,6 +160,7 @@ impl ChangeHistoryStore {
             let files = planned
                 .iter()
                 .map(|write| FileEvidence {
+                    ui_spec: None,
                     rel_path: write.rel_path.clone(),
                     abs_path: write.abs_path.clone(),
                     moved_from: None,

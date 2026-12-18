@@ -73,6 +73,93 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
 }
 
 #[test]
+fn inline_ui_follows_exact_retained_receipt_and_leaves_original_patch_inspectable() {
+    use serde_json::json;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().join("history");
+    let path = workspace.path().join("report.txt");
+    let store = ChangeHistoryStore::open(&directory).unwrap();
+    for (call_id, text, body) in [
+        (
+            "first",
+            b"original receipt\n".as_slice(),
+            json!("Retained preview"),
+        ),
+        ("later", b"second receipt\n".as_slice(), json!(17)),
+    ] {
+        let after = store
+            .stage_blob(text, EntryKind::Regular { mode: 0o644 })
+            .unwrap();
+        store
+            .record_evidence(
+                ChangeMetadata {
+                    thread_id: "thread".into(),
+                    session_id: "session".into(),
+                    turn_id: call_id.into(),
+                    call_id: call_id.into(),
+                    author: None,
+                    source_kind: ChangeSourceKind::MchangesApply,
+                    workspace_root: workspace.path().to_path_buf(),
+                    created_at: 0,
+                    exit_code: Some(0),
+                    summary: None,
+                },
+                vec![FileEvidence {
+                    rel_path: "report.txt".into(),
+                    abs_path: path.clone(),
+                    moved_from: None,
+                    kind: FileChangeKind::Add,
+                    before: FileState::Missing,
+                    after,
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                    ui_spec: Some(json!({"version": 1, "root": "note",
+                    "elements": {"note": {"type": "Text", "props": {"body": body}}}})),
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    drop(store);
+    std::fs::write(path, "unrelated current contents").unwrap();
+
+    let read = |params, cursor| {
+        read_changes(
+            directory.clone(),
+            None,
+            None,
+            serde_json::from_value(params).unwrap(),
+            cursor,
+        )
+        .unwrap()
+    };
+    let params = json!({"threadId": "thread", "limit": 1, "receiptItemIds": ["first", "later"]});
+    let page = read(params.clone(), None);
+    assert_eq!(page.changes[0].item_id, "later");
+    assert!(page.files[0].ui_spec.is_none());
+    let cursor = parse_cursor(page.next_cursor.as_deref().expect("second page")).unwrap();
+    let prior = read(params, Some(cursor));
+    assert_eq!(prior.changes[0].item_id, "first");
+    assert_eq!(
+        serde_json::to_value(&prior.files[0]).unwrap()["uiSpec"]["elements"]["note"]["props"]["body"],
+        json!("Retained preview")
+    );
+    let detail = read(
+        json!({"threadId": "thread", "itemId": "first", "perCapture": true}),
+        None,
+    );
+    assert!(detail.files[0].unified_diff.contains("+original receipt"));
+    assert!(
+        !detail.files[0]
+            .unified_diff
+            .contains("unrelated current contents")
+    );
+    assert!(detail.files[0].ui_spec.is_none());
+}
+
+#[test]
 fn family_roster_counts_are_scoped_to_each_author_without_patches() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let dir = workspace.path().join("history");
@@ -276,6 +363,7 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
         summary: None,
     };
     let file = |path: &str, before: FileState, after: FileState| FileEvidence {
+        ui_spec: None,
         rel_path: path.into(),
         abs_path: root.join(path),
         moved_from: None,

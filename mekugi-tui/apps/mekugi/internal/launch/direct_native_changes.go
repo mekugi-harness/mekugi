@@ -3,6 +3,7 @@ package launch
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
@@ -21,6 +23,7 @@ import (
 type nativeEditItem struct{ thread, turn, item string }
 
 type nativeCapturedFile struct {
+	uiSpec         *presentation.UISpec
 	chunk          changes.Chunk
 	path           string
 	gitCaptureID   string
@@ -85,6 +88,7 @@ type directThreadChangesResponse struct {
 }
 
 type directChangeFile struct {
+	UISpec        jsontext.Value        `json:"uiSpec,omitempty"`
 	CatalogState  *changes.CatalogState `json:"catalogState"`
 	Path          string                `json:"path"`
 	AbsolutePath  string                `json:"absolutePath"`

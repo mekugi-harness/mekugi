@@ -175,6 +175,7 @@ impl ChangeHistoryStore {
                     None => FileChangeKind::from_endpoints(&before, &after),
                 };
                 files.push(FileEvidence {
+                    ui_spec: None,
                     rel_path: pending.rel_path,
                     abs_path: pending.abs_path,
                     moved_from: pending.moved_from,

@@ -666,6 +666,7 @@ mod tests {
                 summary: None,
             },
             vec![FileEvidence {
+                ui_spec: None,
                 rel_path: "output.bin".into(),
                 abs_path: workspace.path().join("output.bin"),
                 moved_from: None,

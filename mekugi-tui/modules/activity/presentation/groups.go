@@ -136,7 +136,7 @@ func EditRun(values []Value) (Value, int) {
 
 func joinsEdit(first, next Value) bool {
 	settled := func(b Value) bool {
-		return b.EditOperation() && len(b.Members) == 0 && !b.Running && !b.Pending && !b.Requested && !b.Skipped &&
+		return b.UISpec == nil && b.EditOperation() && len(b.Members) == 0 && !b.Running && !b.Pending && !b.Requested && !b.Skipped &&
 			!b.Segment && !b.Effect && b.Hook == nil && b.EditOutcome == "" && !b.FailedOutcome() && b.EditHeading() == "Edited"
 	}
 	update := func(b Value) bool {

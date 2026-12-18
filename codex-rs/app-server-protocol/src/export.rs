@@ -248,6 +248,8 @@ pub fn generate_json_with_experimental(out_dir: &Path, experimental_api: bool) -
         out_dir,
         "v2::ModelProviderError",
     )?);
+    // One standalone canonical catalog; RPC envelopes describe only its stable shape.
+    write_json_schema::<crate::UiSpec>(out_dir, "v2::UiSpec")?;
     schemas.extend(export_client_param_schemas(out_dir)?);
     schemas.extend(export_client_response_schemas(out_dir, experimental_api)?);
     schemas.extend(export_server_param_schemas(out_dir)?);

@@ -1,5 +1,21 @@
 # Edit evidence
 
+## Inline edit presentation
+
+An exact `thread/changes/read` receipt (`receiptItemIds`) can expose optional
+`uiSpec` from the same retained file evidence. Clients obtain the card from
+that receipt after live completion, reconnect or history paging. Saved Diff
+catalogs, original patch reads and rewind do not consume the preview; the
+original capture remains inspectable with the same IDs. No new event or store
+is needed.
+
+The flat, literal catalog is defined by the generated
+[UiSpec contract](../../codex-rs/app-server-protocol/schema/json/v2/UiSpec.json).
+Endpoints describe the small envelope; Rust validates known catalog props and
+drops invalid or oversized previews without hiding the edit. Renderers fall
+back to the supplied summary or an unsupported-content label for unfamiliar
+types. This transport does not add a producer or model tool.
+
 ## Execution and review
 
 Agent filesystem calls and qualifying agent shell runs publish verified

@@ -1904,7 +1904,10 @@ func TestDirectNativeCompletedFileChangeUsesItsRetainedReceipt(t *testing.T) {
 				"itemId": "fs-call", "sourceKind": "AgentFs", "workspace": "/tmp/ws",
 			}},
 			"files": []map[string]any{
-				{"absolutePath": paths[0], "scope": "external", "changeIds": []string{"amber1"}, "status": "M", "additions": 2, "deletions": 1},
+				{"absolutePath": paths[0], "scope": "external", "changeIds": []string{"amber1"}, "status": "M", "additions": 2, "deletions": 1,
+					"uiSpec": map[string]any{"version": 1, "root": "note", "elements": map[string]any{
+						"note": map[string]any{"type": "Text", "props": map[string]any{"body": "Retained preview"}},
+					}}},
 				{"absolutePath": paths[1], "scope": "ephemeral", "changeIds": []string{"amber1"}, "status": "A", "additions": 1},
 			},
 		}
@@ -1925,6 +1928,9 @@ func TestDirectNativeCompletedFileChangeUsesItsRetainedReceipt(t *testing.T) {
 		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && len(ev.Frame.Main.Entries[0].Values) == 2
 	})
 	values := ev.Frame.Main.Entries[0].Values
+	if spec := values[0].UISpec; spec == nil || spec.Elements[spec.Root].Props.Body != "Retained preview" || values[1].UISpec != nil {
+		t.Fatal("retained preview was missing or attached to the neighboring edit")
+	}
 	for i, count := range []string{" +2 -1", " +1 -0"} {
 		if edit := values[i]; edit.Path != paths[i] || !strings.HasSuffix(edit.Label, count) || edit.Effect || edit.GitCaptureID != "" {
 			t.Fatalf("wrong authored edit receipt: %+v", edit)

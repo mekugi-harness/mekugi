@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	shared "github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	activitymodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
@@ -33,6 +34,15 @@ func TestUISnapshotConversationCoalescesSameFileEdits(t *testing.T) {
 	v.Clock = func() time.Time { return now }
 	failed := fileChangeEntry(8, "Edit", "", "fs_call.rs", 0, 0)
 	failed.Values[0].Label, failed.Values[0].EditOutcome, failed.Values[0].Effect = presentation.SourceCode("fs_call.rs"), "failed", true
+	primary := fileChangeEntry(9, "Edit", diffmodel.ReviewUpdate, "release.json", 1, 1)
+	primary.Values[0].UISpec = &shared.UISpec{Version: 1, Root: "grid", Elements: map[string]shared.UIElement{
+		"grid": {Type: "Table", Props: shared.UIProps{Columns: []string{"Stage", "Result"},
+			Rows: []shared.UIRow{{Cells: []string{"試験", "Waiting for deployment"}}}}},
+	}}
+	fallback := fileChangeEntry(10, "Edit", diffmodel.ReviewUpdate, "release.json", 2, 1)
+	fallback.Values[0].UISpec = &shared.UISpec{Version: 1, Root: "figure", FallbackText: "Release diagram", Elements: map[string]shared.UIElement{
+		"figure": {Type: "FutureFigure"},
+	}}
 	entries := []presentation.Entry{
 		{Seq: 1, Agent: "You", Kind: "user", Text: "Wire the fs calls", Observed: now},
 		fileChangeEntry(2, "Create", diffmodel.ReviewAdd, "new.go", 9, 0),
@@ -42,6 +52,8 @@ func TestUISnapshotConversationCoalescesSameFileEdits(t *testing.T) {
 		fileChangeEntry(6, "Edit", diffmodel.ReviewUpdate, "mod.rs", 1, 0),
 		fileChangeEntry(7, "Edit", diffmodel.ReviewUpdate, "fs_call.rs", 7, 0),
 		failed,
+		primary,
+		fallback,
 	}
 	v.Update(&presentation.Publication{Entries: entries}, Display{})
 	feed := v.RenderConversation(100)
@@ -63,7 +75,7 @@ func TestUISnapshotConversationCoalescesSameFileEdits(t *testing.T) {
 		}
 		got = append(got, sources)
 	}
-	want := [][]uint64{{2, 3}, {4, 5}, {6}, {7}, {8}}
+	want := [][]uint64{{2, 3}, {4, 5}, {6}, {7}, {8}, {9}, {10}}
 	if !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("coalesced members = %v, want %v", got, want)
 	}

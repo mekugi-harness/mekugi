@@ -3584,7 +3584,7 @@
         "id": "conversation_coalesced_edits",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/conversation_coalesced_edits.txt",
-        "snapshotHash": "2762f37453a74d8e1f177be5977bb5c8cf30659429cb14af94f269ea2c72dd0c",
+        "snapshotHash": "743d8ff2062212c62169d4e71bf8d82e596a3b3a6a22a5cd5811bd6e966bbd06",
         "fixture": "TestUISnapshotConversationCoalescesSameFileEdits",
         "columns": 100,
         "rows": [
@@ -3593,8 +3593,13 @@
           "\u001b[2m├ \u001b[22m\u001b[38;5;114m\u001b[1mAdded\u001b[0m  \u001b[1mnew.go\u001b[22m \u001b[38;5;114m+11\u001b[39m \u001b[38;5;203m-1\u001b[39m \u001b[2m×2\u001b[22m",
           "\u001b[2m├ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mfs_call.rs\u001b[22m \u001b[38;5;114m+4\u001b[39m \u001b[38;5;203m-1\u001b[39m \u001b[2m×2\u001b[22m",
           "\u001b[2m├ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mmod.rs\u001b[22m \u001b[38;5;114m+1\u001b[39m",
-          "\u001b[2m└ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mfs_call.rs\u001b[22m \u001b[38;5;114m+7\u001b[39m",
-          "\u001b[2m  \u001b[22m  \u001b[38;5;203m\u001b[1mEdit\u001b[0m   \u001b[1mfs_call.rs\u001b[22m \u001b[2m· \u001b[22m\u001b[38;5;203mfailed\u001b[0m"
+          "\u001b[2m├ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mfs_call.rs\u001b[22m \u001b[38;5;114m+7\u001b[39m",
+          "\u001b[2m│ \u001b[22m  \u001b[38;5;203m\u001b[1mEdit\u001b[0m   \u001b[1mfs_call.rs\u001b[22m \u001b[2m· \u001b[22m\u001b[38;5;203mfailed\u001b[0m",
+          "\u001b[2m├ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mrelease.json\u001b[22m \u001b[38;5;114m+1\u001b[39m \u001b[38;5;203m-1\u001b[39m",
+          "\u001b[2m│ \u001b[22m  \u001b[38;5;75mStage │ Result\u001b[0m",
+          "\u001b[2m│ \u001b[22m  試験  │ Waiting for deployment",
+          "\u001b[2m└ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[1mrelease.json\u001b[22m \u001b[38;5;114m+2\u001b[39m \u001b[38;5;203m-1\u001b[39m",
+          "\u001b[2m  \u001b[22m  \u001b[38;5;75m[WebUI]\u001b[0m Release diagram"
         ]
       },
       {

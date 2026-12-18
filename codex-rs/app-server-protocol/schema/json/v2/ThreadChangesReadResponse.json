@@ -102,6 +102,55 @@
         "status": {
           "type": "string"
         },
+        "uiSpec": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Flat json-render spec. Children reference keys in `elements`, not nested nodes. State is opaque data; a client that cannot render falls back to text.",
+              "properties": {
+                "elements": {
+                  "additionalProperties": {
+                    "$ref": "#/definitions/UiWireElement"
+                  },
+                  "type": "object"
+                },
+                "fallbackText": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "root": {
+                  "type": "string"
+                },
+                "state": {
+                  "additionalProperties": true,
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "description": "Version 1 uses the core catalog. Clients fall back for other versions.",
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "elements",
+                "root",
+                "version"
+              ],
+              "title": "UiSpec",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Supplemental presentation of this capture. The raw diff remains authoritative."
+        },
         "unifiedDiff": {
           "type": "string"
         }
@@ -182,6 +231,32 @@
         "threadId",
         "turnId",
         "workspace"
+      ],
+      "type": "object"
+    },
+    "UiWireElement": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "props": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "props",
+        "type"
       ],
       "type": "object"
     }

@@ -517,6 +517,7 @@ fn staged_endpoints_roundtrip_bytes_across_chunk_boundaries() {
             .record_evidence(
                 test_metadata(&f.ws, "t1", &format!("c{n}"), ChangeSourceKind::AgentFs),
                 vec![crate::FileEvidence {
+                    ui_spec: None,
                     abs_path: f.ws.join(&rel_path),
                     rel_path,
                     moved_from: None,
@@ -557,6 +558,7 @@ fn incomplete_records_preserve_unknown_endpoints_without_inventing_additions() {
         .record_evidence(
             metadata,
             vec![crate::FileEvidence {
+                ui_spec: None,
                 abs_path: f.ws.join("file"),
                 rel_path: "file".into(),
                 moved_from: None,
@@ -599,6 +601,7 @@ fn unpublished_staged_blobs_cannot_publish_missing_or_corrupt_dependencies() {
         f.store.record_evidence(
             test_metadata(&f.ws, "t1", "shell", ChangeSourceKind::GitShell),
             vec![crate::FileEvidence {
+                ui_spec: None,
                 abs_path: f.ws.join("file"),
                 rel_path: "file".into(),
                 moved_from: None,
@@ -1093,6 +1096,7 @@ fn compose_diff_emits_git_mode_headers_and_preserves_non_git_entry_headers() {
     let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
     let ev =
         |path: &str, before: FileState, after: FileState, coverage: CoverageStatus| FileEvidence {
+            ui_spec: None,
             rel_path: path.into(),
             abs_path: f.ws.join(path),
             moved_from: None,

@@ -2874,6 +2874,11 @@ pub struct ThreadChangeCatalogState {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadChangeFileDiff {
+    /// Supplemental presentation of this capture. The raw diff remains authoritative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ui_spec::retained_ui_schema")]
+    #[ts(optional)]
+    pub ui_spec: Option<super::UiSpec>,
     /// Present only on catalog reads; no snapshot content was read to produce this row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

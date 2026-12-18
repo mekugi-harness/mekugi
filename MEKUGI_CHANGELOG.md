@@ -125,6 +125,9 @@ git diff rust-v0.173.0 HEAD
   `commandExecution` `Read` item with workspace-relative paths when inside the
   working directory (absolute otherwise) and no file contents. Incomplete
   evidence is not undo data.
+- Exact edit receipts can include an optional versioned `uiSpec` alongside
+  retained per-file evidence. Existing clients can ignore it; capture identity,
+  raw patches and rewind behavior are unchanged.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`, the root session's store at
   `$CODEX_HOME/change-history/<session-id>`, so receipts and rewind captures
   survive reboots. A root thread's store is removed when it is archived or

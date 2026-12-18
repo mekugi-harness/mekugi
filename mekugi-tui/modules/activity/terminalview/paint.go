@@ -327,6 +327,9 @@ func (p *Painter) Block(block Block, width int) []string {
 		return liveActivityIndent(p.Block(block, width-2), "  ")
 	}
 	lines := p.blockRows(block, width)
+	if block.UISpec != nil {
+		lines = append(lines, p.inlineUI(block.UISpec, width, block.Expanded)...)
+	}
 	compact := block.compactSingleLine()
 	// A single Ran row leaves its timing to follow the notes below.
 	ranSingle := block.Verb == "Run" && len(lines) == 1

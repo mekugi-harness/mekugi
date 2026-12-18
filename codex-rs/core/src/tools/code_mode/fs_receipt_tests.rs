@@ -351,6 +351,7 @@ fn standalone_reads_dedupe_normalize_and_suppress_mutated_or_noop_writes() {
                 summary: None,
             },
             vec![FileEvidence {
+                ui_spec: None,
                 abs_path: b,
                 rel_path: "sub/b.txt".into(),
                 moved_from: None,

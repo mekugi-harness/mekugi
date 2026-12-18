@@ -1246,6 +1246,7 @@ function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, comman
             ? "Move"
             : "Edit",
     path: file.movedFrom ? `${workspacePath(file.movedFrom, workspace)} => ${path}` : path,
+    ...(file.uiSpec && { uiSpec: file.uiSpec }),
     effect: command || undefined,
     label:
       file.additions >= 0 && file.deletions >= 0

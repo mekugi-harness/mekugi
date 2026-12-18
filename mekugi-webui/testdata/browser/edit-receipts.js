@@ -12,6 +12,12 @@ async (page) => {
       changeIds: ["c" + sequence], isBinary: false },
   });
   const receipts = [receipt("kept", "t1", "src/kept.go", 1), receipt("live", "t2", "src/live.go", 2)];
+  receipts[0].file.uiSpec = { version: 1, root: "card", elements: {
+    card: { type: "Card", props: { title: "Retained preview" }, children: ["text"] },
+    text: { type: "Text", props: { body: "Captured proof" } },
+  } };
+  receipts[1].file.uiSpec = { version: 1, root: "future",
+    elements: { future: { type: "FutureFigure", props: {} } }, fallbackText: "Figure summary" };
   const hydrated = { id: "t1", status: "completed", items: [
     { type: "userMessage", id: "u1", content: [{ type: "text", text: "Edit files", text_elements: [] }] },
     edit("kept"), edit("lost"),
@@ -54,11 +60,13 @@ async (page) => {
   const tools = page.locator('[data-kind="tool"]');
   const rows = async () => (await tools.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
   await page.getByText("src/kept.go").waitFor();
+  await tools.getByText("Captured proof", { exact: true }).waitFor();
 
   notify("turn/started", { threadId: thread.id, turn: { id: "t2", status: "inProgress", items: [] } });
   notify("item/completed", { threadId: thread.id, turnId: "t2", item: edit("live") });
   notify("item/completed", { threadId: thread.id, turnId: "t2", item: edit("gone") });
   await page.getByText("src/live.go").waitFor();
+  await tools.getByText("Figure summary", { exact: true }).waitFor();
   // Let any late placeholder render before asserting its absence.
   await page.waitForTimeout(300);
   const shown = await rows();
