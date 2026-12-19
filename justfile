@@ -61,6 +61,13 @@ harbor-bundle *args:
     {{ go_bin }}
     "$HOME/.cache/mekugi-harbor/venv/bin/mekugi-harbor" bundle --runtime-dir "$dir" --output "$HOME/.cache/mekugi-harbor/runtime.tar.gz" "$@"
 
+# Check the Harbor adapter and bundle on Linux without Docker or a login.
+harbor-test:
+    {{ just }} _test-env env -u MEKUGI_HARBOR_DOCKER_TEST LITELLM_LOCAL_MODEL_COST_MAP=True \
+        uv run --isolated --no-project --python 3.12 \
+        --with-editable './benchmarks/harbor[bundle]' --with pytest==9.1.1 \
+        python -m pytest -q -rs benchmarks/harbor/tests/test_integration.py
+
 workspace-check:
     {{ workspace }} check
 

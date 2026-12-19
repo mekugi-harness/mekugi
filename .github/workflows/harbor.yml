@@ -1,0 +1,49 @@
+name: Harbor
+
+on:
+  push:
+    branches: [main]
+    paths: &harbor-paths
+      - benchmarks/harbor/**
+      - justfile
+      - go.mod
+      - go.sum
+      - mekugi-tui/apps/mekugi/cmd/mekugi/**
+      - mekugi-tui/apps/mekugi/internal/launch/**
+      - mekugi-tui/apps/mekugi/internal/headless/**
+      - runtime/**
+      - codex-rs/app-server/Cargo.toml
+      - codex-rs/code-mode-host/Cargo.toml
+      - codex-rs/models-manager/models.json
+      - install.sh
+      - .github/scripts/native-cargo.sh
+      - .github/workflows/release.yml
+      - .github/workflows/harbor.yml
+  pull_request:
+    branches: [main]
+    paths: *harbor-paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2.87.21
+        with:
+          tool: just@1.51.0
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.5"
+          checksum: "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
+          github-token: ""
+          enable-cache: false
+      - run: just harbor-test

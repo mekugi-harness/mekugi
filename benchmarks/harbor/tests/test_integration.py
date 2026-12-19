@@ -1,15 +1,20 @@
 """Offline tests: synthetic credentials only, and the real Harbor Docker lifecycle."""
+import asyncio
 import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
+from mekugi_harbor import agent
 from mekugi_harbor.agent import subscription_file
 from mekugi_harbor.bundle import inspect_bundle, FILES
 from mekugi_harbor.cli import task_filter
@@ -68,6 +73,117 @@ ROLLOUT
         with tarfile.open(path, "w:gz") as a:
             for f in stage.iterdir():
                 a.add(f, arcname=f.name)
+
+
+def test_headless_command(tmp_path, monkeypatch):
+    login = tmp_path / "login.json"
+    login.write_text('{"auth_mode":"chatgpt","tokens":{}}')
+    login.chmod(0o600)
+    bundle = tmp_path / "runtime.tar.gz"
+    fixture_bundle(bundle)
+    prompt = "  Literal '$HOME' and $(false)\nsecond line\n"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(agent, "REMOTE_HOME", ".")
+    monkeypatch.setattr(agent, "REMOTE_PROMPT", "instruction.txt")
+    monkeypatch.setattr(agent, "REMOTE_RUNTIME", ".")
+
+    # Run the adapter's launch shell locally. Mock Docker and privileged operations.
+    recorder = tmp_path / "mekugi"
+    recorder.write_text(r"""#!/bin/sh
+set -eu
+test -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}${OPENAI_BASE_URL:-}${OPENAI_API_BASE:-}"
+printf '%s\0' "$@" > args
+cat > prompt
+""")
+    recorder.chmod(0o755)
+
+    def launch(command, env):
+        overrides = dict.fromkeys(
+            ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"), "fixture"
+        )
+        result = subprocess.run(["sh", "-c", command], env={**os.environ, **env, **overrides})
+        return SimpleNamespace(return_code=result.returncode)
+
+    environment = Mock(spec=agent.DockerEnvironment, default_user=None)
+    environment.upload_file.side_effect = shutil.copyfile
+    environment.exec.side_effect = launch
+    with patch.dict(os.environ, {"HOME": str(tmp_path), "PATH": os.defpath,
+                                 "LITELLM_LOCAL_MODEL_COST_MAP": "True"}, clear=True):
+        runner = agent.MekugiAgent(
+            model_name="openai/gpt-6.2-sol", logs_dir=tmp_path, environment_logs_dir=tmp_path,
+            login_file=str(login), runtime_bundle=str(bundle),
+        )
+        runner._ensure_agent_owned_dir = AsyncMock(return_value=("0", "0"))
+        runner.exec_as_root = AsyncMock()
+        runner.exec_as_agent = AsyncMock()
+        asyncio.run(runner.run(prompt, environment, agent.AgentContext()))
+
+    args = Path("args").read_text().removesuffix("\0").split("\0")
+    assert args == ["codex", "headless", "--yolo", "-m", "gpt-6.2-sol",
+                    "-c", 'model_reasoning_effort="max"']
+    assert Path("prompt").read_text() == prompt
+
+    # Replay those exact arguments through the checkout's client. Stop at initialize.
+    client = tmp_path / "client"
+    subprocess.run(["go", "build", "-trimpath", "-o", client,
+                    "./mekugi-tui/apps/mekugi/cmd/mekugi"], cwd=ROOT.parents[2], check=True)
+    server = tmp_path / "mekugi-app-server"
+    server.write_text(r"""#!/bin/sh
+printf '%s\n' "$@" > server-args
+read -r request
+printf '%s\n' "$request" > request.json
+""")
+    server.chmod(0o755)
+    subprocess.run([client, *args], input=prompt, text=True, timeout=15,
+                   env={"PATH": str(tmp_path), "HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    assert json.loads(Path("request.json").read_text())["method"] == "initialize"
+    native = Path("server-args").read_text().splitlines()
+    config = {value for flag, value in zip(native, native[1:]) if flag == "-c"}
+    assert {'model="gpt-6.2-sol"', 'model_reasoning_effort="max"',
+            'approval_policy="never"', 'sandbox_mode="danger-full-access"'} <= config
+
+
+def test_linux_bundle(tmp_path):
+    runtime = tmp_path / "go root" / "bin"
+    runtime.mkdir(parents=True)
+    binaries = ["mekugi", "mekugi-app-server", "codex-code-mode-host"]
+    for binary in binaries:
+        shutil.copy("/usr/bin/printf", runtime / binary)
+    (runtime / "mekugi-models.json").write_text("{}\n")
+    originals = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in runtime.iterdir()}
+    (runtime / "unrelated").touch()
+
+    # Exercise the installed entry point and just's default output under a disposable HOME.
+    cache = tmp_path / ".cache/mekugi-harbor"
+    (cache / "venv/bin").mkdir(parents=True)
+    (cache / "venv/bin/mekugi-harbor").symlink_to(Path(sys.executable).with_name("mekugi-harbor"))
+    env = dict(os.environ, HOME=str(tmp_path), GOBIN=str(runtime))
+    command = ["just", "harbor-bundle", "--source-revision", "fixture"]
+    subprocess.run(command, env=env, check=True)
+    bundle = cache / "runtime.tar.gz"
+    manifest = inspect_bundle(bundle)
+    assert manifest["source_revision"] == "fixture"
+    assert manifest["original_sha256"] == originals
+    assert "lib/libc.so.6" in manifest["files"]
+    with tarfile.open(bundle) as archive:
+        archive.extractall(tmp_path / "stage", filter="data")
+    for binary in binaries:
+        path = tmp_path / "stage" / binary
+        assert os.access(path, os.X_OK)
+        loader = subprocess.check_output(["patchelf", "--print-interpreter", path], text=True).strip()
+        rpath = subprocess.check_output(["patchelf", "--print-rpath", path], text=True).strip()
+        assert rpath == "/installed-agent/mekugi-runtime/lib"
+        assert loader == f"{rpath}/{Path(loader).name}"
+        assert f"lib/{Path(loader).name}" in manifest["files"]
+
+    # With GOBIN unset, the wrapper must find the same directory via the first GOPATH.
+    env.pop("GOBIN")
+    env["GOPATH"] = f"{runtime.parent}:{tmp_path}/other"
+    (runtime / "codex-code-mode-host").unlink()
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "codex-code-mode-host" in result.stderr
+    assert inspect_bundle(bundle) == manifest
 
 
 class AdapterTests(unittest.TestCase):

@@ -8,6 +8,8 @@
   formatting job installs uv only if the image lacks the pinned version.
   If `scripts/uv.lock` is newer than the image, uv can fetch the locked wheel.
 - `sandbox-kit.yml` checks and packages the sandbox kit.
+- `harbor.yml` runs [Harbor checks](../../benchmarks/harbor/README.md#offline-validation)
+  on Linux for adapter, CLI and runtime packaging changes.
 
 Native archive reuse and native test reuse are independent. Test-only changes
 rerun the suite without invalidating the package. Passing native test receipts

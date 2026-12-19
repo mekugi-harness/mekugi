@@ -139,8 +139,21 @@ credentials or unreviewed private transcripts.
 
 ## Offline validation
 
+Run `just harbor-test` from the repository root on glibc-based Linux with
+Go, just, uv and ldd on your path. The bundle test uses a dynamically
+linked `/usr/bin/printf`. CI runs the same check. The first run may
+download Python 3.12 and dependencies.
+
+The tests check the adapter's headless command and bundle with a temporary
+Go client, a fake app-server and local ELF fixtures. They need no login,
+installed Mekugi runtime or Docker daemon.
+Expect pytest to skip the Docker test even if its opt-in variable is set.
+
+To include the separate Docker lifecycle check, use the environment from
+[Install](#install) and run this from `benchmarks/harbor` with local Docker.
+
 ```bash
-MEKUGI_HARBOR_DOCKER_TEST=1 \
+LITELLM_LOCAL_MODEL_COST_MAP=True MEKUGI_HARBOR_DOCKER_TEST=1 \
   "$HOME/.cache/mekugi-harbor/venv/bin/python" -m unittest discover -s tests -v
 ```
 
