@@ -1,0 +1,4 @@
+Transcription models
+Pocket                  │ Studio                  │ Archive
+1 GB                    │ 3 GB                    │ 6 GB
+Best for: Notes         │ Best for: Interviews    │ Best for: Long sessions
