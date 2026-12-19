@@ -14,7 +14,10 @@ export default mergeConfig(
         enabled: true,
         headless: true,
         provider: playwright({ launchOptions: { channel: "chromium" } }),
-        instances: [{ browser: "chromium" }],
+        instances: [
+          { browser: "chromium" },
+          { browser: "chromium", name: "story-matrix", include: ["test/story-matrix.ts"] },
+        ],
       },
     },
   }),
