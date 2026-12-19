@@ -271,13 +271,20 @@ func (w *nativeAppServerWire) readLoop() {
 }
 
 func (w *nativeAppServerWire) writeJSON(ctx context.Context, payload any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
-	return w.conn.Write(ctx, websocket.MessageText, data)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// coder/websocket closes the connection if Write's context is canceled mid-write.
+	return w.conn.Write(w.ctx, websocket.MessageText, data)
 }
 
 func (w *nativeAppServerWire) Call(ctx context.Context, method string, params any, out any) error {
