@@ -546,7 +546,6 @@ export type Preview = {
   Files: Array<ReviewFile>;
   Complete?: boolean;
   Settling?: boolean;
-  Revision?: number;
   SavedPath?: string;
   Status: string;
   Footer?: string;

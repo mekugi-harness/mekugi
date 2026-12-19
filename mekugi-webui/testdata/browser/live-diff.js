@@ -7,6 +7,7 @@ async (page) => {
     turns: [],
   };
   const turn = { id: "preview-turn", status: "inProgress", items: [] };
+  const child = { ...thread, id: "child-thread", parentThreadId: thread.id, agentNickname: "Helper" };
   const previousTurn = {
     id: "previous-turn",
     status: "completed",
@@ -30,14 +31,14 @@ async (page) => {
     notify("item/codeMode/inputDelta", { turnId, callId, offset, delta });
     offset += delta.length;
   };
-  const patch = (changes) =>
-    notify("item/fileChange/patchUpdated", { turnId, itemId: callId, changes });
-  const frame = (mode, count) => patch([{
+  const patch = (changes, params) =>
+    notify("item/fileChange/patchUpdated", { turnId, itemId: callId, changes, ...params });
+  const frame = (mode, count, params) => patch([{
     path: "settings.ini",
     kind: { type: "update", move_path: null },
     diff: `@@ -1,3 +1,3 @@\n-mode=off\n+mode=${mode}\n workers=2\n` +
       (count ? `-count=0\n+count=${count}\n` : " count=0\n"),
-  }]);
+  }], params);
 
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
@@ -73,7 +74,7 @@ async (page) => {
           send({ data: [{ id: "read-only", allowed: true }] });
           break;
         case "thread/subtree/list":
-          send({ data: [thread] });
+          send({ data: [thread, child] });
           break;
         case "thread/turns/list":
           send({ data: [previousTurn] });
@@ -269,14 +270,100 @@ async (page) => {
     throw new Error("The preview must not offer a Saved Diff link");
   }
 
-  // Withdraw using only patchUpdated. Turn completion is a separate event.
+  const writing = await live.ariaSnapshot();
+  // Freeze the clock so even a short hold on an explicit withdrawal fails.
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   await interrupt.click();
   await live.waitFor({ state: "hidden", timeout: 5000 });
   notify("turn/completed", { turn: { ...turn, status: "interrupted" } });
   await interrupt.waitFor({ state: "hidden" });
 
   await expectUnchanged();
+  const next = { ...turn, id: "next" };
+  notify("turn/started", { turn: next });
+  await interrupt.waitFor();
+
+  const current = { turnId: next.id };
+  const done = { ...current, complete: true };
+  const helper = { ...current, threadId: child.id };
+  notify("turn/started", { threadId: child.id, turn: next });
+  frame("grow", 1, current);
+  await live.getByText("mode=grow", { exact: true }).waitFor();
+  // Neither another call nor an unseen child with identical turn and call IDs
+  // can borrow the visible card. The previous turn also reused this call ID.
+  frame("unseen", 1, { ...done, itemId: "other" });
+  frame("wrong-thread", 1, { ...done, threadId: child.id });
+  frame("wrong-turn", 1, { complete: true });
+  frame("grown", 2, done);
+  await live.getByText("done", { exact: true }).waitFor();
+  const onlyCompleted = async () => {
+    if (await live.getByRole("article").count() !== 1 ||
+        !await live.getByText("mode=grown", { exact: true }).isVisible() ||
+        !await live.getByText("done", { exact: true }).isVisible()) {
+      throw new Error("Expected only the completed draft: " + await live.allInnerTexts());
+    }
+  };
+  await onlyCompleted();
+  const held = await live.ariaSnapshot();
+  await page.clock.runFor(750);
+  frame("repeat", 3, done);
+  frame("child", 1, helper);
+  await live.getByText("mode=child", { exact: true }).waitFor();
+  await live.getByText("Helper", { exact: true }).waitFor();
+  // Missing a final patch on interruption must remove the child immediately.
+  notify("turn/completed", { threadId: child.id, turn: { ...next, status: "interrupted" } });
+  notify("turn/completed", { turn: { ...next, status: "completed" } });
+  await interrupt.waitFor({ state: "hidden" });
+  await onlyCompleted();
+  // Starting another turn also must leave the original deadline intact.
+  const last = { ...turn, id: "hidden" };
+  notify("turn/started", { turn: last });
+  await interrupt.waitFor();
+  await page.clock.runFor(749);
+  await onlyCompleted();
+  await page.clock.runFor(1);
+  if (await live.count()) throw new Error("Repeated completion extended the 1.5 second hold");
+
+  frame("hide", 1, { turnId: last.id });
+  await live.getByRole("button", { name: "Hide Live Diff" }).click();
+  frame("hidden", 2, { turnId: last.id, complete: true });
+  const display = page.getByRole("button", { name: "Display settings" });
+  await display.click();
+  if (await live.count()) throw new Error("Completing a hidden preview reopened Live Diff");
+  const toggle = page.getByRole("switch", { name: "Live Diff" });
+  await toggle.click();
+  frame("while-off", 1, { turnId: last.id, itemId: "off" });
+  frame("finished-off", 2, { turnId: last.id, itemId: "off", complete: true });
+  notify("turn/completed", { turn: { ...last, status: "completed" } });
+  await interrupt.waitFor({ state: "hidden" });
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  if (await live.count()) throw new Error("Enabling Live Diff replayed a completed draft");
+  await expectUnchanged();
   if (changeReads.some(({ itemId }) => itemId === callId) || fileReads.length) {
     throw new Error("The browser requested saved or workspace data for a provisional call");
   }
+
+  // The native stream has input and receipts but no patch for these operations.
+  const quiet = { ...turn, id: "no-partial" };
+  notify("turn/started", { turn: quiet });
+  await interrupt.waitFor();
+  for (const [callId, delta] of [
+    ["shell", 'await tools.exec_command({cmd:"check"})'],
+    ["rename", 'await fs.rename("draft.new", "draft")'],
+    ["one-shot", 'await fs.writeFile("settings.ini", "mode=on")'],
+  ]) {
+    notify("item/codeMode/inputDelta", { turnId: quiet.id, callId, offset: 0, delta });
+    const id = callId + "-receipt";
+    const item = callId === "shell"
+      ? { id, type: "commandExecution", status: "completed", command: "check", exitCode: 0 }
+      : { id, type: "fileChange", status: "completed", changes: [] };
+    notify("item/completed", { turnId: quiet.id, item });
+  }
+  notify("turn/completed", { turn: { ...quiet, status: "completed" } });
+  await interrupt.waitFor({ state: "hidden" });
+  if (await live.count()) throw new Error("A receipt or source delta opened Live Diff");
+  return "Writing\n" + writing + "\n\nCompleted\n" + held + "\n";
 }

@@ -1988,13 +1988,14 @@ test("live edits follow patch notifications independently of saved changes", asy
   await stream.refresh();
   const turn = { id: "turn-1", status: "inProgress", itemsView: "full", items: [] };
   machine.emitNotification({ method: "turn/started", params: { threadId: "t1", turn } });
-  const patch = (threadId, text) =>
+  const patch = (threadId, text, complete) =>
     machine.emitNotification({
       method: "item/fileChange/patchUpdated",
       params: {
         threadId,
         turnId: turn.id,
         itemId: "patch-1",
+        complete,
         changes: [{ path: "live.txt", kind: { type: "add" }, diff: text }],
       },
     });
@@ -2010,6 +2011,8 @@ test("live edits follow patch notifications independently of saved changes", asy
     stream.review.files.map((file) => file.path),
     ["saved.txt"],
   );
+  patch("t1", "final\n", true);
+  assert.equal(stream.live[0].Complete, true);
   machine.emitNotification({
     method: "item/completed",
     params: {
@@ -2021,7 +2024,7 @@ test("live edits follow patch notifications independently of saved changes", asy
   patch("t1", "after patch finished\n");
   assert.equal(stream.live[0].Settling, true);
   assert.equal(stream.live[0].SavedPath, undefined);
-  assert.match(stream.live[0].Files[0].Diff, /latest/);
+  assert.match(stream.live[0].Files[0].Diff, /final/);
   finishRead({
     changes: [{ threadId: "t1", itemId: "patch-1", turnId: turn.id }],
     files: [{ absolutePath: "/repo/live.txt", unifiedDiff: "@@ -0 +1 @@\n+retained" }],
@@ -2029,13 +2032,13 @@ test("live edits follow patch notifications independently of saved changes", asy
   await new Promise(setImmediate);
   assert.equal(stream.live[0].Complete, true);
   assert.equal(stream.live[0].SavedPath, "/repo/live.txt");
-  assert.match(stream.live[0].Files[0].Diff, /retained/);
+  assert.match(stream.live[0].Files[0].Diff, /final/);
   machine.emitNotification({
     method: "turn/completed",
     params: { threadId: "t1", turn: { ...turn, status: "completed" } },
   });
   patch("t1", "+cached too late");
-  assert.match(stream.live[0].Files[0].Diff, /retained/);
+  assert.match(stream.live[0].Files[0].Diff, /final/);
   stream.close();
 });
 
@@ -2234,103 +2237,65 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
 
 test("patch updates withdraw, reopen and settle completed previews", async () => {
   const main = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
-  const empty = { changes: [], files: [] };
+  const turn = { id: "turn-1", status: "inProgress", items: [] };
+  const request = { threadId: main.id, turnId: turn.id, itemId: "external" };
   const machine = fakeMachine({
     "thread/resume": () => ({ thread: main }),
     "thread/subtree/list": () => ({ data: [main] }),
-    "thread/changes/read": ({ itemId, includeExternal }) => {
-      if (itemId === "external" && includeExternal)
-        return {
-          changes: [{ threadId: main.id, turnId: "turn-1", itemId }],
-          files: [
-            {
-              path: "/outside/note",
-              scope: "external",
-              changeIds: ["amber1"],
-              status: "A",
-              unifiedDiff: "@@ -0,0 +1 @@\n+note\n",
-              additions: 1,
-              deletions: 0,
-            },
-          ],
-        };
-      if (itemId === "complete-call") {
-        return {
-          files: [
-            {
-              path: "done.txt",
-              absolutePath: "/repo/done.txt",
-              status: "A",
-              unifiedDiff: "@@ -0,0 +1,2 @@\n+done\n+more\n",
-              additions: 2,
-              deletions: 0,
-              scope: "workspace",
-            },
-          ],
-          changes: [{ threadId: main.id, turnId: "turn-1", itemId: "complete-call" }],
-        };
-      }
-      return empty;
-    },
+    "thread/changes/read": ({ itemId, includeExternal }) =>
+      itemId === request.itemId && includeExternal
+        ? {
+            changes: [request],
+            files: [
+              {
+                path: "/outside/note",
+                scope: "external",
+                changeIds: ["amber1"],
+                status: "A",
+                unifiedDiff: "@@ -0,0 +1 @@\n+saved\n",
+                additions: 1,
+                deletions: 0,
+              },
+            ],
+          }
+        : { changes: [], files: [] },
   });
   const stream = new Stream();
   stream.connect(main.id, machine);
-  await new Promise(setImmediate);
-  const find = ({ itemId }) => stream.live.find((edit) => edit.ID.includes(itemId));
-  machine.emitNotification({
-    method: "turn/started",
-    params: { threadId: main.id, turn: { id: "turn-1", status: "inProgress", items: [] } },
-  });
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "retracted-call",
-      changes: [{ path: "/repo/tmp.txt", kind: { type: "add" }, diff: "hello\n" }],
-    },
-  });
-  assert.equal(find({ itemId: "retracted-call" })?.Files.length, 1);
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "retracted-call",
-      changes: [],
-    },
-  });
-  assert.equal(find({ itemId: "retracted-call" })?.Withdrawn, true);
-  assert.deepEqual(find({ itemId: "retracted-call" })?.Files, []);
+  await stream.refresh();
+  machine.emitNotification({ method: "turn/started", params: { threadId: main.id, turn } });
+  const patch = (diff, complete) =>
+    machine.emitNotification({
+      method: "item/fileChange/patchUpdated",
+      params: {
+        ...request,
+        complete,
+        changes: diff ? [{ path: "/outside/note", kind: { type: "add" }, diff }] : [],
+      },
+    });
+  patch("completed only", true);
+  assert.deepEqual(stream.live, []);
+  patch("start");
+  assert.equal(stream.live[0].Files[0].Path, "/outside/note");
+  patch("");
+  patch("late completion", true);
+  assert.equal(stream.live[0].Withdrawn, true);
+  assert.deepEqual(stream.live[0].Files, []);
+  patch("new draft");
+  assert.match(stream.live[0].Files[0].Diff, /new draft/);
+  patch("note", true);
+  patch("repeated", true);
+  patch("late draft");
+  assert.equal(stream.live[0].Complete, true);
+  assert.match(stream.live[0].Files[0].Diff, /note/);
 
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "complete-call",
-      complete: true,
-      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\n" }],
-    },
-  });
-  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "external",
-      complete: true,
-      changes: [{ path: "/outside/note", kind: { type: "add" }, diff: "note" }],
-    },
-  });
   machine.emitNotification({
     method: "item/completed",
     params: {
       threadId: main.id,
-      turnId: "turn-1",
+      turnId: turn.id,
       item: {
-        id: "external",
+        id: request.itemId,
         type: "commandExecution",
         status: "completed",
         command: "update-notes",
@@ -2338,68 +2303,79 @@ test("patch updates withdraw, reopen and settle completed previews", async () =>
     },
   });
   await new Promise(setImmediate);
-  assert.equal(find({ itemId: "external" })?.Files[0]?.Path, "/outside/note");
-  assert.equal(find({ itemId: "external" })?.SavedPath, "/outside/note");
-  // A second nested edit completing in one delta with changed files must update the preview.
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "complete-call",
-      complete: true,
-      changes: [
-        { path: "/repo/done.txt", kind: { type: "add" }, diff: "done\n" },
-        { path: "/repo/second.txt", kind: { type: "add" }, diff: "two\n" },
-      ],
-    },
-  });
-  assert.equal(find({ itemId: "complete-call" })?.Files.length, 2);
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "complete-call",
-      complete: false,
-      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\nmore\n" }],
-    },
-  });
-  assert.equal(find({ itemId: "complete-call" })?.Complete, undefined);
-  // Completing the item after patch stream completion still settles Saved Diff metadata.
-  machine.emitNotification({
-    method: "item/fileChange/patchUpdated",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      itemId: "complete-call",
-      complete: true,
-      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\nmore\n" }],
-    },
-  });
-  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
-  const revBeforeSettle = find({ itemId: "complete-call" })?.Revision;
-  machine.emitNotification({
-    method: "item/completed",
-    params: {
-      threadId: main.id,
-      turnId: "turn-1",
-      item: {
-        id: "complete-call",
-        type: "fileChange",
-        status: "completed",
-        changes: [],
-      },
-    },
-  });
-  await new Promise(setImmediate);
-  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
-  assert.equal(find({ itemId: "complete-call" })?.Settling, false);
-  assert.equal(find({ itemId: "complete-call" })?.SavedPath, "/repo/done.txt");
-  assert.match(find({ itemId: "complete-call" })?.Files[0].Diff ?? "", /\+more/);
-  assert.equal(find({ itemId: "complete-call" })?.Revision, revBeforeSettle);
+  assert.equal(stream.live[0].SavedPath, "/outside/note");
+  assert.match(stream.live[0].Files[0].Diff, /note/);
+  patch("", true);
+  assert.equal(stream.live[0].Withdrawn, true);
+  await stream.close();
+});
 
-  stream.close();
+test("a turn or item ending without a completed patch discards only its own drafts", async () => {
+  const main = { id: "root", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const child = { ...main, id: "child", parentThreadId: main.id };
+  const machine = fakeMachine({
+    "thread/resume": ({ threadId }) => ({ thread: threadId === main.id ? main : child }),
+    "thread/subtree/list": () => ({ data: [main, child] }),
+    "thread/changes/read": () => ({ changes: [], files: [] }),
+  });
+  const root = new Stream();
+  const selectedChild = new Stream();
+  root.connect(main.id, machine);
+  selectedChild.connect(child.id, machine);
+  await Promise.all([root.refresh(), selectedChild.refresh()]);
+  const turn = { id: "same-turn", status: "inProgress", items: [] };
+  const emit = (method, threadId, params) =>
+    machine.emitNotification({ method, params: { threadId, ...params } });
+  const patch = (threadId, turnId = turn.id, diff = threadId) =>
+    emit("item/fileChange/patchUpdated", threadId, {
+      turnId,
+      itemId: "same-call",
+      changes: [{ path: "file", kind: { type: "add" }, diff }],
+    });
+  for (const { id } of [main, child]) {
+    emit("turn/started", id, { turn });
+    patch(id);
+  }
+  assert.deepEqual(
+    root.live.map((edit) => edit.Thread),
+    [main.id, child.id],
+  );
+  assert.deepEqual(
+    selectedChild.live.map((edit) => edit.Thread),
+    [child.id],
+  );
+  emit("item/completed", main.id, {
+    turnId: turn.id,
+    item: { type: "fileChange", id: "same-call", status: "completed", changes: [] },
+  });
+  patch(child.id, turn.id, "still growing");
+  assert.deepEqual(
+    root.live.map((edit) => edit.Thread),
+    [child.id],
+  );
+  assert.match(root.live[0].Files[0].Diff, /still growing/);
+  assert.equal(root.live[0].Complete, undefined);
+  emit("error", child.id, { turnId: turn.id, willRetry: true, error: { message: "Retry" } });
+  assert.deepEqual(root.live, []);
+  assert.deepEqual(selectedChild.live, []);
+  patch(child.id);
+  emit("turn/completed", child.id, { turn: { ...turn, status: "failed" } });
+  assert.deepEqual(root.live, []);
+  assert.deepEqual(selectedChild.live, []);
+  const next = { ...turn, id: "next" };
+  emit("turn/started", main.id, { turn: next });
+  patch(main.id, next.id);
+  emit("turn/started", main.id, { turn: { ...next, id: "later" } });
+  patch(main.id, next.id);
+  assert.deepEqual(root.live, []);
+  patch(main.id, "later");
+  assert.deepEqual(
+    root.live.map((edit) => edit.Thread),
+    [main.id],
+  );
+  machine.emitOpen();
+  assert.deepEqual(root.live, []);
+  await Promise.all([root.close(), selectedChild.close()]);
 });
 
 test("filesystem receipt markers show completed paths and load their capture on demand", async () => {

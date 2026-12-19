@@ -786,7 +786,7 @@
                 onreference={stream.connection === "open" ? addReference : undefined}
               />
             </div>
-            {#if preferences.liveDiff}
+            {#if preferences.liveDiff && stream.connection === "open"}
               {#key stream}
                 <LiveSource
                   previews={stream.live}

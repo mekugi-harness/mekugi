@@ -26,46 +26,27 @@
     until?: number;
   }
   let cards = $state.raw<Card[]>([]);
-  // Calls already shown or passed over; the server keeps completed calls
-  // until their turn ends, and they must not settle again unless a new patch revision arrives.
-  const seen = new Map<string, number>();
-  let primed = false;
   $effect(() => {
-    const withdrawn = new Set(previews.filter((p) => p.Withdrawn).map((p) => p.ID));
-    const mine = previews.filter((p) => !p.Withdrawn && p.Files.length > 0);
+    const current = new Map(previews.map((p) => [p.ID, p]));
     untrack(() => {
       const now = Date.now();
-      const current = new Map(mine.map((p) => [p.ID, p]));
       const next: Card[] = [];
       for (const card of cards) {
-        if (withdrawn.has(card.preview.ID)) continue;
         const preview = current.get(card.preview.ID);
         current.delete(card.preview.ID);
-        // A withdrawn call settles from its last content; a repeated
-        // completion or Saved Diff settlement cannot restart its hold.
-        const newRevision =
-          preview?.Revision !== undefined && preview.Revision !== card.preview.Revision;
-        const until =
-          preview && !preview.Complete
-            ? undefined
-            : newRevision && preview?.Complete
-              ? now + hold
-              : (card.until ?? now + hold);
-        next.push({ preview: preview ?? card.preview, until });
+        if (!preview) {
+          // A new turn can prune the snapshot during an existing hold.
+          if (card.until && card.until > now) next.push(card);
+          continue;
+        }
+        if (preview.Withdrawn || !preview.Files.length) continue;
+        const until = preview.Complete ? (card.until ?? now + hold) : undefined;
+        if (!until || until > now) next.push({ preview, until });
       }
       for (const preview of current.values()) {
-        const previousRev = seen.get(preview.ID);
-        const newRevision =
-          preview.Revision !== undefined &&
-          previousRev !== undefined &&
-          preview.Revision !== previousRev;
-        if (!preview.Complete || (primed && (previousRev === undefined || newRevision)))
-          next.push({ preview, until: preview.Complete ? now + hold : undefined });
+        if (!preview.Complete && !preview.Withdrawn && preview.Files.length) next.push({ preview });
       }
-      seen.clear();
-      for (const preview of mine) seen.set(preview.ID, preview.Revision ?? 0);
-      primed = true;
-      cards = next.filter((card) => card.until === undefined || card.until > now);
+      cards = next;
     });
   });
   $effect(() => {
@@ -73,7 +54,7 @@
     if (!ends.length) return;
     const timer = setTimeout(
       () => (cards = cards.filter((card) => !card.until || card.until > Date.now())),
-      Math.max(0, Math.min(...ends) - Date.now()) + 20,
+      Math.max(0, Math.min(...ends) - Date.now()),
     );
     return () => clearTimeout(timer);
   });

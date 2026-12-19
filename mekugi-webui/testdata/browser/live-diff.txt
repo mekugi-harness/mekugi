@@ -1,0 +1,19 @@
+Writing
+- region "Live edits":
+  - heading "Live" [level=2]
+  - text: Writing
+  - button "Hide Live Diff"
+  - article:
+    - text: main Edit writing
+    - heading "M settings.ini" [level=3]
+    - text: 1 − mode=off 1 + mode=manual 2 2 workers=2 3 − count=0 3 + count=2
+
+Completed
+- region "Live edits":
+  - heading "Live" [level=2]
+  - text: Settling
+  - button "Hide Live Diff"
+  - article:
+    - text: main Edit done
+    - heading "M settings.ini" [level=3]
+    - text: 1 − mode=off 1 + mode=grown 2 2 workers=2 3 − count=0 3 + count=2
