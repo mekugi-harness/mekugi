@@ -48,15 +48,16 @@ func TestStatusWidths(t *testing.T) {
 }
 
 func TestTypedTableCellAdmission(t *testing.T) {
+	var p Painter
 	const before = `{"columns":["Result"],"rows":[[`
 	const after = `]]}`
 	for _, raw := range []string{`{"kind":"status","state":"success"}`, `{"kind":"link","label":"Logs","url":"file:///tmp"}`, `{"kind":"value","value":3}`, `{"kind":"badge","label":" "}`, `[]`} {
-		if lines := typedTableRows(before+raw+after, 76); lines != nil {
+		if lines := p.typedTableRows(before+raw+after, "CI", 76); lines != nil {
 			t.Fatalf("%s: %v", raw, lines)
 		}
 	}
 	for _, raw := range []string{"9007199254740993", "false", "null", "0"} {
-		if lines := typedTableRows(before+raw+after, 76); !strings.Contains(strings.Join(lines, ""), raw) {
+		if lines := p.typedTableRows(before+raw+after, "CI", 76); !strings.Contains(strings.Join(lines, ""), raw) {
 			t.Fatalf("%s: %v", raw, lines)
 		}
 	}

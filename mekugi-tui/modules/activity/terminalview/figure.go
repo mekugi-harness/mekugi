@@ -15,7 +15,7 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 	var lines []string
 	write := func(s string) { lines = append(lines, strings.Split(ansi.Wrap(s, width, ""), "\n")...) }
 	if f.Frozen != "" {
-		if body := familyRows(f, width); body != nil {
+		if body := p.familyRows(f, width); body != nil {
 			write(f.Heading)
 			lines = append(lines, body...)
 			return p.finishFigure(lines, f, width)
@@ -59,6 +59,11 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 			lines = append(lines, prefix+strings.Repeat("█", fill)+strings.Repeat(" ", room-fill+1)+b.Text)
 		}
 	}
+	lines = p.appendFigureTable(lines, f, width)
+	return p.finishFigure(lines, f, width)
+}
+
+func (p *Painter) appendFigureTable(lines []string, f *presentation.Figure, width int) []string {
 	if len(f.Columns) > 0 {
 		widths := make([]int, len(f.Columns))
 		table := terminalui.CopyID(f.Heading, p.CopyScope)
@@ -150,5 +155,5 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 			}
 		}
 	}
-	return p.finishFigure(lines, f, width)
+	return lines
 }

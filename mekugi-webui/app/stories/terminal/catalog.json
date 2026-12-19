@@ -4661,7 +4661,7 @@
           "\u001b[2m  \u001b[22m✗ failed  Tests",
           "\u001b[2m  \u001b[22m  Timeout after 30s",
           "\u001b[2m  \u001b[22m⊘ blocked  Publish",
-          "\u001b[2m  \u001b[22mRun https://example.org/ci/42"
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6NzU3MDA1Nzc4MjIxMDQ2NjkzMSwiVGV4dCI6IlJ1biBodHRwczovL2V4YW1wbGUub3JnL2NpLzQyIiwiV2lkdGgiOjI5fQ\u001b\\Run https://example.org/ci/42"
         ]
       },
       {
@@ -4677,7 +4677,7 @@
           "\u001b[2m  \u001b[22m✓ 2/2 passed",
           "\u001b[2m  \u001b[22m✓ passed  Build",
           "\u001b[2m  \u001b[22m✓ passed  Tests",
-          "\u001b[2m  \u001b[22mRun https://example.org/ci/42"
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6NzU3MDA1Nzc4MjIxMDQ2NjkzMSwiVGV4dCI6IlJ1biBodHRwczovL2V4YW1wbGUub3JnL2NpLzQyIiwiV2lkdGgiOjI5fQ\u001b\\Run https://example.org/ci/42"
         ]
       },
       {
@@ -4713,10 +4713,10 @@
         "columns": 73,
         "rows": [
           "\u001b[2m└ \u001b[22mCI matrix",
-          "\u001b[2m  \u001b[22m| Job     | Result    | Change           | Logs                       |",
-          "\u001b[2m  \u001b[22m|---------|-----------|------------------|----------------------------|",
-          "\u001b[2m  \u001b[22m| [Linux] | ✓ passed  | -9 s (favorable) | Run https://example.org/42 |",
-          "\u001b[2m  \u001b[22m| macOS   | ◐ running | 0                | null                       |"
+          "\u001b[2m  \u001b[22m| \u001b]777;mekugi-copy;eyJJRCI6MjQyMjY0MzU5MjY0MjQ4MjE3MywiVGV4dCI6IkpvYiIsIldpZHRoIjozLCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiQWxpZ24iOiJsbGxsIn0\u001b\\Job     | \u001b]777;mekugi-copy;eyJJRCI6ODkzMjEzNjk3NjM4OTkzNzczOCwiVGV4dCI6IlJlc3VsdCIsIldpZHRoIjo2LCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiQ2VsbCI6MSwiQWxpZ24iOiJsbGxsIn0\u001b\\Result    | \u001b]777;mekugi-copy;eyJJRCI6OTUzNDU3MDE4NTM5NzA5MDE0NCwiVGV4dCI6IkNoYW5nZSIsIldpZHRoIjo2LCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiQ2VsbCI6MiwiQWxpZ24iOiJsbGxsIn0\u001b\\Change           | \u001b]777;mekugi-copy;eyJJRCI6Nzc5MzQyOTczMjE1MjgyMTM4LCJUZXh0IjoiTG9ncyIsIldpZHRoIjo0LCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiQ2VsbCI6MywiQWxpZ24iOiJsbGxsIn0\u001b\\Logs                       |",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJXaWR0aCI6NzEsIlRhYmxlIjozNTQzNDc3NDU5OTY3NzEzODkzLCJBbGlnbiI6ImxsbGwiLCJSdWxlIjp0cnVlfQ\u001b\\|---------|-----------|------------------|----------------------------|",
+          "\u001b[2m  \u001b[22m| \u001b]777;mekugi-copy;eyJJRCI6OTc0OTA1MTUwMTI0NjY3NDAxNCwiVGV4dCI6IltMaW51eF0iLCJXaWR0aCI6NywiVGFibGUiOjM1NDM0Nzc0NTk5Njc3MTM4OTMsIlJvdyI6MSwiQWxpZ24iOiJsbGxsIn0\u001b\\[Linux] | \u001b]777;mekugi-copy;eyJJRCI6MTE4ODk4ODQ0NDk1Nzc0NTUyNTAsIlRleHQiOiLinJMgcGFzc2VkIiwiV2lkdGgiOjgsIlRhYmxlIjozNTQzNDc3NDU5OTY3NzEzODkzLCJSb3ciOjEsIkNlbGwiOjEsIkFsaWduIjoibGxsbCJ9\u001b\\✓ passed  | \u001b]777;mekugi-copy;eyJJRCI6MTcyMjIxNzcxODMyNTQzMTkzMjQsIlRleHQiOiItOSBzIChmYXZvcmFibGUpIiwiV2lkdGgiOjE2LCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiUm93IjoxLCJDZWxsIjoyLCJBbGlnbiI6ImxsbGwifQ\u001b\\-9 s (favorable) | \u001b]777;mekugi-copy;eyJJRCI6NjUzMjQ3NzEwMzQ5NjUxMzg4LCJUZXh0IjoiUnVuIGh0dHBzOi8vZXhhbXBsZS5vcmcvNDIiLCJXaWR0aCI6MjYsIlRhYmxlIjozNTQzNDc3NDU5OTY3NzEzODkzLCJSb3ciOjEsIkNlbGwiOjMsIkFsaWduIjoibGxsbCJ9\u001b\\Run https://example.org/42 |",
+          "\u001b[2m  \u001b[22m| \u001b]777;mekugi-copy;eyJJRCI6MTAyOTI5NDg5MzgyMTQ3NjU5MTEsIlRleHQiOiJtYWNPUyIsIldpZHRoIjo1LCJUYWJsZSI6MzU0MzQ3NzQ1OTk2NzcxMzg5MywiUm93IjoyLCJBbGlnbiI6ImxsbGwifQ\u001b\\macOS   | \u001b]777;mekugi-copy;eyJJRCI6MzQ4OTE4MTEwMDQ1NzQ5NDYxMSwiVGV4dCI6IuKXkCBydW5uaW5nIiwiV2lkdGgiOjksIlRhYmxlIjozNTQzNDc3NDU5OTY3NzEzODkzLCJSb3ciOjIsIkNlbGwiOjEsIkFsaWduIjoibGxsbCJ9\u001b\\◐ running | \u001b]777;mekugi-copy;eyJJRCI6NjE5NDEwODE2MzcwOTMwNzY3NiwiVGV4dCI6IjAiLCJXaWR0aCI6MSwiVGFibGUiOjM1NDM0Nzc0NTk5Njc3MTM4OTMsIlJvdyI6MiwiQ2VsbCI6MiwiQWxpZ24iOiJsbGxsIn0\u001b\\0                | \u001b]777;mekugi-copy;eyJJRCI6MTA1NjE4MTY1MTk0OTUxNTc2OTIsIlRleHQiOiJudWxsIiwiV2lkdGgiOjQsIlRhYmxlIjozNTQzNDc3NDU5OTY3NzEzODkzLCJSb3ciOjIsIkNlbGwiOjMsIkFsaWduIjoibGxsbCJ9\u001b\\null                       |"
         ]
       },
       {

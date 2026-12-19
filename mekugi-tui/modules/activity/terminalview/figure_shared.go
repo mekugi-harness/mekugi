@@ -9,7 +9,7 @@ import (
 )
 
 // A nil body delegates original shapes to the existing renderer.
-func familyRows(f *presentation.Figure, width int) []string {
+func (p *Painter) familyRows(f *presentation.Figure, width int) []string {
 	switch f.Kind {
 	case "cards":
 		return cardsRows(f, width)
@@ -22,7 +22,7 @@ func familyRows(f *presentation.Figure, width int) []string {
 	case "report":
 		return reportRows(f, width)
 	case "table", "status":
-		return statusRows(f, width)
+		return p.statusRows(f, width)
 	case "steps":
 		return stepsRows(f, width)
 	case "timeline":

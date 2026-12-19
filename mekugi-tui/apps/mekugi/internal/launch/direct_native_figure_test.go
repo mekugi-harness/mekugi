@@ -288,3 +288,36 @@ func TestFigureCopiesWrappedSourcesAndSignificantSpaces(t *testing.T) {
 		}
 	}
 }
+
+func TestFigureCopyWrappedStatusLinks(t *testing.T) {
+	const link = "https://example.org/actions/runs/1234567890123456?job=linux#logs"
+	for kind, raw := range map[string]string{
+		"table":  `{"version":2,"type":"table","title":"CI","columns":["Logs","Job"],"rows":[[{"kind":"link","label":"Run","url":%q},"Build"]]}`,
+		"status": `{"version":2,"type":"status","title":"CI","aggregate":"passed","items":[{"state":"passed","label":"Build"}],"counts":{"total":1,"passed":1,"failed":0,"running":0,"pending":0,"blocked":0,"skipped":0,"cancelled":0,"unknown":0},"links":[{"label":"Run","url":%q}]}`,
+	} {
+		entry := projectedFigure(fmt.Sprintf(raw, link))
+		for _, width := range []int{26, 20} {
+			surface := figureSelectionSurface(entry, width)
+			start, end := -1, -1
+			var x0, x1 int
+			for y, row := range surface.Rows {
+				plain := ansi.Strip(row)
+				if before, _, ok := strings.Cut(plain, "https"); ok {
+					start, x0 = y, ansi.StringWidth(before)
+				}
+				if before, _, ok := strings.Cut(plain, "logs"); ok {
+					end, x1 = y, ansi.StringWidth(before)+3
+				}
+			}
+			if start < 0 || end <= start {
+				t.Errorf("%s at %d: expected wrapped URL in %q", kind, width, surface.Rows)
+				continue
+			}
+			selection := terminalsession.NewSelection(surface, x0, start)
+			selection.Move(x1, end, true)
+			if got := selection.Text(); got != link {
+				t.Errorf("%s at %d: copied %q, want %q", kind, width, got, link)
+			}
+		}
+	}
+}

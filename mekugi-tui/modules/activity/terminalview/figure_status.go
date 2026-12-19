@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
@@ -37,12 +38,12 @@ func statusLink(link presentation.FigureSource) string {
 	return label + " " + link.URL
 }
 
-func statusRows(f *presentation.Figure, width int) []string {
+func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 	if f.Kind == "table" {
 		if len(f.Columns) > 0 {
 			return nil
 		}
-		return typedTableRows(f.Frozen, width)
+		return p.typedTableRows(f.Frozen, f.Heading, width)
 	}
 	var data struct {
 		Items     []statusItem                `json:"items"`
@@ -105,17 +106,21 @@ func statusRows(f *presentation.Figure, width int) []string {
 			return nil
 		}
 	}
-	for _, link := range data.Links {
+	for i, link := range data.Links {
 		text := statusLink(link)
 		if text == "" {
 			return nil
 		}
-		write(text)
+		rows := strings.Split(ansi.Wrap(text, width, ""), "\n")
+		lines = append(lines, p.CopyWrapped(rows, terminalui.CopyFragment{
+			ID:   terminalui.CopyID(text, p.CopyScope+uint64(i)+1),
+			Text: text,
+		}, 0)...)
 	}
 	return lines
 }
 
-func typedTableRows(raw string, width int) []string {
+func (p *Painter) typedTableRows(raw, heading string, width int) []string {
 	var data struct {
 		Columns []string       `json:"columns"`
 		Rows    [][]statusCell `json:"rows"`
@@ -123,7 +128,7 @@ func typedTableRows(raw string, width int) []string {
 	if json.Unmarshal([]byte(raw), &data) != nil || len(data.Columns) == 0 || len(data.Columns) > 16 || len(data.Rows) == 0 || len(data.Rows) > 256 {
 		return nil
 	}
-	table := presentation.Figure{Columns: data.Columns}
+	table := presentation.Figure{Heading: heading, Columns: data.Columns}
 	for i, col := range table.Columns {
 		table.Columns[i] = statusText(col)
 		if table.Columns[i] == "" {
@@ -140,8 +145,7 @@ func typedTableRows(raw string, width int) []string {
 		}
 		table.Rows = append(table.Rows, cells)
 	}
-	// Reuse table geometry and record reflow. The outer painter owns the heading.
-	return (&Painter{}).figureRows(&table, width)[1:]
+	return p.appendFigureTable(nil, &table, width)
 }
 
 type statusCell string
