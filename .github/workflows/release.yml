@@ -110,6 +110,7 @@ jobs:
         run: |
           just webui-check webui-story-check webui
           test -s mekugi-webui/dist/app/index.html
+          just webui-story-visuals check
       - name: Test built WebUI renders
         run: just test-browser-renders
 
@@ -180,7 +181,9 @@ jobs:
           playwright-cli install-browser chromium --no-shell --with-deps
       - name: Check web UI
         if: matrix.platform == 'linux_amd64'
-        run: just webui-check webui-story-check
+        run: |
+          just webui-check webui-story-check
+          just webui-story-visuals check
       - name: Lint
         if: matrix.platform == 'linux_amd64'
         run: just lint
