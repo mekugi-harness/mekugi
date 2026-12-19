@@ -178,8 +178,12 @@ func formatDirectCell(v any) string {
 func formatDirectTable(table directFigureTable) string {
 	var b strings.Builder
 	b.WriteString(directFigureHeading(table.directFigureHeader))
+	cols := make([]string, len(table.Columns))
+	for i, c := range table.Columns {
+		cols[i] = escapeDirectTableCell(c)
+	}
 	b.WriteString("\n| ")
-	b.WriteString(strings.Join(table.Columns, " | "))
+	b.WriteString(strings.Join(cols, " | "))
 	b.WriteString(" |\n|")
 	for range table.Columns {
 		b.WriteString(" --- |")
@@ -188,7 +192,7 @@ func formatDirectTable(table directFigureTable) string {
 		cells := make([]string, len(table.Columns))
 		for i := range table.Columns {
 			if i < len(row) {
-				cells[i] = formatDirectCell(row[i])
+				cells[i] = escapeDirectTableCell(formatDirectCell(row[i]))
 			}
 		}
 		b.WriteString("\n| ")
@@ -200,4 +204,10 @@ func formatDirectTable(table directFigureTable) string {
 		b.WriteString(note)
 	}
 	return b.String()
+}
+
+func escapeDirectTableCell(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.ReplaceAll(s, "|", "\\|")
 }

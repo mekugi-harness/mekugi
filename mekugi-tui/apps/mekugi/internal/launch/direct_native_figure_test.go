@@ -21,6 +21,10 @@ func TestFormatDirectFigureBarAndTable(t *testing.T) {
 			t.Fatalf("table output missing %q:\n%s", want, table)
 		}
 	}
+	piped := formatDirectFigure(`{"version":1,"type":"table","title":"Pipes","columns":["Expr","Val"],"rows":[["a|b",1]]}`)
+	if !strings.Contains(piped, `| a\|b | 1 |`) {
+		t.Fatalf("expected escaped pipe in table cell, got:\n%s", piped)
+	}
 }
 
 func TestFormatDirectFigure12ItemsFits76Cols(t *testing.T) {
