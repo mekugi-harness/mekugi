@@ -3240,11 +3240,17 @@ export class Stream {
 const maxWatchedThreads = 6;
 const warmIdleMs = 5 * 60_000;
 
+type WatchedThread = {
+  stream: Stream;
+  dispose: () => void;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
 export class ThreadStreams {
   #hooks: HookCache = new Map();
   current = $state.raw(new Stream(this.#hooks));
-  #selected?: Stream;
-  #watched = new Map<Stream, ReturnType<typeof setTimeout> | undefined>();
+  #selected?: WatchedThread;
+  #watched = new Set<WatchedThread>();
   #retiring = new WeakMap<Machine, Map<string, Promise<void>>>();
 
   connect(
@@ -3254,44 +3260,51 @@ export class ThreadStreams {
     firstOwnTurn?: string,
   ): void {
     const previous = this.current;
-    if (this.#selected === previous && previous.threadId === id && previous.machine === machine)
-      return;
-    if (this.#selected) this.release(this.#selected.threadId, this.#selected.machine);
-    let next = [...this.#watched.keys()].find(
-      (thread) => thread.threadId === id && thread.machine === machine,
+    const selected = this.#selected?.stream;
+    if (selected === previous && previous.threadId === id && previous.machine === machine) return;
+    if (selected) this.release(selected.threadId, selected.machine);
+    let next = [...this.#watched].find(
+      ({ stream }) => stream.threadId === id && stream.machine === machine,
     );
     if (next) {
-      clearTimeout(this.#watched.get(next));
+      clearTimeout(next.timer);
+      next.timer = undefined;
       this.#watched.delete(next);
-      next.setSelected(true);
-      if (firstOwnTurn) next.showFrom(id, firstOwnTurn);
+      next.stream.setSelected(true);
+      if (firstOwnTurn) next.stream.showFrom(id, firstOwnTurn);
     } else {
-      next = new Stream(this.#hooks);
+      // A watched stream outlives the ThreadView effect that first selected it.
+      // Keep its derived rows and roster reactive until eviction.
+      let stream!: Stream;
+      const dispose = $effect.root(() => {
+        stream = new Stream(this.#hooks);
+      });
+      next = { stream, dispose };
       const predecessor = this.#retiring.get(machine)?.get(id);
-      next.connect(id, machine, { started, firstOwnTurn, familySource: previous, predecessor });
+      stream.connect(id, machine, { started, firstOwnTurn, familySource: previous, predecessor });
     }
-    this.current = this.#selected = next;
-    this.#watched.set(next, undefined);
+    this.#selected = next;
+    this.current = next.stream;
+    this.#watched.add(next);
     if (this.#watched.size > maxWatchedThreads) {
-      const oldest = this.#watched.keys().next().value;
+      const oldest = this.#watched.values().next().value;
       if (oldest) this.#evict(oldest);
     }
   }
 
   release(id: string | undefined, machine: Machine | undefined): void {
-    const thread = this.#selected;
-    if (!thread || thread.threadId !== id || thread.machine !== machine) return;
+    const watch = this.#selected;
+    if (!watch || watch.stream.threadId !== id || watch.stream.machine !== machine) return;
     this.#selected = undefined;
-    thread.setSelected(false);
-    this.#watched.set(
-      thread,
-      setTimeout(() => this.#evict(thread), warmIdleMs),
-    );
+    watch.stream.setSelected(false);
+    watch.timer = setTimeout(() => this.#evict(watch), warmIdleMs);
   }
 
-  #evict(thread: Stream): void {
-    clearTimeout(this.#watched.get(thread));
-    this.#watched.delete(thread);
+  #evict(watch: WatchedThread): void {
+    clearTimeout(watch.timer);
+    this.#watched.delete(watch);
+    watch.dispose();
+    const thread = watch.stream;
     const { threadId: id, machine } = thread;
     if (!id || !machine) return;
     if (this.current === thread) this.current = new Stream(this.#hooks);

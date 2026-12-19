@@ -24,6 +24,22 @@ async (page) => {
       })),
     ],
   }];
+  const savedTurn = (name) => {
+    const text = name + " attachment contents";
+    return { id: "same-turn", status: "completed", items: [
+      { id: "request", type: "userMessage",
+        content: [{ type: "text", text: name + " request", text_elements: [] }] },
+      { id: "same-item", type: "functionCallOutput", namespace: "context", name: "attachments",
+        output: [{ type: "input_text", text }],
+        sourceReceipts: [
+          { reference: "@same.txt", content: { type: "output", part: 0, start: 0, end: text.length } },
+        ] },
+      { id: "reply", type: "agentMessage", text: name + " reply" },
+    ] };
+  };
+  const studioResume = Promise.withResolvers();
+  const studioSubtree = Promise.withResolvers();
+  let holdStudio = true;
   // Native lists Guardian reviewers under subAgentOther; the sidebar must hide them.
   const reviewer = { id: "reviewer", name: "Guardian review", cwd: "/src/design",
     threadSource: "guardian_review", parentThreadId: "shared", status: { type: "idle" } };
@@ -67,10 +83,19 @@ async (page) => {
           if (failList && target === 0) return fail(503);
           if (delayed && target === 0) return delayed(() => send({ data: listed(0) }));
           return send({ data: params.archived || params.parentThreadId ? [] : listed(target) });
-        case "thread/resume":
-          return send({ thread: threads[target].find((t) => t.id === params.threadId),
-            model: "fixture", initialTurnsPage: { data: target === 0 ? history : [] } });
+        case "thread/resume": {
+          const data = [savedTurn(peers[target])];
+          if (target === 0) data.push(...history);
+          const resume = () => send({ thread: threads[target].find((t) => t.id === params.threadId),
+            model: "fixture", initialTurnsPage: { data } });
+          if (target === 0 && holdStudio) {
+            holdStudio = false;
+            return studioResume.resolve(resume);
+          }
+          return resume();
+        }
         case "thread/subtree/list":
+          if (target === 0 && params.threadId === "shared") studioSubtree.resolve();
           return send({ data: [threads[target][0]] });
         case "thread/start":
           if (!acceptStart) return fail(400);
@@ -292,7 +317,29 @@ async (page) => {
     first.params.input[0].text === "Only on Runner", "First message crossed machines");
   await open(0);
   await thread("Review keyboard").click();
+  const resumeStudio = await studioResume.promise;
+  await open(1);
+  await thread("Build Linux").click();
+  await title("Build Linux packages").waitFor();
+  const details = page.locator("#activity-details");
+  const checkTurn = async (name) => {
+    await page.getByText(name + " request", { exact: true }).waitFor();
+    await page.getByText(name + " reply", { exact: true }).waitFor();
+    const attached = page.locator("[data-entry]").filter({ hasText: "@same.txt" });
+    await button("Details", attached).click();
+    await details.getByText(name + " attachment contents", { exact: true }).waitFor();
+  };
+  await checkTurn("Runner");
+  resumeStudio();
+  await studioSubtree.promise;
+  const runnerDetails = await details.innerText();
+  check(runnerDetails.includes("Runner attachment contents") &&
+    !runnerDetails.includes("Studio attachment contents"), "Background resume changed Runner Details");
+  await open(0);
+  await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
+  await checkTurn("Studio");
+  await button("Close details", details).click();
   await page.locator("#composer-text").fill("Studio draft");
   const current = nav.getByRole("link", { name: /Review keyboard controls.*design.*Studio.*Updated/ });
   await current.waitFor();
