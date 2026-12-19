@@ -1,0 +1,273 @@
+<script lang="ts">
+  import type { DiagramFigure, DiagramNode } from "./figure";
+
+  let { figure }: { figure: DiagramFigure } = $props();
+
+  let selectedId = $state<string | null>(null);
+
+  const layout = $derived.by(() => {
+    const indeg = new Map<string, number>();
+    const adj = new Map<string, string[]>();
+    const level = new Map<string, number>();
+    for (const n of figure.nodes) {
+      indeg.set(n.id, 0);
+      adj.set(n.id, []);
+      level.set(n.id, 0);
+    }
+    for (const e of figure.edges) {
+      adj.get(e.from)?.push(e.to);
+      indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+    }
+    const queue: string[] = [];
+    for (const [id, d] of indeg) {
+      if (d === 0) queue.push(id);
+    }
+    while (queue.length > 0) {
+      const u = queue.shift()!;
+      const lu = level.get(u) ?? 0;
+      for (const v of adj.get(u) ?? []) {
+        if (lu + 1 > (level.get(v) ?? 0)) level.set(v, lu + 1);
+        const next = (indeg.get(v) ?? 0) - 1;
+        indeg.set(v, next);
+        if (next === 0) queue.push(v);
+      }
+    }
+    const cols: DiagramNode[][] = [];
+    for (const n of figure.nodes) {
+      const l = level.get(n.id) ?? 0;
+      if (!cols[l]) cols[l] = [];
+      cols[l].push(n);
+    }
+    const nodeW = 128;
+    const nodeH = 44;
+    const colGap = 52;
+    const rowGap = 28;
+    const padX = 18;
+    const padY = 22;
+    const maxRows = Math.max(1, ...cols.map((c) => c.length));
+    const totalW = Math.max(
+      320,
+      padX * 2 + cols.length * nodeW + Math.max(0, cols.length - 1) * colGap,
+    );
+    const totalH = Math.max(140, padY * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap);
+    const pos = new Map<string, { x: number; y: number; col: number }>();
+    cols.forEach((colNodes, ci) => {
+      const colH = colNodes.length * nodeH + Math.max(0, colNodes.length - 1) * rowGap;
+      const startY = (totalH - colH) / 2;
+      colNodes.forEach((n, ri) => {
+        pos.set(n.id, {
+          x: padX + ci * (nodeW + colGap),
+          y: startY + ri * (nodeH + rowGap),
+          col: ci,
+        });
+      });
+    });
+    const nodeById = new Map(figure.nodes.map((n) => [n.id, n]));
+    return { nodeW, nodeH, totalW, totalH, pos, nodeById };
+  });
+
+  const selectedNode = $derived(selectedId ? (layout.nodeById.get(selectedId) ?? null) : null);
+  const connected = $derived.by(() => {
+    if (!selectedId) return { incoming: [], outgoing: [] };
+    return {
+      incoming: figure.edges.filter((e) => e.to === selectedId),
+      outgoing: figure.edges.filter((e) => e.from === selectedId),
+    };
+  });
+
+  function edgePath(fromId: string, toId: string): { d: string; lx: number; ly: number } {
+    const a = layout.pos.get(fromId)!;
+    const b = layout.pos.get(toId)!;
+    const x1 = a.x + layout.nodeW;
+    const y1 = a.y + layout.nodeH / 2;
+    const x2 = b.x;
+    const y2 = b.y + layout.nodeH / 2;
+    const skip = b.col - a.col > 1;
+    if (skip) {
+      const archY = Math.min(y1, y2) - 42;
+      const cx1 = x1 + (x2 - x1) * 0.25;
+      const cx2 = x1 + (x2 - x1) * 0.75;
+      return {
+        d:
+          "M " +
+          x1 +
+          " " +
+          y1 +
+          " C " +
+          cx1 +
+          " " +
+          archY +
+          ", " +
+          cx2 +
+          " " +
+          archY +
+          ", " +
+          x2 +
+          " " +
+          y2,
+        lx: (x1 + x2) / 2,
+        ly: archY + 8,
+      };
+    }
+    const midX = (x1 + x2) / 2;
+    return {
+      d:
+        "M " +
+        x1 +
+        " " +
+        y1 +
+        " C " +
+        midX +
+        " " +
+        y1 +
+        ", " +
+        midX +
+        " " +
+        y2 +
+        ", " +
+        x2 +
+        " " +
+        y2,
+      lx: midX,
+      ly: (y1 + y2) / 2 - 6,
+    };
+  }
+
+  function selectNode(id: string) {
+    selectedId = selectedId === id ? null : id;
+  }
+
+  const labelOf = (id: string) => layout.nodeById.get(id)?.label ?? id;
+</script>
+
+<div class="space-y-2">
+  <div class="overflow-x-auto rounded border border-border/60 bg-ground/40 p-2">
+    <svg
+      class="block h-auto min-w-[320px] w-full max-w-full"
+      viewBox="0 0 {layout.totalW} {layout.totalH}"
+      role="img"
+      aria-label={figure.title + " directed diagram"}
+    >
+      <defs>
+        <marker
+          id="mk-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--control)" />
+        </marker>
+        <marker
+          id="mk-arrow-active"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+        </marker>
+      </defs>
+
+      {#each figure.edges as e, ei (ei)}
+        {@const active = selectedId === e.from || selectedId === e.to}
+        {@const dimmed = selectedId !== null && !active}
+        {@const p = edgePath(e.from, e.to)}
+        <path
+          d={p.d}
+          fill="none"
+          stroke={active ? "var(--accent)" : "var(--control)"}
+          stroke-width={active ? 2 : 1.4}
+          stroke-opacity={dimmed ? 0.25 : 1}
+          marker-end={active ? "url(#mk-arrow-active)" : "url(#mk-arrow)"}
+        />
+        {#if e.label}
+          <text
+            x={p.lx}
+            y={p.ly}
+            text-anchor="middle"
+            font-size="10"
+            fill={active ? "var(--accent-ink)" : "var(--muted)"}
+            opacity={dimmed ? 0.35 : 1}
+          >
+            {e.label}
+          </text>
+        {/if}
+      {/each}
+
+      {#each figure.nodes as n (n.id)}
+        {@const p = layout.pos.get(n.id)!}
+        {@const isSelected = selectedId === n.id}
+        {@const isNeighbor =
+          selectedId !== null &&
+          figure.edges.some(
+            (e) =>
+              (e.from === selectedId && e.to === n.id) || (e.to === selectedId && e.from === n.id),
+          )}
+        {@const dimmed = selectedId !== null && !isSelected && !isNeighbor}
+        <g
+          role="button"
+          tabindex="0"
+          aria-pressed={isSelected}
+          aria-label={n.label}
+          class="cursor-pointer outline-none"
+          opacity={dimmed ? 0.45 : 1}
+          onclick={() => selectNode(n.id)}
+          onkeydown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              selectNode(n.id);
+            }
+          }}
+        >
+          <rect
+            x={p.x}
+            y={p.y}
+            width={layout.nodeW}
+            height={layout.nodeH}
+            rx="7"
+            fill={isSelected ? "var(--accent-tint)" : "var(--surface)"}
+            stroke={isSelected ? "var(--accent)" : isNeighbor ? "var(--kind-run)" : "var(--border)"}
+            stroke-width={isSelected ? 2 : 1.2}
+          />
+          <text
+            x={p.x + layout.nodeW / 2}
+            y={p.y + layout.nodeH / 2 + 4}
+            text-anchor="middle"
+            font-size="12"
+            font-weight={isSelected ? "600" : "500"}
+            fill="var(--text)"
+          >
+            {n.label}
+          </text>
+        </g>
+      {/each}
+    </svg>
+  </div>
+
+  {#if selectedNode}
+    <div
+      class="rounded border border-accent/40 bg-accent-tint/30 px-2.5 py-1.5 text-xs"
+      data-diagram-detail
+    >
+      <div class="font-medium text-ink">{selectedNode.label}</div>
+      {#if selectedNode.detail}
+        <p class="mt-0.5 text-muted">{selectedNode.detail}</p>
+      {/if}
+      <div class="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-muted">
+        {#if connected.incoming.length > 0}
+          <span>From: {connected.incoming.map((e) => labelOf(e.from)).join(", ")}</span>
+        {/if}
+        {#if connected.outgoing.length > 0}
+          <span>To: {connected.outgoing.map((e) => labelOf(e.to)).join(", ")}</span>
+        {/if}
+      </div>
+    </div>
+  {:else}
+    <p class="text-xs text-muted">Select a node to inspect its connections.</p>
+  {/if}
+</div>

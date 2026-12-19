@@ -51,14 +51,24 @@ func TestTerminalStoryFramesInlineFigures(t *testing.T) {
 		wants   []string
 	}{
 		{
-			state: "bar",
+			state:   "bar",
 			payload: `{"version":1,"type":"bar","title":"Build Duration by Target","unit":"s","note":"Lower is better; measured on cold workspace checkout.","items":[{"label":"linux-x64","value":42},{"label":"macos-arm64","value":58},{"label":"windows-x64","value":91},{"label":"wasm32-wasi","value":19}]}`,
 			wants:   []string{"Build Duration by Target (s)", "linux-x64", "42 s", "windows-x64", "91 s", "█"},
 		},
 		{
-			state: "table",
+			state:   "table",
 			payload: `{"version":1,"type":"table","title":"CI Build Matrix","unit":"s","note":"Median duration across the last 10 runs on main.","columns":["Target","Build","Test","Cache Hit"],"rows":[["linux-x64",42,18,true],["macos-arm64",58,24,true],["windows-x64",91,37,false]]}`,
 			wants:   []string{"CI Build Matrix (s)", "| Target | Build | Test | Cache Hit |", "| linux-x64 | 42 | 18 | true |", "| windows-x64 | 91 | 37 | false |"},
+		},
+		{
+			state:   "trend",
+			payload: `{"version":1,"type":"trend","title":"API Latency by Release","unit":"ms","note":"Interactive comparison across canary and stable cohorts.","labels":["v1.0","v1.1","v1.2","v1.3","v1.4","v1.5"],"series":[{"name":"p50","values":[24,22,20,18,17,15]},{"name":"p95","values":[88,79,72,64,58,49]}]}`,
+			wants:   []string{"API Latency by Release (ms)", "WebUI", "p50: 24 -> 15 ms", "p95: 88 -> 49 ms"},
+		},
+		{
+			state:   "diagram",
+			payload: `{"version":1,"type":"diagram","title":"Release Pipeline DAG","note":"Skip-layer edge allows docs-only fast-path.","nodes":[{"id":"build","label":"Build","detail":"Compile release artifacts"},{"id":"unit","label":"Unit Tests","detail":"Run parallel unit suites"},{"id":"e2e","label":"E2E Tests","detail":"Run browser smoke checks"},{"id":"ship","label":"Deploy","detail":"Promote verified image"}],"edges":[{"from":"build","to":"unit"},{"from":"build","to":"e2e"},{"from":"unit","to":"ship"},{"from":"e2e","to":"ship"},{"from":"build","to":"ship","label":"fast-path"}]}`,
+			wants:   []string{"Release Pipeline DAG", "WebUI", "Build -> Unit Tests", "Build -> Deploy (fast-path)"},
 		},
 		{
 			state:   "fallback",

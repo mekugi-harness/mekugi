@@ -54,3 +54,29 @@ func TestFormatDirectFigureFallbacks(t *testing.T) {
 		t.Fatalf("unexpected invalid fallback: %q", bad)
 	}
 }
+
+func TestFormatDirectFigureTrendAndDiagram(t *testing.T) {
+	trend := formatDirectFigure(`{"version":1,"type":"trend","title":"Latency","unit":"ms","labels":["Mon","Tue","Wed"],"series":[{"name":"p50","values":[12,11,9]},{"name":"p95","values":[40,36,28]}]}`)
+	for _, want := range []string{"Latency (ms)", "WebUI", "p50: 12 -> 9 ms", "p95: 40 -> 28 ms"} {
+		if !strings.Contains(trend, want) {
+			t.Fatalf("trend output missing %q:\n%s", want, trend)
+		}
+	}
+	diagram := formatDirectFigure(`{"version":1,"type":"diagram","title":"Flow","nodes":[{"id":"a","label":"Start"},{"id":"b","label":"Check"},{"id":"c","label":"Ship"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"a","to":"c","label":"skip"}]}`)
+	for _, want := range []string{"Flow", "WebUI", "Start -> Check", "Start -> Ship (skip)"} {
+		if !strings.Contains(diagram, want) {
+			t.Fatalf("diagram output missing %q:\n%s", want, diagram)
+		}
+	}
+	for _, out := range []string{trend, diagram} {
+		for _, line := range strings.Split(out, "\n") {
+			if n := utf8.RuneCountInString(line); n > 76 {
+				t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
+			}
+		}
+	}
+	badTrend := formatDirectFigure(`{"version":1,"type":"trend","title":"Bad","labels":["a","b"],"series":[{"name":"s","values":[1]}]}`)
+	if !strings.Contains(badTrend, "mismatched") {
+		t.Fatalf("expected mismatched series fallback, got %q", badTrend)
+	}
+}

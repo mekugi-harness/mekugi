@@ -19,13 +19,50 @@ export type TableFigure = {
   rows: FigureCell[][];
 };
 
+export type TrendSeries = {
+  name: string;
+  values: number[];
+};
+
+export type TrendFigure = {
+  kind: "trend";
+  version: 1;
+  title: string;
+  unit?: string;
+  note?: string;
+  labels: string[];
+  series: TrendSeries[];
+};
+
+export type DiagramNode = {
+  id: string;
+  label: string;
+  detail?: string;
+};
+
+export type DiagramEdge = {
+  from: string;
+  to: string;
+  label?: string;
+};
+
+export type DiagramFigure = {
+  kind: "diagram";
+  version: 1;
+  title: string;
+  unit?: string;
+  note?: string;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+};
+
 export type FallbackFigure = {
   kind: "fallback";
   title?: string;
   message: string;
 };
 
-export type ParsedFigure = BarFigure | TableFigure | FallbackFigure;
+export type ParsedFigure = BarFigure | TableFigure | TrendFigure | DiagramFigure | FallbackFigure;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -38,6 +75,34 @@ const isCell = (v: unknown): v is FigureCell =>
   typeof v === "string" ||
   typeof v === "boolean" ||
   (typeof v === "number" && Number.isFinite(v));
+
+function isAcyclic(nodes: DiagramNode[], edges: DiagramEdge[]): boolean {
+  const indegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) {
+    indegree.set(n.id, 0);
+    adj.set(n.id, []);
+  }
+  for (const e of edges) {
+    adj.get(e.from)!.push(e.to);
+    indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
+  }
+  const queue: string[] = [];
+  for (const [id, deg] of indegree) {
+    if (deg === 0) queue.push(id);
+  }
+  let visited = 0;
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    visited += 1;
+    for (const v of adj.get(u) ?? []) {
+      const next = (indegree.get(v) ?? 0) - 1;
+      indegree.set(v, next);
+      if (next === 0) queue.push(v);
+    }
+  }
+  return visited === nodes.length;
+}
 
 export function parseFigure(raw: string): ParsedFigure {
   let data: unknown;
@@ -57,7 +122,7 @@ export function parseFigure(raw: string): ParsedFigure {
     return {
       kind: "fallback",
       title,
-      message: `Unsupported figure schema v${String(version)}`,
+      message: "Unsupported figure schema v" + String(version),
     };
   }
   if (data.type === "bar" && Array.isArray(data.items) && data.items.length > 0) {
@@ -102,9 +167,83 @@ export function parseFigure(raw: string): ParsedFigure {
       rows,
     };
   }
+  if (
+    data.type === "trend" &&
+    Array.isArray(data.labels) &&
+    data.labels.length > 0 &&
+    data.labels.every((l) => typeof l === "string" && l.trim().length > 0) &&
+    Array.isArray(data.series) &&
+    data.series.length > 0
+  ) {
+    const expected = data.labels.length;
+    const series: TrendSeries[] = [];
+    for (const s of data.series) {
+      if (
+        !isRecord(s) ||
+        typeof s.name !== "string" ||
+        !s.name.trim() ||
+        !Array.isArray(s.values) ||
+        s.values.length !== expected ||
+        !s.values.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) {
+        return { kind: "fallback", title, message: "Invalid trend figure data" };
+      }
+      series.push({ name: s.name.trim(), values: s.values });
+    }
+    return {
+      kind: "trend",
+      version: 1,
+      title: title ?? "Figure",
+      unit,
+      note,
+      labels: data.labels,
+      series,
+    };
+  }
+  if (
+    data.type === "diagram" &&
+    Array.isArray(data.nodes) &&
+    data.nodes.length > 0 &&
+    Array.isArray(data.edges)
+  ) {
+    const nodes: DiagramNode[] = [];
+    const seenIds = new Set<string>();
+    for (const n of data.nodes) {
+      const id = isRecord(n) ? cleanText(n.id) : undefined;
+      const label = isRecord(n) ? cleanText(n.label) : undefined;
+      if (!id || !label || seenIds.has(id)) {
+        return { kind: "fallback", title, message: "Invalid diagram node data" };
+      }
+      seenIds.add(id);
+      const detail = isRecord(n) ? cleanText(n.detail) : undefined;
+      nodes.push(detail ? { id, label, detail } : { id, label });
+    }
+    const edges: DiagramEdge[] = [];
+    for (const e of data.edges) {
+      const from = isRecord(e) ? cleanText(e.from) : undefined;
+      const to = isRecord(e) ? cleanText(e.to) : undefined;
+      if (!from || !to || from === to || !seenIds.has(from) || !seenIds.has(to)) {
+        return { kind: "fallback", title, message: "Invalid diagram edge data" };
+      }
+      const label = isRecord(e) ? cleanText(e.label) : undefined;
+      edges.push(label ? { from, to, label } : { from, to });
+    }
+    if (!isAcyclic(nodes, edges)) {
+      return { kind: "fallback", title, message: "Diagram edges must form a DAG" };
+    }
+    return {
+      kind: "diagram",
+      version: 1,
+      title: title ?? "Figure",
+      unit,
+      note,
+      nodes,
+      edges,
+    };
+  }
   return {
     kind: "fallback",
     title,
-    message: `Unsupported figure type "${String(data.type ?? "unknown")}"`,
+    message: 'Unsupported figure type "' + String(data.type ?? "unknown") + '"',
   };
 }

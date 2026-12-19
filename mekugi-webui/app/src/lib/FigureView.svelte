@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FigureDiagram from "./FigureDiagram.svelte";
+  import FigureTrend from "./FigureTrend.svelte";
   import { parseFigure } from "./figure";
 
   let { raw = "" }: { raw?: string } = $props();
@@ -7,13 +9,13 @@
   const maxAbs = $derived(
     figure.kind === "bar" ? Math.max(0, ...figure.items.map((item) => Math.abs(item.value))) : 0,
   );
-  const formatNum = (value: number, unit?: string) => (unit ? `${value} ${unit}` : String(value));
+  const formatNum = (value: number, unit?: string) => (unit ? value + " " + unit : String(value));
 </script>
 
 <figure class="my-2 rounded-lg border border-border bg-surface/60 p-3 text-sm text-ink">
   {#if figure.kind === "fallback"}
     <figcaption class="font-medium">
-      {figure.title ? `Figure: ${figure.title}` : "Figure unavailable"}
+      {figure.title ? "Figure: " + figure.title : "Figure unavailable"}
     </figcaption>
     <p class="mt-1 text-xs text-muted">{figure.message}</p>
   {:else}
@@ -49,7 +51,7 @@
           </div>
         {/each}
       </div>
-    {:else}
+    {:else if figure.kind === "table"}
       <div class="overflow-x-auto">
         <table class="w-full border-collapse text-left text-xs">
           <thead>
@@ -70,6 +72,10 @@
           </tbody>
         </table>
       </div>
+    {:else if figure.kind === "trend"}
+      <FigureTrend {figure} />
+    {:else}
+      <FigureDiagram {figure} />
     {/if}
     {#if figure.note}
       <p class="mt-2 text-xs text-muted">{figure.note}</p>

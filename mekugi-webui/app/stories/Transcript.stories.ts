@@ -122,3 +122,77 @@ export const InlineFigure: Story = {
     await expect(canvas.getByText("CI Build Matrix")).toBeVisible();
   },
 };
+
+export const RichInlineFigures: Story = {
+  args: {
+    entries: [
+      {
+        position: 1,
+        seq: 1,
+        turn: 1,
+        text: "Show our latency trend and the release DAG with the fast-path skip edge.",
+      },
+      {
+        position: 2,
+        seq: 2,
+        kind: "assistant",
+        text: "Here are the latency trend and release pipeline diagram from frozen Code Mode data:",
+      },
+      {
+        position: 3,
+        seq: 3,
+        kind: "figure",
+        text: JSON.stringify({
+          version: 1,
+          type: "trend",
+          title: "API Latency by Release",
+          unit: "ms",
+          note: "Interactive comparison across canary and stable cohorts.",
+          labels: ["v1.0", "v1.1", "v1.2", "v1.3", "v1.4", "v1.5"],
+          series: [
+            { name: "p50", values: [24, 22, 20, 18, 17, 15] },
+            { name: "p95", values: [88, 79, 72, 64, 58, 49] },
+          ],
+        }),
+      },
+      {
+        position: 4,
+        seq: 4,
+        kind: "figure",
+        text: JSON.stringify({
+          version: 1,
+          type: "diagram",
+          title: "Release Pipeline DAG",
+          note: "Skip-layer edge allows docs-only fast-path.",
+          nodes: [
+            { id: "build", label: "Build", detail: "Compile release artifacts" },
+            { id: "unit", label: "Unit Tests", detail: "Run parallel unit suites" },
+            { id: "e2e", label: "E2E Tests", detail: "Run browser smoke checks" },
+            { id: "ship", label: "Deploy", detail: "Promote verified image" },
+          ],
+          edges: [
+            { from: "build", to: "unit" },
+            { from: "build", to: "e2e" },
+            { from: "unit", to: "ship" },
+            { from: "e2e", to: "ship" },
+            { from: "build", to: "ship", label: "fast-path" },
+          ],
+        }),
+      },
+      {
+        position: 5,
+        seq: 5,
+        kind: "final",
+        text: "p95 latency dropped from 88 ms to 49 ms while the fast-path edge keeps docs-only releases direct.",
+      },
+    ],
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByRole("img", { name: /API Latency by Release trend chart/i }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("img", { name: "Release Pipeline DAG directed diagram" }),
+    ).toBeVisible();
+  },
+};
