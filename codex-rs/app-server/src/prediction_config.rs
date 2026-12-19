@@ -148,6 +148,7 @@ impl PredictionConfigCache {
         config: &Config,
         auth_manager: &Arc<AuthManager>,
         thread_manager: &Arc<ThreadManager>,
+        background_tasks: &tokio_util::task::TaskTracker,
     ) -> PredictionConfig {
         let Some(cached_auth) = auth_manager.auth_cached() else {
             return PredictionConfig::local_default();
@@ -169,14 +170,17 @@ impl PredictionConfigCache {
         let config = config.clone();
         let auth_manager = Arc::clone(auth_manager);
         let thread_manager = Arc::clone(thread_manager);
-        let handle = tokio::spawn(async move {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        background_tasks.spawn(async move {
             let Some((auth, http_client_factory)) =
                 auth_manager.auth_with_http_client_factory().await
             else {
-                return PredictionConfig::local_default();
+                let _ = tx.send(PredictionConfig::local_default());
+                return;
             };
             if !auth.is_chatgpt_auth() {
-                return PredictionConfig::local_default();
+                let _ = tx.send(PredictionConfig::local_default());
+                return;
             }
             let key = cache_key(&base_url, &auth);
             let account_id = auth.get_account_id();
@@ -214,10 +218,10 @@ impl PredictionConfigCache {
                 }
             };
             cache.write_cached(key, resolved.clone(), Instant::now() + ttl);
-            resolved
+            let _ = tx.send(resolved);
         });
 
-        match tokio::time::timeout(FETCH_TIMEOUT, handle).await {
+        match tokio::time::timeout(FETCH_TIMEOUT, rx).await {
             Ok(Ok(resolved)) => resolved,
             _ => {
                 tracing::debug!(

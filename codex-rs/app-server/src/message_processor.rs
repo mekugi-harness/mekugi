@@ -1536,6 +1536,7 @@ impl MessageProcessor {
                                 &daemon_config,
                                 &self.thread_processor.auth_manager,
                                 &self.thread_processor.thread_manager,
+                                &self.thread_processor.background_tasks,
                             )
                             .await
                     } else {
