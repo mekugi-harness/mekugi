@@ -20,7 +20,7 @@ type measureItem struct {
 	Label          string      `json:"label"`
 	Value          *float64    `json:"value"`
 	Display        string      `json:"display"`
-	Unit           string      `json:"unit"`
+	Unit           *string     `json:"unit"`
 	Interpretation string      `json:"interpretation"`
 	Detail         string      `json:"detail"`
 	Meter          *meterRange `json:"meter"`
@@ -57,7 +57,7 @@ func measurementsRows(f *presentation.Figure, width int) []string {
 	if f.Kind == "bar" && len(f.Bars) > 0 && d.Labels == nil && d.Series == nil {
 		plain := true
 		for _, item := range d.Items {
-			plain = plain && item.Interpretation == "" && item.Display == "" && item.Unit == ""
+			plain = plain && item.Interpretation == "" && item.Display == "" && item.Unit == nil
 		}
 		if plain {
 			return nil
@@ -146,9 +146,9 @@ func (d measurementData) render(kind string, width int) []string {
 			write(measureText(d.Labels[i/len(d.Series)]))
 		}
 		value := *it.Value
-		unit := it.Unit
-		if unit == "" {
-			unit = d.Unit
+		unit := d.Unit
+		if it.Unit != nil {
+			unit = *it.Unit
 		}
 		exact := strings.TrimSpace(strconv.FormatFloat(value, 'f', -1, 64) + " " + measureText(unit))
 		if display := measureText(it.Display); display != "" && display != exact {

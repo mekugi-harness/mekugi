@@ -341,3 +341,36 @@ func TestReportHistoryAndLiveProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestFigureStepCopyPreservesCommand(t *testing.T) {
+	const command = "printf  '長い名前 with  spaces' > results.txt\ncat results.txt"
+	steps := fmt.Sprintf(`{"type":"steps","title":"Commands","items":[{"title":"Save","code":%q}]}`, command)
+	for _, raw := range []string{`{"version":2,` + steps[1:], `{"version":2,"type":"report","title":"Example","blocks":[` + steps + `]}`} {
+		entry := projectedFigure(raw)
+		for _, width := range []int{24, 40, 76} {
+			surface := figureSelectionSurface(entry, width)
+			var startX, startY, endX, endY int
+			for i, row := range surface.Rows {
+				plain := ansi.Strip(row)
+				if before, _, ok := strings.Cut(plain, "printf"); ok {
+					startX, startY = ansi.StringWidth(before), i
+				}
+				if strings.TrimSpace(plain) != "" {
+					endX, endY = ansi.StringWidth(strings.TrimRight(plain, " "))-1, i
+				}
+			}
+			selection := terminalsession.NewSelection(surface, startX, startY)
+			selection.Move(endX, endY, true)
+			if got := selection.Text(); got != command {
+				t.Errorf("width %d: copied %q, want %q", width, got, command)
+			}
+		}
+	}
+}
+
+func TestFigureMetricUnitOverride(t *testing.T) {
+	got := formatDirectFigure(`{"version":2,"type":"metrics","title":"Run","unit":"ms","items":[{"label":"Time","value":8,"interpretation":"neutral"},{"label":"Retries","value":2,"unit":"","interpretation":"neutral"}]}`)
+	if !strings.Contains(got, "8 ms") || !strings.Contains(got, "Retries  2") || strings.Contains(got, "2 ms") {
+		t.Fatal(got)
+	}
+}

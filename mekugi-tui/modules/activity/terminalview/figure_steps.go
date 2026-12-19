@@ -7,11 +7,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
-func stepsRows(f *presentation.Figure, width int) []string {
+func (p *Painter) stepsRows(f *presentation.Figure, width int) []string {
 	var data struct {
 		Items []struct {
 			Title      string `json:"title"`
@@ -53,14 +54,19 @@ func stepsRows(f *presentation.Figure, width int) []string {
 				continue
 			}
 			indent := strings.Repeat(" ", min(2, max(0, width-2)))
-			wrapped := ansi.Hardwrap(textsanitize.Safe(line, false), width-len(indent), true)
-			for n, part := range strings.Split(wrapped, "\n") {
+			source := textsanitize.Safe(line, false)
+			parts := strings.Split(ansi.Hardwrap(source, width-len(indent), true), "\n")
+			for n, part := range parts {
 				prefix := indent
 				if j == 1 && n == 0 && len(indent) == 2 {
 					prefix = "! "
 				}
-				rows = append(rows, prefix+part)
+				parts[n] = prefix + part
 			}
+			rows = append(rows, p.CopyWrapped(parts, terminalui.CopyFragment{
+				ID:   terminalui.CopyID(source, p.CopyScope+uint64(2*i+j)+1),
+				Text: source, Code: true,
+			}, len(indent))...)
 		}
 	}
 	return rows

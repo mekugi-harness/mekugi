@@ -24,7 +24,7 @@ func (p *Painter) familyRows(f *presentation.Figure, width int) []string {
 	case "table", "status":
 		return p.statusRows(f, width)
 	case "steps":
-		return stepsRows(f, width)
+		return p.stepsRows(f, width)
 	case "timeline":
 		return timelineRows(f, width)
 	}
