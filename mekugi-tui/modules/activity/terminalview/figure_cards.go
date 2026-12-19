@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
@@ -30,7 +31,7 @@ func cardText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-func (c figureCard) rows(width int) []string {
+func (c figureCard) rows(p *Painter, width, index, columns int) []string {
 	title := cardText(c.Title)
 	if title == "" || len(c.Facts) > 8 || len(c.Metadata) > 6 || len(c.Links) > 4 {
 		return nil
@@ -39,9 +40,25 @@ func (c figureCard) rows(width int) []string {
 		title += " [" + cardText(c.Badge) + "]"
 	}
 	var lines []string
+	scope := terminalui.CopyID(c.Title, p.CopyScope+uint64(index))
+	appendField := func(text, wrapped string) {
+		rows := strings.Split(wrapped, "\n")
+		if p.CopySource && !p.LayoutOnly {
+			id := terminalui.CopyID(text, scope+uint64(len(lines)))
+			source := terminalui.CopyFragment{ID: id, Text: text}
+			// Each field is a separate drag target. Annotate adjacent text too:
+			// selection skips unannotated content on rows with copy spans.
+			if columns > 1 {
+				source.Table = id
+				source.Align = "l"
+			}
+			rows = p.CopyWrapped(rows, source, 0)
+		}
+		lines = append(lines, rows...)
+	}
 	write := func(s string) {
 		if s != "" {
-			lines = append(lines, strings.Split(ansi.Wrap(s, width, ""), "\n")...)
+			appendField(s, ansi.Wrap(s, width, ""))
 		}
 	}
 	write(title)
@@ -68,12 +85,12 @@ func (c figureCard) rows(width int) []string {
 			return nil
 		}
 		write(cardText(link.Label))
-		lines = append(lines, strings.Split(ansi.Hardwrap(link.URL, width, true), "\n")...)
+		appendField(link.URL, ansi.Hardwrap(link.URL, width, true))
 	}
 	return lines
 }
 
-func cardsRows(f *presentation.Figure, width int) []string {
+func (p *Painter) cardsRows(f *presentation.Figure, width int) []string {
 	var data struct {
 		Layout string       `json:"layout"`
 		Items  []figureCard `json:"items"`
@@ -106,8 +123,8 @@ func cardsRows(f *presentation.Figure, width int) []string {
 		}
 		var group [][]string
 		height := 0
-		for _, item := range data.Items[start:min(start+columns, len(data.Items))] {
-			rows := item.rows(columnWidth)
+		for i, item := range data.Items[start:min(start+columns, len(data.Items))] {
+			rows := item.rows(p, columnWidth, start+i, columns)
 			if rows == nil {
 				return []string{"Invalid card data"}
 			}
