@@ -39,7 +39,38 @@ async function inputHash() {
   return hash.digest("hex");
 }
 
-async function capture(browser, origin, id, layout, destination) {
+async function waitForPaint(page, paired) {
+  const deadline = performance.now() + 12000;
+  for (;;) {
+    const pending = await page.evaluate((needsTerminal) => {
+      // Vite preloads Shiki's JS engine when a story requests highlighting.
+      // The grammar and the resulting token spans arrive asynchronously.
+      if (
+        document.querySelector('link[rel="modulepreload"][href*="/engine-javascript-"]') &&
+        !document.querySelector('span[style*="--shiki-"]')
+      )
+        return "syntax highlighting";
+      if (needsTerminal) {
+        // TerminalFrame publishes the buffer on write. xterm paints it on a
+        // later frame, with non-breaking spaces and different line endings.
+        const output = document.querySelector('[aria-label="Terminal frame output"]');
+        const rows = document.querySelector(".xterm-rows");
+        if (
+          !output?.textContent.trim() ||
+          !rows?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+          rows.innerText.replace(/\s/g, "") !== output.textContent.replace(/\s/g, "")
+        )
+          return "terminal rows";
+      }
+    }, paired);
+    if (!pending) return;
+    if (performance.now() >= deadline) throw Error("Timed out waiting for " + pending);
+    // A paused Playwright clock cannot deliver the next animation frame on its own.
+    await page.clock.runFor(16);
+  }
+}
+
+async function capture(browser, origin, { id, tags }, layout, destination) {
   const { width, height, theme } = cases[layout];
   const context = await browser.newContext({
     viewport: { width, height },
@@ -69,9 +100,18 @@ async function capture(browser, origin, id, layout, destination) {
       content:
         "*, *::before, *::after { animation: none !important; transition: none !important; }",
     });
-    await page.evaluate(() => document.fonts.ready);
+    await page.waitForFunction(() => document.fonts.ready, null, { timeout: 12000 });
     await page.clock.runFor(600);
-    const png = await page.screenshot({ animations: "disabled", caret: "hide", fullPage: true });
+    const paired = tags?.includes("paired");
+    await waitForPaint(page, paired);
+    const png = await page.screenshot({
+      animations: "disabled",
+      caret: "hide",
+      fullPage: true,
+      // Chromium can briefly shrink the page while capturing overflow.
+      // Keep that resize from disposing the painted xterm under a paused clock.
+      style: paired ? `body { min-width: ${width}px !important }` : undefined,
+    });
     await Bun.write(join(destination, id + "--" + layout + ".png"), png);
     return createHash("sha256").update(png).digest("hex");
   } catch (error) {
@@ -94,7 +134,8 @@ async function render(destination) {
       stderr: "inherit",
     });
     if ((await build.exited) !== 0) throw Error("Could not build Storybook");
-    const result = await builtReview(book);
+    const { entries } = await Bun.file(join(book, "index.json")).json();
+    const result = await builtReview(book, entries);
     if (!destination) return result;
     const { chromium } = await import("playwright");
     const ids = result.ids;
@@ -118,8 +159,9 @@ async function render(destination) {
       Array.from({ length: 4 }, async () => {
         while (next < ids.length) {
           const id = ids[next++];
+          const story = entries[id];
           for (const layout of Object.keys(cases)) {
-            snapshots[id][layout] = await capture(browser, origin, id, layout, destination);
+            snapshots[id][layout] = await capture(browser, origin, story, layout, destination);
           }
         }
       }),
@@ -132,8 +174,7 @@ async function render(destination) {
   }
 }
 
-async function builtReview(book) {
-  const { entries } = await Bun.file(join(book, "index.json")).json();
+async function builtReview(book, entries) {
   const ids = Object.values(entries)
     .filter((entry) => entry.type === "story" && !entry.tags?.includes("tui-only"))
     .map((entry) => entry.id)
