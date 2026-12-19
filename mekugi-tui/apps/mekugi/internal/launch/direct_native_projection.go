@@ -1321,6 +1321,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			// A provider call ID is scoped to a turn, and forks may retain it.
 			itemID = "native:tool-error:" + threadID + ":" + turnID + ":" + itemID
 		}
+		if decodeJSONString(fields["namespace"]) == "functions" &&
+			decodeJSONString(fields["name"]) == "figure" && strings.HasPrefix(itemID, "code-mode-figure:") {
+			kind = "figure"
+			itemID = "native:figure:" + threadID + ":" + turnID + ":" + itemID
+		}
 	}
 
 	rec := c.ensureItemLocked(threadID, turnID, itemID, itemType, kind)
@@ -1350,6 +1355,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			diagnostic += ": " + errorText
 		}
 		projectDirectError(rec, diagnostic)
+		rec.entry.Revision++
+		return itemType
+	}
+	if kind == "figure" {
+		rec.entry.Kind = "text"
+		rec.entry.Text = formatDirectFigure(decodeJSONString(fields["output"]))
 		rec.entry.Revision++
 		return itemType
 	}

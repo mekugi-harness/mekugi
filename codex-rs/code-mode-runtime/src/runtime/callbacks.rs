@@ -133,6 +133,75 @@ pub(super) fn audio_callback(
     retval.set(v8::undefined(scope).into());
 }
 
+fn reject_non_finite_numbers(
+    scope: &mut v8::PinScope<'_, '_>,
+    value: v8::Local<v8::Value>,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 8 {
+        return Err("figure payload nesting exceeds limit".to_string());
+    }
+    if value.is_number() {
+        if !value.number_value(scope).is_some_and(f64::is_finite) {
+            return Err("figure numbers must be finite".to_string());
+        }
+        return Ok(());
+    }
+    if let Ok(array) = v8::Local::<v8::Array>::try_from(value) {
+        for idx in 0..array.length() {
+            if let Some(elem) = array.get_index(scope, idx) {
+                reject_non_finite_numbers(scope, elem, depth + 1)?;
+            }
+        }
+        return Ok(());
+    }
+    if value.is_object()
+        && !value.is_function()
+        && let Ok(obj) = v8::Local::<v8::Object>::try_from(value)
+        && let Some(keys) = obj.get_own_property_names(scope, v8::GetPropertyNamesArgs::default())
+    {
+        for idx in 0..keys.length() {
+            if let Some(key) = keys.get_index(scope, idx)
+                && let Some(prop) = obj.get(scope, key)
+            {
+                reject_non_finite_numbers(scope, prop, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn figure_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+) {
+    if args.length() == 0 {
+        throw_type_error(scope, "figure requires a spec object");
+        return;
+    }
+    if let Err(error_text) = reject_non_finite_numbers(scope, args.get(0), 0) {
+        throw_type_error(scope, &error_text);
+        return;
+    }
+    let raw = match serialize_output_text(scope, args.get(0)) {
+        Ok(raw) => raw,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    let json = match codex_code_mode_protocol::validate_figure_json(&raw) {
+        Ok(json) => json,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    emit_output_item(scope, OutputItem::InputFigure { json });
+    retval.set(v8::undefined(scope).into());
+}
+
 pub(super) fn image_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,

@@ -139,6 +139,7 @@ struct OutputOmission {
     text_items: u64,
     image_items: u64,
     audio_items: u64,
+    figure_items: u64,
 }
 
 impl OutputOmission {
@@ -147,5 +148,6 @@ impl OutputOmission {
         self.text_items = self.text_items.saturating_add(other.text_items);
         self.image_items = self.image_items.saturating_add(other.image_items);
         self.audio_items = self.audio_items.saturating_add(other.audio_items);
+        self.figure_items = self.figure_items.saturating_add(other.figure_items);
     }
 }

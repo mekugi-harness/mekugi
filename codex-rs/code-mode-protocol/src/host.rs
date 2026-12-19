@@ -26,3 +26,6 @@ pub const BOUNDED_OUTPUT_MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Count the whole URL, including the data URL prefix and any base64 payload.
 /// This leaves heuristic transport headroom but does not bound the complete response.
 pub const BOUNDED_OUTPUT_MAX_AUDIO_BYTES: usize = 62 * 1024 * 1024;
+
+/// Maximum aggregate validated figure JSON bytes retained per server-truncated observation.
+pub const BOUNDED_OUTPUT_MAX_FIGURE_BYTES: usize = 512 * 1024;

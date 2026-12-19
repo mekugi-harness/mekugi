@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 type terminalStoryFrame struct {
@@ -39,5 +41,50 @@ func writeTerminalStory(t *testing.T, snapshot, name string, columns int, frames
 	}
 	if err := os.WriteFile(filepath.Join(dir, name+".json"), append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTerminalStoryFramesInlineFigures(t *testing.T) {
+	cases := []struct {
+		state   string
+		payload string
+		wants   []string
+	}{
+		{
+			state: "bar",
+			payload: `{"version":1,"type":"bar","title":"Build Duration by Target","unit":"s","note":"Lower is better; measured on cold workspace checkout.","items":[{"label":"linux-x64","value":42},{"label":"macos-arm64","value":58},{"label":"windows-x64","value":91},{"label":"wasm32-wasi","value":19}]}`,
+			wants:   []string{"Build Duration by Target (s)", "linux-x64", "42 s", "windows-x64", "91 s", "█"},
+		},
+		{
+			state: "table",
+			payload: `{"version":1,"type":"table","title":"CI Build Matrix","unit":"s","note":"Median duration across the last 10 runs on main.","columns":["Target","Build","Test","Cache Hit"],"rows":[["linux-x64",42,18,true],["macos-arm64",58,24,true],["windows-x64",91,37,false]]}`,
+			wants:   []string{"CI Build Matrix (s)", "| Target | Build | Test | Cache Hit |", "| linux-x64 | 42 | 18 | true |", "| windows-x64 | 91 | 37 | false |"},
+		},
+		{
+			state:   "fallback",
+			payload: `{"version":2,"type":"bar","title":"Future chart","items":[]}`,
+			wants:   []string{"Figure: Future chart (unsupported schema v2)"},
+		},
+	}
+
+	frames := make([]terminalStoryFrame, 0, len(cases))
+	for _, tc := range cases {
+		rendered := formatDirectFigure(tc.payload)
+		for _, want := range tc.wants {
+			if !strings.Contains(rendered, want) {
+				t.Fatalf("%s frame missing %q:\n%s", tc.state, want, rendered)
+			}
+		}
+		rows := strings.Split(rendered, "\n")
+		for _, row := range rows {
+			if n := utf8.RuneCountInString(row); n > directFigureWidth {
+				t.Fatalf("%s frame line exceeds %d cols (%d): %q", tc.state, directFigureWidth, n, row)
+			}
+		}
+		frames = append(frames, terminalStoryFrame{State: tc.state, Rows: rows})
+		t.Logf("=== %s ===\n%s", tc.state, rendered)
+	}
+	if len(frames) != len(cases) {
+		t.Fatalf("expected %d frames, got %d", len(cases), len(frames))
 	}
 }

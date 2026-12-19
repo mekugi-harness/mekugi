@@ -30,6 +30,11 @@ impl IntoProtocol<FunctionCallOutputContentItem>
             codex_code_mode::FunctionCallOutputContentItem::InputAudio { audio_url } => {
                 FunctionCallOutputContentItem::inline_audio(audio_url)
             }
+            codex_code_mode::FunctionCallOutputContentItem::InputFigure { json } => {
+                FunctionCallOutputContentItem::InputText {
+                    text: codex_code_mode::format_figure_receipt(&json),
+                }
+            }
         }
     }
 }

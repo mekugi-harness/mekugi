@@ -1,0 +1,78 @@
+<script lang="ts">
+  import { parseFigure } from "./figure";
+
+  let { raw = "" }: { raw?: string } = $props();
+
+  const figure = $derived(parseFigure(raw));
+  const maxAbs = $derived(
+    figure.kind === "bar" ? Math.max(0, ...figure.items.map((item) => Math.abs(item.value))) : 0,
+  );
+  const formatNum = (value: number, unit?: string) => (unit ? `${value} ${unit}` : String(value));
+</script>
+
+<figure class="my-2 rounded-lg border border-border bg-surface/60 p-3 text-sm text-ink">
+  {#if figure.kind === "fallback"}
+    <figcaption class="font-medium">
+      {figure.title ? `Figure: ${figure.title}` : "Figure unavailable"}
+    </figcaption>
+    <p class="mt-1 text-xs text-muted">{figure.message}</p>
+  {:else}
+    <figcaption class="mb-2 font-medium">
+      {figure.title}{#if figure.unit}<span class="ml-1 text-xs font-normal text-muted"
+          >({figure.unit})</span
+        >{/if}
+    </figcaption>
+    {#if figure.kind === "bar"}
+      <div class="space-y-1.5" role="img" aria-label={figure.title}>
+        {#each figure.items as item, i (i)}
+          {@const pct =
+            maxAbs > 0 ? Math.max(2, Math.round((Math.abs(item.value) / maxAbs) * 100)) : 0}
+          <div class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-2">
+            <span class="truncate text-xs text-muted" title={item.label}>{item.label}</span>
+            <svg
+              class="h-3.5 w-full overflow-visible"
+              viewBox="0 0 100 10"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <rect
+                x="0"
+                y="1"
+                width={pct}
+                height="8"
+                rx="2"
+                fill="currentColor"
+                class="text-accent/80"
+              />
+            </svg>
+            <span class="font-mono text-xs tabular-nums">{formatNum(item.value, figure.unit)}</span>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr class="border-b border-border text-muted">
+              {#each figure.columns as col, c (c)}
+                <th class="px-2 py-1 font-medium">{col}</th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each figure.rows as row, r (r)}
+              <tr class="border-b border-border/50 last:border-b-0">
+                {#each row as cell, c (c)}
+                  <td class="px-2 py-1 tabular-nums">{cell === null ? "" : String(cell)}</td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+    {#if figure.note}
+      <p class="mt-2 text-xs text-muted">{figure.note}</p>
+    {/if}
+  {/if}
+</figure>
