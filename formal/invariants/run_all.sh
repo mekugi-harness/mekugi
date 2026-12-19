@@ -26,6 +26,7 @@ declare -A EXPECTED=(
   ["16_app_server_changes_read_page_budget.smt2"]="unsat"
   ["17_tui_webui_question_reply_parity.smt2"]="sat"
   ["18_webui_draft_attachment_caret_confinement.smt2"]="unsat"
+  ["19_exec_approval_lifecycle.smt2"]="unsat"
 )
 
 proved=0

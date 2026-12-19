@@ -21,7 +21,7 @@ We audited Mekugi's five core subsystems for implicit invariants — safety, con
 
 ## Current proof inventory
 
-The current suite retains 16 proofs. Proofs 06 and 13 covered the retired
+The current suite has 17 checks. Proofs 06 and 13 covered the retired
 shell capture classifier and preview.
 
 | # | Proof File | Subsystem & Location | Z3 Result | Status |
@@ -42,6 +42,29 @@ shell capture classifier and preview.
 | 16 | `16_app_server_changes_read_page_budget.smt2` | `codex-rs/app-server/src/request_processors/thread_processor/changes_read.rs` | `unsat` | **PROVED** — `read_capture_page` enforces `limit ∈ [1, 100]`, `<= 4 MiB`, and `origin.paths` coverage |
 | 17 | `17_tui_webui_question_reply_parity.smt2` | `conversation_questions.go` vs `questions.ts` | `sat` | **COUNTEREXAMPLE → FIXED + TESTED** (TUI accepted `[]` and whitespace-only `other`) |
 | 18 | `18_webui_draft_attachment_caret_confinement.smt2` | `mekugi-webui/app/src/lib/draft-editor.ts` | `unsat` | **PROVED** — `renderDraft` emits disjoint spans and `readDraft::point` keeps caret outside atomic tokens |
+| 19 | [Exec lifecycle](../../formal/invariants/19_exec_approval_lifecycle.smt2) | `unified_exec` | `unsat` | **PROVED** under the bounds below |
+
+### Exec approval and completion (19)
+
+The model tracks one ordinary command by turn and call ID. It counts
+native command completions and checks for a competing app-server reply.
+Each writer has one chance to publish. At most one result can appear in
+any prefix. Exactly one core result is due after the writers drain for
+an uninterrupted denial, an admitted launch failure or a managed command
+that reaches terminal delivery. Interrupting a pending prompt can yield
+zero core results. A handoff or repeated wait adds no publication.
+
+The model also checks one queued stdin operation, one approval alongside
+other timeout holders, and one output collection iteration. Local exit
+makes the code readable. [The driver test](../../codex-rs/utils/pty/src/tests.rs)
+permits exit 17, then tail bytes, then closure. The collector remembers
+closure across subscriptions and drains again before returning, including
+on a deadline. No guarantee covers bytes arriving after a bounded drain.
+
+The query checks safety in these hand-written transitions. It assumes
+cleanup workers finish when checking for stale ownership. It cannot prove
+that a remote process dies during a transport failure or that the Rust
+implementation follows the model.
 
 ## Detailed Counterexamples & Empirical Reproduction
 
