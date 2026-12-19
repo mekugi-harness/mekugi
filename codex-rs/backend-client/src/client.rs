@@ -629,6 +629,20 @@ impl Client {
             .map_err(RequestError::from)
     }
 
+    /// Fetch composer prediction remote config from `GET /wham/predictions/config`.
+    pub async fn get_predictions_config(
+        &self,
+        timeout: std::time::Duration,
+    ) -> std::result::Result<String, RequestError> {
+        let url = format!("{}/wham/predictions/config", self.base_url);
+        let req = self
+            .request(Method::GET, &url)
+            .headers(self.headers().await?)
+            .timeout(timeout);
+        let (body, _ct) = self.exec_request_detailed(req, "GET", &url).await?;
+        Ok(body)
+    }
+
     pub async fn list_workspace_messages(
         &self,
     ) -> std::result::Result<CodexWorkspaceMessagesResponse, RequestError> {
