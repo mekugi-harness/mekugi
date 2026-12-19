@@ -5226,6 +5226,58 @@
         ]
       },
       {
+        "id": "native-figure-steps-command-transformation",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-steps-command-transformation.txt",
+        "snapshotHash": "e5409681967740676e9a9d2e6ccfa41f193039eba2f917297eb617a4c31b22bc",
+        "fixture": "TestUISnapshotNativeFigureSteps/command-transformation",
+        "columns": 76,
+        "rows": [
+          "Command order",
+          "1. Original",
+          "  git status",
+          "↓",
+          "2. Add a directory [error]",
+          "  git status -C src",
+          "! unknown switch 'C'",
+          "↓",
+          "3. Move the flag before the subcommand",
+          "  git -C src status"
+        ]
+      },
+      {
+        "id": "native-figure-steps-incorrect-corrected",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-steps-incorrect-corrected.txt",
+        "snapshotHash": "969335b37367010952d1efb79dfbaca49d627266fcfae34593eb8a240d57c249",
+        "fixture": "TestUISnapshotNativeFigureSteps/incorrect-corrected",
+        "columns": 40,
+        "rows": [
+          "Command order",
+          "1. Incorrect [warning]",
+          "Put run options before the image.",
+          "  docker run alpine --rm",
+          "↓",
+          "2. Corrected [success]",
+          "  docker run --rm alpine"
+        ]
+      },
+      {
+        "id": "native-figure-steps-long-command",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-steps-long-command.txt",
+        "snapshotHash": "73c226b6268515e65595388d98701bfbeb15b4e33d5dfc8c3cd081ab13a65017",
+        "fixture": "TestUISnapshotNativeFigureSteps/long-command",
+        "columns": 24,
+        "rows": [
+          "Command order",
+          "1. Find the release",
+          "  git log --format='%h %",
+          "  s' --grep='東京のリリ",
+          "  ース 👩‍💻' --all"
+        ]
+      },
+      {
         "id": "native-roster-display-selection-0",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-roster-display-selection-0.txt",
