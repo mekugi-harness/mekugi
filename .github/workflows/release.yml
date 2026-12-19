@@ -163,11 +163,20 @@ jobs:
       - name: Check documentation and generated references
         if: matrix.platform == 'linux_amd64'
         run: just docs-check
-      - name: Install uv
+      - name: Check for pinned uv in the CI image
+        id: image-uv
         if: matrix.platform == 'linux_amd64'
+        env:
+          UV_VERSION: &uv_version "0.13.5"
+        run: |
+          if ! version=$(uv self version --short 2>/dev/null) || [[ "$version" != "$UV_VERSION" ]]; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install uv
+        if: steps.image-uv.outputs.install == 'true'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.13.5"
+          version: *uv_version
           checksum: "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
           github-token: ""
           enable-cache: false

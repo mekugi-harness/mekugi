@@ -6,6 +6,9 @@ on:
     paths:
       - .github/ci-image/**
       - .github/workflows/ci-image.yml
+      - codex-rs/scripts/run_locked_python_tool.py
+      - scripts/pyproject.toml
+      - scripts/uv.lock
       - codex-rs/rust-toolchain.toml
       - codex-rs/Cargo.lock
       - go.mod
@@ -17,6 +20,9 @@ on:
     paths:
       - .github/ci-image/**
       - .github/workflows/ci-image.yml
+      - codex-rs/scripts/run_locked_python_tool.py
+      - scripts/pyproject.toml
+      - scripts/uv.lock
   workflow_dispatch:
 
 concurrency:

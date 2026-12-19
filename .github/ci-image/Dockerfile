@@ -2,7 +2,7 @@
 
 # Pre-baked Ubuntu 24.04 LTS CI base image for Mekugi (glibc 2.39 compatible).
 # Includes Linux toolchains, linters, native build dependencies, and caches
-# for Bun, Go, Cargo (including rusty_v8 submodules), and prebuilt V8 artifacts.
+# for Bun, Go, Ruff, Cargo (including rusty_v8 submodules), and prebuilt V8 artifacts.
 ARG BASE_IMAGE=ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 FROM ${BASE_IMAGE}
 
@@ -16,6 +16,7 @@ ARG GOLANGCI_LINT_VERSION=2.14.0
 ARG DEADCODE_VERSION=0.51.0
 ARG SCCACHE_VERSION=0.19.0
 ARG NEXTEST_VERSION=0.9.152
+ARG UV_VERSION=0.13.5
 
 # 1. System build deps, ripgrep, mold, and GitHub CLI.
 RUN set -eux; \
@@ -97,11 +98,15 @@ RUN set -eux; \
     rm -rf /tmp/bun /tmp/bun.zip; \
     /usr/local/bin/bun --version | grep -q "${BUN_VERSION}"
 
-# 5. Pinned CLI tools: just, golangci-lint, sccache, cargo-nextest, deadcode.
+# 5. Pinned CLI tools: just, golangci-lint, sccache, cargo-nextest, uv, deadcode.
 RUN set -eux; \
     case "${TARGETARCH}" in \
-      amd64) rust_triple="x86_64-unknown-linux-musl"; gnu_triple="x86_64-unknown-linux-gnu"; goarch="amd64" ;; \
-      arm64) rust_triple="aarch64-unknown-linux-musl"; gnu_triple="aarch64-unknown-linux-gnu"; goarch="arm64" ;; \
+      amd64) \
+        rust_triple="x86_64-unknown-linux-musl"; gnu_triple="x86_64-unknown-linux-gnu"; goarch="amd64"; \
+        uv_sha256="f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f" ;; \
+      arm64) \
+        rust_triple="aarch64-unknown-linux-musl"; gnu_triple="aarch64-unknown-linux-gnu"; goarch="arm64"; \
+        uv_sha256="4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${rust_triple}.tar.gz" \
@@ -116,6 +121,11 @@ RUN set -eux; \
     curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${gnu_triple}.tar.gz" \
       | tar -xz -C /usr/local/bin cargo-nextest; \
     /usr/local/bin/cargo-nextest --version | grep -q "${NEXTEST_VERSION}"; \
+    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${gnu_triple}.tar.gz" -o /tmp/uv.tar.gz; \
+    echo "${uv_sha256}  /tmp/uv.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${gnu_triple}/uv"; \
+    rm -f /tmp/uv.tar.gz; \
+    test "$(uv self version --short)" = "${UV_VERSION}"; \
     GOBIN=/usr/local/bin /usr/local/go/bin/go install "golang.org/x/tools/cmd/deadcode@v${DEADCODE_VERSION}"; \
     /usr/local/go/bin/go clean -cache -modcache; \
     command -v deadcode
@@ -127,6 +137,7 @@ ENV GOPATH=/opt/go \
     RUSTUP_HOME=/opt/rustup \
     RUSTUP_AUTO_INSTALL=0 \
     BUN_INSTALL_CACHE_DIR=/opt/bun/cache \
+    UV_CACHE_DIR=/opt/uv/cache \
     CODEX_V8_CACHE_ROOT=/opt/v8-artifacts \
     CGO_ENABLED=1 \
     CARGO_NET_GIT_FETCH_WITH_CLI=true \
@@ -164,6 +175,12 @@ RUN --mount=type=bind,source=.,target=/tmp/repo,readonly \
     cargo fetch --locked; \
     cargo metadata --locked --format-version 1 >/dev/null; \
     CODEX_REPO_ROOT=/tmp/repo python3 -c "import subprocess, sys; from pathlib import Path; sys.path.insert(0, '/tmp/repo/scripts'); from codex_package.targets import TARGET_SPECS; from codex_package.v8 import fetch_codex_v8_artifacts; v = subprocess.check_output(['rustc', '-vV'], text=True); t = next(l.removeprefix('host: ') for l in v.splitlines() if l.startswith('host: ')); fetch_codex_v8_artifacts(TARGET_SPECS[t], cache_root=Path('/opt/v8-artifacts'))"
+
+# 10. Warm the hash-checked pip sync used by just fmt-check, then prove offline reuse.
+RUN --mount=type=bind,source=.,target=/tmp/repo,readonly \
+    cd /tmp/repo && python3 codex-rs/scripts/run_locked_python_tool.py --project scripts ruff --version
+RUN --network=none --mount=type=bind,source=.,target=/tmp/checkout,readonly \
+    cd /tmp/checkout && HOME=/tmp/ci-home UV_OFFLINE=1 python3 codex-rs/scripts/run_locked_python_tool.py --project scripts ruff --version
 
 LABEL org.opencontainers.image.source="https://github.com/mekugi-harness/mekugi"
 LABEL org.opencontainers.image.description="Pre-baked Ubuntu 24.04 CI base image for Mekugi"

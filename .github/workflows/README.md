@@ -4,6 +4,9 @@
   and packages the Cargo native runtime on Linux amd64, Linux arm64 and macOS
   arm64, along with the terminal and browser clients. Tags publish releases.
 - `ci-image.yml` builds the Linux CI image used by validation and packaging.
+  Each architecture checks that the locked Ruff runs offline. The Linux amd64
+  formatting job installs uv only if the image lacks the pinned version.
+  If `scripts/uv.lock` is newer than the image, uv can fetch the locked wheel.
 - `sandbox-kit.yml` checks and packages the sandbox kit.
 
 Native archive reuse and native test reuse are independent. Test-only changes
