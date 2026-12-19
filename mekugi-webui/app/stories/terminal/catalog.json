@@ -326,6 +326,82 @@
         ]
       },
       {
+        "id": "native-inline-figure-bar",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-bar.txt",
+        "snapshotHash": "e6199cc81a712d6c1b84f029dd25a770fa4c9730bce17ec439e5a12450e3c8c4",
+        "fixture": "TestUISnapshotNativeInlineFigures/bar",
+        "columns": 76,
+        "rows": [
+          "Build Duration by Target (s)",
+          "linux-x64   ███████████████ 42 s",
+          "macos-arm64 ████████████████████ 58 s",
+          "windows-x64 ████████████████████████████████ 91 s",
+          "wasm32-wasi ███████ 19 s",
+          "Lower is better; measured on cold workspace checkout."
+        ]
+      },
+      {
+        "id": "native-inline-figure-diagram",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-diagram.txt",
+        "snapshotHash": "7fe294b57de64976592ed7a5de6f831274c8765a77f3aa3f146b62bbe2fa82fb",
+        "fixture": "TestUISnapshotNativeInlineFigures/diagram",
+        "columns": 76,
+        "rows": [
+          "Release Pipeline DAG",
+          "Interactive directed diagram available in WebUI.",
+          "- Build -> Unit Tests",
+          "- Build -> E2E Tests",
+          "- Unit Tests -> Deploy",
+          "- E2E Tests -> Deploy",
+          "- Build -> Deploy (fast-path)",
+          "Skip-layer edge allows docs-only fast-path."
+        ]
+      },
+      {
+        "id": "native-inline-figure-fallback",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-fallback.txt",
+        "snapshotHash": "921cad279a86e0d5450f6f1b0ea29e4880765e9ff5207f865e7b28fb34e5f776",
+        "fixture": "TestUISnapshotNativeInlineFigures/fallback",
+        "columns": 76,
+        "rows": ["Figure: Future chart (unsupported schema v2)"]
+      },
+      {
+        "id": "native-inline-figure-table",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-table.txt",
+        "snapshotHash": "57012dba2b2cb16147c5b05b242a547cc2665642bac80d9f1372228288498135",
+        "fixture": "TestUISnapshotNativeInlineFigures/table",
+        "columns": 76,
+        "rows": [
+          "CI Build Matrix (s)",
+          "| Target | Build | Test | Cache Hit |",
+          "| --- | --- | --- | --- |",
+          "| linux-x64 | 42 | 18 | true |",
+          "| macos-arm64 | 58 | 24 | true |",
+          "| windows-x64 | 91 | 37 | false |",
+          "Median duration across the last 10 runs on main."
+        ]
+      },
+      {
+        "id": "native-inline-figure-trend",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-trend.txt",
+        "snapshotHash": "818bc199d9957fc509b1398a08d694c28c41a666e5f13a71a710da6ef0944d48",
+        "fixture": "TestUISnapshotNativeInlineFigures/trend",
+        "columns": 76,
+        "rows": [
+          "API Latency by Release (ms)",
+          "Interactive trend chart available in WebUI.",
+          "Points (6): v1.0 -> v1.5",
+          "- p50: 24 -> 15 ms (min 15, max 24)",
+          "- p95: 88 -> 49 ms (min 49, max 88)",
+          "Interactive comparison across canary and stable cohorts."
+        ]
+      },
+      {
         "id": "native-parity-agent-consecutive-wait",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-agent-consecutive-wait.txt",

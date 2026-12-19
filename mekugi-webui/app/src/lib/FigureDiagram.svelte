@@ -3,6 +3,10 @@
 
   let { figure }: { figure: DiagramFigure } = $props();
 
+  const uid = $props.id();
+  const arrowId = `mk-arrow-${uid}`;
+  const arrowActiveId = `mk-arrow-active-${uid}`;
+
   let selectedId = $state<string | null>(null);
 
   const layout = $derived.by(() => {
@@ -51,9 +55,11 @@
     );
     const totalH = Math.max(140, padY * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap);
     const pos = new Map<string, { x: number; y: number; col: number }>();
+    const colMinY = new Map<number, number>();
     cols.forEach((colNodes, ci) => {
       const colH = colNodes.length * nodeH + Math.max(0, colNodes.length - 1) * rowGap;
       const startY = (totalH - colH) / 2;
+      colMinY.set(ci, startY);
       colNodes.forEach((n, ri) => {
         pos.set(n.id, {
           x: padX + ci * (nodeW + colGap),
@@ -62,8 +68,49 @@
         });
       });
     });
+    const skipClearance = 28;
+    const labelHalfH = 8;
+    const labelGap = 12;
+    const minViewTop = 10;
+    let minRequiredY = 0;
+    for (const e of figure.edges) {
+      const a = pos.get(e.from);
+      const b = pos.get(e.to);
+      if (!a || !b) continue;
+      if (Math.abs(b.col - a.col) > 1) {
+        const lo = Math.min(a.col, b.col);
+        const hi = Math.max(a.col, b.col);
+        let minObstacleY = Math.min(a.y, b.y);
+        for (let ci = lo + 1; ci < hi; ci++) {
+          const top = colMinY.get(ci);
+          if (top !== undefined && top < minObstacleY) minObstacleY = top;
+        }
+        const peakY = minObstacleY - skipClearance;
+        const edgeTop = e.label ? peakY - labelGap - labelHalfH : peakY - 4;
+        if (edgeTop < minRequiredY) minRequiredY = edgeTop;
+      }
+    }
+    const extraTop = Math.max(0, minViewTop - minRequiredY);
+    if (extraTop > 0) {
+      for (const p of pos.values()) {
+        p.y += extraTop;
+      }
+      for (const [ci, top] of colMinY) {
+        colMinY.set(ci, top + extraTop);
+      }
+    }
     const nodeById = new Map(figure.nodes.map((n) => [n.id, n]));
-    return { nodeW, nodeH, totalW, totalH, pos, nodeById };
+    return {
+      nodeW,
+      nodeH,
+      totalW,
+      totalH: totalH + extraTop,
+      pos,
+      colMinY,
+      nodeById,
+      skipClearance,
+      labelGap,
+    };
   });
 
   const selectedNode = $derived(selectedId ? (layout.nodeById.get(selectedId) ?? null) : null);
@@ -84,7 +131,16 @@
     const y2 = b.y + layout.nodeH / 2;
     const skip = b.col - a.col > 1;
     if (skip) {
-      const archY = Math.min(y1, y2) - 42;
+      const lo = Math.min(a.col, b.col);
+      const hi = Math.max(a.col, b.col);
+      let minObstacleY = Math.min(a.y, b.y);
+      for (let ci = lo + 1; ci < hi; ci++) {
+        const top = layout.colMinY.get(ci);
+        if (top !== undefined && top < minObstacleY) minObstacleY = top;
+      }
+      const targetPeakY = minObstacleY - layout.skipClearance;
+      const archY = (targetPeakY - 0.125 * (y1 + y2)) / 0.75;
+      const peakY = 0.125 * (y1 + y2) + 0.75 * archY;
       const cx1 = x1 + (x2 - x1) * 0.25;
       const cx2 = x1 + (x2 - x1) * 0.75;
       return {
@@ -106,7 +162,7 @@
           " " +
           y2,
         lx: (x1 + x2) / 2,
-        ly: archY + 8,
+        ly: peakY - layout.labelGap,
       };
     }
     const midX = (x1 + x2) / 2;
@@ -129,8 +185,12 @@
         " " +
         y2,
       lx: midX,
-      ly: (y1 + y2) / 2 - 6,
+      ly: (y1 + y2) / 2 - 12,
     };
+  }
+
+  function pillWidth(label: string): number {
+    return Math.max(28, label.length * 6.2 + 12);
   }
 
   function selectNode(id: string) {
@@ -150,7 +210,7 @@
     >
       <defs>
         <marker
-          id="mk-arrow"
+          id={arrowId}
           viewBox="0 0 10 10"
           refX="9"
           refY="5"
@@ -161,7 +221,7 @@
           <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--control)" />
         </marker>
         <marker
-          id="mk-arrow-active"
+          id={arrowActiveId}
           viewBox="0 0 10 10"
           refX="9"
           refY="5"
@@ -183,19 +243,31 @@
           stroke={active ? "var(--accent)" : "var(--control)"}
           stroke-width={active ? 2 : 1.4}
           stroke-opacity={dimmed ? 0.25 : 1}
-          marker-end={active ? "url(#mk-arrow-active)" : "url(#mk-arrow)"}
+          marker-end={active ? `url(#${arrowActiveId})` : `url(#${arrowId})`}
         />
         {#if e.label}
-          <text
-            x={p.lx}
-            y={p.ly}
-            text-anchor="middle"
-            font-size="10"
-            fill={active ? "var(--accent-ink)" : "var(--muted)"}
-            opacity={dimmed ? 0.35 : 1}
-          >
-            {e.label}
-          </text>
+          {@const pw = pillWidth(e.label)}
+          <g opacity={dimmed ? 0.35 : 1}>
+            <rect
+              x={p.lx - pw / 2}
+              y={p.ly - 8}
+              width={pw}
+              height="16"
+              rx="4"
+              fill="var(--surface)"
+              stroke={active ? "var(--accent)" : "var(--border)"}
+              stroke-width="0.9"
+            />
+            <text
+              x={p.lx}
+              y={p.ly + 3.5}
+              text-anchor="middle"
+              font-size="10"
+              fill={active ? "var(--accent-ink)" : "var(--muted)"}
+            >
+              {e.label}
+            </text>
+          </g>
         {/if}
       {/each}
 
@@ -250,20 +322,23 @@
   </div>
 
   {#if selectedNode}
-    <div
-      class="rounded border border-accent/40 bg-accent-tint/30 px-2.5 py-1.5 text-xs"
-      data-diagram-detail
-    >
+    <div class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs" data-diagram-detail>
       <div class="font-medium text-ink">{selectedNode.label}</div>
       {#if selectedNode.detail}
         <p class="mt-0.5 text-muted">{selectedNode.detail}</p>
       {/if}
       <div class="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-muted">
         {#if connected.incoming.length > 0}
-          <span>From: {connected.incoming.map((e) => labelOf(e.from)).join(", ")}</span>
+          <span>
+            <span class="font-semibold text-ink">From:</span>
+            {connected.incoming.map((e) => labelOf(e.from)).join(", ")}
+          </span>
         {/if}
         {#if connected.outgoing.length > 0}
-          <span>To: {connected.outgoing.map((e) => labelOf(e.to)).join(", ")}</span>
+          <span>
+            <span class="font-semibold text-ink">To:</span>
+            {connected.outgoing.map((e) => labelOf(e.to)).join(", ")}
+          </span>
         {/if}
       </div>
     </div>

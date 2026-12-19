@@ -1,0 +1,7 @@
+"CI Build Matrix (s)                                                         "
+"| Target | Build | Test | Cache Hit |                                       "
+"| --- | --- | --- | --- |                                                   "
+"| linux-x64 | 42 | 18 | true |                                              "
+"| macos-arm64 | 58 | 24 | true |                                            "
+"| windows-x64 | 91 | 37 | false |                                           "
+"Median duration across the last 10 runs on main.                            "

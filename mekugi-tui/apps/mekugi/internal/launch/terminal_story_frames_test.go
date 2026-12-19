@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
 type terminalStoryFrame struct {
@@ -44,12 +46,14 @@ func writeTerminalStory(t *testing.T, snapshot, name string, columns int, frames
 	}
 }
 
-func TestTerminalStoryFramesInlineFigures(t *testing.T) {
-	cases := []struct {
-		state   string
-		payload string
-		wants   []string
-	}{
+type inlineFigureStoryCase struct {
+	state   string
+	payload string
+	wants   []string
+}
+
+func inlineFigureStoryCases() []inlineFigureStoryCase {
+	return []inlineFigureStoryCase{
 		{
 			state:   "bar",
 			payload: `{"version":1,"type":"bar","title":"Build Duration by Target","unit":"s","note":"Lower is better; measured on cold workspace checkout.","items":[{"label":"linux-x64","value":42},{"label":"macos-arm64","value":58},{"label":"windows-x64","value":91},{"label":"wasm32-wasi","value":19}]}`,
@@ -76,7 +80,10 @@ func TestTerminalStoryFramesInlineFigures(t *testing.T) {
 			wants:   []string{"Figure: Future chart (unsupported schema v2)"},
 		},
 	}
+}
 
+func TestTerminalStoryFramesInlineFigures(t *testing.T) {
+	cases := inlineFigureStoryCases()
 	frames := make([]terminalStoryFrame, 0, len(cases))
 	for _, tc := range cases {
 		rendered := formatDirectFigure(tc.payload)
@@ -96,5 +103,14 @@ func TestTerminalStoryFramesInlineFigures(t *testing.T) {
 	}
 	if len(frames) != len(cases) {
 		t.Fatalf("expected %d frames, got %d", len(cases), len(frames))
+	}
+}
+
+func TestUISnapshotNativeInlineFigures(t *testing.T) {
+	for _, tc := range inlineFigureStoryCases() {
+		t.Run(tc.state, func(t *testing.T) {
+			rows := strings.Split(formatDirectFigure(tc.payload), "\n")
+			uisnapshot.AssertTerminal(t, filepath.Join("testdata", "snapshots", "native-inline-figure-"+tc.state+".txt"), rows, directFigureWidth)
+		})
 	}
 }

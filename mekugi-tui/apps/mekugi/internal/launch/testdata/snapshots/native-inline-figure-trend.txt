@@ -1,0 +1,6 @@
+"API Latency by Release (ms)                                                 "
+"Interactive trend chart available in WebUI.                                 "
+"Points (6): v1.0 -> v1.5                                                    "
+"- p50: 24 -> 15 ms (min 15, max 24)                                         "
+"- p95: 88 -> 49 ms (min 49, max 88)                                         "
+"Interactive comparison across canary and stable cohorts.                    "
