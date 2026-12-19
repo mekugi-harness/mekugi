@@ -59,3 +59,66 @@ export const Streaming: Story = {
     ],
   },
 };
+
+export const InlineFigure: Story = {
+  args: {
+    entries: [
+      {
+        position: 1,
+        seq: 1,
+        turn: 1,
+        text: "Compare CI build durations across our supported targets.",
+      },
+      {
+        position: 2,
+        seq: 2,
+        kind: "assistant",
+        text: "Here are the latest median build durations on `main`:",
+      },
+      {
+        position: 3,
+        seq: 3,
+        kind: "figure",
+        text: JSON.stringify({
+          version: 1,
+          type: "bar",
+          title: "Build Duration by Target",
+          unit: "s",
+          note: "Median across the last 10 runs on main.",
+          items: [
+            { label: "linux-x64", value: 42 },
+            { label: "macos-arm64", value: 58 },
+            { label: "windows-x64", value: 91 },
+          ],
+        }),
+      },
+      {
+        position: 4,
+        seq: 4,
+        kind: "figure",
+        text: JSON.stringify({
+          version: 1,
+          type: "table",
+          title: "CI Build Matrix",
+          unit: "s",
+          columns: ["Target", "Build", "Test", "Cache Hit"],
+          rows: [
+            ["linux-x64", 42, 18, true],
+            ["macos-arm64", 58, 24, true],
+            ["windows-x64", 91, 37, false],
+          ],
+        }),
+      },
+      {
+        position: 5,
+        seq: 5,
+        kind: "final",
+        text: "Windows remains the slowest target because its runner has a cold cache.",
+      },
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("img", { name: "Build Duration by Target" })).toBeVisible();
+    await expect(canvas.getByText("CI Build Matrix")).toBeVisible();
+  },
+};
