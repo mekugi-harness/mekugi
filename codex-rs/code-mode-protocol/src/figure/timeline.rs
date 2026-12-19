@@ -76,7 +76,26 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     T::deserialize(d).map(Some)
 }
 
+fn object_list(value: &Value) -> Result<&[Value], String> {
+    let items = value.as_array().ok_or(INVALID)?;
+    if !items.iter().all(Value::is_object) {
+        return Err(INVALID.into());
+    }
+    Ok(items)
+}
+
 fn normalize(mut data: Value) -> Result<Value, String> {
+    // Serde also accepts positional structs, but clients read the original JSON by field name.
+    if !data["axis"].is_object() {
+        return Err(INVALID.into());
+    }
+    for lane in object_list(&data["lanes"])? {
+        object_list(&lane["spans"])?;
+    }
+    if let Some(markers) = data.get("markers") {
+        object_list(markers)?;
+    }
+
     let t = Timeline::deserialize(&data).map_err(|_| INVALID)?;
     let a = t.axis;
     let epoch = match a.kind.as_deref() {

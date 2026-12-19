@@ -19,6 +19,23 @@ fn freeze(v: &Value) -> Result<String, String> {
 }
 
 #[test]
+fn rejects_positional_arrays() {
+    for (path, array) in [
+        ("/axis", json!(["number", "Clock", 0, 128])),
+        ("/lanes/1", json!(["B", [{"start":1,"end":3}]])),
+        ("/lanes/1/spans/0", json!([1, 3])),
+        ("/markers/1", json!([128, "Ship", "success"])),
+    ] {
+        let mut data = schedule();
+        *data.pointer_mut(path).unwrap() = array;
+        assert!(
+            freeze(&data).is_err(),
+            "accepted positional array at {path}"
+        );
+    }
+}
+
+#[test]
 fn concurrent_and_touching() {
     let mut v = schedule();
     v["axis"]["unit"] = json!("epoch_seconds");
