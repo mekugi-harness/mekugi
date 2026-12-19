@@ -17,6 +17,9 @@ func slashNames(choices []completion.Choice) []string {
 
 func TestSlashCompletionOmitsThreadCommandsWithoutMain(t *testing.T) {
 	want := []string{"/skills", "/session", "/status", "/resume", "/quit"}
+	slashCommandsFor := func(mainThread string) []completion.Choice {
+		return slashCommandsForState(mainThread, "", nil, false)
+	}
 	if got := slashNames(slashCommandsFor("")); !slices.Equal(got, want) {
 		t.Fatalf("commands without a thread = %v, want %v", got, want)
 	}

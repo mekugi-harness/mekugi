@@ -327,7 +327,11 @@ func captionLine(theme diffrender.Theme, c sessionpresentation.Caption, usage ca
 	inner := max(0, width-1-len(indent))
 	model := c.Model
 	if model != "" && c.Effort != "" {
-		model += " (" + c.Effort + ")"
+		effort := c.Effort
+		if effort == "persistent" {
+			effort = "∞ persistent"
+		}
+		model += " (" + effort + ")"
 	}
 	if c.Tier != "" {
 		if model != "" {

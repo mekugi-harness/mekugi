@@ -416,6 +416,15 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 			"threadId": threadID,
 			"effort":   rest,
 		}, nil)
+	case "/persistent", "/persistence":
+		if rest != "" {
+			return fmt.Errorf("Usage: %s", verb)
+		}
+		threadID, model, effort := c.selectedModelSettings()
+		if threadID == "" {
+			return errors.New("no active thread")
+		}
+		return c.togglePersistentMode(ctx, threadID, model, effort)
 	case "/tier":
 		if mainID == "" {
 			return errors.New("no active thread")
@@ -628,12 +637,27 @@ func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.
 		return fmt.Errorf("fork side thread: %w", err)
 	}
 	sideID := resp.Thread.ID
+	if resp.ReasoningEffort == persistentReasoningEffort {
+		if models, err := c.listWireModels(ctx, sideID); err == nil {
+			if m, ok := findWireModel(models, resp.Model); ok {
+				if fallback := nonPersistentSideChatEffort(m); fallback != "" {
+					if err := c.wire.Call(ctx, "thread/settings/update", map[string]any{
+						"threadId": sideID,
+						"effort":   fallback,
+					}, nil); err == nil {
+						resp.ReasoningEffort = fallback
+					}
+				}
+			}
+		}
+	}
 	c.mu.Lock()
 	c.sideThread = sideID
 	// The fork shares Main's account quota even if Main later resumes another family.
 	c.sideRateLimits = quota
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = resp.Model, resp.ReasoningEffort
+	c.rememberEffortBeforePersistentLocked(sideID, resp.ReasoningEffort)
 	c.inputThread = sideID
 	c.displayedThread = sideID
 	c.threadCallers[sideID] = sessionpresentation.SideCaller
@@ -661,6 +685,8 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	c.sideRateLimits = nil
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = "", ""
+	delete(c.effortBeforePersistent, sideID)
+	delete(c.cachedModelsByThread, sideID)
 	c.sideActiveTurn = ""
 	c.sideTurnStatus = sessionpresentation.Label{}
 	c.sideQueue = directQueueState{}
