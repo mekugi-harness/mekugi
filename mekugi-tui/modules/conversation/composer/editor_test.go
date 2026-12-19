@@ -153,6 +153,31 @@ func TestExternalEditPreservesBindingsAtomically(t *testing.T) {
 	}
 }
 
+func TestExternalEditRemovesRepeatedSkill(t *testing.T) {
+	var e Editor
+	e.InsertText("$help $check $help")
+	e.Skills = []Token{
+		{Start: 0, End: 5, Name: "help", Path: "help/SKILL.md"},
+		{Start: 6, End: 12, Name: "check", Path: "check/SKILL.md"},
+		{Start: 13, End: 18, Name: "help", Path: "other/SKILL.md"},
+	}
+	before := e.Editable()
+	if err := e.ApplyExternal("$check $help"); err == nil || !reflect.DeepEqual(e.Draft, before) {
+		t.Fatal("ambiguous skill paths changed the original draft")
+	}
+	e.Skills[2].Path = e.Skills[0].Path
+	if err := e.ApplyExternal("$check $help"); err != nil {
+		t.Fatal(err)
+	}
+	want := []Token{
+		{Start: 0, End: 6, Name: "check", Path: "check/SKILL.md"},
+		{Start: 7, End: 12, Name: "help", Path: "help/SKILL.md"},
+	}
+	if !reflect.DeepEqual(e.Skills, want) {
+		t.Fatalf("edited skills: %#v", e.Skills)
+	}
+}
+
 func TestHistoryMergeRebasesParkedAndUndoNavigation(t *testing.T) {
 	e := Editor{Text: "draft", CursorBack: 2}
 	e.InputHistory = append(e.InputHistory, HistoryEntry{Draft: Draft{Text: "old"}, Source: "main", Restored: true})

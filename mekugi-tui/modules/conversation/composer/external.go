@@ -47,6 +47,15 @@ func (e *Editor) ApplyExternal(text string) error {
 			skills = append(skills, bindings[0])
 		}
 	}
+	// Several original references can match the same surviving token after
+	// a deletion. Keep one binding for that span only if the paths agree.
+	slices.SortFunc(skills, func(a, b Token) int { return a.Start - b.Start })
+	skills = slices.Compact(skills)
+	for i := 1; i < len(skills); i++ {
+		if skills[i-1].Start == skills[i].Start {
+			return fmt.Errorf("skill $%s has multiple paths", skills[i].Name)
+		}
+	}
 	var files []Token
 	next := make(map[string]int)
 	for _, file := range e.Files {

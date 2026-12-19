@@ -285,6 +285,54 @@ func TestReloadWhileOneOffCloses(t *testing.T) {
 	}
 }
 
+func TestReloadAfterExternalSkillDeletion(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("EDITOR", "sed -i.orig '1d'")
+	f := newNativeParitySnapshot(t)
+	c := &f.client
+	f.send(sessionapi.NativeOperation{Command: new("/oneoff check")})
+	side := c.editor("side:thr-side")
+	for range 2 {
+		at := side.Cursor()
+		if _, err := side.Apply(composer.Action{Kind: composer.CompleteSkillAction, Text: "review", Path: "review/SKILL.md", Start: at, End: at}); err != nil {
+			t.Fatal(err)
+		}
+		side.Insert("\n")
+	}
+	c.editor("main").Insert("parked")
+	c.accept(f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Input.ID == "thr-side" }))
+	run := nativeClientRuntime{ctx: f.ctx, active: c, messages: make(chan nativeClientMessage), results: make(chan *nativeClientCall, nativeCallLanes)}
+	run.start(c, io.Discard)
+	defer c.retire()
+	reloadKeys(c, "\x07")
+	if c.handoff == nil {
+		t.Fatal("Ctrl-G did not open the editor")
+	}
+	stdin, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := c.external(f.ctx, stdin, os.Stderr, c.handoff, &run); err != nil {
+		t.Fatal(err)
+	}
+	if side.Text != "$review \n" {
+		t.Fatalf("Ctrl-G left %q in One-off: %s", side.Text, c.notice)
+	}
+	reloadKeys(c, "\x02", "R")
+	run.close()
+	path, err := c.reload.save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(reloadStateEnv, path)
+	got := takeReloadState()
+	want := composer.Draft{Text: "$review \n", Skills: []composer.Token{{Start: 0, End: 7, Name: "review", Path: "review/SKILL.md"}}}
+	if got.MainDraft.Text != "parked" || !reflect.DeepEqual(got.SideDraft, want) {
+		t.Fatalf("reload after Ctrl-G: %+v", got)
+	}
+}
+
 func TestReloadPrintsUnserializableDrafts(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	f := newNativeParitySnapshot(t)
