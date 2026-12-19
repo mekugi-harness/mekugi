@@ -1,0 +1,6 @@
+└ Release
+  Attempt 2 · a605073
+  ✓ 2/2 passed
+  ✓ passed  Build
+  ✓ passed  Tests
+  Run https://example.org/ci/42
