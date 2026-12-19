@@ -1,4 +1,4 @@
-package launch
+package presentation
 
 import (
 	"cmp"
@@ -11,16 +11,15 @@ import (
 	"unicode"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type directFigureHeader struct {
-	Sources []presentation.FigureSource `json:"sources"`
-	Version *int                        `json:"version"`
-	Type    string                      `json:"type"`
-	Title   string                      `json:"title"`
-	Unit    string                      `json:"unit"`
-	Note    string                      `json:"note"`
+	Sources []FigureSource `json:"sources"`
+	Version *int           `json:"version"`
+	Type    string         `json:"type"`
+	Title   string         `json:"title"`
+	Unit    string         `json:"unit"`
+	Note    string         `json:"note"`
 }
 
 type directFigureBar struct {
@@ -64,23 +63,38 @@ func figureText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-func parseDirectFigure(raw string) *presentation.Figure {
+// ParseFigure projects a frozen transcript item for width-independent reflow.
+func ParseFigure(raw string) *Figure {
+	return parseFigure(raw, false)
+}
+
+// ParseReportLeaf inherits the report version without rewriting frozen JSON.
+// The report decoder has already rejected explicit versions and nested reports.
+func ParseReportLeaf(raw string) *Figure {
+	return parseFigure(raw, true)
+}
+
+func parseFigure(raw string, embedded bool) *Figure {
 	var h directFigureHeader
 	if len(raw) > 65536 || json.Unmarshal([]byte(raw), &h) != nil {
-		return &presentation.Figure{Heading: "Figure unavailable (invalid payload)"}
+		return &Figure{Heading: "Figure unavailable (invalid payload)"}
+	}
+	if embedded {
+		version := 2
+		h.Version = &version
 	}
 	title, unit := figureText(h.Title), figureText(h.Unit)
-	fallback := func(reason string) *presentation.Figure {
+	fallback := func(reason string) *Figure {
 		label := "Figure unavailable"
 		if title != "" {
 			label = "Figure: " + title
 		}
-		return &presentation.Figure{Heading: label + " (" + reason + ")"}
+		return &Figure{Heading: label + " (" + reason + ")"}
 	}
 	if h.Version != nil && *h.Version != 1 && *h.Version != 2 {
 		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
 	}
-	f := &presentation.Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
+	f := &Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
 	if h.Version != nil && *h.Version == 2 {
 		if title == "" || len(h.Sources) > 8 {
 			return fallback("invalid figure data")
@@ -92,7 +106,7 @@ func parseDirectFigure(raw string) *presentation.Figure {
 				len(source.URL) > 2048 || figureText(source.Label) == "" {
 				return fallback("invalid source")
 			}
-			f.Sources = append(f.Sources, presentation.FigureSource{Label: figureText(source.Label), URL: source.URL})
+			f.Sources = append(f.Sources, FigureSource{Label: figureText(source.Label), URL: source.URL})
 		}
 		f.Kind, f.Frozen = h.Type, raw
 	}
@@ -104,8 +118,8 @@ func parseDirectFigure(raw string) *presentation.Figure {
 	// A v2 family can replace an original shape (for example, grouped bars).
 	// Keep the frozen input available to its renderer even if v1 decoding fails.
 	if f.Frozen != "" {
-		fallback = func(reason string) *presentation.Figure {
-			return &presentation.Figure{Kind: f.Kind, Frozen: raw, Heading: f.Heading, Note: f.Note, Sources: f.Sources, Fallback: reason}
+		fallback = func(reason string) *Figure {
+			return &Figure{Kind: f.Kind, Frozen: raw, Heading: f.Heading, Note: f.Note, Sources: f.Sources, Fallback: reason}
 		}
 	}
 	switch h.Type {
@@ -119,7 +133,7 @@ func parseDirectFigure(raw string) *presentation.Figure {
 			if label == "" || item.Value == nil {
 				return fallback("invalid bar item")
 			}
-			f.Bars = append(f.Bars, presentation.FigureBar{Label: label, Text: formatDirectNumber(*item.Value) + suffix, Value: *item.Value})
+			f.Bars = append(f.Bars, FigureBar{Label: label, Text: formatDirectNumber(*item.Value) + suffix, Value: *item.Value})
 		}
 	case "table":
 		var table directFigureTable

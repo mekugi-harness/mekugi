@@ -1,0 +1,23 @@
+Decoder benchmark
+Verification
+✓ passed  Linux build
+
+Change from baseline
+Latency  -24 % favorable
+Memory  -7 % favorable
+Throughput  18 % favorable
+
+Time per clip (ms)
+Before  100 ms
+│███████████████████████████████████████████████████████
+After  76 ms
+│██████████████████████████████████████████
+
+Warm runs
+Interactive trend chart available in WebUI.
+- ms: 78 -> 75 (min 75, max 78)
+| Point | ms |
+|-------|----|
+| A     | 78 |
+| B     | 76 |
+| C     | 75 |

@@ -1,0 +1,38 @@
+Editor comparison
+Editor ratings
+Studio
+  Speed  ■■■■■ 5/5
+  Ease of use  ■■■□□ 3/5
+  Extensions  ■■■■■ 5/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■□□□ 2/5
+Draft
+  Speed  ■■■■□ 4/5
+  Ease of use  ■■■■□ 4/5
+  Extensions  ■■■■□ 4/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■■□□ 3/5
+Writer
+  Speed  ■■■□□ 3/5
+  Ease of use  ■■■□□ 3/5
+  Extensions  ■■■□□ 3/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■■■□ 4/5
+Canvas
+  Speed  ■■■■■ 5/5
+  Ease of use  ■■■■□ 4/5
+  Extensions  ■■□□□ 2/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■■■■ 5/5
+Notebook
+  Speed  ■■■■□ 4/5
+  Ease of use  ■■■□□ 3/5
+  Extensions  ■■■■■ 5/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■□□□ 2/5
+Desk
+  Speed  ■■■□□ 3/5
+  Ease of use  ■■■■□ 4/5
+  Extensions  ■■■■□ 4/5
+  Privacy  ■■■■□ 4/5
+  Value  ■■■□□ 3/5

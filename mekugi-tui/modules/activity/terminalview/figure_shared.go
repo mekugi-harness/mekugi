@@ -20,7 +20,7 @@ func (p *Painter) familyRows(f *presentation.Figure, width int) []string {
 	case "pr":
 		return p.prRows(f, width)
 	case "report":
-		return reportRows(f, width)
+		return p.reportRows(f, width)
 	case "table", "status":
 		return p.statusRows(f, width)
 	case "steps":

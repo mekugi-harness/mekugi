@@ -67,7 +67,12 @@ pub(super) fn validate_tree(value: &Value, depth: usize) -> Result<(), String> {
                     "blocks" => {
                         if let Some(blocks) = v.as_array()
                             && (blocks.len() > MAX_REPORT_BLOCKS
-                                || blocks.iter().filter(|b| b["type"] != "text").count()
+                                || blocks
+                                    .iter()
+                                    .filter(|b| {
+                                        !matches!(b["type"].as_str(), Some("text" | "heading"))
+                                    })
+                                    .count()
                                     > MAX_REPRESENTATION_BLOCKS
                                 || blocks
                                     .iter()

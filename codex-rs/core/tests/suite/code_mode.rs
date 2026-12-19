@@ -9600,3 +9600,69 @@ text({output:"B".repeat(5000),exit_code:1,command:"echo " + "p".repeat(275)});
     );
     Ok(())
 }
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_report_replay_is_inert(disabled: &'static [Feature]) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let initial = code_mode_test_builder(disabled).build(&server).await?;
+    let marker = initial.workspace_path("report-runs");
+    std::fs::write(&marker, "0")?;
+    let code = format!(
+        r#"
+const path = {};
+const runs = Number(await fs.readFile(path,"utf8")) + 1;
+await fs.writeFile(path,String(runs));
+figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
+  {{type:"metrics",title:"Invocations",items:[{{label:"Runs",value:runs}}]}},
+  {{type:"status",title:"Validation",items:[{{label:"Build",state:"passed"}}]}}
+]}});
+"#,
+        serde_json::to_string(&marker)?
+    );
+    let follow = mount_code_mode_turn(&server, &code).await;
+    initial.submit_turn("Produce the report").await?;
+    let first = follow.single_request();
+    let items = custom_tool_output_items(&first, "call-1");
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(text_item(&items, 1), "[figure: report]");
+    assert!(text_item(&items, 2).contains("report-runs"));
+    assert_eq!(std::fs::read_to_string(&marker)?, "1");
+    let path = initial.codex.rollout_path().expect("saved report");
+    let resumed = code_mode_test_builder(disabled)
+        .restart(&server, &initial)
+        .await?;
+    let (records, _, _) = RolloutRecorder::load_rollout_items(&path).await?;
+    let mut reports = Vec::new();
+    for record in records {
+        if let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = record
+            && let TurnItem::FunctionCallOutput(output) = event.item
+            && output.name == "figure"
+            && let FunctionCallOutputBody::Text(raw) = output.output
+        {
+            reports.push(serde_json::from_str::<Value>(&raw)?);
+        }
+    }
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["title"], "Frozen evidence");
+    assert_eq!(reports[0]["blocks"][1]["counts"]["passed"], 1);
+    let next = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-2", "ok"),
+            ev_completed("resp-3"),
+        ]),
+    )
+    .await;
+    resumed.submit_turn("Continue").await?;
+    for request in [first, next.single_request()] {
+        let body = request.body_json().to_string();
+        assert!(body.contains("[figure: report]"));
+        assert!(!body.contains("Frozen evidence"));
+        assert!(!body.contains("code-mode-figure:call-1"));
+    }
+    assert_eq!(std::fs::read_to_string(marker)?, "1");
+    Ok(())
+}

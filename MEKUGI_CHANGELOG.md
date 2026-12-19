@@ -178,9 +178,12 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
-- Code Mode accepts table, bar, trend, diagram, metrics and ratings figures.
-  Metrics, ratings and grouped or enhanced bars require v2 clients.
-  Native validation freezes delta interpretations for both renderers.
+- Code Mode preserves v1 tables, bars, trends and diagrams. Version 2 adds
+  typed cells, grouped and signed bars, styled diagrams, cards with static
+  thumbnails, metrics, ratings, status, steps, timelines and PR snapshots.
+  Native validation freezes links, measurement interpretations and counts.
+  A v2 report combines plain text and up to eight figures in at most 12
+  blocks. It retains one function call output and emits one receipt.
   `figure.help()` lists available types. Passing a type returns fields and
   an example without emitting output. Original shapes default to v1.
   HTTPS sources require v2 and are deduplicated by canonical URL.

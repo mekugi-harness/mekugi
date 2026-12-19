@@ -1,0 +1,22 @@
+Transcription models
+Studio handles overlapping voices better. Pocket needs less disk space.
+
+Word error rate (%)
+Studio  5.8 %
+│██████████████████████████████████████████████
+Pocket  9.4 %
+│███████████████████████████████████████████████████████████████████████████
+
+Listening tests
+Pocket
+  Speech  ■■■■□ 4/5
+  Overlap  ■■□□□ 2/5
+Studio
+  Speech  ■■■■■ 5/5
+  Overlap  ■■■■□ 4/5
+
+Storage
+| Model  | Size |
+|--------|------|
+| Pocket | 1 GB |
+| Studio | 3 GB |

@@ -49,7 +49,20 @@ fn entries<'a>(item: &'a Value, key: &str, max: usize) -> Result<&'a [Value], St
     Ok(list)
 }
 
-fn normalize(mut data: Value) -> Result<Value, String> {
+#[derive(Default)]
+pub(super) struct ThumbnailBudget {
+    count: usize,
+    bytes: usize,
+}
+
+fn normalize(data: Value) -> Result<Value, String> {
+    normalize_with_budget(data, &mut ThumbnailBudget::default())
+}
+
+pub(super) fn normalize_with_budget(
+    mut data: Value,
+    budget: &mut ThumbnailBudget,
+) -> Result<Value, String> {
     fields(
         &data,
         &[
@@ -74,8 +87,6 @@ fn normalize(mut data: Value) -> Result<Value, String> {
     if !(1..=16).contains(&items.len()) {
         return Err("figure.items requires 1-16 cards".into());
     }
-    let mut count = 0;
-    let mut bytes = 0;
     for item in items {
         fields(
             item,
@@ -117,13 +128,13 @@ fn normalize(mut data: Value) -> Result<Value, String> {
         if let Some(image) = item.get("thumbnail") {
             fields(image, &["data", "alt"])?;
             string(&image["alt"], "alt", common::MAX_DETAIL_CHARS)?;
-            count += 1;
-            if count > 4 {
+            budget.count += 1;
+            if budget.count > 4 {
                 return Err("figure exceeds 4 thumbnails".into());
             }
-            bytes +=
+            budget.bytes +=
                 raster(image["data"].as_str().ok_or(INVALID)?).ok_or("Invalid static thumbnail")?;
-            if bytes > 36864 {
+            if budget.bytes > 36864 {
                 return Err("figure thumbnails exceed 36864 bytes".into());
             }
         }

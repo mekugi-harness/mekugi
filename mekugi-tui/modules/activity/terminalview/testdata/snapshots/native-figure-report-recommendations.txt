@@ -1,0 +1,24 @@
+Recording interviews
+## For field work
+
+Choose Field Notes for offline recording. Use Mixer for a second microphone.
+
+Recording apps
+Field Notes
+Free
+Linux · macOS
+Mark moments and export individual clips.
+Manual
+https://example.org/manual
+────────────────────────────────────────────────────────────────────────────
+Mixer
+$12
+Keep both speakers on separate tracks.
+────────────────────────────────────────────────────────────────────────────
+Clip Log
+Free
+Search transcripts by speaker.
+────────────────────────────────────────────────────────────────────────────
+Sound Desk
+$18
+Remove background noise before export.

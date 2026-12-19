@@ -19,34 +19,37 @@ fn discovery_and_receipts_fit_reference_budgets() {
             "../../../core/tests/snapshots/first_request_guidance__first_request_guidance.snap"
         ))
     );
-    assert!(cold.contains("text(figure.help())"));
-    assert!(cold.contains(r#"text(figure.help("table"))"#));
-    assert!(tokens(cold) <= 48);
-    assert!(
-        tokens(&format!(
-            "{INDEX}\ntext(figure.help(\"pr\")) for fields and an example."
-        )) <= 180
+    assert_eq!(
+        cold,
+        r#"- `figure(spec)` for charts, cards, PRs. `text(figure.help())` or pass "pr"."#
     );
+    assert_eq!(tokens(cold), 25);
     let index = figure_help(None);
-    assert!(tokens(&index) <= 180);
+    assert_eq!(
+        index,
+        r#"table     Rows and typed cells
+bar       Ranked, grouped or signed values
+trend     Multi-series lines
+diagram   Directed acyclic workflows
+cards     Products and comparisons
+metrics   Headline values, changes and meters
+ratings   Scores by criterion
+status    Checks and confirmations
+steps     Ordered explanations and commands
+timeline  Intervals and milestones
+pr        Pull request snapshot
+report    Figures and text, no nesting
+shared    Units, states, links and sources
+text(figure.help("pr")) for fields and an example."#
+    );
+    assert_eq!(tokens(&index), 109);
     assert_eq!(figure_help(Some("unknown")), UNKNOWN);
-    let footer = index.lines().last().unwrap();
-    let example = footer
-        .strip_prefix("text(figure.help(\"")
-        .unwrap()
-        .strip_suffix("\")) for fields and an example.")
-        .unwrap();
-    assert!(page(example).is_some());
-    assert!(page("table").is_some());
     for line in INDEX.lines() {
         let kind = line.split_whitespace().next().unwrap();
         if kind != "shared" {
             assert_eq!(tokens(&receipt(kind)), 5);
         }
-        assert_eq!(index.lines().any(|l| l == line), page(kind).is_some());
-        if page(kind).is_none() {
-            continue;
-        }
+        assert!(page(kind).is_some(), "{kind}");
         let help = figure_help(Some(kind));
         assert!(tokens(&help) <= if kind == "shared" { 250 } else { 350 });
         let lines = help.lines().collect::<Vec<_>>();

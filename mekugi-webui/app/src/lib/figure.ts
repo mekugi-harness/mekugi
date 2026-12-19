@@ -39,7 +39,7 @@ function parseFamily(data: Record<string, unknown>): FamilyModel | null {
     case "pr":
       return pr.parse(data);
     case "report":
-      return report.parse(data);
+      return report.parse(data, parseRecord);
     case "table":
     case "status":
       return status.parse(data);
@@ -175,6 +175,10 @@ export function parseFigure(raw: string): ParsedFigure {
   if (!isRecord(data)) {
     return { kind: "fallback", message: "Figure unavailable (invalid payload)" };
   }
+  return parseRecord(data);
+}
+
+function parseRecord(data: Record<string, unknown>): ParsedFigure {
   const title = cleanText(data.title);
   const unit = cleanText(data.unit);
   const note = cleanText(data.note);

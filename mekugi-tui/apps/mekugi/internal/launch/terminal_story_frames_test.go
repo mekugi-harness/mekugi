@@ -94,7 +94,7 @@ func inlineFigureStoryCases() []inlineFigureStoryCase {
 		{
 			state:   "report-existing",
 			payload: `{"version":2,"type":"report","title":"CI report","blocks":[{"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]]},{"type":"bar","title":"Build","items":[{"label":"Linux","value":8}]}]}`,
-			wants:   []string{"CI report (unsupported figure type)"},
+			wants:   []string{"CI report", "Tests", "Passed", "12", "Build", "Linux"},
 		},
 		{
 			state:   "malformed-nested",

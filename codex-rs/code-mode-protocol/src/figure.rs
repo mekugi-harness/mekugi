@@ -92,6 +92,16 @@ pub fn validate_figure_json(raw: &str) -> Result<String, String> {
     if version == Some(1) {
         return Err("figure.version must be 2 for this shape".into());
     }
+    let frozen = normalize_v2(data, owner.normalize.ok_or(INVALID)?)?;
+    let json = serde_json::to_string(&frozen).map_err(|_| INVALID)?;
+    size_check(&json)?;
+    Ok(json)
+}
+
+fn normalize_v2(
+    mut data: Value,
+    normalize: impl FnOnce(Value) -> Result<Value, String>,
+) -> Result<Value, String> {
     let sources = data
         .as_object_mut()
         .ok_or(INVALID)?
@@ -99,17 +109,11 @@ pub fn validate_figure_json(raw: &str) -> Result<String, String> {
         .map(common::sources)
         .transpose()?;
     data["version"] = FIGURE_SCHEMA_VERSION.into();
-    let mut frozen = match owner.normalize {
-        Some(normalize) => normalize(data)?,
-        None if original => serde_json::to_value(legacy::normalize(data)?).map_err(|_| INVALID)?,
-        None => return Err(INVALID.into()),
-    };
+    let mut frozen = normalize(data)?;
     if let Some(sources) = sources {
         frozen["sources"] = sources;
     }
-    let json = serde_json::to_string(&frozen).map_err(|_| INVALID)?;
-    size_check(&json)?;
-    Ok(json)
+    Ok(frozen)
 }
 
 pub fn format_figure_receipt(json: &str) -> String {

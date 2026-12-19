@@ -80,6 +80,7 @@ export const ReportExistingFigures: Story = {
     }),
   },
   async play({ canvas }) {
-    await expect(canvas.getByText('Unsupported figure type "report"')).toBeVisible();
+    await expect(canvas.getByText("Linux")).toBeVisible();
+    await expect(canvas.getByText("12")).toBeVisible();
   },
 };

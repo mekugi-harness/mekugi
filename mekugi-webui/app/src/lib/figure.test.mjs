@@ -242,18 +242,36 @@ test("v2 consumes frozen sources and rejects unsafe retained links", () => {
       type: "table",
       version: 2,
     },
-    {
-      blocks: [
-        { columns: ["Passed"], rows: [[12]], title: "Tests", type: "table" },
-        { items: [{ label: "Linux", value: 8 }], title: "Build", type: "bar" },
-      ],
-      title: "CI report",
-      type: "report",
-      version: 2,
-    },
+
     { type: { toString: 0 } },
     { version: { toString: 0 } },
   ]) {
     assert.equal(parseFigure(JSON.stringify(data)).kind, "fallback");
+  }
+});
+
+test("reports keep valid siblings and never descend into a second report", () => {
+  const report = {
+    version: 2,
+    type: "report",
+    title: "CI",
+    blocks: [
+      { type: "heading", text: "<b>Results</b>" },
+      { type: "report", blocks: [] },
+      { type: "text", version: null, text: "bad" },
+      { type: "table", title: "Tests", columns: ["Passed"], rows: [[12]] },
+      { type: "text", text: "**Done**" },
+    ],
+  };
+  const parsed = parseFigure(JSON.stringify(report));
+  assert.equal(parsed.kind, "family");
+  const blocks = parsed.model.blocks;
+  assert.equal(blocks[0].text, "<b>Results</b>");
+  assert.equal(blocks[1].figure.kind, "fallback");
+  assert.equal(blocks[2].figure.kind, "fallback");
+  assert.equal(blocks[3].figure.version, 2);
+  assert.equal(blocks[4].text, "**Done**");
+  for (const children of [[], Array(9).fill(report.blocks[3]), Array(13).fill(report.blocks[0])]) {
+    assert.equal(parseFigure(JSON.stringify({ ...report, blocks: children })).kind, "fallback");
   }
 });

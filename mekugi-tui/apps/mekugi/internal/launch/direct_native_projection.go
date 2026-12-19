@@ -1360,7 +1360,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 	if kind == "figure" {
 		rec.entry.Kind = "text"
-		figure := parseDirectFigure(decodeJSONString(fields["output"]))
+		figure := activity.ParseFigure(decodeJSONString(fields["output"]))
 		rec.entry.Text = figure.Heading
 		rec.entry.Values = []activity.Value{{Kind: "figure", Body: figure.Heading, Figure: figure}}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)

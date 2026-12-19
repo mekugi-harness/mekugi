@@ -11,11 +11,15 @@
   import Sources from "./figures/shared/View.svelte";
   import FigureDiagram from "./FigureDiagram.svelte";
   import FigureTrend from "./FigureTrend.svelte";
-  import { parseFigure, barPercent } from "./figure";
+  import { parseFigure, barPercent, type ParsedFigure } from "./figure";
 
-  let { raw = "", selectedNode }: { raw?: string; selectedNode?: string } = $props();
+  let {
+    raw = "",
+    embedded,
+    selectedNode,
+  }: { raw?: string; embedded?: ParsedFigure; selectedNode?: string } = $props();
 
-  const figure = $derived(parseFigure(raw));
+  const figure = $derived(embedded ?? parseFigure(raw));
   const maxAbs = $derived(
     figure.kind === "bar" ? Math.max(0, ...figure.items.map((item) => Math.abs(item.value))) : 0,
   );
@@ -23,7 +27,10 @@
 </script>
 
 <figure
-  class="my-2 min-w-0 [overflow-wrap:anywhere] rounded-lg border border-border bg-surface/60 p-3 text-sm text-ink"
+  class={[
+    "min-w-0 [overflow-wrap:anywhere] text-sm text-ink",
+    !embedded && "my-2 rounded-lg border border-border bg-surface/60 p-3",
+  ]}
 >
   {#if figure.kind === "fallback"}
     <figcaption class="font-medium">

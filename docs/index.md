@@ -4,6 +4,7 @@
 - [Product requirements and design](product.md): binding outcomes, scope constraints, and
   [authority rules](product.md#intent-and-authority).
 - [User guides](../README.md#guides) (`docs/guide/`): day-to-day operation.
+- [Figures and reports](guide/sessions.md#figures-and-reports) in saved sessions.
 - [Contributing](../CONTRIBUTING.md) and [Development](contributing/development.md): builds,
   tests, diagnostics, and profiling.
 

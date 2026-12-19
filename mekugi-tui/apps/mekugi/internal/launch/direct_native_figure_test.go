@@ -321,3 +321,23 @@ func TestFigureCopyWrappedStatusLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestReportHistoryAndLiveProjection(t *testing.T) {
+	const raw = `{"version":2,"type":"report","title":"Recorded","blocks":[{"type":"heading","text":"<b>記錄</b>"},{"type":"table","title":"Run","columns":["Target"],"rows":[["Linux"]]},{"type":"report"},{"type":"text","version":null,"text":"hidden"},{"type":"text","text":"Finished"}]}`
+	output, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := []byte(`{"type":"functionCallOutput","namespace":"functions","name":"figure","id":"code-mode-figure:1","output":` + string(output) + "}")
+	live := projectedFigure(raw)
+	for _, thread := range []string{"main", "delegate", "fork"} {
+		c := &directNativeConnection{mainThread: "main", items: make(map[string][]*directItemRecord), itemsByID: make(map[directItemKey]*directItemRecord), threadCallers: map[string]string{"main": "/root", "delegate": "/root/check", "fork": "/root"}}
+		c.upsertWireItemLocked(thread, "turn", wire, true)
+		for _, width := range []int{76, 56, 40, 24} {
+			got := renderFigure(c.items[thread][0].entry, width)
+			if got != renderFigure(live, width) || !strings.Contains(got, "<b>記錄</b>") || !strings.Contains(got, "Linux") || strings.Count(got, "Report block unavailable") != 2 || !strings.HasSuffix(got, "Finished") {
+				t.Fatalf("%s width %d: %s", thread, width, got)
+			}
+		}
+	}
+}

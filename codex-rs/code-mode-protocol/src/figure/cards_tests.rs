@@ -105,6 +105,22 @@ fn compressed_budgets() {
     assert!(admit(vec![item.clone(); 3]).is_ok());
     let mut over = vec![item; 3];
     over.push(card("png", &encode(ImageFormat::Png, 1)));
+    let grouped = |items: &[Value]| {
+        let blocks: Vec<_> = items
+            .chunks(2)
+            .map(|group| json!({"type":"cards","title":"Tools","items":group}))
+            .collect();
+        validate_figure_json(
+            &json!({"type":"report","title":"Recorders","blocks":blocks}).to_string(),
+        )
+    };
+    assert!(grouped(&over[..3]).is_ok());
+    assert!(grouped(&over).unwrap_err().contains("36864"));
+    assert!(
+        grouped(&vec![over[3].clone(); 5])
+            .unwrap_err()
+            .contains("4 thumbnails")
+    );
     assert!(admit(over).unwrap_err().contains("36864"));
     bytes.splice(2..2, [0xff, 0xfe, 0, 2]);
     assert!(admit(vec![card("jpeg", &bytes)]).is_err());

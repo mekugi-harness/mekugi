@@ -1,0 +1,22 @@
+Saved release check
+## At approval
+
+Verification
+✓ passed  Linux build
+
+Change from baseline
+Latency  -24 % favorable
+Memory  -7 % favorable
+Throughput
+18 % favorable
+
+Cache parsed headers
+studio/audio #42 · open
+Review: approved
+✓ 1/1 passed
+✓ passed  Linux build
+Observed 2026-12-19
+11:00:00 UTC
+PR
+https://github.com/studi
+o/audio/pull/42
