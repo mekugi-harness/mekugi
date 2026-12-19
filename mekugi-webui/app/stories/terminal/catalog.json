@@ -4647,6 +4647,94 @@
         ]
       },
       {
+        "id": "native-figure-status-ci-failed",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-ci-failed.txt",
+        "snapshotHash": "57de18ff962be18ff35459e68ddd4aba2d30dcc3bb9bb5c2e06def49cc0e56ff",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 31,
+        "rows": [
+          "\u001b[2m└ \u001b[22mRelease",
+          "\u001b[2m  \u001b[22mAttempt 2 · a605073",
+          "\u001b[2m  \u001b[22m✗ failed · 1/3 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✗ failed  Tests",
+          "\u001b[2m  \u001b[22m  Timeout after 30s",
+          "\u001b[2m  \u001b[22m⊘ blocked  Publish",
+          "\u001b[2m  \u001b[22mRun https://example.org/ci/42"
+        ]
+      },
+      {
+        "id": "native-figure-status-ci-passed",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-ci-passed.txt",
+        "snapshotHash": "6e55cca9725ae01ab4ab2673c365e4645912d6b1976ce6e4c605bfe69eb32a5b",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 31,
+        "rows": [
+          "\u001b[2m└ \u001b[22mRelease",
+          "\u001b[2m  \u001b[22mAttempt 2 · a605073",
+          "\u001b[2m  \u001b[22m✓ 2/2 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✓ passed  Tests",
+          "\u001b[2m  \u001b[22mRun https://example.org/ci/42"
+        ]
+      },
+      {
+        "id": "native-figure-status-ci-running",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-ci-running.txt",
+        "snapshotHash": "e078c8f78eaaf7ec36eae291e5a621dba9894082c51973f82f04fb837d74ad46",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 24,
+        "rows": [
+          "\u001b[2m└ \u001b[22mRelease",
+          "\u001b[2m  \u001b[22m◐ running · 1/3 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m◐ running  Race tests",
+          "\u001b[2m  \u001b[22m○ pending  Publish"
+        ]
+      },
+      {
+        "id": "native-figure-status-confirmation",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-confirmation.txt",
+        "snapshotHash": "a98d78a1341d722926cfba7744b6d52e416b7ff663252a50115977b1c3844bf4",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 19,
+        "rows": ["\u001b[2m└ \u001b[22mOPS-42", "\u001b[2m  \u001b[22m✓ passed  Updated"]
+      },
+      {
+        "id": "native-figure-status-typed-table",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-typed-table.txt",
+        "snapshotHash": "e4dd08bfa05f325b37f8b7ff36f29c623ad91e253fb5c308609ec5288b009ae7",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 73,
+        "rows": [
+          "\u001b[2m└ \u001b[22mCI matrix",
+          "\u001b[2m  \u001b[22m| Job     | Result    | Change           | Logs                       |",
+          "\u001b[2m  \u001b[22m|---------|-----------|------------------|----------------------------|",
+          "\u001b[2m  \u001b[22m| [Linux] | ✓ passed  | -9 s (favorable) | Run https://example.org/42 |",
+          "\u001b[2m  \u001b[22m| macOS   | ◐ running | 0                | null                       |"
+        ]
+      },
+      {
+        "id": "native-figure-status-verification",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-verification.txt",
+        "snapshotHash": "73077a3cdb8918356d1769f0bbd186032d743213d8f373fb376c59298ed4b073",
+        "fixture": "TestUISnapshotNativeFigureStatus",
+        "columns": 20,
+        "rows": [
+          "\u001b[2m└ \u001b[22mVerification",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m? unknown  Signing",
+          "\u001b[2m  \u001b[22m× cancelled  macOS",
+          "\u001b[2m  \u001b[22m↷ skipped  Upload"
+        ]
+      },
+      {
         "id": "native-roster-display-selection-0",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-roster-display-selection-0.txt",
