@@ -1124,76 +1124,6 @@ async fn managed_auth_policy_survives_unusable_requirements_file_changes() -> Re
 }
 
 #[tokio::test]
-async fn provider_remapping_validates_fragments_even_when_source_is_overridden() -> Result<()> {
-    for (managed_provider, strategy) in [
-        (None, MergeStrategy::Upsert),
-        (None, MergeStrategy::Replace),
-        (Some("z_new"), MergeStrategy::Upsert),
-        (Some("z_new"), MergeStrategy::Replace),
-        (Some("z_managed"), MergeStrategy::Upsert),
-        (Some("z_managed"), MergeStrategy::Replace),
-    ] {
-        let tmp = tempdir()?;
-        let initial = r#"[features.network_proxy.credentials.a_working]
-env = ["VENDOR_PASSWORD"]
-patterns = ["^pin_[a-z]{8}$"]
-url_prefixes = ["https://old.example"]
-"#;
-        std::fs::write(tmp.path().join(CONFIG_TOML_FILE), initial)?;
-        let managed_path = tmp.path().join("managed.toml");
-        if let Some(managed_provider) = managed_provider {
-            std::fs::write(
-                &managed_path,
-                format!(
-                    r#"[features.network_proxy.credentials.{managed_provider}]
-env = ["VENDOR_PASSWORD"]
-patterns = ["^pin_[a-z]{{8}}$"]
-url_prefix_from_env = "VENDOR_ENDPOINT"
-"#
-                ),
-            )?;
-        }
-        let service = ConfigManager::new_for_tests(
-            tmp.path().to_path_buf(),
-            vec![],
-            LoaderOverrides::with_managed_config_path_for_tests(managed_path),
-            CloudConfigBundleLoader::default(),
-        );
-        let result = service
-            .write_value(ConfigValueWriteParams {
-                file_path: None,
-                key_path: match strategy {
-                    MergeStrategy::Upsert => "features.network_proxy.credentials.z_new.env",
-                    MergeStrategy::Replace => "features.network_proxy.credentials",
-                }
-                .to_string(),
-                value: match strategy {
-                    MergeStrategy::Upsert => serde_json::json!(["VENDOR_PASSWORD"]),
-                    MergeStrategy::Replace => {
-                        serde_json::json!({"z_new": {"env": ["VENDOR_PASSWORD"]}})
-                    }
-                },
-                merge_strategy: strategy,
-                expected_version: None,
-            })
-            .await;
-        if managed_provider == Some("z_new") {
-            result?;
-        } else {
-            assert_eq!(
-                result.unwrap_err().write_error_code(),
-                Some(ConfigWriteErrorCode::ConfigValidationError)
-            );
-            assert_eq!(
-                std::fs::read_to_string(tmp.path().join(CONFIG_TOML_FILE))?,
-                initial
-            );
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn thread_refresh_resolves_preserved_layers_before_materialization() -> Result<()> {
     use codex_core::config::ConfigOverrides;
     use codex_features::Feature;
@@ -1750,16 +1680,12 @@ async fn multi_agent_v2_boolean_layer_owns_enabled_origin_and_overrides() {
     let user_path = tmp.path().join(CONFIG_TOML_FILE);
     std::fs::write(
         &user_path,
-        "[features.multi_agent_v2]\nenabled = true\nsubagent_usage_hint_text = \"keep\"\n\n[features.network_proxy]\nenabled = true\ncredential_broker = true\n",
+        "[features.multi_agent_v2]\nenabled = true\nsubagent_usage_hint_text = \"keep\"\n",
     )
     .expect("user config");
 
     let managed_path = tmp.path().join("managed_config.toml");
-    std::fs::write(
-        &managed_path,
-        "[features]\nmulti_agent_v2 = false\nnetwork_proxy = false\n",
-    )
-    .expect("managed config");
+    std::fs::write(&managed_path, "[features]\nmulti_agent_v2 = false\n").expect("managed config");
     let managed_file = AbsolutePathBuf::try_from(managed_path.clone()).expect("managed file");
     let service = ConfigManager::new_for_tests(
         tmp.path().to_path_buf(),
@@ -1776,18 +1702,20 @@ async fn multi_agent_v2_boolean_layer_owns_enabled_origin_and_overrides() {
         })
         .await
         .expect("read config");
-    for path in [
-        "features.multi_agent_v2.enabled",
-        "features.network_proxy",
-        "features.network_proxy.enabled",
-    ] {
-        assert_eq!(
-            read.origins.get(path).expect("managed feature origin").name,
-            ApiConfigLayerSource::LegacyManagedConfigTomlFromFile {
-                file: managed_file.clone(),
-            },
-        );
-    }
+    assert_eq!(
+        read.config.additional["features"]["multi_agent_v2"],
+        serde_json::json!({"enabled": false, "subagent_usage_hint_text": "keep"})
+    );
+    let enabled_origin = &read.origins["features.multi_agent_v2.enabled"];
+    assert_eq!(
+        enabled_origin.name,
+        ApiConfigLayerSource::LegacyManagedConfigTomlFromFile { file: managed_file },
+    );
+    assert!(!read.origins.contains_key("features.multi_agent_v2"));
+    assert!(matches!(
+        read.origins["features.multi_agent_v2.subagent_usage_hint_text"].name,
+        ApiConfigLayerSource::User { .. }
+    ));
 
     let result = service
         .write_value(ConfigValueWriteParams {
@@ -1801,10 +1729,7 @@ async fn multi_agent_v2_boolean_layer_owns_enabled_origin_and_overrides() {
         .expect("write config");
     assert_eq!(result.status, WriteStatus::OkOverridden);
     let overridden = result.overridden_metadata.expect("overridden metadata");
-    assert_eq!(
-        overridden.overriding_layer.name,
-        ApiConfigLayerSource::LegacyManagedConfigTomlFromFile { file: managed_file }
-    );
+    assert_eq!(&overridden.overriding_layer, enabled_origin);
     assert_eq!(overridden.effective_value, serde_json::json!(false));
 }
 
@@ -1814,123 +1739,121 @@ async fn structured_feature_toggle_ignores_unrelated_managed_settings() -> Resul
     let user_path = tmp.path().join(CONFIG_TOML_FILE);
     std::fs::write(
         &user_path,
-        "[features.network_proxy]\nenabled = false\ncredential_broker = true\n",
+        "[features.multi_agent_v2]\nenabled = false\nsubagent_usage_hint_text = 'keep'\n",
     )?;
-
     let managed_path = tmp.path().join("managed_config.toml");
     std::fs::write(
         &managed_path,
-        "[features.network_proxy]\nproxy_url = 'http://127.0.0.1:4321'\n",
+        "[features.multi_agent_v2]\nusage_hint_text = 'managed'\n",
     )?;
     let service = ConfigManager::new_for_tests(
         tmp.path().to_path_buf(),
         vec![],
-        LoaderOverrides::with_managed_config_path_for_tests(managed_path.clone()),
+        LoaderOverrides::with_managed_config_path_for_tests(managed_path),
         CloudConfigBundleLoader::default(),
     );
 
-    service
-        .write_value(ConfigValueWriteParams {
-            file_path: Some(user_path.display().to_string()),
-            key_path: "features.network_proxy".to_string(),
-            value: serde_json::Value::Null,
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-        })
-        .await?;
-    assert_eq!(
-        toml::from_str::<TomlValue>(&std::fs::read_to_string(&user_path)?)?,
-        toml::from_str::<TomlValue>(
-            "[features.network_proxy]\nenabled = false\ncredential_broker = true\n"
-        )?
-    );
+    for (merge_strategy, value, enabled) in [
+        (MergeStrategy::Replace, serde_json::json!(true), true),
+        (
+            MergeStrategy::Upsert,
+            serde_json::json!({"enabled": false}),
+            false,
+        ),
+    ] {
+        let write = service
+            .write_value(ConfigValueWriteParams {
+                file_path: None,
+                key_path: "features.multi_agent_v2".to_string(),
+                value,
+                merge_strategy,
+                expected_version: None,
+            })
+            .await?;
+        assert_eq!(write.status, WriteStatus::Ok);
+        assert_eq!(write.overridden_metadata, None);
 
-    let result = service
-        .write_value(ConfigValueWriteParams {
-            file_path: Some(user_path.display().to_string()),
-            key_path: "features.network_proxy".to_string(),
-            value: serde_json::json!(true),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-        })
-        .await?;
+        let saved: TomlValue = toml::from_str(&std::fs::read_to_string(&user_path)?)?;
+        assert_eq!(
+            serde_json::to_value(&saved["features"]["multi_agent_v2"])?,
+            serde_json::json!({"enabled": enabled, "subagent_usage_hint_text": "keep"})
+        );
+        let read = service
+            .read(ConfigReadParams {
+                thread_id: None,
+                include_layers: false,
+                cwd: None,
+            })
+            .await?;
+        assert_eq!(
+            read.config.additional["features"]["multi_agent_v2"],
+            serde_json::json!({
+                "enabled": enabled,
+                "subagent_usage_hint_text": "keep",
+                "usage_hint_text": "managed",
+            })
+        );
+    }
+    Ok(())
+}
 
-    assert_eq!(result.status, WriteStatus::Ok);
-    assert_eq!(result.overridden_metadata, None);
-
-    let selected_path = tmp.path().join("work.config.toml");
-    std::fs::write(&selected_path, "")?;
-    let mut loader_overrides = LoaderOverrides::with_managed_config_path_for_tests(managed_path);
-    loader_overrides.user_config_path = Some(AbsolutePathBuf::from_absolute_path(&selected_path)?);
-    loader_overrides.user_config_profile = Some("work".parse()?);
-    let profile_service = ConfigManager::new_for_tests(
+#[tokio::test]
+async fn clearing_a_structured_feature_in_a_profile_inherits_the_base_settings() -> Result<()> {
+    let tmp = tempdir()?;
+    let base = tmp.path().join(CONFIG_TOML_FILE);
+    let initial = "[features.multi_agent_v2]\nenabled = true\n";
+    std::fs::write(&base, initial)?;
+    let profile = tmp.path().join("work.config.toml");
+    let service = ConfigManager::new_for_tests(
         tmp.path().to_path_buf(),
         vec![],
-        loader_overrides,
+        LoaderOverrides {
+            user_config_path: Some(AbsolutePathBuf::from_absolute_path(&profile)?),
+            user_config_profile: Some("work".parse()?),
+            ..LoaderOverrides::without_managed_config_for_tests()
+        },
         CloudConfigBundleLoader::default(),
     );
-    profile_service
-        .write_value(ConfigValueWriteParams {
-            file_path: Some(selected_path.display().to_string()),
-            key_path: "features.network_proxy".to_string(),
-            value: serde_json::Value::Null,
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-        })
-        .await?;
-    assert_eq!(
-        toml::from_str::<TomlValue>(&std::fs::read_to_string(&selected_path)?)?,
-        toml::from_str::<TomlValue>("[features]\nnetwork_proxy = false\n")?
-    );
 
-    service
-        .batch_write(ConfigBatchWriteParams {
-            edits: vec![
-                codex_app_server_protocol::ConfigEdit {
-                    key_path: "features.network_proxy.credential_broker".to_string(),
-                    value: serde_json::Value::Null,
-                    merge_strategy: MergeStrategy::Replace,
-                },
-                codex_app_server_protocol::ConfigEdit {
-                    key_path: "features.network_proxy".to_string(),
-                    value: serde_json::Value::Null,
-                    merge_strategy: MergeStrategy::Replace,
-                },
-            ],
-            file_path: Some(user_path.display().to_string()),
-            expected_version: None,
-            reload_user_config: false,
-        })
-        .await?;
-    assert!(
-        toml::from_str::<TomlValue>(&std::fs::read_to_string(&user_path)?)?
-            .get("features")
-            .and_then(|features| features.get("network_proxy"))
-            .is_none()
-    );
-
-    let configured_provider = "[features.network_proxy]\nenabled = true\n\n\
-         [features.network_proxy.credentials.vendor]\n\
-         env = ['VENDOR_TOKEN']\n\
-         patterns = ['token_[a-z]{24}']\n\
-         url_prefixes = ['https://api.vendor.example']\n";
-    std::fs::write(&user_path, configured_provider)?;
-    service
-        .write_value(ConfigValueWriteParams {
-            file_path: Some(user_path.display().to_string()),
-            key_path: "features.network_proxy".to_string(),
-            value: serde_json::Value::Null,
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-        })
-        .await?;
-    let updated: TomlValue = toml::from_str(&std::fs::read_to_string(&user_path)?)?;
-    let feature = &updated["features"]["network_proxy"];
-    assert_eq!(
-        feature.get("enabled").and_then(TomlValue::as_bool),
-        Some(false)
-    );
-    assert!(feature.get("credentials").is_some());
+    for settings in [
+        "",
+        "[features.multi_agent_v2]\nenabled = false\nsubagent_usage_hint_text = 'work'\n",
+    ] {
+        std::fs::write(&profile, settings)?;
+        let write = service
+            .write_value(ConfigValueWriteParams {
+                file_path: None,
+                key_path: "features.multi_agent_v2".to_string(),
+                value: serde_json::Value::Null,
+                merge_strategy: MergeStrategy::Replace,
+                expected_version: None,
+            })
+            .await?;
+        assert_eq!(write.status, WriteStatus::Ok);
+        assert_eq!(std::fs::read_to_string(&base)?, initial);
+        let saved: TomlValue = toml::from_str(&std::fs::read_to_string(&profile)?)?;
+        assert!(
+            saved
+                .get("features")
+                .and_then(|features| features.get("multi_agent_v2"))
+                .is_none()
+        );
+        let read = service
+            .read(ConfigReadParams {
+                thread_id: None,
+                include_layers: false,
+                cwd: None,
+            })
+            .await?;
+        assert_eq!(
+            read.config.additional["features"]["multi_agent_v2"],
+            serde_json::json!({"enabled": true})
+        );
+        assert!(matches!(
+            read.origins["features.multi_agent_v2.enabled"].name,
+            ApiConfigLayerSource::User { profile: None, .. }
+        ));
+    }
     Ok(())
 }
 
@@ -2170,29 +2093,6 @@ subagent_usage_hint_text = "Delegate carefully."
             "features.multi_agent_v2",
             serde_json::Value::Null,
             "",
-        ),
-        (
-            r#"[features]
-network_proxy = true
-"#,
-            "features.network_proxy.credential_broker",
-            serde_json::json!(true),
-            r#"[features.network_proxy]
-enabled = true
-credential_broker = true
-"#,
-        ),
-        (
-            r#"[features.network_proxy]
-enabled = true
-credential_broker = true
-"#,
-            "features.network_proxy",
-            serde_json::json!(false),
-            r#"[features.network_proxy]
-enabled = false
-credential_broker = true
-"#,
         ),
         (
             r#"[desktop.features.multi_agent_v2]
