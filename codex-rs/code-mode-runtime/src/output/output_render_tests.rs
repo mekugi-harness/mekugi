@@ -72,6 +72,7 @@ fn prior_image_or_audio_loss_forces_mixed_formatting_without_surviving_media() {
                     text_items: 2,
                     image_items: images,
                     audio_items: audio,
+                    figure_items: 0,
                 },
             }],
         };
@@ -132,6 +133,7 @@ fn scattered_loss_is_summarized_once_without_joining_text_across_a_gap() {
                     text_items: 1,
                     image_items: 2,
                     audio_items: 3,
+                    figure_items: 0,
                 },
             })
             .collect(),

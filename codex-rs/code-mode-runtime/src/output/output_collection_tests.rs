@@ -38,6 +38,7 @@ fn retained_capacity(collector: &BoundedOutput) -> usize {
         RetainedItem::Content(OutputItem::InputText { text }) => text.capacity(),
         RetainedItem::Content(OutputItem::InputImage { image_url, .. }) => image_url.capacity(),
         RetainedItem::Content(OutputItem::InputAudio { audio_url }) => audio_url.capacity(),
+        RetainedItem::Content(OutputItem::InputFigure { json }) => json.capacity(),
         RetainedItem::Gap(_) => 0,
         RetainedItem::Partial(text) => text.blocks.iter().map(String::capacity).sum(),
     };
@@ -84,12 +85,20 @@ fn item_pressure_keeps_a_split_head_items_suffix() {
 
 #[test]
 fn fitting_items_release_spare_capacity() {
-    let items = [text("first"), image("image".into()), audio("audio".into())];
+    let items = [
+        text("first"),
+        image("image".into()),
+        audio("audio".into()),
+        OutputItem::InputFigure {
+            json: r#"{"type":"table","title":"T","columns":["x"],"rows":[[1]]}"#.into(),
+        },
+    ];
     let output = collect(items.iter().cloned().map(|mut item| {
         let payload = match &mut item {
             OutputItem::InputText { text } => text,
             OutputItem::InputImage { image_url, .. } => image_url,
             OutputItem::InputAudio { audio_url } => audio_url,
+            OutputItem::InputFigure { json } => json,
         };
         payload.reserve(2 * MAX_OUTPUT_BYTES);
         item
