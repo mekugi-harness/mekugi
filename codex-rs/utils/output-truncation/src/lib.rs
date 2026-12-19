@@ -850,6 +850,7 @@ fn truncate_output_iter<'a>(
 #[derive(Default)]
 pub struct FigureReceipts {
     positions: Vec<usize>,
+    preserve_json: bool,
     discarded: u64,
     omitted: u64,
 }
@@ -876,6 +877,9 @@ impl FigureReceipts {
         spill_dir: Option<&Path>,
     ) -> Vec<FunctionCallOutputContentItem> {
         normalize_boundaries(&items, boundaries);
+        self.preserve_json = items
+            .iter()
+            .all(|item| matches!(item, FunctionCallOutputContentItem::InputText { .. }));
         let mut result = truncate_output_iter(
             items.into_iter().map(Cow::Owned),
             TruncationPolicy::Tokens(max_tokens),
@@ -955,7 +959,22 @@ fn truncate_measured_output_iter<'a, T>(
                     remaining_budget = remaining_budget.saturating_sub(cost);
                     true
                 } else {
-                    let (snippet, edit) = truncate_text_with_plan(text, item_policy, spill_dir);
+                    // Re-encoding JSON cannot preserve collector offsets inside this item.
+                    let (snippet, edit) = if receipts.preserve_json
+                        && !boundaries[next_boundary..]
+                            .iter()
+                            .take_while(|boundary| boundary.item_index == index)
+                            .any(|boundary| boundary.text_offset != 0)
+                        && let Some(json) = try_truncate_json_envelope(
+                            text,
+                            item_policy,
+                            spill_dir,
+                            &mut OutputCounts::default(),
+                        ) {
+                        (json, None)
+                    } else {
+                        truncate_text_with_plan(text, item_policy, spill_dir)
+                    };
                     text_edit = edit;
                     if snippet.is_empty() {
                         omitted_text_items += 1;

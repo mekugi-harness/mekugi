@@ -9567,3 +9567,34 @@ figure({type:"bar",title:"secret",items:[{label:"x",value:1}]});
     assert_eq!(text_item(&second, 1), "[figure: bar]");
     Ok(())
 }
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_preserves_json_fields(disabled: &'static [Feature]) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (_test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Emit a table and a command result",
+        r#"// @exec: {"max_output_tokens":120}
+figure({type:"table",title:"private",columns:["x"],rows:[[1]]});
+text({output:"B".repeat(5000),exit_code:1,command:"echo " + "p".repeat(275)});
+"#,
+        code_mode_test_builder(disabled),
+    )
+    .await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(text_item(&items, 1), "[figure: table]");
+    let result: Value = serde_json::from_str(text_item(&items, 2))?;
+    assert_eq!(result["exit_code"], 1);
+    assert_eq!(result["command"], format!("echo {}", "p".repeat(275)));
+    assert!(
+        result["output"]
+            .as_str()
+            .expect("output")
+            .contains("tokens truncated")
+    );
+    Ok(())
+}
