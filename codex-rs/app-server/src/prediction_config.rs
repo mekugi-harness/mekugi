@@ -328,7 +328,9 @@ mod tests {
         let client = BackendClient::from_auth(
             url.clone(),
             &auth,
-            codex_http_client::HttpClientFactory::default(),
+            codex_http_client::HttpClientFactory::new(
+                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+            ),
         );
         let body = client
             .get_predictions_config(FETCH_TIMEOUT)
@@ -361,8 +363,13 @@ mod tests {
         ))
         .await;
         let auth = codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing();
-        let client =
-            BackendClient::from_auth(url, &auth, codex_http_client::HttpClientFactory::default());
+        let client = BackendClient::from_auth(
+            url,
+            &auth,
+            codex_http_client::HttpClientFactory::new(
+                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+            ),
+        );
         assert!(client.get_predictions_config(FETCH_TIMEOUT).await.is_err());
         let fallback = PredictionConfig::local_default();
         assert!(fallback.is_enabled);

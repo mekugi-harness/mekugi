@@ -1541,60 +1541,61 @@ impl MessageProcessor {
                     } else {
                         crate::prediction_config::PredictionConfig::local_default()
                     };
-                    if !cfg.is_enabled || !cfg.allows_model(&snapshot.model) {
-                        return Ok(Some(ThreadPredictionRequestResponse { text: None }.into()));
-                    }
-                    cfg
+                    (cfg.is_enabled && cfg.allows_model(&snapshot.model)).then_some(cfg)
                 } else {
-                    crate::prediction_config::PredictionConfig::local_default()
+                    Some(crate::prediction_config::PredictionConfig::local_default())
                 };
-                let trigger = params
-                    .trigger
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("live");
-                let responsesapi_client_metadata = HashMap::from([
-                    (
-                        "prediction_source_thread_id".to_string(),
-                        params.thread_id.clone(),
-                    ),
-                    (
-                        "prediction_source_turn_id".to_string(),
-                        params.source_turn_id.clone(),
-                    ),
-                    ("prediction_trigger".to_string(), trigger.to_string()),
-                ]);
-                let sample = self
-                    .thread_processor
-                    .thread_sample(
-                        ThreadSampleParams {
-                            thread_id: params.thread_id,
-                            expected_turn_id: params.source_turn_id,
-                            prompt: prediction_config.prompt,
-                            model: prediction_config.model,
-                            effort: prediction_config.reasoning_effort,
-                            thread_source: Some(ThreadSource::Feature(
-                                "composer_predictions".to_string(),
-                            )),
-                            turn_trigger: Some("composer_predictions".to_string()),
-                            responsesapi_client_metadata: Some(responsesapi_client_metadata),
-                            disable_mcp: true,
-                            interrupt_on_cancel: Some(true),
-                            ..Default::default()
-                        },
-                        params.automatic,
-                        /*composer_prediction_budget_exempt*/ true,
-                        Arc::clone(&session.rpc_gate),
-                        request_context,
-                    )
-                    .await?;
-                Ok(Some(
-                    ThreadPredictionRequestResponse {
-                        text: parse_composer_prediction(sample.text),
-                    }
-                    .into(),
-                ))
+                if let Some(prediction_config) = prediction_config {
+                    let trigger = params
+                        .trigger
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("live");
+                    let responsesapi_client_metadata = HashMap::from([
+                        (
+                            "prediction_source_thread_id".to_string(),
+                            params.thread_id.clone(),
+                        ),
+                        (
+                            "prediction_source_turn_id".to_string(),
+                            params.source_turn_id.clone(),
+                        ),
+                        ("prediction_trigger".to_string(), trigger.to_string()),
+                    ]);
+                    let sample = self
+                        .thread_processor
+                        .thread_sample(
+                            ThreadSampleParams {
+                                thread_id: params.thread_id,
+                                expected_turn_id: params.source_turn_id,
+                                prompt: prediction_config.prompt,
+                                model: prediction_config.model,
+                                effort: prediction_config.reasoning_effort,
+                                thread_source: Some(ThreadSource::Feature(
+                                    "composer_predictions".to_string(),
+                                )),
+                                turn_trigger: Some("composer_predictions".to_string()),
+                                responsesapi_client_metadata: Some(responsesapi_client_metadata),
+                                disable_mcp: true,
+                                interrupt_on_cancel: Some(true),
+                                ..Default::default()
+                            },
+                            params.automatic,
+                            /*composer_prediction_budget_exempt*/ true,
+                            Arc::clone(&session.rpc_gate),
+                            request_context,
+                        )
+                        .await?;
+                    Ok(Some(
+                        ThreadPredictionRequestResponse {
+                            text: parse_composer_prediction(sample.text),
+                        }
+                        .into(),
+                    ))
+                } else {
+                    Ok(Some(ThreadPredictionRequestResponse { text: None }.into()))
+                }
             }
             ClientRequest::FeatureUseRead { params, .. } => {
                 self.thread_processor.feature_use_read(params)
