@@ -21,6 +21,7 @@ use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::TruncationMode;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
@@ -29,8 +30,11 @@ use codex_protocol::protocol::ExecCommandStatus;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::shell_environment::CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR;
+use codex_protocol::shell_environment::session_tmp_path;
 use codex_protocol::user_input::UserInput;
+use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
+use codex_utils_output_truncation::truncated_output_dir;
 use codex_utils_path_uri::PathUri;
 use core_test_support::TempDirExt;
 use core_test_support::assert_regex_match;
@@ -51,6 +55,7 @@ use core_test_support::skip_if_sandbox;
 use core_test_support::skip_if_target_windows;
 use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodex;
+use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
@@ -182,11 +187,8 @@ fn collect_tool_outputs(bodies: &[Value]) -> Result<HashMap<String, ParsedUnifie
     Ok(outputs)
 }
 
-async fn wait_for_raw_unified_exec_output(
-    test: &TestCodex,
-    call_id: &str,
-) -> Result<ParsedUnifiedExecOutput> {
-    let content = wait_for_event_match(&test.codex, |event| match event {
+async fn wait_for_raw_unified_exec_output(test: &TestCodex, call_id: &str) -> String {
+    wait_for_event_match(&test.codex, |event| match event {
         EventMsg::RawResponseItem(raw) => match &raw.item {
             ResponseItem::FunctionCallOutput {
                 call_id: Some(output_call_id),
@@ -197,10 +199,7 @@ async fn wait_for_raw_unified_exec_output(
         },
         _ => None,
     })
-    .await;
-
-    parse_unified_exec_output(&content)
-        .with_context(|| format!("failed to parse raw unified exec output for {call_id}"))
+    .await
 }
 
 async fn submit_unified_exec_turn(
@@ -1737,9 +1736,11 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec-metadata";
+    let original = "token one token two token three token four token five token six token seven";
+    let max_tokens = 6;
     let args = serde_json::json!({
-        "cmd": "printf 'token one token two token three token four token five token six token seven'",
-        "max_output_tokens": 6,
+        "cmd": format!("printf '{original}'"),
+        "max_output_tokens": max_tokens,
     });
 
     let responses = vec![
@@ -1762,17 +1763,10 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     })
     .await;
 
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
-    let metadata = outputs
-        .get(call_id)
-        .expect("missing exec_command metadata output");
+    let raw = request_log
+        .function_call_output_text(call_id)
+        .context("missing exec_command metadata output")?;
+    let metadata = parse_unified_exec_output(&raw)?;
 
     let chunk_id = metadata.chunk_id.as_ref().expect("missing chunk_id");
     assert_eq!(chunk_id.len(), 6, "chunk id should be 6 hex characters");
@@ -1795,20 +1789,60 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     let exit_code = metadata.exit_code.expect("expected exit_code");
     assert_eq!(exit_code, 0, "expected successful exit");
 
-    let output_text = &metadata.output;
-    assert!(
-        output_text.contains("tokens truncated"),
-        "expected truncation notice in output: {output_text:?}"
+    // The command limit returns a tail and a log before model formatting.
+    let budget = TruncationPolicy::Tokens(max_tokens).byte_budget();
+    assert_eq!(metadata.output, &original[original.len() - budget..]);
+    assert_eq!(
+        metadata.original_token_count,
+        Some(original.len().div_ceil(4))
     );
-
-    let original_tokens = metadata
-        .original_token_count
-        .expect("missing original_token_count") as usize;
-    assert!(
-        original_tokens > 6,
-        "original token count should exceed max_output_tokens"
+    let log = assert_regex_match(
+        r"\nTotal output lines: 1\nFull log: ([^\n]+)\nOutput:\n",
+        &raw,
     );
+    assert_eq!(fs::read_to_string(&log[1])?, original);
 
+    Ok(())
+}
+
+const MODEL_OUTPUT_TOKENS: usize = 50;
+
+fn clamped_output_fixture() -> TestCodexBuilder {
+    // The mock provider has no model catalog. Pin the unit independently
+    // of the token limit override, which preserves the model's unit.
+    test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model.truncation_policy.mode = TruncationMode::Tokens;
+        })
+        .with_config(|config| config.tool_output_token_limit = Some(MODEL_OUTPUT_TOKENS))
+}
+
+fn assert_clamped_output(test: &TestCodex, raw: &str, expected: &str) -> Result<()> {
+    // The complete response, including headers and spill ID, must fit
+    // the model's serialization allowance.
+    let budget = (TruncationPolicy::Tokens(MODEL_OUTPUT_TOKENS) * 1.2).byte_budget();
+    assert!(raw.len() <= budget, "oversized response: {raw:?}");
+    let result = parse_unified_exec_output(raw)?;
+    assert_eq!(result.exit_code, Some(0));
+    let tokens = expected.len().div_ceil(4);
+    assert_eq!(result.original_token_count, Some(tokens));
+    let lines = expected.lines().count();
+    let header = format!(
+        "Warning: truncated output (original token count: {tokens})\nTotal output lines: {lines}\n\n"
+    );
+    let body = result
+        .output
+        .strip_prefix(&header)
+        .context("truncation header")?;
+    let parts = assert_regex_match(
+        r"(?s)^(.+)…(\d+) tokens truncated \(id: ([0-9a-f]{8})\)…(.+)$",
+        body,
+    );
+    let dir = truncated_output_dir(&session_tmp_path(test.session_configured.session_id));
+    let omitted = fs::read_to_string(dir.join(&parts[3]))?;
+    assert_eq!(parts[2].parse::<usize>()?, omitted.len().div_ceil(4));
+    assert_eq!(parts[1].len(), parts[4].len());
+    assert_eq!(format!("{}{omitted}{}", &parts[1], &parts[4]), expected);
     Ok(())
 }
 
@@ -1821,9 +1855,7 @@ async fn exec_command_clamps_model_requested_max_output_tokens_to_policy() -> Re
 
     let server = start_mock_server().await;
 
-    let mut builder = test_codex().with_model("gpt-5.5").with_config(|config| {
-        config.tool_output_token_limit = Some(50);
-    });
+    let mut builder = clamped_output_fixture();
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec-clamped-max-output";
@@ -1853,14 +1885,11 @@ async fn exec_command_clamps_model_requested_max_output_tokens_to_policy() -> Re
     )
     .await?;
 
-    let output = wait_for_raw_unified_exec_output(&test, call_id).await?;
-    assert_eq!(output.original_token_count, Some(8_991));
-    let output_text = output.output.replace("\r\n", "\n");
-    assert_regex_match(
-        r"(?s)^Warning: truncated output \(original token count: 8991\)\nTotal output lines: 999\n\nEXEC-LINE-.*…\d+ tokens truncated…x+\n$",
-        &output_text,
-    );
-    assert_eq!(output_text.matches("tokens truncated").count(), 1);
+    let raw = wait_for_raw_unified_exec_output(&test, call_id).await;
+    let expected = (1..=999)
+        .map(|i| format!("EXEC-LINE-{i:04} xxxxxxxxxxxxxxxxxxxx\n"))
+        .collect::<String>();
+    assert_clamped_output(&test, &raw, &expected)?;
 
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1879,9 +1908,7 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
 
     let server = start_mock_server().await;
 
-    let mut builder = test_codex().with_model("gpt-5.5").with_config(|config| {
-        config.tool_output_token_limit = Some(50);
-    });
+    let mut builder = clamped_output_fixture();
     let test = builder.build_with_auto_env(&server).await?;
 
     let start_call_id = "uexec-stdin-clamp-start";
@@ -1931,20 +1958,18 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
     )
     .await?;
 
-    let start_output = wait_for_raw_unified_exec_output(&test, start_call_id).await?;
+    let start = wait_for_raw_unified_exec_output(&test, start_call_id).await;
+    let start_output = parse_unified_exec_output(&start)?;
     assert!(
         start_output.process_id.is_some(),
         "start command should leave a running process for write_stdin"
     );
 
-    let stdin_output = wait_for_raw_unified_exec_output(&test, stdin_call_id).await?;
-    assert_eq!(stdin_output.original_token_count, Some(9_492));
-    let stdin_output_text = stdin_output.output.replace("\r\n", "\n");
-    assert_regex_match(
-        r"(?s)^Warning: truncated output \(original token count: 9492\)\nTotal output lines: 1000\n\ngo\nSTDIN.*…\d+ tokens truncated…y+\n$",
-        &stdin_output_text,
-    );
-    assert_eq!(stdin_output_text.matches("tokens truncated").count(), 1);
+    let raw = wait_for_raw_unified_exec_output(&test, stdin_call_id).await;
+    let lines = (1..=999)
+        .map(|i| format!("STDIN-LINE-{i:04} yyyyyyyyyyyyyyyyyyyy\r\n"))
+        .collect::<String>();
+    assert_clamped_output(&test, &raw, &format!("go\r\n{lines}"))?;
 
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
