@@ -4,6 +4,7 @@
 use crate::HostSkillsSnapshot;
 use crate::SkillsExtensionConfig;
 use crate::catalog::SkillCatalog;
+use crate::catalog::SkillCatalogEntry;
 use crate::catalog::apply_plugin_denials;
 use crate::provider::SkillListQuery;
 use crate::provider::attribute_executor_plugins;
@@ -51,7 +52,7 @@ pub(crate) async fn prepare_catalogs(
     let host_only = !tools_enabled
         && host_catalog
             .as_ref()
-            .is_some_and(|host| host.entries.iter().any(|entry| entry.is_model_visible()));
+            .is_some_and(|host| host.entries.iter().any(SkillCatalogEntry::is_model_visible));
     let host_reads = input
         .step_store
         .get::<crate::HostSkillsRead>()
