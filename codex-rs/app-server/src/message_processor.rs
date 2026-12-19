@@ -178,6 +178,7 @@ pub(crate) struct MessageProcessor {
     search_processor: SearchRequestProcessor,
     thread_queue_processor: ThreadQueueRequestProcessor,
     thread_processor: Arc<ThreadRequestProcessor>,
+    prediction_config_cache: crate::prediction_config::PredictionConfigCache,
     turn_processor: TurnRequestProcessor,
     windows_sandbox_processor: WindowsSandboxRequestProcessor,
     request_serialization_queues: RequestSerializationQueues,
@@ -573,6 +574,7 @@ impl MessageProcessor {
             search_processor,
             thread_queue_processor,
             thread_processor,
+            prediction_config_cache: crate::prediction_config::PredictionConfigCache::default(),
             turn_processor,
             windows_sandbox_processor,
             request_serialization_queues,
@@ -1510,52 +1512,91 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::ThreadPredictionRequest { params, .. } => {
-                let trigger = params
-                    .trigger
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("live");
-                let responsesapi_client_metadata = HashMap::from([
-                    (
-                        "prediction_source_thread_id".to_string(),
-                        params.thread_id.clone(),
-                    ),
-                    (
-                        "prediction_source_turn_id".to_string(),
-                        params.source_turn_id.clone(),
-                    ),
-                    ("prediction_trigger".to_string(), trigger.to_string()),
-                ]);
-                let sample = self
-                    .thread_processor
-                    .thread_sample(
-                        ThreadSampleParams {
-                            thread_id: params.thread_id,
-                            expected_turn_id: params.source_turn_id,
-                            prompt: COMPOSER_PREDICTION_PROMPT.to_string(),
-                            effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
-                            thread_source: Some(ThreadSource::Feature(
-                                "composer_predictions".to_string(),
-                            )),
-                            turn_trigger: Some("composer_predictions".to_string()),
-                            responsesapi_client_metadata: Some(responsesapi_client_metadata),
-                            disable_mcp: true,
-                            interrupt_on_cancel: Some(true),
-                            ..Default::default()
-                        },
-                        params.automatic,
-                        /*composer_prediction_budget_exempt*/ true,
-                        Arc::clone(&session.rpc_gate),
-                        request_context,
-                    )
-                    .await?;
-                Ok(Some(
-                    ThreadPredictionRequestResponse {
-                        text: parse_composer_prediction(sample.text),
-                    }
-                    .into(),
-                ))
+                let prediction_config = if let Ok(thread_id) =
+                    codex_protocol::ThreadId::from_string(&params.thread_id)
+                    && let Ok(parent) = self
+                        .thread_processor
+                        .thread_manager
+                        .get_thread(thread_id)
+                        .await
+                {
+                    let thread_config = parent.config().await;
+                    let snapshot = parent.config_snapshot().await;
+                    let cfg = if thread_config.model_provider_id
+                        == codex_model_provider_info::OPENAI_PROVIDER_ID
+                    {
+                        let daemon_config = self
+                            .thread_processor
+                            .config_manager
+                            .load_latest_config(/*fallback_cwd*/ None)
+                            .await
+                            .unwrap_or_else(|_| self.thread_processor.config.as_ref().clone());
+                        self.prediction_config_cache
+                            .get(
+                                &daemon_config,
+                                &self.thread_processor.auth_manager,
+                                &self.thread_processor.thread_manager,
+                                &self.thread_processor.background_tasks,
+                            )
+                            .await
+                    } else {
+                        crate::prediction_config::PredictionConfig::local_default()
+                    };
+                    (cfg.is_enabled && cfg.allows_model(&snapshot.model)).then_some(cfg)
+                } else {
+                    Some(crate::prediction_config::PredictionConfig::local_default())
+                };
+                if let Some(prediction_config) = prediction_config {
+                    let trigger = params
+                        .trigger
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("live");
+                    let responsesapi_client_metadata = HashMap::from([
+                        (
+                            "prediction_source_thread_id".to_string(),
+                            params.thread_id.clone(),
+                        ),
+                        (
+                            "prediction_source_turn_id".to_string(),
+                            params.source_turn_id.clone(),
+                        ),
+                        ("prediction_trigger".to_string(), trigger.to_string()),
+                    ]);
+                    let sample = self
+                        .thread_processor
+                        .thread_sample(
+                            ThreadSampleParams {
+                                thread_id: params.thread_id,
+                                expected_turn_id: params.source_turn_id,
+                                prompt: prediction_config.prompt,
+                                model: prediction_config.model,
+                                effort: prediction_config.reasoning_effort,
+                                thread_source: Some(ThreadSource::Feature(
+                                    "composer_predictions".to_string(),
+                                )),
+                                turn_trigger: Some("composer_predictions".to_string()),
+                                responsesapi_client_metadata: Some(responsesapi_client_metadata),
+                                disable_mcp: true,
+                                interrupt_on_cancel: Some(true),
+                                ..Default::default()
+                            },
+                            params.automatic,
+                            /*composer_prediction_budget_exempt*/ true,
+                            Arc::clone(&session.rpc_gate),
+                            request_context,
+                        )
+                        .await?;
+                    Ok(Some(
+                        ThreadPredictionRequestResponse {
+                            text: parse_composer_prediction(sample.text),
+                        }
+                        .into(),
+                    ))
+                } else {
+                    Ok(Some(ThreadPredictionRequestResponse { text: None }.into()))
+                }
             }
             ClientRequest::FeatureUseRead { params, .. } => {
                 self.thread_processor.feature_use_read(params)
@@ -2378,14 +2419,6 @@ mod remote_human_authority_tests {
         }
     }
 }
-
-const COMPOSER_PREDICTION_PROMPT: &str = concat!(
-    "Predict the next message the user is likely to send in this conversation. ",
-    "If the task is complete with no clear follow-up or you are not confident what the user would ask next, return null for suggestion. ",
-    "Keep the suggestion concise and natural as a direct user message with no framing.\n\n",
-    "Return only JSON matching this schema: ",
-    "{\"type\":\"object\",\"properties\":{\"suggestion\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"suggestion\"],\"additionalProperties\":false}."
-);
 
 fn parse_composer_prediction(raw: Option<String>) -> Option<String> {
     let raw = raw?;

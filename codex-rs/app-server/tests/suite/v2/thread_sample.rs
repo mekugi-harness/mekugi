@@ -250,9 +250,9 @@ async fn prediction_samples_the_current_turn_without_extending_history() -> Resu
     assert_eq!(requests.len(), 3);
     let sample = requests[1].body_json().to_string();
     let follow_up = requests[2].body_json().to_string();
-    assert!(sample.contains("Predict the next message"));
+    assert!(sample.contains("Predict the single message"));
     assert!(sample.contains("The first answer."));
-    assert!(!follow_up.contains("Predict the next message"));
+    assert!(!follow_up.contains("Predict the single message"));
     assert!(!follow_up.contains("Could you show an example?"));
     Ok(())
 }

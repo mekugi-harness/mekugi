@@ -573,11 +573,11 @@ fn validate_dynamic_tools(tools: &[DynamicToolSpec]) -> Result<(), String> {
 #[derive(Clone)]
 pub(crate) struct ThreadRequestProcessor {
     line_counts: Arc<codex_change_history::LineCountCache>,
-    pub(super) auth_manager: Arc<AuthManager>,
+    pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) thread_manager: Arc<ThreadManager>,
     pub(super) outgoing: Arc<OutgoingMessageSender>,
-    pub(super) config: Arc<Config>,
-    pub(super) config_manager: ConfigManager,
+    pub(crate) config: Arc<Config>,
+    pub(crate) config_manager: ConfigManager,
     pub(super) thread_store: Arc<dyn ThreadStore>,
     pub(crate) pending_thread_unloads: PendingThreadUnloads,
     pub(super) thread_state_manager: ThreadStateManager,
