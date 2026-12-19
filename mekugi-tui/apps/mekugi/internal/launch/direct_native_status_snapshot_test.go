@@ -77,11 +77,21 @@ func TestUISnapshotNativeReadOnlyComposer(t *testing.T) {
 	f.notify("turn/completed", `{"threadId":"thr-worker","turn":{"id":"child-turn","status":"completed"}}`)
 	f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Completed" })
 	f.notify("turn/started", `{"threadId":"thr-worker","turn":{"id":"child-next","startedAt":1700000092}}`)
+	f.notify("thread/activity/updated", `{"rootThreadId":"thr-main","threadId":"thr-worker","activity":"Waiting for helper"}`)
 	f.notify("item/started", `{"threadId":"thr-worker","turnId":"child-next","item":{"type":"collabAgentToolCall",
 		"id":"wait","tool":"wait","status":"inProgress","senderThreadId":"thr-worker","receiverThreadIds":["helper"],
 		"observation":{"agentNames":["/root/worker/helper"],"wait":{"mode":"all"}},"startedAtMs":1700000097000}}`)
 	waiting := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Waiting for agents" })
 	f.assert("read-only-child-waiting", waiting, width, height)
+
+	f.notify("thread/activity/updated", `{"rootThreadId":"thr-main","threadId":"thr-worker","activity":null}`)
+	f.notify("item/completed", `{"threadId":"thr-worker","turnId":"child-next","item":{"type":"collabAgentToolCall",
+		"id":"wait","tool":"wait","status":"interrupted","senderThreadId":"thr-worker","receiverThreadIds":["helper"],
+		"observation":{"agentNames":["/root/worker/helper"],"wait":{"mode":"all"}},"startedAtMs":1700000097000,"completedAtMs":1700000100000}}`)
+	settled := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Status.Session.Wait.Elapsed == 3*time.Second
+	})
+	f.assert("read-only-child-wait-settled", settled, width, height)
 }
 
 func TestUISnapshotNativeComposerCustomProviderQuota(t *testing.T) {

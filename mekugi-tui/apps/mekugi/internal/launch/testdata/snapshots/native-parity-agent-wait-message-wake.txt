@@ -1,0 +1,12 @@
+↔ Finished waiting for any of worker: completed, contract: running · agent results ready
+↔ Finished waiting for all of worker: result ready, contract · message received
+
+
+
+
+◐ Working 4s · 1 running agent
+────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

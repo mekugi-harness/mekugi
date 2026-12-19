@@ -1052,6 +1052,28 @@
         ]
       },
       {
+        "id": "native-parity-agent-wait-message-wake",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-agent-wait-message-wake.txt",
+        "snapshotHash": "2257352dd1b37d1bbcf83750b84959c89aeddf2eef3f528b80e2b57664abf7d5",
+        "fixture": "TestUISnapshotNativeAgentConsecutiveWait",
+        "columns": 92,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m↔ \u001b[2mFinished waiting for any of \u001b[2;38;5;136mworker\u001b[0m\u001b[2m: completed, \u001b[2;38;5;140mcontract\u001b[0m\u001b[2m: running · agent results ready\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m↔ \u001b[2mFinished waiting for all of \u001b[2;38;5;136mworker\u001b[0m\u001b[2m: result ready, \u001b[2;38;5;140mcontract\u001b[0m\u001b[2m · message received\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m◐ \u001b[38;2;160;160;160mWorking\u001b[39m\u001b[0m\u001b[2m 4s\u001b[22m\u001b[2m · \u001b[22m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39m\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22m↓\u001b[2m roster\u001b[22m\u001b[2m • \u001b[22m→\u001b[2m diff\u001b[22m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-approval-command",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-approval-command.txt",
@@ -2031,6 +2053,27 @@
           "\u001b[1G\u001b[0m  \u001b[2m↑/↓ choose · enter select · esc cancel\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
           "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
+        "id": "native-parity-read-only-child-wait-settled",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-read-only-child-wait-settled.txt",
+        "snapshotHash": "7c4365b2b97d4fe8bd4636e3b9e34243b1c2f953fd99a25b2c96b507e025da63",
+        "fixture": "TestUISnapshotNativeReadOnlyComposer",
+        "columns": 88,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m↔ \u001b[2mFinished waiting for all of \u001b[2;38;5;131mworker/helper\u001b[0m\u001b[2m · \u001b[0m\u001b[33minterrupted\u001b[0m\u001b[2m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m◐ \u001b[38;2;160;160;160mWorking\u001b[39m\u001b[0m\u001b[2m 6s\u001b[22m\u001b[2m · \u001b[22m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[2m • \u001b[22m↑\u001b[2m back to parent Main\u001b[22m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39m\u001b[2mRead only\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[2mMain\u001b[22m\u001b[2m • \u001b[22m\u001b[1m\u001b[38;2;86;212;221m\u001b[1;38;5;136mworker\u001b[0m\u001b[0m\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22m↓\u001b[2m roster\u001b[22m\u001b[2m • \u001b[22m→\u001b[2m diff\u001b[22m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
         ]
       },
       {
