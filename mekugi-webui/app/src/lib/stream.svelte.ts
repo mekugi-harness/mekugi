@@ -1,5 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
-import { commandValues } from "./command";
+import { commandValues, resolveCommandPath } from "./command";
 import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
@@ -1515,6 +1515,8 @@ export class Stream {
   #hooksByThread: HookCache;
   #hookSeq = 0;
   #reviewRevision = 0;
+  #reviewSequence = 0;
+  #savedFile?: (path: string, sequence?: number) => void;
   #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
   #editReceipts = new SvelteMap<string, Value[]>();
@@ -2168,6 +2170,49 @@ export class Stream {
     }
   }
 
+  onSavedFile(listener: (path: string, sequence?: number) => void): () => void {
+    this.#savedFile = listener;
+    return () => {
+      this.#savedFile = undefined;
+    };
+  }
+
+  #publishReview(overview: SavedReview, response: ThreadChangesReadResponse): void {
+    const paths = overview.filePaths ?? [];
+    // Hydration establishes a baseline. A newly started thread may receive
+    // its first review through thread/changes/updated.
+    const notify = (this.review || this.#changesRefreshToken) && this.#savedFile;
+    const previous = this.#reviewSequence;
+    const fresh = new Map<string, number>();
+    for (const origin of response.changes) {
+      if (origin.sequence > previous) {
+        this.#reviewSequence = Math.max(this.#reviewSequence, origin.sequence);
+        if (notify) {
+          for (const path of origin.paths)
+            fresh.set(resolveCommandPath(path, origin.workspace), origin.sequence);
+        }
+      }
+    }
+    if (notify) {
+      // The first page lists every composed path, even with the inspector closed.
+      // New captures can recreate a file already in that list.
+      const known = new Set(this.reviewOverview.filePaths);
+      const deleted = new Set(
+        overview.files.filter((file) => file.status === "D").map((file) => file.path),
+      );
+      for (const path of paths) {
+        if (!deleted.has(path) && (!known.has(path) || fresh.has(path)))
+          notify(path, fresh.get(path));
+      }
+    }
+    this.reviewOverview = {
+      fileCount: overview.fileCount,
+      filePaths: paths,
+      callers: overview.callers,
+      counts: overview.counts,
+    };
+  }
+
   async #loadChanges(id: string, machine: Machine, signal: AbortSignal): Promise<void> {
     const revision = ++this.#reviewRevision;
     const caller = this.reviewCaller;
@@ -2204,22 +2249,12 @@ export class Stream {
       if (signal.aborted || revision !== this.#reviewRevision) return;
       const review = changesToReview(response, caller, (thread) => this.#callerName(thread));
       if (!caller) {
-        this.reviewOverview = {
-          fileCount: review.fileCount,
-          filePaths: review.filePaths ?? [],
-          callers: review.callers,
-          counts: review.counts,
-        };
+        this.#publishReview(review, response);
       } else if (overviewResponse) {
         const overview = changesToReview(overviewResponse, "", (thread) =>
           this.#callerName(thread),
         );
-        this.reviewOverview = {
-          fileCount: overview.fileCount,
-          filePaths: overview.filePaths ?? [],
-          callers: overview.callers,
-          counts: overview.counts,
-        };
+        this.#publishReview(overview, overviewResponse);
       }
       this.review = review;
       this.reviewCursor = response.nextCursor ?? undefined;
@@ -2286,6 +2321,7 @@ export class Stream {
           const key = previewId(id, origin.turnId, origin.itemId);
           const command = targetKinds.get(key);
           if (command === undefined) continue;
+          if (replace && file.status !== "D") this.#savedFile?.(file.absolutePath, origin.sequence);
           let rows = receipts.get(key);
           if (!rows) receipts.set(key, (rows = []));
           rows.push({
@@ -2782,6 +2818,13 @@ export class Stream {
         }
         this.#upsertItem(notification.params.turnId, notification.params.item);
         this.#rebuildMain();
+        if (!started && item.type === "fileChange" && item.status === "completed") {
+          for (const { path, kind } of item.changes) {
+            if (kind.type === "delete") continue;
+            const target = kind.type === "update" && kind.move_path ? kind.move_path : path;
+            this.#savedFile?.(resolveCommandPath(target, this.session?.workspace));
+          }
+        }
         if (
           !started &&
           ((item.type === "commandExecution" && item.status !== "inProgress") ||

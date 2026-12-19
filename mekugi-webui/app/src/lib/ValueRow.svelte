@@ -55,7 +55,8 @@
   } = $props();
 
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
-  const commandFiles = getContext<CommandFileLookup | undefined>(commandFileLookup);
+  const getFiles = getContext<CommandFileLookup | undefined>(commandFileLookup);
+  const commandFiles = $derived(getFiles?.());
 
   function openFileTarget(resolvedPath: string, displayTarget: string, range?: LineRange) {
     if (!openDetails) return;

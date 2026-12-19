@@ -1603,7 +1603,7 @@ test("command step details restore Go-era read lines, search styling, and fallba
     "/workspace/src/one.go",
     "/workspace/pkg/sub/rel.go",
   ]);
-  const context = new Map([[commandFileLookup, { has: (path) => files.has(path) }]]);
+  const context = new Map([[commandFileLookup, () => ({ has: (path) => files.has(path) })]]);
   const readHtml = render(EntryView, {
     context,
     props: {

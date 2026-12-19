@@ -1,0 +1,26 @@
+Before edits
+- paragraph:
+  - text: Plan for
+  - code: "@./src/live.go#L2-L3"
+  - text: ", /repo/src/live.go, src/page.go:2, src/wait.go,"
+  - link "src/kept.go"
+  - text: ", other/live.go and src/before.go."
+  - link "Guide":
+    - /url: "#activity-details"
+
+After edits
+- paragraph:
+  - text: Plan for
+  - link "@./src/live.go#L2-L3":
+    - code: "@./src/live.go#L2-L3"
+  - text: ","
+  - link "/repo/src/live.go"
+  - text: ","
+  - link "src/page.go:2"
+  - text: ","
+  - link "src/wait.go"
+  - text: ","
+  - link "src/kept.go"
+  - text: ", other/live.go and src/before.go."
+  - link "Guide":
+    - /url: "#activity-details"

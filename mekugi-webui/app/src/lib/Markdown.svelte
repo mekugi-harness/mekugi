@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, mount, unmount, untrack } from "svelte";
+  import { getContext, mount, unmount } from "svelte";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
   import ResponseCopy from "./ResponseCopy.svelte";
@@ -61,11 +61,22 @@
     return () => headers.forEach((remove) => remove());
   };
   // File-shaped spans become links once the workspace confirms a regular
-  // file, as the terminal admits them. Each path is asked about once.
-  const files = getContext<CommandFileLookup | undefined>(commandFileLookup);
-  const requested = new Set<string>();
+  // file. Keep each registration while a message streams in the same workspace.
+  const getFiles = getContext<CommandFileLookup | undefined>(commandFileLookup);
+  const requests = $derived.by(() => ({
+    files: getFiles?.(),
+    watched: new Map<string, () => void>(),
+  }));
+  $effect(() => {
+    const { watched } = requests;
+    return () => {
+      for (const stop of watched.values()) stop();
+    };
+  });
   const candidates = (rendered: string) => (node: HTMLElement) => {
-    if (!files || !rendered.includes("data-file-candidate")) return;
+    if (!getFiles) return;
+    const { files, watched } = requests;
+    if (!watched.size && !rendered.includes("data-file-candidate")) return;
     const found = [...node.querySelectorAll<HTMLElement>("[data-file-candidate]")].flatMap(
       (element) => {
         const target = element.dataset.fileCandidate ?? "";
@@ -73,26 +84,32 @@
         return link?.kind === "file" ? [{ element, target, path: link.path }] : [];
       },
     );
-    const fresh = [...new Set(found.map(({ path }) => path))].filter(
-      (path) => !requested.has(path),
-    );
-    for (const path of fresh) requested.add(path);
-    if (fresh.length) untrack(() => files.check(fresh));
-    for (const { element, target, path } of found) {
-      if (files.has(path)) {
-        element.dataset.fileLink = target;
-        element.classList.add("file-link");
-        element.role = "link";
-        element.tabIndex = 0;
-        element.title = target;
-      } else if (element.dataset.fileLink) {
-        delete element.dataset.fileLink;
-        element.classList.remove("file-link");
-        element.removeAttribute("role");
-        element.removeAttribute("tabindex");
-        element.removeAttribute("title");
-      }
+    const paths = new Set(found.map(({ path }) => path));
+    for (const [path, stop] of watched) {
+      if (paths.has(path)) continue;
+      stop();
+      watched.delete(path);
     }
+    if (files) {
+      for (const path of paths) if (!watched.has(path)) watched.set(path, files.watch(path));
+    }
+    $effect(() => {
+      for (const { element, target, path } of found) {
+        if (files?.has(path)) {
+          element.dataset.fileLink = target;
+          element.classList.add("file-link");
+          element.role = "link";
+          element.tabIndex = 0;
+          element.title = target;
+        } else if (element.dataset.fileLink) {
+          delete element.dataset.fileLink;
+          element.classList.remove("file-link");
+          element.removeAttribute("role");
+          element.removeAttribute("tabindex");
+          element.removeAttribute("title");
+        }
+      }
+    });
   };
   function onLinkKey(event: KeyboardEvent) {
     if (event.key === "Enter" && event.target instanceof HTMLElement)

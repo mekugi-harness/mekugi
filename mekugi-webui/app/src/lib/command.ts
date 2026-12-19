@@ -4,10 +4,13 @@ import type { ThreadItem, Value } from "./protocol";
 type CommandItem = Extract<ThreadItem, { type: "commandExecution" }>;
 
 export const commandFileLookup = Symbol("command file lookup");
-export type CommandFileLookup = {
-  has(path: string): boolean;
-  check(paths: string[]): void;
-};
+export type CommandFileLookup = () =>
+  | {
+      has(path: string): boolean;
+      check(paths: string[]): void;
+      watch(path: string): () => void;
+    }
+  | undefined;
 const unsupportedPathControls = ["\0", "\r", "\n", "\x1b"];
 
 function normalizePosix(input: string): string {

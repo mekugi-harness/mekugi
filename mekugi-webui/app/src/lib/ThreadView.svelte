@@ -2,7 +2,7 @@
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import type { InitialInput } from "./attachments";
-  import { commandFileLookup, type CommandFileLookup } from "./command";
+  import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
@@ -241,15 +241,27 @@
     return resolveChangePath(paths) !== undefined;
   }
 
+  const fileWorkspace = $derived(session?.workspace);
   const commandFiles = $derived.by(() => {
     const active = stream;
     const owner = machine;
     const thread = displayed;
-    if (active.threadId !== thread || active.connection !== "open") return undefined;
+    const workspace = fileWorkspace;
+    if (
+      active.machine !== owner ||
+      active.threadId !== thread ||
+      active.connection !== "open" ||
+      !workspace
+    )
+      return undefined;
     const files = new SvelteSet<string>();
     const lifetime = new AbortController();
     const pending = new Set<string>();
     const inFlight = new Set<string>();
+    // Only mounted Markdown spellings are eligible for a retry. A normalized
+    // match schedules a check, never permission to open the file.
+    const candidates = new Map<string, { paths: Map<string, number>; sequence?: number }>();
+    const missing = new Set<string>();
     let checking = false;
 
     async function checkFiles() {
@@ -270,8 +282,15 @@
           if (!lifetime.signal.aborted) {
             const found = new Set(result.paths);
             for (const path of paths) {
-              if (found.has(path)) files.add(path);
-              else files.delete(path);
+              if (found.has(path)) {
+                files.add(path);
+                missing.delete(path);
+                pending.delete(path);
+              } else {
+                files.delete(path);
+                if (candidates.get(resolveCommandPath(path, workspace))?.paths.has(path))
+                  missing.add(path);
+              }
             }
           }
         } catch {
@@ -283,15 +302,48 @@
       checking = false;
     }
 
+    function enqueue(path: string) {
+      pending.add(path);
+      if (!checking) {
+        checking = true;
+        queueMicrotask(() => void checkFiles());
+      }
+    }
+
     return {
       has: (path: string) => files.has(path),
       check(paths: string[]) {
-        for (const path of paths) {
-          if (!inFlight.has(path)) pending.add(path);
+        for (const path of paths) if (!inFlight.has(path)) enqueue(path);
+      },
+      watch(path: string) {
+        const key = resolveCommandPath(path, workspace);
+        let candidate = candidates.get(key);
+        if (!candidate) candidates.set(key, (candidate = { paths: new Map() }));
+        const { paths } = candidate;
+        paths.set(path, (paths.get(path) ?? 0) + 1);
+        if (!inFlight.has(path)) enqueue(path);
+        return () => {
+          const count = paths.get(path)! - 1;
+          if (count) paths.set(path, count);
+          else {
+            paths.delete(path);
+            missing.delete(path);
+            if (!paths.size) candidates.delete(key);
+          }
+        };
+      },
+      saved(path: string, sequence?: number) {
+        const candidate = candidates.get(path);
+        if (!candidate) return;
+        if (sequence !== undefined) {
+          if (candidate.sequence !== undefined && sequence <= candidate.sequence) return;
+          candidate.sequence = sequence;
         }
-        if (pending.size && !checking) {
-          checking = true;
-          queueMicrotask(() => void checkFiles());
+        for (const spelling of candidate.paths.keys()) {
+          // If a check started before this edit, queue one trailing retry.
+          // A positive response cancels it.
+          if (missing.has(spelling) || (inFlight.has(spelling) && !files.has(spelling)))
+            enqueue(spelling);
         }
       },
       stop: () => lifetime.abort(),
@@ -300,13 +352,15 @@
 
   $effect(() => {
     const files = commandFiles;
-    return () => files?.stop();
+    if (!files) return;
+    const unsubscribe = stream.onSavedFile(files.saved);
+    return () => {
+      unsubscribe();
+      files.stop();
+    };
   });
 
-  setContext<CommandFileLookup>(commandFileLookup, {
-    has: (path) => commandFiles?.has(path) ?? false,
-    check: (paths) => commandFiles?.check(paths),
-  });
+  setContext<CommandFileLookup>(commandFileLookup, () => commandFiles);
 
   function showInspector(next: NonNullable<typeof panel>, from = document.activeElement) {
     if (!narrow && from instanceof HTMLElement && !dock?.contains(from)) {
