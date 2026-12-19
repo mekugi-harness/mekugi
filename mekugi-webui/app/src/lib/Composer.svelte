@@ -101,6 +101,7 @@
   let modelsLoaded = $state(false);
   let persistentPicker = $state<{
     thread: string;
+    machine: Machine;
     models: Model[];
     selected: string;
     pending: boolean;
@@ -567,6 +568,8 @@
     progress = "Sending…";
     error = undefined;
     const origin = editor;
+    const originThread = thread;
+    const originMachine = machine;
     let draftItems = [...items];
     let openingDialog = false;
     const finishInDialog = () => {
@@ -644,10 +647,14 @@
               text = "";
             },
             pickPersistentModel(models) {
+              if (editor !== origin || thread !== originThread || machine !== originMachine) {
+                return;
+              }
               finishInDialog();
               const first = models[0];
               persistentPicker = {
-                thread,
+                thread: originThread,
+                machine: originMachine,
                 models,
                 selected: first?.id || first?.model || "",
                 pending: false,
@@ -1096,7 +1103,7 @@
   </Dialog>
 {/if}
 
-{#if persistentPicker?.thread === thread}
+{#if persistentPicker?.thread === thread && persistentPicker?.machine === machine}
   {@const picker = persistentPicker}
   <Dialog
     title="Select a model for persistent mode"
@@ -1136,8 +1143,15 @@
         onclick={async () => {
           if (!picker.selected || picker.pending) return;
           persistentPicker = { ...picker, pending: true, error: undefined };
-          const failure = await semantic.enablePersistentMode(picker.selected);
-          if (persistentPicker?.thread !== picker.thread) return;
+          const failure = await semantic.enablePersistentMode(picker.selected, {
+            id: picker.thread,
+            machine: picker.machine,
+          });
+          if (
+            persistentPicker?.thread !== picker.thread ||
+            persistentPicker?.machine !== picker.machine
+          )
+            return;
           if (failure) {
             persistentPicker = { ...picker, pending: false, error: failure };
           } else {

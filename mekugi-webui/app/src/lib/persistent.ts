@@ -43,3 +43,23 @@ export function resolveEffortAfterPersistent(
     (option) => option.reasoningEffort && option.reasoningEffort !== PERSISTENT_EFFORT,
   )?.reasoningEffort;
 }
+
+export function resolveSideChatEffortAfterPersistent(
+  model: Model | undefined,
+): ReasoningEffort | undefined {
+  if (!model) return undefined;
+  const supported = model.supportedReasoningEfforts ?? [];
+  if (model.defaultReasoningEffort && model.defaultReasoningEffort !== PERSISTENT_EFFORT) {
+    return model.defaultReasoningEffort;
+  }
+  if (supported.some((option) => option.reasoningEffort === "medium")) {
+    return "medium";
+  }
+  return supported.find(
+    (option) => option.reasoningEffort && option.reasoningEffort !== PERSISTENT_EFFORT,
+  )?.reasoningEffort;
+}
+
+export function formatEffortLabel(effort: string): string {
+  return effort === PERSISTENT_EFFORT ? "∞ Persistent" : effort;
+}

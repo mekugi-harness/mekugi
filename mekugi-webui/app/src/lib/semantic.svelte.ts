@@ -1285,10 +1285,14 @@ export class ThreadControl {
 
   async updateSettings(
     patch: Omit<ThreadSettingsUpdateParams, "threadId">,
+    target?: { id: string; machine: Machine },
   ): Promise<string | undefined> {
     const id = this.#id;
     const machine = this.#machine;
     if (!id || !machine) return "Open a thread on an execution machine first.";
+    if (target && (id !== target.id || machine !== target.machine)) {
+      return undefined;
+    }
     if (patch.effort && patch.effort !== PERSISTENT_EFFORT) {
       this.#rememberEffortBeforePersistent(machine, id, patch.effort);
     } else if (patch.effort === PERSISTENT_EFFORT) {
@@ -1327,9 +1331,13 @@ export class ThreadControl {
     efforts.set(threadId, effort);
   }
 
-  async enablePersistentMode(model?: string): Promise<string | undefined> {
+  async enablePersistentMode(
+    model?: string,
+    target?: { id: string; machine: Machine },
+  ): Promise<string | undefined> {
     return this.updateSettings(
       model ? { model, effort: PERSISTENT_EFFORT } : { effort: PERSISTENT_EFFORT },
+      target,
     );
   }
 
@@ -1349,6 +1357,9 @@ export class ThreadControl {
     } catch (err) {
       return errorText(err, true);
     }
+    if (signal?.aborted || this.#id !== id || this.#machine !== machine) {
+      return undefined;
+    }
     const session = streams.current.session?.thread === id ? streams.current.session : undefined;
     const currentModel = session?.model ?? "";
     const currentEffort = session?.effort ?? "";
@@ -1359,14 +1370,14 @@ export class ThreadControl {
       if (!next) {
         return `No non-persistent reasoning effort is available for ${currentModel || "the current model"}.`;
       }
-      return this.updateSettings({ effort: next });
+      return this.updateSettings({ effort: next }, { id, machine });
     }
     const eligible = persistentModels(models);
     if (eligible.some((item) => item.id === currentModel || item.model === currentModel)) {
       if (currentEffort) {
         this.#rememberEffortBeforePersistent(machine, id, currentEffort as ReasoningEffort);
       }
-      return this.updateSettings({ effort: PERSISTENT_EFFORT });
+      return this.updateSettings({ effort: PERSISTENT_EFFORT }, { id, machine });
     }
     if (!eligible.length) {
       return "No models support persistent mode.";

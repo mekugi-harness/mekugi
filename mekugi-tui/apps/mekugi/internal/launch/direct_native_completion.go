@@ -331,8 +331,7 @@ func (c *directNativeConnection) handleCompletion(ctx context.Context, in sessio
 	if c.sideThread != "" && c.inputThread == c.sideThread {
 		selectedEffort = c.sideEffort
 	}
-	cachedModels := c.cachedModels
-	cachedModelsLoaded := c.cachedModelsLoaded
+	cachedModels, cachedModelsLoaded := c.cachedModelsByThread[threadID]
 	c.mu.Unlock()
 
 	var choices []completion.Choice
@@ -420,9 +419,11 @@ func (c *directNativeConnection) listWireModels(ctx context.Context, threadID st
 		return nil, fmt.Errorf("list models: %w", err)
 	}
 	c.mu.Lock()
-	if threadID == "" || threadID == c.mainThread || threadID == c.sideThread {
-		c.cachedModels = slices.Clone(resp.Data)
-		c.cachedModelsLoaded = true
+	if threadID != "" {
+		if c.cachedModelsByThread == nil {
+			c.cachedModelsByThread = make(map[string][]directWireModel)
+		}
+		c.cachedModelsByThread[threadID] = slices.Clone(resp.Data)
 	}
 	c.mu.Unlock()
 	return resp.Data, nil
@@ -512,6 +513,23 @@ func nonPersistentFallbackEffort(m directWireModel, previous string) string {
 	}
 	if m.DefaultReasoningEffort != "" && m.DefaultReasoningEffort != persistentReasoningEffort {
 		return m.DefaultReasoningEffort
+	}
+	for _, opt := range m.SupportedReasoningEfforts {
+		if opt.ReasoningEffort != "" && opt.ReasoningEffort != persistentReasoningEffort {
+			return opt.ReasoningEffort
+		}
+	}
+	return ""
+}
+
+func nonPersistentSideChatEffort(m directWireModel) string {
+	if m.DefaultReasoningEffort != "" && m.DefaultReasoningEffort != persistentReasoningEffort {
+		return m.DefaultReasoningEffort
+	}
+	for _, opt := range m.SupportedReasoningEfforts {
+		if opt.ReasoningEffort == "medium" {
+			return "medium"
+		}
 	}
 	for _, opt := range m.SupportedReasoningEfforts {
 		if opt.ReasoningEffort != "" && opt.ReasoningEffort != persistentReasoningEffort {

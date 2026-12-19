@@ -333,3 +333,141 @@ func TestDirectNativePersistentToggleAndModelPicker(t *testing.T) {
 		t.Fatalf("expected enable persistent then restore high, got %s", updates)
 	}
 }
+
+func TestPersistentSlashCompletionUsesPerThreadCatalog(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	socket := filepath.Join(shortTempDir(t), "native.sock")
+	srv := startMockNativeAppServer(t, socket)
+	srv.mu.Lock()
+	srv.overrides["model/list"] = func(raw jsontext.Value) any {
+		var params map[string]any
+		_ = json.Unmarshal(raw, &params)
+		if params["threadId"] == "thr-eligible" {
+			return map[string]any{
+				"data": []map[string]any{
+					{
+						"id":                     "gpt-6.3-astra",
+						"model":                  "gpt-6.3-astra",
+						"displayName":            "GPT-6.3-Astra",
+						"defaultReasoningEffort": "low",
+						"supportedReasoningEfforts": []map[string]any{
+							{"reasoningEffort": "low", "description": "Fast"},
+							{"reasoningEffort": "persistent", "description": "Keep working"},
+						},
+					},
+				},
+			}
+		}
+		return map[string]any{
+			"data": []map[string]any{
+				{
+					"id":                     "gpt-6.2-sol",
+					"model":                  "gpt-6.2-sol",
+					"displayName":            "GPT-6.2-Sol",
+					"defaultReasoningEffort": "medium",
+					"supportedReasoningEfforts": []map[string]any{
+						{"reasoningEffort": "medium", "description": "Balanced"},
+					},
+				},
+			},
+		}
+	}
+	srv.overrides["thread/resume"] = func(jsontext.Value) any {
+		return map[string]any{
+			"thread":          map[string]any{"id": "thr-eligible", "cwd": "/tmp/ws"},
+			"model":           "gpt-6.3-astra",
+			"reasoningEffort": "low",
+		}
+	}
+	srv.mu.Unlock()
+
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("openDirectNativeConnection: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// Load ineligible catalog on initial thread.
+	if _, err := conn.listWireModels(ctx, "thr-main"); err != nil {
+		t.Fatalf("listWireModels(thr-main): %v", err)
+	}
+	conn.handleCompletion(ctx, sessionapi.NativeEditorInput{
+		Draft: composer.Draft{Text: "/per"},
+	})
+	conn.mu.Lock()
+	if conn.menu != nil && slices.ContainsFunc(conn.menu.View.Choices, func(c completion.Choice) bool { return c.Name == "/persistent" }) {
+		t.Fatalf("expected /persistent hidden on ineligible thr-main, got %+v", conn.menu.View.Choices)
+	}
+	conn.mu.Unlock()
+
+	// Resume an eligible thread; completion must not reuse thr-main's cached catalog.
+	if err := conn.attachResumedThread(ctx, "thr-eligible", map[string]any{"threadId": "thr-eligible"}); err != nil {
+		t.Fatalf("attachResumedThread: %v", err)
+	}
+	conn.handleCompletion(ctx, sessionapi.NativeEditorInput{
+		Draft: composer.Draft{Text: "/per"},
+	})
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if conn.menu == nil || conn.menu.Kind != sessionpresentation.MenuCompletion || !slices.ContainsFunc(conn.menu.View.Choices, func(c completion.Choice) bool { return c.Name == "/persistent" }) {
+		t.Fatalf("expected /persistent offered after resuming eligible thread, got %+v", conn.menu)
+	}
+}
+
+func TestSideChatDoesNotInheritPersistentEffort(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	socket := filepath.Join(shortTempDir(t), "native.sock")
+	srv := startMockNativeAppServer(t, socket)
+	srv.mu.Lock()
+	srv.overrides["thread/fork"] = func(jsontext.Value) any {
+		return map[string]any{
+			"thread":          map[string]any{"id": "thr-side", "cwd": "/tmp/ws"},
+			"model":           "gpt-6.3-astra",
+			"reasoningEffort": "persistent",
+		}
+	}
+	srv.overrides["model/list"] = func(jsontext.Value) any {
+		return map[string]any{
+			"data": []map[string]any{
+				{
+					"id":                     "gpt-6.3-astra",
+					"model":                  "gpt-6.3-astra",
+					"displayName":            "GPT-6.3-Astra",
+					"defaultReasoningEffort": "persistent",
+					"supportedReasoningEfforts": []map[string]any{
+						{"reasoningEffort": "low", "description": "Fast"},
+						{"reasoningEffort": "medium", "description": "Balanced"},
+						{"reasoningEffort": "persistent", "description": "Keep working"},
+					},
+				},
+			},
+		}
+	}
+	srv.mu.Unlock()
+
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("openDirectNativeConnection: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.startSide(ctx, composer.Draft{Text: "check logs"}); err != nil {
+		t.Fatalf("startSide: %v", err)
+	}
+	srv.mu.Lock()
+	updates := slices.Clone(srv.params["thread/settings/update"])
+	srv.mu.Unlock()
+	var update map[string]any
+	if len(updates) != 1 || json.Unmarshal(updates[0], &update) != nil ||
+		update["threadId"] != "thr-side" || update["effort"] != "medium" {
+		t.Fatalf("expected side thread effort reset to medium, got %s", updates)
+	}
+	conn.mu.Lock()
+	sideEffort := conn.sideEffort
+	conn.mu.Unlock()
+	if sideEffort != "medium" {
+		t.Fatalf("expected sideEffort=medium, got %q", sideEffort)
+	}
+}

@@ -23,8 +23,14 @@ const {
   skillsAfterEdit,
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
-const { PERSISTENT_EFFORT, persistentModels, resolveEffortAfterPersistent, supportsPersistent } =
-  await import("./persistent.ts");
+const {
+  PERSISTENT_EFFORT,
+  formatEffortLabel,
+  persistentModels,
+  resolveEffortAfterPersistent,
+  resolveSideChatEffortAfterPersistent,
+  supportsPersistent,
+} = await import("./persistent.ts");
 const { Stream, ThreadStreams, itemToEntry, streams } = await import("./stream.svelte.ts");
 const { formatPathReference } = await import("./attachments.ts");
 const { SideAnswer } = await import("./side-answer.svelte.ts");
@@ -3864,6 +3870,20 @@ test("persistent model eligibility and effort fallback", () => {
     ),
     undefined,
   );
+  assert.equal(
+    resolveSideChatEffortAfterPersistent({
+      ...astra,
+      defaultReasoningEffort: "persistent",
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low", description: "Fast" },
+        { reasoningEffort: "medium", description: "Balanced" },
+        { reasoningEffort: "persistent", description: "Keep working" },
+      ],
+    }),
+    "medium",
+  );
+  assert.equal(formatEffortLabel("persistent"), "∞ Persistent");
+  assert.equal(formatEffortLabel("high"), "high");
 });
 
 test("/persistent and /persistence toggle, pick eligible models, and restore effort", async () => {
@@ -3954,6 +3974,68 @@ test("/persistent and /persistence toggle, pick eligible models, and restore eff
       { threadId: "t1", effort: "persistent" },
       { threadId: "t1", effort: "high" },
     ]);
+  } finally {
+    streams.current.session = previousSession;
+  }
+});
+
+test("/persistent discards stale catalog responses after switching threads on the same machine", async () => {
+  const control = new ThreadControl();
+  let resolveModels;
+  const machine = fakeMachine({
+    "model/list": () =>
+      new Promise((resolve) => {
+        resolveModels = resolve;
+      }),
+    "thread/settings/update": () => ({}),
+  });
+  control.connect("alpha", machine, "alpha");
+  await control.reviewHooks(true);
+  const previousSession = streams.current.session;
+  try {
+    streams.current.session = { thread: "alpha", model: "gpt-6.2-sol", effort: "medium" };
+    let pickerCalled = false;
+    const slashActions = {
+      archive() {},
+      rewind() {
+        return undefined;
+      },
+      pickPersistentModel() {
+        pickerCalled = true;
+      },
+      async oneOff() {
+        return undefined;
+      },
+    };
+    const pending = control.sendInput("/persistent", [], { slashActions });
+    // Switch to another thread on the same machine before Alpha's model/list resolves.
+    control.connect("beta", machine, "beta");
+    streams.current.session = { thread: "beta", model: "gpt-6.2-sol", effort: "high" };
+    resolveModels({
+      data: [
+        {
+          id: "gpt-6.3-astra",
+          model: "gpt-6.3-astra",
+          displayName: "GPT-6.3-Astra",
+          hidden: false,
+          defaultReasoningEffort: "low",
+          supportedReasoningEfforts: [
+            { reasoningEffort: "low", description: "Fast" },
+            { reasoningEffort: "persistent", description: "Keep working" },
+          ],
+        },
+      ],
+    });
+    assert.equal(await pending, undefined);
+    assert.equal(pickerCalled, false);
+    assert.equal(
+      await control.enablePersistentMode("gpt-6.3-astra", { id: "alpha", machine }),
+      undefined,
+    );
+    assert.deepEqual(
+      machine.requests.filter(({ method }) => method === "thread/settings/update"),
+      [],
+    );
   } finally {
     streams.current.session = previousSession;
   }

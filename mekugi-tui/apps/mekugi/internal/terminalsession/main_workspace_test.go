@@ -202,3 +202,11 @@ func TestMainComposerCaptionUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptionLineFormatsPersistentEffort(t *testing.T) {
+	caption := sessionpresentation.Caption{Model: "gpt-6.3-astra", Effort: "persistent"}
+	got := ansi.Strip(captionLine(diffrender.TerminalTheme, caption, captionUsage{}, 80))
+	if got != "  gpt-6.3-astra (∞ persistent)" {
+		t.Fatalf("caption = %q, want %q", got, "  gpt-6.3-astra (∞ persistent)")
+	}
+}

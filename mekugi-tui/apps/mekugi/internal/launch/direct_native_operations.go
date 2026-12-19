@@ -637,6 +637,20 @@ func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.
 		return fmt.Errorf("fork side thread: %w", err)
 	}
 	sideID := resp.Thread.ID
+	if resp.ReasoningEffort == persistentReasoningEffort {
+		if models, err := c.listWireModels(ctx, sideID); err == nil {
+			if m, ok := findWireModel(models, resp.Model); ok {
+				if fallback := nonPersistentSideChatEffort(m); fallback != "" {
+					if err := c.wire.Call(ctx, "thread/settings/update", map[string]any{
+						"threadId": sideID,
+						"effort":   fallback,
+					}, nil); err == nil {
+						resp.ReasoningEffort = fallback
+					}
+				}
+			}
+		}
+	}
 	c.mu.Lock()
 	c.sideThread = sideID
 	// The fork shares Main's account quota even if Main later resumes another family.
@@ -672,6 +686,7 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = "", ""
 	delete(c.effortBeforePersistent, sideID)
+	delete(c.cachedModelsByThread, sideID)
 	c.sideActiveTurn = ""
 	c.sideTurnStatus = sessionpresentation.Label{}
 	c.sideQueue = directQueueState{}

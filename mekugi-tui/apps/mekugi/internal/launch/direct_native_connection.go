@@ -261,8 +261,7 @@ type directNativeConnection struct {
 	modelProvider            string
 	effort                   string
 	effortBeforePersistent   map[string]string
-	cachedModels             []directWireModel
-	cachedModelsLoaded       bool
+	cachedModelsByThread     map[string][]directWireModel
 	tier                     string
 	permissionProfile        string
 	approvalPolicy           string

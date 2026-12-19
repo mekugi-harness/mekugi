@@ -17,7 +17,8 @@
   import * as DialogPrimitive from "./ui/dialog";
   import { preferences } from "./preferences.svelte";
   import Prompt from "./Prompt.svelte";
-  import type { Entry, ThreadForkResponse } from "./protocol";
+  import type { Entry, ModelListResponse, ThreadForkResponse } from "./protocol";
+  import { PERSISTENT_EFFORT, resolveSideChatEffortAfterPersistent } from "./persistent";
   import Roster from "./Roster.svelte";
   import { semantic } from "./semantic.svelte";
   import SessionFeatures from "./SessionFeatures.svelte";
@@ -417,6 +418,27 @@
         threadSource: "mekugi_side",
         excludeTurns: true,
       });
+      if (created.reasoningEffort === PERSISTENT_EFFORT) {
+        try {
+          const catalog = await owner.request<ModelListResponse>("model/list", {
+            includeHidden: false,
+            threadId: created.thread.id,
+          });
+          const model = (catalog.data ?? []).find(
+            (item) => item.id === created.model || item.model === created.model,
+          );
+          const fallback = resolveSideChatEffortAfterPersistent(model);
+          if (fallback) {
+            await owner.request("thread/settings/update", {
+              threadId: created.thread.id,
+              effort: fallback,
+            });
+            created.reasoningEffort = fallback;
+          }
+        } catch {
+          // Keep the forked side thread usable if model catalog lookup fails.
+        }
+      }
       if (previous) {
         try {
           await owner.request("thread/archive", { threadId: previous.thread });

@@ -5,6 +5,7 @@
   import * as Dialog from "./ui/dialog";
   import RadioChoices from "./ui/RadioChoices.svelte";
   import type { Model } from "./protocol";
+  import { formatEffortLabel } from "./persistent";
   import Icon from "./ui/Icon.svelte";
   import * as Popover from "./ui/popover";
 
@@ -75,7 +76,9 @@
   {:else}
     <span class="min-w-0 max-w-56 truncate">{name}</span>
     {#if showEffort && levels.length && activeEffort}
-      <span class="shrink-0 font-normal text-muted capitalize">{activeEffort}</span>
+      <span class="shrink-0 font-normal text-muted capitalize"
+        >{formatEffortLabel(activeEffort)}</span
+      >
     {/if}
     {#if activeFast}
       <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
@@ -126,7 +129,8 @@
             onchange={(level) =>
               oneffort(automatic && (level === defaultEffort || level === "Default") ? "" : level)}
           >
-            {#snippet children(level)}<span class="capitalize">{level}</span>{/snippet}
+            {#snippet children(level)}<span class="capitalize">{formatEffortLabel(level)}</span
+              >{/snippet}
           </RadioChoices>
         {/if}
         {#if onfast}
