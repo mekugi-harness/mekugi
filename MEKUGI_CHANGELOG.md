@@ -54,6 +54,7 @@ git diff rust-v0.173.0 HEAD
   on `PATH`.
   `mcat` reports a shared file error once per path in a bundle. Each failed
   read keeps its manifest entry. Ranges past EOF keep separate errors.
+  Bundle headers give the source rows shown, including for `--tail`.
   `mrun` hands off terminal foreground ownership so child processes can read
   terminal input without losing whole-group signal handling and cleanup.
 - `features.shell_guard` enables native interactive shell guarding after user

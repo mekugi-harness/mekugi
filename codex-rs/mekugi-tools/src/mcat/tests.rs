@@ -67,8 +67,41 @@ fn head_and_tail_line_options() {
     let path2 = file2.to_string_lossy().into_owned();
     let out = execute(&s(&["-n", "1", "--tail", &path, &path2]));
     assert_eq!(out.exit_code, 0);
-    assert!(out.stdout.contains("e\n"));
-    assert!(out.stdout.contains("z\n"));
+    assert_eq!(
+        out.stdout,
+        format!("--- 1 \"{path}\" 5:5 ---\ne\n\n--- 2 \"{path2}\" 3:3 ---\nz\n")
+    );
+}
+
+#[test]
+fn bundle_spans_follow_the_displayed_source_rows() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("lines").display().to_string();
+    fs::write(&path, "a\nb\nc\nd\ne\nf").unwrap();
+    let empty = dir.path().join("empty").display().to_string();
+    fs::write(&empty, "").unwrap();
+
+    let out = execute(&s(&["-n", "2", &path, "2:5", "4:6"]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(
+        out.stdout,
+        format!("--- 1 \"{path}\" 2:3 ---\nb\nc\n\n--- 2 \"{path}\" 4:5 ---\nd\ne\n")
+    );
+
+    let out = execute(&s(&[
+        "--number", "--tail", "-n", "2", &path, "2:5", &empty, &path, "3:20", "4:4",
+    ]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stderr, "");
+    assert_eq!(
+        out.stdout,
+        format!(
+            "2 path=\"{empty}\" shown=none omitted=none status=complete\n\
+             \n--- 1 \"{path}\" 4:5 ---\n     4\td\n     5\te\n\
+             \n--- 3 \"{path}\" 5:6 ---\n     5\te\n     6\tf\n\
+             \n--- 4 \"{path}\" 4:4 ---\n     4\td\n"
+        )
+    );
 }
 
 #[test]

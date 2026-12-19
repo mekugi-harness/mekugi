@@ -131,6 +131,7 @@ struct ReadSelection {
 struct ScanResult {
     stdout: String,
     stderr: String,
+    first_row: u64,
     row_count: u64,
     failed: bool,
 }
@@ -139,6 +140,7 @@ impl ScanResult {
     const FAILED: Self = Self {
         stdout: String::new(),
         stderr: String::new(),
+        first_row: 0,
         row_count: 0,
         failed: true,
     };
@@ -381,8 +383,10 @@ impl<'a> SelectionAccumulator<'a> {
                 ),
             );
         }
+        let mut first_row = self.selection.start.max(1);
         let (stdout, row_count) = if options.tail {
             let count = self.tail_rows.len() as u64;
+            first_row += self.selected_count - count;
             let out: String = self.tail_rows.into_iter().collect();
             (out, count)
         } else {
@@ -391,6 +395,7 @@ impl<'a> SelectionAccumulator<'a> {
         ScanResult {
             stdout,
             stderr: String::new(),
+            first_row,
             row_count,
             failed: false,
         }
@@ -687,9 +692,8 @@ pub fn execute_to_writers(
         };
         diagnostics.push_str(&prefix_bundle_diagnostic(&spec.path, &exec.stderr));
 
-        let start = if spec.has_range { spec.start.max(1) } else { 1 };
         let path_quoted = quote_bundle_path(&spec.path);
-        let span = bundle_row_span(start, exec.row_count);
+        let span = bundle_row_span(exec.first_row, exec.row_count);
         if state != "complete" || exec.stdout.is_empty() {
             let _ = writeln!(
                 manifest,
