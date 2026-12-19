@@ -11,6 +11,7 @@ use tokio::time::Sleep;
 use super::TerminalSession;
 use super::UnifiedExecContext;
 use super::command_log::CommandStatus;
+use super::command_log::OutputScope;
 use super::process::OutputBuffers;
 use super::process::UnifiedExecProcess;
 use crate::context::ContextualUserFragment;
@@ -156,12 +157,14 @@ async fn deliver_terminal_batches(
         }
         tokio::time::sleep(super::INTERACTIVE_BATCH).await;
         let guard = process.interaction_lock().lock_owned().await;
-        let batch = std::mem::take(&mut output.output_buffer.lock().await.pending);
+        let batch = output.output_buffer.lock().await.drain_pending();
         if batch.total_bytes() == 0 {
             continue;
         }
         let mut captured = super::output::CapturedStream::from(&batch);
-        let mut details = process.result_details(&mut captured, Some(1000)).await;
+        let mut details = process
+            .result_details(&mut captured, OutputScope::Batch, Some(1000))
+            .await;
         details.status = CommandStatus::Interactive;
         drop(guard);
         let mut body = serde_json::json!(details);
@@ -218,7 +221,11 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
                     .byte_budget()
         {
             result.details = process
-                .result_details(&mut result.raw_output, Some(NOTICE_TOKENS))
+                .result_details(
+                    &mut result.raw_output,
+                    OutputScope::Transcript,
+                    Some(NOTICE_TOKENS),
+                )
                 .await;
         }
         result.process_id = Some(id);

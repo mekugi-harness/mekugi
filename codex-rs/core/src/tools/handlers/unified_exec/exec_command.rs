@@ -21,11 +21,9 @@ use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
-use crate::unified_exec::output::CapturedStream;
 use codex_tools::JsonSchema;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use codex_utils_output_truncation::approx_token_count;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::truncate_middle_chars;
 
@@ -200,31 +198,19 @@ impl ExecCommandHandler {
         };
         match result {
             Ok(response) => Ok(boxed_tool_output(response)),
-            Err(UnifiedExecError::SandboxDenied {
-                output,
-                original_token_count,
-                output_omitted_bytes,
-                ..
-            }) => {
-                let output_text = output.aggregated_output.text;
-                let original_token_count =
-                    original_token_count.unwrap_or_else(|| approx_token_count(&output_text));
+            Err(UnifiedExecError::SandboxDenied { output, exit_code }) => {
                 Ok(boxed_tool_output(ExecCommandToolOutput {
                     details: Default::default(),
                     event_call_id: context.call_id.clone(),
                     chunk_id: generate_chunk_id(),
-                    wall_time: output.duration,
-                    raw_output: CapturedStream {
-                        text: output_text,
-                        omitted_bytes: output_omitted_bytes.map_or(0, std::num::NonZeroUsize::get),
-                    },
+                    wall_time: std::time::Duration::ZERO,
+                    raw_output: output,
                     truncation_policy: step_context.settings.model_info.truncation_policy.into(),
                     max_output_tokens,
                     // Sandbox denial is terminal, so there is no live
                     // process for write_stdin to resume.
                     process_id: None,
-                    exit_code: Some(output.exit_code),
-                    original_token_count: Some(original_token_count),
+                    exit_code: Some(exit_code),
                     hook_command: Some(hook_command),
                     tool_cwd,
                     truncated_output_dir: Some(

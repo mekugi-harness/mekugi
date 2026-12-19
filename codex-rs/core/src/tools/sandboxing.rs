@@ -7,6 +7,7 @@ use crate::session::turn_context::TurnEnvironment;
 use crate::state::SessionServices;
 use crate::tools::hook_names::HookToolName;
 use crate::unified_exec::UnifiedExecContext;
+use crate::unified_exec::UnifiedExecError;
 use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -296,7 +297,7 @@ pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> {
         req: &Req,
         permissions: &PermissionProfile,
         ctx: &UnifiedExecContext,
-    ) -> Result<Out, ToolError>;
+    ) -> Result<Out, UnifiedExecError>;
 }
 
 pub(crate) fn executor_windows_sandbox_level(

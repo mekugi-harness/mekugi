@@ -7,19 +7,19 @@ use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::UnifiedExecContext;
+use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcess;
 use codex_protocol::protocol::ExecCommandSource;
 use std::sync::Arc;
 use tracing::Instrument;
 
 pub(super) async fn with_launch_failure_events(
-    result: Result<UnifiedExecProcess, ToolError>,
+    result: Result<UnifiedExecProcess, UnifiedExecError>,
     req: &PreparedExecCommand,
     ctx: &UnifiedExecContext,
-) -> Result<UnifiedExecProcess, ToolError> {
-    let Err(ToolError::Rejected(message)) = &result else {
+) -> Result<UnifiedExecProcess, UnifiedExecError> {
+    let Err(UnifiedExecError::Rejected(message)) = &result else {
         return result;
     };
     let plugin_attribution = if req.turn_environment.environment().is_remote() {

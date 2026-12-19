@@ -60,6 +60,24 @@ Inherited from [product requirements](../product.md#user-requirements):
   flushes partial output. Large results include a bounded tail, `total_lines`
   and a session-local `log_path` with ANSI escapes and redraws removed.
   Managed one-shot execution exposes no handles, waits or stdin.
+
+  Every JavaScript shell result includes `truncated`, `original_token_count`
+  and `returned_token_count`. The counts estimate tokens from captured bytes
+  and returned UTF-8 bytes respectively, rounding up at four bytes per token.
+  They cover the current batch or, for a wait, the selected transcript.
+  `truncated` reports clipping by the output or collection limit. A timeout
+  can leave a log even with `truncated: false`. The combined stdout and stderr
+  in `output` contain no added warning or omission text. A clipped result
+  uses the normalized log tail when available. Check before parsing, since
+  even a partial JSON number can parse successfully.
+
+  ```js
+  const r = await tools.exec_command({cmd: "printf 12345"});
+  if (r.status === "completed" && r.exit_code === 0 && !r.truncated) {
+    text(JSON.parse(r.output));
+  }
+  ```
+
 - **Capture-aware progress & final delivery**: no new captured changes means no
   progress summary or wake. The native tool-free progress executor receives
   retained change IDs, changed paths, and capture coverage, not diffs. It

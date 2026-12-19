@@ -21,19 +21,18 @@ use codex_exec_server::ProcessSignal as ExecServerProcessSignal;
 use codex_exec_server::ReadResponse as ExecReadResponse;
 use codex_exec_server::StartedExecProcess;
 use codex_exec_server::WriteStatus;
-use codex_protocol::exec_output::ExecToolCallOutput;
-use codex_protocol::exec_output::StreamOutput;
-use codex_protocol::protocol::TruncationPolicy;
 use codex_protocol::sandbox::SandboxType;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
-use codex_utils_output_truncation::formatted_truncate_text;
 use codex_utils_pty::ExecCommandSession;
 use codex_utils_pty::ProcessSignal as PtyProcessSignal;
 use codex_utils_pty::SpawnedPty;
 
 use super::UNIFIED_EXEC_OUTPUT_MAX_BYTES;
-use super::UNIFIED_EXEC_OUTPUT_MAX_TOKENS;
 use super::UnifiedExecError;
+use super::command_log::OutputScope;
+use super::output::CaptureLimit;
+use super::output::CapturedStream;
+use super::output::output_budget;
 use super::process_state::ProcessState;
 use super::skill_read_receipt::SkillReadReceipt;
 use crate::shell_snapshot::ShellSnapshotFile;
@@ -60,6 +59,11 @@ pub(crate) struct OutputBuffers<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX
 }
 
 impl<const MAX_BYTES: usize> OutputBuffers<MAX_BYTES> {
+    pub(super) fn drain_pending(&mut self) -> HeadTailBuffer<MAX_BYTES> {
+        self.log.mark_drained();
+        std::mem::take(&mut self.pending)
+    }
+
     pub(super) fn push_chunk(&mut self, _stream: ExecOutputStream, chunk: &[u8]) {
         self.pending.push_chunk(chunk);
         self.transcript.push_chunk(chunk);
@@ -227,28 +231,25 @@ impl UnifiedExecProcess {
     #[tracing::instrument(level = "trace", skip_all)]
     pub(super) async fn result_details(
         &self,
-        output: &mut super::output::CapturedStream,
+        output: &mut CapturedStream,
+        scope: OutputScope,
         max_tokens: Option<usize>,
     ) -> super::command_log::CommandDetails {
-        let budget = TruncationPolicy::Tokens(super::resolve_max_tokens(max_tokens))
-            .byte_budget()
-            .min(UNIFIED_EXEC_OUTPUT_MAX_BYTES / 2);
+        let budget = output_budget(max_tokens);
         let mut buffers = self.output.output_buffer.lock().await;
-        let truncated = output.omitted_bytes != 0 || output.text.len() > budget;
-        let (details, tail) = buffers
+        let truncated = output.truncated(budget);
+        let (details, log_tail) = buffers
             .log
-            .summary(budget, self.termination_reason(), truncated)
+            .summary(
+                scope,
+                truncated.then_some(budget),
+                self.termination_reason(),
+            )
             .await;
-        if let Some(tail) = tail {
-            output.text = tail;
-            output.omitted_bytes = 0;
-        } else if truncated {
-            // A spill failure must not turn a noisy command into an unbounded result.
-            let start = output
-                .text
-                .ceil_char_boundary(output.text.len().saturating_sub(budget));
-            output.text.drain(..start);
-            output.omitted_bytes = 0;
+        if truncated {
+            // Keep the capture bounded even when the log is unavailable.
+            output.text = log_tail.unwrap_or_else(|| output.tail(budget).to_owned());
+            output.limit = CaptureLimit::Tail;
         }
         details
     }
@@ -525,10 +526,6 @@ impl UnifiedExecProcess {
         self.terminate();
     }
 
-    async fn snapshot_output(&self) -> Vec<u8> {
-        self.output.output_buffer.lock().await.pending.to_bytes()
-    }
-
     pub(crate) fn sandbox_type(&self) -> Option<SandboxType> {
         self.sandbox_type
     }
@@ -544,40 +541,23 @@ impl UnifiedExecProcess {
             _ = tokio::time::sleep(Duration::from_millis(20)) => {}
         }
 
-        let aggregated = self.snapshot_output().await;
-        let aggregated_text = String::from_utf8_lossy(&aggregated);
-        self.check_for_sandbox_denial_with_text(aggregated_text.as_ref())
-            .await?;
-
-        Ok(())
+        let buffers = self.output.output_buffer.lock().await;
+        self.check_for_sandbox_denial_with_output(&buffers.pending)
     }
 
-    pub(super) async fn check_for_sandbox_denial_with_text(
+    pub(super) fn check_for_sandbox_denial_with_output(
         &self,
-        text: &str,
+        output: &HeadTailBuffer<UNIFIED_EXEC_OUTPUT_MAX_BYTES>,
     ) -> Result<(), UnifiedExecError> {
         let executor_reported_denial = self.state_rx.borrow().sandbox_denied;
         if !self.has_exited() || !executor_reported_denial {
             return Ok(());
         }
 
-        let exit_code = self.exit_code().unwrap_or(-1);
-        let exec_output = ExecToolCallOutput {
-            exit_code,
-            stderr: StreamOutput::new(text.to_string()),
-            aggregated_output: StreamOutput::new(text.to_string()),
-            ..Default::default()
-        };
-        let snippet = formatted_truncate_text(
-            text,
-            TruncationPolicy::Tokens(UNIFIED_EXEC_OUTPUT_MAX_TOKENS),
-        );
-        let message = if snippet.is_empty() {
-            format!("Process exited with code {exit_code}")
-        } else {
-            snippet
-        };
-        Err(UnifiedExecError::sandbox_denied(message, exec_output))
+        Err(UnifiedExecError::SandboxDenied {
+            exit_code: self.exit_code().unwrap_or(-1),
+            output: CapturedStream::from(output),
+        })
     }
 
     pub(super) async fn from_spawned(

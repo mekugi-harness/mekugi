@@ -76,6 +76,9 @@ git diff rust-v0.173.0 HEAD
   PTYs batch output and accept real `write_stdin`
   input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
   Large results return a tail, line count and normalized session log path.
+  JavaScript shell results keep warnings out of `output`. Callers can check
+  `truncated` before parsing and compare the approximate token counts
+  `original_token_count` and `returned_token_count`.
   Managed one-shot execution exposes no handles, waits or stdin.
 - `thread/awayMode` shares live Away state across a session family and keeps
   the family available for client reconnects. Prompts stay pending, shell-guard

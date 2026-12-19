@@ -3,7 +3,6 @@ use rand::Rng;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -19,6 +18,7 @@ use super::process::OutputDrainPolicy;
 
 use super::command_log::CommandStatus;
 use super::command_log::HandoffReason;
+use super::command_log::OutputScope;
 use crate::codex_thread::BackgroundTerminalInfo;
 use crate::exec_env::CODEX_PERMISSION_PROFILE_ENV_VAR;
 use crate::exec_env::CODEX_THREAD_ID_ENV_VAR;
@@ -68,16 +68,12 @@ use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::strip_output_env;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
-use codex_protocol::error::CodexErr;
-use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::error::SandboxErr;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus;
 use codex_protocol::protocol::TerminalInteractionEvent;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
-use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
 
 const UNIFIED_EXEC_ENV: [(&str, &str); 10] = [
@@ -314,16 +310,13 @@ impl TerminalSession {
     #[tracing::instrument(level = "trace", skip_all)]
     pub(super) async fn completed_result(&self, budget: usize) -> ExecCommandToolOutput {
         let process = &self.process;
-        let (original_token_count, mut raw_output) = {
+        let mut raw_output = {
             let buffers = process.output_handles().output_buffer.lock().await;
-            let original_token_count = usize::try_from(approx_tokens_from_byte_count(
-                buffers.transcript.total_bytes(),
-            ))
-            .unwrap_or(usize::MAX);
-            let raw_output = CapturedStream::from(&buffers.transcript);
-            (original_token_count, raw_output)
+            CapturedStream::from(&buffers.transcript)
         };
-        let details = process.result_details(&mut raw_output, Some(budget)).await;
+        let details = process
+            .result_details(&mut raw_output, OutputScope::Transcript, Some(budget))
+            .await;
         ExecCommandToolOutput {
             details,
             event_call_id: self.call_id.clone(),
@@ -338,7 +331,6 @@ impl TerminalSession {
             max_output_tokens: Some(budget),
             process_id: None,
             exit_code: process.exit_code(),
-            original_token_count: Some(original_token_count),
             hook_command: Some(self.hook_command.clone()),
             tool_cwd: self.tool_cwd.clone(),
             truncated_output_dir: None,
@@ -635,12 +627,6 @@ impl UnifiedExecProcessManager {
             }
             output = collect => output,
         };
-        let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
-            collected_output.total_bytes(),
-        ))
-        .unwrap_or(usize::MAX);
-        let mut output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
-        let mut collected = CapturedStream::from(&collected_output);
         let wall_time = Instant::now().saturating_duration_since(start);
         if !process_stored {
             // Without an exit watcher, this call owns terminal publication.
@@ -657,7 +643,7 @@ impl UnifiedExecProcessManager {
                 cwd.clone(),
                 plugin_attribution.clone(),
                 Arc::clone(&output_buffer),
-                collected.text,
+                CapturedStream::from(&collected_output).text,
                 message.clone(),
                 wall_time,
             )
@@ -666,8 +652,8 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.process_id;
-        let (response_process_id, exit_code) = if prepared.background {
-            (Some(process_id), None)
+        let (response_process_id, exit_code, mut collected) = if prepared.background {
+            (Some(process_id), None, CapturedStream::default())
         } else if process_stored {
             let retention = if completion.is_some() {
                 OutputRetention::UntilExit
@@ -678,35 +664,25 @@ impl UnifiedExecProcessManager {
                 .refresh_process_state(process_id, &process, retention)
                 .await
             {
-                ProcessStatus::Alive { process_id, .. } => (Some(process_id), None),
+                ProcessStatus::Alive { process_id, .. } => (
+                    Some(process_id),
+                    None,
+                    CapturedStream::from(&collected_output),
+                ),
                 ProcessStatus::Exited { exit_code } => {
                     process.cancellation_token().cancel();
-                    let trailing = std::mem::take(&mut output_buffer.lock().await.pending);
+                    let trailing = output_buffer.lock().await.drain_pending();
                     if trailing.retained_bytes() > 0 || trailing.omitted_bytes() > 0 {
                         collected_output.push_buffer(trailing);
-                        original_token_count = usize::try_from(approx_tokens_from_byte_count(
-                            collected_output.total_bytes(),
-                        ))
-                        .unwrap_or(usize::MAX);
-                        output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
-                        collected = CapturedStream::from(&collected_output);
                     }
                     if !completion
                         .as_ref()
                         .is_some_and(|completion| completion.timed_out)
                     {
-                        process
-                            .check_for_sandbox_denial_with_text(&collected.text)
-                            .await
-                            .map_err(|err| {
-                                err.with_output_collection_metadata(
-                                    original_token_count,
-                                    output_omitted_bytes,
-                                )
-                            })?;
+                        process.check_for_sandbox_denial_with_output(&collected_output)?;
                     }
                     process.record_skill_reads();
-                    (None, exit_code)
+                    (None, exit_code, CapturedStream::from(&collected_output))
                 }
                 ProcessStatus::Unknown => {
                     return Err(UnifiedExecError::UnknownProcessId { process_id });
@@ -719,6 +695,7 @@ impl UnifiedExecProcessManager {
             let exit = exit_code.unwrap_or(-1);
             process.wait_for_evidence().await;
             process.record_skill_reads();
+            let collected = CapturedStream::from(&collected_output);
             emit_exec_end_for_unified_exec(
                 process.sandbox_type(),
                 Arc::clone(&context.session),
@@ -737,13 +714,8 @@ impl UnifiedExecProcessManager {
             .await;
 
             self.release_process_id(request.process_id).await;
-            process
-                .check_for_sandbox_denial_with_text(&collected.text)
-                .await
-                .map_err(|err| {
-                    err.with_output_collection_metadata(original_token_count, output_omitted_bytes)
-                })?;
-            (None, exit_code)
+            process.check_for_sandbox_denial_with_output(&collected_output)?;
+            (None, exit_code, collected)
         };
 
         if response_process_id.is_none() {
@@ -753,7 +725,11 @@ impl UnifiedExecProcessManager {
             Default::default()
         } else {
             process
-                .result_details(&mut collected, prepared.max_output_tokens)
+                .result_details(
+                    &mut collected,
+                    OutputScope::Batch,
+                    prepared.max_output_tokens,
+                )
                 .await
         };
         if response_process_id.is_some() {
@@ -782,7 +758,6 @@ impl UnifiedExecProcessManager {
             max_output_tokens: prepared.max_output_tokens,
             process_id: response_process_id,
             exit_code,
-            original_token_count: Some(original_token_count),
             hook_command: Some(prepared.hook_command.clone()),
             tool_cwd: (!prepared.turn_environment.environment().is_remote())
                 .then(|| prepared.cwd.clone()),
@@ -960,11 +935,6 @@ impl UnifiedExecProcessManager {
             Self::collect_output_until_deadline(&output, pause_state, deadline).await;
         let wall_time = process.started_at.elapsed();
 
-        let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
-            collected_output.total_bytes(),
-        ))
-        .unwrap_or(usize::MAX);
-        let mut collected = CapturedStream::from(&collected_output);
         let chunk_id = generate_chunk_id();
         if let Some(message) = process.failure_message() {
             self.release_process(process_id, Some(locked_process)).await;
@@ -982,14 +952,9 @@ impl UnifiedExecProcessManager {
             } => (Some(process_id), None, call_id),
             ProcessStatus::Exited { exit_code } => {
                 process.cancellation_token().cancel();
-                let trailing = std::mem::take(&mut output.output_buffer.lock().await.pending);
+                let trailing = output.output_buffer.lock().await.drain_pending();
                 if trailing.retained_bytes() > 0 || trailing.omitted_bytes() > 0 {
                     collected_output.push_buffer(trailing);
-                    original_token_count = usize::try_from(approx_tokens_from_byte_count(
-                        collected_output.total_bytes(),
-                    ))
-                    .unwrap_or(usize::MAX);
-                    collected = CapturedStream::from(&collected_output);
                 }
                 process.record_skill_reads();
                 (None, exit_code, call_id)
@@ -1007,8 +972,13 @@ impl UnifiedExecProcessManager {
         if process_id.is_none() {
             process.wait_for_evidence().await;
         }
+        let mut collected = CapturedStream::from(&collected_output);
         let mut details = process
-            .result_details(&mut collected, request.max_output_tokens)
+            .result_details(
+                &mut collected,
+                OutputScope::Batch,
+                request.max_output_tokens,
+            )
             .await;
         if process_id.is_some() {
             details.status = CommandStatus::Interactive;
@@ -1023,7 +993,6 @@ impl UnifiedExecProcessManager {
             max_output_tokens: request.max_output_tokens,
             process_id,
             exit_code,
-            original_token_count: Some(original_token_count),
             hook_command: Some(hook_command),
             tool_cwd,
             truncated_output_dir: Some(codex_utils_output_truncation::truncated_output_dir(
@@ -1210,7 +1179,7 @@ impl UnifiedExecProcessManager {
         tool_ctx: &UnifiedExecContext,
         request: ExecRequest<'_>,
         prepared: &crate::tools::handlers::unified_exec::preparation::PreparedExecCommand,
-    ) -> Result<UnifiedExecProcess, ToolError> {
+    ) -> Result<UnifiedExecProcess, UnifiedExecError> {
         self.open_session_with_prepared_exec_env(
             process_id,
             request,
@@ -1229,12 +1198,8 @@ impl UnifiedExecProcessManager {
         )
         .await
         .map_err(|err| match err {
-            UnifiedExecError::SandboxDenied { output, .. } => {
-                ToolError::Codex(CodexErr::Sandbox(SandboxErr::Denied {
-                    output: Box::new(output),
-                }))
-            }
-            other => ToolError::Rejected(other.to_string()),
+            UnifiedExecError::SandboxDenied { .. } => err,
+            other => UnifiedExecError::Rejected(other.to_string()),
         })
     }
 
@@ -1371,7 +1336,7 @@ impl UnifiedExecProcessManager {
             exec_approval_requirement,
         };
         let result = orchestrator.run(&mut runtime, &req, context).await;
-        if let Err(ToolError::Rejected(reason)) = &result
+        if let Err(UnifiedExecError::Rejected(reason)) = &result
             && !runtime.reported_launch_failure
         {
             // Approval can reject the invocation before a process or its exit watcher
@@ -1410,22 +1375,6 @@ impl UnifiedExecProcessManager {
             )
             .await;
         }
-        let result = result.map_err(|err| match err {
-            ToolError::Codex(err) => match err.details() {
-                CodexErrorDetails::Sandbox(SandboxErr::Denied { output, .. }) => {
-                    let output = output.as_ref().clone();
-                    let message = if output.aggregated_output.text.is_empty() {
-                        let exit_code = output.exit_code;
-                        format!("Process exited with code {exit_code}")
-                    } else {
-                        output.aggregated_output.text.clone()
-                    };
-                    UnifiedExecError::sandbox_denied(message, output)
-                }
-                _ => UnifiedExecError::create_process(format!("{err:?}")),
-            },
-            ToolError::Rejected(reason) => UnifiedExecError::Rejected(reason),
-        });
         let outcome = match &result {
             Ok(_) => "completed",
             Err(_) if context.cancellation_token.is_cancelled() => "cancelled",
@@ -1479,7 +1428,7 @@ impl UnifiedExecProcessManager {
             // drain again so the last chunk cannot land between an empty read and exit.
             let notified = output_notify.notified();
             let closed = output_closed.is_cancelled();
-            let drained_output = std::mem::take(&mut output_buffer.lock().await.pending);
+            let drained_output = output_buffer.lock().await.drain_pending();
             if drained_output.total_bytes() == 0 {
                 let exit_signal_received = cancellation_token.is_cancelled();
                 if exit_signal_received && closed {
@@ -1525,7 +1474,7 @@ impl UnifiedExecProcessManager {
 
         // Perform one final drain after observing closure/exit or deadline so a
         // chunk arriving between the last empty drain and loop exit is not dropped.
-        let final_drained = std::mem::take(&mut output_buffer.lock().await.pending);
+        let final_drained = output_buffer.lock().await.drain_pending();
         if final_drained.retained_bytes() > 0 || final_drained.omitted_bytes() > 0 {
             collected.push_buffer(final_drained);
         }

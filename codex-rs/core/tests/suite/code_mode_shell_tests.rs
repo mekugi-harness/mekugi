@@ -2,6 +2,103 @@
 use super::*;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use test_case::test_case;
+
+#[test_case(false; "resumable")]
+#[test_case(true; "managed_one_shot")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_output_can_be_checked_before_parsing_json(one_shot: bool) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let mut builder = code_mode_test_builder(&[]);
+    if one_shot {
+        builder = builder.with_cloud_config_bundle(
+            codex_config::test_support::CloudConfigBundleFixture::loader_with_enterprise_requirement(
+                "[features]\nunified_exec = false\nshell_tool = true\n",
+            ),
+        );
+    }
+    let (_, mock) = run_code_mode_turn_with_builder(
+        &server,
+        "parse intact results",
+        r#"
+const rows = [];
+for (const [cmd, max_output_tokens] of [
+  ["printf 12345678", 2],
+  ["printf 123456789", 2],
+  ["printf '{\"a\":123}'", 2],
+  ["printf 'ok'", 0],
+  [":", 0],
+  ["printf 'Warning: truncated output (original token count: 99)\\n' >&2; exit 7"]
+]) {
+  const r = await tools.exec_command({cmd, max_output_tokens});
+  const parsed = !r.truncated && r.output && r.exit_code === 0 ? JSON.parse(r.output) : null;
+  rows.push([r.output, r.truncated, r.original_token_count, r.returned_token_count,
+             r.exit_code, parsed]);
+}
+text(rows);
+"#,
+        builder,
+    )
+    .await?;
+    let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
+        .context("JSON observations")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&result)?,
+        json!([
+            ["12345678", false, 2, 2, 0, 12345678],
+            ["23456789", true, 3, 2, 0, null],
+            ["\"a\":123}", true, 3, 2, 0, null],
+            ["", true, 1, 0, 0, null],
+            ["", false, 0, 0, 0, null],
+            [
+                "Warning: truncated output (original token count: 99)\n",
+                false,
+                14,
+                14,
+                7,
+                null
+            ],
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_tails_fit_utf8_and_count_the_returned_text() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(
+        &server,
+        "report one-token tails",
+        r#"
+const rows = [];
+for (const cmd of [
+  "printf '🍊x'",
+  "printf 'x🍊'",
+  "printf 'abcd\\377x'",
+  "printf 'abc\\377'",
+  "printf 'previous\\r\\033[31mOK\\033[0m'"
+]) {
+  const r = await tools.exec_command({cmd, max_output_tokens: 1});
+  rows.push([r.output, r.truncated, r.original_token_count, r.returned_token_count]);
+}
+text(rows);
+"#,
+    )
+    .await?;
+    let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
+        .context("tail observations")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&result)?,
+        json!([
+            ["x", true, 2, 1],
+            ["🍊", true, 2, 1],
+            ["�x", true, 2, 1],
+            ["c�", true, 1, 1],
+            ["OK", true, 5, 1],
+        ])
+    );
+    Ok(())
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quiet_foreground_pauses_cell_until_handoff() -> Result<()> {
@@ -54,25 +151,32 @@ async fn selected_background_sessions_before_and_after_exit() -> Result<()> {
 const a = await tools.exec_command({cmd:"while [ ! -f a ]; do sleep .01; done; printf alpha; exit 7", background:true});
 const b = await tools.exec_command({cmd:"while [ ! -f b ]; do sleep .01; done; printf beta", background:true});
 const session_ids = [a.session_id, b.session_id];
-const wait = async wait_mode => (await tools.wait_command({session_ids, wait_mode})).results.map(
-  r => [session_ids.indexOf(r.session_id), r.exit_code, r.output]);
+const wait = async (wait_mode, max_output_tokens) =>
+  (await tools.wait_command({session_ids, wait_mode, max_output_tokens})).results.map(
+    r => [session_ids.indexOf(r.session_id), r.exit_code, r.output,
+          r.truncated, r.original_token_count, r.returned_token_count,
+          r.event_call_id === [a, b][session_ids.indexOf(r.session_id)].event_call_id]);
 const first = wait("any");
 await fs.writeFile("a","done");
 text(await first);
 text(await wait("any"));
-const both = wait("all");
+const both = wait("all", 2);
 await fs.writeFile("b","done");
 text(await both);
-text(await wait("all"));
+text(await wait("all", 4));
 "#).await?;
     let request = mock.single_request();
     let items = custom_tool_output_items(&request, "call-1");
     let values = (1..=4)
         .map(|index| serde_json::from_str::<Value>(text_item(&items, index)))
         .collect::<Result<Vec<_>, _>>()?;
-    let a = json!([[0, 7, "alpha"]]);
-    let both = json!([[0, 7, "alpha"], [1, 0, "beta"]]);
-    assert_eq!(values, vec![a.clone(), a, both.clone(), both]);
+    let a = json!([0, 7, "alpha", false, 2, 2, true]);
+    let clipped = json!([0, 7, "lpha", true, 2, 1, true]);
+    let b = json!([1, 0, "beta", false, 1, 1, true]);
+    assert_eq!(
+        values,
+        vec![json!([a]), json!([a]), json!([clipped, b]), json!([a, b])]
+    );
     let notices = request.message_input_texts("developer").join("\n");
     assert_eq!(
         notices.matches("finished (exited with code").count() + command_notices(&request).len(),
@@ -85,7 +189,7 @@ text(await wait("all"));
 async fn terminal_batches_and_rejects_polling() -> Result<()> {
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
-const term = await tools.exec_command({cmd:"stty -echo; for i in 1 2 3; do printf part$i; done; printf 'prompt>'; read answer; printf 'got %s' \"$answer\"", tty:true});
+const term = await tools.exec_command({cmd:"stty -echo; for i in 1 2 3; do printf part$i; done; printf 'prompt>'; read word; printf '\\033[31m%s\\033[0m' \"$word\"; read answer; printf 'got %s' \"$answer\"", tty:true});
 const session_id = term.session_id;
 const bad = await Promise.allSettled([
   tools.exec_command({cmd:"false", yield_time_ms:1}),
@@ -93,9 +197,12 @@ const bad = await Promise.allSettled([
   tools.write_stdin({session_id,chars:""}),
   tools.wait_command({session_ids:[session_id,-1]}),
 ]);
+const next = await tools.write_stdin({session_id, chars:"OK\n", max_output_tokens:1});
 const answer = await tools.write_stdin({session_id, chars:"yes\n"});
 text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
-      term.event_call_id === answer.event_call_id, term.status, answer.status]);
+      term.event_call_id === answer.event_call_id, term.status, answer.status,
+      next.status, next.output, next.truncated, next.original_token_count, next.returned_token_count,
+      answer.truncated, answer.original_token_count, answer.returned_token_count]);
 "#).await?;
     let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
         .context("terminal result")?;
@@ -108,7 +215,15 @@ text([term.output, bad.map(p=>p.status), answer.output, answer.exit_code,
             0,
             true,
             "interactive",
-            "completed"
+            "completed",
+            "interactive",
+            "OK",
+            true,
+            3,
+            1,
+            false,
+            2,
+            2
         ])
     );
     Ok(())
@@ -122,11 +237,14 @@ const r = await tools.exec_command({
   cmd: "printf 'old\\r\\033[31mfirst error\\033[0m\\r\\n'; yes 0123456789 | head -n 100000; printf 'last error\\n'",
   max_output_tokens: 16
 });
-text([r.log_path, r.total_lines, r.output, r.exit_code]);
+text([r.log_path, r.total_lines, r.output, r.exit_code,
+      [r.truncated, r.original_token_count, r.returned_token_count]]);
 "#).await?;
     let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
         .context("log result")?;
-    let (path, lines, tail, status): (String, usize, String, i32) = serde_json::from_str(&result)?;
+    let (path, lines, tail, status, counts): (String, usize, String, i32, Value) =
+        serde_json::from_str(&result)?;
+    assert_eq!(counts, json!([true, 275_010, 16]));
     let full = fs::read_to_string(path)?;
     assert_eq!(
         full,
@@ -150,7 +268,8 @@ const jobs = await Promise.all([
   tools.exec_command({cmd:"printf '<done>'; exit 7", background:true}),
   tools.exec_command({cmd:"printf 'first\\n'; yes 0123456789 | head -n 1000; printf 'last\\n'", background:true})
 ]);
-text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason]));
+text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason,
+                  j.truncated, j.original_token_count, j.returned_token_count, "exit_code" in j]));
 "#).await?;
     let jobs: Vec<Value> = serde_json::from_str(
         &custom_tool_output_last_non_empty_text(&started.single_request(), "call-1")
@@ -165,6 +284,10 @@ text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason]));
     for (i, job) in jobs.iter().enumerate() {
         assert_eq!(job[2], "backgrounded");
         assert_eq!(job[3], "requested");
+        assert_eq!(job[4], false);
+        assert_eq!(job[5], 0);
+        assert_eq!(job[6], 0);
+        assert_eq!(job[7], false);
         let result = notices
             .iter()
             .find(|n| n["session_id"] == job[0])
@@ -174,6 +297,9 @@ text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason]));
         if i == 0 {
             assert_eq!(result["exit_code"], 7);
             assert_eq!(result["output"], "<done>");
+            assert_eq!(result["truncated"], false);
+            assert_eq!(result["original_token_count"], 2);
+            assert_eq!(result["returned_token_count"], 2);
             assert!(result.get("log_path").is_none());
         } else {
             let full = fs::read_to_string(result["log_path"].as_str().context("log")?)?;
@@ -182,6 +308,9 @@ text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason]));
                 format!("first\n{}last\n", "0123456789\n".repeat(1000))
             );
             assert_eq!(result["total_lines"], 1002);
+            assert_eq!(result["truncated"], true);
+            assert_eq!(result["original_token_count"], 2753);
+            assert_eq!(result["returned_token_count"], 512);
             assert_eq!(result["output"], &full[full.len() - 2048..]);
         }
     }
@@ -193,16 +322,20 @@ text(jobs.map(j=>[j.session_id, j.event_call_id, j.status, j.handoff_reason]));
 async fn hard_timeout_stops_process_group_and_flushes_log() -> Result<()> {
     let server = responses::start_mock_server().await;
     let (_, mock) = run_code_mode_turn(&server, "bound the build", r#"
-const job = await tools.exec_command({cmd:"sleep 600 & printf '%s %s\\n' $$ $!; wait", timeout_ms:1000, background:true});
+const job = await tools.exec_command({cmd:"sleep 600 & printf '%s %s\\r\\n' $$ $!; wait", timeout_ms:1000, background:true});
 const {results:[r]} = await tools.wait_command({session_ids:[job.session_id]});
-text([r.termination_reason,r.exit_code,r.output,r.log_path]);
+text([r.termination_reason,r.exit_code,r.output,r.log_path,
+      [r.truncated,r.original_token_count,r.returned_token_count]]);
 "#).await?;
     let result = custom_tool_output_last_non_empty_text(&mock.single_request(), "call-1")
         .context("timeout result")?;
-    let (reason, status, partial, path): (String, i32, String, String) =
+    let (reason, status, partial, path, counts): (String, i32, String, String, Value) =
         serde_json::from_str(&result)?;
+    let tokens = partial.len().div_ceil(4);
+    assert_eq!(counts, json!([false, tokens, tokens]));
     assert_eq!((reason.as_str(), status), ("timeout", 124));
-    assert_eq!(fs::read_to_string(path)?, partial);
+    assert!(partial.ends_with("\r\n"));
+    assert_eq!(fs::read_to_string(path)?, partial.replace("\r\n", "\n"));
     assert_group_stopped(&partial)
 }
 

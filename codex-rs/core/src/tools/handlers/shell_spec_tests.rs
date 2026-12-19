@@ -89,7 +89,14 @@ fn exec_command_tool_matches_expected_spec() {
         .into_value();
     assert_eq!(
         output["required"],
-        json!(["status", "wall_time_seconds", "output"])
+        json!([
+            "status",
+            "wall_time_seconds",
+            "output",
+            "truncated",
+            "original_token_count",
+            "returned_token_count"
+        ])
     );
     assert_eq!(
         output["properties"]["status"]["enum"],

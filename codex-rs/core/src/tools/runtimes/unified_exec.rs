@@ -9,13 +9,13 @@ use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
-use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::unified_exec::ExecRequest;
 use crate::unified_exec::ExecServerEnvConfig;
 use crate::unified_exec::TerminalPermissions;
 use crate::unified_exec::TerminalSandboxSource;
 use crate::unified_exec::UnifiedExecContext;
+use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcess;
 use crate::unified_exec::UnifiedExecProcessManager;
 use codex_features::Feature;
@@ -114,7 +114,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         req: &UnifiedExecRequest<'_>,
         launch_permissions: &PermissionProfile,
         ctx: &UnifiedExecContext,
-    ) -> Result<UnifiedExecAttempt, ToolError> {
+    ) -> Result<UnifiedExecAttempt, UnifiedExecError> {
         let prepared = req.prepared;
         let base_command = &prepared.resolved.command;
         let requested_shell = &prepared.resolved.shell.shell;
@@ -133,7 +133,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             let native_cwd = prepared
                 .cwd
                 .to_abs_path()
-                .map_err(|err| ToolError::Rejected(err.to_string()))?;
+                .map_err(|err| UnifiedExecError::Rejected(err.to_string()))?;
             prepared
                 .turn_environment
                 .shell_snapshot(&native_cwd, base_command, &ctx.step_context.turn.config)
@@ -152,7 +152,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 crate::shell_guard::GuardLaunch::prepare(&ctx.session, arg0_path_dir.as_deref())
                     .await
                     .map_err(|err| {
-                        ToolError::Rejected(format!("failed to start shell guard: {err}"))
+                        UnifiedExecError::Rejected(format!("failed to start shell guard: {err}"))
                     })?;
             guard.set_environment(&mut env);
             Some(guard)
@@ -351,7 +351,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         };
 
         if command.is_empty() {
-            return Err(ToolError::Rejected(
+            return Err(UnifiedExecError::Rejected(
                 "missing command line for PTY".to_string(),
             ));
         }
@@ -366,7 +366,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .manager
             .open_session_with_exec_env(req.process_id, ctx, request, prepared)
             .await;
-        self.reported_launch_failure = matches!(&process, Err(ToolError::Rejected(_)));
+        self.reported_launch_failure = matches!(&process, Err(UnifiedExecError::Rejected(_)));
         let mut process = with_launch_failure_events(process, prepared, ctx).await?;
         *process
             .skill_read_receipt

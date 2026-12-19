@@ -227,9 +227,20 @@ fn unified_exec_output_schema(statuses: &[&str]) -> Value {
             "output": {
                 "type": "string",
                 "description": "Command output or its bounded tail."
+            },
+            "returned_token_count": {
+                "type": "number",
+                "description": "Approximate tokens in output."
+            },
+            "truncated": {
+                "type": "boolean",
+                "description": "True if the output limit cut the stream."
             }
         },
-        "required": ["status", "wall_time_seconds", "output"],
+        "required": [
+            "status", "wall_time_seconds", "output", "truncated",
+            "original_token_count", "returned_token_count"
+        ],
         "additionalProperties": false
     });
     if statuses.contains(&"backgrounded") {

@@ -27,6 +27,7 @@ use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
@@ -77,7 +78,10 @@ enum PushedExecScenario {
     CodexPathDisabledFeature,
     CodexPathWithExplicitOverride,
     UnusableCodexPath,
-    DirectDenied { output_closed: bool },
+    DirectDenied {
+        output_closed: bool,
+        output_chunks: &'static [(u8, usize)],
+    },
     DenyOldLinux,
     DenyOldLinuxWithWritableRoot,
     RejectedLongWindowsDangerousCommand,
@@ -448,14 +452,34 @@ async fn serve_exec_with_pushed_events(
         PushedExecScenario::RejectedLongWindowsDangerousCommand => {
             panic!("dangerous command must not reach the executor")
         }
-        PushedExecScenario::DirectDenied { output_closed } => {
+        PushedExecScenario::DirectDenied {
+            output_closed,
+            output_chunks,
+        } => {
+            let mut seq = 1;
+            for &(byte, len) in output_chunks {
+                send_exec_server_json(
+                    &mut websocket,
+                    json!({
+                        "method": "process/output",
+                        "params": {
+                            "processId": &process_id,
+                            "seq": seq,
+                            "stream": "stderr",
+                            "chunk": BASE64_STANDARD.encode(vec![byte; len]),
+                        }
+                    }),
+                )
+                .await;
+                seq += 1;
+            }
             send_exec_server_json(
                 &mut websocket,
                 json!({
                     "method": "process/exited",
                     "params": {
                         "processId": &process_id,
-                        "seq": 1,
+                        "seq": seq,
                         "exitCode": 1,
                         "sandboxDenied": true,
                     }
@@ -467,7 +491,7 @@ async fn serve_exec_with_pushed_events(
                     &mut websocket,
                     json!({
                         "method": "process/closed",
-                        "params": { "processId": &process_id, "seq": 2 }
+                        "params": { "processId": &process_id, "seq": seq + 1 }
                     }),
                 )
                 .await;
@@ -561,9 +585,12 @@ async fn serve_exec_with_pushed_events(
                         "failure": null,
                         "sandboxDenied": false,
                     }),
-                    PushedExecScenario::DirectDenied { output_closed } => json!({
+                    PushedExecScenario::DirectDenied {
+                        output_closed,
+                        output_chunks,
+                    } => json!({
                         "chunks": [],
-                        "nextSeq": if output_closed { 3 } else { 2 },
+                        "nextSeq": 2 + usize::from(output_closed) + output_chunks.len(),
                         "exited": true,
                         "exitCode": 1,
                         "closed": output_closed,
@@ -642,6 +669,62 @@ async fn serve_exec_with_pushed_events(
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_preserves_denial_output_metadata_across_the_collection_cap() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server = start_mock_server().await;
+    let exec_server_url = format!("ws://{}", listener.local_addr()?);
+    let exec_server = tokio::spawn(serve_exec_with_pushed_events(
+        listener,
+        PushedExecScenario::DirectDenied {
+            output_closed: true,
+            // Each event fits the executor's 1 MiB limit, together they exceed it.
+            output_chunks: &[(b'x', 550_000), (b'y', 550_000)],
+        },
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(tokio::sync::Notify::new()),
+    ));
+    let test = test_codex()
+        .with_exec_server_url(exec_server_url)
+        .with_config(|config| {
+            config.project_doc_max_bytes = 0;
+            config.permissions.approval_policy =
+                codex_config::Constrained::allow_any(AskForApproval::Never);
+        })
+        .build(&server)
+        .await?;
+    let requests = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_custom_tool_call(
+                    CALL_ID,
+                    "exec",
+                    r#"
+const r = await tools.exec_command({cmd: "pwd", max_output_tokens: 1});
+text([r.status, r.exit_code, r.output, r.truncated, r.original_token_count,
+      r.returned_token_count, "session_id" in r]);
+"#,
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    test.submit_turn("run a command on the executor").await?;
+    let request = requests.last_request().context("denial response")?;
+    let text = super::code_mode::custom_tool_output_last_non_empty_text(&request, CALL_ID)
+        .context("executor denial")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).with_context(|| format!("denial result {text:?}"))?,
+        json!(["completed", 1, "yyyy", true, 275_000, 1, false])
+    );
+    timeout(STARTUP_TIMEOUT, exec_server).await??;
+    Ok(())
+}
+
 #[test_case(PushedExecScenario::Complete, false ; "complete_event_stream")]
 #[test_case(PushedExecScenario::OutputAfterExit, false ; "output_after_exit")]
 #[test_case(PushedExecScenario::OutputAfterRecoveredExit, false ; "output_after_recovered_exit")]
@@ -655,8 +738,8 @@ async fn serve_exec_with_pushed_events(
 #[test_case(PushedExecScenario::CodexPathDisabledFeature, false ; "disabled_codex_path_preserves_original_login_command")]
 #[test_case(PushedExecScenario::CodexPathWithExplicitOverride, false ; "explicit_path_override_preserves_original_login_command")]
 #[test_case(PushedExecScenario::UnusableCodexPath, false ; "unusable_codex_path_preserves_requested_login_shell")]
-#[test_case(PushedExecScenario::DirectDenied { output_closed: false }, false ; "direct_sandbox_denial")]
-#[test_case(PushedExecScenario::DirectDenied { output_closed: true }, false ; "direct_sandbox_denial_with_closed_output")]
+#[test_case(PushedExecScenario::DirectDenied { output_closed: false, output_chunks: &[] }, false ; "direct_sandbox_denial")]
+#[test_case(PushedExecScenario::DirectDenied { output_closed: true, output_chunks: &[] }, false ; "direct_sandbox_denial_with_closed_output")]
 #[test_case(PushedExecScenario::LegacyExit, false ; "legacy_exit_metadata")]
 #[test_case(PushedExecScenario::ReplayGap, false ; "truncated_event_replay")]
 #[cfg_attr(not(windows), test_case(PushedExecScenario::Complete, true ; "foreign_windows_working_directory"))]

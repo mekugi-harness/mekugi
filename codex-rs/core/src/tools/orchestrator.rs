@@ -8,14 +8,12 @@ use crate::tools::approvals::ApprovalContext;
 use crate::tools::approvals::ApprovalResolutionSource;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxOverride;
-use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::default_exec_approval_requirement;
 use crate::tools::sandboxing::sandbox_override_for_first_attempt;
 use crate::tools::sandboxing::unsandboxed_execution_allowed;
 use crate::unified_exec::UnifiedExecContext;
-use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::error::SandboxErr;
+use crate::unified_exec::UnifiedExecError;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
 use codex_protocol::permissions::file_system_root;
@@ -37,7 +35,7 @@ impl ToolOrchestrator {
         tool: &mut T,
         req: &Rq,
         tool_ctx: &UnifiedExecContext,
-    ) -> Result<Out, ToolError>
+    ) -> Result<Out, UnifiedExecError>
     where
         T: ToolRuntime<Rq, Out>,
     {
@@ -71,7 +69,9 @@ impl ToolOrchestrator {
                     let action = tool
                         .approval_action(req, &tool_ctx.call_id)
                         .map_err(|err| {
-                            ToolError::Rejected(format!("could not prepare approval action: {err}"))
+                            UnifiedExecError::Rejected(format!(
+                                "could not prepare approval action: {err}"
+                            ))
                         })?;
                     let approval_ctx = ApprovalContext {
                         exec_requirement: Some(requirement.clone()),
@@ -88,19 +88,21 @@ impl ToolOrchestrator {
                         .request_approval(action, approval_ctx)
                         .await;
                     self.command_rejection = approval.command_rejection;
-                    approval.result?;
+                    approval.result.map_err(UnifiedExecError::launch_approval)?;
                     initial_approval_source = approval.source;
                 }
             }
             ExecApprovalRequirement::Forbidden { reason } => {
-                return Err(ToolError::Rejected(reason.clone()));
+                return Err(UnifiedExecError::Rejected(reason.clone()));
             }
             ExecApprovalRequirement::NeedsApproval { reason, .. }
             | ExecApprovalRequirement::NeedsHumanApproval { reason } => {
                 let action = tool
                     .approval_action(req, &tool_ctx.call_id)
                     .map_err(|err| {
-                        ToolError::Rejected(format!("could not prepare approval action: {err}"))
+                        UnifiedExecError::Rejected(format!(
+                            "could not prepare approval action: {err}"
+                        ))
                     })?;
                 let approval_ctx = ApprovalContext {
                     exec_requirement: Some(requirement.clone()),
@@ -117,7 +119,7 @@ impl ToolOrchestrator {
                     .request_approval(action, approval_ctx)
                     .await;
                 self.command_rejection = approval.command_rejection;
-                approval.result?;
+                approval.result.map_err(UnifiedExecError::launch_approval)?;
                 initial_approval_source = approval.source;
             }
         }
@@ -162,7 +164,7 @@ impl ToolOrchestrator {
             && environment.environment().is_remote()
         {
             let info = environment.environment().info().await.map_err(|err| {
-                ToolError::Rejected(format!(
+                UnifiedExecError::Rejected(format!(
                     "could not verify exec-server support for escalation with denied reads: {err}"
                 ))
             })?;
@@ -171,7 +173,7 @@ impl ToolOrchestrator {
                     .capabilities
                     .linux_approved_root_write_preserves_restrictions
             {
-                return Err(ToolError::Rejected(
+                return Err(UnifiedExecError::Rejected(
                     "this exec-server cannot safely escalate with denied reads; upgrade the exec-server and retry"
                         .to_string(),
                 ));
@@ -180,15 +182,12 @@ impl ToolOrchestrator {
         let launch_permissions = escalated_profile.as_ref().unwrap_or(permission_profile);
         match tool.run(req, launch_permissions, tool_ctx).await {
             Ok(output) => Ok(output),
-            Err(ToolError::Codex(err)) => {
-                let CodexErrorDetails::Sandbox(SandboxErr::Denied { .. }) = err.details() else {
-                    return Err(ToolError::Codex(err));
-                };
+            Err(err @ UnifiedExecError::SandboxDenied { .. }) => {
                 // Under `Never` or `OnRequest`, do not retry without sandbox;
                 // surface a concise sandbox denial that preserves the
                 // original output.
                 if !tool.wants_no_sandbox_approval(approval_policy) || !unsandboxed_allowed {
-                    return Err(ToolError::Codex(err));
+                    return Err(err);
                 }
 
                 // Human and policy approvals keep their existing retry scope. A
@@ -211,7 +210,7 @@ impl ToolOrchestrator {
                     let mut action =
                         tool.approval_action(req, &tool_ctx.call_id)
                             .map_err(|err| {
-                                ToolError::Rejected(format!(
+                                UnifiedExecError::Rejected(format!(
                                     "could not prepare approval action: {err}"
                                 ))
                             })?;
@@ -242,7 +241,7 @@ impl ToolOrchestrator {
                         .request_approval(action, approval_ctx)
                         .await;
                     self.command_rejection = approval.command_rejection;
-                    approval.result?;
+                    approval.result.map_err(UnifiedExecError::launch_approval)?;
                 }
 
                 tool.run(req, launch_permissions, tool_ctx).await

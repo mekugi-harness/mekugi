@@ -5,6 +5,7 @@ use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::executed_tool_calls::PendingResultBody;
 use crate::unified_exec::output::CapturedStream;
+use crate::unified_exec::output::output_budget;
 use crate::unified_exec::resolve_max_tokens;
 use codex_code_mode::CodeModeToolResult;
 use codex_extension_api::ToolCallOutcome;
@@ -21,6 +22,7 @@ use codex_tools::LoadableToolSpec;
 use codex_tools::ToolName;
 use codex_utils_audio::estimate_tool_audio_tokens;
 use codex_utils_output_truncation::TruncationPolicy;
+use codex_utils_output_truncation::approx_token_count;
 use codex_utils_output_truncation::truncate_function_output_payload_with_spill;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
@@ -478,7 +480,6 @@ pub struct ExecCommandToolOutput {
     pub max_output_tokens: Option<usize>,
     pub process_id: Option<i32>,
     pub exit_code: Option<i32>,
-    pub original_token_count: Option<usize>,
     pub hook_command: Option<String>,
     /// Local execution cwd retained for PostToolUse, independent of the collecting
     /// turn. Remote commands leave this unset to retain the host hook cwd.
@@ -490,9 +491,7 @@ pub struct ExecCommandToolOutput {
 impl ToolOutput for ExecCommandToolOutput {
     fn log_output(&self) -> String {
         // The telemetry budget must not inherit the model's output-token limit.
-        let output = self
-            .raw_output
-            .render(/*policy*/ None, self.original_token_count);
+        let output = self.raw_output.render(/*policy*/ None);
         format!("{}\n{output}", self.response_header())
     }
 
@@ -562,11 +561,16 @@ impl ExecCommandToolOutput {
             exit_code: Option<i32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             session_id: Option<i32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            original_token_count: Option<usize>,
-            output: String,
+            truncated: bool,
+            original_token_count: usize,
+            returned_token_count: usize,
+            output: &'a str,
         }
 
+        // Executor denials retain their original capture for hooks. Apply the
+        // same bounded suffix here without formatting a textual tool response.
+        let budget = output_budget(self.max_output_tokens);
+        let output = self.raw_output.tail(budget);
         let result = UnifiedExecCodeModeResult {
             details: &self.details,
             event_call_id: (!self.event_call_id.is_empty()).then(|| self.event_call_id.clone()),
@@ -574,16 +578,10 @@ impl ExecCommandToolOutput {
             wall_time_seconds: self.wall_time.as_secs_f64(),
             exit_code: self.exit_code,
             session_id: self.process_id,
-            original_token_count: self.original_token_count,
-            output: match self.max_output_tokens {
-                _ if self.details.log_path.is_some() => self.raw_output.text.clone(),
-                Some(max_tokens) => self.raw_output.render_with_spill(
-                    Some(TruncationPolicy::Tokens(max_tokens)),
-                    self.original_token_count,
-                    self.truncated_output_dir.as_deref(),
-                ),
-                None => self.raw_output.text.clone(),
-            },
+            truncated: self.raw_output.truncated(budget),
+            original_token_count: self.raw_output.original_token_count,
+            returned_token_count: approx_token_count(output),
+            output,
         };
 
         serde_json::to_value(result).unwrap_or_else(|err| {
@@ -606,8 +604,7 @@ impl ExecCommandToolOutput {
     }
 
     fn truncated_output_with_policy(&self, policy: TruncationPolicy) -> String {
-        self.raw_output
-            .render(Some(policy), self.original_token_count)
+        self.raw_output.render(Some(policy))
     }
 
     fn response_header(&self) -> String {
@@ -628,9 +625,10 @@ impl ExecCommandToolOutput {
             sections.push(format!("Process running with session ID {process_id}"));
         }
 
-        if let Some(original_token_count) = self.original_token_count {
-            sections.push(format!("Original token count: {original_token_count}"));
-        }
+        sections.push(format!(
+            "Original token count: {}",
+            self.raw_output.original_token_count
+        ));
 
         if let Some(reason) = self.details.termination_reason {
             sections.push(format!("Termination: {reason}"));
@@ -681,11 +679,9 @@ impl ExecCommandToolOutput {
         }
 
         if self.truncated_output_dir.is_some() {
-            output = self.raw_output.render_with_spill(
-                Some(policy),
-                self.original_token_count,
-                self.truncated_output_dir.as_deref(),
-            );
+            output = self
+                .raw_output
+                .render_with_spill(Some(policy), self.truncated_output_dir.as_deref());
         }
 
         format!("{header}\n{output}")

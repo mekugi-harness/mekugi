@@ -22,7 +22,6 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
-use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use core_test_support::skip_if_no_remote_env;
 use core_test_support::skip_if_sandbox;
 use core_test_support::test_codex::test_env as remote_test_env;
@@ -149,10 +148,6 @@ async fn exec_command_with_tty(
     )
     .await;
     let wall_time = Instant::now().saturating_duration_since(started_at);
-    let original_token_count = usize::try_from(approx_tokens_from_byte_count(
-        collected_output.total_bytes(),
-    ))
-    .unwrap_or(usize::MAX);
     let collected = CapturedStream::from(&collected_output);
     let has_exited = process.has_exited();
     let exit_code = process.exit_code();
@@ -185,7 +180,6 @@ async fn exec_command_with_tty(
         max_output_tokens: None,
         process_id: response_process_id,
         exit_code,
-        original_token_count: Some(original_token_count),
         hook_command: Some(cmd.to_string()),
         tool_cwd: None,
         truncated_output_dir: None,

@@ -358,9 +358,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
         (true, Some(7), Some("network denied".to_string()))
     );
     assert!(matches!(
-        process
-            .check_for_sandbox_denial_with_text("unrelated output")
-            .await,
+        process.check_for_sandbox_denial().await,
         Err(UnifiedExecError::SandboxDenied { .. })
     ));
 }
@@ -410,6 +408,49 @@ async fn remote_process_normalizes_reported_sandbox_type_for_host_execution() {
         .expect("remote process should start");
         assert_eq!(process.sandbox_type(), expected);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_log_still_returns_a_bounded_tail_and_counts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let process = remote_process(WriteStatus::Accepted, None).await;
+    // The one MiB buffer drops the first byte of the first orange at
+    // its midpoint. Both the maximum and one-token tails split a character.
+    let suffix = format!("{}🍊x", "a".repeat(524_280));
+    let original = format!("{}🍊{suffix}", "a".repeat(524_288));
+    {
+        let mut buffers = process.output_handles().output_buffer.lock().await;
+        buffers.log = super::command_log::CommandLog::new(Some(dir.path().join("missing")));
+        buffers.push_chunk(ExecOutputStream::Stdout, original.as_bytes());
+    }
+    process.terminate_confirmed().await?;
+    let terminal = super::TerminalSession {
+        process_id: 17,
+        process: Arc::new(process),
+        call_id: "missing-log".into(),
+        hook_command: "noisy".into(),
+        tool_cwd: None,
+        environment_id: "test".into(),
+    };
+    let result = terminal
+        .completed_result(/*budget*/ 1)
+        .await
+        .command_value();
+    assert!(result["log_error"].is_string());
+    assert!(result.get("log_path").is_none());
+    assert_eq!(result["output"], "x");
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["original_token_count"], 262_145);
+    assert_eq!(result["returned_token_count"], 1);
+    let reread = terminal
+        .completed_result(/*budget*/ 500_000)
+        .await
+        .command_value();
+    assert_eq!(reread["output"].as_str(), Some(suffix.as_str()));
+    assert_eq!(reread["truncated"], true);
+    assert_eq!(reread["original_token_count"], 262_145);
+    assert_eq!(reread["returned_token_count"], 131_072);
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]

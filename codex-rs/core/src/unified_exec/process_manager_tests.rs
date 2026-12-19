@@ -677,7 +677,7 @@ async fn foreground_handoff_requires_a_live_caller(received: bool, cancelled: bo
     let task = tokio::spawn(async move {
         ready.send(()).expect("caller");
         building
-            .result_details(&mut CapturedStream::default(), None)
+            .result_details(&mut CapturedStream::default(), OutputScope::Batch, None)
             .await;
         guard
     });

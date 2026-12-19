@@ -1,4 +1,5 @@
 use super::*;
+use crate::unified_exec::output::CaptureLimit;
 use crate::unified_exec::output::CapturedStream;
 use codex_protocol::models::DEFAULT_IMAGE_DETAIL;
 use codex_protocol::models::ImageReference;
@@ -427,12 +428,14 @@ fn exec_command_tool_output_formats_truncated_response() {
         event_call_id: "call-42".to_string(),
         chunk_id: "abc123".to_string(),
         wall_time: std::time::Duration::from_millis(1250),
-        raw_output: "token one token two token three token four token five".into(),
+        raw_output: CapturedStream {
+            original_token_count: 10,
+            .."token one token two token three token four token five".into()
+        },
         truncation_policy: TruncationPolicy::Tokens(10_000),
         max_output_tokens: Some(4),
         process_id: None,
         exit_code: Some(0),
-        original_token_count: Some(10),
         hook_command: None,
         tool_cwd: None,
         truncated_output_dir: None,
@@ -485,12 +488,14 @@ fn exec_command_tool_output_reserves_metadata_budget_and_preserves_policy_units(
             event_call_id: "call-42".to_string(),
             chunk_id: "abc123".to_string(),
             wall_time: std::time::Duration::from_millis(/*millis*/ 1250),
-            raw_output: raw_output.as_str().into(),
+            raw_output: CapturedStream {
+                original_token_count: 123,
+                ..raw_output.as_str().into()
+            },
             truncation_policy: policy,
             max_output_tokens: None,
             process_id: None,
             exit_code: Some(0),
-            original_token_count: Some(123),
             hook_command: None,
             tool_cwd: None,
             truncated_output_dir: None,
@@ -532,13 +537,16 @@ fn exec_command_tool_output_preserves_omission_metadata_when_truncated() {
         wall_time: std::time::Duration::from_millis(/*millis*/ 1250),
         raw_output: CapturedStream {
             text: raw_output.clone(),
-            omitted_bytes: 123_456,
+            original_token_count: 42_000,
+            limit: CaptureLimit::Omitted {
+                bytes: 123_456,
+                tail_bytes: 105,
+            },
         },
         truncation_policy: TruncationPolicy::Tokens(10_000),
         max_output_tokens: Some(4),
         process_id: None,
         exit_code: Some(0),
-        original_token_count: Some(42_000),
         hook_command: None,
         tool_cwd: None,
         truncated_output_dir: None,

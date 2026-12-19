@@ -2,6 +2,7 @@
 
 use std::io;
 use std::io::SeekFrom;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -40,6 +41,11 @@ pub(crate) struct CommandDetails {
     pub log_error: Option<String>,
 }
 
+pub(super) enum OutputScope {
+    Batch,
+    Transcript,
+}
+
 #[derive(Default)]
 enum EscapeState {
     #[default]
@@ -60,6 +66,9 @@ pub(super) struct CommandLog {
     pending: Vec<u8>,
     written: u64,
     line_start: u64,
+    // Normalized bytes drained for the current interaction. A short tail
+    // after stripping ANSI must not pick up a previous terminal prompt.
+    batch: Range<u64>,
     newlines: u64,
     cr: bool,
     escape: EscapeState,
@@ -71,6 +80,10 @@ impl CommandLog {
             path: dir.map(|dir| dir.join(format!("command-{}.log", uuid::Uuid::new_v4()))),
             ..Self::default()
         }
+    }
+
+    pub(super) fn mark_drained(&mut self) {
+        self.batch.end = self.len();
     }
 
     fn len(&self) -> u64 {
@@ -97,6 +110,8 @@ impl CommandLog {
                         self.pending
                             .truncate(self.line_start.saturating_sub(self.written) as usize);
                         self.written = self.written.min(self.line_start);
+                        self.batch.start = self.batch.start.min(self.line_start);
+                        self.batch.end = self.batch.end.min(self.line_start);
                     }
                     self.cr = byte == b'\r';
                     if !self.cr {
@@ -143,18 +158,22 @@ impl CommandLog {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    async fn tail(&mut self, budget: usize) -> io::Result<String> {
+    async fn tail(&mut self, range: Range<u64>, budget: usize) -> io::Result<String> {
         self.flush().await?;
         let Some(file) = &mut self.file else {
             return Ok(String::new());
         };
         file.set_len(self.written).await?;
-        let start = self.written.saturating_sub(budget as u64);
+        if budget == 0 {
+            return Ok(String::new());
+        }
+        // Include the start of any UTF-8 character crossing the byte cutoff
+        // before lossy decoding, then select the fitting suffix.
+        let start = range.start.max(range.end.saturating_sub(budget as u64 + 3));
         file.seek(SeekFrom::Start(start)).await?;
         let mut bytes = Vec::new();
-        file.take(budget as u64).read_to_end(&mut bytes).await?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(text[text.ceil_char_boundary(text.len().saturating_sub(budget))..].to_owned())
+        file.take(range.end - start).read_to_end(&mut bytes).await?;
+        Ok(super::output::tail(&String::from_utf8_lossy(&bytes), budget).to_owned())
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
@@ -167,7 +186,7 @@ impl CommandLog {
                         super::DEFAULT_MAX_OUTPUT_TOKENS,
                     )
                     .byte_budget() as u64)
-            && let Err(err) = self.tail(0).await
+            && let Err(err) = self.tail(0..self.len(), 0).await
         {
             self.error = Some(err.to_string());
         }
@@ -176,9 +195,9 @@ impl CommandLog {
     #[tracing::instrument(level = "trace", skip_all)]
     pub(super) async fn summary(
         &mut self,
-        budget: usize,
+        scope: OutputScope,
+        tail_budget: Option<usize>,
         reason: Option<&'static str>,
-        truncated: bool,
     ) -> (CommandDetails, Option<String>) {
         let mut details = CommandDetails {
             termination_reason: reason,
@@ -188,16 +207,22 @@ impl CommandLog {
             details.log_error.clone_from(&self.error);
             return (details, None);
         }
-        // Terminal writes return only the new batch even after an earlier
-        // batch spilled. A wait always supplies the whole transcript.
-        if !truncated && reason.is_none() {
+        let range = match scope {
+            OutputScope::Batch => {
+                let range = self.batch.clone();
+                self.batch.start = self.batch.end;
+                range
+            }
+            OutputScope::Transcript => 0..self.len(),
+        };
+        if tail_budget.is_none() && reason.is_none() {
             return (details, None);
         }
         details.total_lines = Some(self.newlines + u64::from(self.len() > self.line_start));
-        match self.tail(budget).await {
+        match self.tail(range, tail_budget.unwrap_or_default()).await {
             Ok(tail) => {
                 details.log_path.clone_from(&self.path);
-                (details, Some(tail))
+                (details, tail_budget.map(|_| tail))
             }
             Err(err) => {
                 details.log_error = Some(err.to_string());
