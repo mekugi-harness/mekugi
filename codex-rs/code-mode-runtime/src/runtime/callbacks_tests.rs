@@ -197,3 +197,41 @@ const earlyTimer = setTimeout(() => text("early timer"), 60000);
         );
     }
 }
+
+#[test]
+fn figure_data_rejects_active_properties_without_running_author_code() {
+    ensure_v8_initialized().expect("initialize V8");
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+    let mut extract = |source: &str| {
+        let program = v8::String::new(scope, source).expect("source");
+        let value = v8::Script::compile(scope, program, None)
+            .and_then(|script| script.run(scope))
+            .expect("evaluate fixture");
+        super::extract_figure_data(scope, value)
+    };
+    for source in [
+        "({ get title() { globalThis.called = true } })",
+        "({ rows: new Proxy([], { ownKeys(){ globalThis.called = true } }) })",
+        "({ toJSON() { globalThis.called = true } })",
+        "Object.defineProperty({}, 'hidden', {get(){ globalThis.called = true }})",
+        "Object.setPrototypeOf(new Date(), null)",
+        "(() => { const a = {}; a.child = a; return a })()",
+        "({rows: [,,]})",
+        "({rows: [NaN]})",
+        "({rows: [() => 1]})",
+        "'{}'",
+    ] {
+        assert_eq!(extract(source), Err(super::INVALID_FIGURE), "{source}");
+    }
+    assert_eq!(
+        extract("({rows: new Array(0xffffffff)})"),
+        Err(super::FIGURE_TOO_LARGE)
+    );
+    assert_eq!(
+        extract("({called: globalThis.called ?? false})").expect("valid object"),
+        r#"{"called":false}"#
+    );
+}

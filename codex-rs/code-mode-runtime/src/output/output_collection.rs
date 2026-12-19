@@ -12,7 +12,6 @@ use codex_utils_output_truncation::OutputBoundary;
 
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_AUDIO_BYTES as MAX_AUDIO_BYTES;
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_BYTES as MAX_OUTPUT_BYTES;
-pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_FIGURE_BYTES as MAX_FIGURE_BYTES;
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES;
 
 /// Limit logical items independently of payload bytes. An observation that
@@ -180,7 +179,7 @@ pub(crate) struct BoundedOutput {
 struct MediaBytes {
     images: usize,
     audio: usize,
-    figures: usize,
+    figures: codex_code_mode_protocol::host::FigureAdmission,
 }
 
 impl MediaBytes {
@@ -205,15 +204,16 @@ impl MediaBytes {
                     ..OutputOmission::default()
                 },
             ),
-            OutputItem::InputFigure { json } => (
-                json.len(),
-                &mut self.figures,
-                MAX_FIGURE_BYTES,
-                OutputOmission {
-                    figure_items: 1,
-                    ..OutputOmission::default()
-                },
-            ),
+            OutputItem::InputFigure { json } => {
+                return self
+                    .figures
+                    .admit(json)
+                    .then_some(())
+                    .ok_or(OutputOmission {
+                        figure_items: 1,
+                        ..OutputOmission::default()
+                    });
+            }
         };
         if len > limit - *used {
             return Err(omission);
@@ -435,7 +435,7 @@ impl HeadTailOutput {
                     media.audio -= audio_url.len();
                 }
                 RetainedItem::Content(OutputItem::InputFigure { json }) => {
-                    media.figures -= json.len();
+                    media.figures.release(json);
                 }
                 _ => {}
             }

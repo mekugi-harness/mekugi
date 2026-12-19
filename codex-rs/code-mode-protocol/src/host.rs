@@ -27,5 +27,30 @@ pub const BOUNDED_OUTPUT_MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// This leaves heuristic transport headroom but does not bound the complete response.
 pub const BOUNDED_OUTPUT_MAX_AUDIO_BYTES: usize = 62 * 1024 * 1024;
 
-/// Maximum aggregate validated figure JSON bytes retained per server-truncated observation.
+/// Maximum aggregate validated figure JSON bytes retained per observation.
 pub const BOUNDED_OUTPUT_MAX_FIGURE_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FigureAdmission {
+    count: usize,
+    bytes: usize,
+}
+
+impl FigureAdmission {
+    pub fn admit(&mut self, json: &str) -> bool {
+        if self.count >= 16
+            || json.len() > crate::MAX_FIGURE_JSON_BYTES
+            || json.len() > BOUNDED_OUTPUT_MAX_FIGURE_BYTES - self.bytes
+        {
+            return false;
+        }
+        self.count += 1;
+        self.bytes += json.len();
+        true
+    }
+
+    pub fn release(&mut self, json: &str) {
+        self.count -= 1;
+        self.bytes -= json.len();
+    }
+}

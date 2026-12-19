@@ -283,3 +283,74 @@ fn loss_notices_remain_in_source_order_across_budgets_and_unrelated_text() {
         }
     }
 }
+
+#[test]
+fn figure_receipts_are_atomic_and_charged_in_emission_order() {
+    let figure = Item::InputFigure {
+        json: r#"{"type":"table","title":"private","columns":["x"],"rows":[[1]]}"#.into(),
+    };
+    let image = Item::InputImage {
+        image_url: "data:image/png;base64,AAAA".into(),
+        detail: None,
+    };
+    let mut output = BoundedOutput::default();
+    for item in [text("A"), figure.clone(), image.clone(), text("B")] {
+        output.push(item);
+    }
+    for _ in 0..17 {
+        output.push(figure.clone());
+    }
+    let output = output.into_collected_output();
+    for (budget, mut expected) in [
+        (
+            0,
+            vec![
+                image.clone(),
+                text("[omitted 2 text items ...]"),
+                text("[figures omitted: 2, receipts omitted: 16]"),
+            ],
+        ),
+        (
+            5,
+            vec![
+                text("A"),
+                image.clone(),
+                text("B"),
+                text("[figures omitted: 2, receipts omitted: 16]"),
+            ],
+        ),
+        (
+            7,
+            vec![
+                text("A"),
+                text("[figure: table]"),
+                image,
+                text("B"),
+                text("[figures omitted: 2, receipts omitted: 15]"),
+            ],
+        ),
+    ] {
+        expected.extend(vec![figure.clone(); 16]);
+        assert_eq!(render_output(output.clone(), Some(budget)), expected);
+    }
+}
+
+#[test]
+fn figure_bytes_are_limited_independently_of_count() {
+    let mut output = BoundedOutput::default();
+    let cell = "x".repeat(60_000);
+    let figure = Item::InputFigure {
+        json: format!(
+            r#"{{"type":"table","title":"private","columns":["x"],"rows":[["{cell}"]]}}"#
+        ),
+    };
+    for _ in 0..9 {
+        output.push(figure.clone());
+    }
+    let mut expected = vec![text("[figures omitted: 1, receipts omitted: 8]")];
+    expected.extend(vec![figure; 8]);
+    assert_eq!(
+        render_output(output.into_collected_output(), Some(0)),
+        expected
+    );
+}

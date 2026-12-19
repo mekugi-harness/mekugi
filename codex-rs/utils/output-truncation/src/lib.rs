@@ -788,6 +788,7 @@ fn truncate_output_items(
             estimate_audio_token_count,
             boundaries,
             spill_dir,
+            &mut FigureReceipts::default(),
         ),
         Cow::Owned(items) => truncate_output_iter(
             items.into_iter().map(Cow::Owned),
@@ -795,6 +796,7 @@ fn truncate_output_items(
             estimate_audio_token_count,
             boundaries,
             spill_dir,
+            &mut FigureReceipts::default(),
         ),
     }
 }
@@ -812,6 +814,7 @@ pub fn truncate_measured_tool_output(
         policy,
         &mut [],
         /*spill_dir*/ None,
+        &mut FigureReceipts::default(),
         |item, charge| (item, charge),
     )
 }
@@ -822,6 +825,7 @@ fn truncate_output_iter<'a>(
     estimate_audio_token_count: impl Fn(&AudioReference) -> usize,
     boundaries: &mut [OutputBoundary],
     spill_dir: Option<&Path>,
+    receipts: &mut FigureReceipts,
 ) -> Vec<FunctionCallOutputContentItem> {
     let measured = items.map(|item| {
         let charge = match item.as_ref() {
@@ -832,7 +836,64 @@ fn truncate_output_iter<'a>(
         };
         (item, charge)
     });
-    truncate_measured_output_iter(measured, policy, boundaries, spill_dir, |item, _| item)
+    truncate_measured_output_iter(
+        measured,
+        policy,
+        boundaries,
+        spill_dir,
+        receipts,
+        |item, _| item,
+    )
+}
+
+/// Positions refer to the model projection, never the transcript payload.
+#[derive(Default)]
+pub struct FigureReceipts {
+    positions: Vec<usize>,
+    discarded: u64,
+    omitted: u64,
+}
+
+impl FigureReceipts {
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty() && self.discarded == 0
+    }
+
+    pub fn record(&mut self, position: usize) {
+        self.positions.push(position);
+    }
+
+    pub fn discard(&mut self, count: u64) {
+        self.discarded = self.discarded.saturating_add(count);
+    }
+
+    pub fn render(
+        mut self,
+        items: Vec<FunctionCallOutputContentItem>,
+        max_tokens: usize,
+        estimate_audio: impl Fn(&AudioReference) -> usize,
+        boundaries: &mut [OutputBoundary],
+        spill_dir: Option<&Path>,
+    ) -> Vec<FunctionCallOutputContentItem> {
+        normalize_boundaries(&items, boundaries);
+        let mut result = truncate_output_iter(
+            items.into_iter().map(Cow::Owned),
+            TruncationPolicy::Tokens(max_tokens),
+            estimate_audio,
+            boundaries,
+            spill_dir,
+            &mut self,
+        );
+        if self.discarded != 0 || self.omitted != 0 {
+            result.push(FunctionCallOutputContentItem::InputText {
+                text: format!(
+                    "[figures omitted: {}, receipts omitted: {}]",
+                    self.discarded, self.omitted
+                ),
+            });
+        }
+        result
+    }
 }
 
 fn truncate_measured_output_iter<'a, T>(
@@ -840,6 +901,7 @@ fn truncate_measured_output_iter<'a, T>(
     policy: TruncationPolicy,
     boundaries: &mut [OutputBoundary],
     spill_dir: Option<&Path>,
+    receipts: &mut FigureReceipts,
     emit: impl Fn(FunctionCallOutputContentItem, usize) -> T,
 ) -> Vec<T> {
     let mut out = Vec::with_capacity(items.len());
@@ -860,6 +922,18 @@ fn truncate_measured_output_iter<'a, T>(
         };
         let mut text_edit = None;
         let keep = match item.as_ref() {
+            FunctionCallOutputContentItem::InputText { .. }
+                if receipts.positions.binary_search(&index).is_ok() =>
+            {
+                // Each canonical receipt costs five o200k_base tokens.
+                if remaining_budget >= 5 {
+                    remaining_budget -= 5;
+                    true
+                } else {
+                    receipts.omitted += 1;
+                    false
+                }
+            }
             // Empty text contributes no model content but still consumes an API array slot.
             FunctionCallOutputContentItem::InputText { text } if text.is_empty() => false,
             FunctionCallOutputContentItem::InputText { text } if remaining_budget == 0 => {

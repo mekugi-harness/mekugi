@@ -178,6 +178,12 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
+- Code Mode accepts plain data for table, bar, trend and diagram figures.
+  Each observation retains up to 16 figures and 512 KiB of normalized JSON
+  for the transcript. Raw and normalized figures each have a 64 KiB limit.
+  Models receive budgeted type-only receipts and a single loss count when
+  figures or receipts are omitted. Accessors and custom serializers fail.
+
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode

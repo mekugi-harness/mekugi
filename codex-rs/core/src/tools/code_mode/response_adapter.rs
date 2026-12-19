@@ -2,39 +2,40 @@ use codex_protocol::models::DEFAULT_IMAGE_DETAIL;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ImageReference;
 
-trait IntoProtocol<T> {
-    fn into_protocol(self) -> T;
-}
+use codex_code_mode::FunctionCallOutputContentItem as Item;
+use codex_code_mode::host::FigureAdmission;
+use codex_utils_output_truncation::FigureReceipts;
 
 pub(super) fn into_function_call_output_content_items(
-    items: Vec<codex_code_mode::FunctionCallOutputContentItem>,
+    items: Vec<Item>,
+    mut client: Option<&mut FigureReceipts>,
 ) -> Vec<FunctionCallOutputContentItem> {
-    items.into_iter().map(IntoProtocol::into_protocol).collect()
-}
-
-impl IntoProtocol<FunctionCallOutputContentItem>
-    for codex_code_mode::FunctionCallOutputContentItem
-{
-    fn into_protocol(self) -> FunctionCallOutputContentItem {
-        let value = self;
-        match value {
-            codex_code_mode::FunctionCallOutputContentItem::InputText { text } => {
-                FunctionCallOutputContentItem::InputText { text }
-            }
-            codex_code_mode::FunctionCallOutputContentItem::InputImage { image_url, detail } => {
-                FunctionCallOutputContentItem::InputImage {
-                    image: ImageReference::Inline { image_url },
-                    detail: detail.or(Some(DEFAULT_IMAGE_DETAIL)),
-                }
-            }
-            codex_code_mode::FunctionCallOutputContentItem::InputAudio { audio_url } => {
+    let mut admission = FigureAdmission::default();
+    let mut content = Vec::with_capacity(items.len());
+    for item in items {
+        content.push(match item {
+            Item::InputText { text } => FunctionCallOutputContentItem::InputText { text },
+            Item::InputImage { image_url, detail } => FunctionCallOutputContentItem::InputImage {
+                image: ImageReference::Inline { image_url },
+                detail: detail.or(Some(DEFAULT_IMAGE_DETAIL)),
+            },
+            Item::InputAudio { audio_url } => {
                 FunctionCallOutputContentItem::inline_audio(audio_url)
             }
-            codex_code_mode::FunctionCallOutputContentItem::InputFigure { json } => {
+            Item::InputFigure { json } => {
+                let Some(receipts) = client.as_deref_mut() else {
+                    continue;
+                };
+                if !admission.admit(&json) {
+                    receipts.discard(1);
+                    continue;
+                }
+                receipts.record(content.len());
                 FunctionCallOutputContentItem::InputText {
                     text: codex_code_mode::format_figure_receipt(&json),
                 }
             }
-        }
+        });
     }
+    content
 }

@@ -148,9 +148,7 @@ fn check_common(
     note: Option<&str>,
 ) -> Result<(), String> {
     if version != FIGURE_SCHEMA_VERSION {
-        return Err(format!(
-            "figure.version must be {FIGURE_SCHEMA_VERSION}, got {version}"
-        ));
+        return Err(format!("figure.version must be {FIGURE_SCHEMA_VERSION}"));
     }
     check_text("title", title, MAX_TITLE_CHARS, true)?;
     if let Some(unit) = unit {
@@ -165,24 +163,24 @@ fn check_common(
 fn parse_figure_spec(raw: &str) -> Result<FigureSpec, String> {
     // Parse via Value first so serde tagged-enum buffering handles float tokens
     // reliably even when serde_json/arbitrary_precision is enabled in the workspace.
-    let value: serde_json::Value =
-        serde_json::from_str(raw).map_err(|err| format!("invalid figure spec: {err}"))?;
-    serde_json::from_value(value).map_err(|err| format!("invalid figure spec: {err}"))
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|_| "Invalid figure. Use text(figure.help()).".to_owned())?;
+    serde_json::from_value(value).map_err(|_| "Invalid figure. Use text(figure.help()).".to_owned())
 }
 
 pub fn validate_figure_json(raw: &str) -> Result<String, String> {
     if raw.len() > MAX_FIGURE_JSON_BYTES {
         return Err(format!(
-            "figure payload exceeds {MAX_FIGURE_JSON_BYTES} bytes"
+            "figure.payload exceeds {MAX_FIGURE_JSON_BYTES} bytes"
         ));
     }
     let spec = parse_figure_spec(raw)?;
     validate_figure_spec(&spec)?;
-    let normalized =
-        serde_json::to_string(&spec).map_err(|err| format!("failed to serialize figure: {err}"))?;
+    let normalized = serde_json::to_string(&spec)
+        .map_err(|_| "Invalid figure. Use text(figure.help()).".to_owned())?;
     if normalized.len() > MAX_FIGURE_JSON_BYTES {
         return Err(format!(
-            "figure payload exceeds {MAX_FIGURE_JSON_BYTES} bytes"
+            "figure.payload exceeds {MAX_FIGURE_JSON_BYTES} bytes"
         ));
     }
     Ok(normalized)
@@ -217,7 +215,7 @@ fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
             )?;
         }
         if index_by_id.insert(node.id.as_str(), idx).is_some() {
-            return Err(format!("figure.nodes[{idx}].id duplicates '{}'", node.id));
+            return Err(format!("figure.nodes[{idx}].id must be unique"));
         }
     }
     let mut indegree = vec![0usize; diagram.nodes.len()];
@@ -225,21 +223,16 @@ fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
     for (idx, edge) in diagram.edges.iter().enumerate() {
         let Some(&from) = index_by_id.get(edge.from.as_str()) else {
             return Err(format!(
-                "figure.edges[{idx}].from references unknown node '{}'",
-                edge.from
+                "figure.edges[{idx}].from must reference an existing node"
             ));
         };
         let Some(&to) = index_by_id.get(edge.to.as_str()) else {
             return Err(format!(
-                "figure.edges[{idx}].to references unknown node '{}'",
-                edge.to
+                "figure.edges[{idx}].to must reference an existing node"
             ));
         };
         if from == to {
-            return Err(format!(
-                "figure.edges[{idx}] cannot self-loop on node '{}'",
-                edge.from
-            ));
+            return Err(format!("figure.edges[{idx}] cannot self-loop"));
         }
         if let Some(label) = edge.label.as_deref() {
             check_text(&format!("edges[{idx}].label"), label, MAX_ID_CHARS, false)?;
@@ -389,41 +382,14 @@ pub fn validate_figure_spec(spec: &FigureSpec) -> Result<(), String> {
 
 /// Short model-facing acknowledgment that keeps multi-value datasets out of turn context.
 pub fn format_figure_receipt(json: &str) -> String {
-    let Ok(spec) = parse_figure_spec(json) else {
-        return "[figure: invalid payload]".to_string();
+    let kind = match parse_figure_spec(json) {
+        Ok(FigureSpec::Bar(_)) => "bar",
+        Ok(FigureSpec::Table(_)) => "table",
+        Ok(FigureSpec::Trend(_)) => "trend",
+        Ok(FigureSpec::Diagram(_)) => "diagram",
+        Err(_) => return "Invalid figure. Use text(figure.help()).".to_string(),
     };
-    let unit_suffix = |u: Option<&str>| match u.filter(|s| !s.trim().is_empty()) {
-        Some(unit) => format!(", {unit}"),
-        None => String::new(),
-    };
-    match spec {
-        FigureSpec::Table(t) => format!(
-            "[figure: {} (table, {} cols x {} rows{})]",
-            t.title.trim(),
-            t.columns.len(),
-            t.rows.len(),
-            unit_suffix(t.unit.as_deref())
-        ),
-        FigureSpec::Bar(b) => format!(
-            "[figure: {} (bar, {} items{})]",
-            b.title.trim(),
-            b.items.len(),
-            unit_suffix(b.unit.as_deref())
-        ),
-        FigureSpec::Trend(t) => format!(
-            "[figure: {} (trend, {} series x {} points{})]",
-            t.title.trim(),
-            t.series.len(),
-            t.labels.len(),
-            unit_suffix(t.unit.as_deref())
-        ),
-        FigureSpec::Diagram(d) => format!(
-            "[figure: {} (diagram, {} nodes, {} edges)]",
-            d.title.trim(),
-            d.nodes.len(),
-            d.edges.len()
-        ),
-    }
+    format!("[figure: {kind}]")
 }
 
 #[cfg(test)]
@@ -436,37 +402,25 @@ mod tests {
             r#"{"type":"bar","title":"Build times","unit":"s","items":[{"label":"Linux","value":8},{"label":"macOS","value":3}]}"#,
         )
         .expect("valid bar");
-        assert_eq!(
-            format_figure_receipt(&bar),
-            "[figure: Build times (bar, 2 items, s)]"
-        );
+        assert_eq!(format_figure_receipt(&bar), "[figure: bar]");
 
         let table = validate_figure_json(
             r#"{"version":1,"type":"table","title":"OS Matrix","columns":["OS","Sec"],"rows":[["Linux",8],["macOS",3]]}"#,
         )
         .expect("valid table");
-        assert_eq!(
-            format_figure_receipt(&table),
-            "[figure: OS Matrix (table, 2 cols x 2 rows)]"
-        );
+        assert_eq!(format_figure_receipt(&table), "[figure: table]");
 
         let trend = validate_figure_json(
             r#"{"type":"trend","title":"Latency","unit":"ms","labels":["Mon","Tue","Wed"],"series":[{"name":"p50","values":[12,11,9]},{"name":"p95","values":[40,36,28]}]}"#,
         )
         .expect("valid trend");
-        assert_eq!(
-            format_figure_receipt(&trend),
-            "[figure: Latency (trend, 2 series x 3 points, ms)]"
-        );
+        assert_eq!(format_figure_receipt(&trend), "[figure: trend]");
 
         let diagram = validate_figure_json(
             r#"{"type":"diagram","title":"Release Flow","nodes":[{"id":"build","label":"Build"},{"id":"test","label":"Test"},{"id":"ship","label":"Ship"}],"edges":[{"from":"build","to":"test"},{"from":"test","to":"ship"},{"from":"build","to":"ship","label":"fast-path"}]}"#,
         )
         .expect("valid diagram");
-        assert_eq!(
-            format_figure_receipt(&diagram),
-            "[figure: Release Flow (diagram, 3 nodes, 3 edges)]"
-        );
+        assert_eq!(format_figure_receipt(&diagram), "[figure: diagram]");
     }
 
     #[test]
