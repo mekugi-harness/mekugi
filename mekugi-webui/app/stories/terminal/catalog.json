@@ -4718,6 +4718,285 @@
         ]
       },
       {
+        "id": "native-figure-diagram-architecture-merge-24",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-architecture-merge-24.txt",
+        "snapshotHash": "5f679143f345844c794f37905768e9a05728025ac1a800c64467a17b3e7a5ca3",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 24,
+        "rows": [
+          "Event architecture",
+          "Queue → (batch) Store",
+          "Webhook → (live) Store",
+          "Store: Deduplicate",
+          "incoming events"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-architecture-merge-40",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-architecture-merge-40.txt",
+        "snapshotHash": "db6f87ed132ef5c0cbc2a587e0bbfacabcc72f180f75aef729d20cecaebf4d68",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 40,
+        "rows": [
+          "Event architecture",
+          "Queue → (batch) Store",
+          "Webhook → (live) Store",
+          "Store: Deduplicate incoming events"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-architecture-merge-56",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-architecture-merge-56.txt",
+        "snapshotHash": "6462dfa738003eaede93706da9516e00f98fb43cd698d88ef1d51195d0209382",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 56,
+        "rows": [
+          "Event architecture",
+          "Queue → (batch) Store",
+          "Webhook → (live) Store",
+          "Store: Deduplicate incoming events"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-architecture-merge-76",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-architecture-merge-76.txt",
+        "snapshotHash": "de1921caaaf40a7a867dc763a28cc2839011c1edf552792506c44cb328e9b0a5",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 76,
+        "rows": [
+          "Event architecture",
+          "Queue → (batch) Store",
+          "Webhook → (live) Store",
+          "Store: Deduplicate incoming events"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-decision-flow-24",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-decision-flow-24.txt",
+        "snapshotHash": "13b6fe0dbb38ded4cd4e127252aa62de923834fb74ff5d3a96c10b4efceaa56b",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 24,
+        "rows": [
+          "Release",
+          "Ready? [decision]",
+          "  → (yes) Ship [outcome]",
+          "  [positive]",
+          "  ⇢ (no) Hold [warning]"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-decision-flow-40",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-decision-flow-40.txt",
+        "snapshotHash": "4ec92e19ee1fe14f3a40b33846f996e2696e355032912f03901f2ecc46c78b31",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 40,
+        "rows": [
+          "Release",
+          "Ready? [decision]",
+          "  → (yes) Ship [outcome] [positive]",
+          "  ⇢ (no) Hold [warning]"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-decision-flow-56",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-decision-flow-56.txt",
+        "snapshotHash": "b61ec499d12a32347bf1c2ce00f2dffe9f04dcfb86498c774df277b5a7d27404",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 56,
+        "rows": [
+          "Release",
+          "Ready? [decision]",
+          "  → (yes) Ship [outcome] [positive]",
+          "  ⇢ (no) Hold [warning]"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-decision-flow-76",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-decision-flow-76.txt",
+        "snapshotHash": "06099697d2fd38dbf2e790d49a3deb21c93197f00db19744d6bcd89a18d6f66c",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 76,
+        "rows": [
+          "Release",
+          "Ready? [decision]",
+          "  → (yes) Ship [outcome] [positive]",
+          "  ⇢ (no) Hold [warning]"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-dense-edge-list-24",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-dense-edge-list-24.txt",
+        "snapshotHash": "13988b1ea841adb89188564a8b89ec6c0b19c087b2d4a599fd005e102219b5e2",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 24,
+        "rows": [
+          "Pipeline",
+          "Plan → Build",
+          "Build → Test",
+          "Test → Ship",
+          "Plan → (docs) Ship",
+          "Plan ⇢ (hotfix) Ship",
+          "Build → (manual) Ship"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-dense-edge-list-40",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-dense-edge-list-40.txt",
+        "snapshotHash": "2bf4d9a3a779f641fbc8ab5a8d99ff23f77065eb54ce25906fcdf33a6663b03e",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 40,
+        "rows": [
+          "Pipeline",
+          "Plan → Build",
+          "Build → Test",
+          "Test → Ship",
+          "Plan → (docs) Ship",
+          "Plan ⇢ (hotfix) Ship",
+          "Build → (manual) Ship"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-dense-edge-list-56",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-dense-edge-list-56.txt",
+        "snapshotHash": "07f6476cc19189e7bf27312cf634ccbe9ca707a486677165eef87e8a93969b32",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 56,
+        "rows": [
+          "Pipeline",
+          "Plan → Build",
+          "Build → Test",
+          "Test → Ship",
+          "Plan → (docs) Ship",
+          "Plan ⇢ (hotfix) Ship",
+          "Build → (manual) Ship"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-dense-edge-list-76",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-dense-edge-list-76.txt",
+        "snapshotHash": "2fa07667d0fa0c068b0cfd7661edc78f9a86be8fbdb247a310eadef2f0cc06ac",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 76,
+        "rows": [
+          "Pipeline",
+          "Plan → Build",
+          "Build → Test",
+          "Test → Ship",
+          "Plan → (docs) Ship",
+          "Plan ⇢ (hotfix) Ship",
+          "Build → (manual) Ship"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-isolated-detail-24",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-isolated-detail-24.txt",
+        "snapshotHash": "6bce37ae223b318fe2f53f94d0b2d6a778e9bae6d08ce349e1478b84d19f13d5",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 24,
+        "rows": ["Offline", "Isolated: 備份: 本機檔案", "👩‍💻", "離線儲存，多語系逐字稿"]
+      },
+      {
+        "id": "native-figure-diagram-isolated-detail-40",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-isolated-detail-40.txt",
+        "snapshotHash": "75fe2d22b391e52d98e2d0ce20829dbae8374977fd2c9e30181778b70b6511b0",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 40,
+        "rows": ["Offline", "Isolated: 備份: 本機檔案 👩‍💻", "離線儲存，多語系逐字稿"]
+      },
+      {
+        "id": "native-figure-diagram-isolated-detail-56",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-isolated-detail-56.txt",
+        "snapshotHash": "c115e0980c989a3166c0b88b443d9fe2d65281387d08d515e6d3852effe40d41",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 56,
+        "rows": ["Offline", "Isolated: 備份: 本機檔案 👩‍💻 離線儲存，多語系逐字稿"]
+      },
+      {
+        "id": "native-figure-diagram-isolated-detail-76",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-isolated-detail-76.txt",
+        "snapshotHash": "e1d2bbd5bec37b0ac855c57f82c9b4c50a59bf97e9412abbd9e79fd025559463",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 76,
+        "rows": ["Offline", "Isolated: 備份: 本機檔案 👩‍💻 離線儲存，多語系逐字稿"]
+      },
+      {
+        "id": "native-figure-diagram-workflow-tree-24",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-workflow-tree-24.txt",
+        "snapshotHash": "bd8f8ffb52d7ab9535f153c25e5cae96fc110755f31c201fd5834e29d7b6d3a6",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 24,
+        "rows": [
+          "Voice workflow",
+          "Record",
+          "  → Transcribe",
+          "    → (localize)",
+          "    Translate",
+          "    → Save"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-workflow-tree-40",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-workflow-tree-40.txt",
+        "snapshotHash": "c44bed7fe2b8937a0614d3c1b384100ef38169961868d21ab3dacdd250e43d93",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 40,
+        "rows": [
+          "Voice workflow",
+          "Record",
+          "  → Transcribe",
+          "    → (localize) Translate",
+          "    → Save"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-workflow-tree-56",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-workflow-tree-56.txt",
+        "snapshotHash": "41469926021b498d98e9959af025092873b7ab9d56361cff6e79202896dfc7c2",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 56,
+        "rows": [
+          "Voice workflow",
+          "Record",
+          "  → Transcribe",
+          "    → (localize) Translate",
+          "    → Save"
+        ]
+      },
+      {
+        "id": "native-figure-diagram-workflow-tree-76",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-diagram-workflow-tree-76.txt",
+        "snapshotHash": "9309d2a51094fbdafc7cdad4d3ee516a1cb0ef20e6c5280789e88054111c6406",
+        "fixture": "TestUISnapshotDiagram",
+        "columns": 76,
+        "rows": [
+          "Voice workflow",
+          "Record",
+          "  → Transcribe",
+          "    → (localize) Translate",
+          "    → Save"
+        ]
+      },
+      {
         "id": "native-figure-measurements-bars-grouped",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-measurements-bars-grouped.txt",

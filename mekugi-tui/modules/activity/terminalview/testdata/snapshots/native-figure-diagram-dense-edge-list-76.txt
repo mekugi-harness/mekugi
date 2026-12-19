@@ -1,0 +1,7 @@
+"Pipeline                                                                    "
+"Plan → Build                                                                "
+"Build → Test                                                                "
+"Test → Ship                                                                 "
+"Plan → (docs) Ship                                                          "
+"Plan ⇢ (hotfix) Ship                                                        "
+"Build → (manual) Ship                                                       "

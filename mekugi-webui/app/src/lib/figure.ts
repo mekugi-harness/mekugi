@@ -30,7 +30,7 @@ function parseFamily(data: Record<string, unknown>): FamilyModel | null {
     case "cards":
       return cards.parse(data);
     case "diagram":
-      return diagram.parse(data);
+      return diagram.parse(data, parseOriginal(data));
     case "bar":
     case "trend":
     case "metrics":

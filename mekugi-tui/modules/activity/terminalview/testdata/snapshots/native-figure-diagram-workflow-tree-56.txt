@@ -1,0 +1,5 @@
+"Voice workflow                                          "
+"Record                                                  "
+"  → Transcribe                                          "
+"    → (localize) Translate                              "
+"    → Save                                              "
