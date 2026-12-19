@@ -432,6 +432,9 @@ git diff rust-v0.173.0 HEAD
   Existing queued prompts retain their stored format.
 - `thread/queue/take` returns waiting drafts in order for editing. Queued shell
   commands cannot steer the model.
+- Idle queue dispatch coalesces leading consecutive queued user messages into
+  one turn separated by `\n`, stopping at queued shell commands, queued
+  compactions, or `MAX_USER_INPUT_TEXT_CHARS`.
 - `permissionProfile/list` can use a loaded thread's workspace. Remote
   callers cannot choose a different catalog directory.
 - Background-terminal listings include the command's turn ID. Callers can
