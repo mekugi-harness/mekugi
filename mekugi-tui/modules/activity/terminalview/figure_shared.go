@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
@@ -30,7 +31,7 @@ func familyRows(f *presentation.Figure, width int) []string {
 	return nil
 }
 
-func finishFigure(lines []string, f *presentation.Figure, width int) []string {
+func (p *Painter) finishFigure(lines []string, f *presentation.Figure, width int) []string {
 	write := func(text string) { lines = append(lines, strings.Split(ansi.Wrap(text, width, ""), "\n")...) }
 	if f.Note != "" {
 		write(f.Note)
@@ -38,9 +39,13 @@ func finishFigure(lines []string, f *presentation.Figure, width int) []string {
 	if len(f.Sources) > 0 {
 		write("Sources")
 	}
-	for _, source := range f.Sources {
+	for i, source := range f.Sources {
 		write(source.Label)
-		lines = append(lines, strings.Split(ansi.Hardwrap(source.URL, width, true), "\n")...)
+		rows := strings.Split(ansi.Hardwrap(source.URL, width, true), "\n")
+		lines = append(lines, p.CopyWrapped(rows, terminalui.CopyFragment{
+			ID:   terminalui.CopyID(source.URL, p.CopyScope+uint64(i)+1),
+			Text: source.URL,
+		}, 0)...)
 	}
 	return lines
 }

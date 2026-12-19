@@ -254,3 +254,37 @@ func TestFrozenFigureRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestFigureCopiesWrappedSourcesAndSignificantSpaces(t *testing.T) {
+	const path = "reports/June  build.txt"
+	const first = "https://example.org/releases/42?os=linux&arch=amd64#build"
+	const second = "https://another.example/releases/43?os=linux&arch=amd64#build"
+	entry := projectedFigure(fmt.Sprintf(`{"version":2,"type":"table","title":"CI","columns":["Path"],"rows":[["\u001b[31m%s\u001b[0m"]],"sources":[{"label":"First","url":%q},{"label":"Second","url":%q}]}`, path, first, second))
+	for _, width := range []int{26, 42} {
+		surface := figureSelectionSurface(entry, width)
+		for _, want := range []string{path, first, second} {
+			start, end := -1, -1
+			var x0, x1 int
+			for y, row := range surface.Rows {
+				plain := ansi.Strip(row)
+				if before, _, ok := strings.Cut(plain, want[:10]); ok && start < 0 {
+					start, x0 = y, ansi.StringWidth(before)
+				}
+				if start >= 0 {
+					if before, _, ok := strings.Cut(plain, want[len(want)-3:]); ok {
+						end, x1 = y, ansi.StringWidth(before)+2
+						break
+					}
+				}
+			}
+			if start < 0 || end < start {
+				t.Fatalf("missing %s in %q", want, surface.Rows)
+			}
+			selection := terminalsession.NewSelection(surface, x0, start)
+			selection.Move(x1, end, true)
+			if got := selection.Text(); got != want {
+				t.Errorf("width %d: copied %q, want %q", width, got, want)
+			}
+		}
+	}
+}

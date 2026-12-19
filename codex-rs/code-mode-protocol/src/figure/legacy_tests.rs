@@ -63,3 +63,21 @@ fn rejects_bad_version_unknown_fields_and_shape_mismatches() {
     );
     assert!(validate_figure_json(&huge).is_err());
 }
+
+#[test]
+fn v1_diagram_allows_blank_edge_labels_but_requires_node_labels() {
+    for label in ["", "   "] {
+        let mut diagram = serde_json::json!({
+        "version":1,"type":"diagram","title":"CI",
+        "nodes":[{"id":"a","label":"Build"},{"id":"b","label":"Test"}],
+        "edges":[{"from":"a","to":"b","label":label}]
+        });
+        let frozen = validate_figure_json(&diagram.to_string()).expect("optional edge label");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&frozen).unwrap(),
+            diagram
+        );
+        diagram["nodes"][0]["label"] = label.into();
+        assert!(validate_figure_json(&diagram.to_string()).is_err());
+    }
+}

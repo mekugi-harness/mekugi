@@ -64,7 +64,7 @@ const diagramPayload = JSON.stringify({
 });
 
 const futureVersionPayload = JSON.stringify({
-  version: 2,
+  version: 3,
   type: "bar",
   title: "Future chart",
   items: [],
@@ -130,7 +130,7 @@ export const Fallback: Story = {
   args: { raw: futureVersionPayload },
   async play({ canvas }) {
     await expect(canvas.getByText("Figure: Future chart")).toBeVisible();
-    await expect(canvas.getByText("Unsupported figure schema v2")).toBeVisible();
+    await expect(canvas.getByText("Unsupported figure schema v3")).toBeVisible();
   },
 };
 

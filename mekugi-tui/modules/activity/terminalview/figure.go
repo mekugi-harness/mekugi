@@ -18,7 +18,7 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 		if body := familyRows(f, width); body != nil {
 			write(f.Heading)
 			lines = append(lines, body...)
-			return finishFigure(lines, f, width)
+			return p.finishFigure(lines, f, width)
 		}
 		if f.Fallback != "" {
 			write("Figure: " + f.Heading + " (" + f.Fallback + ")")
@@ -150,5 +150,5 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 			}
 		}
 	}
-	return finishFigure(lines, f, width)
+	return p.finishFigure(lines, f, width)
 }

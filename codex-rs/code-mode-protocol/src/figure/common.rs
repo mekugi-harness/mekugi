@@ -82,12 +82,7 @@ pub(super) fn validate_tree(value: &Value, depth: usize) -> Result<(), String> {
                 if max != 0
                     && let Some(s) = v.as_str()
                 {
-                    check_text(
-                        field,
-                        s,
-                        max,
-                        matches!(field.as_str(), "label" | "title" | "id"),
-                    )?;
+                    check_text(field, s, max, matches!(field.as_str(), "title" | "id"))?;
                 }
                 validate_tree(v, depth + 1)?;
             }

@@ -142,8 +142,10 @@ func parseDirectFigure(raw string) *presentation.Figure {
 				case nil:
 				case float64:
 					cells[i] = formatDirectNumber(x)
-				case bool, string:
-					cells[i] = figureText(fmt.Sprint(x))
+				case bool:
+					cells[i] = strconv.FormatBool(x)
+				case string:
+					cells[i] = strings.ReplaceAll(textsanitize.Safe(x, false), "\n", " ")
 				default:
 					return fallback("invalid table cell")
 				}

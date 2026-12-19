@@ -6,24 +6,39 @@ use pretty_assertions::assert_eq;
 fn discovery_and_receipts_fit_reference_budgets() {
     let bpe = tiktoken_rs::o200k_base().expect("pinned vocabulary");
     let tokens = |s: &str| bpe.encode_ordinary(s).len();
-    let cold = r#"- `figure(spec)` for charts, cards, PRs. `text(figure.help())` or pass "pr"."#;
-    for fixture in [
-        include_str!("../description.rs"),
-        include_str!(
-            "../../../core/tests/snapshots/first_request_guidance__first_request_guidance.snap"
-        ),
-    ] {
-        assert_eq!(
-            fixture.lines().find(|s| s.starts_with("- `figure(spec)`")),
-            Some(cold)
-        );
+    fn guidance(fixture: &str) -> &str {
+        fixture
+            .lines()
+            .find(|s| s.starts_with("- `figure(spec)`"))
+            .expect("figure guidance")
     }
-    assert_eq!(tokens(cold), 25);
-    assert!(tokens(INDEX) <= 180);
+    let cold = guidance(include_str!("../description.rs"));
+    assert_eq!(
+        cold,
+        guidance(include_str!(
+            "../../../core/tests/snapshots/first_request_guidance__first_request_guidance.snap"
+        ))
+    );
+    assert!(cold.contains("text(figure.help())"));
+    assert!(cold.contains(r#"text(figure.help("table"))"#));
+    assert!(tokens(cold) <= 48);
+    assert!(
+        tokens(&format!(
+            "{INDEX}\ntext(figure.help(\"pr\")) for fields and an example."
+        )) <= 180
+    );
     let index = figure_help(None);
     assert!(tokens(&index) <= 180);
     assert_eq!(figure_help(Some("unknown")), UNKNOWN);
-    for line in INDEX.lines().take(13) {
+    let footer = index.lines().last().unwrap();
+    let example = footer
+        .strip_prefix("text(figure.help(\"")
+        .unwrap()
+        .strip_suffix("\")) for fields and an example.")
+        .unwrap();
+    assert!(page(example).is_some());
+    assert!(page("table").is_some());
+    for line in INDEX.lines() {
         let kind = line.split_whitespace().next().unwrap();
         if kind != "shared" {
             assert_eq!(tokens(&receipt(kind)), 5);

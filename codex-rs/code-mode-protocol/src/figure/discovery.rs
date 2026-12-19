@@ -11,8 +11,7 @@ steps     Ordered explanations and commands
 timeline  Intervals and milestones
 pr        Pull request snapshot
 report    Figures and text, no nesting
-shared    Units, states, links and sources
-text(figure.help("pr")) for fields and an example."#;
+shared    Units, states, links and sources"#;
 const UNKNOWN: &str = "Unknown figure type. Use text(figure.help()).";
 
 pub(super) fn page(kind: &str) -> Option<&'static str> {
@@ -65,17 +64,17 @@ pub fn figure_help(kind: Option<&str>) -> String {
     if let Some(kind) = kind {
         return page(kind).unwrap_or(UNKNOWN).to_owned();
     }
-    INDEX
+    let example = if page("pr").is_some() { "pr" } else { "table" };
+    let rows = INDEX
         .lines()
         .filter(|line| {
-            line.starts_with("text(")
-                || line
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|k| page(k).is_some())
+            line.split_whitespace()
+                .next()
+                .is_some_and(|k| page(k).is_some())
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    format!("{rows}\ntext(figure.help(\"{example}\")) for fields and an example.")
 }
 #[cfg(test)]
 #[path = "discovery_tests.rs"]
