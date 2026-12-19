@@ -63,11 +63,26 @@ trap 'exit 1' HUP INT TERM
 mkdir "$snapshot_tree/source" "$snapshot_tree/tmp"
 git diff --cached --name-only --no-renames -z > "$snapshot_tree/changed"
 git diff --cached --name-only --diff-filter=ACMR -z -- 'codex-rs/*.rs' 'codex-rs/**/*.rs' > "$snapshot_tree/rust_changed"
+# Restoring a removed directory adds a file, including the target of a rename.
+git diff --cached --name-only --no-renames --diff-filter=A -z -- codex-rs sdk codex-cli > "$snapshot_tree/added"
+pruned_changed=0
+if [ -s "$snapshot_tree/added" ] || staged_changes codex-rs/Cargo.toml \
+    codex-rs/core/src/tools codex-rs/tools/src codex-rs/app-server-protocol/src/protocol \
+    scripts/check_pruned.py scripts/pruned-surfaces.toml; then
+    pruned_changed=1
+fi
 git checkout-index --all --prefix="$snapshot_tree/source/"
 
 # Nested Git test fixtures must not inherit this commit's repository or index.
 unset $(git rev-parse --local-env-vars)
 cd "$snapshot_tree/source"
+if [ "$pruned_changed" -eq 1 ]; then
+    printf 'Checking for restored Codex surfaces in the staged tree...\n'
+    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just check; then
+        printf '%s\n' 'Commit blocked: fix the reported import and stage the corrections.' >&2
+        exit 1
+    fi
+fi
 if [ "$formal_changed" -eq 1 ]; then
     printf 'Checking formal invariants in the staged tree...\n'
     if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just formal-check; then

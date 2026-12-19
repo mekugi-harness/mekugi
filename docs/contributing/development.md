@@ -177,6 +177,19 @@ When Git checks out a new linked worktree, the hook seeds it with a copy of the 
 checkout's Graphify output, if present. This is a snapshot, not a refresh, and it
 does not replace existing output.
 
+Run `just check` with Python 3.11+ after importing upstream Codex changes
+or rebasing. The pre-commit hook checks the staged tree for additions under
+`codex-rs`, `sdk` or `codex-cli` and edits to the workspace manifest, tool or
+protocol sources, checker or policy. Linux CI checks before reusing a
+validated tree and on tag and manual builds.
+
+[The policy](../../scripts/pruned-surfaces.toml) lists retired paths, Cargo
+members, tools and protocol methods. Keep it current when pruning upstream
+features. The check looks for literal declarations and known registrations
+in Rust source. It skips test files and allows compatibility data. Review
+new registration forms, computed names and changes to the source locations
+during imports. Keep running native router and protocol tests.
+
 When documentation changes are staged, the gate checks local link targets and Markdown
 heading anchors across the staged documentation. It excludes dependency, build and
 test-fixture directories. Run `just docs-check` to check the working tree.

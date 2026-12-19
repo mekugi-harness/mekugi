@@ -204,6 +204,10 @@ preview-native-ui:
     PATH="$PWD/bin/native:$PATH" MEKUGI_PREVIEW_BINARY="$preview_bin/mekugi" \
         {{ just }} _test-env "$preview_bin/walkthrough" -test.run "^$preview_test$"
 
+# Check that upstream imports leave retired Codex surfaces out of Mekugi.
+check:
+    python3 scripts/check_pruned.py
+
 # Check the SMT models and counterexamples with Z3.
 formal-check:
     ./formal/invariants/run_all.sh

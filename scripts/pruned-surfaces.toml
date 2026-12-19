@@ -1,0 +1,97 @@
+# Whole products and retired implementations, relative to the checkout.
+paths = [
+    "codex-cli",
+    "sdk/python",
+    "codex-rs/core/src/tools/handlers/multi_agents",
+    "codex-rs/core/src/tools/js_repl",
+]
+
+# Each path under codex-rs also forbids Cargo membership, including subcrates.
+crates = [
+    "agent-identity",
+    "agent-message-board-client",
+    "agent-message-board-host",
+    "analytics",
+    "ansi-escape",
+    "app-server-client",
+    "app-server-daemon",
+    "app-server-remote-client",
+    "app-server-test-client",
+    "apply-patch",
+    "aws-auth",
+    "bwrap",
+    "chatgpt",
+    "cli",
+    "cloud-client",
+    "cloud-config",
+    "cloud-tasks",
+    "cloud-tasks-client",
+    "cloud-tasks-mock-client",
+    "codex-backend-openapi-models",
+    "collaboration-mode-templates",
+    "connectors",
+    "core-api",
+    "exec",
+    "exec-server-cli",
+    "ext/agent",
+    "ext/agent-message-board",
+    "ext/connectors",
+    "ext/goal",
+    "ext/guardian-v3",
+    "ext/history-notes",
+    "ext/multi-env-copy-file",
+    "external-agent-migration",
+    "feedback",
+    "linux-sandbox",
+    "lmstudio",
+    "mermaid",
+    "message-board",
+    "message-board-mcp",
+    "mxc-sandbox",
+    "network-proxy",
+    "ollama",
+    "otel",
+    "otel-trace-websocket",
+    "realtime-webrtc",
+    "responses-api-proxy",
+    "sandboxing",
+    "tcp-tunnel",
+    "thread-manager-sample",
+    "tui",
+    "user-verification",
+    "utils/approval-presets",
+    "utils/elapsed",
+    "utils/fuzzy-match",
+    "utils/oss",
+    "utils/readiness",
+    "utils/sandbox-summary",
+    "utils/sleep-inhibitor",
+    "v8-poc",
+    "voice-host",
+    "windows-sandbox-rs",
+    "windows-sandbox-service",
+    "workload-identity",
+    "worktree",
+]
+
+methods = [
+    "account/bedrock/discover",
+    "account/bedrock/setup",
+    "account/bedrock/checkGovCloudRequirements",
+    "collaborationMode/list",
+    "thread/prepareApprovedPlan",
+    "turn/plan/updated",
+    "item/plan/delta",
+]
+
+# Tool identifiers and the handlers registered by upstream.
+[tools]
+apply_patch = "ApplyPatchHandler"
+request_user_input = "RequestUserInputHandler"
+update_plan = "PlanHandler"
+sleep = "SleepHandler"
+js_repl = "JsReplHandler"
+js_repl_reset = "JsReplResetHandler"
+send_input = "SendInputHandler"
+resume_agent = "ResumeAgentHandler"
+close_agent = "CloseAgentHandler"

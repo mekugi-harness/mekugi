@@ -55,6 +55,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check for restored Codex surfaces
+        run: &check_pruned python3 scripts/check_pruned.py
       - name: Check whether only the browser app changed
         id: scope
         env:
@@ -166,6 +168,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check for restored Codex surfaces
+        if: needs.plan.result == 'skipped' && matrix.platform == 'linux_amd64'
+        run: *check_pruned
       - name: Check formal invariants
         if: matrix.platform == 'linux_amd64'
         run: *formal_check

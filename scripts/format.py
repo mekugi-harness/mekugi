@@ -63,6 +63,8 @@ def python_scripts_formatter_group(*, check: bool) -> FormatterGroup:
             "scripts/format.py",
             "scripts/affected.py",
             "scripts/test_affected.py",
+            "scripts/check_pruned.py",
+            "scripts/test_pruned.py",
             "scripts/test_native_maintenance.py",
             "codex-rs/app-server-protocol/scripts",
         ]
