@@ -212,6 +212,7 @@ impl CodeModeExecuteHandler {
                 )
                 .await;
         }
+        super::emit_figure_items(&exec, &call_id, &response).await;
         Ok(handle_runtime_response(
             &step_context.settings.model_info,
             response,

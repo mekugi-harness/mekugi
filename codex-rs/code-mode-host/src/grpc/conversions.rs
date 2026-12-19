@@ -203,6 +203,9 @@ fn content_item(item: FunctionCallOutputContentItem) -> proto::ContentItem {
         FunctionCallOutputContentItem::InputAudio { audio_url } => {
             proto::content_item::Item::Audio(proto::AudioContent { audio_url })
         }
+        FunctionCallOutputContentItem::InputFigure { json } => {
+            proto::content_item::Item::Figure(proto::FigureContent { json })
+        }
     };
     proto::ContentItem { item: Some(item) }
 }

@@ -133,6 +133,33 @@ pub(super) fn audio_callback(
     retval.set(v8::undefined(scope).into());
 }
 
+pub(super) fn figure_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+) {
+    if args.length() == 0 {
+        throw_type_error(scope, "figure requires a spec object");
+        return;
+    }
+    let raw = match serialize_output_text(scope, args.get(0)) {
+        Ok(raw) => raw,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    let json = match codex_code_mode_protocol::validate_figure_json(&raw) {
+        Ok(json) => json,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    emit_output_item(scope, OutputItem::InputFigure { json });
+    retval.set(v8::undefined(scope).into());
+}
+
 pub(super) fn image_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,

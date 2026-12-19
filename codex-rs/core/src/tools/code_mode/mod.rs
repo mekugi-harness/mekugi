@@ -653,6 +653,43 @@ fn handle_runtime_response(
     )
 }
 
+/// Persist validated inline figures as transcript items without bloating model context.
+async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
+    let content_items = match response {
+        RuntimeResponse::Yielded { content_items, .. }
+        | RuntimeResponse::Terminated { content_items, .. }
+        | RuntimeResponse::Result { content_items, .. } => content_items,
+    };
+    let mut index = 0;
+    for item in content_items {
+        let codex_code_mode::FunctionCallOutputContentItem::InputFigure { json } = item else {
+            continue;
+        };
+        exec.session
+            .send_event(
+                &exec.turn,
+                codex_protocol::protocol::EventMsg::ItemCompleted(
+                    codex_protocol::protocol::ItemCompletedEvent {
+                        thread_id: exec.session.thread_id,
+                        turn_id: exec.turn.sub_id.clone(),
+                        item: codex_protocol::items::TurnItem::FunctionCallOutput(
+                            codex_protocol::items::FunctionCallOutputItem::code_mode_figure(
+                                call_id,
+                                index,
+                                json.clone(),
+                            ),
+                        ),
+                        content_token_count: None,
+                        started_at_ms: None,
+                        completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                    },
+                ),
+            )
+            .await;
+        index += 1;
+    }
+}
+
 fn format_script_status(response: &RuntimeResponse) -> String {
     match response {
         RuntimeResponse::Yielded { cell_id, .. } => {

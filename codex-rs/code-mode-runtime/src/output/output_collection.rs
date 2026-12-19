@@ -12,6 +12,7 @@ use codex_utils_output_truncation::OutputBoundary;
 
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_AUDIO_BYTES as MAX_AUDIO_BYTES;
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_BYTES as MAX_OUTPUT_BYTES;
+pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_FIGURE_BYTES as MAX_FIGURE_BYTES;
 pub(super) use codex_code_mode_protocol::host::BOUNDED_OUTPUT_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES;
 
 /// Limit logical items independently of payload bytes. An observation that
@@ -44,6 +45,7 @@ impl RetainedItem {
         let payload = match &mut item {
             OutputItem::InputImage { image_url, .. } => image_url,
             OutputItem::InputAudio { audio_url } => audio_url,
+            OutputItem::InputFigure { json } => json,
             OutputItem::InputText { text } if text.len() > MAX_OUTPUT_BYTES => {
                 // Eviction copies only the head and suffix that can survive.
                 return Self::Content(item);
@@ -86,7 +88,11 @@ impl RetainedItem {
         match self {
             Self::Content(OutputItem::InputText { text }) => text.len(),
             Self::Partial(text) => text.bytes,
-            Self::Content(OutputItem::InputImage { .. } | OutputItem::InputAudio { .. })
+            Self::Content(
+                OutputItem::InputImage { .. }
+                | OutputItem::InputAudio { .. }
+                | OutputItem::InputFigure { .. },
+            )
             | Self::Gap(_) => 0,
         }
     }
@@ -100,6 +106,7 @@ impl RetainedItem {
             }
             Self::Content(OutputItem::InputImage { .. }) => loss.image_items = 1,
             Self::Content(OutputItem::InputAudio { .. }) => loss.audio_items = 1,
+            Self::Content(OutputItem::InputFigure { .. }) => loss.figure_items = 1,
             Self::Partial(text) => {
                 loss.text_bytes = text.omitted.saturating_add(text.bytes as u64);
                 loss.text_items = 1;
@@ -173,6 +180,7 @@ pub(crate) struct BoundedOutput {
 struct MediaBytes {
     images: usize,
     audio: usize,
+    figures: usize,
 }
 
 impl MediaBytes {
@@ -194,6 +202,15 @@ impl MediaBytes {
                 MAX_AUDIO_BYTES,
                 OutputOmission {
                     audio_items: 1,
+                    ..OutputOmission::default()
+                },
+            ),
+            OutputItem::InputFigure { json } => (
+                json.len(),
+                &mut self.figures,
+                MAX_FIGURE_BYTES,
+                OutputOmission {
+                    figure_items: 1,
                     ..OutputOmission::default()
                 },
             ),
@@ -416,6 +433,9 @@ impl HeadTailOutput {
                 }
                 RetainedItem::Content(OutputItem::InputAudio { audio_url }) => {
                     media.audio -= audio_url.len();
+                }
+                RetainedItem::Content(OutputItem::InputFigure { json }) => {
+                    media.figures -= json.len();
                 }
                 _ => {}
             }

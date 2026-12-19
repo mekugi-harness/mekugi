@@ -390,6 +390,7 @@ message ContentItem {
     TextContent text = 1;
     ImageContent image = 2;
     AudioContent audio = 3;
+    FigureContent figure = 4;
   }
 }
 
@@ -404,6 +405,10 @@ message ImageContent {
 
 message AudioContent {
   string audio_url = 1;
+}
+
+message FigureContent {
+  string json = 1;
 }
 
 enum ImageDetail {

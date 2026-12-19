@@ -49,6 +49,7 @@ pub(crate) fn render_output_with_spill(
     let CollectedOutput { items, gaps } = output;
     let mut boundaries: Vec<_> = gaps.iter().map(|gap| gap.boundary).collect();
     let mut content = Vec::with_capacity(items.len());
+    let mut figures = Vec::new();
     for item in items {
         match item {
             OutputItem::InputText { text } => {
@@ -67,6 +68,12 @@ pub(crate) fn render_output_with_spill(
             }
             OutputItem::InputAudio { audio_url } => {
                 content.push(FunctionCallOutputContentItem::inline_audio(audio_url));
+            }
+            OutputItem::InputFigure { json } => {
+                figures.push(OutputItem::InputFigure { json });
+                content.push(FunctionCallOutputContentItem::InputText {
+                    text: String::new(),
+                });
             }
         }
     }
@@ -176,6 +183,10 @@ fn insert_loss_notices(
     }
     reversed.extend(formatted.into_iter().rev().map(into_code_mode_output));
     reversed.reverse();
+    if !figures.is_empty() {
+        reversed.retain(|item| !matches!(item, OutputItem::InputText { text } if text.is_empty()));
+        reversed.extend(figures);
+    }
     reversed
 }
 

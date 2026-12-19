@@ -113,6 +113,7 @@ pub struct FunctionCallOutputItem {
 
 impl FunctionCallOutputItem {
     const CODE_MODE_FAILURE_PREFIX: &str = "code-mode-error:";
+    const CODE_MODE_FIGURE_PREFIX: &str = "code-mode-figure:";
 
     /// Completed exec diagnostic, separate from the model's budgeted tool result.
     pub fn code_mode_failure(call_id: &str, diagnostic: String) -> Self {
@@ -121,6 +122,16 @@ impl FunctionCallOutputItem {
             name: "exec".to_string(),
             namespace: Some("functions".to_string()),
             output: FunctionCallOutputBody::Text(diagnostic),
+        }
+    }
+
+    /// Completed inline figure payload, separate from the model's short receipt.
+    pub fn code_mode_figure(call_id: &str, index: usize, json: String) -> Self {
+        Self {
+            id: format!("{}{call_id}:{index}", Self::CODE_MODE_FIGURE_PREFIX),
+            name: "figure".to_string(),
+            namespace: Some("functions".to_string()),
+            output: FunctionCallOutputBody::Text(json),
         }
     }
 

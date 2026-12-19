@@ -232,6 +232,7 @@ impl CodeModeWaitHandler {
                     .code_mode_service
                     .finish_cell_fs(&exec, &response)
                     .await;
+                super::emit_figure_items(&exec, &call_id, &response).await;
                 Ok(boxed_tool_output(handle_runtime_response(
                     &step_context.settings.model_info,
                     response,
