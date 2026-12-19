@@ -52,12 +52,19 @@ Each writer has one chance to publish. At most one result can appear in
 any prefix. Exactly one core result is due after the writers drain for
 an uninterrupted denial, an admitted launch failure or a managed command
 that reaches terminal delivery. Interrupting a pending prompt can yield
-zero core results. A handoff or repeated wait adds no publication.
+zero core results. The model assumes that handoffs and repeated waits
+publish no command completion.
 
-The model also checks one queued stdin operation, one approval alongside
-other timeout holders, and one output collection iteration. Local exit
-makes the code readable. [The driver test](../../codex-rs/utils/pty/src/tests.rs)
-permits exit 17, then tail bytes, then closure. The collector remembers
+The model checks whether a queued stdin operation remains eligible after
+approval. The terminal ID can be reused during that wait. Cancellation of
+either the call or the turn can also invalidate the operation. After a
+successful graceful stop reply, cleanup awaits both exit and output
+closure for up to five seconds.
+
+Other checks cover one approval alongside other timeout holders and one
+output collection iteration. Local exit makes the code readable.
+[The driver test](../../codex-rs/utils/pty/src/tests.rs) permits exit 17,
+then tail bytes, then closure. The collector remembers
 closure across subscriptions and drains again before returning, including
 on a deadline. No guarantee covers bytes arriving after a bounded drain.
 

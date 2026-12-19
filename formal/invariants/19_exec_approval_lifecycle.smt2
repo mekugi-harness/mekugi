@@ -127,14 +127,29 @@
 (define-fun flushed () Bool (and stream-end stream-closed))
 (define-fun drained () Bool stream-end)
 
-; process.rs terminate_gracefully waits for both notifications or the
-; separate drain bound, even if the stop acknowledgement arrived first.
-(declare-const drain-expired Bool)
+; process.rs terminate_gracefully, successful stop RPC. Times in ms
+; relative to this prefix (0). Either notification may already be latched
+; when the reply arrives. The async block awaits exit, then closure.
+(declare-const ack-at Int)
+(declare-const signal-at Int)
+(declare-const closure-at Int)
+(assert (= exit-signal (<= signal-at 0)))
+(assert (= stream-closed (<= closure-at 0)))
+(define-fun after-exit () Int (ite (< signal-at ack-at) ack-at signal-at))
+(define-fun after-close () Int
+  (ite (< closure-at after-exit) after-exit closure-at))
+(define-fun bound-at () Int (+ ack-at 5000))
 (define-fun grace-done () Bool
-  (and graceful (or (and exit-signal stream-closed) drain-expired)))
+  (and graceful (<= (ite (< bound-at after-close) bound-at after-close) 0)))
+
+; Before acknowledgement even two early signals cannot finish the RPC.
+; Once acknowledged, the collector has a separate five-second budget.
+(define-fun acknowledged () Bool (<= ack-at 0))
+(define-fun drain-expired () Bool (>= (- ack-at) 5000))
 (define-fun bad-grace () Bool
-  (or (and grace-done (not drain-expired) (or (not exit-signal) (not stream-closed)))
-      (and graceful (not grace-done)
+  (or (and grace-done (not acknowledged))
+      (and grace-done (not drain-expired) (or (not exit-signal) (not stream-closed)))
+      (and graceful acknowledged (not grace-done)
            (or drain-expired (and exit-signal stream-closed)))))
 
 ; Count ItemCompleted(CommandExecution) emissions, never waits or JS
@@ -230,23 +245,33 @@
       (and stopping chunk (< append-at 3)
            (distinct (+ (count-if first) (count-if final-drain)) 1))))
 
-; PM write_stdin after lock and approval. A queued terminal can have
-; been replaced under the same ID. The cancellation checks guard both
-; effects. Remote exit skips sending but allows collecting pending bytes.
-; Nonempty PTY input. Check eligibility only, before in-flight effects.
-(declare-const replaced Bool)
-(declare-const call-cancelled Bool)
-(declare-const turn-cancelled Bool)
+; PM write_stdin_inner, nonempty PTY input with successful review.
+; Original terminal resolved at 0, lock acquired at 1, approval returns
+; at 2. Sample eligibility at revalidation before in-flight effects.
+; Events later than 2 are outside this operation's admission checks.
+(declare-const replace-at Int)
+(declare-const cancel-call-at Int)
+(declare-const cancel-turn-at Int)
+(assert (>= replace-at 1))
+(define-fun same-process ((step Int)) Bool (< step replace-at))
+(define-fun requested () Bool (same-process 1))
+(define-fun prepared () Bool (and requested (same-process 2)))
+(define-fun valid () Bool
+  (and prepared (< 2 cancel-call-at) (< 2 cancel-turn-at)))
 (declare-const remote-exited Bool)
 (declare-const pending-bytes Bool)
-(define-fun valid () Bool
-  (and (not replaced) (not call-cancelled) (not turn-cancelled)))
 (define-fun write () Bool (and valid (not remote-exited)))
 (define-fun consume () Bool (and valid pending-bytes))
+
+; Check the effects against actual events through the approval wait.
+(define-fun replaced () Bool (<= replace-at 2))
+(define-fun call-cancelled () Bool (<= cancel-call-at 2))
+(define-fun turn-cancelled () Bool (<= cancel-turn-at 2))
 (define-fun bad-input () Bool
-  (ite (or replaced call-cancelled turn-cancelled)
-       (or write consume)
-       (or (distinct write (not remote-exited)) (distinct consume pending-bytes))))
+  (or (and (= replace-at 1) requested)
+      (ite (or replaced call-cancelled turn-cancelled)
+           (or write consume)
+           (or (distinct write (not remote-exited)) (distinct consume pending-bytes)))))
 
 ; core/src/{state/turn,session/mod,session/handlers,elicitation}.rs.
 ; One pending entry plus arbitrary other runtime holds. A claim drops
