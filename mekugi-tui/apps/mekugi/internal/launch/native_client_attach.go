@@ -30,10 +30,16 @@ func (c *nativeClient) readStream(connection nativeSessionConnection) {
 }
 
 func (c *nativeClient) clientForConnection(connection nativeSessionConnection) *nativeClient {
-	terminal := c.renderer.views.NewAttachment(c.renderer.terminal.Transcript.Painter.Theme)
-	terminal.Faint = c.renderer.terminal.Faint
-	terminal.Frame.Clipboard = c.renderer.terminal.Frame.Clipboard
-	terminal.Width, terminal.Height = c.renderer.terminal.Width, c.renderer.terminal.Height
+	previous := c.renderer.terminal
+	terminal := c.renderer.views.NewAttachment(previous.Transcript.Painter.Theme)
+	// Reconnecting keeps the same raw pane, so there is no new OSC 10/11 query.
+	terminal.Transcript.Painter.Theme = previous.Transcript.Painter.Theme
+	terminal.Transcript.Painter.Colors = previous.Transcript.Painter.Colors
+	terminal.Agents.Painter.Theme = previous.Agents.Painter.Theme
+	terminal.Agents.Painter.Colors = previous.Agents.Painter.Colors
+	terminal.Faint = previous.Faint
+	terminal.Frame.Clipboard = previous.Frame.Clipboard
+	terminal.Width, terminal.Height = previous.Width, previous.Height
 	return &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: c.renderer.views}}
 }
 

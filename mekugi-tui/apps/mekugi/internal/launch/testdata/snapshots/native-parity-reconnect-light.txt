@@ -1,0 +1,2 @@
+"\x1b[38;2;193;170;135m2 running processes\x1b[38;5;243m · \x1b[38;2;0;112;120m1 running agent\x1b[m                                             "
+"◐ \x1b[38;2;17;34;51mWorking\x1b[38;5;243m 11s · \x1b[38;2;134;86;16m2 running processes\x1b[38;5;243m · \x1b[38;2;0;112;120m1 running agent\x1b[m                             "

@@ -2181,6 +2181,42 @@
         ]
       },
       {
+        "id": "native-parity-reconnect-dark",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-reconnect-dark.txt",
+        "snapshotHash": "a95fc5ba2a19b762556f33fb8e8be0c8189a6029d09a0923d055d8e2870ed450",
+        "fixture": "TestUISnapshotNativeReconnectPalette/dark",
+        "columns": 82,
+        "rows": [
+          "\u001b[38;2;118;78;13m2 running processes\u001b[38;5;243m · \u001b[38;2;86;212;221m1 running agent\u001b[m                                             ",
+          "◐ \u001b[38;2;255;255;255mWorking\u001b[38;5;243m 11s · \u001b[38;2;215;135;0m2 running processes\u001b[38;5;243m · \u001b[38;2;86;212;221m1 running agent\u001b[m                             "
+        ]
+      },
+      {
+        "id": "native-parity-reconnect-light",
+        "theme": "light",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-reconnect-light.txt",
+        "snapshotHash": "191b330d892db91171fc14970fd0ed7b50fae4db3d4bed8ab18d72897b5e3d41",
+        "fixture": "TestUISnapshotNativeReconnectPalette/light",
+        "columns": 82,
+        "rows": [
+          "\u001b[38;2;193;170;135m2 running processes\u001b[38;5;243m · \u001b[38;2;0;112;120m1 running agent\u001b[m                                             ",
+          "◐ \u001b[38;2;17;34;51mWorking\u001b[38;5;243m 11s · \u001b[38;2;134;86;16m2 running processes\u001b[38;5;243m · \u001b[38;2;0;112;120m1 running agent\u001b[m                             "
+        ]
+      },
+      {
+        "id": "native-parity-reconnect-terminal",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-reconnect-terminal.txt",
+        "snapshotHash": "6dda33e6d661671c13f75f9ef9ad5adcb85a79801f1762e48d5fb3ea2b0357b8",
+        "fixture": "TestUISnapshotNativeReconnectPalette/terminal",
+        "columns": 82,
+        "rows": [
+          "\u001b[38;2;114;76;12m2 running processes\u001b[38;5;243m · \u001b[36m1 running agent\u001b[m                                             ",
+          "◐ \u001b[38;2;160;160;160mWorking\u001b[38;5;243m 11s · \u001b[38;2;215;135;0m2 running processes\u001b[38;5;243m · \u001b[36m1 running agent\u001b[m                             "
+        ]
+      },
+      {
         "id": "native-parity-resume-all-metadata",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-resume-all-metadata.txt",
