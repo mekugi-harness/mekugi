@@ -43,6 +43,12 @@ streaming provisional writes as `newText` grows inside `fs.writeFile`; replay
 stops cleanly on unfinished invalid arguments and passes through unchanged on
 completed non-matching calls.
 
+On zero matches, live cells can also report the first line where the
+literal fits after ignoring indentation, CRLF versus LF, or both.
+Otherwise a multiline literal can yield the line number and a short
+preview of its longest distinctive surviving line. Hints use absolute
+line numbers within the selected range. They never authorize a write.
+
 `utils.replaceFile(path, transform)` reads a UTF-8 file and awaits a string
 result. Return the input string to skip the write and record an unchanged
 receipt. A file that is not valid UTF-8 fails with

@@ -4,6 +4,9 @@
   const indexOf = String.prototype.indexOf;
   const slice = String.prototype.slice;
   const charCodeAt = String.prototype.charCodeAt;
+  const startsWith = String.prototype.startsWith;
+  const endsWith = String.prototype.endsWith;
+  const trimStart = String.prototype.trimStart;
   const stringify = JSON.stringify;
   const ownKeys = Object.keys;
   const hasOwn = Object.hasOwn;
@@ -177,6 +180,89 @@
     return out;
   }
 
+  function diagnosticLines(text, limit) {
+    const lines = { __proto__: null, length: 0 };
+    const nextLineEnd = createLineScanner(text);
+    let pos = 0;
+    while (pos < text.length) {
+      if (lines.length === limit) return null;
+      const next = nextLineEnd(pos);
+      const end = next === -1 ? text.length : next;
+      let split = end;
+      if (next !== -1) {
+        split--;
+        if (split > pos && text[split - 1] === "\r") split--;
+      }
+      const raw = apply(slice, text, [pos, split]);
+      lines[lines.length++] = {
+        raw,
+        body: apply(trimStart, raw, []),
+        eol: apply(slice, text, [split, end]),
+      };
+      pos = end;
+    }
+    return lines;
+  }
+
+  function driftAt(lines, start, wanted) {
+    let indent = false;
+    let crlf = false;
+    for (let i = 0; i < wanted.length; i++) {
+      const actual = lines[start + i];
+      const old = wanted[i];
+      // A literal can begin or end mid-line. Only strip indentation at
+      // a real line start, never to explain a match inside another word.
+      if (!old.eol) {
+        if (!apply(startsWith, actual.body, [old.body])) return "";
+        if (!apply(startsWith, actual.raw, [old.raw])) indent = true;
+        break;
+      }
+      if (actual.eol !== old.eol) {
+        if (!actual.eol || actual.eol === "\r" || old.eol === "\r") return "";
+        crlf = true;
+      }
+      if (i === 0 && apply(endsWith, actual.raw, [old.raw])) continue;
+      if (actual.body !== old.body) return "";
+      if (actual.raw !== old.raw) indent = true;
+    }
+    return indent ? (crlf ? "indentation/CRLF" : "indentation") : "CRLF";
+  }
+
+  function missHint(content, oldText, { windowStart, windowEnd }, firstLine) {
+    // Bound both the slice and the number of candidate line comparisons.
+    if (windowEnd - windowStart > 128 * 1024 || oldText.length > 8 * 1024) return "";
+    const wanted = diagnosticLines(oldText, 64);
+    if (!wanted) return "";
+    // A single unindented fragment would already match inside indentation.
+    const first = wanted[0];
+    if (!first.eol && (!first.body || first.raw === first.body)) return "";
+    const lines = diagnosticLines(apply(slice, content, [windowStart, windowEnd]), 4096);
+    if (!lines) return "";
+
+    for (let i = 0; i <= lines.length - wanted.length; i++) {
+      const cause = driftAt(lines, i, wanted);
+      if (cause) return `; line ${firstLine + i} matches ignoring ${cause}`;
+    }
+    if (wanted.length === 1) return "";
+
+    // Only suggest lines that identify one location within this window.
+    const positions = { __proto__: null };
+    for (let i = 0; i < lines.length; i++) {
+      const key = lines[i].body;
+      positions[key] = hasOwn(positions, key) ? -1 : i;
+    }
+    let anchor = -1;
+    for (let i = 0; i < wanted.length; i++) {
+      const key = wanted[i].body;
+      if (key.length >= 4 && positions[key] >= 0 &&
+          (anchor === -1 || key.length > lines[anchor].body.length)) {
+        anchor = positions[key];
+      }
+    }
+    if (anchor === -1) return "";
+    return `; nearest anchor at line ${firstLine + anchor}: ${previewText(lines[anchor].raw)}`;
+  }
+
   function replaceText(content, oldText, newText, options) {
     if (typeof content !== "string") {
       throwInvalid("content", "a string");
@@ -222,6 +308,7 @@
         let message;
         if (count === 0) {
           message = `replaceText: oldText not found${rangeLabel} (expected ${expected} ${noun}): ${preview}`;
+          message += missHint(content, oldText, lineWindow, parsed.start ?? 1);
         } else {
           const shown = count < MAX_ERROR_LINES ? count : MAX_ERROR_LINES;
           const lineNoun = shown === 1 ? "line" : "lines";

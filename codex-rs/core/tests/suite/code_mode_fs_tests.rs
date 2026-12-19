@@ -445,7 +445,8 @@ async fn agent_fs_replace_file_preserves_unchanged_bytes_and_receipts() -> Resul
         "Edit the three files.",
         r#"
 await utils.replaceFile("same.txt", content => content);
-await utils.replaceFile("mismatch.txt", "absent", "ignored");
+const result = await utils.replaceFile("mismatch.txt", "  miss\r\n", "ignored");
+if (result !== undefined) throw new Error("unexpected replaceFile return value");
 try {
   await utils.replaceFile("transform.txt", () => undefined);
   throw new Error("replaceFile accepted an invalid transform result");
@@ -485,7 +486,10 @@ await utils.replaceFile("transform.txt", async content => {
     );
     assert_eq!(
         text_item(&items, /*index*/ 2),
-        "Script error:\nreplaceText: oldText not found (expected 1 match): \"absent\""
+        concat!(
+            "Script error:\n",
+            r#"replaceText: oldText not found (expected 1 match): "  miss\r\n"; line 1 matches ignoring indentation/CRLF"#,
+        )
     );
     Ok(())
 }

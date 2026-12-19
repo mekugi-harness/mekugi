@@ -2122,6 +2122,98 @@ text(doc);
 }
 
 #[tokio::test]
+async fn replace_text_hints_only_explain_misses_in_the_selected_lines() {
+    let response = execute(
+        &InProcessCodeModeSession::new(),
+        ExecuteRequest {
+            yield_time_ms: None,
+            ..execute_request(
+                r#"
+function miss(content, oldText, options) {
+  if (utils.replaceText(content, oldText, "wrong", options) !== content) {
+    throw new Error("a diagnostic changed the input");
+  }
+}
+
+const source = "header\rmarker\r\n  alpha\r\n\tbeta\r\n";
+const range = { start: 3, end: 4 };
+miss(source, "  alpha\n\tbeta", range);
+miss(source, "   alpha\r\n    beta", range);
+miss(source, "   alpha\n    beta", { ...range, expected: 2 });
+miss("prefix alpha\nbeta", "alpha\r\nbe");
+miss("prefix alpha", "   alpha");
+miss("foo \nbar", "foo\nbar");
+miss("a  b\nc", "a b\nc");
+miss("foo\rbar", "foo\nbar");
+miss("foo", "foo\n");
+miss("", "   ");
+
+const large = "x".repeat(131072) + "\nmode=off";
+miss(large, "  mode=off");
+miss(large, "  mode=off", { start: 2 });
+miss("a\n".repeat(4097), "  a");
+miss("a\n".repeat(65), "  a\n".repeat(65));
+miss("target", " ".repeat(8192) + "target");
+
+const anchor = 'call("x")\t' + "a".repeat(69) + "\u{1F600}";
+const old = "z".repeat(100) + "\n" + anchor;
+function tampered() { throw new Error("tampered intrinsic"); }
+String.prototype.indexOf = String.prototype.slice = String.prototype.trimStart = tampered;
+String.prototype.startsWith = String.prototype.endsWith = tampered;
+Array.prototype.push = JSON.stringify = Object.hasOwn = tampered;
+miss("longer outside\nkeep\n chosen line\rchanged", "longer outside\n\nkeep\nchosen line\nstale",
+     { start: 2, end: 4 });
+miss("repeated\nrepeated", "repeated\nchanged");
+miss("changed\n" + anchor, old);
+miss(source, "alpha\n  be");
+text(utils.replaceText("  foo", "foo", "done"));
+"#,
+            )
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        content_items,
+        error_text: Some(error),
+        ..
+    } = response
+    else {
+        panic!("expected deferred diagnostics: {response:?}");
+    };
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: "  done".into(),
+        }]
+    );
+    assert_eq!(
+        error,
+        [
+            r#"replaceText: oldText not found in lines 3-4 (expected 1 match): "  alpha\n\tbeta"; line 3 matches ignoring CRLF"#,
+            r#"replaceText: oldText not found in lines 3-4 (expected 1 match): "   alpha\r\n    beta"; line 3 matches ignoring indentation"#,
+            r#"replaceText: oldText not found in lines 3-4 (expected 2 matches): "   alpha\n    beta"; line 3 matches ignoring indentation/CRLF"#,
+            r#"replaceText: oldText not found (expected 1 match): "alpha\r\nbe"; line 1 matches ignoring CRLF"#,
+            r#"replaceText: oldText not found (expected 1 match): "   alpha""#,
+            r#"replaceText: oldText not found (expected 1 match): "foo\nbar""#,
+            r#"replaceText: oldText not found (expected 1 match): "a b\nc""#,
+            r#"replaceText: oldText not found (expected 1 match): "foo\nbar""#,
+            r#"replaceText: oldText not found (expected 1 match): "foo\n""#,
+            r#"replaceText: oldText not found (expected 1 match): "   ""#,
+            r#"replaceText: oldText not found (expected 1 match): "  mode=off""#,
+            r#"replaceText: oldText not found in line 2 (expected 1 match): "  mode=off"; line 2 matches ignoring indentation"#,
+            r#"replaceText: oldText not found (expected 1 match): "  a""#,
+            &format!(r#"replaceText: oldText not found (expected 1 match): "{}"..."#, r"  a\n".repeat(20)),
+            &format!(r#"replaceText: oldText not found (expected 1 match): "{}"..."#, " ".repeat(80)),
+            r#"replaceText: oldText not found in lines 2-4 (expected 1 match): "longer outside\n\nkeep\nchosen line\nstale"; nearest anchor at line 3: " chosen line""#,
+            r#"replaceText: oldText not found (expected 1 match): "repeated\nchanged""#,
+            &format!(r#"replaceText: oldText not found (expected 1 match): "{}"...; nearest anchor at line 2: "call(\"x\")\t{}"..."#, "z".repeat(80), "a".repeat(69)),
+            r#"replaceText: oldText not found (expected 1 match): "alpha\n  be"; line 3 matches ignoring indentation/CRLF"#,
+        ]
+        .join("\n")
+    );
+}
+
+#[tokio::test]
 async fn replace_text_errors_are_bounded_and_combine_with_throws_and_exit() {
     let service = InProcessCodeModeSession::new();
 
