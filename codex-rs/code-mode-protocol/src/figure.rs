@@ -99,14 +99,21 @@ fn check_common(
     Ok(())
 }
 
+fn parse_figure_spec(raw: &str) -> Result<FigureSpec, String> {
+    // Parse via Value first so serde's tagged-enum buffering handles float tokens
+    // reliably even when serde_json/arbitrary_precision is enabled in the workspace.
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|err| format!("invalid figure spec: {err}"))?;
+    serde_json::from_value(value).map_err(|err| format!("invalid figure spec: {err}"))
+}
+
 pub fn validate_figure_json(raw: &str) -> Result<String, String> {
     if raw.len() > MAX_FIGURE_JSON_BYTES {
         return Err(format!(
             "figure payload exceeds {MAX_FIGURE_JSON_BYTES} bytes"
         ));
     }
-    let spec: FigureSpec =
-        serde_json::from_str(raw).map_err(|err| format!("invalid figure spec: {err}"))?;
+    let spec = parse_figure_spec(raw)?;
     validate_figure_spec(&spec)?;
     let normalized =
         serde_json::to_string(&spec).map_err(|err| format!("failed to serialize figure: {err}"))?;
@@ -187,7 +194,7 @@ pub fn validate_figure_spec(spec: &FigureSpec) -> Result<(), String> {
 
 /// Short model-facing acknowledgment that keeps multi-value datasets out of turn context.
 pub fn format_figure_receipt(json: &str) -> String {
-    let Ok(spec) = serde_json::from_str::<FigureSpec>(json) else {
+    let Ok(spec) = parse_figure_spec(json) else {
         return "[figure: invalid payload]".to_string();
     };
     match spec {

@@ -1359,7 +1359,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		return itemType
 	}
 	if kind == "figure" {
-		rec.entry.Kind = "assistant"
+		rec.entry.Kind = "text"
 		rec.entry.Text = formatDirectFigure(decodeJSONString(fields["output"]))
 		rec.entry.Revision++
 		return itemType

@@ -100,7 +100,12 @@ pub(crate) fn render_output_with_spill(
             spill_dir,
         )
     };
-    insert_loss_notices(formatted, boundaries, gaps)
+    let mut rendered = insert_loss_notices(formatted, boundaries, gaps);
+    if !figures.is_empty() {
+        rendered.retain(|item| !matches!(item, OutputItem::InputText { text } if text.is_empty()));
+        rendered.extend(figures);
+    }
+    rendered
 }
 
 fn insert_loss_notices(
@@ -183,10 +188,6 @@ fn insert_loss_notices(
     }
     reversed.extend(formatted.into_iter().rev().map(into_code_mode_output));
     reversed.reverse();
-    if !figures.is_empty() {
-        reversed.retain(|item| !matches!(item, OutputItem::InputText { text } if text.is_empty()));
-        reversed.extend(figures);
-    }
     reversed
 }
 
