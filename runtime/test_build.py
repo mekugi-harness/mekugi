@@ -393,7 +393,9 @@ class NativeRunnerTests(unittest.TestCase):
         build_cmd, compile_env = calls[0].args
         self.assertEqual(build_cmd, ["cargo", "build", *selection, "--bin", "mekugi-app-server",
                                      "--bin", "codex-code-mode-host",
-                                     "--bin", "exec-server", "--test", "subprocess"])
+                                     "--bin", "exec-server",
+                                     "-p", "codex-rmcp-client", "--bin", "test_stdio_server",
+                                     "--test", "subprocess"])
         self.assertEqual(calls[1].args[0], ["cargo", "test", *selection, "--bin", "mekugi-app-server"])
         self.assertEqual(copies, 3)
         lib_suites = [call.args[0] for call in calls if "--lib" in call.args[0]]
