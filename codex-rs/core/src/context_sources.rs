@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
+use std::ops::Range;
 use std::sync::Arc;
 
 use codex_file_system::EnvironmentAccess;
@@ -18,6 +19,9 @@ use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::SkillsThreadState;
 use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
+use pulldown_cmark::Event;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
 use tokio_util::sync::CancellationToken;
 
 use crate::session::session::Session;
@@ -60,7 +64,7 @@ struct SelectedBody<'a> {
 struct SourceBody {
     text: String,
     relative_to: Option<PathUri>,
-    expand_references: bool,
+    reference_format: Option<ReferenceFormat>,
 }
 
 enum SourceReadError {
@@ -315,11 +319,11 @@ async fn read_sources(
                 entry.insert(result)
             }
         };
-        let (selection, relative_to, expand_references) = match (body, &resolved) {
+        let (selection, relative_to, reference_format) = match (body, &resolved) {
             (Ok(acquired), _) => (
                 selected_lines(&acquired.text, &source.ranges).await,
                 acquired.relative_to.clone(),
-                acquired.expand_references,
+                acquired.reference_format,
             ),
             (Err(SourceReadError::TooLarge), ResolvedSource::File(path))
                 if !source.ranges.is_empty() =>
@@ -333,7 +337,9 @@ async fn read_sources(
                 (
                     selection,
                     path.parent(),
-                    path.basename().as_deref().is_some_and(expands_references),
+                    path.basename()
+                        .as_deref()
+                        .and_then(ReferenceFormat::for_file),
                 )
             }
             (Err(SourceReadError::NotFound(_)), _) if depth > 1 => continue,
@@ -358,12 +364,11 @@ async fn read_sources(
             ranges: &effective_ranges,
             resolved_path,
         }))?;
+        let Some(format) = reference_format else {
+            continue;
+        };
         let nested_base = relative_to.as_ref().unwrap_or(cwd);
-        for nested in if expand_references {
-            references(&body)
-        } else {
-            Vec::new()
-        } {
+        for nested in scan_references(&body, ReferenceScan::Nested(format)) {
             pending_bytes = pending_bytes.saturating_add(nested.len());
             check_capacity(pending_bytes)?;
             pending.push_back((nested, nested_base.clone(), depth + 1));
@@ -377,12 +382,40 @@ async fn read_sources(
     Ok(result)
 }
 
-fn expands_references(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, ext)| {
-        ["md", "txt", "json"]
-            .iter()
-            .any(|kind| ext.eq_ignore_ascii_case(kind))
-    })
+#[derive(Clone, Copy)]
+enum ReferenceFormat {
+    Markdown,
+    Json,
+}
+
+impl ReferenceFormat {
+    fn for_file(name: &str) -> Option<Self> {
+        let (_, ext) = name.rsplit_once('.')?;
+        if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("txt") {
+            Some(Self::Markdown)
+        } else if ext.eq_ignore_ascii_case("json") {
+            Some(Self::Json)
+        } else {
+            None
+        }
+    }
+
+    fn code_ranges(self, text: &str) -> impl Iterator<Item = Range<usize>> {
+        Parser::new(text)
+            .into_offset_iter()
+            .filter_map(move |(event, range)| {
+                match event {
+                    Event::Code(_) => Some(range),
+                    // Indentation in a JSON source belongs to the document structure.
+                    Event::Start(Tag::CodeBlock(kind))
+                        if kind.is_fenced() || matches!(self, Self::Markdown) =>
+                    {
+                        Some(range)
+                    }
+                    _ => None,
+                }
+            })
+    }
 }
 
 async fn read_file(access: &dyn EnvironmentAccess, path: &PathUri) -> Result<SourceBody, String> {
@@ -411,7 +444,7 @@ async fn read_file_checked(
             .map(|text| SourceBody {
                 text,
                 relative_to: None,
-                expand_references: false,
+                reference_format: None,
             })
             .map_err(SourceReadError::Other);
     }
@@ -439,7 +472,10 @@ async fn read_file_checked(
         .map(|text| SourceBody {
             text,
             relative_to: path.parent(),
-            expand_references: path.basename().as_deref().is_some_and(expands_references),
+            reference_format: path
+                .basename()
+                .as_deref()
+                .and_then(ReferenceFormat::for_file),
         })
         .map_err(|error| SourceReadError::Other(error.to_string()))
 }
@@ -745,7 +781,7 @@ fn is_environment_reference(reference: &str) -> bool {
 
 /// Recognize source references in text, not bare paths, escaped markers, email addresses or shell vars.
 fn references(text: &str) -> Vec<String> {
-    scan_references(text, None)
+    scan_references(text, ReferenceScan::Message(None))
 }
 
 // Only turn-start selection owns explicit links. Compare names across all
@@ -759,7 +795,7 @@ pub(crate) fn user_references<'a>(
     for text in texts {
         found.extend(scan_references(
             text,
-            select_linked_skills.then_some(&mut linked_skills),
+            ReferenceScan::Message(select_linked_skills.then_some(&mut linked_skills)),
         ));
     }
     if !linked_skills.is_empty() {
@@ -772,14 +808,20 @@ pub(crate) fn user_references<'a>(
     found
 }
 
-fn scan_references<'a>(text: &'a str, mut linked: Option<&mut HashSet<&'a str>>) -> Vec<String> {
+enum ReferenceScan<'a, 'text> {
+    Message(Option<&'a mut HashSet<&'text str>>),
+    Nested(ReferenceFormat),
+}
+
+fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<String> {
     let mut found = Vec::new();
+    let mut code = None;
     let mut index = 0;
     while index < text.len() {
         let tail = &text[index..];
         let marker = text.as_bytes()[index];
         if marker == b'['
-            && let Some(linked_skills) = linked.as_deref_mut()
+            && let ReferenceScan::Message(Some(linked_skills)) = &mut scan
             && let Some((name, length)) = codex_skills::linked_skill_mention(tail)
         {
             linked_skills.insert(name);
@@ -797,6 +839,17 @@ fn scan_references<'a>(text: &'a str, mut linked: Option<&mut HashSet<&'a str>>)
         {
             index += 1;
             continue;
+        }
+        if marker == b'$'
+            && let ReferenceScan::Nested(format) = scan
+        {
+            // Consult Markdown only for nested skills. Both scans advance in source byte order.
+            let ranges = code.get_or_insert_with(|| format.code_ranges(text).peekable());
+            while ranges.next_if(|range| range.end <= index).is_some() {}
+            if ranges.peek().is_some_and(|range| range.contains(&index)) {
+                index += 1;
+                continue;
+            }
         }
         let mut exact_json = false;
         if index > 0

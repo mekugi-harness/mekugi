@@ -199,6 +199,81 @@ async fn managed_skill_catalog_does_not_run_untrusted_conditions() -> Result<()>
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_skill_code_examples_stay_in_the_parent_attachment() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const PARENT: &str = r#"`$later` and `... $example ...`
+```json
+["$example", "$missing-example"]
+```
+Read "$first", $later and $later."#;
+    const GUIDE: &str = "`$example` $parent/references/guide.md#L2";
+    for managed in [false, true] {
+        let server = start_mock_server().await;
+        let response = mount_sse_once(&server, sse(vec![ev_completed("resp")])).await;
+        let test = test_codex()
+            .with_config(|config| config.active_project.trust_level = Some(TrustLevel::Trusted))
+            .with_workspace_setup(move |cwd, _| async move {
+                let skills = cwd.join(".agents/skills");
+                for (name, body) in [
+                    ("parent", PARENT),
+                    ("first", "FIRST_BODY"),
+                    ("later", "LATER_BODY"),
+                    ("example", "EXAMPLE_BODY"),
+                ] {
+                    let directory = skills.join(name);
+                    std::fs::create_dir_all(&directory)?;
+                    std::fs::write(
+                        directory.join("SKILL.md"),
+                        format!("---\nname: {name}\ndescription: fixture {name}\n---\n{body}\n"),
+                    )?;
+                }
+                std::fs::create_dir_all(skills.join("parent/references"))?;
+                std::fs::write(skills.join("parent/references/guide.md"), "$outside\nRANGED_BODY\n")?;
+                std::fs::write(cwd.join("guide.txt"), GUIDE)?;
+                if managed {
+                    std::fs::write(
+                        cwd.join(".skills-mgr.json"),
+                        r#"{"schema_revision":1,"skills":{"parent":true,"first":true,"later":true,"example":true}}"#,
+                    )?;
+                }
+                Ok(())
+            })
+            .build(&server)
+            .await?;
+        test.submit_turn("Read `$parent` and @guide.txt.").await?;
+
+        let outputs = response
+            .single_request()
+            .inputs_of_type("function_call_output");
+        let mut previews = codex_protocol::source_frame::SourcePreviews::default();
+        let receipts = outputs
+            .iter()
+            .filter_map(|item| item["output"].as_str())
+            .flat_map(|output| previews.receipts(output))
+            .collect::<Vec<_>>();
+        let bodies = receipts
+            .iter()
+            .map(|receipt| {
+                let Some(codex_protocol::source_frame::SourceContent::Preview { text, .. }) =
+                    &receipt.content
+                else {
+                    panic!("unexpected source failure: {receipt:?}");
+                };
+                text.as_str()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(bodies.len(), 5, "managed={managed}: {receipts:?}");
+        assert!(bodies[0].contains(PARENT));
+        assert_eq!(bodies[1], GUIDE);
+        assert!(bodies[2].contains("FIRST_BODY"));
+        assert!(bodies[3].contains("LATER_BODY"));
+        assert_eq!(bodies[4], "RANGED_BODY\n");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn managed_skill_source_read_evaluates_process_free_shell_condition() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

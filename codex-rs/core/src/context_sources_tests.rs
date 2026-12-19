@@ -106,6 +106,93 @@ async fn directories_keep_ignored_depth_bounded_name_trees() {
 }
 
 #[test]
+fn only_nested_skill_markers_treat_code_as_literal() {
+    let text = r#"π `$inline` ``a ` $embedded `` \`$after_escape \$escaped
+~~~json
+["$quoted", "@file", "mchanges:blue1"]
+~~~
+'$plain/references/test.md#L3'."#;
+    let direct = [
+        "$inline",
+        "$embedded",
+        "$after_escape",
+        "$quoted",
+        "@file",
+        "mchanges:blue1",
+        "$plain/references/test.md#L3",
+    ];
+    assert_eq!(references(text), direct);
+    assert_eq!(
+        user_references([text], /*select_linked_skills*/ true),
+        direct
+    );
+    assert_eq!(
+        scan_references(text, ReferenceScan::Nested(ReferenceFormat::Markdown)),
+        [
+            "$after_escape",
+            "@file",
+            "mchanges:blue1",
+            "$plain/references/test.md#L3"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn nested_skill_examples_do_not_produce_acquisition_results() {
+    let (directory, session, step) = tests::fixture().await;
+    let guide = r#"`... $example ...`
+
+    $indented
+
+```sh
+"$quoted"
+@child.txt
+```
+$missing"#;
+    std::fs::write(directory.path().join("guide.MD"), guide).unwrap();
+    std::fs::write(
+        directory.path().join("child.txt"),
+        "@leaf.md @state.JsOn#L3",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("leaf.md"), "`$too_deep`").unwrap();
+    std::fs::write(
+        directory.path().join("state.JsOn"),
+        "{\n    \"skills\": [\n        \"$deep\"\n    ]\n}",
+    )
+    .unwrap();
+    let mut outcomes = Vec::new();
+    let acquired = acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@guide.MD".to_owned()],
+        },
+        &CancellationToken::new(),
+        Some(&mut outcomes),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    assert!(acquired.contains(guide));
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|source| (source.reference.as_str(), source.success))
+            .collect::<Vec<_>>(),
+        [
+            ("@guide.MD", true),
+            ("@child.txt", true),
+            ("$missing", false),
+            ("@leaf.md", true),
+            ("@state.JsOn#L3", true),
+            ("$deep", false),
+        ]
+    );
+}
+
+#[test]
 fn explicit_skill_sources_replace_only_the_matching_stock_prompt() {
     assert_eq!(
         message_skill_sources([r"Use $review and $review/references/a.md, not \$ignored"])

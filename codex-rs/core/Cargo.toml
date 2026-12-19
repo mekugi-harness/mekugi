@@ -96,6 +96,7 @@ indexmap = { workspace = true }
 ignore = { workspace = true }
 libc = { workspace = true }
 once_cell = { workspace = true }
+pulldown-cmark = { workspace = true }
 rand = { workspace = true }
 regex-lite = { workspace = true }
 rmcp = { workspace = true, default-features = false, features = [

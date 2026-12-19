@@ -103,7 +103,9 @@ required files, including inside JSON state. Bare paths do not trigger reads. Th
 selected source counts as depth 1; depth 3 is the last acquired level. References
 resolve beside native source files, or from the workspace for managed skills.
 Skills can select a reference such as `name/references/guide.md` instead of the
-whole skill. Captured diffs and unselected lines do not expand references.
+whole skill. Inside selected text, skill mentions in Markdown code spans
+and code blocks stay literal. File and change references still expand there.
+Captured diffs and unselected lines do not expand references.
 
 Before the next model request, native reset acquires selected sources with the thread's
 permissions. Failed reads stay visible without blocking the others. Codex supplies

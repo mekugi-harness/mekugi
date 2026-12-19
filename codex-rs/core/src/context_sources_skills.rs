@@ -8,6 +8,7 @@ use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::ManagedSkills;
 use codex_utils_path_uri::PathUri;
 
+use super::ReferenceFormat;
 use super::ResolvedSource;
 use super::SourceBody;
 use super::check_capacity;
@@ -128,9 +129,10 @@ impl<'a> SkillSources<'a> {
                 Ok(SourceBody {
                     text: String::from_utf8(bytes).map_err(|error| error.to_string())?,
                     relative_to: None,
-                    expand_references: reference.split_once('/').is_none_or(|(_, path)| {
-                        super::expands_references(path.rsplit('/').next().unwrap_or(path))
-                    }),
+                    reference_format: match reference.rsplit_once('/') {
+                        Some((_, name)) => ReferenceFormat::for_file(name),
+                        None => Some(ReferenceFormat::Markdown),
+                    },
                 })
             }
             None => match self.native_path(access, reference).await? {

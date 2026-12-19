@@ -318,7 +318,9 @@ git diff rust-v0.173.0 HEAD
   changing reload selections. Manual resets are cancellable and
   report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
-  sources through the same native acquisition path.
+  sources through the same native acquisition path. Nested skill mentions
+  in Markdown code spans and blocks stay literal. Direct skill selections
+  and other source references keep their usual behavior.
 - User prompts exceeding 256 bytes (when the turn has environments and is not a
   basic/Guardian source) are spilled natively at admission to
   `$SESSION_TMP/user_messages/` while retaining verbatim user text across
