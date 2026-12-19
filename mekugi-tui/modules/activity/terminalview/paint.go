@@ -522,7 +522,7 @@ func (b Block) verbColor(theme diffrender.Theme) string {
 
 func (p *Painter) blockRows(block Block, width int) []string {
 	if block.Figure != nil {
-		return figureRows(block.Figure, width)
+		return p.figureRows(block.Figure, width)
 	}
 	if block.EditOperation() && block.GroupHeader != "" {
 		return p.editGroupRow(block, width)

@@ -263,14 +263,11 @@ export function trendScale(values: number[]) {
   const start = lo / divisor,
     span = hi / divisor - start;
   const position = (v: number) => (span === 0 ? 0.5 : (v / divisor - start) / span);
-  const middle = start + span / 2;
-  const ticks = [...new Set([hi, middle * divisor, lo])];
-  const compact = ticks.map((v) => String(Number(v.toPrecision(4))));
+  const sum = lo + hi;
+  const middle = Number.isFinite(sum) ? sum / 2 : lo / 2 + hi / 2;
+  const ticks = [...new Set([hi, middle, lo])];
   return {
     position,
-    ticks: ticks.map((value, i) => ({
-      value,
-      label: new Set(compact).size === ticks.length ? compact[i] : String(value),
-    })),
+    ticks: ticks.map((value) => ({ value, label: String(value) })),
   };
 }

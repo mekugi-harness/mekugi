@@ -193,3 +193,15 @@ test("trend positions use the full measured range", () => {
   for (const values of [[1], [0, 0], [-4, -4]])
     assert.equal(trendScale(values).position(values[0]), 0.5);
 });
+
+test("close trend measurements label the plotted midpoint exactly", () => {
+  assert.equal(trendScale([1e100, 3e100]).ticks[1].label, "2e+100");
+  const { ticks } = trendScale([12.34, 12.37]);
+  assert.deepEqual(
+    ticks.map((tick) => tick.label),
+    ["12.37", "12.355", "12.34"],
+  );
+  for (const { value, label } of ticks) {
+    assert.equal(Number(label), value);
+  }
+});

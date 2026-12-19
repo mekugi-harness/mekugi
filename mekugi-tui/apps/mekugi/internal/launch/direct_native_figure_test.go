@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
 )
@@ -26,8 +28,8 @@ func TestFormatDirectFigureBarAndTable(t *testing.T) {
 		}
 	}
 	piped := formatDirectFigure(`{"version":1,"type":"table","title":"Pipes","columns":["Expr","Val"],"rows":[["a|b",1]]}`)
-	if !strings.Contains(strings.Join(strings.Fields(piped), " "), `| a\|b | 1 |`) {
-		t.Fatalf("expected escaped pipe in table cell, got:\n%s", piped)
+	if !strings.Contains(strings.Join(strings.Fields(piped), " "), `| a|b | 1 |`) {
+		t.Fatalf("expected literal pipe in table cell, got:\n%s", piped)
 	}
 }
 
@@ -161,6 +163,46 @@ func TestFigureTranscriptReflow(t *testing.T) {
 		text := body.String()
 		if !strings.Contains(text, "-10") || !strings.Contains(text, label) || !strings.Contains(text, strings.Repeat("x", 130)) {
 			t.Fatalf("%d: %q", width, text)
+		}
+	}
+}
+
+func TestFigureTranscriptCopyWrappedCell(t *testing.T) {
+	const value = "first東京|second and thirdEND"
+	entry := projectedFigure(fmt.Sprintf(`{"type":"table","columns":["Name","Count"],"rows":[[%q,987]]}`, value))
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
+	for _, width := range []int{26, 20} {
+		run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
+		surface := terminalsession.Surface{Rect: terminalsession.Rect{W: width, H: len(run.Lines)}}
+		var startX, startY, endX, endY int
+		for y, line := range run.Lines {
+			row, spans := terminalui.ExtractCopy(line)
+			surface.Rows = append(surface.Rows, row)
+			surface.CopySource = append(surface.CopySource, spans)
+			plain := ansi.Strip(row)
+			if before, _, ok := strings.Cut(plain, "first"); ok {
+				startX, startY = ansi.StringWidth(before), y
+			}
+			if before, _, ok := strings.Cut(plain, "END"); ok {
+				endX, endY = ansi.StringWidth(before)+2, y
+			}
+		}
+		if startY == 0 || endY <= startY {
+			t.Fatalf("expected wrapped value at %d: %q", width, surface.Rows)
+		}
+		selection := terminalsession.NewSelection(surface, startX, startY)
+		selection.Move(endX, endY, true)
+		if got := selection.Text(); got != value {
+			t.Errorf("%d: copied %q, want %q", width, got, value)
+		}
+		// The table serializer escapes the pipe only when copying multiple cells.
+		table := terminalsession.NewSelection(surface, 0, 2)
+		table.Move(width-1, len(surface.Rows)-1, true)
+		want := "| Name | Count |\n| --- | --- |\n| first東京\\|second and thirdEND | 987 |"
+		if got := table.Text(); got != want {
+			t.Errorf("%d: copied table %q, want %q", width, got, want)
 		}
 	}
 }
