@@ -34,7 +34,8 @@ const HELPERS: &[(&str, &str)] = &[
     ),
     (
         "mchanges",
-        "Review retained edits, not Git. Shell calls create no IDs. Use `mchanges \
+        "Review retained edits, not Git. Tracked shell edits can have IDs \
+         after the command exits. Use `mchanges \
          --list` to find your IDs or `mchanges ID[..ID] ... [PATH ...]` for a \
          composed diff. Handoffs need explicit IDs or same-agent ranges and scope. \
          `--summary` shows file statuses; `--history` shows individual attempts. \
