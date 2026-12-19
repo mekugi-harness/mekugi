@@ -38,6 +38,7 @@ func (c *nativeClient) clientForConnection(connection nativeSessionConnection) *
 }
 
 func (c *nativeClient) displayThread(thread sessionpresentation.Thread) {
+	c.reloadChild = ""
 	c.enqueue(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{Version: c.event.Frame.View.Version, Thread: thread}}, nil, nil)
 }
 

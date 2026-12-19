@@ -198,6 +198,10 @@ func (in FrameInput) Dispatch(state *Interaction, event Input) iter.Seq[InputEff
 				in.Live.NextBatch(in.Main.session.Displayed.Caller)
 			case "r":
 				in.Live.ScrollBatch(in.Main.session.Displayed.Caller, 'r')
+			case "R":
+				if !in.Playback && in.Main != nil && !in.Main.Menu.Modal() {
+					yield(InputEffect{Command: new("/reload")})
+				}
 			default:
 				in.Resize(key)
 			}

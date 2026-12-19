@@ -31,7 +31,7 @@ import (
 
 // runNativeClient attaches a renderer to server-owned execution. Closing this
 // client releases its view without canceling the admitted runtime.
-func runNativeClient(ctx context.Context, socket string, routerArgs, args []string, stdin, stdout *os.File) error {
+func runNativeClient(ctx context.Context, socket string, routerArgs, args []string, stdin, stdout *os.File, state *reloadState) error {
 	reloadNotice := takeReloadNotice()
 	launch, err := appServerArgs(expandReasoningShortcuts(args))
 	if err != nil {
@@ -69,29 +69,36 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	if err != nil {
 		return err
 	}
-	connection, err := openDirectNativeConnection(ctx, socket, workspace, routerArgs, args, launch.resume, profile)
+	opts := launch.nativeOptions(socket, workspace, routerArgs, args, profile, options)
+	connection, err := newDirectNativeConnection(ctx, opts, state.attachment(launch.resume))
 	if err != nil {
 		return err
 	}
 	defer connection.Close()
 	terminal := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
 	terminal.Faint = faint
-	notice := staleNotice
-	if reloadNotice != "" {
-		notice = strings.Join(slices.DeleteFunc([]string{reloadNotice, staleNotice}, func(s string) bool { return s == "" }), " · ")
+	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, ownedImages: make(map[string]bool)}
+	if state != nil {
+		state.install(ctx, c, connection)
+		state.printRemaining(stdout)
+		reloadNotice = reloadNotices(reloadNotice, state.warning)
 	}
-	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: notice}
+	c.notice = reloadNotices(reloadNotice, staleNotice)
 	err = c.run(ctx, stdin, stdout)
 	c = c.runtime.active
 	if diagnostic := c.event.Frame.Facts.Diagnostics; diagnostic != "" {
 		fmt.Fprintln(stdout, textsanitize.Safe(diagnostic, false))
 	}
-	if c.editor("main").Text != "" {
-		fmt.Fprintln(stdout, "Unsent draft:\n"+textsanitize.Safe(c.editor("main").Text, false))
+	reloading := c.reload != nil && err == nil
+	var side *composer.Editor
+	if reloading {
+		side = c.editors["side:"+c.reload.Side]
+	} else {
+		printUnsentDraft(stdout, "", c.editor("main").Text)
 	}
 	var retained []string
 	for identity, editor := range c.runtime.editors {
-		if editor != c.editor("main") && editor.Text != "" {
+		if editor != c.editor("main") && editor != side && editor.Text != "" {
 			retained = append(retained, "Unsent draft (session "+identity[1]+"):\n"+editor.Text)
 		}
 	}
@@ -112,15 +119,19 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 		}
 		fmt.Fprintln(stdout, "Submission outcome unknown ("+textsanitize.Safe(origin, false)+"); not automatically resent:\n"+textsanitize.Safe(draft.Text, false))
 	}
-	if c.reload && err == nil {
+	if reloading {
 		// The server counts this client as a connection until it closes.
 		_ = connection.Close()
 		fmt.Fprintln(stdout, "Reloading Mekugi…")
 		argv := append(appServerResumeArgv(os.Args[0], routerArgs, args), "resume", c.event.Frame.View.Main.ID)
-		return &nativeReload{argv: argv, notice: reloadNativeServer(ctx, socket)}
+		return &nativeReload{argv: argv, notice: reloadNativeServer(ctx, socket), state: c.reload}
 	}
 	facts := c.event.Frame.Facts
 	return errors.Join(err, writeExitSummary(binding.TokenUsage(facts.Usage), facts.Archived, c.event.Frame.View.Main.ID, appServerResumeArgv(os.Args[0], routerArgs, args), facts.DebugDirectory, stdout, term.IsTerminal(int(stdout.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"))
+}
+
+func reloadNotices(notices ...string) string {
+	return strings.Join(slices.DeleteFunc(notices, func(s string) bool { return s == "" }), " · ")
 }
 
 type nativeUnknownInput struct {
@@ -202,7 +213,8 @@ type nativeClient struct {
 	restoration            *nativeRestoredEffect
 	quit, dirty, hydrating bool
 	// reload replaces the process with a fresh launch of Main once quit ends the loop.
-	reload bool
+	reload      *reloadState
+	reloadChild string
 }
 
 func (c *nativeClient) editor(key string) *composer.Editor {

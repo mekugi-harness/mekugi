@@ -44,6 +44,7 @@ type nativeSessionConnection interface {
 	requestPrediction(thread, turn string)
 	Reconnect(ctx context.Context) (nativeSessionConnection, error)
 	replacedDraftThread() string
+	reloadSide() (string, string)
 	Close() error
 }
 
@@ -361,33 +362,24 @@ type directNativeConnection struct {
 	effects             []sessionapi.NativeEffect
 }
 
-func openDirectNativeConnection(ctx context.Context, socket, workspace string, routerArgs, args []string, resume, profile string) (*directNativeConnection, error) {
-	parsedRouter, err := launchoptions.Parse(routerArgs)
-	if err != nil {
-		return nil, err
-	}
-	launch, err := appServerArgs(expandReasoningShortcuts(args))
-	if err != nil {
-		return nil, err
-	}
+func (launch appServerLaunch) nativeOptions(socket, workspace string, routerArgs, args []string, profile string, options launchoptions.Config) directNativeOptions {
 	if launch.cwd != "" {
 		workspace = resolveLaunchPath(workspace, launch.cwd)
 		launch.cwd = workspace
 	}
-	opts := directNativeOptions{
+	return directNativeOptions{
 		socket:                socket,
 		workspace:             workspace,
 		launchCwd:             launch.cwd,
 		launchAddDirs:         launch.addDirs,
 		routerArgs:            slices.Clone(routerArgs),
 		args:                  slices.Clone(args),
-		resume:                resume,
+		resume:                launch.resume,
 		profile:               profile,
-		requireCustomProvider: parsedRouter.RequireCustomProvider,
+		requireCustomProvider: options.RequireCustomProvider,
 		yolo:                  launch.yolo,
 		configArgs:            nativeAppServerArgs(launch.args),
 	}
-	return newDirectNativeConnection(ctx, opts, nil)
 }
 
 func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, restore *directReconnectState) (*directNativeConnection, error) {

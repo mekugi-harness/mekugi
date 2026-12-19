@@ -113,7 +113,9 @@ func (r *nativeClientRuntime) start(c *nativeClient, stdout io.Writer) {
 	c.ctx, c.stop = context.WithCancel(r.ctx)
 	c.runtime = r
 	c.notifications.out, c.notifications.focused = stdout, true
-	c.ownedImages = make(map[string]bool)
+	if c.ownedImages == nil {
+		c.ownedImages = make(map[string]bool)
+	}
 	c.readStream(c.connection)
 }
 
@@ -242,7 +244,10 @@ func (r *nativeClientRuntime) settle() {
 			continue
 		}
 		version := c.event.Frame.View.Version
-		settled := call.discard || call.err != nil || version.Attachment == call.result.Version.Attachment && version.Revision >= call.result.Version.Revision
+		// A failed interrupt can still transfer queued drafts. Wait for the
+		// frame carrying them before allowing reload to retire this client.
+		settled := call.discard || call.err != nil && !call.restoresWaiting() ||
+			version.Attachment == call.result.Version.Attachment && version.Revision >= call.result.Version.Revision
 		if call.operation.Output != nil && call.err == nil && !call.hydrated && !call.discard {
 			// Only a delivered catch-up marker permits read reacquisition. Read
 			// one unresolved identity at a time so a large batch cannot repeatedly
@@ -306,6 +311,9 @@ func (c *nativeClient) retire() {
 
 func (r *nativeClientRuntime) close() {
 	r.active.retire()
+	if state := r.active.reload; state != nil {
+		state.capture(r.active)
+	}
 	for path := range r.active.ownedImages {
 		_ = os.Remove(path)
 	}

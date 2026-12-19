@@ -47,6 +47,7 @@ func Keybindings(theme diffrender.Theme, width, height int) []string {
 			{"ctrl+b q", "Approvals, then questions"},
 			{"ctrl+b !", "Error details"},
 			{"ctrl+b p", "Presets"},
+			{"ctrl+b R", "Reload and keep drafts"},
 			{"ctrl+b ← / →", "Resize panes"},
 		}},
 		{"Transcript", [][2]string{

@@ -23,6 +23,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
+	launchoptions "github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch/options"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -36,6 +37,19 @@ import (
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 )
+
+func openDirectNativeConnection(ctx context.Context, socket, workspace string, routerArgs, args []string, resume, profile string) (*directNativeConnection, error) {
+	options, err := launchoptions.Parse(routerArgs)
+	if err != nil {
+		return nil, err
+	}
+	launch, err := appServerArgs(expandReasoningShortcuts(args))
+	if err != nil {
+		return nil, err
+	}
+	launch.resume = resume
+	return newDirectNativeConnection(ctx, launch.nativeOptions(socket, workspace, routerArgs, args, profile, options), nil)
+}
 
 type mockNativeAppServer struct {
 	mu           sync.Mutex

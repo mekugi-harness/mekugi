@@ -228,6 +228,9 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 				return
 			}
 		case effect.Command != nil:
+			if *effect.Command == "/reload" && c.requestReload(nil) {
+				return
+			}
 			c.enqueue(sessionapi.NativeOperation{Command: effect.Command}, nil, nil)
 		case effect.Display != nil:
 			c.displayThread(effect.Display.Thread)
@@ -508,9 +511,7 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 			c.quit = true
 			return
 		case "/reload":
-			if c.event.Frame.View.Main.ID != "" {
-				editor.Take()
-				c.quit, c.reload = true, true
+			if c.requestReload(editor) {
 				return
 			}
 		case "/quit":
@@ -569,6 +570,33 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 	}
 	c.enqueue(sessionapi.NativeOperation{Composer: &sessionapi.NativeComposerInput{Intent: intent, Draft: value, Consumed: after != nil}}, nil, after)
 	c.refresh(time.Now())
+}
+
+func (call *nativeClientCall) restoresWaiting() bool {
+	if call == nil {
+		return false
+	}
+	op := call.operation
+	return op.Interrupt != nil && op.Interrupt.Mode == sessioncontrol.RestoreWaiting ||
+		op.Composer != nil && op.Composer.Intent.Operation == sessionpresentation.RestoreWaiting
+}
+
+func (c *nativeClient) requestReload(command *composer.Editor) bool {
+	if c.event.Frame.View.Main.ID == "" {
+		return false
+	}
+	if c.clipboardPending || c.restoration != nil ||
+		slices.ContainsFunc(c.requests[:], (*nativeClientCall).restoresWaiting) ||
+		slices.ContainsFunc(c.calls, (*nativeClientCall).restoresWaiting) {
+		c.notice = "Wait for draft text and images to finish loading, then reload again"
+		c.refresh(time.Now())
+		return true
+	}
+	if command != nil {
+		command.Take()
+	}
+	c.quit, c.reload = true, new(reloadState)
+	return true
 }
 
 func (c *nativeClient) requestTerminalExit() {

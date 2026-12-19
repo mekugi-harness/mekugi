@@ -40,7 +40,8 @@ func (c *nativeClient) accept(event sessionapi.NativeEvent) {
 	previousMenu := c.event.Frame.View.Menu
 	previousStream := c.event.Attachment
 	previous := c.event.Frame.View.Main.ID
-	if c.event.Frame.View.Info.Workspace != event.Frame.View.Info.Workspace {
+	workspace := c.event.Frame.View.Info.Workspace
+	if workspace != event.Frame.View.Info.Workspace {
 		c.preferenceReady = false
 	}
 	if c.event.Attachment != event.Attachment || c.event.Frame.View.Version.Attachment != event.Frame.View.Version.Attachment {
@@ -60,9 +61,22 @@ func (c *nativeClient) accept(event sessionapi.NativeEvent) {
 	c.reconcilePromptEditors(&event.Frame)
 	c.prompts.update(&event.Frame)
 	c.event = event
-	if c.runtime != nil && previous == "" && event.Frame.View.Main.ID != "" && c.editors["main"] != nil {
-		c.runtime.editors[[2]string{event.Frame.View.Info.Workspace, event.Frame.View.Main.ID}] = c.editors["main"]
+	// The local Main editor survives an in-place /resume or /clear. Keep
+	// its runtime identity current so reconnect and reload find the same draft.
+	if v := event.Frame.View; c.runtime != nil && v.Main.ID != "" && (previous != v.Main.ID || workspace != v.Info.Workspace) {
+		if editor := c.editors["main"]; editor != nil {
+			delete(c.runtime.editors, [2]string{workspace, previous})
+			c.runtime.editors[[2]string{v.Info.Workspace, v.Main.ID}] = editor
+		}
+		if editor := c.editors["side:"+v.SideThread.ID]; editor != nil {
+			delete(c.runtime.editors, [2]string{workspace, v.SideThread.ID})
+			c.runtime.editors[[2]string{v.Info.Workspace, v.SideThread.ID}] = editor
+		}
 	}
+	if previous != "" && previous != event.Frame.View.Main.ID {
+		c.reloadChild = ""
+	}
+	c.restoreReloadChild()
 	if call := c.request(nativeObservationCall); call != nil && call.operation.Output != nil {
 		output := event.Frame.MainOutput
 		if call.operation.Output.Agent {

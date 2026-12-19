@@ -34,7 +34,7 @@ func runWrap(routerArgs, args []string) int {
 	code, err := wrapCodex(ctx, routerArgs, args)
 	if reload, ok := errors.AsType[*nativeReload](err); ok {
 		stop()
-		code, err = 1, reload.exec()
+		code, err = 1, reload.exec(os.Stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mekugi:", err)
@@ -43,6 +43,8 @@ func runWrap(routerArgs, args []string) int {
 }
 
 func wrapCodex(ctx context.Context, routerArgs, args []string) (code int, runErr error) {
+	state := takeReloadState()
+	defer state.printRemaining(os.Stderr)
 	if headlessArgs, ok := headlessCommand(args); ok {
 		return runHeadless(ctx, routerArgs, headlessArgs, os.Stdin, os.Stdout)
 	}
@@ -55,7 +57,7 @@ func wrapCodex(ctx context.Context, routerArgs, args []string) (code int, runErr
 			return 1, err
 		}
 		defer func() { runErr = errors.Join(runErr, stopProfiling()) }()
-		err = runNativeClient(ctx, "", routerArgs, args, os.Stdin, os.Stdout)
+		err = runNativeClient(ctx, "", routerArgs, args, os.Stdin, os.Stdout, state)
 		if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); ok {
 			return outcome.Code, err
 		}

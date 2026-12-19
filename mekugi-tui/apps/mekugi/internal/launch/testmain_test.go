@@ -26,6 +26,9 @@ func listenPrivateUnix(path string) (net.Listener, error) {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("MEKUGI_RELOAD_PTY_TEST") == "1" {
+		runReloadPTYFixture()
+	}
 	if os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
 		runLifecycleServerFixture()
 	}

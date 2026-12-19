@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"syscall"
@@ -24,15 +25,27 @@ const (
 type nativeReload struct {
 	argv   []string
 	notice string
+	state  *reloadState
 }
 
 func (r *nativeReload) Error() string { return "reload " + shellCommandString(r.argv[0], r.argv[1:]) }
 
 // exec returns only when the replacement could not start.
-func (r *nativeReload) exec() error {
+func (r *nativeReload) exec(stdout io.Writer) error {
+	defer r.state.printRemaining(stdout)
 	path, err := exec.LookPath(r.argv[0])
 	if err == nil {
 		env := os.Environ()
+		if r.state != nil && !r.state.empty() {
+			file, saveErr := r.state.save()
+			if saveErr != nil {
+				r.state.printRemaining(stdout)
+				r.notice = reloadNotices(r.notice, "Could not save drafts and view for reload")
+			} else {
+				defer os.Remove(file)
+				env = append(env, reloadStateEnv+"="+file)
+			}
+		}
 		if r.notice != "" {
 			env = append(env, reloadNoticeEnv+"="+r.notice)
 		}

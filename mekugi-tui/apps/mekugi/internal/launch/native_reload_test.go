@@ -98,15 +98,15 @@ func TestReloadCommandEndsTheTerminalForReloadOnlyWithAThread(t *testing.T) {
 	}
 
 	submit("/reload")
-	if client.quit || client.reload {
-		t.Fatalf("reload without a thread ended the terminal: quit=%v reload=%v", client.quit, client.reload)
+	if client.quit || client.reload != nil {
+		t.Fatalf("reload without a thread ended the terminal: quit=%v reload=%v", client.quit, client.reload != nil)
 	}
 
 	client.accept(awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool { return event.Frame.View.Main.ID != "" }))
 	client.editor("main").Take()
 	submit("/reload")
-	if !client.quit || !client.reload || client.editor("main").Text != "" {
-		t.Fatalf("reload with a thread: quit=%v reload=%v draft=%q", client.quit, client.reload, client.editor("main").Text)
+	if !client.quit || client.reload == nil || client.editor("main").Text != "" {
+		t.Fatalf("reload with a thread: quit=%v reload=%v draft=%q", client.quit, client.reload != nil, client.editor("main").Text)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestReloadNoticeIsConsumedOnce(t *testing.T) {
 
 func TestReloadExecFailureNamesTheResumeCommand(t *testing.T) {
 	reload := &nativeReload{argv: []string{filepath.Join(t.TempDir(), "missing-mekugi"), "codex", "resume", "thr-1"}}
-	err := reload.exec()
+	err := reload.exec(os.Stdout)
 	if err == nil || !strings.Contains(err.Error(), "missing-mekugi codex resume thr-1") {
 		t.Fatalf("exec error = %v, want the resume command", err)
 	}

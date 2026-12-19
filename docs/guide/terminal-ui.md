@@ -36,6 +36,7 @@ A notice above the composer offers `[details]` when it hides text and `[×]` to 
 | Resize Main/Diff split | Drag its divider, or `Ctrl-B`, then Left/Right; repeat arrows within 500 ms without another prefix |
 | Resize Diff navigator | `Ctrl-B`, then `[` / `]` |
 | Browse displayed transcript | `Ctrl-B`, then PageUp / PageDown |
+| Reload and keep drafts | `Ctrl-B`, then `Shift-R` |
 
 Consecutive transcript events in the same non-default working directory share
 an `In <directory>` heading. It stays at the top while its events are still
@@ -134,11 +135,15 @@ native session naming, and
   If `/quit` or Ctrl-C can’t check what’s running, choose **Stay attached**
   or **Detach**. Detaching leaves any work running. Esc keeps the terminal
   attached. `/detach` always leaves without prompting or stopping work.
-- `/reload` restarts the terminal by running the same `mekugi` command
-  again, so it picks up an updated install, and resumes Main. If the app-server becomes idle within 500 ms after the terminal
-  leaves, it restarts too; otherwise it keeps running any work, and the
-  reloaded terminal says that only the UI reloaded and why. Unsent drafts from
-  other threads are printed before the reload, as on exit.
+- `/reload` restarts `mekugi` with the same options to pick up an updated
+  install and resume Main. Press `Ctrl-B`, then `Shift-R` to reload while
+  editing a draft or reading a delegate. Reload restores your Main and open
+  One-off drafts, including attachments and caret positions, without sending
+  them. It returns to the delegate you were reading if still available.
+  If a draft can’t be restored, Mekugi prints any recoverable text or shows
+  a warning. A managed app-server that supports idle restarts also restarts
+  if it becomes idle within 500 ms after the terminal leaves. Otherwise work
+  continues and the terminal explains why only the UI reloaded.
   If the native connection drops, the terminal shows **Reconnecting…**
   while it tries to resume your open threads. It does not resend input whose
   outcome is unknown. If recovery fails, use `--resume` to reattach to live

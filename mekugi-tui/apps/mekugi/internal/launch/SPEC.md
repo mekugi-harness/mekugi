@@ -77,9 +77,20 @@ The shared-daemon client does not add these interactive flags:
   after its turn) offers Continue in background vs Stop; `/detach` leaves execution running. Exit
   restores the terminal and prints unsent notices, cumulative Main token usage, and a
   `resume` command when the thread can be resumed.
-- `/reload` (Main thread required) exits like `/detach`, prints unsent notices, then waits up to
-  500 ms for the managed daemon to become idle and restarts it through the conditional idle drain.
-  It then execs the original invocation name (`os.Args[0]`, searched on `PATH` when bare) with the
-  preserved options and `resume <Main>`. A busy,
-  external, or legacy daemon keeps running; the replacement UI shows a UI-only notice passed
-  through `MEKUGI_RELOAD_NOTICE`, which it removes before starting anything.
+- `/reload` or `Ctrl-B` then `Shift-R` requires Main. The shortcut also works
+  while editing a draft or reading a delegate. Defer reload while waiting
+  messages or images are being restored. Detach and wait up to 500 ms for
+  the managed daemon to become idle. Restart it through the conditional idle
+  drain. Then exec the original invocation name (`os.Args[0]`, searched on
+  `PATH` when bare) with the preserved options and `resume <Main>`. A busy,
+  external, or legacy daemon keeps running. The replacement UI shows a
+  UI-only notice passed through `MEKUGI_RELOAD_NOTICE`, which it removes
+  before starting anything.
+- Reload transfers Main and open One-off drafts, the One-off fork and its
+  first turn ID, and the displayed thread via a private 0600 temporary file.
+  The replacement consumes `MEKUGI_RELOAD_STATE_FILE` and unlinks the file
+  before server startup. Match the resumed Main and workspace, and resolve
+  the displayed delegate against the current family. Preserve editable
+  attachments and caret positions. Never resubmit input or append transferred
+  drafts to history. Report uncertain sends separately. On failure, print
+  recoverable drafts and warn about lost state.

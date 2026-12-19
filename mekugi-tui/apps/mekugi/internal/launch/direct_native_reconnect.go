@@ -18,6 +18,7 @@ import (
 )
 
 type directReconnectState struct {
+	reloadWorkspace                                        string
 	unsubmittedStart                                       map[string]any
 	draftPermissions                                       directDraftPermissions
 	liveChildren                                           map[string]string
@@ -147,7 +148,14 @@ func (c *directNativeConnection) recoverAttachment(ctx context.Context, state di
 	go func() {
 		err := c.recoverThreads(ctx, state)
 		if err == nil && c.mainThread == state.main {
-			err = c.restoreAttachment(ctx, state)
+			switch state.reloadWorkspace {
+			case "":
+				err = c.restoreAttachment(ctx, state)
+			case c.workspace:
+				// A lost One-off must not prevent Main from opening. The
+				// terminal reports an absent slot and prints its draft.
+				_ = c.restoreAttachment(ctx, state)
+			}
 		}
 		done <- err
 	}()
@@ -178,8 +186,9 @@ func (c *directNativeConnection) recoverAttachment(ctx context.Context, state di
 }
 
 func (c *directNativeConnection) recoverThreads(ctx context.Context, state directReconnectState) error {
-	if state.main == "" {
-		return c.bootstrap(ctx) // startup resume picker, no selected thread
+	if state.main == "" || state.reloadWorkspace != "" {
+		// A reload is a fresh launch with the original invocation overrides.
+		return c.bootstrap(ctx)
 	}
 	err := c.resumeWithOwners(ctx, state.main, state.parent, c.attachResumedThread)
 	if err != nil {
@@ -242,6 +251,9 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 		if err := c.wire.Call(ctx, "thread/resume", c.resumeParams(id), &resp); err != nil {
 			return fmt.Errorf("resume native thread %s: %w", id, err)
 		}
+		if resp.Thread.ID != id || (id == state.side && resp.Thread.ThreadSource != "" && resp.Thread.ThreadSource != "mekugi_side") {
+			return fmt.Errorf("unexpected native thread while resuming %s", id)
+		}
 		c.mu.Lock()
 		turns := resp.Thread.Turns
 		if id == state.side {
@@ -249,13 +261,15 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 			c.rememberEffortBeforePersistentLocked(id, resp.ReasoningEffort)
 			c.threadCallers[id] = sessionpresentation.SideCaller
 			c.sideFirstTurn = state.sideFirstTurn
-			if first := slices.IndexFunc(turns, func(t directWireTurn) bool { return t.ID == state.sideFirstTurn }); first >= 0 {
+			// A fork includes Main's earlier turns. Only a confirmed
+			// boundary can expose its own transcript.
+			first := slices.IndexFunc(turns, func(t directWireTurn) bool { return t.ID == state.sideFirstTurn })
+			if state.sideFirstTurn == "" || first < 0 {
+				turns = nil
+			} else {
 				turns = turns[first:]
 			}
 			if len(turns) != 0 {
-				if c.sideFirstTurn == "" {
-					c.sideFirstTurn = turns[0].ID
-				}
 				last := turns[len(turns)-1]
 				if last.Status == "inProgress" {
 					c.setActiveInputTurnLocked(id, last.ID, last.StartedAt)

@@ -160,7 +160,7 @@ func (c *nativeClient) flushNativeView() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if text := c.editor("main").Text; text != "" {
+	if text := c.editor("main").Text; text != "" && c.reload == nil {
 		if _, err := c.connection.Send(ctx, c.event.Target(), sessionapi.NativeOperation{SaveDraft: &text}); err != nil {
 			c.notice = err.Error()
 		}
