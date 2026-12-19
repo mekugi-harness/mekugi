@@ -1429,6 +1429,11 @@ function trimHooks(hooks: HookRecord[]): HookRecord[] {
   });
 }
 
+type SavedFileListener = {
+  needsCheck(): boolean;
+  saved(path: string, sequence?: number): void;
+};
+
 export class Stream {
   session = $state.raw<Session | undefined>();
   input = $state.raw<Input | undefined>();
@@ -1516,7 +1521,7 @@ export class Stream {
   #hookSeq = 0;
   #reviewRevision = 0;
   #reviewSequence = 0;
-  #savedFile?: (path: string, sequence?: number) => void;
+  #savedFile?: SavedFileListener;
   #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
   #editReceipts = new SvelteMap<string, Value[]>();
@@ -2170,7 +2175,7 @@ export class Stream {
     }
   }
 
-  onSavedFile(listener: (path: string, sequence?: number) => void): () => void {
+  onSavedFile(listener: SavedFileListener): () => void {
     this.#savedFile = listener;
     return () => {
       if (this.#savedFile === listener) this.#savedFile = undefined;
@@ -2181,19 +2186,22 @@ export class Stream {
     const paths = overview.filePaths ?? [];
     // Hydration establishes a baseline. A newly started thread may receive
     // its first review through thread/changes/updated.
-    const notify = (this.review || this.#changesRefreshToken) && this.#savedFile;
+    const listener =
+      (this.review || this.#changesRefreshToken) && this.#savedFile?.needsCheck()
+        ? this.#savedFile
+        : undefined;
     const previous = this.#reviewSequence;
     const fresh = new Map<string, number>();
     for (const origin of response.changes) {
       if (origin.sequence > previous) {
         this.#reviewSequence = Math.max(this.#reviewSequence, origin.sequence);
-        if (notify) {
+        if (listener) {
           for (const path of origin.paths)
             fresh.set(resolveCommandPath(path, origin.workspace), origin.sequence);
         }
       }
     }
-    if (notify) {
+    if (listener) {
       // The first page lists every composed path, even with the inspector closed.
       // New captures can recreate a file already in that list.
       const known = new Set(this.reviewOverview.filePaths);
@@ -2202,7 +2210,7 @@ export class Stream {
       );
       for (const path of paths) {
         if (!deleted.has(path) && (!known.has(path) || fresh.has(path)))
-          notify(path, fresh.get(path));
+          listener.saved(path, fresh.get(path));
       }
     }
     this.reviewOverview = {
@@ -2321,7 +2329,8 @@ export class Stream {
           const key = previewId(id, origin.turnId, origin.itemId);
           const command = targetKinds.get(key);
           if (command === undefined) continue;
-          if (replace && file.status !== "D") this.#savedFile?.(file.absolutePath, origin.sequence);
+          if (replace && file.status !== "D")
+            this.#savedFile?.saved(file.absolutePath, origin.sequence);
           let rows = receipts.get(key);
           if (!rows) receipts.set(key, (rows = []));
           rows.push({
@@ -2822,7 +2831,7 @@ export class Stream {
           for (const { path, kind } of item.changes) {
             if (kind.type === "delete") continue;
             const target = kind.type === "update" && kind.move_path ? kind.move_path : path;
-            this.#savedFile?.(resolveCommandPath(target, this.session?.workspace));
+            this.#savedFile?.saved(resolveCommandPath(target, this.session?.workspace));
           }
         }
         if (

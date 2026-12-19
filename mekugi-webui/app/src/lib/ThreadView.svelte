@@ -332,7 +332,12 @@
         for (const path of paths) if (!inFlight.has(path)) enqueue(path);
       },
       watch(path: string) {
-        if (!candidates.size) unsubscribe = active.onSavedFile(saved);
+        if (!candidates.size) {
+          unsubscribe = active.onSavedFile({
+            needsCheck: () => missing.size > 0 || inFlight.size > 0,
+            saved,
+          });
+        }
         const key = resolveCommandPath(path, workspace);
         let candidate = candidates.get(key);
         if (!candidate) candidates.set(key, (candidate = { paths: new Map() }));
