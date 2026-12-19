@@ -919,7 +919,7 @@ async fn token_budget_mid_turn_auto_compaction_resets_before_active_follow_up(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "get_context_remaining", "{}"),
+                ev_custom_tool_call(call_id, "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 9_500),
             ]),
             sse(vec![
@@ -996,11 +996,11 @@ async fn token_budget_mid_turn_auto_compaction_resets_before_active_follow_up(
         "an explicit token-budget config must not enable model-owned fallback"
     );
     assert!(
-        !requests[1].input().iter().any(|item| {
-            item.get("type").and_then(Value::as_str) == Some("function_call_output")
-                && item.get("call_id").and_then(Value::as_str) == Some(call_id)
-        }),
-        "fresh token-budget windows should drop active tool output with the prior history"
+        requests[1]
+            .input()
+            .iter()
+            .all(|item| item["call_id"] != call_id),
+        "fresh token-budget windows should drop the exec call and its output"
     );
 
     let initial_token_budget = token_budget_contexts(&requests[0]);
