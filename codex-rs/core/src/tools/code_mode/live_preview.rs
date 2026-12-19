@@ -10,9 +10,11 @@ use std::time::Duration;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::grpc::StoredValuesSnapshot;
 use codex_code_mode::host::PREVIEW_TIMEOUT;
+use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::FileChange;
 use codex_protocol::protocol::PatchApplyUpdatedEvent;
+use codex_tools::ToolName;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::future::Shared;
@@ -20,12 +22,15 @@ use tokio::time::Instant;
 use tokio::time::sleep_until;
 use tokio::time::timeout;
 use tokio::time::timeout_at;
+use tokio_util::sync::CancellationToken;
 
 use super::execute_handler::MAX_PREVIEW_SOURCE_BYTES;
 use super::preview_diff::changes_for_display;
 use super::preview_fs::Baseline;
 use super::preview_fs::Overlay;
+use super::preview_fs::PreviewChange;
 use super::preview_source::SourcePlanner;
+use super::preview_source::SourceState;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 
@@ -46,8 +51,62 @@ struct Draft {
     planner: SourcePlanner,
     next_batch: Option<Instant>,
     replay_window: Duration,
-    running: Option<BoxFuture<'static, Changes>>,
+    running: Option<BoxFuture<'static, Vec<PreviewChange>>>,
     visible: Changes,
+}
+
+impl Draft {
+    fn replay(
+        &self,
+        provider: &Arc<dyn CodeModeSessionProvider>,
+        program: Option<String>,
+    ) -> BoxFuture<'static, Vec<PreviewChange>> {
+        let provider = Arc::clone(provider);
+        let baseline = Arc::clone(&self.baseline);
+        let snapshot = self.snapshot.clone();
+        Box::pin(async move {
+            let Some(program) = program else {
+                return Vec::new();
+            };
+            let deadline = Instant::now() + PREVIEW_TIMEOUT;
+            let stored_values = snapshot.await;
+            let mut overlay = Overlay::new(baseline);
+            match timeout_at(
+                deadline,
+                provider.preview(program, stored_values, &mut overlay),
+            )
+            .await
+            {
+                Ok(Ok(())) => overlay.changes(),
+                _ => Vec::new(),
+            }
+        })
+    }
+
+    /// Flush a last unsampled suffix against the same snapshot. A repaired
+    /// prefix can never confirm a completed item or introduce a new target.
+    #[tracing::instrument(level = "debug", skip_all)]
+    async fn final_changes(
+        mut self,
+        provider: &Arc<dyn CodeModeSessionProvider>,
+        input: &str,
+    ) -> Changes {
+        if input.len() > MAX_PREVIEW_SOURCE_BYTES || !input.starts_with(&self.source) {
+            return Changes::new();
+        }
+        if self.next_batch.is_some() || input != self.source {
+            self.running = None;
+            let program = self.planner.plan(input);
+            self.running = Some(self.replay(provider, program));
+        }
+        if self.planner.state != SourceState::Complete {
+            return Changes::new();
+        }
+        match self.running {
+            Some(replay) => changes_for_display(replay.await, &self.visible, self.planner.state),
+            None => self.visible,
+        }
+    }
 }
 
 impl LiveFsPreview {
@@ -111,6 +170,49 @@ impl LiveFsPreview {
         }
     }
 
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub(crate) async fn finish(
+        &mut self,
+        session: &Session,
+        item: &ResponseItem,
+        cancellation: &CancellationToken,
+        preempt: &CancellationToken,
+    ) {
+        let Some(draft) = self.draft.take().filter(|draft| !draft.visible.is_empty()) else {
+            return;
+        };
+        let id = draft.call_id.clone();
+        let changes = match item {
+            ResponseItem::CustomToolCall {
+                call_id,
+                name,
+                namespace,
+                status,
+                input,
+                ..
+            } if *call_id == id
+                && status.as_deref().is_none_or(|status| status == "completed")
+                && super::is_exec_tool_name(&ToolName::new(namespace.clone(), name.as_str())) =>
+            {
+                // Bound the last observation on the dispatch path. On cancellation
+                // or a slow worker, dropping the replay closes its RPC.
+                tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => Changes::new(),
+                    () = preempt.cancelled() => Changes::new(),
+                    result = timeout(FRAME_INTERVAL * 2, draft.final_changes(&self.provider, input)) => result.unwrap_or_default(),
+                }
+            }
+            _ => Changes::new(),
+        };
+        let event = EventMsg::PatchApplyUpdated(PatchApplyUpdatedEvent {
+            call_id: id,
+            complete: !changes.is_empty(),
+            changes,
+        });
+        session.send_event(&self.step.turn, event).await;
+    }
+
     /// Cancel-safe at the provider receive boundary: timers, the in-flight
     /// evaluation, and its immutable baseline all live in the sampling loop.
     pub(crate) async fn next_frame(&mut self) -> EventMsg {
@@ -140,21 +242,10 @@ impl LiveFsPreview {
                         draft.replay_window = (draft.replay_window * 2).min(PREVIEW_TIMEOUT);
                     }
                     let program = draft.planner.plan(&draft.source);
-                    let provider = Arc::clone(&self.provider);
-                    let baseline = Arc::clone(&draft.baseline);
-                    let snapshot = draft.snapshot.clone();
-                    draft.running = Some(Box::pin(async move {
-                        let Some(program) = program else { return Changes::new() };
-                        let deadline = Instant::now() + PREVIEW_TIMEOUT;
-                        let stored_values = snapshot.await;
-                        let mut overlay = Overlay::new(baseline);
-                        match timeout_at(deadline, provider.preview(program, stored_values, &mut overlay)).await {
-                            Ok(Ok(())) => changes_for_display(overlay.changes()),
-                            _ => Changes::new(),
-                        }
-                    }));
+                    draft.running = Some(draft.replay(&self.provider, program));
                 }
-                changes = finished => {
+                entries = finished => {
+                    let changes = changes_for_display(entries, &draft.visible, draft.planner.state);
                     draft.running = None;
                     if let Some(deadline) = &mut draft.next_batch {
                         *deadline = (*deadline).min(Instant::now() + FRAME_INTERVAL);

@@ -18,6 +18,7 @@ use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::ThreadAwayModeAction;
 use codex_app_server_protocol::ThreadAwayModeParams;
 use codex_app_server_protocol::ThreadAwayModeResponse;
+use codex_app_server_protocol::ThreadChangesReadParams;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
@@ -2078,7 +2079,6 @@ async fn initialize_experimental(mcp: &mut TestAppServer) -> Result<()> {
 #[tokio::test]
 async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> {
     use codex_app_server_protocol::PatchApplyStatus;
-    use codex_app_server_protocol::ThreadChangesReadParams;
     use codex_app_server_protocol::ThreadChangesReadResponse;
 
     skip_if_remote!(Ok(()), "uses local paths outside the workspace");
@@ -2211,20 +2211,7 @@ async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> 
         live,
     );
 
-    let params = ThreadChangesReadParams {
-        thread_id: thread.id.clone(),
-        include_external: Some(true),
-        include_ephemeral: Some(true),
-        caller_thread_id: None,
-        item_id: None,
-        receipt_item_ids: None,
-        caller_counts_only: false,
-        per_capture: false,
-        catalog_only: false,
-        paths: None,
-        limit: Some(100),
-        cursor: None,
-    };
+    let params = changes_params(&thread.id);
     let receipts: ThreadChangesReadResponse = app
         .request(|request_id| ClientRequest::ThreadChangesRead {
             request_id,
@@ -2295,13 +2282,7 @@ async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> 
     Ok(())
 }
 
-#[tokio::test]
-async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()> {
-    use codex_app_server_protocol::ThreadChangesUpdatedNotification;
-
-    skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
-    let workspace = TempDir::new()?;
-    let root = workspace.path();
+fn init_capture_workspace(root: &std::path::Path) -> Result<()> {
     let init = std::process::Command::new("git")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -2313,6 +2294,240 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
         "{}",
         String::from_utf8_lossy(&init.stderr)
     );
+    Ok(())
+}
+
+fn changes_params(thread_id: &str) -> ThreadChangesReadParams {
+    ThreadChangesReadParams {
+        thread_id: thread_id.to_owned(),
+        include_external: Some(true),
+        include_ephemeral: Some(true),
+        caller_thread_id: None,
+        item_id: None,
+        receipt_item_ids: None,
+        caller_counts_only: false,
+        per_capture: false,
+        catalog_only: false,
+        paths: None,
+        limit: Some(100),
+        cursor: None,
+    }
+}
+
+#[tokio::test]
+async fn live_diff_settles_before_the_independent_fs_and_shell_receipts() -> Result<()> {
+    use codex_app_server_protocol::FileChangePatchUpdatedNotification;
+    use codex_app_server_protocol::PatchApplyStatus;
+    use codex_app_server_protocol::ThreadChangesReadResponse;
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+    use serde_json::json;
+
+    skip_if_remote!(Ok(()), "uses local Git capture and a gated provider");
+    let workspace = TempDir::new()?;
+    let root = workspace.path();
+    init_capture_workspace(root)?;
+    std::fs::write(root.join("snapshot.new"), "updated\n")?;
+    std::fs::write(root.join("once"), "old\n")?;
+    std::fs::write(root.join("settings"), "mode=off\nworkers=2\n")?;
+
+    const PREFIX: &str = r#"await fs.rename("snapshot.new", "snapshot");
+await utils.replaceFile("once", "old", "new");
+await utils.replaceFile("settings", "mode=off", "mode=ma"#;
+    let source = format!("{PREFIX}nual\");");
+    let (dispatch, gate) = tokio::sync::oneshot::channel();
+    let (server, _) = start_streaming_sse_server(vec![
+        vec![
+            StreamingSseChunk {
+                gate: None,
+                body: responses::sse(vec![
+                    responses::ev_response_created("editing"),
+                    json!({"type":"response.output_item.added","item":{
+                        "type":"custom_tool_call","id":"ctc","call_id":"edits","name":"exec","input":""
+                    }}),
+                    json!({"type":"response.custom_tool_call_input.delta","call_id":"edits","delta":PREFIX}),
+                ]),
+            },
+            StreamingSseChunk {
+                gate: Some(gate),
+                body: responses::sse(vec![
+                    responses::ev_custom_tool_call("edits", "exec", &source),
+                    responses::ev_completed("editing"),
+                ]),
+            },
+        ],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_custom_tool_call("shell", "exec",
+                    r#"await tools.exec_command({cmd: "printf shell > shell.txt"});"#),
+                responses::ev_completed("shell"),
+            ]),
+        }],
+        vec![StreamingSseChunk { gate: None, body: responses::sse_completed("done") }],
+    ]).await;
+
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(server.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("workspace-write")
+        .write(home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let started: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Update the files".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+
+    let mut dispatch = Some(dispatch);
+    let mut settled = false;
+    let mut receipts = Vec::new();
+    loop {
+        let message = timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??;
+        let JSONRPCMessage::Notification(notification) = message else {
+            continue;
+        };
+        match notification.method.as_str() {
+            "item/fileChange/patchUpdated" => {
+                let params = notification.params.expect("patch params");
+                assert!(!settled, "unexpected frame after completion: {params}");
+                let patch: FileChangePatchUpdatedNotification = serde_json::from_value(params)?;
+                assert_eq!(patch.thread_id, thread.id);
+                assert_eq!(patch.turn_id, started.turn.id);
+                assert_eq!(patch.item_id, "edits");
+                let [file] = patch.changes.as_slice() else {
+                    anyhow::bail!("unexpected targets: {:?}", patch.changes);
+                };
+                assert_eq!(file.path, "settings");
+                assert!(file.diff.contains(" workers=2\n"));
+                if let Some(gate) = dispatch.take() {
+                    assert!(!patch.complete);
+                    assert!(file.diff.contains("+mode=ma\n"));
+                    assert!(!root.join("snapshot").exists());
+                    assert_eq!(std::fs::read_to_string(root.join("once"))?, "old\n");
+                    assert_eq!(
+                        std::fs::read_to_string(root.join("settings"))?,
+                        "mode=off\nworkers=2\n"
+                    );
+                    let pending: ThreadChangesReadResponse = app
+                        .request(|request_id| ClientRequest::ThreadChangesRead {
+                            request_id,
+                            params: changes_params(&thread.id),
+                        })
+                        .await?;
+                    assert!(pending.changes.is_empty() && pending.files.is_empty());
+                    gate.send(()).expect("resume provider");
+                } else {
+                    assert!(patch.complete);
+                    assert!(file.diff.contains("+mode=manual\n"));
+                    settled = true;
+                }
+            }
+            "item/completed" => {
+                let event: ItemCompletedNotification =
+                    serde_json::from_value(notification.params.expect("item params"))?;
+                match event.item.payload {
+                    ThreadItemPayload::FileChange {
+                        id,
+                        changes,
+                        status,
+                    } => {
+                        assert!(settled);
+                        assert!(changes.is_empty());
+                        assert_eq!(status, PatchApplyStatus::Completed);
+                        assert_ne!(id, "edits");
+                        receipts.push(id);
+                    }
+                    ThreadItemPayload::CommandExecution { id, .. } => receipts.push(id),
+                    _ => {}
+                }
+            }
+            "turn/completed" => break,
+            _ => {}
+        }
+    }
+    assert!(settled);
+    assert_eq!(receipts.len(), 4);
+    assert!(!root.join("snapshot.new").exists());
+    assert_eq!(std::fs::read_to_string(root.join("snapshot"))?, "updated\n");
+    assert_eq!(std::fs::read_to_string(root.join("once"))?, "new\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("settings"))?,
+        "mode=manual\nworkers=2\n"
+    );
+    assert_eq!(std::fs::read_to_string(root.join("shell.txt"))?, "shell");
+    let follow_up: Value = serde_json::from_slice(&server.requests().await[1])?;
+    let output = follow_up["input"]
+        .as_array()
+        .expect("provider input")
+        .iter()
+        .find(|item| item["type"] == "custom_tool_call_output" && item["call_id"] == "edits")
+        .expect("real exec receipt");
+    assert!(
+        output["output"]
+            .to_string()
+            .contains("R snapshot.new -> snapshot"),
+        "{output}"
+    );
+    for (id, path) in receipts
+        .into_iter()
+        .zip(["snapshot", "once", "settings", "shell.txt"])
+    {
+        let saved: ThreadChangesReadResponse = app
+            .request(|request_id| ClientRequest::ThreadChangesRead {
+                request_id,
+                params: ThreadChangesReadParams {
+                    item_id: Some(id.clone()),
+                    ..changes_params(&thread.id)
+                },
+            })
+            .await?;
+        let [origin] = saved.changes.as_slice() else {
+            anyhow::bail!("missing capture for {id}")
+        };
+        assert_eq!(origin.item_id, id);
+        let file = saved
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .expect("captured file");
+        assert_eq!(file.change_ids, [origin.change_id.clone()]);
+        if path == "settings" {
+            assert!(file.unified_diff.contains("-mode=off\n+mode=manual\n"));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()> {
+    use codex_app_server_protocol::ThreadChangesUpdatedNotification;
+
+    skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
+    let workspace = TempDir::new()?;
+    let root = workspace.path();
+    init_capture_workspace(root)?;
     std::fs::write(root.join("README.md"), "hello\n")?;
 
     let provider = responses::start_mock_server().await;

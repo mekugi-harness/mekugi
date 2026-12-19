@@ -14,6 +14,7 @@ use similar::TextDiff;
 
 use super::preview_fs::PreviewChange;
 use super::preview_fs::PreviewImage;
+use super::preview_source::SourceState;
 
 /// An unfinished string has established these rows, not the end of the file.
 /// Keep remaining rows from the immediately preceding state, which can itself
@@ -50,80 +51,68 @@ impl PreviewImage {
     fn text(&self) -> Option<&str> {
         match self {
             Self::File { bytes, .. } => FileSnapshot::decode_text(bytes),
-            Self::Symlink { target } => Some(target),
-            Self::Missing | Self::Directory { .. } => Some(""),
-        }
-    }
-
-    fn entry_mode(&self) -> Option<u32> {
-        match self {
-            Self::Missing => None,
-            Self::Directory { mode } => Some(0o040000 | mode),
-            Self::Symlink { .. } => Some(0o120000),
-            Self::File { mode, .. } => Some(0o100000 | mode),
+            Self::Missing => Some(""),
+            Self::Directory { .. } | Self::Symlink { .. } => None,
         }
     }
 }
 
-pub(super) fn changes_for_display(entries: Vec<PreviewChange>) -> HashMap<PathBuf, FileChange> {
+pub(super) fn changes_for_display(
+    entries: Vec<PreviewChange>,
+    visible: &HashMap<PathBuf, FileChange>,
+    state: SourceState,
+) -> HashMap<PathBuf, FileChange> {
     let deadline = Instant::now() + Duration::from_millis(50);
     entries
         .into_iter()
         .filter_map(|entry| {
-            let before = entry.before.text();
-            let after = entry.after.text().map(|written| {
-                match entry
-                    .before_last_write
-                    .as_ref()
-                    .and_then(PreviewImage::text)
-                {
-                    Some(previous) => open_tail(written, previous),
-                    None => Cow::Borrowed(written),
-                }
-            });
-            let change = match (&entry.before, &entry.after, before, after.as_deref()) {
-                // Adds and deletes carry raw text for both clients. A binary
-                // entry has a path and operation but no text rows to paint.
-                (PreviewImage::Missing, _, _, text) => FileChange::Add {
-                    content: text.unwrap_or_default().into(),
-                },
-                (_, PreviewImage::Missing, text, _) => FileChange::Delete {
-                    content: text.unwrap_or_default().into(),
-                },
-                _ => {
-                    let mut unified_diff = String::new();
-                    let old_mode = entry.before.entry_mode();
-                    let new_mode = entry.after.entry_mode();
-                    if old_mode != new_mode {
-                        if let Some(mode) = old_mode {
-                            let _ = writeln!(unified_diff, "old mode {mode:06o}");
-                        }
-                        if let Some(mode) = new_mode {
-                            let _ = writeln!(unified_diff, "new mode {mode:06o}");
-                        }
-                    }
-                    match (before, after.as_deref()) {
-                        (Some(a), Some(b)) if a != b => {
-                            let diff = TextDiff::configure().deadline(deadline).diff_lines(a, b);
-                            let _ =
-                                write!(unified_diff, "{}", diff.unified_diff().context_radius(5));
-                        }
-                        (Some(_), Some(_)) => {}
-                        _ if entry.before != entry.after => {
-                            unified_diff.push_str("Binary files differ\n")
-                        }
-                        _ => {}
-                    }
-                    if unified_diff.is_empty() {
+            let path = PathBuf::from(entry.path);
+            let admitted = visible.contains_key(&path);
+            if !admitted && (state != SourceState::Growing || entry.before_last_write.is_none()) {
+                return None;
+            }
+            let PreviewImage::File { mode, .. } = entry.after else {
+                return None;
+            };
+            let before = entry.before.text()?;
+            let written = entry.after.text()?;
+            let after = match &entry.before_last_write {
+                Some(image) => {
+                    let previous = image.text()?;
+                    let projected = open_tail(written, previous);
+                    // An earlier complete edit alone cannot open a card.
+                    if !admitted && projected == previous {
                         return None;
                     }
+                    projected
+                }
+                None => Cow::Borrowed(written),
+            };
+            if before == after {
+                return None;
+            }
+            let change = match entry.before {
+                PreviewImage::Missing => FileChange::Add {
+                    content: after.into_owned(),
+                },
+                PreviewImage::File { mode: old_mode, .. } => {
+                    let mut unified_diff = String::new();
+                    if old_mode != mode {
+                        let _ = writeln!(unified_diff, "old mode 10{old_mode:04o}");
+                        let _ = writeln!(unified_diff, "new mode 10{mode:04o}");
+                    }
+                    let diff = TextDiff::configure()
+                        .deadline(deadline)
+                        .diff_lines(before, after.as_ref());
+                    let _ = write!(unified_diff, "{}", diff.unified_diff().context_radius(5));
                     FileChange::Update {
                         unified_diff,
                         move_path: None,
                     }
                 }
+                PreviewImage::Directory { .. } | PreviewImage::Symlink { .. } => return None,
             };
-            Some((PathBuf::from(entry.path), change))
+            Some((path, change))
         })
         .collect()
 }

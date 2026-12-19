@@ -100,7 +100,9 @@ git diff rust-v0.173.0 HEAD
   access.
   A trailing slash on a directory symlink does not authorize deleting its
   target, including on macOS. During generation, an isolated V8 replay
-  sends provisional fs hunks through `item/fileChange/patchUpdated`.
+  sends provisional fs hunks through `item/fileChange/patchUpdated` only
+  for targets with a visible partial content edit. Atomic operations and
+  one-shot writes remain available to later JS in the replay.
   Replay can read one bounded snapshot of committed values from the same
   session through `load`, but cannot `store` values, run tools, or publish saved
   evidence. Real mutations retain observed bytes, entry types and modes for
@@ -476,9 +478,10 @@ git diff rust-v0.173.0 HEAD
   resolved effective working directory for live and saved commands.
   Batch status and output still belong to the whole invocation, not to
   individual segments.
-- `item/fileChange/patchUpdated` carries an optional `complete` boolean
-  (omitted when false) when the patch argument stream finishes, so a live
-  preview can settle when deltas stop.
+- `item/fileChange/patchUpdated` carries optional `complete: true` on a
+  final nonempty preview when the matching `exec` finishes generating.
+  An empty update withdraws the preview. Both use the outer call ID.
+  Completed file edits use their own saved change identities.
 - `thread/inputHistory/read` and `thread/inputHistory/append` access native
   input history without submitting a turn and honor its configured persistence.
 - The private Unix control socket serves a restricted remote-human WebSocket

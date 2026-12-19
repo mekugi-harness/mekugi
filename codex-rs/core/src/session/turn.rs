@@ -2693,7 +2693,9 @@ async fn try_run_sampling_request(
                 sess.assign_missing_response_item_id(&mut item);
                 sess.reserve_assistant_message_order(&turn_context, &item)
                     .await;
-                fs_preview.retire(&sess).await;
+                fs_preview
+                    .finish(&sess, &item, tool_cancellation, &preempt)
+                    .await;
                 active_tool_argument_diff_consumer = None;
                 let previously_active_item = active_item.take();
                 let previously_streamed_item = if active_item_is_streaming_to_client {

@@ -15,7 +15,17 @@ use tree_sitter::Tree;
 const STOP: &str = "import.meta.stop()";
 const MAX_NESTING: usize = 128;
 
+/// A closed argument may still need a synthetic call to refresh a visible
+/// write. Only an open data literal can admit a new target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SourceState {
+    Growing,
+    Incomplete,
+    Complete,
+}
+
 pub(super) struct SourcePlanner {
+    pub(super) state: SourceState,
     parser: Parser,
     tree: Option<Tree>,
 }
@@ -24,17 +34,23 @@ impl Default for SourcePlanner {
     fn default() -> Self {
         let mut parser = Parser::new();
         let _ = parser.set_language(&tree_sitter_javascript::LANGUAGE.into());
-        Self { parser, tree: None }
+        Self {
+            parser,
+            tree: None,
+            state: SourceState::Incomplete,
+        }
     }
 }
 
 impl SourcePlanner {
     /// Successive revisions of this cell append bytes to the same source.
     pub(super) fn plan(&mut self, source: &str) -> Option<String> {
+        self.state = SourceState::Incomplete;
         let deadline = Instant::now() + Duration::from_millis(100);
         let tree = parse(&mut self.parser, self.tree.take(), source, deadline)?;
         let root = tree.root_node();
         let program = if !root.has_error() {
+            self.state = SourceState::Complete;
             render(source, frontier_edits(root, source, ""))
         } else {
             let mut frontier = Frontier::default();
@@ -45,6 +61,11 @@ impl SourcePlanner {
                     if let Some(program) =
                         frontier.program(&mut self.parser, &tree, source, ending, deadline)
                     {
+                        if ending.is_empty()
+                            && matches!(frontier.open.last(), Some('"' | '\'' | '`'))
+                        {
+                            self.state = SourceState::Growing;
+                        }
                         return Some(program);
                     }
                 }

@@ -280,20 +280,23 @@ or durable evidence are available to replay. Stop at the first unavailable
 call or value. Keep writes already reached in this revision visible. Do
 not return a placeholder or throw into the cell. Either could make its
 success or error path show a write that was never reached. Only the
-unmodified, completed cell executes with real capabilities, once. Withdraw
-the draft before dispatch. Execution reads the current committed values as
-usual.
+unmodified, completed cell executes with real capabilities, once.
+End replay before dispatch. Execution reads the current committed values
+as usual.
 
 **Prefix boundary.** Syntax completion may close an open literal or
 delimiter. It must not invent data, a missing operand or a branch choice.
 Feed the preview evaluator at expression boundaries during generation.
 Play the runnable prefix in its enclosing JS context. Do not independently
 execute an inner expression from a branch the program has not taken.
-Publish the resulting overlay writes without waiting for later expressions
-or the end of the `exec` call. For growing write data, use provisional
-closing syntax between real boundaries, as above. One-shot operations
-have no partial effect to stream. An unfinished `fs.rm("src-o` is not a
-removal. Do not complete a path, mode or flag to manufacture an effect.
+Use provisional closing syntax between real boundaries, as above. Admit
+each resolved target on its first visible partial content change. Its
+projected text must differ from both the preceding overlay and the
+original baseline. A completed data expression alone cannot open a
+preview, even while the call remains open. Keep complete operations
+such as renames and one-shot replacements in the overlay for later JS.
+An unfinished `fs.rm("src-o` is not a removal. Do not complete a path,
+mode or flag to manufacture an effect.
 A literal, template or string expression can grow provisionally, including
 an unfinished string argument to a built-in function. When a user-defined
 function takes the unfinished argument, wait for the real expression
@@ -312,7 +315,17 @@ single-line edit should visibly advance before its closing quote or
 newline. Show one evolving diff per target, from its baseline to its
 current overlay contents. If a cell changes a file from 0 to 1 and then
 to 2, update the draft from 0 → 1 to 0 → 2. The real writes remain
-distinct operations. Both clients consume the same provisional hunks.
+distinct operations. Keep an admitted change visible across later
+expressions. Drop reverted or invalidated targets immediately.
+
+Both clients consume the same provisional hunks. When the matching
+`exec` finishes generating, confirm any unsampled suffix within a bounded
+replay budget. Send surviving targets in one final nonempty
+`item/fileChange/patchUpdated` with `complete: true`. A client may briefly
+hold an already visible preview. If no target survives, replay fails,
+or generation is cancelled or superseded, withdraw any visible draft
+with an empty update. Send nothing for an unseen draft. These frames use
+the outer call ID. Completion says nothing about eventual JS success.
 Failure, cancellation or a superseded preview creates no receipt.
 Only real effects are eligible for Saved Diff and rewind.
 
@@ -321,9 +334,11 @@ Both terminal and browser must show the shorter, then the longer prefix
 while the file and Saved Diff remain unchanged. Check the untouched second
 line. Finish the write expression and stall inside a subsequent statement
 in the same cell. The first write must already be visible, without any
-real dispatch. On cancellation before dispatch, the draft disappears.
-On success, record only the actual write. Also exercise a long literal
-overwrite, a cell that needs a shell result, and two writes to one target.
+real dispatch. Shell commands, atomic renames and one-shot replacements
+must never open a preview. On cancellation before dispatch, the draft
+disappears. On success, record only the actual write. Also exercise a long
+literal overwrite, a cell that needs a shell result, and two writes to one
+target.
 An unavailable dependency must not cause replay to run the shell.
 
 ### Recursive removal authorization
