@@ -16,7 +16,7 @@ import (
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	activityui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
-	previewui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/terminalview"
+	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -278,50 +278,66 @@ func TestDirectNativeIssue114WebSearchHooksAndImageGeneration(t *testing.T) {
 func TestDirectNativeIssue114LivePreviewCompletionAndShellChanges(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"turn-live","status":"inProgress","items":[]}}`)
-	f.notify("item/fileChange/patchUpdated", `{
-		"threadId":"thr-main","turnId":"turn-live","itemId":"call-1","complete":false,
-		"changes":[{"path":"foo.go","kind":{"type":"add"},"diff":"package main\n"}]
-	}`)
-	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return len(ev.Frame.Live) == 1 && !ev.Frame.Live[0].Complete
-	})
-
-	pane := previewui.PreviewPane{}
+	renderer := &f.client.renderer
+	renderer.terminal.Width, renderer.terminal.Height = 120, 42
+	publish := func(at time.Time, call string, complete bool, file nativeFileChange) {
+		t.Helper()
+		f.livePatch(call, complete, file)
+		ev := f.await(func(ev sessionapi.NativeEvent) bool {
+			for _, edit := range ev.Frame.Live {
+				if edit.Complete == complete && len(edit.Files) == 1 && edit.Files[0].Diff == file.reviewFile().Diff {
+					return true
+				}
+			}
+			return false
+		})
+		renderer.update(ev.Frame, conversation.DraftView{}, conversation.PromptDraftView{}, at)
+	}
 	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
-	pane.Observe(ev.Frame.Live[0], false, now)
-	pane.Tick(now.Add(previewui.RevealDelay))
-	if pane.Live() == 0 {
-		t.Fatal("expected active live preview pane after RevealDelay")
+	file := nativeFileChange{Path: "foo.go", Kind: nativePatchKind{Type: "add"}, Diff: "package ma\n"}
+	publish(now, "call-1", false, file)
+	if rows := f.liveRows(now.Add(299 * time.Millisecond)); strings.Contains(rows, "LIVE ·") {
+		t.Fatalf("edit flashed before reveal:\n%s", rows)
 	}
-
-	// Completion notification marks preview complete so CompletionHold closes it automatically.
-	f.notify("item/fileChange/patchUpdated", `{
-		"threadId":"thr-main","turnId":"turn-live","itemId":"call-1","complete":true,
-		"changes":[{"path":"foo.go","kind":{"type":"add"},"diff":"package main\n"}]
-	}`)
-	ev = f.await(func(ev sessionapi.NativeEvent) bool {
-		return len(ev.Frame.Live) == 1 && ev.Frame.Live[0].Complete
-	})
-	completeAt := now.Add(previewui.RevealDelay + 100*time.Millisecond)
-	pane.Observe(ev.Frame.Live[0], false, completeAt)
-	pane.Tick(completeAt.Add(previewui.CompletionHold + 10*time.Millisecond))
-	if pane.Live() != 0 {
-		t.Fatal("expected completed live preview pane to close after CompletionHold")
+	if rows := f.liveRows(now.Add(300 * time.Millisecond)); !strings.Contains(rows, "+package ma") {
+		t.Fatalf("missing visible edit:\n%s", rows)
 	}
-
-	// Replaying the already-expired completion while another edit for the same caller
-	// is visible must NOT bring the expired diff back.
-	expiredPreview := ev.Frame.Live[0]
-	second := expiredPreview
-	second.ID = "call-2"
-	second.Complete = false
-	pane.Observe(second, false, completeAt.Add(previewui.CompletionHold+20*time.Millisecond))
-	pane.Tick(completeAt.Add(previewui.CompletionHold + 20*time.Millisecond + previewui.RevealDelay))
-	pane.Observe(expiredPreview, false, completeAt.Add(previewui.CompletionHold+30*time.Millisecond+previewui.RevealDelay))
-	if _, reopened := pane.Views[expiredPreview.ID]; reopened {
-		t.Fatal("expired live preview was reopened when another edit for the same caller was active")
+	second := nativeFileChange{Path: "bar.go", Kind: file.Kind, Diff: "short edit\n"}
+	publish(now.Add(320*time.Millisecond), "call-2", false, second)
+	if rows := f.liveRows(now.Add(330 * time.Millisecond)); strings.Contains(rows, "bar.go") {
+		t.Fatalf("same-caller sibling bypassed reveal:\n%s", rows)
 	}
-
+	publish(now.Add(340*time.Millisecond), "call-2", true, second)
+	completed := now.Add(400 * time.Millisecond)
+	file.Diff = "package main\n"
+	publish(completed, "call-1", true, file)
+	checkHeld := func(at time.Time) {
+		t.Helper()
+		if rows := f.liveRows(at); !strings.Contains(rows, "+package main") || !strings.Contains(rows, "· preview") || strings.Contains(rows, "bar.go") {
+			t.Fatalf("expected only the previously visible edit to settle:\n%s", rows)
+		}
+	}
+	checkHeld(completed)
+	second.Diff = "withdrawing sibling\n"
+	publish(completed.Add(100*time.Millisecond), "call-3", false, second)
+	if rows := f.liveRows(completed.Add(400 * time.Millisecond)); !strings.Contains(rows, "withdrawing sibling") || !strings.Contains(rows, "+package main") {
+		t.Fatalf("expected two independent previews:\n%s", rows)
+	}
+	f.livePatch("call-3", false)
+	withdrawn := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Live) == 2 })
+	at := completed.Add(410 * time.Millisecond)
+	renderer.update(withdrawn.Frame, conversation.DraftView{}, conversation.PromptDraftView{}, at)
+	checkHeld(at)
+	publish(completed.Add(time.Second), "call-1", true, file)
+	checkHeld(completed.Add(1499 * time.Millisecond))
+	if rows := f.liveRows(completed.Add(1500 * time.Millisecond)); strings.Contains(rows, "LIVE ·") {
+		t.Fatalf("repeated completion extended the hold:\n%s", rows)
+	}
+	second.Diff = "running sibling\n"
+	publish(completed.Add(2*time.Second), "call-3", false, second)
+	if rows := f.liveRows(completed.Add(3 * time.Second)); !strings.Contains(rows, "running sibling") || strings.Contains(rows, "foo.go") {
+		t.Fatalf("expired completion returned with another edit:\n%s", rows)
+	}
 }
 
 func TestDirectNativeIssue114StatusNonBlockingAndExpansionSettle(t *testing.T) {

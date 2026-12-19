@@ -13,7 +13,6 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	terminalui "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	previewmodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
 )
 
 // Native batches retain calls, but give every file its own source viewport.
@@ -114,6 +113,7 @@ func (p *PreviewPane) replaceBatchFiles(before, after []diffmodel.ReviewFile, id
 // Cycling pins that window, so arriving edits never steal a manual selection.
 // minRows includes the file heading. A smaller terminal shows only a summary.
 func (p *PreviewPane) RenderBatch(ctx context.Context, caller, workspace string, theme diffrender.Theme, width, height, minRows int) ([]string, error) {
+	p.shown = p.shown[:0]
 	b := p.batch(caller)
 	count := len(b.order)
 	if count == 0 || height <= 0 {
@@ -151,6 +151,7 @@ func (p *PreviewPane) RenderBatch(ctx context.Context, caller, workspace string,
 		if err != nil {
 			return nil, err
 		}
+		p.shown = append(p.shown, key)
 		lines = append(lines, part...)
 		lines = append(lines, make([]string, max(0, rows-len(part)))...)
 	}
@@ -173,13 +174,9 @@ func (p *PreviewPane) ExpireBatches(now time.Time, hold time.Duration) bool {
 	changed := false
 	p.Order = slices.DeleteFunc(p.Order, func(id string) bool {
 		view := p.Views[id]
-		if !view.Complete || now.Sub(view.updated) < hold {
+		if !view.Complete || hold > 0 && now.Sub(view.updated) < hold {
 			return false
 		}
-		if p.expired == nil {
-			p.expired = make(map[string]previewmodel.Preview)
-		}
-		p.expired[id] = view.Current
 		delete(p.Views, id)
 		changed = true
 		return true

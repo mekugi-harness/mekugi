@@ -185,7 +185,13 @@ func TestUISnapshotNativeBatch(t *testing.T) {
 		setup  func(*testing.T, *PreviewPane)
 	}{
 		{"one_call_multiple_files", 31, func(t *testing.T, pane *PreviewPane) {
-			pane.Update(batchTestPreview("first", "/root", "src/a.go", "src/b.go"), time.Now())
+			now := time.Unix(100, 0)
+			pane.Observe(batchTestPreview("first", "/root", "src/a.go", "src/b.go"), now)
+			pane.Tick(now.Add(RevealDelay))
+			batchTestRender(t, pane, 31)
+			unseen := batchTestPreview("sibling", "/root", "src/unseen.go")
+			unseen.Complete = true
+			pane.Observe(unseen, now.Add(time.Second))
 		}},
 		{"capacity", 46, func(t *testing.T, pane *PreviewPane) {
 			pane.Update(batchTestPreview("first", "/root", "src/a.go", "src/b.go", "src/c.go"), time.Now())

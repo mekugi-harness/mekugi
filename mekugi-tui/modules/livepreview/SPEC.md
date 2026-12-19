@@ -15,8 +15,9 @@
   call. An empty update withdraws the draft. Neither client reads the
   working file to fill in missing preview content.
 - Collapse large deletion blocks to a hidden-line marker while following
-  additions. Withdraw a completed patch with no displayable hunks and hold
-  completed cards for 1.5 seconds before returning to the transcript.
+  additions. Wait 300 ms before revealing each call. On explicit completion,
+  hold only files already visible for that call for 1.5 seconds. Withdrawing a
+  draft or hiding Live Diff clears its card immediately.
 - Main shows attributed previews for its session family; a selected child
   shows its own. Preview state is bounded and local to the attachment, not
   persisted on resume or shown in replay. Use `/live` to toggle visibility.

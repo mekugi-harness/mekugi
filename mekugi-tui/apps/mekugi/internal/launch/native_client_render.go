@@ -110,7 +110,7 @@ func (c *nativeClientRenderer) update(frame sessionapi.NativeFrame, draft conver
 		}
 	}
 	for _, live := range frame.Live {
-		u.Live.Observe(live, false, now)
+		u.Live.Observe(live, now)
 	}
 	if frame.LiveScope.Workspaces != nil {
 		ids := make([]string, 0, len(frame.Live))
@@ -175,6 +175,9 @@ func (c *nativeClientRenderer) render(ctx context.Context, out io.Writer, now ti
 	}
 	if err := u.Frame.Write(out, frame, u.Width, u.Faint); err != nil {
 		return frame, err
+	}
+	if u.Shell.Layout.Live.H == 0 {
+		u.Live.Hide(now)
 	}
 	if c.noticeClaim != c.frame.Notice {
 		c.noticeClaim, c.noticeRows = c.frame.Notice, make(map[uint64]bool)

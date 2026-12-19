@@ -40,7 +40,7 @@ type PreviewPane struct {
 	Motion   PreviewMotion
 	batches  map[string]*previewBatch
 	pending  map[string]pendingPreview
-	expired  map[string]previewmodel.Preview
+	shown    []previewFileKey
 	sequence uint64
 }
 
@@ -75,20 +75,17 @@ type PreviewRow struct {
 	Text     string
 }
 
+func (p *PreviewPane) withdraw(id string) {
+	delete(p.Views, id)
+	p.Order = slices.DeleteFunc(p.Order, func(key string) bool { return key == id })
+}
+
 func (p *PreviewPane) Update(preview previewmodel.Preview, now time.Time) {
+	if preview.Workspace == "" || preview.Status == "" && preview.Input == "" && len(preview.Files) == 0 {
+		p.withdraw(preview.ID)
+		return
+	}
 	view := p.Views[preview.ID]
-	if preview.Workspace != "" && preview.Status == "" && preview.Input == "" && len(preview.Files) == 0 {
-		delete(p.Views, preview.ID)
-		p.Order = slices.DeleteFunc(p.Order, func(id string) bool { return id == preview.ID })
-		return
-	}
-	if preview.Workspace == "" {
-		if view != nil && !view.Complete {
-			view.Complete = true
-			view.updated = now
-		}
-		return
-	}
 	if view == nil {
 		if preview.Status == previewmodel.PreviewEdit && len(preview.Files) == 0 && strings.TrimSpace(preview.Input) == "" &&
 			slices.ContainsFunc(p.Order, func(id string) bool {

@@ -1,10 +1,12 @@
 package terminalview
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"time"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	previewmodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
 )
 
@@ -19,28 +21,33 @@ type pendingPreview struct {
 	order   uint64
 }
 
-func samePreviewContent(a, b previewmodel.Preview) bool {
-	return a.Input == b.Input && a.DiffText == b.DiffText && slices.Equal(a.Files, b.Files)
-}
-
-// Source: apps/mekugi/internal/router/native_shell.go:25:34,54:132@630ce384.
-// Observe receives only admitted snapshots. It grants no workspace authority.
-func (p *PreviewPane) Observe(preview previewmodel.Preview, restored bool, now time.Time) {
-	if restored && preview.Complete && p.Views[preview.ID] == nil {
+// Observe receives cumulative snapshots. Completion can only settle files
+// painted in the previous frame, even when a sibling has the dock open.
+func (p *PreviewPane) Observe(preview previewmodel.Preview, now time.Time) {
+	if preview.Complete {
 		delete(p.pending, preview.ID)
-		return
-	}
-	if expired, ok := p.expired[preview.ID]; ok {
-		if preview.Complete && samePreviewContent(expired, preview) {
+		view := p.Views[preview.ID]
+		if view == nil || view.Complete {
 			return
 		}
-		delete(p.expired, preview.ID)
+		var visible []diffmodel.ReviewFile
+		for _, file := range preview.Files {
+			key := previewFileKey{preview.ID, cmp.Or(file.AfterPath, file.BeforePath)}
+			if slices.Contains(p.shown, key) {
+				visible = append(visible, file)
+			}
+		}
+		if len(visible) == 0 {
+			p.withdraw(preview.ID)
+			return
+		}
+		preview.Files = visible
 	}
 	if preview.Caller == "" && preview.Workspace != "" {
 		preview.Caller = "/root"
 	}
-	if p.Views[preview.ID] == nil && !slices.Contains(p.Callers(), preview.Caller) {
-		if preview.Complete || preview.Workspace == "" || preview.Status == "" && len(preview.Files) == 0 && preview.Input == "" {
+	if p.Views[preview.ID] == nil {
+		if preview.Workspace == "" || preview.Status == "" && len(preview.Files) == 0 && preview.Input == "" {
 			delete(p.pending, preview.ID)
 			return
 		}
@@ -96,9 +103,12 @@ func (p *PreviewPane) Resync(scope previewmodel.Scope, ids []string) {
 			delete(p.pending, id)
 		}
 	}
-	for id, expired := range p.expired {
-		if !scope.Workspaces[expired.Workspace][expired.Thread] || !slices.Contains(ids, id) {
-			delete(p.expired, id)
-		}
+}
+
+// Hide ends any hold when a delivered frame has no Live Diff dock.
+func (p *PreviewPane) Hide(now time.Time) {
+	if p.shown != nil {
+		p.shown = nil
+		p.ExpireBatches(now, 0)
 	}
 }
