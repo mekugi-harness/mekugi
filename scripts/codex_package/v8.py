@@ -6,9 +6,11 @@ import hashlib
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 from urllib.request import urlopen
 
 from .targets import REPO_ROOT, TargetSpec
@@ -73,21 +75,19 @@ def fetch_codex_v8_artifacts(
     binding = cache_dir / binding_name
     checksums = cache_dir / checksums_name
 
-    # A cached manifest is sufficient only while it matches this checkout's
-    # release pin. Probe without deleting it in case refresh is unavailable.
-    cached_manifest_valid = False
-    try:
-        if not checksums.is_symlink():
-            verify_release_checksum_manifest(
-                checksums, version=version, remove_invalid=False
+    artifact_names = {archive.name, binding.name}
+    expected_checksums = None
+    if checksums.is_file() and not checksums.is_symlink():
+        try:
+            expected_checksums = load_checksums(
+                checksums, artifact_names, version=version
             )
-            cached_manifest_valid = True
-    except (OSError, RuntimeError, ValueError):
-        pass
-    if not cached_manifest_valid:
-        download_file(f"{release_url}/{checksums.name}", checksums)
-        verify_release_checksum_manifest(checksums, version=version)
-    expected_checksums = load_checksums(checksums, {archive.name, binding.name})
+        except (OSError, RuntimeError, ValueError):
+            # Leave the shared cache untouched until a verified refresh succeeds.
+            pass
+    if expected_checksums is None:
+        with staged_download(f"{release_url}/{checksums.name}", checksums) as staged:
+            expected_checksums = load_checksums(staged, artifact_names, version=version)
     for artifact in [archive, binding]:
         ensure_valid_artifact(
             artifact,
@@ -120,9 +120,7 @@ def default_cache_root() -> Path:
     return Path(tempfile.gettempdir()) / "codex-package"
 
 
-def verify_release_checksum_manifest(
-    checksums_path: Path, *, version: str, remove_invalid: bool = True
-) -> None:
+def read_verified_manifest(checksums_path: Path, *, version: str) -> bytes:
     version_suffix = version.replace(".", "_")
     trusted_checksums = (
         REPO_ROOT
@@ -135,11 +133,12 @@ def verify_release_checksum_manifest(
         digest, artifact_name = line.split(maxsplit=1)
         if artifact_name != checksums_path.name:
             continue
-        if has_checksum(checksums_path, digest):
-            return
+        # Keep the verified file open in case a peer replaces the cache entry.
+        with checksums_path.open("rb") as manifest:
+            if sha256_digest(manifest) == digest:
+                manifest.seek(0)
+                return manifest.read()
 
-        if remove_invalid:
-            checksums_path.unlink(missing_ok=True)
         raise RuntimeError(
             f"V8 checksum manifest {checksums_path} does not match its trusted SHA-256."
         )
@@ -149,9 +148,12 @@ def verify_release_checksum_manifest(
     )
 
 
-def load_checksums(checksums_path: Path, artifact_names: set[str]) -> dict[str, str]:
+def load_checksums(
+    checksums_path: Path, artifact_names: set[str], *, version: str
+) -> dict[str, str]:
     checksums: dict[str, str] = {}
-    lines = checksums_path.read_text(encoding="utf-8").splitlines()
+    manifest = read_verified_manifest(checksums_path, version=version)
+    lines = manifest.decode("utf-8").splitlines()
     if len(lines) != len(artifact_names):
         raise RuntimeError(
             f"Expected {len(artifact_names)} V8 checksums in {checksums_path}, found {len(lines)}."
@@ -186,36 +188,36 @@ def ensure_valid_artifact(artifact: Path, checksum: str, url: str) -> None:
     if has_checksum(artifact, checksum):
         return
 
-    artifact.unlink(missing_ok=True)
-    download_file(url, artifact)
-    if has_checksum(artifact, checksum):
-        return
-
-    artifact.unlink(missing_ok=True)
-    raise RuntimeError(
-        f"Codex-built V8 artifact {artifact} failed checksum validation."
-    )
+    with staged_download(url, artifact) as staged:
+        if not has_checksum(staged, checksum):
+            raise RuntimeError(
+                f"Codex-built V8 artifact {artifact} failed checksum validation."
+            )
 
 
 def has_checksum(path: Path, expected: str) -> bool:
     if not path.is_file():
         return False
 
-    digest = hashlib.sha256()
     with path.open("rb") as artifact:
-        for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest() == expected
+        return sha256_digest(artifact) == expected
 
 
-def download_file(url: str, dest: Path) -> None:
+def sha256_digest(artifact: BinaryIO) -> str:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+@contextmanager
+def staged_download(url: str, dest: Path) -> Iterator[Path]:
+    """Publish atomically only after the caller validates the private download."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = dest.with_suffix(f"{dest.suffix}.tmp")
-    temp_path.unlink(missing_ok=True)
-    try:
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp_dir:
+        staged = Path(temp_dir) / dest.name
         with urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECS) as response:
-            with temp_path.open("wb") as output:
+            with staged.open("wb") as output:
                 shutil.copyfileobj(response, output)
-        temp_path.replace(dest)
-    finally:
-        temp_path.unlink(missing_ok=True)
+        yield staged
+        staged.replace(dest)
