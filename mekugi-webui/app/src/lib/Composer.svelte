@@ -24,10 +24,12 @@
     Attachment,
     ComposerPreset,
     Input,
+    Model,
     SkillsListResponse,
     ThreadFileSearchResponse,
     ThreadPresetsListResponse,
   } from "./protocol";
+  import { PERSISTENT_EFFORT, persistentModels } from "./persistent";
   import Rewind from "./Rewind.svelte";
   import { semantic, skillsAfterEdit, SLASH_COMMANDS } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
@@ -36,6 +38,7 @@
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
   import Dialog from "./ui/Dialog.svelte";
+  import RadioChoices from "./ui/RadioChoices.svelte";
   import * as InputGroup from "./ui/input-group";
   import * as DropdownMenu from "./ui/dropdown-menu";
   import MenuItem from "./ui/MenuItem.svelte";
@@ -94,6 +97,15 @@
   let archiveTarget = $state<{ thread: string; pending: boolean; error?: string }>();
   let rewindThread = $state<string>();
   let replacing = $state(false);
+  let threadModels = $state.raw<Model[]>([]);
+  let modelsLoaded = $state(false);
+  let persistentPicker = $state<{
+    thread: string;
+    models: Model[];
+    selected: string;
+    pending: boolean;
+    error?: string;
+  }>();
   let presetDialog = $state<{ thread: string; machine: Machine; seed: string }>();
   let presetCatalog = $state.raw<{
     thread: string;
@@ -114,10 +126,17 @@
       items = current.items;
       archiveTarget = undefined;
       replacing = false;
+      persistentPicker = undefined;
       presetDialog = undefined;
       fileRequest?.abort();
       fileRequest = undefined;
     });
+  });
+
+  $effect(() => {
+    if (stream.session?.thread === thread && stream.session.effort) {
+      semantic.rememberEffortBeforePersistent(stream.session.effort);
+    }
   });
 
   $effect(() => {
@@ -381,11 +400,26 @@
     }
     const pool: Omit<CompletionChoice, "start" | "end">[] =
       target.kind === "/"
-        ? SLASH_COMMANDS.map((c) => ({
-            name: c.name,
-            description: c.description,
-            insert: c.name + ("argument" in c ? " " : ""),
-          }))
+        ? SLASH_COMMANDS.flatMap<Omit<CompletionChoice, "start" | "end">>((c) => {
+            if (c.name === "/persistent") {
+              const active = stream.session?.effort === PERSISTENT_EFFORT;
+              if (!active && modelsLoaded && !persistentModels(threadModels).length) return [];
+              return [
+                {
+                  name: c.name,
+                  description: active ? "Disable persistent mode" : c.description,
+                  insert: c.name,
+                },
+              ];
+            }
+            return [
+              {
+                name: c.name,
+                description: c.description,
+                insert: c.name + ("argument" in c ? " " : ""),
+              },
+            ];
+          })
         : skillCatalog.map((s) => ({
             name: "$" + s.name,
             display: s.display,
@@ -607,6 +641,17 @@
               if (stoppable) return "Wait for the thread to be idle before rewinding.";
               finishInDialog();
               rewindThread = thread;
+              text = "";
+            },
+            pickPersistentModel(models) {
+              finishInDialog();
+              const first = models[0];
+              persistentPicker = {
+                thread,
+                models,
+                selected: first?.id || first?.model || "",
+                pending: false,
+              };
               text = "";
             },
             async oneOff(task, read, skills) {
@@ -943,6 +988,10 @@
             {disabled}
             shellTarget={shell ? machine.label : undefined}
             onerror={(message) => (settingsError = message)}
+            onmodels={(models, loaded) => {
+              threadModels = models;
+              modelsLoaded = loaded;
+            }}
           />
           {#if stoppable}
             <Button
@@ -1042,6 +1091,61 @@
           replacing = false;
           void send(false, undefined, true);
         }}>Replace</Button
+      >
+    </div>
+  </Dialog>
+{/if}
+
+{#if persistentPicker?.thread === thread}
+  {@const picker = persistentPicker}
+  <Dialog
+    title="Select a model for persistent mode"
+    onclose={() => {
+      if (!picker.pending) persistentPicker = undefined;
+    }}
+  >
+    <RadioChoices
+      rows
+      label="Persistent model"
+      options={picker.models.map((item) => item.id || item.model)}
+      value={picker.selected}
+      disabled={picker.pending}
+      onchange={(selected) => {
+        if (persistentPicker === picker)
+          persistentPicker = { ...picker, selected, error: undefined };
+      }}
+    >
+      {#snippet children(id)}
+        {@const choice = picker.models.find((item) => (item.id || item.model) === id)}
+        <span class="min-w-0 truncate" title={choice?.displayName || choice?.model || id}
+          >{choice?.displayName || choice?.model || id}</span
+        >
+      {/snippet}
+    </RadioChoices>
+    {#if picker.error}<Alert class="mt-2">{picker.error}</Alert>{/if}
+    <div class="mt-4 flex justify-end gap-2">
+      <Button
+        variant="quiet"
+        data-initial-focus
+        disabled={picker.pending}
+        onclick={() => (persistentPicker = undefined)}>Cancel</Button
+      >
+      <Button
+        variant="primary"
+        disabled={picker.pending || !picker.selected}
+        onclick={async () => {
+          if (!picker.selected || picker.pending) return;
+          persistentPicker = { ...picker, pending: true, error: undefined };
+          const failure = await semantic.enablePersistentMode(picker.selected);
+          if (persistentPicker?.thread !== picker.thread) return;
+          if (failure) {
+            persistentPicker = { ...picker, pending: false, error: failure };
+          } else {
+            persistentPicker = undefined;
+            await tick();
+            field?.focus();
+          }
+        }}>{picker.pending ? "Applying…" : "Enable"}</Button
       >
     </div>
   </Dialog>

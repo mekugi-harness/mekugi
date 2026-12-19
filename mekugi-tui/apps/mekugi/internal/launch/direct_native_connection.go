@@ -260,6 +260,9 @@ type directNativeConnection struct {
 	model                    string
 	modelProvider            string
 	effort                   string
+	effortBeforePersistent   map[string]string
+	cachedModels             []directWireModel
+	cachedModelsLoaded       bool
 	tier                     string
 	permissionProfile        string
 	approvalPolicy           string
@@ -798,6 +801,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 	}
 	if effort != "" {
 		c.effort = effort
+		c.rememberEffortBeforePersistentLocked(threadID, effort)
 	}
 	if tier != "" {
 		c.tier = tier

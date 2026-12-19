@@ -246,6 +246,7 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 		turns := resp.Thread.Turns
 		if id == state.side {
 			c.sideThread, c.sideModel, c.sideEffort = id, resp.Model, resp.ReasoningEffort
+			c.rememberEffortBeforePersistentLocked(id, resp.ReasoningEffort)
 			c.threadCallers[id] = sessionpresentation.SideCaller
 			c.sideFirstTurn = state.sideFirstTurn
 			if first := slices.IndexFunc(turns, func(t directWireTurn) bool { return t.ID == state.sideFirstTurn }); first >= 0 {

@@ -23,7 +23,9 @@ const {
   skillsAfterEdit,
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
-const { Stream, ThreadStreams, itemToEntry } = await import("./stream.svelte.ts");
+const { PERSISTENT_EFFORT, persistentModels, resolveEffortAfterPersistent, supportsPersistent } =
+  await import("./persistent.ts");
+const { Stream, ThreadStreams, itemToEntry, streams } = await import("./stream.svelte.ts");
 const { formatPathReference } = await import("./attachments.ts");
 const { SideAnswer } = await import("./side-answer.svelte.ts");
 const { TransportError } = await import("./transport.ts");
@@ -3790,4 +3792,169 @@ test("live and resumed attachment inspection stays scoped to thread and turn", a
   assert.equal(stream.activityDetailsItem("missing", "source"), undefined);
   assert.equal(stream.activityDetailsItem("past", "expired"), undefined);
   stream.close();
+});
+
+test("persistent model eligibility and effort fallback", () => {
+  const astra = {
+    id: "gpt-6.3-astra",
+    model: "gpt-6.3-astra",
+    displayName: "GPT-6.3-Astra",
+    hidden: false,
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "Fast" },
+      { reasoningEffort: "high", description: "Deep" },
+      { reasoningEffort: "persistent", description: "Keep working" },
+    ],
+  };
+  const reserve = {
+    id: "gpt-reserve",
+    model: "gpt-reserve",
+    displayName: "Luna Reserve",
+    hidden: false,
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: [{ reasoningEffort: "persistent", description: "Keep working" }],
+  };
+  const hidden = { ...astra, id: "hidden-astra", model: "hidden-astra", hidden: true };
+  const standard = {
+    id: "gpt-6.2-sol",
+    model: "gpt-6.2-sol",
+    displayName: "GPT-6.2 Sol",
+    hidden: false,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "medium", description: "Balanced" },
+      { reasoningEffort: "high", description: "Deep" },
+    ],
+  };
+
+  assert.equal(supportsPersistent(astra), true);
+  assert.equal(supportsPersistent(reserve), false);
+  assert.equal(supportsPersistent(hidden), false);
+  assert.equal(supportsPersistent(standard), false);
+  assert.deepEqual(
+    persistentModels([standard, astra, reserve, hidden]).map((m) => m.model),
+    ["gpt-6.3-astra"],
+  );
+
+  assert.equal(resolveEffortAfterPersistent(astra, "high"), "high");
+  assert.equal(resolveEffortAfterPersistent(astra, "xhigh"), "low");
+  assert.equal(
+    resolveEffortAfterPersistent(
+      {
+        ...astra,
+        defaultReasoningEffort: "persistent",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "persistent", description: "Keep working" },
+          { reasoningEffort: "medium", description: "Balanced" },
+        ],
+      },
+      undefined,
+    ),
+    "medium",
+  );
+  assert.equal(
+    resolveEffortAfterPersistent(
+      {
+        ...astra,
+        defaultReasoningEffort: "persistent",
+        supportedReasoningEfforts: [{ reasoningEffort: "persistent", description: "Keep working" }],
+      },
+      "high",
+    ),
+    undefined,
+  );
+});
+
+test("/persistent and /persistence toggle, pick eligible models, and restore effort", async () => {
+  const models = [
+    {
+      id: "gpt-6.2-sol",
+      model: "gpt-6.2-sol",
+      displayName: "GPT-6.2 Sol",
+      hidden: false,
+      defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: [
+        { reasoningEffort: "medium", description: "Balanced" },
+        { reasoningEffort: "high", description: "Deep" },
+      ],
+    },
+    {
+      id: "gpt-6.3-astra",
+      model: "gpt-6.3-astra",
+      displayName: "GPT-6.3-Astra",
+      hidden: false,
+      defaultReasoningEffort: "low",
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low", description: "Fast" },
+        { reasoningEffort: "high", description: "Deep" },
+        { reasoningEffort: "persistent", description: "Keep working" },
+      ],
+    },
+    {
+      id: "gpt-reserve",
+      model: "gpt-reserve",
+      displayName: "Luna Reserve",
+      hidden: false,
+      defaultReasoningEffort: "low",
+      supportedReasoningEfforts: [{ reasoningEffort: "persistent", description: "Keep working" }],
+    },
+  ];
+  const control = new ThreadControl();
+  const machine = fakeMachine({
+    "hooks/list": () => ({ data: [] }),
+    "model/list": () => ({ data: models }),
+    "thread/settings/update": () => ({}),
+  });
+  control.connect("t1", machine, "t1");
+  await control.reviewHooks(true);
+  const previousSession = streams.current.session;
+  try {
+    streams.current.session = { thread: "t1", model: "gpt-6.2-sol", effort: "medium" };
+    assert.equal(await control.sendInput("/persistent extra", []), "Usage: /persistent");
+
+    let picked;
+    const slashActions = {
+      archive() {},
+      rewind() {
+        return undefined;
+      },
+      pickPersistentModel(eligible) {
+        picked = eligible;
+      },
+      async oneOff() {
+        return undefined;
+      },
+    };
+    assert.equal(await control.sendInput("/persistent", [], { slashActions }), undefined);
+    assert.deepEqual(
+      picked.map((m) => m.model),
+      ["gpt-6.3-astra"],
+    );
+
+    // Picking an eligible model updates both model and effort atomically.
+    assert.equal(await control.enablePersistentMode("gpt-6.3-astra"), undefined);
+    streams.current.session = { thread: "t1", model: "gpt-6.3-astra", effort: PERSISTENT_EFFORT };
+
+    // Disabling via /persistence falls back to default "low" because "medium" isn't supported by astra.
+    assert.equal(await control.sendInput("/persistence", [], { slashActions }), undefined);
+
+    // On eligible astra with "high", enabling and disabling restores "high".
+    streams.current.session = { thread: "t1", model: "gpt-6.3-astra", effort: "high" };
+    assert.equal(await control.sendInput("/persistent", [], { slashActions }), undefined);
+    streams.current.session = { thread: "t1", model: "gpt-6.3-astra", effort: PERSISTENT_EFFORT };
+    assert.equal(await control.sendInput("/persistent", [], { slashActions }), undefined);
+
+    const updates = machine.requests
+      .filter(({ method }) => method === "thread/settings/update")
+      .map(({ params }) => params);
+    assert.deepEqual(updates, [
+      { threadId: "t1", model: "gpt-6.3-astra", effort: "persistent" },
+      { threadId: "t1", effort: "low" },
+      { threadId: "t1", effort: "persistent" },
+      { threadId: "t1", effort: "high" },
+    ]);
+  } finally {
+    streams.current.session = previousSession;
+  }
 });

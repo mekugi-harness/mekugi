@@ -6,6 +6,7 @@ import { errorText, TransportError, type Connection } from "./transport";
 import { streams } from "./stream.svelte";
 import { SideAnswer } from "./side-answer.svelte";
 import { questionOptions, questionReplyText, type QuestionReply } from "./questions";
+import { PERSISTENT_EFFORT, persistentModels, resolveEffortAfterPersistent } from "./persistent";
 import {
   attachmentOffsets,
   formatPathMention,
@@ -23,10 +24,13 @@ import type {
   Attachment,
   CommandExecutionRequestApprovalResponse,
   FileChangeRequestApprovalResponse,
+  Model,
+  ModelListResponse,
   Prompts,
   Question,
   QuestionCall,
   QueuedSubmission,
+  ReasoningEffort,
   ServerNotification,
   ServerRequest,
   ShellGuardRequestApprovalResponse,
@@ -62,6 +66,7 @@ type Editor = {
 export type SelectedSkill = { start: number; name: string; path: string };
 
 export const SLASH_COMMANDS = [
+  { name: "/persistent", description: "Enable persistent mode" },
   { name: "/away", description: "Toggle waiting indefinitely at approvals and questions" },
   { name: "/compact", description: "Compact context now; Tab queues while busy" },
   { name: "/ps", description: "Show active processes" },
@@ -79,6 +84,7 @@ type DraftAttachments = {
 type SlashActions = {
   archive: () => void;
   rewind: () => string | undefined;
+  pickPersistentModel?: (models: Model[]) => void;
   oneOff: (
     task: string,
     readAttachments: DraftAttachments["read"],
@@ -491,6 +497,7 @@ export class ThreadControl {
   #asyncPromptDrafts = new Map<string, PromptState>();
   #recoveryByMachine = new WeakMap<Machine, Map<string, RecoveryDraft[]>>();
   #answersByMachine = new WeakMap<Machine, Map<string, SideAnswer>>();
+  #effortBeforePersistent = new WeakMap<Machine, Map<string, ReasoningEffort>>();
   #predictionRequest?: {
     threadId: string;
     sourceTurnId: string;
@@ -1121,7 +1128,8 @@ export class ThreadControl {
     const prefix = /^\s*(\/\S*)\s*/.exec(raw);
     if (!prefix) return { handled: false };
     const cmd = prefix[1].toLowerCase();
-    const command = SLASH_COMMANDS.find(({ name }) => name === cmd);
+    const resolvedCmd = cmd === "/persistence" ? "/persistent" : cmd;
+    const command = SLASH_COMMANDS.find(({ name }) => name === resolvedCmd);
     if (!command)
       return { handled: true, error: `Unknown command ${cmd}. Type / to see commands.` };
 
@@ -1133,6 +1141,11 @@ export class ThreadControl {
       return { handled: true, error: `Usage: ${cmd}${argument ? " " + argument : ""}` };
 
     switch (command.name) {
+      case "/persistent":
+        return {
+          handled: true,
+          error: await this.#togglePersistentMode({ id, machine }, signal, actions),
+        };
       case "/away":
         try {
           const { state } = await machine.request<ThreadAwayModeResponse>(
@@ -1276,6 +1289,14 @@ export class ThreadControl {
     const id = this.#id;
     const machine = this.#machine;
     if (!id || !machine) return "Open a thread on an execution machine first.";
+    if (patch.effort && patch.effort !== PERSISTENT_EFFORT) {
+      this.#rememberEffortBeforePersistent(machine, id, patch.effort);
+    } else if (patch.effort === PERSISTENT_EFFORT) {
+      const current = streams.current.session;
+      if (current?.thread === id && current.effort && current.effort !== PERSISTENT_EFFORT) {
+        this.#rememberEffortBeforePersistent(machine, id, current.effort as ReasoningEffort);
+      }
+    }
     this.pending++;
     try {
       const params: ThreadSettingsUpdateParams = { threadId: id, ...patch };
@@ -1286,6 +1307,75 @@ export class ThreadControl {
     } finally {
       this.pending = Math.max(0, this.pending - 1);
     }
+  }
+
+  rememberEffortBeforePersistent(effort: string | undefined): void {
+    const id = this.#id;
+    const machine = this.#machine;
+    if (!id || !machine || !effort || effort === PERSISTENT_EFFORT) return;
+    this.#rememberEffortBeforePersistent(machine, id, effort as ReasoningEffort);
+  }
+
+  #rememberEffortBeforePersistent(
+    machine: Machine,
+    threadId: string,
+    effort: ReasoningEffort,
+  ): void {
+    if (effort === PERSISTENT_EFFORT) return;
+    let efforts = this.#effortBeforePersistent.get(machine);
+    if (!efforts) this.#effortBeforePersistent.set(machine, (efforts = new Map()));
+    efforts.set(threadId, effort);
+  }
+
+  async enablePersistentMode(model?: string): Promise<string | undefined> {
+    return this.updateSettings(
+      model ? { model, effort: PERSISTENT_EFFORT } : { effort: PERSISTENT_EFFORT },
+    );
+  }
+
+  async #togglePersistentMode(
+    { id, machine }: { id: string; machine: Machine },
+    signal?: AbortSignal,
+    actions?: SlashActions,
+  ): Promise<string | undefined> {
+    let models: Model[];
+    try {
+      const response = await machine.request<ModelListResponse>(
+        "model/list",
+        { includeHidden: false, threadId: id },
+        { signal },
+      );
+      models = response.data ?? [];
+    } catch (err) {
+      return errorText(err, true);
+    }
+    const session = streams.current.session?.thread === id ? streams.current.session : undefined;
+    const currentModel = session?.model ?? "";
+    const currentEffort = session?.effort ?? "";
+    if (currentEffort === PERSISTENT_EFFORT) {
+      const model = models.find((item) => item.id === currentModel || item.model === currentModel);
+      const previous = this.#effortBeforePersistent.get(machine)?.get(id);
+      const next = resolveEffortAfterPersistent(model, previous);
+      if (!next) {
+        return `No non-persistent reasoning effort is available for ${currentModel || "the current model"}.`;
+      }
+      return this.updateSettings({ effort: next });
+    }
+    const eligible = persistentModels(models);
+    if (eligible.some((item) => item.id === currentModel || item.model === currentModel)) {
+      if (currentEffort) {
+        this.#rememberEffortBeforePersistent(machine, id, currentEffort as ReasoningEffort);
+      }
+      return this.updateSettings({ effort: PERSISTENT_EFFORT });
+    }
+    if (!eligible.length) {
+      return "No models support persistent mode.";
+    }
+    if (actions?.pickPersistentModel) {
+      actions.pickPersistentModel(eligible);
+      return undefined;
+    }
+    return "Choose a model for persistent mode from the composer.";
   }
 
   async fork(lastTurnId?: string): Promise<{ id: string } | { error: string }> {

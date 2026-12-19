@@ -416,6 +416,15 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 			"threadId": threadID,
 			"effort":   rest,
 		}, nil)
+	case "/persistent", "/persistence":
+		if rest != "" {
+			return fmt.Errorf("Usage: %s", verb)
+		}
+		threadID, model, effort := c.selectedModelSettings()
+		if threadID == "" {
+			return errors.New("no active thread")
+		}
+		return c.togglePersistentMode(ctx, threadID, model, effort)
 	case "/tier":
 		if mainID == "" {
 			return errors.New("no active thread")
@@ -634,6 +643,7 @@ func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.
 	c.sideRateLimits = quota
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = resp.Model, resp.ReasoningEffort
+	c.rememberEffortBeforePersistentLocked(sideID, resp.ReasoningEffort)
 	c.inputThread = sideID
 	c.displayedThread = sideID
 	c.threadCallers[sideID] = sessionpresentation.SideCaller
@@ -661,6 +671,7 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	c.sideRateLimits = nil
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = "", ""
+	delete(c.effortBeforePersistent, sideID)
 	c.sideActiveTurn = ""
 	c.sideTurnStatus = sessionpresentation.Label{}
 	c.sideQueue = directQueueState{}

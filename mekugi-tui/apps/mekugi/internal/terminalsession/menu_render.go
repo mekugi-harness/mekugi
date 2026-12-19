@@ -1,6 +1,7 @@
 package terminalsession
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -136,7 +137,7 @@ func (m *Menu) promptBody(painter *terminalui.Painter, width, height int) []stri
 	}
 	title := p.Title
 	if p.Kind == sessionpresentation.MenuSettings {
-		title = "Choose " + strings.TrimPrefix(p.Setting, "/")
+		title = cmp.Or(p.Title, "Choose "+strings.TrimPrefix(p.Setting, "/"))
 	} else if p.Kind == sessionpresentation.MenuCopy {
 		title = "Copy to clipboard"
 	}

@@ -25,10 +25,16 @@ type directSlashCommand struct {
 	withoutThread bool
 }
 
+const (
+	persistentReasoningEffort = "persistent"
+	lunaReserveModel          = "gpt-reserve"
+)
+
 var directSlashCommands = []directSlashCommand{
 	{Name: "/model", Description: "Choose the model"},
 	{Name: "/effort", Description: "Choose the reasoning effort"},
 	{Name: "/reasoning", Description: "Choose the reasoning effort"},
+	{Name: "/persistent", Description: "Enable persistent mode"},
 	{Name: "/permissions", Description: "Choose Main's permission profile"},
 	{Name: "/presets", Description: "Recall or edit a numbered prompt preset"},
 	{Name: "/live", Description: "Show or hide Live edits for this session"},
@@ -56,13 +62,22 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/reload", Description: "Restart Mekugi from installed binaries; app-server too when idle"},
 }
 
-// slashCommandsFor returns the commands completion offers for mainThread.
-func slashCommandsFor(mainThread string) []completion.Choice {
+// slashCommandsForState returns the commands completion offers for the active thread state.
+func slashCommandsForState(mainThread, effort string, models []directWireModel, modelsLoaded bool) []completion.Choice {
 	choices := make([]completion.Choice, 0, len(directSlashCommands))
 	for _, command := range directSlashCommands {
-		if mainThread != "" || command.withoutThread {
-			choices = append(choices, command.Choice)
+		if mainThread == "" && !command.withoutThread {
+			continue
 		}
+		choice := command.Choice
+		if choice.Name == "/persistent" {
+			if effort == persistentReasoningEffort {
+				choice.Description = "Disable persistent mode"
+			} else if modelsLoaded && len(persistentWireModels(models)) == 0 {
+				continue
+			}
+		}
+		choices = append(choices, choice)
 	}
 	return choices
 }
@@ -312,12 +327,21 @@ func (c *directNativeConnection) handleCompletion(ctx context.Context, in sessio
 	cwd := c.workspace
 	threadID := cmp.Or(c.inputThread, c.mainThread)
 	mainThread := c.mainThread
+	selectedEffort := c.effort
+	if c.sideThread != "" && c.inputThread == c.sideThread {
+		selectedEffort = c.sideEffort
+	}
+	cachedModels := c.cachedModels
+	cachedModelsLoaded := c.cachedModelsLoaded
 	c.mu.Unlock()
 
 	var choices []completion.Choice
 	switch target.Kind {
 	case '/':
-		choices = matchDirectSlashCommands(slashCommandsFor(mainThread), target.Query)
+		choices = matchDirectSlashCommands(
+			slashCommandsForState(mainThread, selectedEffort, cachedModels, cachedModelsLoaded),
+			target.Query,
+		)
 	case '$':
 		choices = matchSkillChoices(c.loadSkills(ctx, cwd), target.Query)
 		if in.Target.Call == "" && in.Target.Request == "" {
@@ -395,10 +419,20 @@ func (c *directNativeConnection) listWireModels(ctx context.Context, threadID st
 	if err := c.wire.Call(ctx, "model/list", params, &resp); err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
 	}
+	c.mu.Lock()
+	if threadID == "" || threadID == c.mainThread || threadID == c.sideThread {
+		c.cachedModels = slices.Clone(resp.Data)
+		c.cachedModelsLoaded = true
+	}
+	c.mu.Unlock()
 	return resp.Data, nil
 }
 
 func (c *directNativeConnection) openSettingsMenuLocked(threadID, setting string, choices []completion.Choice) {
+	c.openTitledSettingsMenuLocked(threadID, setting, "", choices)
+}
+
+func (c *directNativeConnection) openTitledSettingsMenuLocked(threadID, setting, title string, choices []completion.Choice) {
 	c.clearMenuLocked()
 	c.settingsMenuThread = threadID
 	c.menuSeq++
@@ -414,6 +448,7 @@ func (c *directNativeConnection) openSettingsMenuLocked(threadID, setting string
 		ID:        c.menuSeq,
 		Kind:      sessionpresentation.MenuSettings,
 		Setting:   setting,
+		Title:     title,
 		Dialog:    setting == "/permissions",
 		Preferred: preferred,
 		View: completion.View{
@@ -430,6 +465,110 @@ func (c *directNativeConnection) selectedModelSettings() (threadID, model, effor
 		return c.sideThread, c.sideModel, c.sideEffort
 	}
 	return c.mainThread, c.model, c.effort
+}
+
+func (c *directNativeConnection) rememberEffortBeforePersistentLocked(threadID, effort string) {
+	if threadID == "" || effort == "" || effort == persistentReasoningEffort {
+		return
+	}
+	if c.effortBeforePersistent == nil {
+		c.effortBeforePersistent = make(map[string]string)
+	}
+	c.effortBeforePersistent[threadID] = effort
+}
+
+func wireModelSupportsPersistent(m directWireModel) bool {
+	if m.Hidden {
+		return false
+	}
+	if strings.EqualFold(m.Model, lunaReserveModel) || strings.EqualFold(m.ID, lunaReserveModel) {
+		return false
+	}
+	for _, opt := range m.SupportedReasoningEfforts {
+		if opt.ReasoningEffort == persistentReasoningEffort {
+			return true
+		}
+	}
+	return false
+}
+
+func persistentWireModels(models []directWireModel) []directWireModel {
+	eligible := make([]directWireModel, 0, len(models))
+	for _, m := range models {
+		if wireModelSupportsPersistent(m) {
+			eligible = append(eligible, m)
+		}
+	}
+	return eligible
+}
+
+func nonPersistentFallbackEffort(m directWireModel, previous string) string {
+	if previous != "" && previous != persistentReasoningEffort {
+		for _, opt := range m.SupportedReasoningEfforts {
+			if opt.ReasoningEffort == previous {
+				return previous
+			}
+		}
+	}
+	if m.DefaultReasoningEffort != "" && m.DefaultReasoningEffort != persistentReasoningEffort {
+		return m.DefaultReasoningEffort
+	}
+	for _, opt := range m.SupportedReasoningEfforts {
+		if opt.ReasoningEffort != "" && opt.ReasoningEffort != persistentReasoningEffort {
+			return opt.ReasoningEffort
+		}
+	}
+	return ""
+}
+
+func (c *directNativeConnection) togglePersistentMode(ctx context.Context, threadID, currentModel, currentEffort string) error {
+	models, err := c.listWireModels(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if currentEffort == persistentReasoningEffort {
+		c.mu.Lock()
+		previous := c.effortBeforePersistent[threadID]
+		c.mu.Unlock()
+		m, _ := findWireModel(models, currentModel)
+		next := nonPersistentFallbackEffort(m, previous)
+		if next == "" {
+			return fmt.Errorf("No non-persistent reasoning effort is available for %s.", cmp.Or(currentModel, "the current model"))
+		}
+		return c.wire.Call(ctx, "thread/settings/update", map[string]any{
+			"threadId": threadID,
+			"effort":   next,
+		}, nil)
+	}
+	eligible := persistentWireModels(models)
+	if _, ok := findWireModel(eligible, currentModel); ok {
+		c.mu.Lock()
+		c.rememberEffortBeforePersistentLocked(threadID, currentEffort)
+		c.mu.Unlock()
+		return c.wire.Call(ctx, "thread/settings/update", map[string]any{
+			"threadId": threadID,
+			"effort":   persistentReasoningEffort,
+		}, nil)
+	}
+	choices := make([]completion.Choice, 0, len(eligible))
+	for _, m := range eligible {
+		name := cmp.Or(m.Model, m.ID)
+		if name == "" {
+			continue
+		}
+		choices = append(choices, completion.Choice{
+			Name:        name,
+			Display:     cmp.Or(m.DisplayName, name),
+			Description: m.Description,
+		})
+	}
+	if len(choices) == 0 {
+		return errors.New("No models support persistent mode.")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.openTitledSettingsMenuLocked(threadID, "/persistent", "Select a model for persistent mode", choices)
+	return nil
 }
 
 func (c *directNativeConnection) openModelMenu(ctx context.Context, threadID, current string) error {
@@ -673,6 +812,19 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 				return c.wire.Call(ctx, "thread/settings/update", map[string]any{
 					"threadId": settingsThread,
 					"effort":   action.Choice.Name,
+				}, nil)
+			case "/persistent":
+				c.mu.Lock()
+				if settingsThread == c.sideThread {
+					c.rememberEffortBeforePersistentLocked(settingsThread, c.sideEffort)
+				} else {
+					c.rememberEffortBeforePersistentLocked(settingsThread, c.effort)
+				}
+				c.mu.Unlock()
+				return c.wire.Call(ctx, "thread/settings/update", map[string]any{
+					"threadId": settingsThread,
+					"model":    action.Choice.Name,
+					"effort":   persistentReasoningEffort,
 				}, nil)
 			case "/tier":
 				return c.applyServiceTier(ctx, mainID, action.Choice.Name)

@@ -16,11 +16,18 @@
     disabled = false,
     shellTarget,
     onerror,
-  }: { disabled?: boolean; shellTarget?: string; onerror: (message?: string) => void } = $props();
+    onmodels,
+  }: {
+    disabled?: boolean;
+    shellTarget?: string;
+    onerror: (message?: string) => void;
+    onmodels?: (models: Model[], loaded: boolean) => void;
+  } = $props();
   let available = $state(0);
   const stream = $derived(streams.current);
   let busy = $state(false);
   let threadModels = $state.raw<Model[]>([]);
+  let modelsLoaded = $state(false);
   let profiles = $state.raw<PermissionProfileListResponse["data"]>([]);
   let updateError = $state<string>();
   let profileError = $state<string>();
@@ -40,6 +47,7 @@
     if (loadedKey !== key) {
       loadedKey = key;
       threadModels = [];
+      modelsLoaded = false;
       profiles = [];
       updateError = undefined;
     }
@@ -49,7 +57,10 @@
     void target
       .request<ModelListResponse>("model/list", { includeHidden: false, threadId }, { signal })
       .then((res) => {
-        if (!signal.aborted) threadModels = res.data ?? [];
+        if (!signal.aborted) {
+          threadModels = res.data ?? [];
+          modelsLoaded = true;
+        }
       })
       .catch(() => {
         // Keep results for this thread if a refresh fails.
@@ -71,6 +82,7 @@
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
+  $effect(() => onmodels?.(threadModels, modelsLoaded));
   const selectedModel = $derived(
     threadModels.find((m) => m.id === currentModel || m.model === currentModel),
   );
