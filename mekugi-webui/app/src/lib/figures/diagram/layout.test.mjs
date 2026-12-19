@@ -67,3 +67,43 @@ test("invalid retained diagram options and cycles surface errors", () => {
     );
   }
 });
+
+for (const direction of ["down", "right"]) {
+  test(`crossed unlabeled edges share no line segments going ${direction}`, () => {
+    const { edges } = layout(
+      {
+        title: "Release",
+        direction,
+        nodes: ["Build", "Review", "Approve", "Test"].map((id) => ({ id, label: id })),
+        edges: [
+          { from: "Build", to: "Test", style: "dashed" },
+          { from: "Review", to: "Approve", style: "solid" },
+        ],
+      },
+      640,
+      (line) => line.length * 8,
+    );
+    const [first, second] = edges.map(({ points }) =>
+      points.slice(1).map((end, i) => {
+        const start = points[i];
+        const axis = start.x === end.x ? "y" : "x";
+        const fixed = axis === "x" ? "y" : "x";
+        assert.equal(start[fixed], end[fixed]);
+        return {
+          axis,
+          track: start[fixed],
+          lo: Math.min(start[axis], end[axis]),
+          hi: Math.max(start[axis], end[axis]),
+        };
+      }),
+    );
+    for (const a of first) {
+      for (const b of second) {
+        if (a.axis === b.axis && a.track === b.track) {
+          const overlap = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
+          assert.ok(overlap <= 0, `shared ${overlap}px along ${a.axis} on track ${a.track}`);
+        }
+      }
+    }
+  });
+}

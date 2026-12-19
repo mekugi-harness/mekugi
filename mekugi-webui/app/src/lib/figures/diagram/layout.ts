@@ -140,10 +140,19 @@ export function layout(graph: Graph, available: number, measure: Measure) {
     const band = Math.max(0, ...labels.map(length));
     let cross = (wide - breadth(labels)) / 2;
     const middle = flow + outgoing.length * 10 + band / 2;
+    const targetTracks: number[] = [];
     for (const [i, e] of outgoing.entries()) {
       const source = byId.get(e.edge.from)!;
-      const a = port(source.node.id, "from", e);
+      let a = port(source.node.id, "from", e);
       const b = e.rail || port(e.edge.to, "to", e);
+      // Without a label band, earlier target legs extend through later
+      // source bends. Ports are 10px apart, so a 4px shift stays inside
+      // this port's slot and cannot reach another target track.
+      if (!band) {
+        const conflict = targetTracks.find((track) => Math.abs(track - a) < 4);
+        if (conflict !== undefined) a = conflict + (a < conflict ? -4 : 4);
+        targetTracks.push(b);
+      }
       const center = band ? cross + span(e.label) / 2 : b;
       const track = flow + i * 10;
       e.points.push(point(source.flow + length(source), a), point(track, a), point(track, center));
