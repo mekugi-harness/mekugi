@@ -52,6 +52,8 @@ git diff rust-v0.173.0 HEAD
 - `codex-arg0` dispatches `mcat`, `mchanges`, `mfinspect`, `msymbol`, and
   `mrun`. It exports `CODEX_ARG0_PATH_DIR` so login shells retain the aliases
   on `PATH`.
+  `mcat` reports a shared file error once per path in a bundle. Each failed
+  read keeps its manifest entry. Ranges past EOF keep separate errors.
   `mrun` hands off terminal foreground ownership so child processes can read
   terminal input without losing whole-group signal handling and cleanup.
 - `features.shell_guard` enables native interactive shell guarding after user

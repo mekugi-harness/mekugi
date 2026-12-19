@@ -135,6 +135,15 @@ struct ScanResult {
     failed: bool,
 }
 
+impl ScanResult {
+    const FAILED: Self = Self {
+        stdout: String::new(),
+        stderr: String::new(),
+        row_count: 0,
+        failed: true,
+    };
+}
+
 fn is_ascii_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -308,18 +317,16 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
 
 fn source_failure(path: &str, message: &str) -> ScanResult {
     ScanResult {
-        stdout: String::new(),
         stderr: format!("mcat: {}: {message}\n", quote_json_string(path)),
-        row_count: 0,
-        failed: true,
+        ..ScanResult::FAILED
     }
 }
 
 fn source_failures(selections: &[ReadSelection], message: &str) -> Vec<ScanResult> {
-    selections
-        .iter()
-        .map(|sel| source_failure(&sel.path, message))
-        .collect()
+    // One scan failed. Keep every read slot, with the diagnostic at the first.
+    let mut failures = vec![ScanResult::FAILED; selections.len()];
+    failures[0] = source_failure(&selections[0].path, message);
+    failures
 }
 
 struct SelectionAccumulator<'a> {
@@ -650,7 +657,7 @@ pub fn execute_to_writers(
         by_path.entry(spec.path.as_str()).or_default().push(idx);
     }
 
-    let mut executions: Vec<Option<ScanResult>> = vec![None; specs.len()];
+    let mut executions = vec![ScanResult::FAILED; specs.len()];
     let mut generated_paths = Vec::new();
     for spec in &specs {
         let Some(indices) = by_path.remove(spec.path.as_str()) else {
@@ -662,7 +669,7 @@ pub fn execute_to_writers(
             generated_paths.push(spec.path.clone());
         }
         for (output, idx) in outputs.into_iter().zip(indices) {
-            executions[idx] = Some(output);
+            executions[idx] = output;
         }
     }
 
@@ -671,13 +678,7 @@ pub fn execute_to_writers(
     let mut diagnostics = String::new();
     let mut any_failed = false;
 
-    for (idx, spec) in specs.iter().enumerate() {
-        let exec = executions[idx].take().unwrap_or(ScanResult {
-            stdout: String::new(),
-            stderr: String::new(),
-            row_count: 0,
-            failed: true,
-        });
+    for (idx, (spec, exec)) in specs.iter().zip(executions).enumerate() {
         let state = if exec.failed {
             any_failed = true;
             "failed"
