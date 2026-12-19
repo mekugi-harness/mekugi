@@ -1,0 +1,7 @@
+"Command order                           "
+"1. Incorrect [warning]                  "
+"Put run options before the image.       "
+"  docker run alpine --rm                "
+"↓                                       "
+"2. Corrected [success]                  "
+"  docker run --rm alpine                "

@@ -1,0 +1,5 @@
+"Command order           "
+"1. Find the release     "
+"  git log --format='%h %"
+"  s' --grep='東京のリリ "
+"  ース 👩\u200d💻' --all        "
