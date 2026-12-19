@@ -1,5 +1,6 @@
 use crate::config_layer::config_layer_metadata_to_api;
 use crate::config_layer::config_layer_to_api;
+use crate::config_layer::redact_legacy_exporter_headers;
 use crate::config_manager::ConfigManager;
 use codex_app_server_protocol::Config as ApiConfig;
 use codex_app_server_protocol::ConfigBatchWriteParams;
@@ -953,9 +954,20 @@ fn compute_override_metadata(
     }
     let message = override_message(&overriding_layer.name);
 
-    let effective_value = effective_value
-        .and_then(|value| serde_json::to_value(value).ok())
-        .unwrap_or(JsonValue::Null);
+    // A leaf edit can select a single credential. Mask the headers while we
+    // still have the exporter context, after comparing the original values.
+    let effective_value = if let [root, path @ ..] = segments
+        && root == "otel"
+    {
+        let mut otel = serde_json::to_value(effective.get(root)).unwrap_or(JsonValue::Null);
+        redact_legacy_exporter_headers(&mut otel);
+        path.iter()
+            .try_fold(&mut otel, |node, key| node.get_mut(key))
+            .map(JsonValue::take)
+    } else {
+        effective_value.and_then(|value| serde_json::to_value(value).ok())
+    }
+    .unwrap_or(JsonValue::Null);
 
     Some(OverriddenMetadata {
         message,

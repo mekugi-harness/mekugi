@@ -1170,9 +1170,7 @@ pub struct Config {
     /// or placeholder replacement will occur for fast keypress bursts.
     pub disable_paste_burst: bool,
 
-    /// When `false`, disables OpenAI analytics across Codex product surfaces on this machine.
-    /// Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`.
-    /// Voluntarily left as Optional because the default value might depend on the client.
+    /// OpenAI analytics preference retained for config compatibility.
     pub analytics_enabled: Option<bool>,
 
     /// When `false`, disables feedback uploads and background Guardian review retention. Explicit local exports remain available.

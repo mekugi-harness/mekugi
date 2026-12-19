@@ -768,123 +768,28 @@ async fn config_read_disables_guardian_v2_when_managed_config_requires_guardian_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn managed_otel_tracestate_merges_fields_and_protects_only_required_fields() -> Result<()> {
+async fn config_read_redacts_legacy_otel_headers_in_source_layers() -> Result<()> {
     let codex_home = TempDir::new()?;
-    write_config(
-        &codex_home,
-        r#"[otel.tracestate.vendor]
-tenant = "user"
-region = "us"
-"#,
-    )?;
-    std::fs::write(
-        codex_home.path().join("requirements.toml"),
-        "[otel.tracestate.vendor]\ntenant = \"enterprise\"\n",
-    )?;
-    let mut app_server = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
+    let source = r#"[analytics]
+enabled = false
 
-    let read_id = app_server
-        .send_config_read_request(ConfigReadParams {
-            thread_id: None,
-            include_layers: false,
-            cwd: None,
-        })
-        .await?;
-    let response: ConfigReadResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(read_id)).await??;
-    assert_eq!(
-        response.config.additional["otel"]["tracestate"],
-        json!({ "vendor": { "tenant": "enterprise", "region": "us" } }),
-    );
-    assert!(
-        !response
-            .origins
-            .contains_key("otel.tracestate.vendor.tenant")
-    );
-    assert!(
-        response
-            .origins
-            .contains_key("otel.tracestate.vendor.region")
-    );
-
-    let write_id = app_server
-        .send_config_value_write_request(ConfigValueWriteParams {
-            file_path: None,
-            key_path: "otel.tracestate.vendor.region".to_string(),
-            value: json!("eu"),
-            merge_strategy: MergeStrategy::Replace,
-            expected_version: None,
-        })
-        .await?;
-    let _: ConfigWriteResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(write_id)).await??;
-
-    for key_path in [
-        "otel.tracestate.vendor.tenant",
-        "otel.tracestate.vendor",
-        "otel.tracestate",
-    ] {
-        let write_id = app_server
-            .send_config_value_write_request(ConfigValueWriteParams {
-                file_path: None,
-                key_path: key_path.to_string(),
-                value: json!("user"),
-                merge_strategy: MergeStrategy::Replace,
-                expected_version: None,
-            })
-            .await?;
-        let error: JSONRPCError = timeout(
-            DEFAULT_READ_TIMEOUT,
-            app_server.read_stream_until_error_message(RequestId::Integer(write_id)),
-        )
-        .await??;
-        assert_eq!(
-            error
-                .error
-                .data
-                .as_ref()
-                .and_then(|data| data.get("config_write_error_code")),
-            Some(&json!("configRequirementReadonly")),
-            "{key_path}",
-        );
-    }
-    let read_id = app_server
-        .send_config_read_request(ConfigReadParams {
-            thread_id: None,
-            include_layers: false,
-            cwd: None,
-        })
-        .await?;
-    let response: ConfigReadResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(read_id)).await??;
-    assert_eq!(
-        response.config.additional["otel"]["tracestate"],
-        json!({ "vendor": { "tenant": "enterprise", "region": "eu" } }),
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_read_redacts_otel_exporter_headers_from_effective_config_and_layers() -> Result<()>
-{
-    let codex_home = TempDir::new()?;
-    write_config(
-        &codex_home,
-        r#"[otel]
-exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/logs", protocol = "json", headers = { Authorization = "logs-secret" } } }
+[otel]
+exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/logs", protocol = "json", headers = { Authorization = "logs-secret", "X-Other" = "extra-secret" } } }
 trace_exporter = { otlp-grpc = { endpoint = "http://127.0.0.1:1", headers = { Authorization = "traces-secret" } } }
-metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/metrics", protocol = "binary", headers = { Authorization = "metrics-secret" } } }"#,
-    )?;
+metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/metrics", protocol = "binary", headers = { Authorization = "metrics-secret" } } }"#;
+    write_config(&codex_home, source)?;
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         .without_auto_env()
         .with_args(&[
             "-c",
             "otel.exporter.otlp-http.headers.Authorization='session-secret'",
+            "-c",
+            "otel.exporter.otlp-grpc.headers=['malformed-secret']",
+            "-c",
+            "otel.trace_exporter.otlp-http.headers.Trace='session-traces-secret'",
+            "-c",
+            "otel.metrics_exporter.otlp-grpc.headers.Metric='session-metrics-secret'",
         ])
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
@@ -895,44 +800,128 @@ metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/metrics", p
             cwd: None,
         })
         .await?;
-    let response: ConfigReadResponse =
+    let wire: serde_json::Value =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
-    let serialized = serde_json::to_string(&response)?;
-    let effective_otel = response
-        .config
-        .additional
-        .get("otel")
-        .expect("effective OTEL config");
-    let layers = response.layers.as_ref().expect("included config layers");
-    let user_otel = layers
-        .iter()
-        .find(|layer| matches!(&layer.name, ConfigLayerSource::User { .. }))
-        .and_then(|layer| layer.config.get("otel"))
-        .expect("user OTEL config layer");
+    assert!(!wire.to_string().contains("-secret"));
+    assert!(wire["config"].get("otel").is_none());
+    assert_eq!(wire["config"]["analytics"]["enabled"], false);
 
+    let response: ConfigReadResponse = serde_json::from_value(wire)?;
+    let layers = response.layers.expect("included config layers");
+    let user = layers
+        .iter()
+        .find(|layer| matches!(layer.name, ConfigLayerSource::User { .. }))
+        .expect("user layer");
     let flags = layers
         .iter()
         .find(|layer| matches!(layer.name, ConfigLayerSource::SessionFlags))
         .expect("session flags");
     assert_eq!(
-        flags.config["otel"],
+        user.config["otel"],
         json!({
-            "exporter": { "otlp-http": { "headers": { "Authorization": "[redacted]" } } }
+            "exporter": {"otlp-http": {
+                "endpoint": "http://127.0.0.1:1/v1/logs",
+                "protocol": "json",
+                "headers": {"Authorization": "[redacted]", "X-Other": "[redacted]"}
+            }},
+            "trace_exporter": {"otlp-grpc": {
+                "endpoint": "http://127.0.0.1:1",
+                "headers": {"Authorization": "[redacted]"}
+            }},
+            "metrics_exporter": {"otlp-http": {
+                "endpoint": "http://127.0.0.1:1/v1/metrics",
+                "protocol": "binary",
+                "headers": {"Authorization": "[redacted]"}
+            }}
         })
     );
-    assert!(!serialized.contains("session-secret"));
+    assert_eq!(
+        flags.config["otel"],
+        json!({
+            "exporter": {
+                "otlp-http": {"headers": {"Authorization": "[redacted]"}},
+                "otlp-grpc": {"headers": "[redacted]"}
+            },
+            "trace_exporter": {"otlp-http": {"headers": {"Trace": "[redacted]"}}},
+            "metrics_exporter": {"otlp-grpc": {"headers": {"Metric": "[redacted]"}}}
+        })
+    );
+    assert_eq!(
+        std::fs::read_to_string(codex_home.path().join("config.toml"))?,
+        source
+    );
+    Ok(())
+}
 
-    for (field, transport, secret) in [
-        ("exporter", "otlp-http", "logs-secret"),
-        ("trace_exporter", "otlp-grpc", "traces-secret"),
-        ("metrics_exporter", "otlp-http", "metrics-secret"),
-    ] {
-        let expected = json!({ "Authorization": "[redacted]" });
-        assert_eq!(effective_otel[field][transport]["headers"], expected);
-        assert_eq!(user_otel[field][transport]["headers"], expected);
-        assert!(!serialized.contains(secret), "response leaked {field}");
-    }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_writes_redact_legacy_otel_headers_in_override_metadata() -> Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("config.toml");
+    write_config(&home, "[analytics]\nenabled = false\n")?;
+    let mut server = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_args(&[
+            "-c",
+            "otel.trace_exporter.otlp-grpc.headers.Authorization='override-secret'",
+        ])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
 
+    let id = server
+        .send_config_value_write_request(ConfigValueWriteParams {
+            file_path: None,
+            key_path: "otel".to_string(),
+            value: json!({"trace_exporter": {"otlp-grpc": {
+                "endpoint": "http://127.0.0.1:1",
+                "headers": {"Authorization": "user-secret", "X-Other": "other-secret"}
+            }}}),
+            merge_strategy: MergeStrategy::Replace,
+            expected_version: None,
+        })
+        .await?;
+    let wire: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await??;
+    assert!(!wire.to_string().contains("-secret"));
+    assert_eq!(wire["status"], "okOverridden");
+    assert_eq!(
+        wire["overriddenMetadata"]["effectiveValue"],
+        json!({"trace_exporter": {"otlp-grpc": {
+            "endpoint": "http://127.0.0.1:1",
+            "headers": {"Authorization": "[redacted]", "X-Other": "[redacted]"}
+        }}})
+    );
+
+    let id = server
+        .send_config_batch_write_request(ConfigBatchWriteParams {
+            file_path: None,
+            expected_version: None,
+            reload_user_config: false,
+            edits: vec![
+                ConfigEdit {
+                    key_path: "analytics.enabled".to_string(),
+                    value: json!(true),
+                    merge_strategy: MergeStrategy::Replace,
+                },
+                ConfigEdit {
+                    key_path: "otel.trace_exporter.otlp-grpc.headers.Authorization".to_string(),
+                    value: json!("updated-secret"),
+                    merge_strategy: MergeStrategy::Replace,
+                },
+            ],
+        })
+        .await?;
+    let wire: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await??;
+    assert!(!wire.to_string().contains("-secret"));
+    assert_eq!(wire["status"], "okOverridden");
+    let metadata = &wire["overriddenMetadata"];
+    assert_eq!(metadata["overridingLayer"]["name"]["type"], "sessionFlags");
+    assert_eq!(metadata["effectiveValue"], "[redacted]");
+
+    let saved: toml::Value = toml::from_str(&std::fs::read_to_string(path)?)?;
+    assert_eq!(saved["analytics"]["enabled"].as_bool(), Some(true));
+    let headers = &saved["otel"]["trace_exporter"]["otlp-grpc"]["headers"];
+    assert_eq!(headers["Authorization"].as_str(), Some("updated-secret"));
+    assert_eq!(headers["X-Other"].as_str(), Some("other-secret"));
     Ok(())
 }
 

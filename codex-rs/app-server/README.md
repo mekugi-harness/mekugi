@@ -211,8 +211,8 @@ that it no longer permits; a failed policy load blocks network traffic.
 
 Embedded app-server installs the same policy-aware requirements loader for clients
 it constructs. The embedding TUI and exec runtime install the same policy before
-creating their telemetry providers, background HTTP clients, and executor
-connections. TUI worktree cloud loaders retain that shared policy on reload.
+creating their background HTTP clients and executor connections.
+TUI worktree cloud loaders retain that shared policy on reload.
 
 # User verification cancellation (experimental)
 
@@ -950,41 +950,13 @@ Credential failures include `error.data.reason`.
 For personal sign-in, users can run `gcloud auth application-default login` on
 the app-server host and retry setup.
 
-## Managed OpenTelemetry configuration
+# Legacy OpenTelemetry settings
 
-`configRequirements/read` exposes managed `otel` settings. `config/read` applies
-those settings to the effective configuration and omits ordinary origins for
-managed fields. Configuration writes that overlap managed settings are rejected.
+Mekugi ignores `[otel]` settings. They are absent from effective config and
+managed requirements. The `analytics.enabled` preference remains readable.
 
-Exporter header values are redacted in effective config, source layers, managed
-requirements, and write-override metadata. Runtime exporters retain the original values.
-
-A system `requirements.toml` file or MDM requirements payload can set
-`otel.headers_helper` and its optional `otel.headers_helper_refresh_interval_ms`.
-Put the helper and each OTLP HTTP exporter that should receive its headers in
-the same requirements layer. If another layer replaces an exporter, that
-exporter uses its own configured headers.
-
-Set the managed helper to the absolute path of an executable, for example
-`/opt/company/bin/otel-auth`. Install it in a directory controlled by the
-administrator and grant Codex users permission to execute it. Codex launches
-the executable directly with its parent as the working directory. A relative
-path makes the managed requirements invalid. If the executable is missing or
-cannot run, Codex warns and pauses exports that depend on its headers until a
-refresh succeeds.
-
-**Rollout.** Install the helper and upgrade targeted clients to a release that
-supports both keys in managed requirements before enabling either key in policy.
-Older clients can reject the requirements at startup even if they support the
-helper in ordinary config. For a mixed fleet, target only upgraded devices.
-
-**Rollback.** Remove both managed keys and confirm each device has received the
-updated policy before downgrading its client or uninstalling the helper.
-
-Managed span attributes and tracestate metadata are included in effective config
-and requirements reads. Unmanaged metadata remains writable.
-
-Tracestate requirements merge individual fields within each member. For example,
-requiring `otel.tracestate.vendor.tenant` preserves an ordinary `vendor.region`.
-Only required fields and edits to their ancestors are protected; sibling fields
-retain their origins and remain writable.
+When `config/read` includes source layers, the server replaces OTLP exporter
+header values with `[redacted]`. The same masking applies to override metadata
+in `config/value/write` and `config/batchWrite`. Masking leaves stored values
+intact. Send only the keys you intend to change. Writing a masked header back
+to the file would replace its value with the literal placeholder.
