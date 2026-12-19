@@ -4,6 +4,7 @@ use codex_backend_client::Client as BackendClient;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_login::AuthManager;
+use codex_login::CodexAuth;
 use codex_protocol::openai_models::ReasoningEffort;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -117,7 +118,19 @@ fn parse_reasoning_effort(raw: Option<&str>) -> ReasoningEffort {
     }
 }
 
-type CacheKey = (String, Option<String>);
+type CacheKey = (String, Option<String>, Option<String>);
+
+fn cache_key(base_url: &str, auth: &CodexAuth) -> CacheKey {
+    let user_key = auth
+        .get_chatgpt_account_user_id()
+        .or_else(|| auth.get_chatgpt_user_id())
+        .or_else(|| auth.get_account_email());
+    (
+        base_url.trim_end_matches('/').to_string(),
+        auth.get_account_id(),
+        user_key,
+    )
+}
 
 struct CacheEntry {
     config: PredictionConfig,
@@ -133,59 +146,91 @@ impl PredictionConfigCache {
     pub(crate) async fn get(
         &self,
         config: &Config,
-        auth_manager: &AuthManager,
-        thread_manager: &ThreadManager,
+        auth_manager: &Arc<AuthManager>,
+        thread_manager: &Arc<ThreadManager>,
     ) -> PredictionConfig {
-        let Some((auth, http_client_factory)) = auth_manager.auth_with_http_client_factory().await
-        else {
+        let Some(cached_auth) = auth_manager.auth_cached() else {
             return PredictionConfig::local_default();
         };
-        if !auth.is_chatgpt_auth() {
+        if !cached_auth.is_chatgpt_auth() {
             return PredictionConfig::local_default();
         }
-        let account_id = auth.get_account_id();
         let base_url = config.chatgpt_base_url.trim_end_matches('/').to_string();
-        let key = (base_url.clone(), account_id.clone());
+        let initial_key = cache_key(&base_url, &cached_auth);
 
-        if let Some(cached) = self.read_cached(&key, Instant::now()) {
+        if let Some(cached) = self.read_cached(&initial_key, Instant::now()) {
             return cached;
         }
 
-        let fetched = async {
-            let runtime = thread_manager
-                .runtime_auth_for_config(config)
-                .map_err(|error| error.to_string())?;
-            let mut client = BackendClient::from_auth_with_runtime(
-                base_url,
-                &auth,
-                http_client_factory,
-                runtime.as_ref(),
-                /*headers*/ &Default::default(),
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            if let Some(account_id) = account_id {
-                client = client.with_chatgpt_account_id(account_id);
+        // Run credential capture/refresh and the HTTP fetch inside a detached task
+        // under one deadline so slow auth triggers local fallback without aborting
+        // any in-flight token rotation.
+        let cache = self.clone();
+        let config = config.clone();
+        let auth_manager = Arc::clone(auth_manager);
+        let thread_manager = Arc::clone(thread_manager);
+        let handle = tokio::spawn(async move {
+            let Some((auth, http_client_factory)) =
+                auth_manager.auth_with_http_client_factory().await
+            else {
+                return PredictionConfig::local_default();
+            };
+            if !auth.is_chatgpt_auth() {
+                return PredictionConfig::local_default();
             }
-            let body = client
-                .get_predictions_config(FETCH_TIMEOUT)
+            let key = cache_key(&base_url, &auth);
+            let account_id = auth.get_account_id();
+            let fetched = async {
+                let runtime = thread_manager
+                    .runtime_auth_for_config(&config)
+                    .map_err(|error| error.to_string())?;
+                let mut client = BackendClient::from_auth_with_runtime(
+                    base_url,
+                    &auth,
+                    http_client_factory,
+                    runtime.as_ref(),
+                    /*headers*/ &Default::default(),
+                )
                 .await
                 .map_err(|error| error.to_string())?;
-            let remote: RemotePredictionConfig =
-                serde_json::from_str(&body).map_err(|error| error.to_string())?;
-            Ok::<PredictionConfig, String>(PredictionConfig::from_remote(remote))
-        }
-        .await;
-
-        let (resolved, ttl) = match fetched {
-            Ok(cfg) => (cfg, SUCCESS_TTL),
-            Err(err) => {
-                tracing::debug!(error = %err, "failed to fetch composer prediction config; using local fallback");
-                (PredictionConfig::local_default(), ERROR_BACKOFF)
+                if let Some(account_id) = account_id {
+                    client = client.with_chatgpt_account_id(account_id);
+                }
+                let body = client
+                    .get_predictions_config(FETCH_TIMEOUT)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let remote: RemotePredictionConfig =
+                    serde_json::from_str(&body).map_err(|error| error.to_string())?;
+                Ok::<PredictionConfig, String>(PredictionConfig::from_remote(remote))
             }
-        };
-        self.write_cached(key, resolved.clone(), Instant::now() + ttl);
-        resolved
+            .await;
+
+            let (resolved, ttl) = match fetched {
+                Ok(cfg) => (cfg, SUCCESS_TTL),
+                Err(err) => {
+                    tracing::debug!(error = %err, "failed to fetch composer prediction config; using local fallback");
+                    (PredictionConfig::local_default(), ERROR_BACKOFF)
+                }
+            };
+            cache.write_cached(key, resolved.clone(), Instant::now() + ttl);
+            resolved
+        });
+
+        match tokio::time::timeout(FETCH_TIMEOUT, handle).await {
+            Ok(Ok(resolved)) => resolved,
+            _ => {
+                tracing::debug!(
+                    "composer prediction config lookup timed out; using local fallback"
+                );
+                self.write_cached(
+                    initial_key,
+                    PredictionConfig::local_default(),
+                    Instant::now() + ERROR_BACKOFF,
+                );
+                PredictionConfig::local_default()
+            }
+        }
     }
 
     fn read_cached(&self, key: &CacheKey, now: Instant) -> Option<PredictionConfig> {
@@ -301,7 +346,7 @@ mod tests {
         );
 
         let cache = PredictionConfigCache::default();
-        let key = (url, auth.get_account_id());
+        let key = cache_key(&url, &auth);
         let now = Instant::now();
         cache.write_cached(key.clone(), cfg.clone(), now + Duration::from_secs(60));
         assert_eq!(cache.read_cached(&key, now), Some(cfg));

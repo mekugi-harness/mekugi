@@ -1522,14 +1522,25 @@ impl MessageProcessor {
                 {
                     let thread_config = parent.config().await;
                     let snapshot = parent.config_snapshot().await;
-                    let cfg = self
-                        .prediction_config_cache
-                        .get(
-                            &thread_config,
-                            &self.thread_processor.auth_manager,
-                            &self.thread_processor.thread_manager,
-                        )
-                        .await;
+                    let cfg = if thread_config.model_provider_id
+                        == codex_model_provider_info::OPENAI_PROVIDER_ID
+                    {
+                        let daemon_config = self
+                            .thread_processor
+                            .config_manager
+                            .load_latest_config(/*fallback_cwd*/ None)
+                            .await
+                            .unwrap_or_else(|_| self.thread_processor.config.as_ref().clone());
+                        self.prediction_config_cache
+                            .get(
+                                &daemon_config,
+                                &self.thread_processor.auth_manager,
+                                &self.thread_processor.thread_manager,
+                            )
+                            .await
+                    } else {
+                        crate::prediction_config::PredictionConfig::local_default()
+                    };
                     if !cfg.is_enabled || !cfg.allows_model(&snapshot.model) {
                         return Ok(Some(ThreadPredictionRequestResponse { text: None }.into()));
                     }
