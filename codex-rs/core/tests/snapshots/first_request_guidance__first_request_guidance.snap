@@ -287,14 +287,18 @@ declare const tools: { exec_command(args: {
   // Full normalized command log for rg and mcat.
   log_path?: string;
   // Approximate token count before output truncation.
-  original_token_count?: number;
+  original_token_count: number;
   // Command output or its bounded tail.
   output: string;
+  // Approximate tokens in output.
+  returned_token_count: number;
   // Shell session ID for wait_command or write_stdin.
   session_id?: number;
   status: "completed" | "backgrounded" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
+  // True if the output limit cut the stream.
+  truncated: boolean;
   // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
@@ -348,14 +352,18 @@ declare const tools: { wait_command(args: {
   // Full normalized command log for rg and mcat.
   log_path?: string;
   // Approximate token count before output truncation.
-  original_token_count?: number;
+  original_token_count: number;
   // Command output or its bounded tail.
   output: string;
+  // Approximate tokens in output.
+  returned_token_count: number;
   // Shell session ID for wait_command or write_stdin.
   session_id?: number;
   status: "completed";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
+  // True if the output limit cut the stream.
+  truncated: boolean;
   // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; }>; };
@@ -384,14 +392,18 @@ declare const tools: { write_stdin(args: {
   // Full normalized command log for rg and mcat.
   log_path?: string;
   // Approximate token count before output truncation.
-  original_token_count?: number;
+  original_token_count: number;
   // Command output or its bounded tail.
   output: string;
+  // Approximate tokens in output.
+  returned_token_count: number;
   // Shell session ID for wait_command or write_stdin.
   session_id?: number;
   status: "completed" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
+  // True if the output limit cut the stream.
+  truncated: boolean;
   // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
