@@ -71,11 +71,12 @@ git diff rust-v0.173.0 HEAD
   and can hand off to the background automatically or by request.
   Shell results carry `status` and background handoffs add
   `handoff_reason`. Completion notices include reviewed output or a tail
-  and log path when no caller is collecting the result. `wait_command`
-  can await or reread any or all selected results.
+  when no caller is collecting the result. `wait_command` can await or
+  reread any or all selected results.
   PTYs batch output and accept real `write_stdin`
   input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
-  Large results return a tail, line count and normalized session log path.
+  Large results return a tail and, when logging succeeds, a line count
+  and normalized session log path.
   JavaScript shell results keep warnings out of `output`. Callers can check
   `truncated` before parsing and compare the approximate token counts
   `original_token_count` and `returned_token_count`.

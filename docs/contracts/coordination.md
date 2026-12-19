@@ -49,16 +49,18 @@ Inherited from [product requirements](../product.md#user-requirements):
   `yield_time_ms`. Final results report `completed`, including errors.
   On background completion the owner receives the reviewed result as data.
   Output uses up to 512 tokens within the original budget. Longer output
-  includes a tail, line count and log path. An active wait or terminal
-  write can deliver the output directly, leaving only a short notice.
+  is clipped to a tail. An active wait or terminal write can deliver the
+  output directly, leaving only a short notice.
   Blocked results expose neither output nor the log path.
   `wait_command({session_ids, wait_mode})` pauses the cell deadline until
   any (default) or all selected commands finish. Its `results` include
   already completed commands in selection order. Results remain available
   until eviction or shutdown. Interrupting this wait leaves commands alive.
   A hard `timeout_ms` or command cancellation stops the process group and
-  flushes partial output. Large results include a bounded tail, `total_lines`
-  and a session-local `log_path` with ANSI escapes and redraws removed.
+  flushes partial output. Large results include a bounded tail. When the
+  log is available, `total_lines` and `log_path` describe the session log
+  with ANSI escapes and redraws removed. A logging failure can return
+  `log_error` and a tail from the captured stream without a `log_path`.
   Managed one-shot execution exposes no handles, waits or stdin.
 
   Every JavaScript shell result includes `truncated`, `original_token_count`
