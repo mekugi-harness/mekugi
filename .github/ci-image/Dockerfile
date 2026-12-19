@@ -156,6 +156,20 @@ RUN set -eux; \
     rustc --version | grep -q "${RUST_TOOLCHAIN}"; \
     cargo --version
 
+# Browser tests run only on Linux amd64. Verify reuse offline outside root's HOME.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN --mount=type=bind,source=.github/ci-image/playwright.sh,target=/tmp/playwright.sh \
+    set -eux; \
+    if [ "$TARGETARCH" = amd64 ]; then \
+      CI=1 DEBIAN_FRONTEND=noninteractive bash /tmp/playwright.sh; \
+      chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+RUN --network=none --mount=type=bind,source=.github/ci-image/playwright.sh,target=/tmp/playwright.sh \
+    if [ "$TARGETARCH" = amd64 ]; then \
+      su -s /bin/sh nobody -c 'HOME=/tmp CI=1 bash /tmp/playwright.sh'; \
+    fi
+
 # 7. Pre-warm Bun dependency cache.
 RUN --mount=type=bind,source=mekugi-webui/app/package.json,target=/tmp/bun-warm/package.json \
     --mount=type=bind,source=mekugi-webui/app/bun.lock,target=/tmp/bun-warm/bun.lock \

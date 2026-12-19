@@ -31,7 +31,6 @@ permissions:
 env:
   NODE_VERSION: '26.13.1'
   BUN_VERSION: '1.4.5'
-  PLAYWRIGHT_CLI_VERSION: '0.1.26'
 
 defaults:
   run:
@@ -119,10 +118,8 @@ jobs:
             apt-get install -y --no-install-recommends z3
           fi
           just formal-check
-      - name: Install Playwright and its pinned headless browser
-        run: |
-          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
-          playwright-cli install-browser chromium --no-shell --with-deps
+      - name: Prepare Playwright and Chrome for Testing
+        run: bash .github/ci-image/playwright.sh
       - name: Check and build browser assets
         run: |
           just webui-check webui-story-check webui
@@ -206,11 +203,9 @@ jobs:
       - name: Check formatting
         if: matrix.platform == 'linux_amd64'
         run: just fmt-check
-      - name: Install Playwright and its pinned headless browser
+      - name: Prepare Playwright and Chrome for Testing
         if: matrix.platform == 'linux_amd64'
-        run: |
-          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
-          playwright-cli install-browser chromium --no-shell --with-deps
+        run: bash .github/ci-image/playwright.sh
       - name: Check web UI
         if: matrix.platform == 'linux_amd64'
         run: |
