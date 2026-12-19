@@ -128,6 +128,7 @@
     return {
       nodeW,
       nodeH,
+      colGap,
       totalW,
       totalH: totalH + extraTop,
       pos,
@@ -171,32 +172,55 @@
         const top = layout.colMinY.get(ci);
         if (top !== undefined && top < minObstacleY) minObstacleY = top;
       }
-      const targetPeakY =
-        minObstacleY - layout.skipClearance - lane.index * layout.parallelSkipStep;
-      const archY = (targetPeakY - 0.125 * (y1 + y2)) / 0.75;
-      const peakY = 0.125 * (y1 + y2) + 0.75 * archY;
-      const cx1 = x1 + (x2 - x1) * 0.25;
-      const cx2 = x1 + (x2 - x1) * 0.75;
+      const laneY = minObstacleY - layout.skipClearance - lane.index * layout.parallelSkipStep;
+      const gx1 = x1 + layout.colGap / 2;
+      const gx2 = x2 - layout.colGap / 2;
+      const r1 = Math.max(0, Math.min(12, Math.abs(y1 - laneY) / 2, (gx1 - x1) / 2));
+      const r2 = Math.max(0, Math.min(12, Math.abs(y2 - laneY) / 2, (x2 - gx2) / 2));
+      const d = [
+        "M",
+        x1,
+        y1,
+        "L",
+        gx1 - r1,
+        y1,
+        "Q",
+        gx1,
+        y1,
+        gx1,
+        y1 - r1,
+        "L",
+        gx1,
+        laneY + r1,
+        "Q",
+        gx1,
+        laneY,
+        gx1 + r1,
+        laneY,
+        "L",
+        gx2 - r2,
+        laneY,
+        "Q",
+        gx2,
+        laneY,
+        gx2,
+        laneY + r2,
+        "L",
+        gx2,
+        y2 - r2,
+        "Q",
+        gx2,
+        y2,
+        gx2 + r2,
+        y2,
+        "L",
+        x2,
+        y2,
+      ].join(" ");
       return {
-        d:
-          "M " +
-          x1 +
-          " " +
-          y1 +
-          " C " +
-          cx1 +
-          " " +
-          archY +
-          ", " +
-          cx2 +
-          " " +
-          archY +
-          ", " +
-          x2 +
-          " " +
-          y2,
-        lx: (x1 + x2) / 2,
-        ly: peakY - layout.labelGap,
+        d,
+        lx: (gx1 + gx2) / 2,
+        ly: laneY - layout.labelGap,
       };
     }
     const midX = (x1 + x2) / 2;
