@@ -2111,29 +2111,14 @@ func TestDirectNativeQuitOffersToStopRunningWork(t *testing.T) {
 				}}
 			}
 			server.mu.Unlock()
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/quit")}); err != nil {
-				t.Fatal(err)
-			}
-			ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-				return ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuExit
-			})
+			f := openNativeParitySnapshot(t, server, socket, "")
+			attached := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID != "" })
+			f.send(f.quitKeys(attached, "/quit\r"))
+			ev := f.awaitMenu(sessionpresentation.MenuExit)
 			menu := ev.Frame.View.Menu
 			if len(menu.Choices) != 2 || menu.Choices[0].Name != "Continue in background" ||
 				menu.Choices[1].Name != "Stop" || !menu.Choices[1].Danger {
 				t.Fatalf("quit choices: %+v", menu.Choices)
-			}
-			choose := func(index int) error {
-				_, err := conn.Send(ctx, ev.Target(), sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{
-					Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: menu.Choices[index].Identity(),
-				}})
-				return err
 			}
 			if tc.refusal != nil {
 				server.mu.Lock()
@@ -2143,12 +2128,11 @@ func TestDirectNativeQuitOffersToStopRunningWork(t *testing.T) {
 				}
 				server.mu.Unlock()
 			}
-			var quitErr error
+			keys := "\t\r"
 			if kind == "main" {
-				quitErr = choose(0)
-			} else {
-				quitErr = choose(1)
+				keys = "\r"
 			}
+			_, quitErr := f.conn.Send(f.ctx, ev.Target(), f.quitKeys(ev, keys))
 			if tc.wantError {
 				if refusal, ok := errors.AsType[*nativeAppServerRPCError](quitErr); !ok || refusal.Message != tc.refusal.Message {
 					t.Fatalf("Stop error: %v, want %q", quitErr, tc.refusal.Message)
@@ -2158,15 +2142,7 @@ func TestDirectNativeQuitOffersToStopRunningWork(t *testing.T) {
 			if quitErr != nil {
 				t.Fatal(quitErr)
 			}
-			select {
-			case err := <-conn.errCh:
-				var exit *sessionapi.NativeExit
-				if !errors.As(err, &exit) || exit.Code != 0 {
-					t.Fatalf("quit result: %v", err)
-				}
-			case <-ctx.Done():
-				t.Fatal("confirmed quit did not close the connection")
-			}
+			f.expectCleanExit()
 			server.mu.Lock()
 			defer server.mu.Unlock()
 			interrupts := server.params["turn/interrupt"]

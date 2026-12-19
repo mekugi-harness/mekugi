@@ -747,6 +747,9 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 	if c.menu.Kind == sessionpresentation.MenuSkills || c.menu.Kind == sessionpresentation.MenuManageSkills {
 		return c.handleSkillsMenuLocked(ctx, action, editor)
 	}
+	if action.Kind == sessionpresentation.MenuAccept && c.menu.Kind == sessionpresentation.MenuExit {
+		return c.acceptQuitLocked(ctx, action)
+	}
 	if action.Kind == sessionpresentation.MenuAccept && (c.menu.Kind == sessionpresentation.MenuRewind || c.menu.Kind == sessionpresentation.MenuRewindEdits) {
 		return c.acceptRewindLocked(ctx, action.Choice)
 	}
@@ -763,7 +766,6 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 		menu := c.menu
 		completionEditor := c.completionTarget
 		mainID := c.mainThread
-		quitOffer := c.quitOffer
 		settingsThread := c.settingsMenuThread
 		sideTask := c.sideReplaceTask
 		if menu.Kind == sessionpresentation.MenuCopy {
@@ -800,17 +802,6 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 			c.mu.Unlock()
 			if archivedMain {
 				c.finish(&sessionapi.NativeExit{Code: 0})
-			}
-			return nil
-		}
-		if menu.Kind == sessionpresentation.MenuExit {
-			c.publishLocked()
-			c.mu.Unlock()
-			switch action.Choice {
-			case menu.Choices[0].Identity():
-				c.finish(&sessionapi.NativeExit{Code: 0})
-			case menu.Choices[1].Identity():
-				return c.stopAndQuit(ctx, quitOffer)
 			}
 			return nil
 		}

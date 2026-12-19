@@ -1,0 +1,14 @@
+· main  ◐ worker
+
+
+
+  ── Quit this session? ───────────────────────────────────────── [×] ──
+
+    Couldn’t check what’s running. Detaching won’t stop work.
+
+  ❯ Stay attached
+    Detach
+
+  ↑/↓ choose · enter select · esc cancel
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view

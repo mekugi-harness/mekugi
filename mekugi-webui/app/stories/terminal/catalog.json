@@ -2010,6 +2010,30 @@
         ]
       },
       {
+        "id": "native-parity-quit-check-failed",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-quit-check-failed.txt",
+        "snapshotHash": "52c5f27f44deb91a1c83b149e350e77e58fdd13e6efd63ea56be9b295658b8e5",
+        "fixture": "TestUISnapshotNativeQuitCheckFailed",
+        "columns": 72,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m·\u001b[22m \u001b[4mmain\u001b[24m\u001b[0m  \u001b[38;5;75m◐\u001b[0m \u001b[1;38;5;136mworker\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m── \u001b[0m\u001b[1mQuit this session?\u001b[0m\u001b[0m \u001b[36m─────────────────────────────────────────\u001b[0m [×]\u001b[0m \u001b[36m──\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    \u001b[2mCouldn’t check what’s running. Detaching won’t stop work.\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m❯\u001b[0m \u001b[36mStay attached\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    Detach\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[2m↑/↓ choose · enter select · esc cancel\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-read-only-child-waiting",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-read-only-child-waiting.txt",

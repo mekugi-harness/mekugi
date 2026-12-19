@@ -12,6 +12,12 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
 )
 
+const (
+	quitDetach uint64 = iota + 1
+	quitStop
+	quitStay
+)
+
 type directQuitTurn struct {
 	thread, turn string
 }
@@ -26,7 +32,7 @@ func (c *directNativeConnection) quitWork(ctx context.Context, root string) (dir
 		Data []directWireThread `json:"data"`
 	}
 	if err := c.wire.Call(ctx, "thread/subtree/list", map[string]string{"threadId": root}, &family); err != nil {
-		return directQuitWork{}, fmt.Errorf("check running threads: %w", err)
+		return directQuitWork{}, err
 	}
 	var active []string
 	loaded := []string{root}
@@ -52,7 +58,7 @@ func (c *directNativeConnection) quitWork(ctx context.Context, root string) (dir
 		if err := c.wire.Call(ctx, "thread/turns/list", map[string]any{
 			"threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded",
 		}, &history); err != nil {
-			return directQuitWork{}, fmt.Errorf("read running turn: %w", err)
+			return directQuitWork{}, err
 		}
 		if len(history.Data) != 0 && history.Data[0].Status == "inProgress" && history.Data[0].ID != "" {
 			work.turns = append(work.turns, directQuitTurn{thread: thread, turn: history.Data[0].ID})
@@ -75,7 +81,7 @@ func (c *directNativeConnection) quitWork(ctx context.Context, root string) (dir
 		}
 		listed, err := c.listThreadProcesses(ctx, thread, "")
 		if err != nil {
-			return directQuitWork{}, fmt.Errorf("check running commands: %w", err)
+			return directQuitWork{}, err
 		}
 		work.processes = append(work.processes, listed...)
 	}
@@ -88,30 +94,52 @@ func (c *directNativeConnection) requestQuit(ctx context.Context, root string) e
 		return nil
 	}
 	work, err := c.quitWork(ctx, root)
-	if err != nil {
-		return err
-	}
 	c.mu.Lock()
 	if root != c.mainThread {
 		c.mu.Unlock()
 		return sessionpresentation.ErrStaleIntent
 	}
-	if len(work.turns) > 0 || len(work.processes) > 0 {
-		c.offerQuitLocked(work)
+	switch {
+	case err != nil:
+		c.openCommandConfirmationLocked(sessionpresentation.MenuExit, "Quit this session?",
+			"Couldn’t check what’s running. Detaching won’t stop work.", []completion.Choice{
+				{ID: quitStay, Name: "Stay attached"},
+				{ID: quitDetach, Name: "Detach"},
+			})
+	case len(work.turns) > 0 || len(work.processes) > 0:
+		c.openCommandConfirmationLocked(sessionpresentation.MenuExit, "Quit this session?", "Work is still running.", []completion.Choice{
+			{ID: quitDetach, Name: "Continue in background"},
+			{ID: quitStop, Name: "Stop", Danger: true},
+		})
+		c.quitOffer = work
+	default:
 		c.mu.Unlock()
+		c.finish(&sessionapi.NativeExit{Code: 0})
 		return nil
 	}
 	c.mu.Unlock()
-	c.finish(&sessionapi.NativeExit{Code: 0})
 	return nil
 }
 
-func (c *directNativeConnection) offerQuitLocked(work directQuitWork) {
-	c.openCommandConfirmationLocked(sessionpresentation.MenuExit, "Quit this session?", "Work is still running.", []completion.Choice{
-		{ID: 1, Name: "Continue in background"},
-		{ID: 2, Name: "Stop", Danger: true},
-	})
-	c.quitOffer = work
+func (c *directNativeConnection) acceptQuitLocked(ctx context.Context, action sessionpresentation.MenuAction) error {
+	if action.Menu != c.menu.ID || !slices.ContainsFunc(c.menu.Choices, func(choice completion.Choice) bool {
+		return choice.Identity() == action.Choice
+	}) {
+		c.mu.Unlock()
+		return nil
+	}
+	work := c.quitOffer
+	c.clearMenuLocked()
+	c.dismissedComp = completion.Target{}
+	c.publishLocked()
+	c.mu.Unlock()
+	switch action.Choice.ID {
+	case quitDetach:
+		c.finish(&sessionapi.NativeExit{Code: 0})
+	case quitStop:
+		return c.stopAndQuit(ctx, work)
+	}
+	return nil
 }
 
 func (c *directNativeConnection) stopAndQuit(ctx context.Context, work directQuitWork) error {

@@ -131,8 +131,9 @@ native session naming, and
   stopped, the inline prompt offers **Continue in background** or **Stop**.
   Stop targets the work that was running when the prompt opened, including
   work in delegates. Click it twice, or select it and press Enter.
-  Esc keeps the terminal attached. `/detach` always leaves without prompting
-  or stopping work.
+  If `/quit` or Ctrl-C can’t check what’s running, choose **Stay attached**
+  or **Detach**. Detaching leaves any work running. Esc keeps the terminal
+  attached. `/detach` always leaves without prompting or stopping work.
 - `/reload` restarts the terminal by running the same `mekugi` command
   again, so it picks up an updated install, and resumes Main. If the app-server becomes idle within 500 ms after the terminal
   leaves, it restarts too; otherwise it keeps running any work, and the
