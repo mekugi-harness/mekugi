@@ -1,0 +1,69 @@
+import { test } from "bun:test";
+import assert from "node:assert/strict";
+import { layout } from "./layout";
+import { parseFigure } from "../../figure";
+
+const graph = {
+  version: 2,
+  type: "diagram",
+  title: "Review",
+  nodes: ["a", "b", "c", "d"].map((id) => ({
+    id,
+    label: id === "c" ? "分析".repeat(10) + "\n👩‍💻" : id,
+  })),
+  edges: [
+    ["a", "b"],
+    ["b", "c"],
+    ["c", "d"],
+    ["a", "d"],
+    ["a", "d"],
+    ["b", "d"],
+  ].map(([from, to]) => ({ from, to, label: "路徑 標題" })),
+};
+
+test("routed extents contain labels, nodes and independent shortcut rails", () => {
+  for (const direction of ["auto", "down", "right"]) {
+    const { nodes, edges, width, height } = layout(
+      { ...graph, direction },
+      220,
+      (line) => Array.from(line).length * 14,
+    );
+    assert.ok(nodes[2].height > nodes[0].height);
+    assert.ok(nodes[2].lines.includes("👩‍💻"));
+    for (const r of [...nodes, ...edges.map((e) => e.label)]) {
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= width && r.y + r.height <= height);
+    }
+    const rails = new Set();
+    for (const { edge, points, start, end } of edges) {
+      for (const [i, p] of points.entries()) {
+        assert.ok(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+        if (i) assert.ok(p.x === points[i - 1].x || p.y === points[i - 1].y);
+      }
+      const target = nodes.find((b) => b.node.id === edge.to);
+      const last = points.at(-1);
+      if (direction === "right") {
+        assert.equal(last.x, target.x);
+        assert.ok(last.y > target.y && last.y < target.y + target.height);
+      } else {
+        assert.equal(last.y, target.y);
+        assert.ok(last.x > target.x && last.x < target.x + target.width);
+      }
+      if (end > start + 1)
+        rails.add(Math.max(...points.map((p) => (direction === "right" ? p.y : p.x))));
+    }
+    assert.equal(rails.size, 3);
+  }
+});
+
+test("invalid retained diagram options and cycles surface errors", () => {
+  for (const patch of [
+    { direction: "up" },
+    { edges: [{ from: "a", to: "a" }] },
+    { edges: [...graph.edges, { from: "d", to: "a" }] },
+  ]) {
+    assert.equal(
+      parseFigure(JSON.stringify({ ...graph, ...patch })).model.error,
+      "Invalid diagram data",
+    );
+  }
+});

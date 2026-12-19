@@ -92,7 +92,10 @@
       <FigureTrend {figure} />
     {:else if figure.kind === "family"}
       {#if figure.model.family === "cards"}<CardsView model={figure.model} />
-      {:else if figure.model.family === "diagram"}<DiagramView model={figure.model} />
+      {:else if figure.model.family === "diagram"}<DiagramView
+          model={figure.model}
+          {selectedNode}
+        />
       {:else if figure.model.family === "measurements"}<MeasurementsView model={figure.model} />
       {:else if figure.model.family === "pr"}<PrView model={figure.model} />
       {:else if figure.model.family === "report"}<ReportView model={figure.model} />

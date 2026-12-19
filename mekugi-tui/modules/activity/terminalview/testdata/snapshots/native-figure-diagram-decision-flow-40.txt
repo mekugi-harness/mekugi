@@ -1,0 +1,4 @@
+"Release                                 "
+"Ready? [decision]                       "
+"  → (yes) Ship [outcome] [positive]     "
+"  ⇢ (no) Hold [warning]                 "
