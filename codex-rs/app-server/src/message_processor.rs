@@ -178,6 +178,7 @@ pub(crate) struct MessageProcessor {
     search_processor: SearchRequestProcessor,
     thread_queue_processor: ThreadQueueRequestProcessor,
     thread_processor: Arc<ThreadRequestProcessor>,
+    prediction_config_cache: crate::prediction_config::PredictionConfigCache,
     turn_processor: TurnRequestProcessor,
     windows_sandbox_processor: WindowsSandboxRequestProcessor,
     request_serialization_queues: RequestSerializationQueues,
@@ -573,6 +574,7 @@ impl MessageProcessor {
             search_processor,
             thread_queue_processor,
             thread_processor,
+            prediction_config_cache: crate::prediction_config::PredictionConfigCache::default(),
             turn_processor,
             windows_sandbox_processor,
             request_serialization_queues,
@@ -1510,6 +1512,31 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::ThreadPredictionRequest { params, .. } => {
+                let prediction_config = if let Ok(thread_id) =
+                    codex_protocol::ThreadId::from_string(&params.thread_id)
+                    && let Ok(parent) = self
+                        .thread_processor
+                        .thread_manager
+                        .get_thread(thread_id)
+                        .await
+                {
+                    let thread_config = parent.config().await;
+                    let snapshot = parent.config_snapshot().await;
+                    let cfg = self
+                        .prediction_config_cache
+                        .get(
+                            &thread_config,
+                            &self.thread_processor.auth_manager,
+                            &self.thread_processor.thread_manager,
+                        )
+                        .await;
+                    if !cfg.is_enabled || !cfg.allows_model(&snapshot.model) {
+                        return Ok(Some(ThreadPredictionRequestResponse { text: None }.into()));
+                    }
+                    cfg
+                } else {
+                    crate::prediction_config::PredictionConfig::local_default()
+                };
                 let trigger = params
                     .trigger
                     .as_deref()
@@ -1533,8 +1560,9 @@ impl MessageProcessor {
                         ThreadSampleParams {
                             thread_id: params.thread_id,
                             expected_turn_id: params.source_turn_id,
-                            prompt: COMPOSER_PREDICTION_PROMPT.to_string(),
-                            effort: Some(codex_protocol::openai_models::ReasoningEffort::Low),
+                            prompt: prediction_config.prompt,
+                            model: prediction_config.model,
+                            effort: prediction_config.reasoning_effort,
                             thread_source: Some(ThreadSource::Feature(
                                 "composer_predictions".to_string(),
                             )),
@@ -2378,14 +2406,6 @@ mod remote_human_authority_tests {
         }
     }
 }
-
-const COMPOSER_PREDICTION_PROMPT: &str = concat!(
-    "Predict the next message the user is likely to send in this conversation. ",
-    "If the task is complete with no clear follow-up or you are not confident what the user would ask next, return null for suggestion. ",
-    "Keep the suggestion concise and natural as a direct user message with no framing.\n\n",
-    "Return only JSON matching this schema: ",
-    "{\"type\":\"object\",\"properties\":{\"suggestion\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"suggestion\"],\"additionalProperties\":false}."
-);
 
 fn parse_composer_prediction(raw: Option<String>) -> Option<String> {
     let raw = raw?;

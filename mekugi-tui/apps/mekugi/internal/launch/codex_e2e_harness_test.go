@@ -411,7 +411,7 @@ func (p *toolFrontendCodexProvider) respond(_ context.Context, body []byte, head
 	}
 	var item map[string]any
 	switch {
-	case p.prediction != "" && bytes.Contains(body, []byte("Predict the next message")):
+	case p.prediction != "" && bytes.Contains(body, []byte("Predict the single message")):
 		item = map[string]any{
 			"type": "message", "id": "frontend-prediction", "role": "assistant", "status": "completed",
 			"content": []any{map[string]any{
