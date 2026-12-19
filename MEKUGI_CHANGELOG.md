@@ -411,6 +411,9 @@ git diff rust-v0.173.0 HEAD
   sources and individual managed reads in local agent shell batches.
   A subtree read during child startup returns its readable members without
   waiting for the child or reporting the parent missing.
+  If the spawn descendant query fails, server diagnostics include the
+  state database path and SQLite extended error code when available.
+  The RPC error is unchanged.
   Live thread metadata includes a short roster action with no transcript
   details. Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without

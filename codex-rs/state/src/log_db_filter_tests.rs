@@ -1,3 +1,4 @@
+use codex_protocol::ThreadId;
 use codex_utils_absolute_path::test_support::PathExt;
 use pretty_assertions::assert_eq;
 use tracing_subscriber::layer::SubscriberExt;
@@ -171,4 +172,67 @@ async fn sqlite_sink_filters_noisy_targets_without_dropping_useful_diagnostics()
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn sqlite_sink_retains_spawn_descendant_failure_details() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let sqlite = crate::SqliteConfig::new_for_testing(home.path().abs());
+    let path = sqlite.state_db_path();
+    let runtime = StateRuntime::init(sqlite.clone(), "test-provider".to_string()).await?;
+
+    // An R-tree missing its root returns SQLITE_CORRUPT_VTAB on SELECT.
+    let pool = sqlite.open_read_write_pool(&path).await?;
+    sqlx::raw_sql(
+        "DROP TABLE thread_spawn_edges;
+         CREATE VIRTUAL TABLE thread_spawn_edges USING rtree(child_thread_id, parent_thread_id, status);
+         DELETE FROM thread_spawn_edges_node;",
+    )
+    .execute(&pool)
+    .await?;
+    pool.close().await;
+
+    let layer = start(
+        runtime.clone(),
+        Arc::new(super::tests::SharedWriter::default()),
+    );
+    let guard = tracing_subscriber::registry()
+        .with(layer.clone().with_filter(default_filter()))
+        .set_default();
+    let error = runtime
+        .list_thread_spawn_descendants(ThreadId::new())
+        .await
+        .expect_err("the subtree read must still fail");
+    drop(guard);
+    layer.flush().await;
+
+    let code = libsqlite3_sys::SQLITE_CORRUPT_VTAB.to_string();
+    assert_eq!(
+        error
+            .downcast_ref::<sqlx::Error>()
+            .and_then(sqlx::Error::as_database_error)
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some(code.as_str())
+    );
+    assert!(!error.to_string().contains(&path.display().to_string()));
+
+    let logs = runtime
+        .query_logs(&crate::LogQuery {
+            levels_upper: vec!["ERROR".to_string()],
+            search: Some("failed to list thread spawn descendants".to_string()),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(logs.len(), 1);
+    let body = logs[0].message.as_deref().expect("diagnostic body");
+    assert!(
+        body.contains(&format!("database={}", path.display())),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("sqlite_extended_code=\"{code}\"")),
+        "{body}"
+    );
+    Ok(())
 }

@@ -389,7 +389,21 @@ ORDER BY depth ASC, child_thread_id ASC
             "#,
         );
 
-        let rows = builder.build().fetch_all(self.pool.as_ref()).await?;
+        let rows = builder
+            .build()
+            .fetch_all(self.pool.as_ref())
+            .await
+            .inspect_err(|err| {
+                let code = err
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code);
+                tracing::error!(
+                    database = %self.sqlite.state_db_path().display(),
+                    sqlite_extended_code = code.as_deref(),
+                    error = %err,
+                    "failed to list thread spawn descendants"
+                );
+            })?;
         rows.into_iter()
             .map(|row| {
                 ThreadId::try_from(row.try_get::<String, _>("child_thread_id")?).map_err(Into::into)
