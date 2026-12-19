@@ -310,12 +310,29 @@
       }
     }
 
+    let unsubscribe: () => void;
+    function saved(path: string, sequence?: number) {
+      const candidate = candidates.get(path);
+      if (!candidate) return;
+      if (sequence !== undefined) {
+        if (candidate.sequence !== undefined && sequence <= candidate.sequence) return;
+        candidate.sequence = sequence;
+      }
+      for (const spelling of candidate.paths.keys()) {
+        // If a check started before this edit, queue one trailing retry.
+        // A positive response cancels it.
+        if (missing.has(spelling) || (inFlight.has(spelling) && !files.has(spelling)))
+          enqueue(spelling);
+      }
+    }
+
     return {
       has: (path: string) => files.has(path),
       check(paths: string[]) {
         for (const path of paths) if (!inFlight.has(path)) enqueue(path);
       },
       watch(path: string) {
+        if (!candidates.size) unsubscribe = active.onSavedFile(saved);
         const key = resolveCommandPath(path, workspace);
         let candidate = candidates.get(key);
         if (!candidate) candidates.set(key, (candidate = { paths: new Map() }));
@@ -329,22 +346,9 @@
             paths.delete(path);
             missing.delete(path);
             if (!paths.size) candidates.delete(key);
+            if (!candidates.size) unsubscribe();
           }
         };
-      },
-      saved(path: string, sequence?: number) {
-        const candidate = candidates.get(path);
-        if (!candidate) return;
-        if (sequence !== undefined) {
-          if (candidate.sequence !== undefined && sequence <= candidate.sequence) return;
-          candidate.sequence = sequence;
-        }
-        for (const spelling of candidate.paths.keys()) {
-          // If a check started before this edit, queue one trailing retry.
-          // A positive response cancels it.
-          if (missing.has(spelling) || (inFlight.has(spelling) && !files.has(spelling)))
-            enqueue(spelling);
-        }
       },
       stop: () => lifetime.abort(),
     };
@@ -352,12 +356,7 @@
 
   $effect(() => {
     const files = commandFiles;
-    if (!files) return;
-    const unsubscribe = stream.onSavedFile(files.saved);
-    return () => {
-      unsubscribe();
-      files.stop();
-    };
+    return () => files?.stop();
   });
 
   setContext<CommandFileLookup>(commandFileLookup, () => commandFiles);

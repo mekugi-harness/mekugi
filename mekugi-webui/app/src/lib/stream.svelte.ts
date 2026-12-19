@@ -2173,7 +2173,7 @@ export class Stream {
   onSavedFile(listener: (path: string, sequence?: number) => void): () => void {
     this.#savedFile = listener;
     return () => {
-      this.#savedFile = undefined;
+      if (this.#savedFile === listener) this.#savedFile = undefined;
     };
   }
 
