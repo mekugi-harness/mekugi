@@ -20,6 +20,8 @@ type statusItem struct {
 	Detail string `json:"detail"`
 }
 
+var statusOrder = [...]string{"failed", "blocked", "running", "pending", "cancelled", "unknown", "skipped", "passed"}
+
 var statusGlyphs = map[string]string{
 	"failed": "✗", "blocked": "⊘", "running": "◐", "pending": "○",
 	"cancelled": "×", "unknown": "?", "skipped": "↷", "passed": "✓",
@@ -38,6 +40,15 @@ func statusLink(link presentation.FigureSource) string {
 	return label + " " + link.URL
 }
 
+type statusData struct {
+	Items     []statusItem                `json:"items"`
+	Counts    map[string]int              `json:"counts"`
+	Aggregate string                      `json:"aggregate"`
+	Layout    string                      `json:"layout"`
+	Meta      []string                    `json:"meta"`
+	Links     []presentation.FigureSource `json:"links"`
+}
+
 func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 	if f.Kind == "table" {
 		if len(f.Columns) > 0 {
@@ -45,15 +56,15 @@ func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 		}
 		return p.typedTableRows(f.Frozen, f.Heading, width)
 	}
-	var data struct {
-		Items     []statusItem                `json:"items"`
-		Counts    map[string]int              `json:"counts"`
-		Aggregate string                      `json:"aggregate"`
-		Layout    string                      `json:"layout"`
-		Meta      []string                    `json:"meta"`
-		Links     []presentation.FigureSource `json:"links"`
+	var data statusData
+	if json.Unmarshal([]byte(f.Frozen), &data) != nil {
+		return nil
 	}
-	if json.Unmarshal([]byte(f.Frozen), &data) != nil || len(data.Items) == 0 || len(data.Items) > 64 || len(data.Meta) > 6 || len(data.Links) > 4 || len(data.Counts) != 9 || data.Counts["total"] != len(data.Items) {
+	return p.checkRows(data, width)
+}
+
+func (p *Painter) checkRows(data statusData, width int) []string {
+	if len(data.Items) == 0 || len(data.Items) > 64 || len(data.Meta) > 6 || len(data.Links) > 4 || len(data.Counts) != 9 || data.Counts["total"] != len(data.Items) {
 		return nil
 	}
 	switch data.Layout {
@@ -71,7 +82,7 @@ func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 		write(statusText(strings.Join(data.Meta, " · ")))
 	}
 	first := ""
-	for _, state := range []string{"failed", "blocked", "running", "pending", "cancelled", "unknown", "skipped", "passed"} {
+	for _, state := range statusOrder {
 		count, ok := data.Counts[state]
 		if !ok || count < 0 {
 			return nil
@@ -106,7 +117,11 @@ func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 			return nil
 		}
 	}
-	for i, link := range data.Links {
+	return p.statusLinks(lines, data.Links, width)
+}
+
+func (p *Painter) statusLinks(lines []string, links []presentation.FigureSource, width int) []string {
+	for i, link := range links {
 		text := statusLink(link)
 		if text == "" {
 			return nil

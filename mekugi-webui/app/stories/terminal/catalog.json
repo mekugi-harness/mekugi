@@ -4647,6 +4647,156 @@
         ]
       },
       {
+        "id": "native-figure-pr-draft",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-draft.txt",
+        "snapshotHash": "7a51a30e66aeaecf833e3589e529499f3d31545d4a27699c9d3997261e102ef1",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · draft · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22mNo checks reported",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-failed",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-failed.txt",
+        "snapshotHash": "321c047076deaf823d301b601a135b478c4ab1927eaa152be8367b9a4dd0dbaa",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · open · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mReview: changes requested",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22m✗ failed · 1/3 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✗ failed  Tests",
+          "\u001b[2m  \u001b[22m  Deadline exceeded",
+          "\u001b[2m  \u001b[22m⊘ blocked  Release",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-merged",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-merged.txt",
+        "snapshotHash": "cfc59e85bea711eecb5679f0e214e7291422a9b518662bacf829ff3ebc30676d",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · merged · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mReview: approved",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22m✓ 2/2 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✓ passed  Tests",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-open",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-open.txt",
+        "snapshotHash": "0ac0d465f4ecf24a56eeef3ddf327ae205f1a07a4796e1935396cee1c2901078",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · open · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mReview: approved",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22m✓ 2/2 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✓ passed  Tests",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-review-required",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-review-required.txt",
+        "snapshotHash": "b7909e98c78e873bec517a1a72a6536d63f2fccac124b5d1cd941740d3826721",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · open · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mReview: required",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22m✓ 2/2 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✓ passed  Tests",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-unknown",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-unknown.txt",
+        "snapshotHash": "bd05eab053439500e51680afd3c01b32734b6fdacc0e845cc83c68d08cf2fb28",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · closed · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mUnresolved threads: 0",
+          "\u001b[2m  \u001b[22mChecks unknown",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
+        "id": "native-figure-pr-unresolved",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-pr-unresolved.txt",
+        "snapshotHash": "4a7c50823cce8b9218ffd6f5416fe6d4eb45d2035f9fbbc28549ba85a0b0d95e",
+        "fixture": "TestUISnapshotNativeFigurePR",
+        "columns": 44,
+        "rows": [
+          "\u001b[2m└ \u001b[22mKeep retries within the request deadline",
+          "\u001b[2m  \u001b[22morbit/client #42 · open · sam",
+          "\u001b[2m  \u001b[22mfix/deadline → main",
+          "\u001b[2m  \u001b[22mFiles 2 · +16 -0 · Commits 1",
+          "\u001b[2m  \u001b[22mReview: approved",
+          "\u001b[2m  \u001b[22mUnresolved threads: 2",
+          "\u001b[2m  \u001b[22m✓ 2/2 passed",
+          "\u001b[2m  \u001b[22m✓ passed  Build",
+          "\u001b[2m  \u001b[22m✓ passed  Tests",
+          "\u001b[2m  \u001b[22mCommit ab12cde",
+          "\u001b[2m  \u001b[22mObserved 2026-01-01 00:00:00 UTC",
+          "\u001b[2m  \u001b[22m\u001b]777;mekugi-copy;eyJJRCI6OTE5MTA3ODg0NDI2NzUzMTQxOCwiVGV4dCI6IlBSIGh0dHBzOi8vZ2l0aHViLmNvbS9vcmJpdC9jbGllbnQvcHVsbC80MiIsIldpZHRoIjo0Mn0\u001b\\PR https://github.com/orbit/client/pull/42"
+        ]
+      },
+      {
         "id": "native-figure-status-ci-failed",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-status-ci-failed.txt",
