@@ -25,6 +25,7 @@ use codex_shell_guard::ShellGuardHandler;
 use codex_shell_guard::ShellGuardResolvedReason;
 use codex_shell_guard::ShimRequest;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -125,10 +126,142 @@ impl GuardLaunch {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SessionApprovalKey {
+    kind: GuardKind,
+    executable: String,
+    action_prefix: Vec<String>,
+}
+
+fn normalized_executable_name(executable: &str) -> String {
+    Path::new(executable)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(executable)
+        .to_owned()
+}
+
+fn extract_action_prefix(kind: GuardKind, executable: &str, argv: &[String]) -> Vec<String> {
+    let args = match argv.first() {
+        Some(first) if normalized_executable_name(first) == executable => &argv[1..],
+        _ => argv,
+    };
+    match kind {
+        GuardKind::RemoteWrite => match executable {
+            "gh" | "glab" | "tea" => {
+                let mut tokens = Vec::new();
+                let mut skip_next = false;
+                for arg in args {
+                    if skip_next {
+                        skip_next = false;
+                        continue;
+                    }
+                    if arg == "--" {
+                        break;
+                    }
+                    if arg.starts_with('-') {
+                        if matches!(arg.as_str(), "-R" | "--repo" | "-h" | "--hostname" | "-C") {
+                            skip_next = true;
+                        }
+                        continue;
+                    }
+                    tokens.push(arg.clone());
+                    if tokens.len() >= 2 || tokens[0] == "api" {
+                        break;
+                    }
+                }
+                tokens
+            }
+            "git" => {
+                let mut skip_next = false;
+                for arg in args {
+                    if skip_next {
+                        skip_next = false;
+                        continue;
+                    }
+                    if arg == "--" {
+                        break;
+                    }
+                    if arg.starts_with('-') {
+                        if matches!(
+                            arg.as_str(),
+                            "-C" | "-c"
+                                | "--git-dir"
+                                | "--work-tree"
+                                | "--namespace"
+                                | "--super-prefix"
+                                | "--config-env"
+                        ) {
+                            skip_next = true;
+                        }
+                        continue;
+                    }
+                    return vec![arg.clone()];
+                }
+                Vec::new()
+            }
+            _ => args
+                .iter()
+                .find(|arg| !arg.starts_with('-'))
+                .cloned()
+                .into_iter()
+                .collect(),
+        },
+        GuardKind::Sudo => {
+            let mut skip_next = false;
+            for arg in args {
+                if skip_next {
+                    skip_next = false;
+                    continue;
+                }
+                if arg == "--" {
+                    continue;
+                }
+                if arg.starts_with('-') {
+                    if matches!(
+                        arg.as_str(),
+                        "-u" | "--user"
+                            | "-g"
+                            | "--group"
+                            | "-C"
+                            | "--close-from"
+                            | "-D"
+                            | "--chdir"
+                            | "-p"
+                            | "--prompt"
+                            | "-T"
+                            | "--command-timeout"
+                    ) {
+                        skip_next = true;
+                    }
+                    continue;
+                }
+                return vec![normalized_executable_name(arg)];
+            }
+            Vec::new()
+        }
+        GuardKind::SudoPassword | GuardKind::GpgPassphrase => Vec::new(),
+    }
+}
+
+fn session_approval_key(request: &ShimRequest) -> Option<SessionApprovalKey> {
+    if request.kind.is_secret() {
+        return None;
+    }
+    let executable = normalized_executable_name(&request.executable);
+    let action_prefix = extract_action_prefix(request.kind, &executable, &request.argv);
+    Some(SessionApprovalKey {
+        kind: request.kind,
+        executable,
+        action_prefix,
+    })
+}
+
 struct PendingShellGuardEntry {
     sender: oneshot::Sender<ShellGuardBrokerDecision>,
     is_secret: bool,
     item: Option<(String, String)>,
+    approval_key: Option<SessionApprovalKey>,
     initial_pause: Option<ElicitationRegistration>,
 }
 
@@ -138,12 +271,16 @@ struct PendingShellGuardEntry {
 pub(crate) struct ShellGuardService {
     broker: Mutex<Option<ShellGuardBroker>>,
     pending: Arc<Mutex<HashMap<String, PendingShellGuardEntry>>>,
+    session_approvals: Arc<Mutex<HashSet<SessionApprovalKey>>>,
+    item_approvals: Arc<Mutex<HashSet<(String, SessionApprovalKey)>>>,
     next_id: Arc<AtomicU64>,
 }
 
 struct SessionShellGuardRouter {
     session: Weak<Session>,
     pending: Arc<Mutex<HashMap<String, PendingShellGuardEntry>>>,
+    session_approvals: Arc<Mutex<HashSet<SessionApprovalKey>>>,
+    item_approvals: Arc<Mutex<HashSet<(String, SessionApprovalKey)>>>,
     next_id: Arc<AtomicU64>,
 }
 
@@ -170,6 +307,7 @@ impl ShellGuardHandler for SessionShellGuardRouter {
         request: ShimRequest,
     ) -> Option<(String, oneshot::Receiver<ShellGuardBrokerDecision>)> {
         let session = self.session.upgrade()?;
+        let approval_key = session_approval_key(&request);
         let item_id = (!request.item_id.is_empty()).then_some(request.item_id);
         // Once unified exec has yielded, its owner can differ from the active turn.
         let origin = match item_id.as_deref() {
@@ -192,6 +330,26 @@ impl ShellGuardHandler for SessionShellGuardRouter {
             .map(|duration| duration.as_millis() as i64)
             .unwrap_or_default();
         let is_secret = request.kind.is_secret();
+        if let Some(key) = approval_key.as_ref() {
+            let allowed_for_session = self.session_approvals.lock().await.contains(key);
+            let allowed_for_item = if allowed_for_session {
+                false
+            } else {
+                match item_id.as_ref() {
+                    Some(item) => self
+                        .item_approvals
+                        .lock()
+                        .await
+                        .contains(&(item.clone(), key.clone())),
+                    None => false,
+                }
+            };
+            if allowed_for_session || allowed_for_item {
+                let (tx, rx) = oneshot::channel();
+                let _ = tx.send(ShellGuardBrokerDecision::Allow);
+                return Some((request_id, rx));
+            }
+        }
 
         let (tx, rx) = oneshot::channel();
         let initial_pause = session
@@ -211,6 +369,7 @@ impl ShellGuardHandler for SessionShellGuardRouter {
                 } else {
                     item_id.clone().map(|item| (turn_id.clone(), item))
                 },
+                approval_key,
                 initial_pause,
             },
         );
@@ -347,6 +506,8 @@ impl ShellGuardService {
         let router = Arc::new(SessionShellGuardRouter {
             session: Arc::downgrade(session),
             pending: Arc::clone(&self.pending),
+            session_approvals: Arc::clone(&self.session_approvals),
+            item_approvals: Arc::clone(&self.item_approvals),
             next_id: Arc::clone(&self.next_id),
         });
         let broker = ShellGuardBroker::start(router, ShellGuardBrokerConfig::default()).await?;
@@ -372,6 +533,7 @@ impl ShellGuardService {
             ));
             return;
         }
+        let item_id_for_cache = entry.item.as_ref().map(|(_, item_id)| item_id.clone());
         if answered
             && let Some((turn_id, item_id)) = entry.item
             && !entry.sender.is_closed()
@@ -384,6 +546,19 @@ impl ShellGuardService {
             session
                 .record_item_approval(&turn_id, item_id, approval)
                 .await;
+        }
+        if let Some(key) = entry.approval_key {
+            match decision {
+                ShellGuardApprovalDecision::AcceptForSession => {
+                    self.session_approvals.lock().await.insert(key);
+                }
+                ShellGuardApprovalDecision::Accept if key.kind == GuardKind::RemoteWrite => {
+                    if let Some(item_id) = item_id_for_cache {
+                        self.item_approvals.lock().await.insert((item_id, key));
+                    }
+                }
+                _ => {}
+            }
         }
         let broker_decision = match decision {
             ShellGuardApprovalDecision::Accept | ShellGuardApprovalDecision::AcceptForSession => {
