@@ -376,7 +376,9 @@ generated outputs:
 
 These outputs are discarded with the worktree. Neighboring ignored files and
 custom output paths remain protected, and output outside the worktree is
-untouched. Cleanup removes only the checked worktree, then its branch.
+untouched. Cleanup removes the checked worktree and, if attached, its branch.
+A detached worktree passes the same checks. Removing it leaves all branches
+intact, including any that point to its commit.
 A cleanup failure retains whatever has not yet been removed; status writes
 remain, and a failed branch removal leaves the branch for
 recovery. Serialize integration and source edits; this is sequencing, not a

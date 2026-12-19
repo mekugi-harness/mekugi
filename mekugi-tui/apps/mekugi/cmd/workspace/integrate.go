@@ -21,7 +21,7 @@ func integrate(args []string) error {
 	checked := flags.String("checked-head", "", "Main attests prior checks at this full HEAD")
 	accept := flags.Bool("accept", false, "Main authorizes the requested status and cleanup")
 	var cleanup []string
-	flags.Func("cleanup", "remove this verified source worktree and branch; repeatable", func(path string) error { cleanup = append(cleanup, path); return nil })
+	flags.Func("cleanup", "remove this verified source worktree and its branch if attached; repeatable", func(path string) error { cleanup = append(cleanup, path); return nil })
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func cleanupIntegration(root, path, checked string) error {
 	if current != checked {
 		return errors.New("HEAD changed during status updates; no cleanup performed")
 	}
-	branch, err := integrationGit(source, "symbolic-ref", "--short", "HEAD")
+	branch, err := integrationGit(source, "branch", "--show-current")
 	if err != nil {
 		return err
 	}
@@ -176,6 +176,9 @@ func cleanupIntegration(root, path, checked string) error {
 	}
 	if err := integrationCommand(root, "git", "worktree", "remove", "--", source); err != nil {
 		return err
+	}
+	if branch == "" {
+		return nil
 	}
 	return integrationCommand(root, "git", "branch", "-D", "--", branch)
 }

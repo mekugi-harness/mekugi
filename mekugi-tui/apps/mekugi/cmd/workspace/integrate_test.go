@@ -160,6 +160,23 @@ func TestIntegrationDirtyRootChecksAndStatusChoices(t *testing.T) {
 	}
 }
 
+func TestIntegrationCleansDetachedSourceAfterPicking(t *testing.T) {
+	f := newIntegrationFixture(t)
+	f.git(t, "-C", f.source, "switch", "--detach")
+	if err := integrate([]string{"--commits", f.commit, "--accept", "--cleanup", f.source, "--", "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.git(t, "show", "HEAD:tracked"); got != "reviewed" {
+		t.Fatalf("integrated content = %q", got)
+	}
+	if _, err := os.Stat(f.source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("detached worktree retained: %v", err)
+	}
+	if got := f.git(t, "rev-parse", "refs/heads/task/reviewed"); got != f.commit {
+		t.Fatalf("branch that shared the detached tip changed to %s", got)
+	}
+}
+
 func TestIntegrationProtectsGeneratedOutputNeighbors(t *testing.T) {
 	for _, path := range []string{
 		"mekugi-webui/app/.env.local",
@@ -198,12 +215,16 @@ func TestIntegrationProtectsGeneratedOutputNeighbors(t *testing.T) {
 }
 
 func TestIntegrationRefusalsAndFailurePropagation(t *testing.T) {
-	for _, scenario := range []string{"staged", "tracked overlap", "committed conflict", "untracked overlap", "signing", "failed check", "missing command", "missing check", "missing acceptance", "stale check", "partial status", "dirty source", "ignored source", "tracked generated source", "ignored output parent", "unintegrated", "merge-only", "wrong target", "source subdirectory", "foreign source", "locked source"} {
+	for _, scenario := range []string{"staged", "tracked overlap", "committed conflict", "untracked overlap", "signing", "failed check", "missing command", "missing check", "missing acceptance", "stale check", "partial status", "dirty source", "detached dirty source", "ignored source", "tracked generated source", "ignored output parent", "unintegrated", "detached unintegrated", "merge-only", "detached merge-only", "wrong target", "source subdirectory", "foreign source", "locked source"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newIntegrationFixture(t)
 			generated := "mekugi-webui/dist/app/assets/app.js"
 			writeWorkspaceSource(t, filepath.Join(f.source, generated), "generated\n")
 			args := []string{"--commits", f.commit, "--accept", "--items", "MEKUGI-1 MEKUGI-2", "--state", "Done", "--cleanup", f.source, "--", "check"}
+			if kind, detached := strings.CutPrefix(scenario, "detached "); detached {
+				f.git(t, "-C", f.source, "switch", "--detach")
+				scenario = kind
+			}
 			switch scenario {
 			case "staged":
 				writeWorkspaceSource(t, "staged", "keep\n")
@@ -303,7 +324,7 @@ func TestIntegrationRefusalsAndFailurePropagation(t *testing.T) {
 			if scenario == "committed conflict" && !strings.Contains(f.git(t, "status", "--porcelain"), "UU tracked") {
 				t.Fatal("conflict state was discarded")
 			}
-			if scenario == "merge-only" && strings.Contains(f.git(t, "cherry", "HEAD", "task/reviewed"), "+") {
+			if scenario == "merge-only" && strings.Contains(f.git(t, "cherry", "HEAD", f.git(t, "-C", f.source, "rev-parse", "HEAD")), "+") {
 				t.Fatal("merge fixture must expose work git cherry omits")
 			}
 		})
