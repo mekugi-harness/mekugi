@@ -164,10 +164,11 @@ async fn saved_shell_caller_stats_count_net_workspace_edits() -> Result<()> {
         saved.callers,
         vec![ThreadChangeCallerCounts {
             thread_id: thread.id,
-            // Binary files are excluded, while partial and external edits count.
+            // Binary and net-zero edits drop out. Partial coverage counts only
+            // toward files. The external replacement contributes +1/-1.
             file_count: 3,
-            additions: 1,
-            deletions: 0,
+            additions: 2,
+            deletions: 1,
         }]
     );
     Ok(())
