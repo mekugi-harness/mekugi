@@ -48,6 +48,7 @@ jobs:
       pull-requests: read
     outputs:
       webui_only: ${{ steps.scope.outputs.webui_only }}
+      webui_questions: ${{ steps.scope.outputs.webui_questions }}
       reused: ${{ steps.approve_archive.outcome == 'success' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,9 +66,14 @@ jobs:
           if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          if git diff --quiet "$BASE_SHA" HEAD -- . ':(top,exclude)mekugi-webui/app' &&
-            [[ -n "$(git diff --name-only "$BASE_SHA" HEAD -- mekugi-webui/app/)" ]]; then
-            echo 'webui_only=true' >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$BASE_SHA" HEAD -- . ':(top,exclude)mekugi-webui/app'; then
+            paths=$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- mekugi-webui/app/)
+            if [[ -n "$paths" ]]; then
+              echo 'webui_only=true' >> "$GITHUB_OUTPUT"
+            fi
+            if grep -Fxq 'mekugi-webui/app/src/lib/questions.ts' <<< "$paths"; then
+              echo 'webui_questions=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Look up validation of the merged tree
         id: pr
@@ -102,6 +108,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check formal invariants
+        if: needs.plan.outputs.webui_questions == 'true'
+        run: &formal_check |
+          # Published images can predate the Dockerfile change.
+          if ! command -v z3 >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends z3
+          fi
+          just formal-check
       - name: Install Playwright and its pinned headless browser
         run: |
           npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
@@ -151,6 +166,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check formal invariants
+        if: matrix.platform == 'linux_amd64'
+        run: *formal_check
       - name: Test offline suite
         if: matrix.platform == 'linux_amd64'
         run: just test ./... -count=1

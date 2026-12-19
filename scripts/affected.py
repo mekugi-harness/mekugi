@@ -30,6 +30,7 @@ RUST_COMPANION_PACKAGES: dict[str, tuple[str, ...]] = {
 @dataclass(frozen=True)
 class VerificationPlan:
     changed_files: tuple[str, ...]
+    formal: bool = False
     webui: bool = False
     go_packages: tuple[str, ...] = ()
     rust_packages: tuple[str, ...] = ()
@@ -37,6 +38,8 @@ class VerificationPlan:
 
     def commands(self, just_bin: str = "just") -> list[list[str]]:
         commands: list[list[str]] = []
+        if self.formal:
+            commands.append([just_bin, "formal-check"])
         if self.webui:
             commands.append([just_bin, "webui-check"])
         if self.go_packages:
@@ -224,6 +227,7 @@ def plan_affected(
 ) -> VerificationPlan:
     """Map changed repository-relative file paths to affected verification targets."""
     normalized = tuple(sorted({_normalize_rel_path(p) for p in changed_files if p}))
+    formal = False
     webui = False
     go_workspace = False
     go_packages: set[str] = set()
@@ -232,6 +236,14 @@ def plan_affected(
     excluded_rust_dirs: frozenset[str] | None = None
 
     for rel_path in normalized:
+        if rel_path.startswith(
+            ("formal/", "codex-rs/shell-guard/", "codex-rs/change-history/")
+        ) or rel_path in {
+            "mekugi-tui/backends/codex/binding/conversation_questions.go",
+            "mekugi-webui/app/src/lib/questions.ts",
+        }:
+            formal = True
+
         if rel_path in {"go.mod", "go.sum"}:
             go_workspace = True
             continue
@@ -274,6 +286,7 @@ def plan_affected(
     resolved_rust = tuple(sorted(rust_packages))
     return VerificationPlan(
         changed_files=normalized,
+        formal=formal,
         webui=webui,
         go_packages=resolved_go,
         rust_packages=resolved_rust,

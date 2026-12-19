@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -244,6 +245,80 @@ class AffectedPlanTests(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_formal_check_keeps_other_targets_and_runs_once(self):
+        paths = [
+            "formal/invariants/run_all.sh",
+            "formal/invariants/new.smt2",
+            "codex-rs/shell-guard/src/lib.rs",
+            "codex-rs/change-history/Cargo.toml",
+            "mekugi-tui/backends/codex/binding/conversation_questions.go",
+            "mekugi-webui/app/src/lib/questions.ts",
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                commands = AFFECTED.plan_affected([path], ROOT).commands("my-just")
+                self.assertIn(["my-just", "formal-check"], commands)
+                if path.startswith("formal/"):
+                    self.assertEqual(len(commands), 1)
+        self.assertCountEqual(
+            AFFECTED.plan_affected(paths, ROOT).commands(),
+            [
+                ["just", "formal-check"],
+                ["just", "webui-check"],
+                ["just", "test", "./mekugi-tui/backends/codex/binding"],
+                [
+                    "just",
+                    "test-rust",
+                    "--locked",
+                    "-p",
+                    "codex-change-history",
+                    "-p",
+                    "codex-shell-guard",
+                    "-E",
+                    "package(codex-change-history) | package(codex-shell-guard)",
+                ],
+            ],
+        )
+
+    def test_formal_hook_checks_only_staged_proofs(self):
+        env = {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "PATH": str(self.repo) + os.pathsep + os.environ["PATH"],
+        }
+        just = self.repo / "just"
+        just.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = formal-check ]; then cat formal/example.smt2; '
+            "grep -qx valid formal/example.smt2; fi\n"
+        )
+        just.chmod(0o755)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, env=env, text=True, capture_output=True
+            )
+
+        git("init").check_returncode()
+        hook = ("-c", f"core.hooksPath={ROOT}/.githooks", "hook", "run", "pre-commit")
+        proof = self.repo / "formal/example.smt2"
+        proof.parent.mkdir()
+        proof.write_text("invalid\n")
+        git("add", "go.mod").check_returncode()
+        git(*hook).check_returncode()
+
+        git("add", "formal").check_returncode()
+        proof.write_text("valid\n")
+        result = git(*hook)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid", result.stderr)
+
+        git("add", "formal").check_returncode()
+        proof.write_text("invalid\n")
+        result = git(*hook)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("valid\n", result.stderr)
 
     def test_unrelated_files_produce_no_commands(self):
         plan = AFFECTED.plan_affected(

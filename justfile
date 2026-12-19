@@ -204,6 +204,10 @@ preview-native-ui:
     PATH="$PWD/bin/native:$PATH" MEKUGI_PREVIEW_BINARY="$preview_bin/mekugi" \
         {{ just }} _test-env "$preview_bin/walkthrough" -test.run "^$preview_test$"
 
+# Check the SMT models and counterexamples with Z3.
+formal-check:
+    ./formal/invariants/run_all.sh
+
 # Run path-scoped verification for files changed since base (supports --dry-run).
 affected base='origin/main' *args:
     python3 scripts/affected.py --just {{ just }} "$@"

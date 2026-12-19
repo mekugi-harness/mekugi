@@ -21,6 +21,21 @@ changes; pass a base ref or `--dry-run` to inspect planned commands). It runs
 `just test-native` on workspace-level Rust changes) only for touched areas, and
 skips Cargo completely when `codex-rs/` is untouched.
 
+Run `just formal-check` with Bash 4+ and Z3 on your path, or set `Z3_BIN`
+to the solver executable. Both `just affected` and the pre-commit hook
+select it for changes under `formal/`, `codex-rs/shell-guard/`,
+`codex-rs/change-history/` or to either question reply validator
+(`mekugi-tui/backends/codex/binding/conversation_questions.go` and
+`mekugi-webui/app/src/lib/questions.ts`). The hook checks the staged
+tree. Linux amd64 CI runs it on full builds and the WebUI job runs it
+on browser-only changes to that validator.
+
+The [invariants](../verification/implicit-invariants.md) are handwritten
+models. Update the models and their registered outcomes in
+`formal/invariants/run_all.sh` together. Five expected `sat` witnesses
+reproduce counterexamples in the models. Keep testing the implementation
+separately.
+
 Recipes suppress command echoes and compact passing Go, WebUI, and Rust
 output by default while streaming full failure diagnostics without RTK filtering.
 Lint keeps native diagnostics and exit status. Set `RTK=` for native tool output.
