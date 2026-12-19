@@ -250,3 +250,24 @@ export function parseFigure(raw: string): ParsedFigure {
     message: 'Unsupported figure type "' + String(data.type ?? "unknown") + '"',
   };
 }
+
+export function barPercent(value: number, peak: number) {
+  return value === 0 || peak === 0 ? 0 : Math.max(2, Math.round((Math.abs(value) / peak) * 100));
+}
+
+export function trendScale(values: number[]) {
+  const lo = Math.min(...values),
+    hi = Math.max(...values);
+  // Halve both operands only when opposite extremes overflow the span.
+  const divisor = Number.isFinite(hi - lo) ? 1 : 2;
+  const start = lo / divisor,
+    span = hi / divisor - start;
+  const position = (v: number) => (span === 0 ? 0.5 : (v / divisor - start) / span);
+  const sum = lo + hi;
+  const middle = Number.isFinite(sum) ? sum / 2 : lo / 2 + hi / 2;
+  const ticks = [...new Set([hi, middle, lo])];
+  return {
+    position,
+    ticks: ticks.map((value) => ({ value, label: String(value) })),
+  };
+}

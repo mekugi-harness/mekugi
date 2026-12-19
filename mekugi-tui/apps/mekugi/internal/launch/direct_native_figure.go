@@ -1,15 +1,16 @@
 package launch
 
 import (
-	"encoding/json"
+	"cmp"
+	json "encoding/json/v2"
 	"fmt"
-	"math"
+	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-)
 
-const directFigureWidth = 76
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+)
 
 type directFigureHeader struct {
 	Version *int   `json:"version"`
@@ -22,8 +23,8 @@ type directFigureHeader struct {
 type directFigureBar struct {
 	directFigureHeader
 	Items []struct {
-		Label string  `json:"label"`
-		Value float64 `json:"value"`
+		Label string   `json:"label"`
+		Value *float64 `json:"value"`
 	} `json:"items"`
 }
 
@@ -37,8 +38,8 @@ type directFigureTrend struct {
 	directFigureHeader
 	Labels []string `json:"labels"`
 	Series []struct {
-		Name   string    `json:"name"`
-		Values []float64 `json:"values"`
+		Name   string     `json:"name"`
+		Values []*float64 `json:"values"`
 	} `json:"series"`
 }
 
@@ -56,306 +57,167 @@ type directFigureDiagram struct {
 	} `json:"edges"`
 }
 
-func formatDirectFigure(raw string) string {
-	var head directFigureHeader
-	if err := json.Unmarshal([]byte(raw), &head); err != nil {
-		return "Figure unavailable (invalid payload)"
+func figureText(s string) string {
+	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
+}
+
+func parseDirectFigure(raw string) *presentation.Figure {
+	var h directFigureHeader
+	if json.Unmarshal([]byte(raw), &h) != nil {
+		return &presentation.Figure{Heading: "Figure unavailable (invalid payload)"}
 	}
-	version := 1
-	if head.Version != nil {
-		version = *head.Version
-	}
-	title := strings.TrimSpace(head.Title)
-	if version != 1 {
+	title, unit := figureText(h.Title), figureText(h.Unit)
+	fallback := func(reason string) *presentation.Figure {
+		label := "Figure unavailable"
 		if title != "" {
-			return fmt.Sprintf("Figure: %s (unsupported schema v%d)", title, version)
+			label = "Figure: " + title
 		}
-		return fmt.Sprintf("Figure unavailable (unsupported schema v%d)", version)
+		return &presentation.Figure{Heading: label + " (" + reason + ")"}
 	}
-	switch head.Type {
+	if h.Version != nil && *h.Version != 1 {
+		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
+	}
+	f := &presentation.Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
+	suffix := ""
+	if unit != "" {
+		f.Heading += " (" + unit + ")"
+		suffix = " " + unit
+	}
+	switch h.Type {
 	case "bar":
 		var bar directFigureBar
-		if err := json.Unmarshal([]byte(raw), &bar); err != nil || len(bar.Items) == 0 {
-			return directFigureFallback(title, "invalid bar payload")
+		if json.Unmarshal([]byte(raw), &bar) != nil || len(bar.Items) == 0 {
+			return fallback("invalid bar payload")
 		}
-		return formatDirectBar(bar)
+		for _, item := range bar.Items {
+			label := figureText(item.Label)
+			if label == "" || item.Value == nil {
+				return fallback("invalid bar item")
+			}
+			f.Bars = append(f.Bars, presentation.FigureBar{Label: label, Text: formatDirectNumber(*item.Value) + suffix, Value: *item.Value})
+		}
 	case "table":
 		var table directFigureTable
-		if err := json.Unmarshal([]byte(raw), &table); err != nil || len(table.Columns) == 0 {
-			return directFigureFallback(title, "invalid table payload")
+		if json.Unmarshal([]byte(raw), &table) != nil || len(table.Columns) == 0 || len(table.Rows) == 0 {
+			return fallback("invalid table payload")
 		}
-		return formatDirectTable(table)
+		for _, col := range table.Columns {
+			if figureText(col) == "" {
+				return fallback("invalid column")
+			}
+			f.Columns = append(f.Columns, figureText(col))
+		}
+		for _, row := range table.Rows {
+			if len(row) != len(f.Columns) {
+				return fallback("invalid table row")
+			}
+			cells := make([]string, len(row))
+			for i, v := range row {
+				switch x := v.(type) {
+				case nil:
+				case float64:
+					cells[i] = formatDirectNumber(x)
+				case bool, string:
+					cells[i] = figureText(fmt.Sprint(x))
+				default:
+					return fallback("invalid table cell")
+				}
+			}
+			f.Rows = append(f.Rows, cells)
+		}
 	case "trend":
 		var trend directFigureTrend
-		if err := json.Unmarshal([]byte(raw), &trend); err != nil || len(trend.Labels) == 0 || len(trend.Series) == 0 {
-			return directFigureFallback(title, "invalid trend payload")
+		if json.Unmarshal([]byte(raw), &trend) != nil || len(trend.Labels) == 0 || len(trend.Series) == 0 {
+			return fallback("invalid trend payload")
 		}
-		for _, s := range trend.Series {
-			if len(s.Values) != len(trend.Labels) {
-				return directFigureFallback(title, "mismatched trend series")
+		f.Lines = []string{"Interactive trend chart available in WebUI."}
+		f.Columns = []string{"Point"}
+		for _, label := range trend.Labels {
+			if figureText(label) == "" {
+				return fallback("invalid trend label")
+			}
+			f.Rows = append(f.Rows, []string{figureText(label)})
+		}
+		for _, series := range trend.Series {
+			name := figureText(series.Name)
+			if name == "" || len(series.Values) != len(f.Rows) {
+				return fallback("mismatched trend series")
+			}
+			f.Columns = append(f.Columns, name)
+			values := make([]float64, len(f.Rows))
+			for i, v := range series.Values {
+				if v == nil {
+					return fallback("invalid trend value")
+				}
+				values[i] = *v
+				f.Rows[i] = append(f.Rows[i], formatDirectNumber(*v))
+			}
+			if len(values) > 1 {
+				f.Lines = append(f.Lines, fmt.Sprintf("- %s: %s -> %s%s (min %s, max %s)", name, formatDirectNumber(values[0]), formatDirectNumber(values[len(values)-1]), suffix, formatDirectNumber(slices.Min(values)), formatDirectNumber(slices.Max(values))))
 			}
 		}
-		return formatDirectTrend(trend)
 	case "diagram":
 		var diagram directFigureDiagram
-		if err := json.Unmarshal([]byte(raw), &diagram); err != nil || len(diagram.Nodes) == 0 {
-			return directFigureFallback(title, "invalid diagram payload")
+		if json.Unmarshal([]byte(raw), &diagram) != nil || len(diagram.Nodes) == 0 || diagram.Edges == nil {
+			return fallback("invalid diagram payload")
 		}
-		return formatDirectDiagram(diagram)
-	default:
-		return directFigureFallback(title, fmt.Sprintf("unsupported type %q", head.Type))
-	}
-}
-
-func directFigureFallback(title, reason string) string {
-	if title != "" {
-		return fmt.Sprintf("Figure: %s (%s)", title, reason)
-	}
-	return fmt.Sprintf("Figure unavailable (%s)", reason)
-}
-
-func directFigureHeading(h directFigureHeader) string {
-	title := strings.TrimSpace(h.Title)
-	if title == "" {
-		title = "Figure"
-	}
-	if u := strings.TrimSpace(h.Unit); u != "" {
-		return fmt.Sprintf("%s (%s)", title, u)
-	}
-	return title
-}
-
-func formatDirectNumber(v float64) string {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return "?"
-	}
-	return strconv.FormatFloat(v, 'f', -1, 64)
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	if max == 1 {
-		return "…"
-	}
-	return string(r[:max-1]) + "…"
-}
-
-func writeWrappedNote(b *strings.Builder, note string) {
-	note = strings.TrimSpace(note)
-	if note == "" {
-		return
-	}
-	words := strings.Fields(note)
-	line := ""
-	for _, w := range words {
-		if line == "" {
-			line = truncateRunes(w, directFigureWidth)
-			continue
-		}
-		if utf8.RuneCountInString(line)+1+utf8.RuneCountInString(w) <= directFigureWidth {
-			line += " " + w
-		} else {
-			b.WriteByte('\n')
-			b.WriteString(line)
-			line = truncateRunes(w, directFigureWidth)
-		}
-	}
-	if line != "" {
-		b.WriteByte('\n')
-		b.WriteString(line)
-	}
-}
-
-func formatDirectBar(bar directFigureBar) string {
-	var b strings.Builder
-	b.WriteString(truncateRunes(directFigureHeading(bar.directFigureHeader), directFigureWidth))
-	maxAbs := 0.0
-	labelW := 0
-	valW := 0
-	unit := strings.TrimSpace(bar.Unit)
-	vals := make([]string, len(bar.Items))
-	for i, item := range bar.Items {
-		if a := math.Abs(item.Value); a > maxAbs {
-			maxAbs = a
-		}
-		if n := utf8.RuneCountInString(item.Label); n > labelW {
-			labelW = n
-		}
-		vs := formatDirectNumber(item.Value)
-		if unit != "" {
-			vs += " " + unit
-		}
-		vals[i] = vs
-		if n := utf8.RuneCountInString(vs); n > valW {
-			valW = n
-		}
-	}
-	if labelW > 24 {
-		labelW = 24
-	}
-	barW := directFigureWidth - labelW - valW - 2
-	if barW < 8 {
-		barW = 8
-	}
-	if barW > 32 {
-		barW = 32
-	}
-	for i, item := range bar.Items {
-		filled := 0
-		if maxAbs > 0 {
-			filled = int(math.Round((math.Abs(item.Value) / maxAbs) * float64(barW)))
-			if filled == 0 && item.Value != 0 {
-				filled = 1
-			}
-		}
-		label := truncateRunes(item.Label, labelW)
-		pad := strings.Repeat(" ", labelW-utf8.RuneCountInString(label))
-		barStr := strings.Repeat("█", filled)
-		b.WriteString(fmt.Sprintf("\n%s%s %s %s", label, pad, barStr, vals[i]))
-	}
-	writeWrappedNote(&b, bar.Note)
-	return b.String()
-}
-
-func formatDirectCell(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	case float64:
-		return formatDirectNumber(x)
-	case bool:
-		return strconv.FormatBool(x)
-	default:
-		return fmt.Sprint(x)
-	}
-}
-
-func formatDirectTable(table directFigureTable) string {
-	var b strings.Builder
-	b.WriteString(truncateRunes(directFigureHeading(table.directFigureHeader), directFigureWidth))
-	cols := make([]string, len(table.Columns))
-	for i, c := range table.Columns {
-		cols[i] = escapeDirectTableCell(c)
-	}
-	b.WriteString("\n| ")
-	b.WriteString(strings.Join(cols, " | "))
-	b.WriteString(" |\n|")
-	for range table.Columns {
-		b.WriteString(" --- |")
-	}
-	for _, row := range table.Rows {
-		cells := make([]string, len(table.Columns))
-		for i := range table.Columns {
-			if i < len(row) {
-				cells[i] = escapeDirectTableCell(formatDirectCell(row[i]))
-			}
-		}
-		b.WriteString("\n| ")
-		b.WriteString(strings.Join(cells, " | "))
-		b.WriteString(" |")
-	}
-	writeWrappedNote(&b, table.Note)
-	return b.String()
-}
-
-func escapeDirectTableCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.ReplaceAll(s, "|", "\\|")
-}
-
-func formatDirectTrend(trend directFigureTrend) string {
-	var b strings.Builder
-	b.WriteString(truncateRunes(directFigureHeading(trend.directFigureHeader), directFigureWidth))
-	b.WriteString("\nInteractive trend chart available in WebUI.")
-	unit := strings.TrimSpace(trend.Unit)
-	unitSuffix := ""
-	if unit != "" {
-		unitSuffix = " " + unit
-	}
-	firstLabel := trend.Labels[0]
-	lastLabel := trend.Labels[len(trend.Labels)-1]
-	rangeLine := fmt.Sprintf("Points (%d): %s -> %s", len(trend.Labels), firstLabel, lastLabel)
-	b.WriteByte('\n')
-	b.WriteString(truncateRunes(rangeLine, directFigureWidth))
-	for _, s := range trend.Series {
-		minV, maxV := s.Values[0], s.Values[0]
-		for _, v := range s.Values[1:] {
-			if v < minV {
-				minV = v
-			}
-			if v > maxV {
-				maxV = v
-			}
-		}
-		first := formatDirectNumber(s.Values[0])
-		last := formatDirectNumber(s.Values[len(s.Values)-1])
-		line := fmt.Sprintf("- %s: %s -> %s%s (min %s, max %s)",
-			strings.TrimSpace(s.Name), first, last, unitSuffix,
-			formatDirectNumber(minV), formatDirectNumber(maxV))
-		b.WriteByte('\n')
-		b.WriteString(truncateRunes(line, directFigureWidth))
-	}
-	writeWrappedNote(&b, trend.Note)
-	return b.String()
-}
-
-func formatDirectDiagram(diagram directFigureDiagram) string {
-	var b strings.Builder
-	b.WriteString(truncateRunes(directFigureHeading(diagram.directFigureHeader), directFigureWidth))
-	b.WriteString("\nInteractive directed diagram available in WebUI.")
-	nodeLabel := make(map[string]string, len(diagram.Nodes))
-	for _, n := range diagram.Nodes {
-		label := strings.TrimSpace(n.Label)
-		if label == "" {
-			label = n.ID
-		}
-		nodeLabel[n.ID] = label
-	}
-	if len(diagram.Edges) == 0 {
+		labels := map[string]string{}
+		incoming := map[string]int{}
+		next := map[string][]string{}
 		for _, n := range diagram.Nodes {
-			b.WriteByte('\n')
-			b.WriteString(truncateRunes("- "+nodeLabel[n.ID], directFigureWidth))
+			if figureText(n.ID) == "" || labels[n.ID] != "" || figureText(n.Label) == "" {
+				return fallback("invalid diagram node")
+			}
+			labels[n.ID] = figureText(n.Label)
 		}
-	} else {
-		referenced := make(map[string]bool, len(diagram.Nodes))
+		f.Lines = []string{"Interactive directed diagram available in WebUI."}
 		for _, e := range diagram.Edges {
-			referenced[e.From] = true
-			referenced[e.To] = true
-			from := nodeLabel[e.From]
-			if from == "" {
-				from = e.From
+			if labels[e.From] == "" || labels[e.To] == "" {
+				return fallback("invalid diagram edge")
 			}
-			to := nodeLabel[e.To]
-			if to == "" {
-				to = e.To
+			incoming[e.To]++
+			next[e.From] = append(next[e.From], e.To)
+			line := "- " + labels[e.From] + " -> " + labels[e.To]
+			if label := figureText(e.Label); label != "" {
+				line += " (" + label + ")"
 			}
-			line := fmt.Sprintf("- %s -> %s", from, to)
-			if lbl := strings.TrimSpace(e.Label); lbl != "" {
-				line += fmt.Sprintf(" (%s)", lbl)
-			}
-			b.WriteByte('\n')
-			b.WriteString(truncateRunes(line, directFigureWidth))
+			f.Lines = append(f.Lines, line)
 		}
-		var isolated []string
+		var queue []string
 		for _, n := range diagram.Nodes {
-			if !referenced[n.ID] {
-				isolated = append(isolated, nodeLabel[n.ID])
+			if incoming[n.ID] == 0 {
+				queue = append(queue, n.ID)
+			}
+			isolated := incoming[n.ID] == 0 && len(next[n.ID]) == 0
+			detail := figureText(n.Detail)
+			if !isolated && detail == "" {
+				continue
+			}
+			line := "- "
+			if isolated && len(diagram.Edges) > 0 {
+				line += "Isolated: "
+			}
+			line += labels[n.ID]
+			if detail != "" {
+				line += ": " + detail
+			}
+			f.Lines = append(f.Lines, line)
+		}
+		for i := 0; i < len(queue); i++ {
+			for _, id := range next[queue[i]] {
+				incoming[id]--
+				if incoming[id] == 0 {
+					queue = append(queue, id)
+				}
 			}
 		}
-		if len(isolated) > 0 {
-			b.WriteByte('\n')
-			b.WriteString(truncateRunes("- Isolated: "+strings.Join(isolated, ", "), directFigureWidth))
+		if len(queue) != len(labels) {
+			return fallback("cyclic diagram")
 		}
+	default:
+		return fallback("unsupported figure type")
 	}
-	writeWrappedNote(&b, diagram.Note)
-	return b.String()
+	return f
 }
+
+func formatDirectNumber(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }

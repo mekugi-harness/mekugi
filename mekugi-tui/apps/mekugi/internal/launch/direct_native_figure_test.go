@@ -1,10 +1,16 @@
 package launch
 
 import (
+	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
 )
 
 func TestFormatDirectFigureBarAndTable(t *testing.T) {
@@ -17,13 +23,13 @@ func TestFormatDirectFigureBarAndTable(t *testing.T) {
 
 	table := formatDirectFigure(`{"version":1,"type":"table","title":"OS Matrix","columns":["OS","Seconds"],"rows":[["Linux",8],["macOS",3]]}`)
 	for _, want := range []string{"OS Matrix", "| OS | Seconds |", "| Linux | 8 |", "| macOS | 3 |"} {
-		if !strings.Contains(table, want) {
+		if !strings.Contains(strings.Join(strings.Fields(table), " "), want) {
 			t.Fatalf("table output missing %q:\n%s", want, table)
 		}
 	}
 	piped := formatDirectFigure(`{"version":1,"type":"table","title":"Pipes","columns":["Expr","Val"],"rows":[["a|b",1]]}`)
-	if !strings.Contains(piped, `| a\|b | 1 |`) {
-		t.Fatalf("expected escaped pipe in table cell, got:\n%s", piped)
+	if !strings.Contains(strings.Join(strings.Fields(piped), " "), `| a|b | 1 |`) {
+		t.Fatalf("expected literal pipe in table cell, got:\n%s", piped)
 	}
 }
 
@@ -38,7 +44,7 @@ func TestFormatDirectFigure12ItemsFits76Cols(t *testing.T) {
 		t.Fatalf("12-item bar missing final value:\n%s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if n := utf8.RuneCountInString(line); n > 76 {
+		if n := ansi.StringWidth(line); n > 76 {
 			t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
 		}
 	}
@@ -70,7 +76,7 @@ func TestFormatDirectFigureTrendAndDiagram(t *testing.T) {
 	}
 	for _, out := range []string{trend, diagram} {
 		for _, line := range strings.Split(out, "\n") {
-			if n := utf8.RuneCountInString(line); n > 76 {
+			if n := ansi.StringWidth(line); n > 76 {
 				t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
 			}
 		}
@@ -89,8 +95,146 @@ func TestFormatDirectFigureDiagramIncludesIsolatedNodes(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(diagram, "\n") {
-		if n := utf8.RuneCountInString(line); n > 76 {
+		if n := ansi.StringWidth(line); n > 76 {
 			t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
 		}
+	}
+}
+
+const directFigureWidth = 76
+
+func projectedFigure(raw string) presentation.Entry {
+	c := &directNativeConnection{mainThread: "main", items: make(map[string][]*directItemRecord), itemsByID: make(map[directItemKey]*directItemRecord), threadCallers: map[string]string{"main": "/root"}}
+	output, err := json.Marshal(raw)
+	if err != nil {
+		panic(err)
+	}
+	for _, complete := range []bool{false, true} {
+		c.upsertWireItemLocked("main", "turn", []byte(`{"type":"functionCallOutput","namespace":"functions","name":"figure","id":"code-mode-figure:1","output":`+string(output)+"}"), complete)
+	}
+	return c.items["main"][0].entry
+}
+func renderFigure(entry presentation.Entry, width int) string {
+	var p terminalview.Painter
+	return strings.Join(p.Event(terminalview.Block{Value: entry.Values[0]}, width), "\n")
+}
+func formatDirectFigure(raw string) string {
+	return renderFigure(projectedFigure(raw), directFigureWidth)
+}
+
+func TestFigureResize(t *testing.T) {
+	for _, tc := range inlineFigureStoryCases() {
+		entry := projectedFigure(tc.payload)
+		for _, width := range []int{100, 76, 56, 40, 24, 18, 76} {
+			out := renderFigure(entry, width)
+			for _, line := range strings.Split(out, "\n") {
+				if ansi.StringWidth(line) > min(width, 76) {
+					t.Fatalf("%s exceeds %d: %q", tc.state, width, line)
+				}
+			}
+			if tc.state == "trend-small-values" && !strings.Contains(out, "0.002") {
+				t.Fatal(out)
+			}
+		}
+	}
+	for _, v := range []int{0, -100, 100} {
+		out := formatDirectFigure(fmt.Sprintf(`{"type":"bar","items":[{"label":"Zero","value":0},{"label":"Other","value":%d}]}`, v))
+		if strings.Contains(strings.Split(out, "\n")[1], "█") || strings.Contains(out, "█") != (v != 0) {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestFigureTranscriptReflow(t *testing.T) {
+	label := strings.Repeat("東京e\u0301", 30)
+	entry := projectedFigure(fmt.Sprintf(`{"type":"bar","title":"Build","items":[{"label":%q,"value":-10}],"note":%q}`, label, strings.Repeat("x", 130)))
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
+	for _, width := range []int{78, 58, 42, 26, 20, 78} {
+		run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
+		var body strings.Builder
+		for _, row := range run.Lines[1:] {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("%d: %q", width, row)
+			}
+			body.WriteString(strings.TrimPrefix(ansi.Strip(row), "┃ "))
+		}
+		text := body.String()
+		if !strings.Contains(text, "-10") || !strings.Contains(text, label) || !strings.Contains(text, strings.Repeat("x", 130)) {
+			t.Fatalf("%d: %q", width, text)
+		}
+	}
+}
+
+func TestFigureTranscriptCopyWrappedCell(t *testing.T) {
+	const value = "first東京|second and thirdEND"
+	entry := projectedFigure(fmt.Sprintf(`{"type":"table","columns":["Name","Count"],"rows":[[%q,987]]}`, value))
+	for _, width := range []int{26, 20} {
+		surface := figureSelectionSurface(entry, width)
+		var startX, startY, endX, endY int
+		for y, row := range surface.Rows {
+			plain := ansi.Strip(row)
+			if before, _, ok := strings.Cut(plain, "first"); ok {
+				startX, startY = ansi.StringWidth(before), y
+			}
+			if before, _, ok := strings.Cut(plain, "END"); ok {
+				endX, endY = ansi.StringWidth(before)+2, y
+			}
+		}
+		if startY == 0 || endY <= startY {
+			t.Fatalf("expected wrapped value at %d: %q", width, surface.Rows)
+		}
+		selection := terminalsession.NewSelection(surface, startX, startY)
+		selection.Move(endX, endY, true)
+		if got := selection.Text(); got != value {
+			t.Errorf("%d: copied %q, want %q", width, got, value)
+		}
+		// The table serializer escapes the pipe only when copying multiple cells.
+		table := terminalsession.NewSelection(surface, 0, 2)
+		table.Move(width-1, len(surface.Rows)-1, true)
+		want := "| Name | Count |\n| --- | --- |\n| first東京\\|second and thirdEND | 987 |"
+		if got := table.Text(); got != want {
+			t.Errorf("%d: copied table %q, want %q", width, got, want)
+		}
+	}
+}
+
+func figureSelectionSurface(entry presentation.Entry, width int) terminalsession.Surface {
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
+	run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
+	surface := terminalsession.Surface{Rect: terminalsession.Rect{W: width, H: len(run.Lines)}}
+	for _, line := range run.Lines {
+		row, spans := terminalui.ExtractCopy(line)
+		surface.Rows = append(surface.Rows, row)
+		surface.CopySource = append(surface.CopySource, spans)
+	}
+	return surface
+}
+
+func TestFigureTranscriptCopyAcrossRepeatedLabels(t *testing.T) {
+	entry := projectedFigure(`{"type":"table","columns":["Name"],"rows":[["Alice"],["Bob"]]}`)
+	surface := figureSelectionSurface(entry, 20)
+	var labels []int
+	for y, row := range surface.Rows {
+		if strings.Contains(ansi.Strip(row), "Name:") {
+			labels = append(labels, y)
+		}
+	}
+	if len(labels) != 2 {
+		t.Fatalf("expected two record labels: %q", surface.Rows)
+	}
+	// The two-column transcript gutter precedes each Name label.
+	drag := terminalsession.NewSelection(surface, 2, labels[0])
+	drag.Move(5, labels[1], true)
+	if got, want := drag.Text(), "| Name |\n| --- |\n| Alice |"; got != want {
+		t.Fatalf("copied %q, want %q", got, want)
+	}
+	drag = terminalsession.NewSelection(surface, 2, labels[0])
+	drag.Move(19, labels[1], true)
+	if got, want := drag.Text(), "| Name |\n| --- |\n| Alice |\n| Bob |"; got != want {
+		t.Fatalf("copied %q, want %q", got, want)
 	}
 }

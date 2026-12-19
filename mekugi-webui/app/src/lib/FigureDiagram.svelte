@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { DiagramFigure, DiagramNode } from "./figure";
 
-  let { figure }: { figure: DiagramFigure } = $props();
+  let { figure, selectedNode }: { figure: DiagramFigure; selectedNode?: string } = $props();
 
   const uid = $props.id();
   const arrowId = `mk-arrow-${uid}`;
   const arrowActiveId = `mk-arrow-active-${uid}`;
 
-  let selectedId = $state<string | null>(null);
+  let selectedId = $derived<string | null>(selectedNode ?? null);
 
   const layout = $derived.by(() => {
     const indeg = new Map<string, number>();
@@ -202,7 +202,7 @@
     };
   });
 
-  const selectedNode = $derived(selectedId ? (layout.nodeById.get(selectedId) ?? null) : null);
+  const activeNode = $derived(selectedId ? (layout.nodeById.get(selectedId) ?? null) : null);
   const connected = $derived.by(() => {
     if (!selectedId) return { incoming: [], outgoing: [] };
     return {
@@ -324,9 +324,11 @@
 <div class="space-y-2">
   <div class="overflow-x-auto rounded border border-border/60 bg-ground/40 p-2">
     <svg
-      class="block h-auto min-w-[320px] w-full max-w-full"
+      class="block max-w-none mx-auto"
+      width={layout.totalW}
+      height={layout.totalH}
       viewBox="0 0 {layout.totalW} {layout.totalH}"
-      role="img"
+      role="group"
       aria-label={figure.title + " directed diagram"}
     >
       <defs>
@@ -368,7 +370,7 @@
         />
         {#if e.label}
           {@const pw = pillWidth(e.label)}
-          <g opacity={dimmed ? 0.35 : 1}>
+          <g>
             <rect
               x={p.lx - pw / 2}
               y={p.ly - 8}
@@ -407,8 +409,7 @@
           tabindex="0"
           aria-pressed={isSelected}
           aria-label={n.label}
-          class="cursor-pointer outline-none"
-          opacity={dimmed ? 0.45 : 1}
+          class="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           onclick={() => selectNode(n.id)}
           onkeydown={(ev) => {
             if (ev.key === "Enter" || ev.key === " ") {
@@ -425,28 +426,26 @@
             rx="7"
             fill={isSelected ? "var(--accent-tint)" : "var(--surface)"}
             stroke={isSelected ? "var(--accent)" : isNeighbor ? "var(--kind-run)" : "var(--border)"}
+            stroke-opacity={dimmed ? 0.45 : 1}
             stroke-width={isSelected ? 2 : 1.2}
           />
-          <text
-            x={p.x + layout.nodeW / 2}
-            y={p.y + layout.nodeH / 2 + 4}
-            text-anchor="middle"
-            font-size="12"
-            font-weight={isSelected ? "600" : "500"}
-            fill="var(--text)"
-          >
-            {n.label}
-          </text>
+          <foreignObject x={p.x + 6} y={p.y} width={layout.nodeW - 12} height={layout.nodeH}>
+            <div
+              class="flex h-full items-center justify-center text-center text-xs font-medium text-ink"
+            >
+              <span class="line-clamp-2" title={n.label}>{n.label}</span>
+            </div>
+          </foreignObject>
         </g>
       {/each}
     </svg>
   </div>
 
-  {#if selectedNode}
+  {#if activeNode}
     <div class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs" data-diagram-detail>
-      <div class="font-medium text-ink">{selectedNode.label}</div>
-      {#if selectedNode.detail}
-        <p class="mt-0.5 text-muted">{selectedNode.detail}</p>
+      <div class="font-medium text-ink">{activeNode.label}</div>
+      {#if activeNode.detail}
+        <p class="mt-0.5 text-muted">{activeNode.detail}</p>
       {/if}
       <div class="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-muted">
         {#if connected.incoming.length > 0}

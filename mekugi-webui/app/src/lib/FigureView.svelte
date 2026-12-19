@@ -1,9 +1,9 @@
 <script lang="ts">
   import FigureDiagram from "./FigureDiagram.svelte";
   import FigureTrend from "./FigureTrend.svelte";
-  import { parseFigure } from "./figure";
+  import { parseFigure, barPercent } from "./figure";
 
-  let { raw = "" }: { raw?: string } = $props();
+  let { raw = "", selectedNode }: { raw?: string; selectedNode?: string } = $props();
 
   const figure = $derived(parseFigure(raw));
   const maxAbs = $derived(
@@ -12,7 +12,9 @@
   const formatNum = (value: number, unit?: string) => (unit ? value + " " + unit : String(value));
 </script>
 
-<figure class="my-2 rounded-lg border border-border bg-surface/60 p-3 text-sm text-ink">
+<figure
+  class="my-2 min-w-0 [overflow-wrap:anywhere] rounded-lg border border-border bg-surface/60 p-3 text-sm text-ink"
+>
   {#if figure.kind === "fallback"}
     <figcaption class="font-medium">
       {figure.title ? "Figure: " + figure.title : "Figure unavailable"}
@@ -25,12 +27,13 @@
         >{/if}
     </figcaption>
     {#if figure.kind === "bar"}
-      <div class="space-y-1.5" role="img" aria-label={figure.title}>
+      <div class="space-y-1.5" role="group" aria-label={figure.title}>
         {#each figure.items as item, i (i)}
-          {@const pct =
-            maxAbs > 0 ? Math.max(2, Math.round((Math.abs(item.value) / maxAbs) * 100)) : 0}
-          <div class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-2">
-            <span class="truncate text-xs text-muted" title={item.label}>{item.label}</span>
+          {@const pct = barPercent(item.value, maxAbs)}
+          <div
+            class="grid grid-cols-[minmax(0,30%)_minmax(20%,1fr)_fit-content(40%)] items-center gap-2"
+          >
+            <span class="text-xs text-muted" title={item.label}>{item.label}</span>
             <svg
               class="h-3.5 w-full overflow-visible"
               viewBox="0 0 100 10"
@@ -53,11 +56,11 @@
       </div>
     {:else if figure.kind === "table"}
       <div class="overflow-x-auto">
-        <table class="w-full border-collapse text-left text-xs">
+        <table aria-label={figure.title} class="w-full border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-border text-muted">
               {#each figure.columns as col, c (c)}
-                <th class="px-2 py-1 font-medium">{col}</th>
+                <th scope="col" class="min-w-16 px-2 py-1 font-medium">{col}</th>
               {/each}
             </tr>
           </thead>
@@ -65,7 +68,11 @@
             {#each figure.rows as row, r (r)}
               <tr class="border-b border-border/50 last:border-b-0">
                 {#each row as cell, c (c)}
-                  <td class="px-2 py-1 tabular-nums">{cell === null ? "" : String(cell)}</td>
+                  <td
+                    class="px-2 py-1 tabular-nums"
+                    class:whitespace-nowrap={typeof cell === "number"}
+                    >{cell === null ? "" : String(cell)}</td
+                  >
                 {/each}
               </tr>
             {/each}
@@ -75,7 +82,7 @@
     {:else if figure.kind === "trend"}
       <FigureTrend {figure} />
     {:else}
-      <FigureDiagram {figure} />
+      <FigureDiagram {figure} {selectedNode} />
     {/if}
     {#if figure.note}
       <p class="mt-2 text-xs text-muted">{figure.note}</p>

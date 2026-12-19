@@ -326,26 +326,81 @@
         ]
       },
       {
+        "id": "native-inline-figure-bar-signed",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-bar-signed.txt",
+        "snapshotHash": "78286a5b85059b704a8f2a51c3346db8e74e396ca8965628734db8bc2c622567",
+        "fixture": "TestUISnapshotNativeInlineFigures/bar-signed",
+        "columns": 76,
+        "rows": [
+          "Change",
+          "Before ██████████████████               -20",
+          "After  ████████████████████████████████ 35"
+        ]
+      },
+      {
+        "id": "native-inline-figure-bar-zero",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-bar-zero.txt",
+        "snapshotHash": "e5dfb9f60858b1f897bd6276d79950185879ef8b9aae7c3295c89e4f67f314e3",
+        "fixture": "TestUISnapshotNativeInlineFigures/bar-zero",
+        "columns": 76,
+        "rows": [
+          "Requests",
+          "Failed                                  0",
+          "Passed ████████████████████████████████ 100"
+        ]
+      },
+      {
         "id": "native-inline-figure-bar",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-bar.txt",
-        "snapshotHash": "e6199cc81a712d6c1b84f029dd25a770fa4c9730bce17ec439e5a12450e3c8c4",
+        "snapshotHash": "d2798f470a2e0367edf9a4ff53bcd1492c9898d1122defd462ad20e289000565",
         "fixture": "TestUISnapshotNativeInlineFigures/bar",
         "columns": 76,
         "rows": [
           "Build Duration by Target (s)",
-          "linux-x64   ███████████████ 42 s",
-          "macos-arm64 ████████████████████ 58 s",
+          "linux-x64   ███████████████                  42 s",
+          "macos-arm64 ████████████████████             58 s",
           "windows-x64 ████████████████████████████████ 91 s",
-          "wasm32-wasi ███████ 19 s",
+          "wasm32-wasi ███████                          19 s",
           "Lower is better; measured on cold workspace checkout."
+        ]
+      },
+      {
+        "id": "native-inline-figure-diagram-detail",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-diagram-detail.txt",
+        "snapshotHash": "d49bb5c65c75958b866f9e0f499745f83563947851124c6fcb1f409c7846e568",
+        "fixture": "TestUISnapshotNativeInlineFigures/diagram-detail",
+        "columns": 76,
+        "rows": [
+          "Delivery",
+          "Interactive directed diagram available in WebUI.",
+          "- Build -> Ship",
+          "- Build: Compile sources"
+        ]
+      },
+      {
+        "id": "native-inline-figure-diagram-isolated",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-diagram-isolated.txt",
+        "snapshotHash": "55cf072aa4dc19ffb21ddad80b3895fffe3ed14ff8885f3b6a58c40c5cfff987",
+        "fixture": "TestUISnapshotNativeInlineFigures/diagram-isolated",
+        "columns": 76,
+        "rows": [
+          "Delivery",
+          "Interactive directed diagram available in WebUI.",
+          "- Build -> Ship",
+          "- Build: Compile sources",
+          "- Isolated: Archive"
         ]
       },
       {
         "id": "native-inline-figure-diagram",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-diagram.txt",
-        "snapshotHash": "7fe294b57de64976592ed7a5de6f831274c8765a77f3aa3f146b62bbe2fa82fb",
+        "snapshotHash": "c070f11d6a08ac11e1529bc3189391871f07281a328f429f3949aab01171a57e",
         "fixture": "TestUISnapshotNativeInlineFigures/diagram",
         "columns": 76,
         "rows": [
@@ -356,6 +411,10 @@
           "- Unit Tests -> Deploy",
           "- E2E Tests -> Deploy",
           "- Build -> Deploy (fast-path)",
+          "- Build: Compile release artifacts",
+          "- Unit Tests: Run parallel unit suites",
+          "- E2E Tests: Run browser smoke checks",
+          "- Deploy: Promote verified image",
           "Skip-layer edge allows docs-only fast-path."
         ]
       },
@@ -369,35 +428,84 @@
         "rows": ["Figure: Future chart (unsupported schema v2)"]
       },
       {
+        "id": "native-inline-figure-table-cjk",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-table-cjk.txt",
+        "snapshotHash": "a2444fe35edfa5d7692a000a80fa0dc6c27702305a873678f3f865785f0116fa",
+        "fixture": "TestUISnapshotNativeInlineFigures/table-cjk",
+        "columns": 76,
+        "rows": [
+          "集計",
+          "| 都市                                                              | 件数 |",
+          "|-------------------------------------------------------------------|------|",
+          "| 東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京  | 17   |",
+          "| 東京東京東京東京東京東京東京東京東京東京東京東京東京東京Café      |      |"
+        ]
+      },
+      {
+        "id": "native-inline-figure-table-narrow",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-table-narrow.txt",
+        "snapshotHash": "f43869d9e7ec0e46fbaa5fdce63b7eb2ac41c8b96648899f2520eadb034fb8d2",
+        "fixture": "TestUISnapshotNativeInlineFigures/table-narrow",
+        "columns": 24,
+        "rows": ["Deployments", "#1", "Region: Taipei", "Before: 12", "After: 9"]
+      },
+      {
         "id": "native-inline-figure-table",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-table.txt",
-        "snapshotHash": "57012dba2b2cb16147c5b05b242a547cc2665642bac80d9f1372228288498135",
+        "snapshotHash": "de810425128153ff576fc7a60d6e8ee09f3ed629ab4be10f32f4a04aac1ea62c",
         "fixture": "TestUISnapshotNativeInlineFigures/table",
         "columns": 76,
         "rows": [
           "CI Build Matrix (s)",
-          "| Target | Build | Test | Cache Hit |",
-          "| --- | --- | --- | --- |",
-          "| linux-x64 | 42 | 18 | true |",
-          "| macos-arm64 | 58 | 24 | true |",
-          "| windows-x64 | 91 | 37 | false |",
+          "| Target      | Build | Test | Cache Hit |",
+          "|-------------|-------|------|-----------|",
+          "| linux-x64   | 42    | 18   | true      |",
+          "| macos-arm64 | 58    | 24   | true      |",
+          "| windows-x64 | 91    | 37   | false     |",
           "Median duration across the last 10 runs on main."
+        ]
+      },
+      {
+        "id": "native-inline-figure-trend-small-values",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-trend-small-values.txt",
+        "snapshotHash": "8bd65aeeb429d1e80e0ca191ee9f2dfcc0a1e5302254d4014844a5263f287923",
+        "fixture": "TestUISnapshotNativeInlineFigures/trend-small-values",
+        "columns": 76,
+        "rows": [
+          "Latency",
+          "Interactive trend chart available in WebUI.",
+          "- API: 0.001 -> 0.003 (min 0.001, max 0.003)",
+          "| Point | API   |",
+          "|-------|-------|",
+          "| Mon   | 0.001 |",
+          "| Tue   | 0.002 |",
+          "| Wed   | 0.003 |"
         ]
       },
       {
         "id": "native-inline-figure-trend",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-trend.txt",
-        "snapshotHash": "818bc199d9957fc509b1398a08d694c28c41a666e5f13a71a710da6ef0944d48",
+        "snapshotHash": "3de4365b2270c77422a087c41d0ec14055baf66c8a7db2f28d22df25cc7378d6",
         "fixture": "TestUISnapshotNativeInlineFigures/trend",
         "columns": 76,
         "rows": [
           "API Latency by Release (ms)",
           "Interactive trend chart available in WebUI.",
-          "Points (6): v1.0 -> v1.5",
           "- p50: 24 -> 15 ms (min 15, max 24)",
           "- p95: 88 -> 49 ms (min 49, max 88)",
+          "| Point | p50 | p95 |",
+          "|-------|-----|-----|",
+          "| v1.0  | 24  | 88  |",
+          "| v1.1  | 22  | 79  |",
+          "| v1.2  | 20  | 72  |",
+          "| v1.3  | 18  | 64  |",
+          "| v1.4  | 17  | 58  |",
+          "| v1.5  | 15  | 49  |",
           "Interactive comparison across canary and stable cohorts."
         ]
       },
