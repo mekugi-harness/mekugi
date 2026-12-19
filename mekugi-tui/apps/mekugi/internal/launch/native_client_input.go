@@ -543,9 +543,13 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 	var after func(error)
 	if intent.Operation == sessionpresentation.SubmitComposer || intent.Operation == sessionpresentation.QueueComposer {
 		editor.Take()
-		shell := strings.HasPrefix(strings.TrimSpace(value.Text), "!")
+		// Any insertion from this command targets the now-empty editor.
+		intent.Target.Revision = editor.Revision()
+		command := strings.TrimSpace(value.Text)
+		shell := strings.HasPrefix(command, "!")
 		after = func(err error) {
-			if err == nil {
+			// A failed title lookup has no submission to recover or retry.
+			if err == nil || command == "/title" && !draftHasAttachments(value) {
 				return
 			}
 			if nativeAdmissionRefused(err) {

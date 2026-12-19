@@ -45,7 +45,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/ps", Description: "Show running processes"},
 	{Name: "/predictions", Description: "Toggle next-message suggestions"},
 	{Name: "/session", Description: "Show session usage and metrics", withoutThread: true},
-	{Name: "/title", Description: "Rename this session"},
+	{Name: "/title", Description: "Suggest or set a session title"},
 	{Name: "/status", Description: "Show session settings and usage limits", withoutThread: true},
 	{Name: "/copy", Description: "Copy the last response"},
 	{Name: "/rewind", Description: "Rewind before a user turn"},
@@ -101,6 +101,10 @@ func directCompletionTarget(draft composer.Draft) (completion.Target, bool) {
 		}
 		if at <= end {
 			return completion.Target{Kind: '/', End: end, Query: text[1:end]}, true
+		}
+		// A title ending in @file or $skill is still a literal name.
+		if text[:end] == "/title" {
+			return completion.Target{}, false
 		}
 	}
 	// @file and $skill completions at token boundaries.

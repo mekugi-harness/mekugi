@@ -35,7 +35,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	case op.ReviewFile != nil:
 		result.ReviewPatch, err = c.readReviewFile(ctx, *op.ReviewFile)
 	case op.Composer != nil:
-		err = c.handleComposer(ctx, *op.Composer)
+		err = c.handleComposer(ctx, target.Thread, *op.Composer)
 	case op.Command != nil:
 		if *op.Command == "/presets" && op.Editor != nil {
 			seed := ""
@@ -44,7 +44,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 			}
 			err = c.openPresetMenu(ctx, seed)
 		} else {
-			err = c.handleSlashCommand(ctx, composer.Draft{Text: *op.Command}, sessionpresentation.ComposerIntent{})
+			err = c.handleSlashCommand(ctx, target.Thread, composer.Draft{Text: *op.Command}, sessionpresentation.ComposerIntent{})
 		}
 	case op.Interrupt != nil:
 		err = c.handleInterrupt(ctx, *op.Interrupt)
@@ -103,7 +103,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	return result, err
 }
 
-func (c *directNativeConnection) handleComposer(ctx context.Context, in sessionapi.NativeComposerInput) error {
+func (c *directNativeConnection) handleComposer(ctx context.Context, originMain string, in sessionapi.NativeComposerInput) error {
 	text := strings.TrimSpace(in.Draft.Text)
 	switch in.Intent.Operation {
 	case sessionpresentation.IncreaseEffort:
@@ -120,7 +120,7 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 		return nil
 	}
 	if strings.HasPrefix(text, "/") {
-		return c.handleSlashCommand(ctx, in.Draft, in.Intent)
+		return c.handleSlashCommand(ctx, originMain, in.Draft, in.Intent)
 	}
 	c.mu.Lock()
 	reviewingHooks := len(c.hookReviews) != 0
@@ -299,7 +299,7 @@ func draftHasAttachments(draft composer.Draft) bool {
 	return len(draft.Images) > 0 || len(draft.AnswerImages) > 0 || draft.AnswerSelections != "" || draft.UserSelections() != ""
 }
 
-func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft composer.Draft, intent sessionpresentation.ComposerIntent) error {
+func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originMain string, draft composer.Draft, intent sessionpresentation.ComposerIntent) error {
 	trimmed := draft.Trimmed()
 	verb := trimmed.Text
 	if sep := strings.IndexFunc(trimmed.Text, unicode.IsSpace); sep >= 0 {
@@ -317,7 +317,7 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 		c.mu.Unlock()
 		return errHookReviewPending
 	}
-	mainID := c.mainThread
+	mainID, sideID := c.mainThread, c.sideThread
 	if (verb != "/permissions" || rest != "") && c.isPermissionMenuLocked() {
 		c.clearMenuLocked()
 		c.publishLocked()
@@ -443,26 +443,53 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 		return c.startBTW(ctx, restDraft)
 	case "/title":
 		if mainID == "" {
-			return errors.New("no active thread")
+			return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: "no active thread"}
+		}
+		editor := cmp.Or(intent.Thread, mainID)
+		if originMain != "" && originMain != mainID || editor != mainID && editor != sideID {
+			return &sessionapi.NativeFailure{Status: http.StatusConflict, Reason: "The session changed before the title command ran"}
 		}
 		if rest == "" {
+			params := struct {
+				ThreadID string `json:"threadId"`
+			}{mainID}
+			var reply struct {
+				Title string `json:"title"`
+			}
+			if err := c.wire.Call(ctx, "thread/title/suggest", params, &reply); err != nil {
+				return fmt.Errorf("Could not suggest a title: %w", err)
+			}
+			title := strings.TrimSpace(reply.Title)
+			if title == "" {
+				return errors.New("No title was suggested")
+			}
 			c.mu.Lock()
-			c.setFeedbackLocked("Usage: /title <new title>", true)
+			defer c.mu.Unlock()
+			if c.mainThread != mainID || editor != mainID && editor != c.sideThread {
+				return sessionpresentation.ErrStaleIntent
+			}
+			c.effectSeq++
+			c.effects = append(c.effects, sessionapi.NativeEffect{
+				ID: c.effectSeq, Thread: editor, Target: &intent.Target,
+				Action: &composer.Action{Kind: composer.InsertAction, Text: "/title " + title},
+			})
 			c.publishLocked()
-			c.mu.Unlock()
 			return nil
 		}
-		if err := c.wire.Call(ctx, "thread/name/set", map[string]any{
-			"threadId": mainID,
-			"name":     rest,
-		}, nil); err != nil {
+		params := struct {
+			ThreadID string `json:"threadId"`
+			Name     string `json:"name"`
+		}{mainID, rest}
+		if err := c.wire.Call(ctx, "thread/name/set", params, nil); err != nil {
 			return err
 		}
 		c.mu.Lock()
-		c.title = rest
-		c.setFeedbackLocked("Title updated", false)
-		c.publishLocked()
-		c.mu.Unlock()
+		defer c.mu.Unlock()
+		if c.mainThread == mainID {
+			c.title = rest
+			c.setFeedbackLocked("Title updated", false)
+			c.publishLocked()
+		}
 		return nil
 	case "/status":
 		return c.openStatusPanel(ctx)

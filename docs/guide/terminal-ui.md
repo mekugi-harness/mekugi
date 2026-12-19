@@ -42,11 +42,20 @@ Consecutive transcript events in the same non-default working directory share
 an `In <directory>` heading. It stays at the top while its events are still
 visible below it. Edit paths under the heading are shown relative to it.
 
-The wheel scrolls under the pointer. Markdown supports colored code, responsive tables,
-and terminal Mermaid flowcharts; unsupported diagrams remain source. `/title TITLE`
-saves a manual title and skips automatic naming. Otherwise a new session may make a
-separate GPT-6 Luna medium-reasoning title request; unavailable credentials or Luna
-silently skip it. Notifications follow Codex's `tui.notifications`. See
+The wheel scrolls under the pointer. Markdown supports colored code,
+responsive tables, and terminal Mermaid flowcharts. Unsupported diagrams
+remain source.
+
+After sending a message, run `/title` to get a suggested name for Main.
+Edit the suggested `/title TITLE` in the composer and press Enter to save,
+or press Ctrl-C to discard it. You can also type `/title TITLE` directly,
+even before your first message. For example, `/title suggest` sets the
+name to “suggest”. A manual title skips automatic naming.
+
+Otherwise a new session may make a separate GPT-6 Luna medium-reasoning
+title request. If Luna or its credentials are unavailable, Mekugi
+silently skips the request.
+Notifications follow Codex's `tui.notifications`. See
 [terminal controls](../../mekugi-tui/apps/mekugi/internal/terminalsession/SPEC.md),
 native session naming, and
 [notifications](../../mekugi-tui/modules/notifications/SPEC.md).

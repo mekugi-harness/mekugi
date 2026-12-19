@@ -2611,6 +2611,27 @@
         ]
       },
       {
+        "id": "native-parity-title-suggestion",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-title-suggestion.txt",
+        "snapshotHash": "41c855a39115a8f71126514ede5978514a3a158662e1c6d0d0056fffd8657dc4",
+        "fixture": "TestUISnapshotNativeTitleSuggestion",
+        "columns": 84,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[1mmekugi-app-server/test\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[36m1 running agent\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39m/title Restore saved drafts\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-waiting-input-mixed",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-waiting-input-mixed.txt",
