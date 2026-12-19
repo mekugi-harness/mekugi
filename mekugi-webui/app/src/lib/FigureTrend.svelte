@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TrendFigure } from "./figure";
+  import { trendScale, type TrendFigure } from "./figure";
 
   let { figure }: { figure: TrendFigure } = $props();
 
@@ -14,12 +14,9 @@
     "var(--mk-sky)",
   ];
 
-  const W = 600;
+  let containerWidth = $state(600);
+  const W = $derived(Math.max(240, containerWidth));
   const H = 200;
-  const PAD = { top: 14, right: 16, bottom: 26, left: 42 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
   let hiddenIndices = $state<Set<number>>(new Set());
   let activeIndex = $state(0);
 
@@ -31,26 +28,24 @@
 
   const visibleSeries = $derived(figure.series.filter((_, si) => !hiddenIndices.has(si)));
 
-  const bounds = $derived.by(() => {
-    const pool = (visibleSeries.length > 0 ? visibleSeries : figure.series).flatMap(
-      (s) => s.values,
-    );
-    let min = Math.min(...pool, 0);
-    let max = Math.max(...pool, 1);
-    if (min === max) max = min + 1;
-    const pad = (max - min) * 0.08;
-    min = min < 0 ? min - pad : Math.max(0, min - pad);
-    max = max + pad;
-    return { min, max };
+  const scale = $derived(
+    trendScale((visibleSeries.length ? visibleSeries : figure.series).flatMap((s) => s.values)),
+  );
+  const PAD = $derived({
+    top: 14,
+    right: 16,
+    bottom: 26,
+    left: Math.max(42, ...scale.ticks.map((t) => t.label.length * 7 + 12)),
   });
+  const plotW = $derived(W - PAD.left - PAD.right);
+  const plotH = $derived(H - PAD.top - PAD.bottom);
 
   const xAt = (i: number) =>
     figure.labels.length <= 1
       ? PAD.left + plotW / 2
       : PAD.left + (i / (figure.labels.length - 1)) * plotW;
 
-  const yAt = (v: number) =>
-    PAD.top + plotH - ((v - bounds.min) / (bounds.max - bounds.min)) * plotH;
+  const yAt = (v: number) => PAD.top + (1 - scale.position(v)) * plotH;
 
   const formatVal = (v: number) => (figure.unit ? String(v) + " " + figure.unit : String(v));
 
@@ -84,10 +79,10 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === "ArrowLeft") {
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
       event.preventDefault();
       activeIndex = Math.max(0, activeIndex - 1);
-    } else if (event.key === "ArrowRight") {
+    } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
       event.preventDefault();
       activeIndex = Math.min(figure.labels.length - 1, activeIndex + 1);
     } else if (event.key === "Home") {
@@ -99,10 +94,17 @@
     }
   }
 
-  const ticks = $derived([bounds.max, (bounds.max + bounds.min) / 2, bounds.min]);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  function axisLabel(label: string) {
+    const parts = Array.from(segmenter.segment(label), (part) => part.segment);
+    return parts.length <= 9 ? label : parts.slice(0, 4).join("") + "…" + parts.slice(-3).join("");
+  }
+  const stride = $derived(
+    Math.max(1, Math.ceil((figure.labels.length - 1) / Math.max(1, Math.floor(plotW / 100)))),
+  );
 </script>
 
-<div class="space-y-2">
+<div class="space-y-2" bind:clientWidth={containerWidth}>
   <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Series legend">
     {#each figure.series as s, si (si)}
       {@const hidden = hiddenIndices.has(si)}
@@ -111,8 +113,8 @@
         type="button"
         onclick={() => toggleSeries(si)}
         aria-pressed={!hidden}
-        class="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
-          ? 'opacity-45 line-through'
+        class="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-accent rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
+          ? 'text-muted line-through'
           : 'bg-raised/60 text-ink'}"
       >
         <span
@@ -125,19 +127,25 @@
     {/each}
   </div>
 
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <svg
-    class="h-48 w-full touch-pan-y select-none rounded border border-border/60 bg-ground/40"
+    class="focus-visible:outline-2 focus-visible:outline-accent h-[200px] w-full touch-pan-y select-none rounded border border-border/60 bg-ground/40"
     viewBox="0 0 {W} {H}"
-    role="img"
+    role="slider"
+    aria-valuemin="1"
+    aria-valuemax={figure.labels.length}
+    aria-valuenow={activeIndex + 1}
+    aria-valuetext={[
+      figure.labels[activeIndex],
+      ...visibleSeries.map((s) => s.name + " " + formatVal(s.values[activeIndex])),
+    ].join(", ")}
     tabindex="0"
     aria-label={figure.title + " trend chart. Use left and right arrow keys to inspect points."}
     onpointermove={handlePointer}
     onpointerdown={handlePointer}
     onkeydown={handleKeydown}
   >
-    {#each ticks as t, ti (ti)}
-      {@const ty = yAt(t)}
+    {#each scale.ticks as t, ti (ti)}
+      {@const ty = yAt(t.value)}
       <line
         x1={PAD.left}
         y1={ty}
@@ -147,7 +155,7 @@
         stroke-dasharray="3 3"
       />
       <text x={PAD.left - 6} y={ty + 3} text-anchor="end" fill="var(--muted)" font-size="10">
-        {Number.isInteger(t) ? t : t.toFixed(1)}
+        {t.label}
       </text>
     {/each}
 
@@ -184,16 +192,22 @@
     {/each}
 
     {#each figure.labels as lbl, i (i)}
-      {#if i === 0 || i === figure.labels.length - 1 || i === activeIndex}
+      {#if i === figure.labels.length - 1 || (i % stride === 0 && figure.labels.length - 1 - i >= stride)}
         <text
           x={xAt(i)}
           y={H - 8}
-          text-anchor={i === 0 ? "start" : i === figure.labels.length - 1 ? "end" : "middle"}
+          text-anchor={figure.labels.length === 1
+            ? "middle"
+            : i === 0
+              ? "start"
+              : i === figure.labels.length - 1
+                ? "end"
+                : "middle"}
           fill={i === activeIndex ? "var(--text)" : "var(--muted)"}
           font-weight={i === activeIndex ? "600" : "400"}
           font-size="10"
         >
-          {lbl}
+          {axisLabel(lbl)}
         </text>
       {/if}
     {/each}
@@ -201,7 +215,6 @@
 
   <div
     class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border/60 bg-raised/40 px-2.5 py-1.5 text-xs"
-    aria-live="polite"
     data-trend-readout
   >
     <span class="font-medium text-ink">{figure.labels[activeIndex]}</span>
@@ -221,14 +234,17 @@
   </div>
 
   <details class="text-xs">
-    <summary class="cursor-pointer text-muted hover:text-ink">Show underlying data</summary>
+    <summary
+      class="min-h-11 cursor-pointer leading-[44px] focus-visible:outline-2 focus-visible:outline-accent text-muted hover:text-ink"
+      >Show underlying data</summary
+    >
     <div class="mt-1.5 overflow-x-auto">
-      <table class="w-full border-collapse text-left">
+      <table aria-label={figure.title} class="w-full border-collapse text-left">
         <thead>
           <tr class="border-b border-border text-muted">
-            <th class="px-2 py-1 font-medium">Point</th>
+            <th scope="col" class="px-2 py-1 font-medium">Point</th>
             {#each figure.series as s, si (si)}
-              <th class="px-2 py-1 font-medium">
+              <th scope="col" class="px-2 py-1 font-medium">
                 {s.name}{#if figure.unit}
                   ({figure.unit}){/if}
               </th>
@@ -242,9 +258,9 @@
                 ? 'bg-accent-tint/50'
                 : ''}"
             >
-              <td class="px-2 py-1">{lbl}</td>
+              <th scope="row" class="px-2 py-1">{lbl}</th>
               {#each figure.series as s, si (si)}
-                <td class="px-2 py-1 font-mono tabular-nums">{s.values[i]}</td>
+                <td class="px-2 py-1 font-mono tabular-nums whitespace-nowrap">{s.values[i]}</td>
               {/each}
             </tr>
           {/each}

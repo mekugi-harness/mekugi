@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseFigure } from "./figure.ts";
+import { parseFigure, barPercent, trendScale } from "./figure.ts";
 
 test("parseFigure handles valid bar and table payloads", () => {
   const bar = parseFigure(
@@ -155,4 +155,41 @@ test("parseFigure preserves distinct diagram node IDs differing by whitespace", 
     }),
   );
   assert.equal(blankId.kind, "fallback");
+});
+
+test("bar minima apply only to nonzero magnitudes", () => {
+  for (const [values, expected] of [
+    [
+      [0, 100],
+      [0, 100],
+    ],
+    [
+      [0, 0],
+      [0, 0],
+    ],
+    [
+      [-100, -0.01, 0],
+      [100, 2, 0],
+    ],
+  ]) {
+    const peak = Math.max(...values.map(Math.abs));
+    assert.deepEqual(
+      values.map((v) => barPercent(v, peak)),
+      expected,
+    );
+  }
+});
+test("trend positions use the full measured range", () => {
+  for (const values of [
+    [0.001, 0.002, 0.003],
+    [-9, -6, -3],
+    [-Number.MAX_VALUE, 0, Number.MAX_VALUE],
+    [1e100, 2e100, 3e100],
+  ]) {
+    const scale = trendScale(values);
+    values.forEach((v, i) => assert.ok(Math.abs(scale.position(v) - i / 2) < Number.EPSILON));
+    assert.equal(new Set(scale.ticks.map((t) => t.label)).size, 3);
+  }
+  for (const values of [[1], [0, 0], [-4, -4]])
+    assert.equal(trendScale(values).position(values[0]), 0.5);
 });

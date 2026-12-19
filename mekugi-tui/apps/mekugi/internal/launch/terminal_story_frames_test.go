@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -54,6 +54,13 @@ type inlineFigureStoryCase struct {
 
 func inlineFigureStoryCases() []inlineFigureStoryCase {
 	return []inlineFigureStoryCase{
+		{state: "bar-zero", payload: `{"type":"bar","title":"Requests","items":[{"label":"Failed","value":0},{"label":"Passed","value":100}]}`, wants: []string{"100"}},
+		{state: "bar-signed", payload: `{"type":"bar","title":"Change","items":[{"label":"Before","value":-20},{"label":"After","value":35}]}`, wants: []string{"-20"}},
+		{state: "table-cjk", payload: `{"type":"table","title":"集計","columns":["都市","件数"],"rows":[["東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京Café",17]]}`, wants: []string{"17"}},
+		{state: "table-narrow", payload: `{"type":"table","title":"Deployments","columns":["Region","Before","After"],"rows":[["Taipei",12,9]]}`, wants: []string{"After"}},
+		{state: "trend-small-values", payload: `{"type":"trend","title":"Latency","labels":["Mon","Tue","Wed"],"series":[{"name":"API","values":[0.001,0.002,0.003]}]}`, wants: []string{"0.002"}},
+		{state: "diagram-detail", payload: `{"type":"diagram","title":"Delivery","nodes":[{"id":"a","label":"Build","detail":"Compile sources"},{"id":"b","label":"Ship"}],"edges":[{"from":"a","to":"b"}]}`, wants: []string{"Compile sources"}},
+		{state: "diagram-isolated", payload: `{"type":"diagram","title":"Delivery","nodes":[{"id":"a","label":"Build","detail":"Compile sources"},{"id":"b","label":"Ship"},{"id":"c","label":"Archive"}],"edges":[{"from":"a","to":"b"}]}`, wants: []string{"Isolated: Archive"}},
 		{
 			state:   "bar",
 			payload: `{"version":1,"type":"bar","title":"Build Duration by Target","unit":"s","note":"Lower is better; measured on cold workspace checkout.","items":[{"label":"linux-x64","value":42},{"label":"macos-arm64","value":58},{"label":"windows-x64","value":91},{"label":"wasm32-wasi","value":19}]}`,
@@ -88,13 +95,13 @@ func TestTerminalStoryFramesInlineFigures(t *testing.T) {
 	for _, tc := range cases {
 		rendered := formatDirectFigure(tc.payload)
 		for _, want := range tc.wants {
-			if !strings.Contains(rendered, want) {
+			if !strings.Contains(strings.Join(strings.Fields(rendered), " "), want) {
 				t.Fatalf("%s frame missing %q:\n%s", tc.state, want, rendered)
 			}
 		}
 		rows := strings.Split(rendered, "\n")
 		for _, row := range rows {
-			if n := utf8.RuneCountInString(row); n > directFigureWidth {
+			if n := ansi.StringWidth(row); n > directFigureWidth {
 				t.Fatalf("%s frame line exceeds %d cols (%d): %q", tc.state, directFigureWidth, n, row)
 			}
 		}
@@ -109,8 +116,12 @@ func TestTerminalStoryFramesInlineFigures(t *testing.T) {
 func TestUISnapshotNativeInlineFigures(t *testing.T) {
 	for _, tc := range inlineFigureStoryCases() {
 		t.Run(tc.state, func(t *testing.T) {
-			rows := strings.Split(formatDirectFigure(tc.payload), "\n")
-			uisnapshot.AssertTerminal(t, filepath.Join("testdata", "snapshots", "native-inline-figure-"+tc.state+".txt"), rows, directFigureWidth)
+			width := directFigureWidth
+			if tc.state == "table-narrow" {
+				width = 24
+			}
+			rows := strings.Split(renderFigure(projectedFigure(tc.payload), width), "\n")
+			uisnapshot.AssertTerminal(t, filepath.Join("testdata", "snapshots", "native-inline-figure-"+tc.state+".txt"), rows, width)
 		})
 	}
 }

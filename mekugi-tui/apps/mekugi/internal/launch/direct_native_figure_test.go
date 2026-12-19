@@ -1,10 +1,14 @@
 package launch
 
 import (
+	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
 )
 
 func TestFormatDirectFigureBarAndTable(t *testing.T) {
@@ -17,12 +21,12 @@ func TestFormatDirectFigureBarAndTable(t *testing.T) {
 
 	table := formatDirectFigure(`{"version":1,"type":"table","title":"OS Matrix","columns":["OS","Seconds"],"rows":[["Linux",8],["macOS",3]]}`)
 	for _, want := range []string{"OS Matrix", "| OS | Seconds |", "| Linux | 8 |", "| macOS | 3 |"} {
-		if !strings.Contains(table, want) {
+		if !strings.Contains(strings.Join(strings.Fields(table), " "), want) {
 			t.Fatalf("table output missing %q:\n%s", want, table)
 		}
 	}
 	piped := formatDirectFigure(`{"version":1,"type":"table","title":"Pipes","columns":["Expr","Val"],"rows":[["a|b",1]]}`)
-	if !strings.Contains(piped, `| a\|b | 1 |`) {
+	if !strings.Contains(strings.Join(strings.Fields(piped), " "), `| a\|b | 1 |`) {
 		t.Fatalf("expected escaped pipe in table cell, got:\n%s", piped)
 	}
 }
@@ -38,7 +42,7 @@ func TestFormatDirectFigure12ItemsFits76Cols(t *testing.T) {
 		t.Fatalf("12-item bar missing final value:\n%s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if n := utf8.RuneCountInString(line); n > 76 {
+		if n := ansi.StringWidth(line); n > 76 {
 			t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
 		}
 	}
@@ -70,7 +74,7 @@ func TestFormatDirectFigureTrendAndDiagram(t *testing.T) {
 	}
 	for _, out := range []string{trend, diagram} {
 		for _, line := range strings.Split(out, "\n") {
-			if n := utf8.RuneCountInString(line); n > 76 {
+			if n := ansi.StringWidth(line); n > 76 {
 				t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
 			}
 		}
@@ -89,8 +93,74 @@ func TestFormatDirectFigureDiagramIncludesIsolatedNodes(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(diagram, "\n") {
-		if n := utf8.RuneCountInString(line); n > 76 {
+		if n := ansi.StringWidth(line); n > 76 {
 			t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
+		}
+	}
+}
+
+const directFigureWidth = 76
+
+func projectedFigure(raw string) presentation.Entry {
+	c := &directNativeConnection{mainThread: "main", items: make(map[string][]*directItemRecord), itemsByID: make(map[directItemKey]*directItemRecord), threadCallers: map[string]string{"main": "/root"}}
+	output, err := json.Marshal(raw)
+	if err != nil {
+		panic(err)
+	}
+	for _, complete := range []bool{false, true} {
+		c.upsertWireItemLocked("main", "turn", []byte(`{"type":"functionCallOutput","namespace":"functions","name":"figure","id":"code-mode-figure:1","output":`+string(output)+"}"), complete)
+	}
+	return c.items["main"][0].entry
+}
+func renderFigure(entry presentation.Entry, width int) string {
+	var p terminalview.Painter
+	return strings.Join(p.Event(terminalview.Block{Value: entry.Values[0]}, width), "\n")
+}
+func formatDirectFigure(raw string) string {
+	return renderFigure(projectedFigure(raw), directFigureWidth)
+}
+
+func TestFigureResize(t *testing.T) {
+	for _, tc := range inlineFigureStoryCases() {
+		entry := projectedFigure(tc.payload)
+		for _, width := range []int{100, 76, 56, 40, 24, 18, 76} {
+			out := renderFigure(entry, width)
+			for _, line := range strings.Split(out, "\n") {
+				if ansi.StringWidth(line) > min(width, 76) {
+					t.Fatalf("%s exceeds %d: %q", tc.state, width, line)
+				}
+			}
+			if tc.state == "trend-small-values" && !strings.Contains(out, "0.002") {
+				t.Fatal(out)
+			}
+		}
+	}
+	for _, v := range []int{0, -100, 100} {
+		out := formatDirectFigure(fmt.Sprintf(`{"type":"bar","items":[{"label":"Zero","value":0},{"label":"Other","value":%d}]}`, v))
+		if strings.Contains(strings.Split(out, "\n")[1], "█") || strings.Contains(out, "█") != (v != 0) {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestFigureTranscriptReflow(t *testing.T) {
+	label := strings.Repeat("東京e\u0301", 30)
+	entry := projectedFigure(fmt.Sprintf(`{"type":"bar","title":"Build","items":[{"label":%q,"value":-10}],"note":%q}`, label, strings.Repeat("x", 130)))
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
+	for _, width := range []int{78, 58, 42, 26, 20, 78} {
+		run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
+		var body strings.Builder
+		for _, row := range run.Lines[1:] {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("%d: %q", width, row)
+			}
+			body.WriteString(strings.TrimPrefix(ansi.Strip(row), "┃ "))
+		}
+		text := body.String()
+		if !strings.Contains(text, "-10") || !strings.Contains(text, label) || !strings.Contains(text, strings.Repeat("x", 130)) {
+			t.Fatalf("%d: %q", width, text)
 		}
 	}
 }

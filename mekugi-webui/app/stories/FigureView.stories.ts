@@ -90,7 +90,7 @@ export const Table: Story = {
 export const BarChart: Story = {
   args: { raw: barPayload },
   async play({ canvas }) {
-    await expect(canvas.getByRole("img", { name: "Build Duration by Target" })).toBeVisible();
+    await expect(canvas.getByRole("group", { name: "Build Duration by Target" })).toBeVisible();
     await expect(canvas.getByText("91 s")).toBeVisible();
   },
 };
@@ -98,7 +98,7 @@ export const BarChart: Story = {
 export const TrendChart: Story = {
   args: { raw: trendPayload },
   async play({ canvas }) {
-    const chart = canvas.getByRole("img", { name: /API Latency by Release trend chart/i });
+    const chart = canvas.getByRole("slider", { name: /API Latency by Release trend chart/i });
     await expect(chart).toBeVisible();
     await expect(canvas.getByText("24 ms")).toBeVisible();
     chart.focus();
@@ -116,7 +116,7 @@ export const DirectedDiagram: Story = {
   args: { raw: diagramPayload },
   async play({ canvas }) {
     await expect(
-      canvas.getByRole("img", { name: "Release Pipeline DAG directed diagram" }),
+      canvas.getByRole("group", { name: "Release Pipeline DAG directed diagram" }),
     ).toBeVisible();
     await expect(canvas.getByText("fast-path")).toBeVisible();
     const buildNode = canvas.getByRole("button", { name: "Build" });
@@ -139,5 +139,92 @@ export const MalformedFallback: Story = {
   async play({ canvas }) {
     await expect(canvas.getByText("Figure unavailable")).toBeVisible();
     await expect(canvas.getByText("Figure unavailable (invalid payload)")).toBeVisible();
+  },
+};
+
+function bar(values: number[]): Story {
+  return {
+    args: {
+      raw: JSON.stringify({
+        type: "bar",
+        title: "Net change",
+        items: values.map((value, i) => ({ label: ["Taipei", "Tokyo", "Seoul"][i], value })),
+      }),
+    },
+    async play({ canvasElement }) {
+      const rects = canvasElement.querySelectorAll("rect");
+      await expect(rects).toHaveLength(values.length);
+      for (const [i, v] of values.entries())
+        await expect(rects[i].getBoundingClientRect().width === 0).toBe(v === 0);
+    },
+  };
+}
+export const BarMixedZero: Story = bar([0, 100]);
+export const BarAllZero: Story = bar([0, 0]);
+export const BarSigned: Story = bar([-100, 0, 0.1]);
+export const TableLongCJK: Story = {
+  args: {
+    raw: JSON.stringify({
+      type: "table",
+      title: "集計",
+      columns: ["地域", "件数"],
+      rows: [
+        ["東京都千代田区".repeat(10), 120],
+        ["台北市", 0],
+      ],
+    }),
+  },
+};
+function trend(values: number[], count = 1): Story {
+  return {
+    args: {
+      raw: JSON.stringify({
+        type: "trend",
+        title: "Request duration",
+        unit: "s",
+        labels: values.map((_, i) => "Release " + (i + 1)),
+        series: Array.from({ length: count }, (_, i) => ({
+          name: "Host " + (i + 1),
+          values: values.map((v) => v * (i + 1)),
+        })),
+      }),
+    },
+  };
+}
+export const TrendTinyValues: Story = trend([0.001, 0.002, 0.003]);
+export const TrendSinglePoint: Story = trend([42]);
+export const TrendEightSeries: Story = trend([3, 2, 4, 6, 5], 8);
+export const TrendEqual: Story = trend([2, 2, 2]);
+export const TrendNegative: Story = trend([-7, -4, -5]);
+export const TrendLarge: Story = trend([1e100, 3e100, 2e100]);
+const dag = JSON.parse(diagramPayload);
+export const DiagramLongLabels: Story = {
+  args: {
+    raw: JSON.stringify({
+      ...dag,
+      nodes: [
+        { ...dag.nodes[0], label: "正式環境向けのリリース成果物をコンパイルする" },
+        ...dag.nodes.slice(1),
+      ],
+    }),
+  },
+};
+export const DiagramKeyboardSelected: Story = {
+  args: { raw: diagramPayload, selectedNode: "unit" },
+  async play({ canvas }) {
+    const node = canvas.getByRole("button", { name: "Build" });
+    node.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(node).toHaveFocus();
+    await expect(node).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByText("Compile release artifacts")).toBeVisible();
+  },
+};
+export const DiagramParallelShortcuts: Story = {
+  args: {
+    raw: JSON.stringify({
+      ...dag,
+      edges: [...dag.edges, { from: "build", to: "ship", label: "hotfix" }],
+    }),
   },
 };

@@ -118,7 +118,7 @@ export const InlineFigure: Story = {
     ],
   },
   async play({ canvas }) {
-    await expect(canvas.getByRole("img", { name: "Build Duration by Target" })).toBeVisible();
+    await expect(canvas.getByRole("group", { name: "Build Duration by Target" })).toBeVisible();
     await expect(canvas.getByText("CI Build Matrix")).toBeVisible();
   },
 };
@@ -189,10 +189,10 @@ export const RichInlineFigures: Story = {
   },
   async play({ canvas }) {
     await expect(
-      canvas.getByRole("img", { name: /API Latency by Release trend chart/i }),
+      canvas.getByRole("slider", { name: /API Latency by Release trend chart/i }),
     ).toBeVisible();
     await expect(
-      canvas.getByRole("img", { name: "Release Pipeline DAG directed diagram" }),
+      canvas.getByRole("group", { name: "Release Pipeline DAG directed diagram" }),
     ).toBeVisible();
   },
 };
