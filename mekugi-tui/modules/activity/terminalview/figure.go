@@ -15,7 +15,7 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 	var lines []string
 	write := func(s string) { lines = append(lines, strings.Split(ansi.Wrap(s, width, ""), "\n")...) }
 	if f.Frozen != "" {
-		if body := familyRows(f, width); body != nil {
+		if body := p.familyRows(f, width); body != nil {
 			write(f.Heading)
 			lines = append(lines, body...)
 			return p.finishFigure(lines, f, width)

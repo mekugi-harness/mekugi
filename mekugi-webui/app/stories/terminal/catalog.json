@@ -4647,6 +4647,77 @@
         ]
       },
       {
+        "id": "native-figure-cards-image-alt",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-cards-image-alt.txt",
+        "snapshotHash": "42e15923925bb3db80c5a83bab9ea487f765363fa5ac803ed103690cd9b4dab1",
+        "fixture": "TestUISnapshotFigureCards/image-alt",
+        "columns": 20,
+        "rows": ["錄音工具", "隨身錄音機", "Image:", "錄音時間軸與波形預覽"]
+      },
+      {
+        "id": "native-figure-cards-model-comparison",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-cards-model-comparison.txt",
+        "snapshotHash": "43ffd5dddff4831922ad9f8e9bce7a8e0a5953e986ae2535ca3f7d756e99be5d",
+        "fixture": "TestUISnapshotFigureCards/model-comparison",
+        "columns": 75,
+        "rows": [
+          "Transcription models",
+          "Pocket                  │ Studio                  │ Archive",
+          "1 GB                    │ 3 GB                    │ 6 GB",
+          "Best for: Notes         │ Best for: Interviews    │ Best for: Long sessions"
+        ]
+      },
+      {
+        "id": "native-figure-cards-profile",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-cards-profile.txt",
+        "snapshotHash": "62b7648b4dede594f9abe61559bde98fc4e461645a414c134fde8a0f0f3307ce",
+        "fixture": "TestUISnapshotFigureCards/profile",
+        "columns": 28,
+        "rows": [
+          "Interview tools",
+          "Field Recorder",
+          "8 hours",
+          "Battery life · Offline",
+          "Export each clip separately."
+        ]
+      },
+      {
+        "id": "native-figure-cards-recommendations",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-cards-recommendations.txt",
+        "snapshotHash": "b0710c5e24ec8f7ed616bcea0fd8b6d0ec8c10a0360010b0e591ecd706e1688c",
+        "fixture": "TestUISnapshotFigureCards/recommendations",
+        "columns": 40,
+        "rows": [
+          "Recording apps",
+          "Field Recorder",
+          "Mark moments and export clips.",
+          "────────────────────────────────────────",
+          "Tape Deck",
+          "Record two microphones on separate",
+          "tracks."
+        ]
+      },
+      {
+        "id": "native-figure-cards-release-support",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-cards-release-support.txt",
+        "snapshotHash": "88c4cfadb7981f816da8c25012ce126c709fecbd41192d318f1c52500d82ac33",
+        "fixture": "TestUISnapshotFigureCards/release-support",
+        "columns": 30,
+        "rows": [
+          "Desktop release",
+          "Field Recorder 2.1 [Supported]",
+          "macOS · Linux",
+          "Released: 12 November 2026",
+          "Release notes",
+          "https://example.org/releases"
+        ]
+      },
+      {
         "id": "native-figure-measurements-bars-grouped",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-measurements-bars-grouped.txt",

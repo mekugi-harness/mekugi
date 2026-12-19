@@ -1,0 +1,6 @@
+Desktop release
+Field Recorder 2.1 [Supported]
+macOS · Linux
+Released: 12 November 2026
+Release notes
+https://example.org/releases

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CardLinks from "./figures/cards/Links.svelte";
   import CardsView from "./figures/cards/View.svelte";
   import DiagramView from "./figures/diagram/View.svelte";
   import MeasurementsView from "./figures/measurements/View.svelte";
@@ -106,6 +107,12 @@
     {#if figure.note}
       <p class="mt-2 text-xs text-muted">{figure.note}</p>
     {/if}
-    {#if figure.sources}<Sources sources={figure.sources} />{/if}
+    {#if figure.sources}
+      {#if figure.kind === "family" && figure.model.family === "cards"}
+        <CardLinks links={figure.sources} />
+      {:else}
+        <Sources sources={figure.sources} />
+      {/if}
+    {/if}
   {/if}
 </figure>
