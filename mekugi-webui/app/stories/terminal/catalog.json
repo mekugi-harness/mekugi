@@ -5516,6 +5516,88 @@
         ]
       },
       {
+        "id": "native-figure-timeline-concurrent",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-timeline-concurrent.txt",
+        "snapshotHash": "8ff570f2947a01e2960d307c1f8986ac73d8eef1b98d795bc3bc76945a297a71",
+        "fixture": "TestUISnapshotTimeline",
+        "columns": 56,
+        "rows": [
+          "Parallel builds",
+          "Build: 2024-01-01 00:00:00 UTC → 2024-01-01 00:01:00 UTC",
+          "Linux  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒",
+          "macOS          ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒",
+          "Linux: 2024-01-01 00:00:00 UTC → 2024-01-01 00:00:30 UTC",
+          "(30 s)",
+          "macOS: 2024-01-01 00:00:10 UTC → 2024-01-01 00:01:00 UTC",
+          "(50 s)"
+        ]
+      },
+      {
+        "id": "native-figure-timeline-decision",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-timeline-decision.txt",
+        "snapshotHash": "03efad4bb1f1ef4c5a532b96198d7dacf02008ce17f772ffb9a795dd380a3fa7",
+        "fixture": "TestUISnapshotTimeline",
+        "columns": 76,
+        "rows": [
+          "Approval window",
+          "Elapsed: 0 min → 20 min",
+          "                                                           │",
+          "Release  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄█████████████████",
+          "Tests    ███████████████████████████████████████████████████████████████████",
+          "│ 15 min · Approved",
+          "Release · Investigate: 0 min → 5 min (5 min)",
+          "Release · pending: 5 min → 10 min (5 min)",
+          "Release · blocked: 10 min → 15 min (5 min)",
+          "Release · running: 15 min → 20 min (5 min)",
+          "Tests · running: 0 min → 20 min (20 min)"
+        ]
+      },
+      {
+        "id": "native-figure-timeline-milestones",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-timeline-milestones.txt",
+        "snapshotHash": "d080e47fa57acafbf9f0aeaafa31a62acaba25434e509505ebe4f65cafce91dc",
+        "fixture": "TestUISnapshotTimeline",
+        "columns": 40,
+        "rows": [
+          "Release plan",
+          "Day: 0 → 10",
+          "        │            │                 │",
+          "Design  ▒▒▒▒▒▒▒▒▒▒▒▒▒│                 │",
+          "Build   │         ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  │",
+          "│ 0 · Kickoff",
+          "│ 4 · Review",
+          "│ 10 · Ship",
+          "Design: 0 → 4 (4)",
+          "Build: 3 → 9 (6)"
+        ]
+      },
+      {
+        "id": "native-figure-timeline-narrow",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-figure-timeline-narrow.txt",
+        "snapshotHash": "b92c897be0dac12bdb16731aeed39b9a2f1dea1149d84840f27c267edcc0d372",
+        "fixture": "TestUISnapshotTimeline",
+        "columns": 24,
+        "rows": [
+          "Approval window",
+          "Elapsed: 0 min → 20 min",
+          "│ 15 min · Approved",
+          "Release · Investigate: 0",
+          "min → 5 min (5 min)",
+          "Release · pending: 5 min",
+          "→ 10 min (5 min)",
+          "Release · blocked: 10",
+          "min → 15 min (5 min)",
+          "Release · running: 15",
+          "min → 20 min (5 min)",
+          "Tests · running: 0 min →",
+          "20 min (20 min)"
+        ]
+      },
+      {
         "id": "native-roster-display-selection-0",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/native-roster-display-selection-0.txt",
