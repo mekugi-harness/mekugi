@@ -83,8 +83,10 @@ git diff rust-v0.173.0 HEAD
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
   runs in sessions started at a Git worktree root compare private Git
-  trees across the command's execution. Interactive user shell is not
-  tracked. Old patch, shell-write, user-shell and VCS diagnostic records
+  trees across the command's execution. Comparisons skip sockets, named
+  pipes and devices. Replacing a file or symlink with one of these entries
+  or vice versa leaves shell evidence incomplete. Interactive user shell is
+  not tracked. Old patch, shell-write, user-shell and VCS diagnostic records
   are skipped without reusing their IDs.
 - Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)

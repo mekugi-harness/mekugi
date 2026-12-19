@@ -73,6 +73,7 @@ impl GitWorkspace {
         }
         let mut exclusions = EvidenceExclusions::new(vec![root.to_owned()]);
         let mut paths = BTreeSet::new();
+        let mut special_paths = BTreeSet::new();
         let mut directories = vec![root.to_owned()];
         while let Some(directory) = directories.pop() {
             require_read(&readable, &directory)?;
@@ -90,18 +91,14 @@ impl GitWorkspace {
                     directories.push(absolute);
                 } else {
                     require_read(&readable, &absolute)?;
-                    if !ty.is_file() && !ty.is_symlink() {
-                        return Err(invalid(format!(
-                            "unsupported working entry: {}",
-                            absolute.display()
-                        )));
+                    let path = absolute.strip_prefix(root).map_err(io::Error::other)?;
+                    if ty.is_file() || ty.is_symlink() {
+                        paths.insert(path.to_owned());
+                    } else {
+                        // Never open a socket, FIFO or device. Pin its name so a
+                        // replacement cannot look like an addition or deletion.
+                        special_paths.insert(path.as_os_str().as_encoded_bytes().to_vec());
                     }
-                    paths.insert(
-                        absolute
-                            .strip_prefix(root)
-                            .map_err(io::Error::other)?
-                            .to_owned(),
-                    );
                 }
             }
         }
@@ -148,7 +145,7 @@ impl GitWorkspace {
         }
         let tree = oid(&checked(private_git(&repo).arg("write-tree"))?)?;
         let rules = input(private, |w| {
-            serde_json::to_writer(w, exclusions.rules()).map_err(io::Error::other)
+            serde_json::to_writer(w, &(exclusions.rules(), special_paths)).map_err(io::Error::other)
         })?;
         let rules = oid(&checked(
             private_git(&repo)

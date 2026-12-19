@@ -95,7 +95,8 @@ impl EvidenceExclusions {
                             }
                             target
                         }
-                        Ok(_) => continue,
+                        Ok(meta) if meta.is_dir() => continue,
+                        Ok(_) => return Err(io::Error::other("ignore rules are not a file")),
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e),
                     };

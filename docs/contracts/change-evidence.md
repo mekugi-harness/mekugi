@@ -206,6 +206,11 @@ recorded file change without resetting the checkout or moving its HEAD.
 The comparison records file contents, executable bits and symlink
 targets, not empty directories or other Unix permission changes.
 
+Skip sockets, named pipes and devices without opening them. A special
+file at either endpoint cannot prove absence. If it replaces an eligible
+file or symlink at the same path, or vice versa, mark the comparison
+incomplete. A special file cannot supply workspace ignore rules either.
+
 For example, the agent previously edited `a.go`. An in-place `just fmt`
 changes `a.go`, previously untouched `submodule/b.go`, and an ignored
 generated file. Record the first two changes under the shell run, not

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::io::BufRead;
 use std::io::Read;
@@ -25,6 +26,7 @@ use crate::exclusions::EvidenceExclusions;
 struct Endpoint {
     tree: String,
     rules: EvidenceExclusions,
+    special_paths: BTreeSet<Vec<u8>>,
 }
 
 impl Endpoint {
@@ -35,11 +37,13 @@ impl Endpoint {
         let tree = oid(tree.as_bytes())?;
         let rules = oid(rules.as_bytes())?;
         let bytes = checked(private_git(repo).args(["cat-file", "blob", &rules]))?;
-        let rules = EvidenceExclusions::from_rules(
-            vec![root.to_owned()],
-            serde_json::from_slice(&bytes).map_err(io::Error::other)?,
-        )?;
-        Ok(Self { tree, rules })
+        let (lines, special_paths) = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let rules = EvidenceExclusions::from_rules(vec![root.to_owned()], lines)?;
+        Ok(Self {
+            tree,
+            rules,
+            special_paths,
+        })
     }
 }
 
@@ -109,15 +113,20 @@ pub(super) fn compare(
         ) else {
             return Err(invalid("invalid raw diff fields"));
         };
-        let path = path_from_git(
-            fields
-                .next()
-                .ok_or_else(|| invalid("missing raw diff path"))?,
-        )?;
+        let raw_path = fields
+            .next()
+            .ok_or_else(|| invalid("missing raw diff path"))?;
+        let path = path_from_git(raw_path)?;
         let absolute = root.join(&path);
         // A missing entry in an excluded tree is not evidence of physical absence.
         if before.rules.ignored(&absolute, false)? || after.rules.ignored(&absolute, false)? {
             continue;
+        }
+        if before.special_paths.contains(raw_path) || after.special_paths.contains(raw_path) {
+            return Err(invalid(format!(
+                "cannot capture replacement involving a special file: {}",
+                absolute.display()
+            )));
         }
         transitions.push(Transition {
             path,

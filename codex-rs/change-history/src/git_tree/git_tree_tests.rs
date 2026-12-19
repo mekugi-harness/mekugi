@@ -214,6 +214,78 @@ fn honors_exclusions_across_nested_checkouts_and_ignore_changes() {
 }
 
 #[cfg(unix)]
+fn make_fifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn sockets_and_fifos_leave_neighboring_edits_intact() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::UnixListener;
+
+    let f = Fixture::new();
+    f.write("file", "before");
+    let initial = f.snapshot();
+    let _listener = UnixListener::bind(f.root.join("dev.sock")).expect("bind socket");
+    make_fifo(&f.root.join(std::ffi::OsStr::from_bytes(b"pipe-\xff")));
+    let before = f.snapshot();
+    assert!(f.compare(&initial, &before).is_empty());
+
+    f.write("file", "changed");
+    let files = f.compare(&before, &f.snapshot());
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "file");
+    assert_eq!(
+        f.bytes(&files[0].before),
+        FileSnapshot::Present(b"before".to_vec())
+    );
+    assert_eq!(
+        f.bytes(&files[0].after),
+        FileSnapshot::Present(b"changed".to_vec())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_fifo_cannot_establish_absence_for_a_file_or_link() {
+    let f = Fixture::new();
+    let path = f.root.join("entry");
+    f.write("entry", "before");
+    let file = f.snapshot();
+    fs::remove_file(&path).unwrap();
+    make_fifo(&path);
+    let fifo = f.snapshot();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("target", &path).unwrap();
+    let link = f.snapshot();
+
+    for (before, after) in [(&file, &fifo), (&fifo, &link)] {
+        let error = GitWorkspace::compare(&f.root, &f.private, before, after, &f.store)
+            .expect_err("a special file cannot be rewound as a missing path");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_and_linked_fifo_ignore_rules_are_unverifiable() {
+    let f = Fixture::new();
+    f.write("secret", "requires verified rules");
+    let rules = f.root.join(".ignore");
+    make_fifo(&rules);
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+
+    fs::rename(&rules, f.root.join("rules")).unwrap();
+    std::os::unix::fs::symlink("rules", &rules).unwrap();
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+}
+
+#[cfg(unix)]
 #[test]
 fn linked_ignore_rules_only_read_an_admitted_workspace_file() {
     let f = Fixture::new();
