@@ -35,7 +35,9 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::protocol::AskForApproval;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Value as JsonValue;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -147,7 +149,18 @@ impl ConfigManager {
         layers: &ConfigLayerStack,
         include_layers: bool,
     ) -> Result<ConfigReadResponse, ConfigManagerError> {
-        let mut effective_config_toml = ConfigToml::try_from(layers.effective_config())
+        let effective = layers.effective_config();
+        let mut origins = layers.origins_with_path_filter(|segments| {
+            // Clearing omit_tools_from also removes the lower layer's list entries.
+            let app_field = matches!(segments, [root, ..] if root == "apps")
+                || matches!(segments, [root, _, table, ..] if root == "plugins" && table == "apps");
+            (!app_field || value_at_path(&effective, segments).is_some())
+                && layers
+                    .requirements_toml()
+                    .exact_requirement_for_config_path(segments)
+                    .is_none()
+        });
+        let mut effective_config_toml = config_with_plugin_apps(effective, &mut origins)
             .map_err(|err| ConfigManagerError::toml("invalid configuration", err))?;
         layers
             .requirements_toml()
@@ -159,13 +172,6 @@ impl ConfigManager {
         let config: ApiConfig = serde_json::from_value(json_value)
             .map_err(|err| ConfigManagerError::json("failed to deserialize configuration", err))?;
 
-        let mut origins = layers.origins_with_path_filter(|segments| {
-            layers
-                .requirements_toml()
-                .exact_requirement_for_config_path(segments)
-                .is_none()
-        });
-        origins.retain(|path, _| !path.starts_with("apps."));
         origins.retain(|_, metadata| {
             !matches!(&metadata.name, ConfigLayerSource::PackagedDefaults { .. })
         });
@@ -583,6 +589,89 @@ impl ConfigManager {
     /// associated with this query.
     async fn load_thread_agnostic_config(&self) -> std::io::Result<ConfigLayerStack> {
         self.load_config_layers(/*cwd*/ None).await
+    }
+}
+
+fn config_with_plugin_apps(
+    mut effective: TomlValue,
+    origins: &mut HashMap<String, ConfigLayerMetadata>,
+) -> Result<ConfigToml, toml::de::Error> {
+    // Only supplied fields can override a plugin. In particular, decoding an
+    // app before the merge would turn an omitted `enabled` into explicit true.
+    let mut overlays = BTreeMap::new();
+    if let Some(plugins) = effective.get("plugins").and_then(TomlValue::as_table) {
+        for (name, plugin) in plugins {
+            if let Some(apps) = plugin.get("apps").and_then(TomlValue::as_table) {
+                let mut apps = apps.clone();
+                // Global defaults can only come from the top-level apps table.
+                apps.remove("_default");
+                if !apps.is_empty() {
+                    overlays.insert(name.clone(), TomlValue::Table(apps));
+                }
+            }
+        }
+    }
+    if overlays.is_empty() {
+        return ConfigToml::try_from(effective);
+    }
+
+    let explicit = effective
+        .as_table_mut()
+        .and_then(|root| root.remove("apps"));
+    let mut config = ConfigToml::try_from(effective)?;
+    overlays.retain(|name, _| {
+        config.plugins.plugins.contains_key(name) && config.plugins.allows_plugin(name)
+    });
+
+    // Earlier plugin names take precedence. Top-level app fields win across
+    // all plugins, independently of which config layer supplied them.
+    let mut apps = TomlValue::Table(toml::Table::new());
+    for overlay in overlays.values().rev() {
+        merge_toml_values(&mut apps, overlay);
+    }
+    if let Some(explicit) = explicit {
+        merge_toml_values(&mut apps, &explicit);
+    } else if overlays.is_empty() {
+        return Ok(config);
+    }
+    for (name, overlay) in overlays {
+        inherit_app_origins(&apps, &overlay, "apps", &name, origins);
+    }
+    config.apps = Some(apps.try_into()?);
+    Ok(config)
+}
+
+// Walk only the supplied plugin fields that survived the merge. Existing
+// origins belong to explicit fields or an earlier plugin.
+fn inherit_app_origins(
+    effective: &TomlValue,
+    overlay: &TomlValue,
+    path: &str,
+    plugin: &str,
+    origins: &mut HashMap<String, ConfigLayerMetadata>,
+) {
+    match overlay {
+        TomlValue::Table(fields) => {
+            for (key, value) in fields {
+                if let Some(field) = effective.get(key) {
+                    inherit_app_origins(field, value, &format!("{path}.{key}"), plugin, origins);
+                }
+            }
+        }
+        TomlValue::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if let Some(field) = effective.get(index) {
+                    inherit_app_origins(field, item, &format!("{path}.{index}"), plugin, origins);
+                }
+            }
+        }
+        _ => {
+            if !origins.contains_key(path)
+                && let Some(origin) = origins.get(&format!("plugins.{plugin}.{path}"))
+            {
+                origins.insert(path.to_string(), origin.clone());
+            }
+        }
     }
 }
 

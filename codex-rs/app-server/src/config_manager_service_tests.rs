@@ -347,6 +347,10 @@ async fn write_value_supports_nested_app_paths() -> Result<()> {
         .await
         .expect("config read succeeds");
 
+    assert!(matches!(
+        read.origins["apps.app1.omit_tools_from.0"].name,
+        ApiConfigLayerSource::User { .. }
+    ));
     assert_eq!(
         read.config.apps,
         Some(AppsConfig {
@@ -370,6 +374,107 @@ async fn write_value_supports_nested_app_paths() -> Result<()> {
         })
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_plugin_apps_honors_activation_and_plugin_name_order() -> Result<()> {
+    let home = tempdir()?;
+    std::fs::write(
+        home.path().join(CONFIG_TOML_FILE),
+        r#"[plugins._default]
+enabled = false
+[plugins."inactive@test".apps.calendar]
+tools.hidden.enabled = false
+[plugins."first@test"]
+enabled = true
+[plugins."first@test".apps._default]
+enabled = false
+[plugins."first@test".apps.calendar]
+tools.list.enabled = false
+"#,
+    )?;
+    let session_plugins = toml::from_str(
+        r#"["last@test"]
+enabled = true
+["last@test".apps.calendar]
+enabled = false
+tools.list.enabled = true
+tools.list.approval_mode = "prompt"
+"#,
+    )?;
+    let service = ConfigManager::new_for_tests(
+        home.path().to_path_buf(),
+        vec![("plugins".to_string(), session_plugins)],
+        LoaderOverrides::without_managed_config_for_tests(),
+        CloudConfigBundleLoader::default(),
+    );
+    let read = service
+        .read(ConfigReadParams {
+            thread_id: None,
+            include_layers: false,
+            cwd: None,
+        })
+        .await?;
+
+    let apps = read
+        .config
+        .apps
+        .expect("plugin settings without top-level apps");
+    assert!(apps.default.is_none());
+    let calendar = &apps.apps["calendar"];
+    assert!(!calendar.enabled);
+    let tools = &calendar.tools.as_ref().expect("tools").tools;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools["list"].enabled, Some(false));
+    assert_eq!(tools["list"].approval_mode, Some(AppToolApproval::Prompt));
+    assert!(matches!(
+        read.origins["apps.calendar.tools.list.enabled"].name,
+        ApiConfigLayerSource::User { .. }
+    ));
+    assert_eq!(
+        read.origins["apps.calendar.tools.list.approval_mode"].name,
+        ApiConfigLayerSource::SessionFlags
+    );
+    assert!(!read.origins.contains_key("apps._default.enabled"));
+    assert!(
+        !read
+            .origins
+            .contains_key("apps.calendar.tools.hidden.enabled")
+    );
+    assert!(
+        read.origins
+            .contains_key("plugins.inactive@test.apps.calendar.tools.hidden.enabled")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_plugin_apps_skips_explicitly_disabled_plugins() -> Result<()> {
+    let home = tempdir()?;
+    std::fs::write(
+        home.path().join(CONFIG_TOML_FILE),
+        r#"[plugins."disabled@test"]
+enabled = false
+[plugins."disabled@test".apps.files]
+enabled = false
+"#,
+    )?;
+    let service = ConfigManager::without_managed_config_for_tests(home.path().to_path_buf());
+    let read = service
+        .read(ConfigReadParams {
+            thread_id: None,
+            include_layers: false,
+            cwd: None,
+        })
+        .await?;
+
+    assert!(read.config.apps.is_none());
+    assert!(!read.origins.contains_key("apps.files.enabled"));
+    assert!(
+        read.origins
+            .contains_key("plugins.disabled@test.apps.files.enabled")
+    );
     Ok(())
 }
 

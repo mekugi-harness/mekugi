@@ -1690,6 +1690,108 @@ enabled = false
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_read_projects_plugin_apps_with_field_origins() -> Result<()> {
+    let home = TempDir::new()?;
+    write_config(
+        &home,
+        r#"[plugins."sample@test".apps.files]
+enabled = false
+omit_tools_from = ["deferred"]
+tools.list.enabled = false
+tools.edit.enabled = false
+links.work.approvals_reviewer = "user"
+"#,
+    )?;
+    let mut server = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_args(&[
+            "-c",
+            "apps.files.tools.list.approvals_reviewer='auto_review'",
+            "-c",
+            "apps.files.tools.edit.enabled=true",
+            "-c",
+            "apps.files.omit_tools_from=[]",
+        ])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let id = server
+        .send_config_read_request(ConfigReadParams {
+            thread_id: None,
+            include_layers: true,
+            cwd: None,
+        })
+        .await?;
+    let ConfigReadResponse {
+        config,
+        origins,
+        layers,
+    } = timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await??;
+
+    let apps = config.apps.expect("merged apps");
+    let files = &apps.apps["files"];
+    assert!(!files.enabled);
+    assert_eq!(files.omit_tools_from, Some(vec![]));
+    let tools = &files.tools.as_ref().expect("merged tools").tools;
+    assert_eq!(tools["list"].enabled, Some(false));
+    assert_eq!(
+        tools["list"].approvals_reviewer,
+        Some(ApprovalsReviewer::AutoReview)
+    );
+    assert_eq!(tools["edit"].enabled, Some(true));
+    assert_eq!(
+        files.links.as_ref().expect("plugin links").links["work"].approvals_reviewer,
+        Some(ApprovalsReviewer::User)
+    );
+    assert_eq!(
+        config.additional["plugins"]["sample@test"]["apps"]["files"]["tools"]["edit"]["enabled"],
+        false
+    );
+
+    let layers = layers.expect("source layers");
+    let user = layers
+        .iter()
+        .find(|layer| matches!(layer.name, ConfigLayerSource::User { .. }))
+        .expect("user");
+    let session = layers
+        .iter()
+        .find(|layer| matches!(layer.name, ConfigLayerSource::SessionFlags))
+        .expect("session");
+    assert!(user.config.get("apps").is_none());
+    assert_eq!(
+        user.config["plugins"]["sample@test"]["apps"]["files"]["tools"]["edit"]["enabled"],
+        false
+    );
+    assert_eq!(
+        session.config["apps"],
+        json!({"files": {
+            "tools": {"list": {"approvals_reviewer": "auto_review"}, "edit": {"enabled": true}},
+            "omit_tools_from": []
+        }})
+    );
+    for field in [
+        "enabled",
+        "tools.list.enabled",
+        "links.work.approvals_reviewer",
+    ] {
+        let inherited = &origins[&format!("apps.files.{field}")];
+        assert_eq!(
+            inherited,
+            &origins[&format!("plugins.sample@test.apps.files.{field}")]
+        );
+        assert_eq!(inherited.name, user.name);
+        assert_eq!(inherited.version, user.version);
+    }
+    for field in ["tools.list.approvals_reviewer", "tools.edit.enabled"] {
+        let explicit = &origins[&format!("apps.files.{field}")];
+        assert_eq!(explicit.name, session.name);
+        assert_eq!(explicit.version, session.version);
+    }
+    assert!(!origins.contains_key("apps.files.omit_tools_from.0"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn config_read_includes_desktop_settings() -> Result<()> {
     let codex_home = TempDir::new()?;
     write_config(
