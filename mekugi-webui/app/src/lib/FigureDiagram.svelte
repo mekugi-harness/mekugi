@@ -68,15 +68,40 @@
         });
       });
     });
+    const edgeGroups = new Map<string, Map<string, number[]>>();
+    figure.edges.forEach((e, ei) => {
+      let byTo = edgeGroups.get(e.from);
+      if (!byTo) {
+        byTo = new Map<string, number[]>();
+        edgeGroups.set(e.from, byTo);
+      }
+      let list = byTo.get(e.to);
+      if (!list) {
+        list = [];
+        byTo.set(e.to, list);
+      }
+      list.push(ei);
+    });
+    const edgeLane = new Map<number, { index: number; count: number }>();
+    for (const byTo of edgeGroups.values()) {
+      for (const indices of byTo.values()) {
+        indices.forEach((ei, index) => {
+          edgeLane.set(ei, { index, count: indices.length });
+        });
+      }
+    }
     const skipClearance = 28;
+    const parallelSkipStep = 24;
+    const parallelLaneStep = 40;
     const labelHalfH = 8;
     const labelGap = 12;
     const minViewTop = 10;
     let minRequiredY = 0;
-    for (const e of figure.edges) {
+    figure.edges.forEach((e, ei) => {
       const a = pos.get(e.from);
       const b = pos.get(e.to);
-      if (!a || !b) continue;
+      if (!a || !b) return;
+      const lane = edgeLane.get(ei) ?? { index: 0, count: 1 };
       if (Math.abs(b.col - a.col) > 1) {
         const lo = Math.min(a.col, b.col);
         const hi = Math.max(a.col, b.col);
@@ -85,11 +110,11 @@
           const top = colMinY.get(ci);
           if (top !== undefined && top < minObstacleY) minObstacleY = top;
         }
-        const peakY = minObstacleY - skipClearance;
+        const peakY = minObstacleY - skipClearance - lane.index * parallelSkipStep;
         const edgeTop = e.label ? peakY - labelGap - labelHalfH : peakY - 4;
         if (edgeTop < minRequiredY) minRequiredY = edgeTop;
       }
-    }
+    });
     const extraTop = Math.max(0, minViewTop - minRequiredY);
     if (extraTop > 0) {
       for (const p of pos.values()) {
@@ -108,7 +133,10 @@
       pos,
       colMinY,
       nodeById,
+      edgeLane,
       skipClearance,
+      parallelSkipStep,
+      parallelLaneStep,
       labelGap,
     };
   });
@@ -122,9 +150,14 @@
     };
   });
 
-  function edgePath(fromId: string, toId: string): { d: string; lx: number; ly: number } {
+  function edgePath(
+    fromId: string,
+    toId: string,
+    edgeIndex: number,
+  ): { d: string; lx: number; ly: number } {
     const a = layout.pos.get(fromId)!;
     const b = layout.pos.get(toId)!;
+    const lane = layout.edgeLane.get(edgeIndex) ?? { index: 0, count: 1 };
     const x1 = a.x + layout.nodeW;
     const y1 = a.y + layout.nodeH / 2;
     const x2 = b.x;
@@ -138,7 +171,8 @@
         const top = layout.colMinY.get(ci);
         if (top !== undefined && top < minObstacleY) minObstacleY = top;
       }
-      const targetPeakY = minObstacleY - layout.skipClearance;
+      const targetPeakY =
+        minObstacleY - layout.skipClearance - lane.index * layout.parallelSkipStep;
       const archY = (targetPeakY - 0.125 * (y1 + y2)) / 0.75;
       const peakY = 0.125 * (y1 + y2) + 0.75 * archY;
       const cx1 = x1 + (x2 - x1) * 0.25;
@@ -166,6 +200,9 @@
       };
     }
     const midX = (x1 + x2) / 2;
+    const laneOffset = lane.index - (lane.count - 1) / 2;
+    const ctrlDelta = laneOffset * layout.parallelLaneStep;
+    const midY = (y1 + y2) / 2 + 0.75 * ctrlDelta;
     return {
       d:
         "M " +
@@ -175,17 +212,17 @@
         " C " +
         midX +
         " " +
-        y1 +
+        (y1 + ctrlDelta) +
         ", " +
         midX +
         " " +
-        y2 +
+        (y2 + ctrlDelta) +
         ", " +
         x2 +
         " " +
         y2,
       lx: midX,
-      ly: (y1 + y2) / 2 - 12,
+      ly: lane.count > 1 ? midY : midY - 12,
     };
   }
 
@@ -236,7 +273,7 @@
       {#each figure.edges as e, ei (ei)}
         {@const active = selectedId === e.from || selectedId === e.to}
         {@const dimmed = selectedId !== null && !active}
-        {@const p = edgePath(e.from, e.to)}
+        {@const p = edgePath(e.from, e.to, ei)}
         <path
           d={p.d}
           fill="none"
@@ -331,13 +368,17 @@
         {#if connected.incoming.length > 0}
           <span>
             <span class="font-semibold text-ink">From:</span>
-            {connected.incoming.map((e) => labelOf(e.from)).join(", ")}
+            {connected.incoming
+              .map((e) => (e.label ? labelOf(e.from) + " (" + e.label + ")" : labelOf(e.from)))
+              .join(", ")}
           </span>
         {/if}
         {#if connected.outgoing.length > 0}
           <span>
             <span class="font-semibold text-ink">To:</span>
-            {connected.outgoing.map((e) => labelOf(e.to)).join(", ")}
+            {connected.outgoing
+              .map((e) => (e.label ? labelOf(e.to) + " (" + e.label + ")" : labelOf(e.to)))
+              .join(", ")}
           </span>
         {/if}
       </div>

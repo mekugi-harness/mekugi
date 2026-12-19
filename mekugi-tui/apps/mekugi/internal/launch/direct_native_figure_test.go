@@ -80,3 +80,17 @@ func TestFormatDirectFigureTrendAndDiagram(t *testing.T) {
 		t.Fatalf("expected mismatched series fallback, got %q", badTrend)
 	}
 }
+
+func TestFormatDirectFigureDiagramIncludesIsolatedNodes(t *testing.T) {
+	diagram := formatDirectFigure(`{"version":1,"type":"diagram","title":"Release","nodes":[{"id":"build","label":"Build"},{"id":"deploy","label":"Deploy"},{"id":"backup","label":"Backup"}],"edges":[{"from":"build","to":"deploy"}]}`)
+	for _, want := range []string{"Build -> Deploy", "Isolated: Backup"} {
+		if !strings.Contains(diagram, want) {
+			t.Fatalf("diagram output missing %q:\n%s", want, diagram)
+		}
+	}
+	for _, line := range strings.Split(diagram, "\n") {
+		if n := utf8.RuneCountInString(line); n > 76 {
+			t.Fatalf("line exceeds 76 cols (%d): %q", n, line)
+		}
+	}
+}

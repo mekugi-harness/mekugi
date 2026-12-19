@@ -326,7 +326,10 @@ func formatDirectDiagram(diagram directFigureDiagram) string {
 			b.WriteString(truncateRunes("- "+nodeLabel[n.ID], directFigureWidth))
 		}
 	} else {
+		referenced := make(map[string]bool, len(diagram.Nodes))
 		for _, e := range diagram.Edges {
+			referenced[e.From] = true
+			referenced[e.To] = true
 			from := nodeLabel[e.From]
 			if from == "" {
 				from = e.From
@@ -341,6 +344,16 @@ func formatDirectDiagram(diagram directFigureDiagram) string {
 			}
 			b.WriteByte('\n')
 			b.WriteString(truncateRunes(line, directFigureWidth))
+		}
+		var isolated []string
+		for _, n := range diagram.Nodes {
+			if !referenced[n.ID] {
+				isolated = append(isolated, nodeLabel[n.ID])
+			}
+		}
+		if len(isolated) > 0 {
+			b.WriteByte('\n')
+			b.WriteString(truncateRunes("- Isolated: "+strings.Join(isolated, ", "), directFigureWidth))
 		}
 	}
 	writeWrappedNote(&b, diagram.Note)

@@ -123,3 +123,36 @@ test("parseFigure falls back safely on future schema version and malformed JSON"
   const bad = parseFigure("{not-json");
   assert.equal(bad.kind, "fallback");
 });
+
+test("parseFigure preserves distinct diagram node IDs differing by whitespace", () => {
+  const diagram = parseFigure(
+    JSON.stringify({
+      version: 1,
+      type: "diagram",
+      title: "Whitespace IDs",
+      nodes: [
+        { id: "build", label: " Build " },
+        { id: "build ", label: "Build Copy" },
+      ],
+      edges: [{ from: "build", to: "build ", label: " sync " }],
+    }),
+  );
+  assert.equal(diagram.kind, "diagram");
+  assert.equal(diagram.nodes[0].id, "build");
+  assert.equal(diagram.nodes[0].label, "Build");
+  assert.equal(diagram.nodes[1].id, "build ");
+  assert.equal(diagram.edges[0].from, "build");
+  assert.equal(diagram.edges[0].to, "build ");
+  assert.equal(diagram.edges[0].label, "sync");
+
+  const blankId = parseFigure(
+    JSON.stringify({
+      version: 1,
+      type: "diagram",
+      title: "Blank ID",
+      nodes: [{ id: "   ", label: "Blank" }],
+      edges: [],
+    }),
+  );
+  assert.equal(blankId.kind, "fallback");
+});

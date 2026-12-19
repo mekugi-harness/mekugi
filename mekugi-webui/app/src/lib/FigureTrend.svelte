@@ -20,7 +20,7 @@
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
 
-  let hiddenNames = $state<Set<string>>(new Set());
+  let hiddenIndices = $state<Set<number>>(new Set());
   let activeIndex = $state(0);
 
   $effect(() => {
@@ -29,7 +29,7 @@
     }
   });
 
-  const visibleSeries = $derived(figure.series.filter((s) => !hiddenNames.has(s.name)));
+  const visibleSeries = $derived(figure.series.filter((_, si) => !hiddenIndices.has(si)));
 
   const bounds = $derived.by(() => {
     const pool = (visibleSeries.length > 0 ? visibleSeries : figure.series).flatMap(
@@ -54,21 +54,31 @@
 
   const formatVal = (v: number) => (figure.unit ? String(v) + " " + figure.unit : String(v));
 
-  function toggleSeries(name: string) {
-    const next = new Set(hiddenNames);
-    if (next.has(name)) {
-      next.delete(name);
-    } else if (figure.series.length - next.size > 1) {
-      next.add(name);
+  function toggleSeries(index: number) {
+    const next = new Set(hiddenIndices);
+    if (next.has(index)) {
+      next.delete(index);
+    } else {
+      const visibleCount = figure.series.reduce((acc, _, i) => acc + (next.has(i) ? 0 : 1), 0);
+      if (visibleCount > 1) {
+        next.add(index);
+      }
     }
-    hiddenNames = next;
+    hiddenIndices = next;
   }
 
   function handlePointer(event: PointerEvent) {
     const target = event.currentTarget as SVGSVGElement;
-    const rect = target.getBoundingClientRect();
-    if (rect.width <= 0 || figure.labels.length <= 1) return;
-    const relX = ((event.clientX - rect.left) / rect.width) * W;
+    if (figure.labels.length <= 1) return;
+    let relX: number;
+    const ctm = typeof target.getScreenCTM === "function" ? target.getScreenCTM() : null;
+    if (ctm && typeof DOMPoint !== "undefined") {
+      relX = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse()).x;
+    } else {
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      relX = ((event.clientX - rect.left) / rect.width) * W;
+    }
     const frac = Math.min(1, Math.max(0, (relX - PAD.left) / plotW));
     activeIndex = Math.round(frac * (figure.labels.length - 1));
   }
@@ -94,12 +104,12 @@
 
 <div class="space-y-2">
   <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Series legend">
-    {#each figure.series as s, si (s.name)}
-      {@const hidden = hiddenNames.has(s.name)}
+    {#each figure.series as s, si (si)}
+      {@const hidden = hiddenIndices.has(si)}
       {@const color = PALETTE[si % PALETTE.length]}
       <button
         type="button"
-        onclick={() => toggleSeries(s.name)}
+        onclick={() => toggleSeries(si)}
         aria-pressed={!hidden}
         class="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
           ? 'opacity-45 line-through'
@@ -150,8 +160,8 @@
       stroke-width="1"
     />
 
-    {#each figure.series as s, si (s.name)}
-      {#if !hiddenNames.has(s.name)}
+    {#each figure.series as s, si (si)}
+      {#if !hiddenIndices.has(si)}
         {@const color = PALETTE[si % PALETTE.length]}
         {@const points = s.values.map((v, i) => xAt(i) + "," + yAt(v)).join(" ")}
         <polyline
@@ -195,8 +205,8 @@
     data-trend-readout
   >
     <span class="font-medium text-ink">{figure.labels[activeIndex]}</span>
-    {#each figure.series as s, si (s.name)}
-      {#if !hiddenNames.has(s.name)}
+    {#each figure.series as s, si (si)}
+      {#if !hiddenIndices.has(si)}
         <span class="inline-flex items-center gap-1 tabular-nums">
           <span
             class="inline-block h-2 w-2 rounded-full"
@@ -217,7 +227,7 @@
         <thead>
           <tr class="border-b border-border text-muted">
             <th class="px-2 py-1 font-medium">Point</th>
-            {#each figure.series as s (s.name)}
+            {#each figure.series as s, si (si)}
               <th class="px-2 py-1 font-medium">
                 {s.name}{#if figure.unit}
                   ({figure.unit}){/if}
@@ -233,7 +243,7 @@
                 : ''}"
             >
               <td class="px-2 py-1">{lbl}</td>
-              {#each figure.series as s (s.name)}
+              {#each figure.series as s, si (si)}
                 <td class="px-2 py-1 font-mono tabular-nums">{s.values[i]}</td>
               {/each}
             </tr>

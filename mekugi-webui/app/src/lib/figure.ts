@@ -70,6 +70,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const cleanText = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
 
+const nonBlankId = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim().length > 0 ? v : undefined;
+
 const isCell = (v: unknown): v is FigureCell =>
   v === null ||
   typeof v === "string" ||
@@ -209,7 +212,7 @@ export function parseFigure(raw: string): ParsedFigure {
     const nodes: DiagramNode[] = [];
     const seenIds = new Set<string>();
     for (const n of data.nodes) {
-      const id = isRecord(n) ? cleanText(n.id) : undefined;
+      const id = isRecord(n) ? nonBlankId(n.id) : undefined;
       const label = isRecord(n) ? cleanText(n.label) : undefined;
       if (!id || !label || seenIds.has(id)) {
         return { kind: "fallback", title, message: "Invalid diagram node data" };
@@ -220,8 +223,8 @@ export function parseFigure(raw: string): ParsedFigure {
     }
     const edges: DiagramEdge[] = [];
     for (const e of data.edges) {
-      const from = isRecord(e) ? cleanText(e.from) : undefined;
-      const to = isRecord(e) ? cleanText(e.to) : undefined;
+      const from = isRecord(e) ? nonBlankId(e.from) : undefined;
+      const to = isRecord(e) ? nonBlankId(e.to) : undefined;
       if (!from || !to || from === to || !seenIds.has(from) || !seenIds.has(to)) {
         return { kind: "fallback", title, message: "Invalid diagram edge data" };
       }
