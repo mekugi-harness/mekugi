@@ -1,0 +1,13 @@
+76 columns
+Run totals
+Tokens  150  |  Time  24 ms
+56 columns
+Run totals
+Tokens  150  |  Time  24 ms
+40 columns
+Run totals
+Tokens  150  |  Time  24 ms
+24 columns
+Run totals
+Tokens  150
+Time  24 ms

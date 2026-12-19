@@ -178,7 +178,9 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
-- Code Mode accepts plain data for table, bar, trend and diagram figures.
+- Code Mode accepts table, bar, trend, diagram, metrics and ratings figures.
+  Metrics, ratings and grouped or enhanced bars require v2 clients.
+  Native validation freezes delta interpretations for both renderers.
   `figure.help()` lists available types. Passing a type returns fields and
   an example without emitting output. Original shapes default to v1.
   HTTPS sources require v2 and are deduplicated by canonical URL.
