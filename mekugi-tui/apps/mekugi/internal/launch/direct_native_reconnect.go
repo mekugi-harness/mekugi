@@ -261,6 +261,9 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 			c.rememberEffortBeforePersistentLocked(id, resp.ReasoningEffort)
 			c.threadCallers[id] = sessionpresentation.SideCaller
 			c.sideFirstTurn = state.sideFirstTurn
+			// Main may have switched families since the fork. Start empty
+			// and accept quota updates scoped to the resumed One-off.
+			c.sideRateLimits = new([2]*sessionpresentation.CaptionLimit)
 			// A fork includes Main's earlier turns. Only a confirmed
 			// boundary can expose its own transcript.
 			first := slices.IndexFunc(turns, func(t directWireTurn) bool { return t.ID == state.sideFirstTurn })

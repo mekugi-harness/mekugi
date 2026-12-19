@@ -42,6 +42,79 @@ func TestNativeReconnectDrainsNotificationsWhileResuming(t *testing.T) {
 	})
 }
 
+func TestNativeReconnectOneOffQuotaAfterMainSwitch(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.send(sessionapi.NativeOperation{Command: new("/oneoff inspect")})
+	f.notify("turn/started", `{"threadId":"thr-side","turn":{"id":"side-turn","status":"inProgress"}}`)
+	opened := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Interrupt.Turn == "side-turn"
+	}).Frame.View
+	if len(opened.Caption.Limits) != 2 {
+		t.Fatalf("new One-off lost Main's limits: %+v", opened.Caption.Limits)
+	}
+
+	// Keep the Codex One-off while switching Main to a custom provider.
+	const custom = "6caf6016-5bc6-4f9d-a1bb-cd473ca588ef"
+	f.server.mu.Lock()
+	f.server.overrides["thread/resume"] = func(raw jsontext.Value) any {
+		var args struct {
+			ID string `json:"threadId"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return mockRPCError(err.Error())
+		}
+		switch args.ID {
+		case custom:
+			return jsontext.Value(`{"thread":{"id":"` + custom + `","cwd":"/tmp/ws"},"modelProvider":"custom","model":"vendor-model"}`)
+		case "thr-side":
+			return jsontext.Value(`{"thread":{"id":"thr-side","threadSource":"mekugi_side","turns":[{"id":"side-turn","status":"inProgress"}]},"modelProvider":"openai","model":"gpt-5"}`)
+		default:
+			return mockRPCError("unexpected resume")
+		}
+	}
+	f.server.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[{"id":"` + custom + `","agentRole":"root","status":{"type":"idle"}}]}`)
+	}
+	f.server.overrides["account/rateLimits/read"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"rateLimits":{}}`)
+	}
+	old := f.server.conn
+	f.server.mu.Unlock()
+	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{Thread: opened.Main}})
+	f.send(sessionapi.NativeOperation{Command: new("/resume " + custom)})
+	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{Thread: opened.SideThread}})
+	_ = old.CloseNow()
+	next, err := f.conn.Reconnect(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	f.conn = next.(*directNativeConnection)
+	f.client.connection = next
+	restored := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Interrupt.Turn == "side-turn"
+	}).Frame.View
+	if restored.Main.ID != custom || restored.Input != opened.SideThread || len(restored.Caption.Limits) != 0 {
+		t.Fatalf("restored Main=%+v input=%+v limits=%+v", restored.Main, restored.Input, restored.Caption.Limits)
+	}
+
+	f.notify("account/rateLimits/updated", `{"threadId":"thr-side","rateLimits":{"limitId":"codex","secondary":{"usedPercent":63,"windowDurationMins":10080}}}`)
+	f.notify("account/rateLimits/updated", `{"threadId":"thr-side","rateLimits":{"primary":{"usedPercent":15,"windowDurationMins":300}}}`)
+	f.notify("account/rateLimits/updated", `{"threadId":"thr-main","rateLimits":{"secondary":{"usedPercent":93,"windowDurationMins":10080}}}`)
+	// Wait for the next usage event so a dropped limit fails at the caption.
+	f.notify("thread/tokenUsage/updated", `{"threadId":"thr-side","tokenUsage":{"modelContextWindow":64000}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Caption.ContextWindow == 64000 })
+	screen := renderDirectNativeText(t, f, ev, time.Unix(1700000100, 0), 120, 14)
+	if !strings.Contains(screen, "5h 85% left") || !strings.Contains(screen, "Weekly 37% left") {
+		t.Fatalf("missing live One-off quota:\n%s", screen)
+	}
+	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{Thread: restored.Main}})
+	main := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Input.ID == custom })
+	if limits := main.Frame.View.Caption.Limits; len(limits) != 0 {
+		t.Fatalf("One-off quota leaked into custom Main: %+v", limits)
+	}
+}
+
 func TestNativeReconnectLoadsOwnersForSelectedSubagent(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.server.mu.Lock()
