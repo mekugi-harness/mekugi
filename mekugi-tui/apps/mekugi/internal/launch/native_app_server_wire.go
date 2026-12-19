@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -270,6 +271,8 @@ func (w *nativeAppServerWire) readLoop() {
 	}
 }
 
+const nativeAppServerWriteStall = 10 * time.Second
+
 func (w *nativeAppServerWire) writeJSON(ctx context.Context, payload any) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -283,8 +286,8 @@ func (w *nativeAppServerWire) writeJSON(ctx context.Context, payload any) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// coder/websocket closes the connection if Write's context is canceled mid-write.
-	return w.conn.Write(w.ctx, websocket.MessageText, data)
+	// Isolate per-RPC cancellation from in-flight frames while bounding stalled writes.
+	return sessionapi.WriteMessage(w.ctx, w.conn, websocket.MessageText, bytes.NewReader(data), nativeAppServerWriteStall)
 }
 
 func (w *nativeAppServerWire) Call(ctx context.Context, method string, params any, out any) error {
