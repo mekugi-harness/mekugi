@@ -317,7 +317,11 @@ func (s *Selection) tableCell() (terminalui.CopyFragment, bool) {
 	}
 	a, ok := at(s.startX, s.startY)
 	b, endOK := at(s.endX, s.endY)
-	return a, ok && endOK && a.Table == b.Table && a.Row == b.Row && a.Cell == b.Cell
+	return a, ok && endOK && sameTableCell(a, b)
+}
+
+func sameTableCell(a, b terminalui.CopyFragment) bool {
+	return a.Table == b.Table && a.Row == b.Row && a.Cell == b.Cell && a.ID == b.ID
 }
 
 // Bounds is the selected text of row y, as a half-open column range.
@@ -334,7 +338,7 @@ func (s *Selection) Bounds(y int) (int, int) {
 			if span.Column < s.Rect.X || span.Column >= s.Rect.X+s.Rect.W {
 				continue
 			}
-			if inCell && (span.Table != cell.Table || span.Row != cell.Row || span.Cell != cell.Cell || span.Rule || span.Omit) {
+			if inCell && (span.Rule || span.Omit || !sameTableCell(span.CopyFragment, cell)) {
 				continue
 			}
 			if !annotated {
@@ -436,7 +440,7 @@ func (s *Selection) Text() string {
 					continue
 				}
 				annotated = true
-				if inCell && (span.Table != cell.Table || span.Row != cell.Row || span.Cell != cell.Cell || span.Rule || span.Omit) {
+				if inCell && (span.Rule || span.Omit || !sameTableCell(span.CopyFragment, cell)) {
 					continue
 				}
 				if f, ok := span.Clip(left, right); ok {

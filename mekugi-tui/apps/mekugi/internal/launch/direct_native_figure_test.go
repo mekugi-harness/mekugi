@@ -170,17 +170,10 @@ func TestFigureTranscriptReflow(t *testing.T) {
 func TestFigureTranscriptCopyWrappedCell(t *testing.T) {
 	const value = "first東京|second and thirdEND"
 	entry := projectedFigure(fmt.Sprintf(`{"type":"table","columns":["Name","Count"],"rows":[[%q,987]]}`, value))
-	view := terminalview.NewView()
-	view.Conversation = true
-	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
 	for _, width := range []int{26, 20} {
-		run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
-		surface := terminalsession.Surface{Rect: terminalsession.Rect{W: width, H: len(run.Lines)}}
+		surface := figureSelectionSurface(entry, width)
 		var startX, startY, endX, endY int
-		for y, line := range run.Lines {
-			row, spans := terminalui.ExtractCopy(line)
-			surface.Rows = append(surface.Rows, row)
-			surface.CopySource = append(surface.CopySource, spans)
+		for y, row := range surface.Rows {
 			plain := ansi.Strip(row)
 			if before, _, ok := strings.Cut(plain, "first"); ok {
 				startX, startY = ansi.StringWidth(before), y
@@ -204,5 +197,44 @@ func TestFigureTranscriptCopyWrappedCell(t *testing.T) {
 		if got := table.Text(); got != want {
 			t.Errorf("%d: copied table %q, want %q", width, got, want)
 		}
+	}
+}
+
+func figureSelectionSurface(entry presentation.Entry, width int) terminalsession.Surface {
+	view := terminalview.NewView()
+	view.Conversation = true
+	view.Update(&presentation.Publication{Entries: []presentation.Entry{entry}}, terminalview.Display{MainCaller: "/root"})
+	run := view.ConversationItem(0, 0, width, terminalview.ConversationThread{})
+	surface := terminalsession.Surface{Rect: terminalsession.Rect{W: width, H: len(run.Lines)}}
+	for _, line := range run.Lines {
+		row, spans := terminalui.ExtractCopy(line)
+		surface.Rows = append(surface.Rows, row)
+		surface.CopySource = append(surface.CopySource, spans)
+	}
+	return surface
+}
+
+func TestFigureTranscriptCopyAcrossRepeatedLabels(t *testing.T) {
+	entry := projectedFigure(`{"type":"table","columns":["Name"],"rows":[["Alice"],["Bob"]]}`)
+	surface := figureSelectionSurface(entry, 20)
+	var labels []int
+	for y, row := range surface.Rows {
+		if strings.Contains(ansi.Strip(row), "Name:") {
+			labels = append(labels, y)
+		}
+	}
+	if len(labels) != 2 {
+		t.Fatalf("expected two record labels: %q", surface.Rows)
+	}
+	// The two-column transcript gutter precedes each Name label.
+	drag := terminalsession.NewSelection(surface, 2, labels[0])
+	drag.Move(5, labels[1], true)
+	if got, want := drag.Text(), "| Name |\n| --- |\n| Alice |"; got != want {
+		t.Fatalf("copied %q, want %q", got, want)
+	}
+	drag = terminalsession.NewSelection(surface, 2, labels[0])
+	drag.Move(19, labels[1], true)
+	if got, want := drag.Text(), "| Name |\n| --- |\n| Alice |\n| Bob |"; got != want {
+		t.Fatalf("copied %q, want %q", got, want)
 	}
 }

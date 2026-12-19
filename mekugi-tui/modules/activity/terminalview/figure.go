@@ -52,12 +52,16 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 		widths := make([]int, len(f.Columns))
 		table := terminalui.CopyID(f.Heading, p.CopyScope)
 		align := strings.Repeat("l", len(widths))
+		// Repeated record labels share Markdown coordinates, but each
+		// occurrence is a separate drag target across all its wrapped lines.
+		var occurrence uint64
 		cell := func(parts []string, text string, r, c int) []string {
 			if !p.CopySource || p.LayoutOnly {
 				return parts
 			}
+			occurrence++
 			return p.CopyWrapped(parts, terminalui.CopyFragment{
-				ID:   terminalui.CopyID(text, table+uint64(r*len(widths)+c)),
+				ID:   terminalui.CopyID(text, table+occurrence),
 				Text: text, Table: table, Row: r, Cell: c, Align: align,
 			}, 0)
 		}
