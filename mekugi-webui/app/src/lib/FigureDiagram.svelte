@@ -95,8 +95,48 @@
     const parallelLaneStep = 40;
     const labelHalfH = 8;
     const labelGap = 12;
+    const minLabelStep = 20;
     const minViewTop = 10;
+    const minViewBottom = 10;
+    const gapLabels = new Map<string, Array<{ ei: number; baseLy: number }>>();
+    figure.edges.forEach((e, ei) => {
+      if (!e.label) return;
+      const a = pos.get(e.from);
+      const b = pos.get(e.to);
+      if (!a || !b || b.col - a.col > 1) return;
+      const lane = edgeLane.get(ei) ?? { index: 0, count: 1 };
+      const y1 = a.y + nodeH / 2;
+      const y2 = b.y + nodeH / 2;
+      const laneOffset = lane.index - (lane.count - 1) / 2;
+      const ctrlDelta = laneOffset * parallelLaneStep;
+      const midY = (y1 + y2) / 2 + 0.75 * ctrlDelta;
+      const baseLy = lane.count > 1 ? midY : midY - 12;
+      const key = String(a.col) + ":" + String(b.col);
+      let list = gapLabels.get(key);
+      if (!list) {
+        list = [];
+        gapLabels.set(key, list);
+      }
+      list.push({ ei, baseLy });
+    });
+    const edgeLabelY = new Map<number, number>();
+    for (const list of gapLabels.values()) {
+      list.sort((u, v) => u.baseLy - v.baseLy);
+      const adjusted = list.map((item) => item.baseLy);
+      for (let i = 1; i < adjusted.length; i++) {
+        if (adjusted[i] < adjusted[i - 1] + minLabelStep) {
+          adjusted[i] = adjusted[i - 1] + minLabelStep;
+        }
+      }
+      const baseAvg = list.reduce((acc, item) => acc + item.baseLy, 0) / list.length;
+      const adjAvg = adjusted.reduce((acc, y) => acc + y, 0) / adjusted.length;
+      const shift = baseAvg - adjAvg;
+      list.forEach((item, i) => {
+        edgeLabelY.set(item.ei, adjusted[i] + shift);
+      });
+    }
     let minRequiredY = 0;
+    let maxRequiredY = totalH;
     figure.edges.forEach((e, ei) => {
       const a = pos.get(e.from);
       const b = pos.get(e.to);
@@ -113,15 +153,34 @@
         const peakY = minObstacleY - skipClearance - lane.index * parallelSkipStep;
         const edgeTop = e.label ? peakY - labelGap - labelHalfH : peakY - 4;
         if (edgeTop < minRequiredY) minRequiredY = edgeTop;
+      } else {
+        const y1 = a.y + nodeH / 2;
+        const y2 = b.y + nodeH / 2;
+        const laneOffset = lane.index - (lane.count - 1) / 2;
+        const ctrlDelta = laneOffset * parallelLaneStep;
+        let edgeTop = Math.min(y1, y1 + ctrlDelta, y2 + ctrlDelta, y2) - 4;
+        let edgeBottom = Math.max(y1, y1 + ctrlDelta, y2 + ctrlDelta, y2) + 4;
+        if (e.label) {
+          const midY = (y1 + y2) / 2 + 0.75 * ctrlDelta;
+          const ly = edgeLabelY.get(ei) ?? (lane.count > 1 ? midY : midY - 12);
+          edgeTop = Math.min(edgeTop, ly - labelHalfH);
+          edgeBottom = Math.max(edgeBottom, ly + labelHalfH);
+        }
+        if (edgeTop < minRequiredY) minRequiredY = edgeTop;
+        if (edgeBottom > maxRequiredY) maxRequiredY = edgeBottom;
       }
     });
     const extraTop = Math.max(0, minViewTop - minRequiredY);
+    const extraBottom = maxRequiredY > totalH ? maxRequiredY - totalH + minViewBottom : 0;
     if (extraTop > 0) {
       for (const p of pos.values()) {
         p.y += extraTop;
       }
       for (const [ci, top] of colMinY) {
         colMinY.set(ci, top + extraTop);
+      }
+      for (const [ei, ly] of edgeLabelY) {
+        edgeLabelY.set(ei, ly + extraTop);
       }
     }
     const nodeById = new Map(figure.nodes.map((n) => [n.id, n]));
@@ -130,11 +189,12 @@
       nodeH,
       colGap,
       totalW,
-      totalH: totalH + extraTop,
+      totalH: totalH + extraTop + extraBottom,
       pos,
       colMinY,
       nodeById,
       edgeLane,
+      edgeLabelY,
       skipClearance,
       parallelSkipStep,
       parallelLaneStep,
@@ -246,7 +306,7 @@
         " " +
         y2,
       lx: midX,
-      ly: lane.count > 1 ? midY : midY - 12,
+      ly: layout.edgeLabelY.get(edgeIndex) ?? (lane.count > 1 ? midY : midY - 12),
     };
   }
 
