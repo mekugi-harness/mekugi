@@ -648,7 +648,13 @@ pub struct ConnectionFailedError {
 
 impl std::fmt::Display for ConnectionFailedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Connection failed: {}", self.source)
+        let base = self.source.to_string();
+        let cause = self.source.safe_transport_cause();
+        if cause.is_empty() || base.contains(&cause) {
+            write!(f, "Connection failed: {base}")
+        } else {
+            write!(f, "Connection failed: {base}: {cause}")
+        }
     }
 }
 

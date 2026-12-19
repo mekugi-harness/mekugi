@@ -193,14 +193,23 @@ impl TransportClient {
             );
         }
     }
-    pub(crate) fn log_error_summary(&self, method: &Method, url: &str, error: &reqwest::Error) {
+    pub(crate) fn log_error_summary(
+        &self,
+        method: &Method,
+        url: &str,
+        error: &reqwest::Error,
+        failure_class: Option<crate::RouteFailureClass>,
+    ) {
         if self.request_logging == RequestLogging::Enabled {
+            let cause = crate::route_aware_client_pool::safe_reqwest_cause_summary(error);
             tracing::debug!(
                 method = %method,
                 url = %url,
                 status = error.status().map(|status| status.as_u16()),
                 is_timeout = error.is_timeout(),
                 is_connect = error.is_connect(),
+                failure_class = failure_class.map(|class| class.to_string()),
+                cause = %cause,
                 "Request failed"
             );
         }

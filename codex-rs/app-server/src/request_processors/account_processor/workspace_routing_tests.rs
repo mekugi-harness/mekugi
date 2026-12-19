@@ -257,3 +257,57 @@ fn unrestricted_discovery_uses_effective_custom_backend() {
         }
     );
 }
+
+#[tokio::test]
+async fn discovery_errors_surface_sanitized_transport_cause_without_exposing_urls() {
+    let status_error = codex_backend_client::RequestError::UnexpectedStatus {
+        method: "GET".to_string(),
+        url: "https://chatgpt.com/backend-api/wham/accounts/check".to_string(),
+        status: http::StatusCode::SERVICE_UNAVAILABLE,
+        content_type: "text/plain".to_string(),
+        body: "secret-backend-body".to_string(),
+        identity_error_code: None,
+    };
+    assert_eq!(
+        classify_discovery_error(&status_error, /*unauthorized*/ false),
+        WorkspaceRoutingError::DiscoveryFailed
+    );
+
+    let policy_error = codex_backend_client::RequestError::Policy(NetworkPolicyDenied::Destination);
+    assert_eq!(
+        classify_discovery_error(&policy_error, /*unauthorized*/ false).to_string(),
+        format!(
+            "workspace routing discovery failed: {}",
+            NetworkPolicyDenied::Destination
+        )
+    );
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listener should bind");
+    let address = listener.local_addr().expect("listener should have address");
+    drop(listener);
+    let secret = "proxy-secret-token";
+    let pool = codex_http_client::RouteAwareClientPool::new(
+        codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+        codex_http_client::ClientRouteClass::Api,
+    );
+    let route_error = pool
+        .get(format!("http://{address}/wham/accounts/check?sig={secret}"))
+        .send()
+        .await
+        .expect_err("closed listener should reject request");
+    let transport_error =
+        codex_backend_client::RequestError::Other(anyhow::Error::new(route_error));
+    let classified = classify_discovery_error(&transport_error, /*unauthorized*/ false);
+    let message = classified.to_string();
+    assert!(
+        message.starts_with("workspace routing discovery failed: "),
+        "expected transport cause in message: {message}"
+    );
+    assert!(
+        !message.contains(secret),
+        "message exposed secret: {message}"
+    );
+    assert!(!message.contains("://"), "message exposed URL: {message}");
+}

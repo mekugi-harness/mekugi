@@ -295,6 +295,40 @@ fn to_error_event_handles_response_stream_failed() {
     );
 }
 
+#[tokio::test]
+async fn connection_failed_error_includes_transport_cause_without_url_secrets() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listener should bind");
+    let address = listener.local_addr().expect("listener should have address");
+    drop(listener);
+    let secret = "secret-query-token";
+    let pool = codex_http_client::RouteAwareClientPool::new(
+        codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+        codex_http_client::ClientRouteClass::Api,
+    );
+    let source = pool
+        .get(format!("http://{address}/v1/responses?sig={secret}"))
+        .send()
+        .await
+        .expect_err("closed listener should reject request")
+        .without_url();
+    let rendered = ConnectionFailedError { source }.to_string();
+
+    assert!(
+        rendered.starts_with("Connection failed: error sending request: "),
+        "expected transport cause in ConnectionFailedError: {rendered}"
+    );
+    assert!(
+        !rendered.contains(secret),
+        "ConnectionFailedError exposed secret: {rendered}"
+    );
+    assert!(
+        !rendered.contains("://"),
+        "ConnectionFailedError exposed URL: {rendered}"
+    );
+}
+
 #[test]
 fn sandbox_denied_reports_exit_code_when_no_output_available() {
     let output = ExecToolCallOutput {
