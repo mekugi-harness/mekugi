@@ -32,22 +32,43 @@ proved=0
 counterexamples=0
 failures=0
 
-echo "Running Mekugi formal invariant suite with $("$Z3_BIN" --version)..."
+shopt -s nullglob dotglob
+files=("$SCRIPT_DIR"/*.smt2)
+if (( ${#files[@]} == 0 )); then
+  echo "FAIL  no SMT proofs found in $SCRIPT_DIR" >&2
+  exit 1
+fi
+for base in "${!EXPECTED[@]}"; do
+  if [[ ! -f "$SCRIPT_DIR/$base" ]]; then
+    echo "FAIL  $base: missing registered proof" >&2
+    exit 1
+  fi
+done
+
+version="$("$Z3_BIN" --version)"
+echo "Running Mekugi formal invariant suite with $version..."
 echo
 
-for file in $(ls "$SCRIPT_DIR"/*.smt2 | sort); do
-  base="$(basename "$file")"
+for file in "${files[@]}"; do
+  base="${file##*/}"
   want="${EXPECTED[$base]:-}"
   if [[ -z "$want" ]]; then
     echo "FAIL  $base: missing expected outcome in run_all.sh" >&2
     failures=$((failures + 1))
     continue
   fi
-  out="$("$Z3_BIN" "$file")"
-  got="$(echo "$out" | head -n 1 | tr -d '\r')"
+  if ! out="$("$Z3_BIN" "$file")"; then
+    echo "FAIL  $base: Z3 failed" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  got="${out//$'\r'/}"
+  # A sat witness may print one (get-model) block after its result.
+  if [[ "$got" == $'sat\n('*$'\n)' && "$got" != *$'\n)\n'* ]]; then
+    got=sat
+  fi
   if [[ "$got" != "$want" ]]; then
     echo "FAIL  $base: expected $want, got $got" >&2
-    echo "$out" >&2
     failures=$((failures + 1))
   else
     if [[ "$got" == "unsat" ]]; then
