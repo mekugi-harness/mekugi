@@ -1,6 +1,8 @@
 //! One bounded action per live runtime. Roster observation does not subscribe
 //! clients to child requests, replay history, or keep a child loaded.
+use crate::live_items::LiveItems;
 use crate::outgoing_message::OutgoingMessageSender;
+use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::CommandDisplay;
 use codex_app_server_protocol::CommandStepDetail;
 use codex_app_server_protocol::CommandStepKind;
@@ -9,32 +11,73 @@ use codex_app_server_protocol::ThreadActivityUpdatedNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::Weak;
 
 const MAX_LABEL_BYTES: usize = 160;
+
+struct DisplayedWait {
+    turn_id: String,
+    item_id: String,
+}
 
 #[derive(Clone)]
 pub(crate) struct FamilyActivity {
     thread: Weak<CodexThread>,
     thread_id: ThreadId,
+    // Only the identity behind the displayed label. LiveItems owns pending calls.
+    displayed_wait: Arc<Mutex<Option<DisplayedWait>>>,
 }
 
 impl FamilyActivity {
     pub(crate) fn new(thread: Weak<CodexThread>, thread_id: ThreadId) -> Self {
-        Self { thread, thread_id }
+        Self {
+            thread,
+            thread_id,
+            displayed_wait: Default::default(),
+        }
     }
 
     pub(crate) async fn publish(
         &self,
         notification: &ServerNotification,
+        live_items: Option<&LiveItems>,
         outgoing: &OutgoingMessageSender,
     ) {
+        let mut wait = None;
         let action = match notification {
             ServerNotification::ItemStarted(n) => {
                 let Some(action) = action(&n.item.payload, &self.thread) else {
                     return;
                 };
+                if is_wait(&n.item.payload) {
+                    wait = Some(DisplayedWait {
+                        turn_id: n.turn_id.clone(),
+                        item_id: n.item.id().to_owned(),
+                    });
+                }
                 Some(action)
+            }
+            ServerNotification::ItemCompleted(n) if is_wait(&n.item.payload) => {
+                if !self
+                    .displayed_wait
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(|wait| wait.turn_id == n.turn_id && wait.item_id == n.item.id())
+                {
+                    return;
+                }
+                live_items
+                    .and_then(LiveItems::latest_wait)
+                    .and_then(|item| {
+                        wait = Some(DisplayedWait {
+                            turn_id: n.turn_id.clone(),
+                            item_id: item.id().to_owned(),
+                        });
+                        action(&item, &self.thread)
+                    })
             }
             ServerNotification::ItemCompleted(n) => {
                 let Some(action) = action(&n.item.payload, &self.thread) else {
@@ -54,6 +97,12 @@ impl FamilyActivity {
         let Some(thread) = self.thread.upgrade() else {
             return;
         };
+        // Distinct waits can render the same text. Transfer ownership even if
+        // the notification itself is deduplicated below.
+        *self
+            .displayed_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = wait;
         let root = thread.agent_root_id();
         let update = ThreadActivityUpdatedNotification {
             root_thread_id: root.to_string(),
@@ -72,6 +121,16 @@ impl FamilyActivity {
             .send_family_notification(root, ServerNotification::ThreadActivityUpdated(update))
             .await;
     }
+}
+
+pub(crate) fn is_wait(item: &ThreadItemPayload) -> bool {
+    matches!(
+        item,
+        ThreadItemPayload::CollabAgentToolCall {
+            tool: CollabAgentTool::Wait,
+            ..
+        }
+    )
 }
 
 // Only agent-to-agent activity takes a subject. All other details stay in the

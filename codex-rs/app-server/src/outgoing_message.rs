@@ -289,7 +289,9 @@ impl ThreadScopedOutgoingMessageSender {
             items.observe(&notification);
         }
         if let Some(activity) = &self.family_activity {
-            activity.publish(&notification, &self.outgoing).await;
+            activity
+                .publish(&notification, self.live_items.as_ref(), &self.outgoing)
+                .await;
         }
         if self.connection_ids.is_empty() {
             return;

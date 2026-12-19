@@ -32,6 +32,18 @@ impl LiveItems {
             .observe(notification);
     }
 
+    pub(crate) fn latest_wait(&self) -> Option<ThreadItemPayload> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .items
+            .iter()
+            .rev()
+            .map(|start| &start.item.payload)
+            .find(|item| crate::thread_activity::is_wait(item))
+            .cloned()
+    }
+
     pub(crate) fn snapshot(&self) -> Vec<ItemStartedNotification> {
         self.0
             .lock()
