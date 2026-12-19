@@ -133,6 +133,14 @@ struct SessionApprovalKey {
     action_prefix: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ItemApprovalKey {
+    item_id: String,
+    kind: GuardKind,
+    executable: String,
+    argv: Vec<String>,
+}
+
 fn normalized_executable_name(executable: &str) -> String {
     Path::new(executable)
         .file_name()
@@ -262,6 +270,7 @@ struct PendingShellGuardEntry {
     is_secret: bool,
     item: Option<(String, String)>,
     approval_key: Option<SessionApprovalKey>,
+    item_approval_key: Option<ItemApprovalKey>,
     initial_pause: Option<ElicitationRegistration>,
 }
 
@@ -272,7 +281,7 @@ pub(crate) struct ShellGuardService {
     broker: Mutex<Option<ShellGuardBroker>>,
     pending: Arc<Mutex<HashMap<String, PendingShellGuardEntry>>>,
     session_approvals: Arc<Mutex<HashSet<SessionApprovalKey>>>,
-    item_approvals: Arc<Mutex<HashSet<(String, SessionApprovalKey)>>>,
+    item_approvals: Arc<Mutex<HashSet<ItemApprovalKey>>>,
     next_id: Arc<AtomicU64>,
 }
 
@@ -280,7 +289,7 @@ struct SessionShellGuardRouter {
     session: Weak<Session>,
     pending: Arc<Mutex<HashMap<String, PendingShellGuardEntry>>>,
     session_approvals: Arc<Mutex<HashSet<SessionApprovalKey>>>,
-    item_approvals: Arc<Mutex<HashSet<(String, SessionApprovalKey)>>>,
+    item_approvals: Arc<Mutex<HashSet<ItemApprovalKey>>>,
     next_id: Arc<AtomicU64>,
 }
 
@@ -309,6 +318,16 @@ impl ShellGuardHandler for SessionShellGuardRouter {
         let session = self.session.upgrade()?;
         let approval_key = session_approval_key(&request);
         let item_id = (!request.item_id.is_empty()).then_some(request.item_id);
+        let item_approval_key = if request.kind == GuardKind::RemoteWrite {
+            item_id.as_ref().map(|item| ItemApprovalKey {
+                item_id: item.clone(),
+                kind: request.kind,
+                executable: request.executable.clone(),
+                argv: request.argv.clone(),
+            })
+        } else {
+            None
+        };
         // Once unified exec has yielded, its owner can differ from the active turn.
         let origin = match item_id.as_deref() {
             Some(item) => {
@@ -330,25 +349,22 @@ impl ShellGuardHandler for SessionShellGuardRouter {
             .map(|duration| duration.as_millis() as i64)
             .unwrap_or_default();
         let is_secret = request.kind.is_secret();
-        if let Some(key) = approval_key.as_ref() {
-            let allowed_for_session = self.session_approvals.lock().await.contains(key);
-            let allowed_for_item = if allowed_for_session {
-                false
-            } else {
-                match item_id.as_ref() {
-                    Some(item) => self
-                        .item_approvals
-                        .lock()
-                        .await
-                        .contains(&(item.clone(), key.clone())),
-                    None => false,
-                }
-            };
-            if allowed_for_session || allowed_for_item {
-                let (tx, rx) = oneshot::channel();
-                let _ = tx.send(ShellGuardBrokerDecision::Allow);
-                return Some((request_id, rx));
+        let allowed_for_session = match approval_key.as_ref() {
+            Some(key) => self.session_approvals.lock().await.contains(key),
+            None => false,
+        };
+        let allowed_for_item = if allowed_for_session {
+            false
+        } else {
+            match item_approval_key.as_ref() {
+                Some(key) => self.item_approvals.lock().await.contains(key),
+                None => false,
             }
+        };
+        if allowed_for_session || allowed_for_item {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(ShellGuardBrokerDecision::Allow);
+            return Some((request_id, rx));
         }
 
         let (tx, rx) = oneshot::channel();
@@ -370,6 +386,7 @@ impl ShellGuardHandler for SessionShellGuardRouter {
                     item_id.clone().map(|item| (turn_id.clone(), item))
                 },
                 approval_key,
+                item_approval_key,
                 initial_pause,
             },
         );
@@ -533,7 +550,7 @@ impl ShellGuardService {
             ));
             return;
         }
-        let item_id_for_cache = entry.item.as_ref().map(|(_, item_id)| item_id.clone());
+        let item_approval_key = entry.item_approval_key;
         if answered
             && let Some((turn_id, item_id)) = entry.item
             && !entry.sender.is_closed()
@@ -547,18 +564,18 @@ impl ShellGuardService {
                 .record_item_approval(&turn_id, item_id, approval)
                 .await;
         }
-        if let Some(key) = entry.approval_key {
-            match decision {
-                ShellGuardApprovalDecision::AcceptForSession => {
+        match decision {
+            ShellGuardApprovalDecision::AcceptForSession => {
+                if let Some(key) = entry.approval_key {
                     self.session_approvals.lock().await.insert(key);
                 }
-                ShellGuardApprovalDecision::Accept if key.kind == GuardKind::RemoteWrite => {
-                    if let Some(item_id) = item_id_for_cache {
-                        self.item_approvals.lock().await.insert((item_id, key));
-                    }
-                }
-                _ => {}
             }
+            ShellGuardApprovalDecision::Accept => {
+                if let Some(key) = item_approval_key {
+                    self.item_approvals.lock().await.insert(key);
+                }
+            }
+            _ => {}
         }
         let broker_decision = match decision {
             ShellGuardApprovalDecision::Accept | ShellGuardApprovalDecision::AcceptForSession => {
