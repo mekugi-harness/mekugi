@@ -4298,6 +4298,32 @@
         ]
       },
       {
+        "id": "conversation_visible_continuation",
+        "theme": "dark",
+        "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/conversation_visible_continuation.txt",
+        "snapshotHash": "e513ce0e589e39f36c2d03d64257d8455b24da0558c64f05e8ebb725f71dc4c9",
+        "fixture": "TestUISnapshotContinuationUsesVisibleGroupLead",
+        "columns": 80,
+        "rows": [
+          "\u001b[2m• Check the rendered output.\u001b[22m",
+          "\u001b[2m└ \u001b[22m\u001b[38;5;75m\u001b[1mRead\u001b[0m \u001b[2mbefore.go\u001b[22m",
+          "",
+          "\u001b[2m✓\u001b[22m \u001b[1;38;5;183mreviewer\u001b[0m \u001b[2mfinished\u001b[22m",
+          "\u001b[38;5;183m│\u001b[0m Report ready.",
+          "",
+          "\u001b[2m\u001b[3m• Check the rendered output.\u001b[0m\u001b[0m\u001b[2m · continued\u001b[22m",
+          "\u001b[2m└ \u001b[22m\u001b[38;5;114m\u001b[1mEdited\u001b[0m \u001b[2mafter.go\u001b[22m",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          ""
+        ]
+      },
+      {
         "id": "diff_output_narrow",
         "theme": "dark",
         "source": "mekugi-tui/modules/activity/terminalview/testdata/snapshots/diff_output_narrow.txt",

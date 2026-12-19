@@ -47,6 +47,7 @@ type conversationItem struct {
 	first, last int
 	agent       string // Thread agent, or "" when the item cannot join one.
 	aside       bool   // Main reasoning, which neither starts nor ends a thread.
+	heading     int    // Last visible lead in this item, or -1 if it cannot head tools.
 	lead        int    // Entry index of the Main item a tool group continues, or -1.
 	attached    bool   // Tools branching from the reasoning directly above, with no gap.
 }
@@ -76,6 +77,10 @@ func (v *View) RenderConversation(width int) Feed {
 			continue
 		}
 		last, j := i, i+1
+		heading := -1
+		if v.conversationLead(i) {
+			heading = i
+		}
 		// Codex can report consecutive steers as separate user items even
 		// though they form one uninterrupted input in the transcript.
 		if first := v.entries[i]; (first.Agent == "You" || first.Kind == "user") && first.InputGroup != "" {
@@ -97,6 +102,9 @@ func (v *View) RenderConversation(width int) Feed {
 					break
 				}
 				last = j
+				if v.conversationLead(j) {
+					heading = j
+				}
 			}
 		}
 		if tools(v.entries[i]) {
@@ -107,7 +115,7 @@ func (v *View) RenderConversation(width int) Feed {
 			}
 		}
 		entry := v.entries[i]
-		items = append(items, conversationItem{first: i, last: last, agent: v.threadAgent(i), aside: entry.Agent == v.conversationSpeaker() && entry.Kind == "reasoning", lead: -1})
+		items = append(items, conversationItem{first: i, last: last, heading: heading, agent: v.threadAgent(i), aside: entry.Agent == v.conversationSpeaker() && entry.Kind == "reasoning", lead: -1})
 		i = j
 	}
 	// Warm runs already know the row count. Reserve the parallel row slices
@@ -163,7 +171,7 @@ func (v *View) RenderConversation(width int) Feed {
 				keptAside = false
 			}
 			if it.aside {
-				if keptAside || !v.hasReasoningContent(it) {
+				if keptAside || it.heading < 0 {
 					continue
 				}
 				keptAside = true
@@ -192,7 +200,7 @@ func (v *View) RenderConversation(width int) Feed {
 		switch entry := v.entries[items[k].first]; {
 		case (entry.Agent == "You" || entry.Kind == "user"):
 			lead = -1
-		case v.conversationLead(items[k].first):
+		case items[k].heading >= 0:
 			lead, headed = k, false
 		case v.conversationTool(entry):
 			if lead >= 0 && traffic(items[k-1]) {
@@ -201,7 +209,7 @@ func (v *View) RenderConversation(width int) Feed {
 					copy(items[lead:k-1], items[lead+1:k])
 					items[k-1], lead = moved, k-1
 				} else {
-					items[k].lead = items[lead].last
+					items[k].lead = items[lead].heading
 				}
 			}
 			headed = true
@@ -212,7 +220,7 @@ func (v *View) RenderConversation(width int) Feed {
 	for k := 1; k < len(items); k++ {
 		previous := items[k-1]
 		items[k].attached = items[k].lead < 0 && v.conversationTool(v.entries[items[k].first]) &&
-			previous.aside && v.entries[previous.first].Agent == v.conversationSpeaker() && v.conversationLead(previous.first)
+			previous.aside && previous.heading >= 0
 	}
 	itemNeedsSeparator := func(k int) bool {
 		if k == 0 {
@@ -415,29 +423,16 @@ func (v *View) sentMessage(index int) bool {
 // conversationLead reports Main reasoning or commentary, which heads the
 // tools that follow it.
 func (v *View) conversationLead(index int) bool {
-	entry, blocks := v.entries[index], v.entries[index].Values
+	entry := v.entries[index]
 	switch {
 	case entry.Agent != v.conversationSpeaker():
 		return false
 	case entry.Kind == "reasoning":
-		return len(blocks) > 0 && activitypresentation.ReasoningSummaryBody(blocks[0].Body) != ""
+		return slices.ContainsFunc(v.revealValues(entry), func(value activitypresentation.Value) bool {
+			return activitypresentation.ReasoningSummaryBody(value.Body) != ""
+		})
 	}
 	return entry.Kind == "text" && strings.TrimSpace(entry.Text) != ""
-}
-
-// hasReasoningContent reports whether a reasoning item renders visible text.
-func (v *View) hasReasoningContent(it conversationItem) bool {
-	for k := it.first; k <= it.last; k++ {
-		if !v.Visible(v.entries[k]) {
-			continue
-		}
-		for _, block := range v.blocks(k) {
-			if activitypresentation.ReasoningSummaryBody(block.Body) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // conversationMessage reports transcript items that keep blank-line breathing
@@ -463,12 +458,15 @@ func (v *View) conversationMessage(it conversationItem) bool {
 // traffic, so the tools cannot read as that traffic's.
 func (v *View) Continuation(index, width int) string {
 	entry, p := v.entries[index], &v.Painter
-	if entry.Kind == "text" {
-		return conversationHeading(v.Painter.Theme.Accent()+"●"+terminalui.Reset, "\x1b[1m"+v.Painter.Theme.Accent()+"main"+terminalui.Reset, "continued", entry, width)
+	if entry.Kind == "reasoning" {
+		suffix := terminalui.Dim + " · continued" + terminalui.Undim
+		for _, block := range v.blocks(index) {
+			if rows := p.Block(block, width); len(rows) > 0 {
+				return ansi.Truncate(rows[0], max(0, width-ansi.StringWidth(suffix)), "…") + terminalui.Reset + suffix
+			}
+		}
 	}
-	suffix := terminalui.Dim + " · continued" + terminalui.Undim
-	row := p.Block(v.blocks(index)[0], width)[0]
-	return ansi.Truncate(row, max(0, width-ansi.StringWidth(suffix)), "…") + terminalui.Reset + suffix
+	return conversationHeading(p.Theme.Accent()+"●"+terminalui.Reset, "\x1b[1m"+p.Theme.Accent()+"main"+terminalui.Reset, "continued", entry, width)
 }
 
 // ConversationThread places an item in a thread: adjacent agent traffic with

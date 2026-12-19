@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
@@ -157,5 +159,47 @@ func TestConversationSteerPreservesDistinctReasoningGroups(t *testing.T) {
 		if !strings.Contains(expanded, want) {
 			t.Fatalf("expanded view missing %q:\n%s", want, expanded)
 		}
+	}
+}
+
+func TestUISnapshotContinuationUsesVisibleGroupLead(t *testing.T) {
+	const width = 80
+	v := NewView()
+	v.Conversation, v.FeedOnly = true, true
+	v.Clock = reasoningSnapshotClock
+	v.Painter.Theme = diffrender.DarkTheme
+	entries := []presentation.Entry{
+		{Seq: 1, Agent: "Main", Kind: "reasoning", Values: presentation.ReasoningSections("First check.")},
+		{Seq: 2, Agent: "Main", Kind: "reasoning", Values: presentation.ReasoningSections("Check the rendered output.")},
+		{Seq: 3, Agent: "Main", Kind: "reasoning"},
+		{Seq: 4, Agent: "Main", Kind: "tool", Values: []presentation.Value{{Kind: "op", Verb: "Read", Label: "before.go"}}},
+		{Seq: 5, Agent: "/root/reviewer", Kind: "final", Text: "Report ready.", Values: []presentation.Value{{Kind: "final", Body: "Report ready."}}},
+		{Seq: 6, Agent: "Main", Kind: "tool", Values: []presentation.Value{{Kind: "op", Verb: "Edit", Label: "after.go"}}},
+	}
+	v.Update(&presentation.Publication{Entries: entries}, Display{})
+	for _, expansion := range []uint8{0, 1} {
+		v.Expansion = expansion
+		rows := v.Render(width, 16, reasoningSnapshotClock())
+		if plain := ansi.Strip(strings.Join(rows, "\n")); !strings.Contains(plain, "Check the rendered output. · continued") || !strings.Contains(plain, "after.go") {
+			t.Fatalf("expansion=%d: lost continuation or resumed tool:\n%s", expansion, plain)
+		}
+		if expansion == 0 {
+			uisnapshot.AssertTerminal(t, "testdata/snapshots/conversation_visible_continuation.txt", rows, width)
+		}
+	}
+
+	// A newly received summary is not a heading until it is revealed on screen.
+	v.Expansion = 0
+	entries = slices.Clone(entries)
+	entries[2].Revision++
+	entries[2].Live, entries[2].Running = true, true
+	entries[2].Values = presentation.ReasoningSections("Tracing the update.")
+	v.Update(&presentation.Publication{Entries: entries}, Display{})
+	for _, want := range []string{"Check the rendered output.", "Tracing the update."} {
+		rows := v.Render(width, 16, reasoningSnapshotClock())
+		if !strings.Contains(ansi.Strip(strings.Join(rows, "\n")), want+" · continued") {
+			t.Fatalf("continued heading did not follow visible summary %q: %q", want, rows)
+		}
+		v.advanceReveals()
 	}
 }
