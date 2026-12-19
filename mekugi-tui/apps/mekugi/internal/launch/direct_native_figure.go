@@ -4,20 +4,23 @@ import (
 	"cmp"
 	json "encoding/json/v2"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type directFigureHeader struct {
-	Version *int   `json:"version"`
-	Type    string `json:"type"`
-	Title   string `json:"title"`
-	Unit    string `json:"unit"`
-	Note    string `json:"note"`
+	Sources []presentation.FigureSource `json:"sources"`
+	Version *int                        `json:"version"`
+	Type    string                      `json:"type"`
+	Title   string                      `json:"title"`
+	Unit    string                      `json:"unit"`
+	Note    string                      `json:"note"`
 }
 
 type directFigureBar struct {
@@ -63,7 +66,7 @@ func figureText(s string) string {
 
 func parseDirectFigure(raw string) *presentation.Figure {
 	var h directFigureHeader
-	if json.Unmarshal([]byte(raw), &h) != nil {
+	if len(raw) > 65536 || json.Unmarshal([]byte(raw), &h) != nil {
 		return &presentation.Figure{Heading: "Figure unavailable (invalid payload)"}
 	}
 	title, unit := figureText(h.Title), figureText(h.Unit)
@@ -74,14 +77,36 @@ func parseDirectFigure(raw string) *presentation.Figure {
 		}
 		return &presentation.Figure{Heading: label + " (" + reason + ")"}
 	}
-	if h.Version != nil && *h.Version != 1 {
+	if h.Version != nil && *h.Version != 1 && *h.Version != 2 {
 		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
 	}
 	f := &presentation.Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
+	if h.Version != nil && *h.Version == 2 {
+		if title == "" || len(h.Sources) > 8 {
+			return fallback("invalid figure data")
+		}
+		for _, source := range h.Sources {
+			link, err := url.Parse(source.URL)
+			if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil ||
+				strings.ContainsAny(source.URL, "\\ ") || strings.IndexFunc(source.URL, unicode.IsControl) >= 0 ||
+				len(source.URL) > 2048 || figureText(source.Label) == "" {
+				return fallback("invalid source")
+			}
+			f.Sources = append(f.Sources, presentation.FigureSource{Label: figureText(source.Label), URL: source.URL})
+		}
+		f.Kind, f.Frozen = h.Type, raw
+	}
 	suffix := ""
 	if unit != "" {
 		f.Heading += " (" + unit + ")"
 		suffix = " " + unit
+	}
+	// A v2 family can replace an original shape (for example, grouped bars).
+	// Keep the frozen input available to its renderer even if v1 decoding fails.
+	if f.Frozen != "" {
+		fallback = func(reason string) *presentation.Figure {
+			return &presentation.Figure{Kind: f.Kind, Frozen: raw, Heading: f.Heading, Note: f.Note, Sources: f.Sources, Fallback: reason}
+		}
 	}
 	switch h.Type {
 	case "bar":

@@ -1,4 +1,13 @@
 <script lang="ts">
+  import CardsView from "./figures/cards/View.svelte";
+  import DiagramView from "./figures/diagram/View.svelte";
+  import MeasurementsView from "./figures/measurements/View.svelte";
+  import PrView from "./figures/pr/View.svelte";
+  import ReportView from "./figures/report/View.svelte";
+  import StatusView from "./figures/status/View.svelte";
+  import StepsView from "./figures/steps/View.svelte";
+  import TimelineView from "./figures/timeline/View.svelte";
+  import Sources from "./figures/shared/View.svelte";
   import FigureDiagram from "./FigureDiagram.svelte";
   import FigureTrend from "./FigureTrend.svelte";
   import { parseFigure, barPercent } from "./figure";
@@ -81,11 +90,22 @@
       </div>
     {:else if figure.kind === "trend"}
       <FigureTrend {figure} />
+    {:else if figure.kind === "family"}
+      {#if figure.model.family === "cards"}<CardsView model={figure.model} />
+      {:else if figure.model.family === "diagram"}<DiagramView model={figure.model} />
+      {:else if figure.model.family === "measurements"}<MeasurementsView model={figure.model} />
+      {:else if figure.model.family === "pr"}<PrView model={figure.model} />
+      {:else if figure.model.family === "report"}<ReportView model={figure.model} />
+      {:else if figure.model.family === "status"}<StatusView model={figure.model} />
+      {:else if figure.model.family === "steps"}<StepsView model={figure.model} />
+      {:else if figure.model.family === "timeline"}<TimelineView model={figure.model} />
+      {/if}
     {:else}
       <FigureDiagram {figure} {selectedNode} />
     {/if}
     {#if figure.note}
       <p class="mt-2 text-xs text-muted">{figure.note}</p>
     {/if}
+    {#if figure.sources}<Sources sources={figure.sources} />{/if}
   {/if}
 </figure>

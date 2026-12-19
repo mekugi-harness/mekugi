@@ -9494,7 +9494,9 @@ for (const value of [
   {...spec,type:"data:private;base64,AAAA"}
 ]) {
   try { figure(value); } catch (e) {
-    if (e.message.length > 80 || e.message.includes("private")) throw e;
+    if (typeof e !== "string" || !e || e.length > 80 || e.includes("private")) {
+      throw Error("unexpected figure diagnostic");
+    }
     continue;
   }
   throw Error("accepted invalid figure");

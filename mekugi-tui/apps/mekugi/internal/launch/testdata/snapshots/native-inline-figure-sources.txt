@@ -1,0 +1,8 @@
+"Build times (s)                                                             "
+"Linux ████████████████████             8 s                                  "
+"macOS ████████████████████████████████ 13 s                                 "
+"Sources                                                                     "
+"Build logs                                                                  "
+"https://example.org/ci/runs/42#build                                        "
+"Runner specs                                                                "
+"https://example.org/runners                                                 "

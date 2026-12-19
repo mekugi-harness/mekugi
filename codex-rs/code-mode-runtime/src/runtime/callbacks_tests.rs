@@ -235,3 +235,28 @@ fn figure_data_rejects_active_properties_without_running_author_code() {
         r#"{"called":false}"#
     );
 }
+
+#[test]
+fn figure_help_returns_strings_without_host_output_or_coercion() {
+    ensure_v8_initialized().expect("initialize V8");
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let scope,isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+    globals::install_globals(scope, &[]).expect("globals");
+    for (source, kind) in [
+        ("figure.help()", None),
+        ("figure.help('table')", Some("table")),
+        ("figure.help({toString(){throw Error()}})", Some("unknown")),
+    ] {
+        let script = v8::String::new(scope, source).unwrap();
+        let result = v8::Script::compile(scope, script, None)
+            .unwrap()
+            .run(scope)
+            .unwrap();
+        assert_eq!(
+            result.to_rust_string_lossy(scope),
+            codex_code_mode_protocol::figure_help(kind)
+        );
+    }
+}

@@ -1700,6 +1700,7 @@ async fn global_scope_contains_only_allowed_items() {
         "escape",
         "exit",
         "eval",
+        "figure",
         "fs",
         "generatedImage",
         "globalThis",

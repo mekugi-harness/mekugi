@@ -14,6 +14,17 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 	width := max(1, min(76, available))
 	var lines []string
 	write := func(s string) { lines = append(lines, strings.Split(ansi.Wrap(s, width, ""), "\n")...) }
+	if f.Frozen != "" {
+		if body := familyRows(f, width); body != nil {
+			write(f.Heading)
+			lines = append(lines, body...)
+			return finishFigure(lines, f, width)
+		}
+		if f.Fallback != "" {
+			write("Figure: " + f.Heading + " (" + f.Fallback + ")")
+			return lines
+		}
+	}
 	write(f.Heading)
 	for _, line := range f.Lines {
 		write(line)
@@ -139,8 +150,5 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 			}
 		}
 	}
-	if f.Note != "" {
-		write(f.Note)
-	}
-	return lines
+	return finishFigure(lines, f, width)
 }

@@ -37,6 +37,8 @@ pub(super) fn install_globals(
     let image = helper_function(scope, "image", image_callback)?;
     let audio = helper_function(scope, "audio", audio_callback)?;
     let figure = helper_function(scope, "figure", figure_callback)?;
+    let help = helper_function(scope, "help", super::callbacks::figure_help_callback)?;
+    set_global(scope, figure.into(), "help", help.into())?;
     let generated_image = helper_function(scope, "generatedImage", generated_image_callback)?;
     let store = helper_function(scope, "store", store_callback)?;
     let load = helper_function(scope, "load", load_callback)?;

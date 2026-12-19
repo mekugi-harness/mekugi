@@ -171,7 +171,10 @@ fn write_figure_data<'s>(
     if raw.len() >= LIMIT {
         return Err(FIGURE_TOO_LARGE);
     }
-    if ancestors.len() > 8 || value.is_proxy() || value.is_function() {
+    if ancestors.len() > codex_code_mode_protocol::figure_contract::MAX_DEPTH
+        || value.is_proxy()
+        || value.is_function()
+    {
         return Err(INVALID_FIGURE);
     }
     if !value.is_object() {
@@ -285,6 +288,28 @@ fn write_figure_data<'s>(
     ancestors.pop();
     raw.push(if array.is_some() { ']' } else { '}' });
     Ok(())
+}
+
+pub(super) fn figure_help_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+) {
+    let kind = if args.length() == 0 {
+        None
+    } else {
+        Some(
+            v8::Local::<v8::String>::try_from(args.get(0))
+                .ok()
+                .filter(|s| s.length() <= 16)
+                .map(|s| s.to_rust_string_lossy(scope))
+                .unwrap_or_default(),
+        )
+    };
+    let help = codex_code_mode_protocol::figure_help(kind.as_deref());
+    if let Some(value) = v8::String::new(scope, &help) {
+        retval.set(value.into());
+    }
 }
 
 pub(super) fn figure_callback(

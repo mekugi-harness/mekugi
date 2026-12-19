@@ -1,0 +1,1 @@
+"Figure: Test matrix (invalid table cell)                                    "

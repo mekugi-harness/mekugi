@@ -419,13 +419,40 @@
         ]
       },
       {
-        "id": "native-inline-figure-fallback",
+        "id": "native-inline-figure-malformed-nested",
         "theme": "dark",
-        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-fallback.txt",
-        "snapshotHash": "921cad279a86e0d5450f6f1b0ea29e4880765e9ff5207f865e7b28fb34e5f776",
-        "fixture": "TestUISnapshotNativeInlineFigures/fallback",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-malformed-nested.txt",
+        "snapshotHash": "a4c00563825d9032a8773717cc8037e3b184d6b18c424f122ced2b34941dbc47",
+        "fixture": "TestUISnapshotNativeInlineFigures/malformed-nested",
         "columns": 76,
-        "rows": ["Figure: Future chart (unsupported schema v2)"]
+        "rows": ["Figure: Test matrix (invalid table cell)"]
+      },
+      {
+        "id": "native-inline-figure-report-existing",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-report-existing.txt",
+        "snapshotHash": "da098690c56a25d990a5af072a07d6636f99410692076cd0adc0fe5a706c3290",
+        "fixture": "TestUISnapshotNativeInlineFigures/report-existing",
+        "columns": 76,
+        "rows": ["Figure: CI report (unsupported figure type)"]
+      },
+      {
+        "id": "native-inline-figure-sources",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-sources.txt",
+        "snapshotHash": "45ec709c84511d8ce3c5de4b7488963bb78b2fdc622ce489a036d042cd082bdd",
+        "fixture": "TestUISnapshotNativeInlineFigures/sources",
+        "columns": 76,
+        "rows": [
+          "Build times (s)",
+          "Linux ████████████████████             8 s",
+          "macOS ████████████████████████████████ 13 s",
+          "Sources",
+          "Build logs",
+          "https://example.org/ci/runs/42#build",
+          "Runner specs",
+          "https://example.org/runners"
+        ]
       },
       {
         "id": "native-inline-figure-table-cjk",
@@ -508,6 +535,15 @@
           "| v1.5  | 15  | 49  |",
           "Interactive comparison across canary and stable cohorts."
         ]
+      },
+      {
+        "id": "native-inline-figure-unsupported-v3",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-unsupported-v3.txt",
+        "snapshotHash": "f49675df2edd52f67dd04f3ad506b8fc606b9927bef5685f956beaee9dd0b1ad",
+        "fixture": "TestUISnapshotNativeInlineFigures/unsupported-v3",
+        "columns": 76,
+        "rows": ["Figure: Future chart (unsupported schema v3)"]
       },
       {
         "id": "native-parity-agent-consecutive-wait",

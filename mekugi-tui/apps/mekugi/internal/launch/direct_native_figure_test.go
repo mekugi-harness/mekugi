@@ -51,8 +51,8 @@ func TestFormatDirectFigure12ItemsFits76Cols(t *testing.T) {
 }
 
 func TestFormatDirectFigureFallbacks(t *testing.T) {
-	future := formatDirectFigure(`{"version":2,"type":"bar","title":"Future chart","items":[]}`)
-	if !strings.Contains(future, "Future chart") || !strings.Contains(future, "v2") {
+	future := formatDirectFigure(`{"version":3,"type":"bar","title":"Future chart","items":[]}`)
+	if !strings.Contains(future, "Future chart") || !strings.Contains(future, "v3") {
 		t.Fatalf("unexpected future fallback: %q", future)
 	}
 	bad := formatDirectFigure(`{not-json`)
@@ -236,5 +236,21 @@ func TestFigureTranscriptCopyAcrossRepeatedLabels(t *testing.T) {
 	drag.Move(19, labels[1], true)
 	if got, want := drag.Text(), "| Name |\n| --- |\n| Alice |\n| Bob |"; got != want {
 		t.Fatalf("copied %q, want %q", got, want)
+	}
+}
+
+func TestFrozenFigureRouting(t *testing.T) {
+	for _, kind := range []string{"cards", "metrics", "ratings", "status", "steps", "pr", "timeline", "report", "table", "bar", "trend", "diagram"} {
+		raw := fmt.Sprintf(`{"type":%q,"version":2,"title":"CI"}`, kind)
+		figure := projectedFigure(raw).Values[0].Figure
+		if figure.Frozen != raw || figure.Kind != kind || figure.Fallback == "" {
+			t.Fatalf("%s: %+v", kind, figure)
+		}
+	}
+	for _, link := range []string{"http://example.org/", "https://user@example.org/", "javascript:alert(1)", "https://example.org/\\u001b[0m"} {
+		raw := fmt.Sprintf(`{"type":"bar","version":2,"title":"CI","items":[{"label":"A","value":1}],"sources":[{"label":"Test","url":"%s"}]}`, link)
+		if got := formatDirectFigure(raw); !strings.Contains(got, "invalid source") {
+			t.Fatal(got)
+		}
 	}
 }

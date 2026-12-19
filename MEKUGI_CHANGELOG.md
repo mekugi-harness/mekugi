@@ -179,6 +179,10 @@ git diff rust-v0.173.0 HEAD
   results unchanged.
 
 - Code Mode accepts plain data for table, bar, trend and diagram figures.
+  `figure.help()` lists available types. Passing a type returns fields and
+  an example without emitting output. Original shapes default to v1.
+  HTTPS sources require v2 and are deduplicated by canonical URL.
+  Clients limited to v1 show an unsupported-version fallback for v2.
   Each observation retains up to 16 figures and 512 KiB of normalized JSON
   for the transcript. Raw and normalized figures each have a 64 KiB limit.
   Models receive budgeted type-only receipts and a single loss count when

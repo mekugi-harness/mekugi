@@ -16,6 +16,9 @@ workspace = true
 host-process = ["dep:codex-utils-process", "dep:hyper-util", "dep:tower", "dep:tracing", "tokio/io-util", "tokio/process", "tokio/rt"]
 
 [dependencies]
+base64 = { workspace = true }
+image = { workspace = true, features = ["jpeg", "png", "webp"] }
+url = { workspace = true }
 codex-protocol = { workspace = true }
 codex-utils-process = { workspace = true, optional = true }
 hyper-util = { version = "0.1.20", features = ["tokio"], optional = true }
@@ -39,6 +42,7 @@ tonic-prost-build = { version = "=0.14.3", default-features = false, features = 
 ignored = ["prost", "tonic-prost"]
 
 [dev-dependencies]
+tiktoken-rs = "=0.12.1"
 insta = { workspace = true }
 pretty_assertions = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

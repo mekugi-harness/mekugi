@@ -1,8 +1,62 @@
+import * as cards from "./figures/cards/model";
+import * as diagram from "./figures/diagram/model";
+import * as measurements from "./figures/measurements/model";
+import * as pr from "./figures/pr/model";
+import * as report from "./figures/report/model";
+import * as status from "./figures/status/model";
+import * as steps from "./figures/steps/model";
+import * as timeline from "./figures/timeline/model";
+import { parseSources, type Source } from "./figures/shared/model";
+
+type FamilyModel =
+  | cards.Model
+  | diagram.Model
+  | measurements.Model
+  | pr.Model
+  | report.Model
+  | status.Model
+  | steps.Model
+  | timeline.Model;
+type FamilyFigure = {
+  kind: "family";
+  title: string;
+  unit?: string;
+  note?: string;
+  version: 2;
+  model: FamilyModel;
+};
+function parseFamily(data: Record<string, unknown>): FamilyModel | null {
+  switch (data.type) {
+    case "cards":
+      return cards.parse(data);
+    case "diagram":
+      return diagram.parse(data);
+    case "bar":
+    case "trend":
+    case "metrics":
+    case "ratings":
+      return measurements.parse(data);
+    case "pr":
+      return pr.parse(data);
+    case "report":
+      return report.parse(data);
+    case "table":
+    case "status":
+      return status.parse(data);
+    case "steps":
+      return steps.parse(data);
+    case "timeline":
+      return timeline.parse(data);
+    default:
+      return null;
+  }
+}
+
 export type FigureCell = string | number | boolean | null;
 
 export type BarFigure = {
   kind: "bar";
-  version: 1;
+  version: 1 | 2;
   title: string;
   unit?: string;
   note?: string;
@@ -11,7 +65,7 @@ export type BarFigure = {
 
 export type TableFigure = {
   kind: "table";
-  version: 1;
+  version: 1 | 2;
   title: string;
   unit?: string;
   note?: string;
@@ -26,7 +80,7 @@ export type TrendSeries = {
 
 export type TrendFigure = {
   kind: "trend";
-  version: 1;
+  version: 1 | 2;
   title: string;
   unit?: string;
   note?: string;
@@ -48,7 +102,7 @@ export type DiagramEdge = {
 
 export type DiagramFigure = {
   kind: "diagram";
-  version: 1;
+  version: 1 | 2;
   title: string;
   unit?: string;
   note?: string;
@@ -62,7 +116,11 @@ export type FallbackFigure = {
   message: string;
 };
 
-export type ParsedFigure = BarFigure | TableFigure | TrendFigure | DiagramFigure | FallbackFigure;
+export type ParsedFigure =
+  | ((BarFigure | TableFigure | TrendFigure | DiagramFigure | FamilyFigure) & {
+      sources?: Source[];
+    })
+  | FallbackFigure;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -121,13 +179,30 @@ export function parseFigure(raw: string): ParsedFigure {
   const unit = cleanText(data.unit);
   const note = cleanText(data.note);
   const version = data.version === undefined ? 1 : data.version;
+  if (version === 2) {
+    const sources = parseSources(data.sources);
+    if (!title || !sources) return { kind: "fallback", title, message: "Invalid figure data" };
+    const model = parseFamily(data);
+    if (model) return { kind: "family", model, title, unit, note, version, sources };
+    const parsed = parseOriginal(data, title, unit, note);
+    return parsed.kind === "fallback" ? parsed : { ...parsed, version: 2, sources };
+  }
   if (version !== 1) {
     return {
       kind: "fallback",
       title,
-      message: "Unsupported figure schema v" + String(version),
+      message:
+        "Unsupported figure schema v" + (typeof version === "number" ? String(version) : "unknown"),
     };
   }
+  return parseOriginal(data, title, unit, note);
+}
+function parseOriginal(
+  data: Record<string, unknown>,
+  title?: string,
+  unit?: string,
+  note?: string,
+): ParsedFigure {
   if (data.type === "bar" && Array.isArray(data.items) && data.items.length > 0) {
     const items: Array<{ label: string; value: number }> = [];
     for (const item of data.items) {
@@ -247,7 +322,8 @@ export function parseFigure(raw: string): ParsedFigure {
   return {
     kind: "fallback",
     title,
-    message: 'Unsupported figure type "' + String(data.type ?? "unknown") + '"',
+    message:
+      'Unsupported figure type "' + (typeof data.type === "string" ? data.type : "unknown") + '"',
   };
 }
 

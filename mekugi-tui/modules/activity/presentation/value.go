@@ -339,13 +339,20 @@ func (b Value) EditVerb() string {
 	return "Edited"
 }
 
+type FigureSource struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
 // Figure retains immutable, width-independent data for transcript reflow.
 type Figure struct {
-	Heading, Note string
-	Bars          []FigureBar
-	Lines         []string
-	Columns       []string
-	Rows          [][]string
+	Kind, Frozen, Fallback string
+	Sources                []FigureSource
+	Heading, Note          string
+	Bars                   []FigureBar
+	Lines                  []string
+	Columns                []string
+	Rows                   [][]string
 }
 
 type FigureBar struct {

@@ -82,9 +82,24 @@ func inlineFigureStoryCases() []inlineFigureStoryCase {
 			wants:   []string{"Release Pipeline DAG", "WebUI", "Build -> Unit Tests", "Build -> Deploy (fast-path)"},
 		},
 		{
-			state:   "fallback",
-			payload: `{"version":2,"type":"bar","title":"Future chart","items":[]}`,
-			wants:   []string{"Figure: Future chart (unsupported schema v2)"},
+			state:   "sources",
+			payload: `{"version":2,"type":"bar","title":"Build times","unit":"s","items":[{"label":"Linux","value":8},{"label":"macOS","value":13}],"sources":[{"label":"Build logs","url":"https://example.org/ci/runs/42#build"},{"label":"Runner specs","url":"https://example.org/runners"}]}`,
+			wants:   []string{"Build logs", "https://example.org/ci/runs/42#build", "Runner specs"},
+		},
+		{
+			state:   "unsupported-v3",
+			payload: `{"version":3,"type":"bar","title":"Future chart","items":[]}`,
+			wants:   []string{"Figure: Future chart (unsupported schema v3)"},
+		},
+		{
+			state:   "report-existing",
+			payload: `{"version":2,"type":"report","title":"CI report","blocks":[{"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]]},{"type":"bar","title":"Build","items":[{"label":"Linux","value":8}]}]}`,
+			wants:   []string{"CI report (unsupported figure type)"},
+		},
+		{
+			state:   "malformed-nested",
+			payload: `{"version":2,"type":"table","title":"Test matrix","columns":["Target"],"rows":[[{"unexpected":true}]]}`,
+			wants:   []string{"Test matrix (invalid table cell)"},
 		},
 	}
 }

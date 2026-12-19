@@ -36,6 +36,8 @@ pub use figure::FigureSpec;
 pub use figure::MAX_FIGURE_JSON_BYTES;
 pub use figure::TableCell;
 pub use figure::TableFigure;
+pub use figure::figure_contract;
+pub use figure::figure_help;
 pub use figure::format_figure_receipt;
 pub use figure::validate_figure_json;
 pub use figure::validate_figure_spec;

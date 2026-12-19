@@ -114,11 +114,11 @@ test("parseFigure handles valid trend and diagram payloads and rejects malformed
 
 test("parseFigure falls back safely on future schema version and malformed JSON", () => {
   const future = parseFigure(
-    JSON.stringify({ version: 2, type: "bar", title: "Future chart", items: [] }),
+    JSON.stringify({ version: 3, type: "bar", title: "Future chart", items: [] }),
   );
   assert.equal(future.kind, "fallback");
   assert.equal(future.title, "Future chart");
-  assert.match(future.message, /v2/);
+  assert.match(future.message, /v3/);
 
   const bad = parseFigure("{not-json");
   assert.equal(bad.kind, "fallback");
@@ -203,5 +203,57 @@ test("close trend measurements label the plotted midpoint exactly", () => {
   );
   for (const { value, label } of ticks) {
     assert.equal(Number(label), value);
+  }
+});
+
+test("v2 consumes frozen sources and rejects unsafe retained links", () => {
+  const bar = {
+    items: [
+      { label: "Linux", value: 8 },
+      { label: "macOS", value: 13 },
+    ],
+    sources: [
+      { label: "Build logs", url: "https://example.org/ci/runs/42#build" },
+      { label: "Runner specs", url: "https://example.org/runners" },
+    ],
+    title: "Build times",
+    type: "bar",
+    unit: "s",
+    version: 2,
+  };
+  const parsed = parseFigure(JSON.stringify(bar));
+  assert.equal(parsed.version, 2);
+  assert.deepEqual(parsed.sources, bar.sources);
+  for (const url of [
+    "http://example.org/",
+    "javascript:alert(1)",
+    "https://user@example.org/",
+    "https://example.org/\n",
+    "/local",
+  ]) {
+    bar.sources[0].url = url;
+    assert.equal(parseFigure(JSON.stringify(bar)).kind, "fallback");
+  }
+  for (const data of [
+    {
+      columns: ["Target"],
+      rows: [[{ unexpected: true }]],
+      title: "Test matrix",
+      type: "table",
+      version: 2,
+    },
+    {
+      blocks: [
+        { columns: ["Passed"], rows: [[12]], title: "Tests", type: "table" },
+        { items: [{ label: "Linux", value: 8 }], title: "Build", type: "bar" },
+      ],
+      title: "CI report",
+      type: "report",
+      version: 2,
+    },
+    { type: { toString: 0 } },
+    { version: { toString: 0 } },
+  ]) {
+    assert.equal(parseFigure(JSON.stringify(data)).kind, "fallback");
   }
 });
