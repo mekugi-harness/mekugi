@@ -255,7 +255,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		if o.Recommended {
 			label = ansi.Truncate(label, max(1, optionWidth-prefixLen-len(" [Recommended]")), "…")
 		}
-		line := choiceLines(p.Theme, false, i == question.Selected, i+1, label, math.MaxInt)[0]
+		line := choiceLines(accent, "", i == question.Selected, i+1, label, math.MaxInt)[0]
 		if o.Recommended {
 			line += " " + accent + "[Recommended]" + reset
 		}

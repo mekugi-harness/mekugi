@@ -2,12 +2,12 @@
 package terminalview
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
@@ -55,7 +55,17 @@ func Approvals(d prompt.ApprovalDockView, p *terminalui.Painter, layout *Approva
 	// the end of its label.
 	var choices []string
 	for i, choice := range v.Choices {
-		choices = append(choices, choiceLines(p.Theme, choice.Lasting, i == v.Selected, i+1, promptText(choice.Label), inner)...)
+		var color string
+		switch {
+		case choice.Approve && choice.Session:
+			color = p.Theme.Danger()
+		case choice.Approve || choice.Lasting:
+			// Hook trust also uses this warning color.
+			color = p.Theme.Warning()
+		case choice.Deny:
+			color = p.Theme.Success()
+		}
+		choices = append(choices, choiceLines(accent, color, i == v.Selected, i+1, promptText(choice.Label), inner)...)
 	}
 	var text []string
 	for line := range strings.SplitSeq(v.Subject, "\n") {
@@ -100,16 +110,13 @@ func Approvals(d prompt.ApprovalDockView, p *terminalui.Painter, layout *Approva
 	return rows[:min(len(rows), height)]
 }
 
-// choiceLines numbers a docked panel's choice behind a pointer on the
-// selected one, wrapping under its label. The selected choice is bold in the
-// accent; a lasting choice stays amber, selected or not, so its risk shows.
-func choiceLines(theme diffrender.Theme, lasting, selected bool, number int, label string, width int) []string {
-	pointer, style := "  ", ""
+// choiceLines keeps the choice's color across wrapped rows. Selection adds
+// a pointer and bold weight, using the accent for choices without a color.
+func choiceLines(accent, style string, selected bool, number int, label string, width int) []string {
+	pointer := "  "
 	if selected {
-		pointer, style = theme.Accent()+"❯"+terminalui.Reset+" ", "\x1b[1m"+theme.Accent()
-	}
-	if lasting {
-		style += theme.Warning()
+		pointer = accent + "❯" + terminalui.Reset + " "
+		style = "\x1b[1m" + cmp.Or(style, accent)
 	}
 	prefix := fmt.Sprintf("%d. ", number)
 	rows := promptWrap(label, max(1, width-2-len(prefix)))

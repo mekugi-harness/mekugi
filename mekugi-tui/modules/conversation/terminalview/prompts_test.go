@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/terminalview"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
 func TestQuestionKeyViewAndDraftIsolation(t *testing.T) {
@@ -69,6 +71,32 @@ func TestQuestionDockCountsOtherCallsAndNamesAsker(t *testing.T) {
 	if got := strings.Join(terminalview.Questions(questions.View("child"), &terminalui.Painter{}, &layout, "", false, 60, 12), "\n"); !strings.Contains(got, "Question 2 of 3") {
 		t.Fatalf("dock heading = %q", got)
 	}
+}
+
+func TestUISnapshotApprovalChoiceFocus(t *testing.T) {
+	const width = 20 // Wrap the scope of the session grant.
+	approval := &prompt.Approval{
+		ID: "command", Title: "Approve command", Subject: "git tag preview",
+		Choices: []prompt.Choice{
+			{ID: 0, Label: "Allow", Approve: true},
+			{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true},
+			{ID: 2, Label: "Deny", Deny: true},
+		},
+	}
+	approvals := prompt.Approvals{Pending: []*prompt.Approval{approval}}
+	approvals.Show()
+	var layout terminalview.ApprovalLayout
+	var rows []string
+	for _, theme := range []diffrender.Theme{diffrender.DarkTheme, diffrender.LightTheme, diffrender.TerminalTheme} {
+		key := layout.Key(approval.View(), "\x1b[B", true)
+		if !approvals.ApplyInput(key.Approval) {
+			t.Fatal("could not move approval focus")
+		}
+		dock := terminalview.Approvals(approvals.View(), &terminalui.Painter{Theme: theme}, &layout, "", width, 12)
+		rows = append(rows, dock...)
+		rows = append(rows, "plain after dock")
+	}
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/approval-choice-focus.txt", rows, width)
 }
 
 func TestApprovalKeyKeepsHostEffectsWithCaller(t *testing.T) {

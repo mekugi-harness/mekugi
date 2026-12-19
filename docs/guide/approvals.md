@@ -6,11 +6,16 @@ are the active guardrails.
 
 ## Approvals
 
-Codex approvals open over an empty composer; otherwise press `Ctrl-B`, then `q`. Arrows
-choose, Enter confirms, Esc hides without answering. Typing/pasting in Mekugi-mode
-command approvals selects denial with an optional reason; feedback reaches the current
-turn. Your draft/attachments return afterward. Amber choices last beyond this
-request: for the turn, the session, or as a saved policy.
+Codex approvals open over an empty composer. Press `Ctrl-B`, then `q` to
+open them manually. Use the arrows to choose, Enter to confirm and Esc to
+hide without answering. Typing or pasting in Mekugi-mode command approvals
+selects denial with an optional reason. Feedback reaches the current turn.
+Your draft and attachments return afterward.
+
+In the terminal, command, shell guard, file and permission approvals show
+**Deny** in green, **Allow** in amber and **Allow for session** in red
+when available. **Allow** covers one request, or the current turn for
+permissions. The pointer and bold text mark the selected choice.
 
 The browser offers **Allow for session** on eligible command and file approvals.
 It reuses the native session decision, not a saved rule. Prompts for a one-time

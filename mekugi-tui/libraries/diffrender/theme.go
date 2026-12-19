@@ -147,17 +147,17 @@ func (theme Theme) pick(terminal, dark, light string) string {
 	}
 }
 
-// Success marks completed changes and passing outcomes.
+// Success marks completed changes, passing outcomes and safe refusals.
 func (theme Theme) Success() string {
 	return theme.pick("\x1b[32m", "\x1b[38;5;114m", "\x1b[38;2;26;127;55m")
 }
 
-// Warning marks running, pending and waiting states and lasting grants.
+// Warning marks running, pending and waiting states, limited grants and hook trust.
 func (theme Theme) Warning() string {
 	return theme.pick("\x1b[33m", "\x1b[38;5;214m", "\x1b[38;2;154;103;0m")
 }
 
-// Danger marks failures and blocked work.
+// Danger marks failures, blocked work and session grants.
 func (theme Theme) Danger() string {
 	return theme.pick("\x1b[31m", "\x1b[38;5;203m", "\x1b[38;2;207;34;46m")
 }
