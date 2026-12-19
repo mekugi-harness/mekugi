@@ -102,6 +102,7 @@ pub(super) struct SessionState {
     cancelled_invocations: RecentIds,
     failure: Option<String>,
     closed: bool,
+    had_active_executions_on_close: bool,
 }
 
 impl SessionState {
@@ -130,6 +131,10 @@ impl SessionState {
             return Err(self.closed_error());
         }
         Ok(())
+    }
+
+    pub(super) fn had_active_executions_on_close(&self) -> bool {
+        self.had_active_executions_on_close
     }
 
     pub(super) fn begin_execution(
@@ -423,6 +428,7 @@ impl SessionState {
             return Vec::new();
         }
         self.closed = true;
+        self.had_active_executions_on_close = !self.executions.is_empty();
         self.connection = None;
         self.failure = failure;
         self.notifications = 0;

@@ -503,6 +503,13 @@ impl SessionInner {
         Ok(())
     }
 
+    pub(super) fn had_active_executions_on_close(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .had_active_executions_on_close()
+    }
+
     pub(super) fn report_closed_cell(&self, cell: Option<ClosedCell>) {
         if let Some((cell_id, delegate)) = cell {
             self.wait_slots

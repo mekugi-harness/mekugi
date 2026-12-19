@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use codex_code_mode_protocol::CodeModeOutputTruncation;
@@ -36,6 +38,7 @@ struct ReconnectInner {
     provider: GrpcCodeModeSessionProvider,
     options: CodeModeSessionOptions,
     binding: Mutex<Option<SessionBinding>>,
+    lossless_replaced_generations: Mutex<HashSet<u64>>,
     // The negotiated mode belongs to the logical session, including after
     // shutdown releases the binding. Never pin a mode from an unpublished open.
     output_truncation: OnceLock<CodeModeOutputTruncation>,
@@ -48,6 +51,7 @@ struct ReconnectInner {
 struct SessionBinding {
     session: Arc<GrpcCodeModeSession>,
     generation: u64,
+    may_have_stored_values: Arc<AtomicBool>,
 }
 
 impl ReconnectableSession {
@@ -60,6 +64,7 @@ impl ReconnectableSession {
                 provider,
                 options,
                 binding: Mutex::new(None),
+                lossless_replaced_generations: Mutex::new(HashSet::new()),
                 output_truncation: OnceLock::new(),
                 opening_permit: Semaphore::new(/*permits*/ 1),
                 shutdown_requested: CancellationToken::new(),
@@ -101,7 +106,12 @@ impl CodeModeSession for ReconnectableSession {
         // Capture before polling so queued calls cannot silently cross a runtime reset.
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
-            let binding = self.inner.binding_for_request(generation).await?;
+            let binding = self.inner.binding_for_execute(generation).await?;
+            if request.source.contains("store") {
+                binding
+                    .may_have_stored_values
+                    .store(true, Ordering::Release);
+            }
             let delegate = Arc::new(GenerationDelegate {
                 delegate,
                 generation: binding.generation,
@@ -177,6 +187,31 @@ impl ReconnectInner {
         Ok(binding)
     }
 
+    async fn binding_for_execute(&self, generation: Option<u64>) -> Result<SessionBinding, String> {
+        let binding = self
+            .get_or_open_binding()
+            .await
+            .map_err(|error| error.to_string())?;
+        if generation == Some(binding.generation) {
+            return Ok(binding);
+        }
+        if let Some(previous_generation) = generation
+            && self
+                .lossless_replaced_generations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&previous_generation)
+        {
+            return Ok(binding);
+        }
+        Err(concat!(
+            "The exec runtime was replaced. Stored values and running cells were lost. ",
+            "Prior external tool operations may have completed; inspect their results before retrying. ",
+            "You may continue with a fresh exec call.",
+        )
+        .into())
+    }
+
     async fn get_or_open_binding(&self) -> Result<SessionBinding, GrpcSessionOpenError> {
         if self.shutdown_requested.is_cancelled() {
             return Err(SHUTDOWN_ERROR.into());
@@ -200,7 +235,8 @@ impl ReconnectInner {
             return Ok(binding);
         }
 
-        if let Some(binding) = self.binding() {
+        let previous_binding = self.binding();
+        if let Some(binding) = previous_binding.as_ref() {
             wait_for_watch(binding.session.inner.request_shutdown()).await?;
         }
 
@@ -218,12 +254,22 @@ impl ReconnectInner {
         let binding = SessionBinding {
             session,
             generation,
+            may_have_stored_values: Arc::new(AtomicBool::new(false)),
         };
         let published = {
             let mut current = self.binding.lock().unwrap_or_else(PoisonError::into_inner);
             if self.shutdown_requested.is_cancelled() {
                 false
             } else {
+                if let Some(previous) = previous_binding.as_ref()
+                    && !previous.session.inner.had_active_executions_on_close()
+                    && !previous.may_have_stored_values.load(Ordering::Acquire)
+                {
+                    self.lossless_replaced_generations
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(previous.generation);
+                }
                 *current = Some(binding.clone());
                 self.output_truncation
                     .get_or_init(|| binding.session.output_truncation());
