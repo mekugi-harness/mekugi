@@ -6,8 +6,8 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=88d47e780f0350d2):
-        - namespace/functions; hash=038c1efa40272f1c
+00:additional_tools/developer (1; hash=6c4ed07be5276db0):
+        - namespace/functions; hash=ddf7a426c4a7cbd0
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -118,14 +118,13 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     </environment_context>
 07:message/user:
     Ask before continuing in the other workspace.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:custom_tool_call/exec:text(await tools.pause_for_switch({}));
-10:custom_tool_call_output:Script completed
+08:custom_tool_call/exec:text(await tools.pause_for_switch({}));
+09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | Yes
-11:message/developer:
+10:message/developer:
     <permissions instructions><environment id="environment-b">
 
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
@@ -143,7 +142,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     - ["gh", "pr", "check"]
     - ["cargo", "test"]
     </environment></permissions instructions>
-12:message/user:
+11:message/user:
     <environment_context>
       <environments>
         <environment id="environment-b" primary="false">
@@ -157,9 +156,9 @@ Scenario: Astra sees two environments with different permissions. Only the secon
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
 -- request 3 (turn) --
-13:message/assistant:
+12:message/assistant:
     I continued in the other workspace.
-14:message/developer:
+13:message/developer:
     <permissions instructions><environment id="environment-b">
 
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ctories requires approval. Network access is enabled. [hash=4bea877c3f99797a]
@@ -177,7 +176,7 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     - ["cargo", "test"]
      The writable root is `<CWD 2>`.
     </environment></permissions instructions>
-15:message/user:
+14:message/user:
     <environment_context>
       <environments>
         <environment id="environment-b" primary="false">
@@ -190,5 +189,5 @@ Scenario: Astra sees two environments with different permissions. Only the secon
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-16:message/user:
+15:message/user:
     Which workspace are you using now?

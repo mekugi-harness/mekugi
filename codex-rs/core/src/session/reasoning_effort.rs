@@ -52,9 +52,12 @@ impl Session {
         };
         let should_skip = {
             let mut state = self.state.lock().await;
-            if matches!(state.reasoning_effort_pin, ReasoningEffortPin::Compacted) {
-                // Only successful compaction allows the request baseline to establish
-                // the selection without another update.
+            if matches!(
+                state.reasoning_effort_pin,
+                ReasoningEffortPin::UseFirstRequest
+            ) {
+                // Compare against the effort the first request will send, unless a trusted
+                // update in the inherited history already overrides it.
                 state
                     .reasoning_effort_pin
                     .pin(&settings.model_info.slug, effort.clone());

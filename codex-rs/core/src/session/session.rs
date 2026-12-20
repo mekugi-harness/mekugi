@@ -1442,8 +1442,16 @@ impl Session {
             }
             state.base_instructions_provenance = base_instructions_provenance.clone();
             // Restore a provided effort baseline before startup prewarm can establish a new one.
-            if let Some(pin) = thread_extension_data.remove::<ReasoningEffortPin>() {
+            if let Some(pin) = thread_extension_data.remove::<ReasoningEffortPin>()
+                && matches!(pin.as_ref(), ReasoningEffortPin::Active { .. })
+            {
                 state.reasoning_effort_pin = pin.as_ref().clone();
+            } else if matches!(initial_history, InitialHistory::New | InitialHistory::Cleared)
+                || (matches!(initial_history, InitialHistory::Forked(_))
+                    && (session_configuration.session_source.parent_thread_id().is_some()
+                        || inherited_session_id.is_some()))
+            {
+                state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
             }
             state.active_disabled_plugin_ids = session_configuration.disabled_plugin_ids.clone();
             // Hooks and extensions share one stable thread-owned MCP runtime handle.

@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -87,22 +87,21 @@ Settings:
     </environment_context>
 07:message/user:
     Check whether the Notes plugin echo tool is available.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-10:custom_tool_call_output:Script completed
+08:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | []
 -- request 3 (turn) --
-11:message/assistant:
+10:message/assistant:
     The Notes tool is not installed yet.
-12:message/developer:
+11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-13:additional_tools/developer (1; hash=2b587b6230a2036e):
-        - namespace/functions; hash=dc6b078a8e8463d6
+12:additional_tools/developer (1; hash=97f28517885966fa):
+        - namespace/functions; hash=7bd96d20ab178c22
           - custom/exec
-14:message/developer[2]:
+13:message/developer[2]:
     [01] <skills_instructions>
         ## Skills
         A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
@@ -115,9 +114,9 @@ Settings:
         Added deferred tool namespaces:
         - mcp__notes: Use these tools to exercise the rmcp test server.
         </tools>
-15:message/user:
+14:message/user:
     I installed Notes. Use $notes:summarize and the Notes tool to check that Mira owns the kickoff.
-16:message/assistant[2]:
+15:message/assistant[2]:
     [01] Tool context: context.attachments
     [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
         <mekugi-source-v1 bytes="186" bodies="85:185">
@@ -132,28 +131,28 @@ Settings:
 
 
         </mekugi-source-v1>
-17:message/developer:
+16:message/developer:
     The user selected the `notes` plugin. Use its available skills and tools to complete this request.
 -- request 4 (turn) --
-18:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-19:custom_tool_call_output:Script completed
+17:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+18:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ["mcp__notes__echo"]
 -- request 5 (turn) --
-20:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
-21:custom_tool_call_output:Script completed
+19:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
+20:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: Mira owns the kickoff
 -- request 6 (turn) --
-22:message/assistant:
+21:message/assistant:
     The Notes plugin confirms Mira owns the kickoff.
-23:message/user:
+22:message/user:
     Use the Notes tool again to check that the kickoff is Friday.
 -- request 7 (turn) --
-24:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
-25:custom_tool_call_output:Script completed
+23:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
+24:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: The kickoff is Friday

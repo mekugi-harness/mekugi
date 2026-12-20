@@ -596,7 +596,7 @@ async fn hosted_child_persists_inherited_session_id(
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let root = test_codex()
+    let root = super::reasoning_effort_override::override_builder()
         .with_history_mode(history_mode)
         .build_with_auto_env(&server)
         .await?;
@@ -716,12 +716,19 @@ async fn hosted_child_persists_inherited_session_id(
         let retained = snapshot.retained_context().expect("child authorization");
         assert_eq!(retained.ordered_entries().count(), 0);
         assert!(retained.sender_user_messages().is_none());
+        let mock = responses::mount_sse_once(&server, responses::sse_completed("done")).await;
         child
             .thread
-            .inject_response_items(vec![responses::user_message_item(
-                "child-local instructions",
-            )])
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "child-local instructions".into(),
+                text_elements: Vec::new(),
+            }]))
             .await?;
+        core_test_support::wait_for_successful_turn(&child.thread).await;
+        let request = mock.single_request();
+        assert!(request.body_contains_text("ancestor instructions"));
+        assert_eq!(request.body_json()["reasoning"]["effort"], "medium");
+        assert!(request.inputs_of_type("configuration_update").is_empty());
         let snapshot = child.thread.conversation_history_snapshot().await;
         let retained = snapshot.retained_context().expect("local authorization");
         assert!(matches!(

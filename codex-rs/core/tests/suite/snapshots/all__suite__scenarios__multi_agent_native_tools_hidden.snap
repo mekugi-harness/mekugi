@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -85,10 +85,9 @@ Settings:
     </environment_context>
 07:message/user:
     Check which agents are working under /root before delegating more work.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:custom_tool_call/exec:text(await tools.collaboration__list_agents({path_prefix:"/root"}));
-10:custom_tool_call_output:Script failed
+08:custom_tool_call/exec:text(await tools.collaboration__list_agents({path_prefix:"/root"}));
+09:custom_tool_call_output:Script failed
     Wall time <DURATION> seconds
     Output:
      | Script error:

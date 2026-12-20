@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=8b6da50a46066d50):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=4450ed39e4831839
+  tools (5; hash=02fd89ba50879038):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=a8d3bc571fe49fe9
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
     - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
@@ -46,9 +46,8 @@ Settings:
     <ENVIRONMENT_CONTEXT>
 06:message/user:
     List my calendar events.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:function_call/mcp__ordinary.calendar_list_events:{}
-09:function_call_output:Wall time: <DURATION> seconds
+07:function_call/mcp__ordinary.calendar_list_events:{}
+08:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}

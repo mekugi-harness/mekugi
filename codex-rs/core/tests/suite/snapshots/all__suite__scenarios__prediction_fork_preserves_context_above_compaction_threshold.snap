@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -84,20 +84,19 @@ Settings:
     </environment_context>
 07:message/user:
     Prepare the release.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:message/assistant:
+08:message/assistant:
     The release is ready for validation.
-10:message/developer:
+09:message/developer:
     Your context window is nearly exhausted (only 0 tokens remaining).
-11:message/user:
+10:message/user:
     <environment_context>
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-12:message/user:
+11:message/user:
     Suggest my next message.
 -- request 3 (turn) --
-13:function_call/functions.get_context_remaining:{}
-14:function_call_output:You have 0 tokens left in this context window.
+12:function_call/functions.get_context_remaining:{}
+13:function_call_output:You have 0 tokens left in this context window.

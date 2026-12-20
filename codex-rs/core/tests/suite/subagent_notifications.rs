@@ -2217,23 +2217,37 @@ async fn spawn_v2_child_and_capture_requests(
 ) -> Result<(ResponsesRequest, ResponsesRequest)> {
     let server = start_mock_server().await;
     let test = builder
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::Collab)
-                .expect("enable collab");
-            config
-                .features
-                .enable(Feature::MultiAgentV2)
-                .expect("enable V2 spawn");
-        })
+        .with_config(enable_v2_spawn)
         .build_with_auto_env(&server)
         .await?;
+    spawn_v2_child(&server, &test, None).await
+}
+
+fn enable_v2_spawn(config: &mut Config) {
+    config
+        .features
+        .enable(Feature::Collab)
+        .expect("enable collab");
+    config
+        .features
+        .enable(Feature::MultiAgentV2)
+        .expect("enable V2 spawn");
+}
+
+async fn spawn_v2_child(
+    server: &MockServer,
+    test: &TestCodex,
+    fork_turns: Option<&str>,
+) -> Result<(ResponsesRequest, ResponsesRequest)> {
+    let mut args = json!({ "message": CHILD_PROMPT, "task_name": "worker" });
+    if let Some(fork_turns) = fork_turns {
+        args["fork_turns"] = json!(fork_turns);
+    }
     let mut spawn = ev_function_call_with_namespace(
         SPAWN_CALL_ID,
         MULTI_AGENT_V2_NAMESPACE,
         "spawn_agent",
-        &json!({ "message": CHILD_PROMPT, "task_name": "worker" }).to_string(),
+        &args.to_string(),
     );
     spawn["item"]["encrypted_function_args"] = json!([]);
     // The parent and child may request their final answers in either order.
@@ -2245,7 +2259,7 @@ async fn spawn_v2_child_and_capture_requests(
         ])
     };
     let responses = mount_sse_sequence(
-        &server,
+        server,
         vec![
             sse(vec![
                 ev_response_created("spawn"),
@@ -3791,5 +3805,34 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
         "custom: {\nCustom role\n- This role's model is set to `gpt-5.5` and its reasoning effort is set to `high`. These settings cannot be changed.\n}"
     );
 
+    Ok(())
+}
+
+#[test_case(None; "same effort")]
+#[test_case(Some(ReasoningEffort::High); "changed effort")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forked_child_only_appends_a_changed_reasoning_effort(
+    child_effort: Option<ReasoningEffort>,
+) -> Result<()> {
+    use super::reasoning_effort_override::effort_update;
+
+    skip_if_no_network!(Ok(()));
+    // HTTP leaves the child without a prewarmed request baseline.
+    let child_update = child_effort.clone().map(effort_update);
+    let builder = super::reasoning_effort_override::override_builder().with_config(move |config| {
+        config.agent_default_subagent_reasoning_effort = child_effort;
+    });
+    let server = start_mock_server().await;
+    let test = super::reasoning_effort_override::thread_with_changed_effort(
+        &server,
+        builder.with_config(enable_v2_spawn),
+        ReasoningEffort::Medium,
+    )
+    .await?;
+    let (parent, child) = spawn_v2_child(&server, &test, Some("all")).await?;
+    let mut expected = vec![effort_update(ReasoningEffort::Medium)];
+    assert_eq!(parent.inputs_of_type("configuration_update"), expected);
+    expected.extend(child_update);
+    assert_eq!(child.inputs_of_type("configuration_update"), expected);
     Ok(())
 }

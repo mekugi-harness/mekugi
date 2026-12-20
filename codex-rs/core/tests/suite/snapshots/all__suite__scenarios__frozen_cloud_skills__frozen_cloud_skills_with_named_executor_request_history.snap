@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=ce9b0f29182b08e0):
-        - namespace/functions; hash=c91c2e3fd96604d0
+00:additional_tools/developer (1; hash=dbc68ef4f76d634e):
+        - namespace/functions; hash=d40b26a2cbf62f60
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -97,17 +97,16 @@ Settings:
     </environment_context>
 07:message/user:
     List the cloud skills, then read the work skill.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (request) --
-09:custom_tool_call/exec:text(JSON.stringify(await tools.skills__list({authority:{kind:"cloud"}})));
-10:custom_tool_call_output:[call c1]
+08:custom_tool_call/exec:text(JSON.stringify(await tools.skills__list({authority:{kind:"cloud"}})));
+09:custom_tool_call_output:[call c1]
     Script completed
     Wall time <DURATION> seconds
     Output:
      | {"next_cursor":null,"skills":[{"authority":{"kind":"cloud"},"description":"Inspect and explain the reque...:work","package":"skill://demo/work"}],"warnings":[]} [hash=0a735291ec9e0ec7]
 -- request 3 (request) --
-11:custom_tool_call/exec:text(JSON.stringify(await tools.skills__read({package:"c0/work",source:{kind:"cloud"}})));
-12:custom_tool_call_output:[call c2]
+10:custom_tool_call/exec:text(JSON.stringify(await tools.skills__read({package:"c0/work",source:{kind:"cloud"}})));
+11:custom_tool_call_output:[call c2]
     Script completed
     Wall time <DURATION> seconds
     Output:

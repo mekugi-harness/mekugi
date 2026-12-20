@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -104,33 +104,32 @@ Settings:
     </environment_context>
 07:message/user:
     Inspect the available skills.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:message/developer:
+08:message/developer:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
     - release-notes: Draft release notes grouped by feature and bug fix. (file: r0/release-notes/SKILL.md)
     </skills_instructions>
-10:message/user:
+09:message/user:
     Check the release-notes skill.
 -- request 3 (turn) --
-11:message/developer:
+10:message/developer:
     <skills_instructions>
     ## Host skills update
     ### Added or updated skills:
     - incident-summary: Summarize incidents and follow-up actions. (file: r0/incident-summary/SKILL.md)
     </skills_instructions>
-12:message/user:
+11:message/user:
     Check the incident-summary skill.
 -- request 4 (turn) --
-13:message/user:
+12:message/user:
     List the available skills after removing browser-testing.
 -- request 5 (turn) --
-14:message/user:
+13:message/user:
     Continue with the same skills.
 -- request 6 (turn) --
-15:message/user:
+14:message/user:
     <environment_context>
       <cwd><CWD 2></cwd>
       <shell><HOST_SHELL></shell>
@@ -138,15 +137,15 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD 2></root></workspace_roots><permission_profile type="disabled"...e="unrestricted" /></permission_profile></filesystem> [hash=46e2a5c52f0891de]
     </environment_context>
-16:message/user:
+15:message/user:
     Resume with the same skills.
-17:configuration_update:reasoning={"effort":"low"}
+16:configuration_update:reasoning={"effort":"low"}
 
 ## Window 2 (after request 6: input diverged at item 02)
 Settings: same as window 1
 -- request 7 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -275,8 +274,8 @@ Settings: same as window 1
 ## Window 3 (after request 9: input diverged at item 02)
 Settings: same as window 1
 -- request 10 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -401,8 +400,8 @@ Settings: same as window 1
 ## Window 4 (after request 15: input diverged at item 02)
 Settings: same as window 1
 -- request 16 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async

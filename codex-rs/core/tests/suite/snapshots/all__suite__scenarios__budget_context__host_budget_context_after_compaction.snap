@@ -6,8 +6,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -49,22 +49,21 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
     <rollout_budget>
     You have 1000 weighted tokens left in the shared session token budget.
     </rollout_budget>
-09:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-10:message/user:
+09:message/user:
     Continue planning.
 -- request 3 (turn) --
-11:message/developer:
+10:message/developer:
     <rollout_budget>
     You have 400 weighted tokens left in the shared session token budget.
     </rollout_budget>
-12:message/user:
+11:message/user:
     Check the release plan.
 
 ## Window 2 (after request 3: input diverged at item 03)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async

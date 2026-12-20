@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=7d2ceeb10c7544a2):
-        - namespace/functions; hash=d11beaca39226b6a
+00:additional_tools/developer (1; hash=6f417cc11b7ada40):
+        - namespace/functions; hash=7f2b7f68cca04b7a
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -104,9 +104,8 @@ Settings:
     </environment_context>
 07:message/user:
     Which skills are available?
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:message/assistant:
+08:message/assistant:
     Skills are available.
-10:message/user:
+09:message/user:
     Are those same skills still available?

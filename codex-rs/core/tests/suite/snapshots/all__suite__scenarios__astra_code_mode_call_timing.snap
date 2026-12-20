@@ -6,8 +6,8 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -77,12 +77,11 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
     </environment_context>
 07:message/user:
     Run a code cell, inspect its timing and a failed wait, then check the diagnostic script.
-08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-09:custom_tool_call/exec:// @exec: {"max_output_tokens": 0}
+08:custom_tool_call/exec:// @exec: {"max_output_tokens": 0}
     text('ready');
     text('x'.repeat(2 * 1024 * 1024));
-10:custom_tool_call_output:Script completed
+09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
     Output:
      | Warning: truncated output (original token count: 262145)
@@ -90,18 +89,18 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
 
     …262145 tokens truncated (id: <SPILL_ID>)… | [Code Mode session output limit reached: omitted 1048581 text bytes; discarded 0 text segments, 0 images, 0 audio items]
 -- request 3 (turn) --
-11:function_call/functions.wait:{"cell_id":"missing"}
-12:function_call_output:Script failed
+10:function_call/functions.wait:{"cell_id":"missing"}
+11:function_call_output:Script failed
     Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
     Output:
      | Script error:
     exec cell missing not found
 -- request 4 (turn) --
-13:custom_tool_call/exec:// @exec: {"max_output_tokens": 32}
+12:custom_tool_call/exec:// @exec: {"max_output_tokens": 32}
     text('before');
     text('x'.repeat(2 * 1024 * 1024));
     throw 'boom';
-14:custom_tool_call_output:[call c1]
+13:custom_tool_call_output:[call c1]
     Script failed
     Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
     Output:

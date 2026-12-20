@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn; Initial policy A) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -89,25 +89,24 @@ Settings:
     </environment_context>
 08:message/user:
     Plan the release.
-09:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn; Unchanged policy A) --
-10:message/assistant:
+09:message/assistant:
     Plan ready.
-11:message/user:
+10:message/user:
     Check the plan.
 -- request 3 (turn; Policy B appends to existing history) --
-12:message/assistant:
+11:message/assistant:
     Plan checked.
-13:message/developer:
+12:message/developer:
     <scenario_instructions>scenario_prefix: B</scenario_instructions>
-14:message/user:
+13:message/user:
     Update the plan.
 
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: unavailable (items only)
 -- request 4 (items; Stored replacement before next turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -195,8 +194,8 @@ Settings: unavailable (items only)
 ## Window 3 (after request 4)
 Settings: same as window 1
 -- request 5 (turn; Unchanged policy C after compaction) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async

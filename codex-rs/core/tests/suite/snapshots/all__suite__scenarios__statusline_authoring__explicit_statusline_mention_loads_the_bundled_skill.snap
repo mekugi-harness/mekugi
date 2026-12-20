@@ -6,8 +6,8 @@ Scenario: A user requests the bundled statusline skill by name.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -56,4 +56,3 @@ Scenario: A user requests the bundled statusline skill by name.
 
 
         </mekugi-source-v1>
-09:configuration_update:reasoning={"effort":"low"}

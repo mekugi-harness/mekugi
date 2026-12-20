@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=0d970a2169b88765):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=bfa2166b3d387e9f
+  tools (4; hash=593a1d8d7442e8d9):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=741e8a49b9c9e4a3
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
     - web_search; hash=e214d4db1bc49e89
@@ -67,22 +67,21 @@ Settings:
     </environment_context>
 04:message/user:
     List available MCP resources and templates.
-05:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-06:custom_tool_call/exec:text(await tools.list_mcp_resources({}));
+05:custom_tool_call/exec:text(await tools.list_mcp_resources({}));
     text(await tools.list_mcp_resource_templates({}));
-07:custom_tool_call_output:Script completed
+06:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | {"resources":[],"deferredServers":["resources"]} | {"resourceTemplates":[],"deferredServers":["resources"]}
 -- request 3 (turn) --
-08:message/user:
+07:message/user:
     Query the deferred server by name and read its example note.
 -- request 4 (turn) --
-09:custom_tool_call/exec:text(await tools.list_mcp_resources({"server":"resources"}));
+08:custom_tool_call/exec:text(await tools.list_mcp_resources({"server":"resources"}));
     text(await tools.list_mcp_resource_templates({"server":"resources"}));
     text(await tools.read_mcp_resource({"server":"resources","uri":"memo://codex/example-note"}));
-10:custom_tool_call_output:[call c1]
+09:custom_tool_call_output:[call c1]
     Script completed
     Wall time <DURATION> seconds
     Output:

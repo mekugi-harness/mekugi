@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -145,13 +145,12 @@ Settings:
     Capabilities from the `calendar` plugin:
     - Skills from this plugin are prefixed with `calendar:`.
     Use these plugin-associated capabilities to help solve the task.
-10:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-11:message/assistant:
+10:message/assistant:
     Agenda drafted for the kickoff.
-12:message/user:
+11:message/user:
     Summarize the kickoff notes with $notes:summarize.
-13:message/assistant[2]:
+12:message/assistant[2]:
     [01] Tool context: context.attachments
     [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
         <mekugi-source-v1 bytes="181" bodies="85:180">
@@ -166,7 +165,7 @@ Settings:
 
 
         </mekugi-source-v1>
-14:message/developer:
+13:message/developer:
     Capabilities from the `notes` plugin:
     - Skills from this plugin are prefixed with `notes:`.
     Use these plugin-associated capabilities to help solve the task.
@@ -174,8 +173,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 03)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
-        - namespace/functions; hash=62acadc34e6b9deb
+00:additional_tools/developer (1; hash=6da305d7c9a16081):
+        - namespace/functions; hash=05ee612006970dcd
           - custom/exec
           - function/wait
           - function/request_user_input_async

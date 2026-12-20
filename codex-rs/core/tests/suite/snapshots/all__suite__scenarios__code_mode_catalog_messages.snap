@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=8a36b5924fd4e55e):
-    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=eac97bec4741593e
+  tools (5; hash=ea5027a23eae6178):
+    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=55d3c5494a1dbec6
     - function/wait: Catalog wait instructions: resume the yielded cell.; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=67bc0f04da3505b3
     - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
     - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
@@ -88,16 +88,15 @@ Settings:
     </environment_context>
 06:message/user:
     Start a code cell, yield its initial output, then wait for its completion.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:custom_tool_call/exec:text('started'); yield_control(); text('finished');
-09:custom_tool_call_output:Script running with cell ID 1
+07:custom_tool_call/exec:text('started'); yield_control(); text('finished');
+08:custom_tool_call_output:Script running with cell ID 1
     Wall time <DURATION> seconds
     Output:
      | started
 -- request 3 (turn) --
-10:function_call/functions.wait:{"cell_id":"1"}
-11:function_call_output:Script completed
+09:function_call/functions.wait:{"cell_id":"1"}
+10:function_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | finished

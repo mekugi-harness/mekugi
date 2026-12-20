@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=f1a2b5f4218b88eb):
-        - namespace/functions; hash=bf89332dbc517193
+00:additional_tools/developer (1; hash=3ddceb85a55da561):
+        - namespace/functions; hash=d8cc11cf8e0300f1
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -44,22 +44,21 @@ Settings:
     <MULTI_AGENT_MODE>
 06:message/user:
     Ask a worker to check the release, then finish your turn.
-07:configuration_update:reasoning={"effort":"medium"}
 -- request 2 (turn) --
-08:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check whether the release is ready.","task_name":"worker"}
-09:function_call_output:{"task_name":"/root/worker"}
+07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check whether the release is ready.","task_name":"worker"}
+08:function_call_output:{"task_name":"/root/worker"}
 -- request 3 (turn) --
-10:message/assistant:
+09:message/assistant:
     I have delegated the release check.
-11:agent_message
+10:agent_message
 
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=a1d6437876d21ad6):
-        - namespace/functions; hash=069236e658c14b72
+01:additional_tools/developer (1; hash=32b783881b242654):
+        - namespace/functions; hash=87e3e8c4b109c3d8
           - custom/exec
           - function/wait
           - function/new_context
@@ -84,10 +83,9 @@ Settings: same as window 1
 06:message/developer:
     <MULTI_AGENT_MODE>
 07:agent_message
-08:configuration_update:reasoning={"effort":"medium"}
 -- request 5 (turn) --
-09:function_call/check_release:{}
-10:function_call_output:All release checks passed.
+08:function_call/check_release:{}
+09:function_call_output:All release checks passed.
 
 Woken parent mailbox:
 [
