@@ -395,6 +395,17 @@ def _run_nextest_with_runtime_env(
         )
 
 
+def _stage_binaries(source: Path, output: Path, binaries: list[tuple[str, str]]) -> None:
+    # Copy both before publishing. Replacing each file works even when the
+    # previous executable is read-only or running.
+    with tempfile.TemporaryDirectory(dir=output) as directory:
+        stage = Path(directory)
+        for _, binary in binaries:
+            shutil.copy2(source / binary, stage / binary)
+        for _, binary in binaries:
+            (stage / binary).replace(output / binary)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "build", "test", "package", "nextest", "clippy"))
@@ -628,8 +639,7 @@ def main():
         run(cargo, env, extra_configs=release_configs)
 
         output.mkdir(parents=True, exist_ok=True)
-        for _, binary in binaries:
-            shutil.copy2(target_dir / profile_dir / binary, output / binary)
+        _stage_binaries(target_dir / profile_dir, output, binaries)
         shutil.copy2(RUST / "models-manager/models.json", output / "mekugi-models.json")
         if expected_identity is not None:
             try:

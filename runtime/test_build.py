@@ -263,6 +263,32 @@ class CargoEnvironmentTests(unittest.TestCase):
 
 
 class NativeRunnerTests(unittest.TestCase):
+    def test_replace_read_only_binaries_after_both_copies_succeed(self):
+        binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            output = source / "output"
+            output.mkdir()
+            for _, name in binaries:
+                (output / name).write_text("old")
+                (output / name).chmod(0o555)
+            server, host = (name for _, name in binaries)
+            (source / server).write_text("new server")
+            (source / server).chmod(0o555)
+            with self.assertRaises(FileNotFoundError):
+                build._stage_binaries(source, output, binaries)
+            self.assertEqual({p.name: p.read_text() for p in output.iterdir()}, {server: "old", host: "old"})
+
+            (source / host).write_text("new host")
+            (source / host).chmod(0o555)
+            with (output / server).open() as old_server, (output / host).open() as old_host:
+                build._stage_binaries(source, output, binaries)
+                self.assertEqual((old_server.read(), old_host.read()), ("old", "old"))
+            for _, name in binaries:
+                self.assertEqual((output / name).read_bytes(), (source / name).read_bytes())
+                self.assertEqual((output / name).stat().st_mode & 0o777, 0o555)
+
+
     def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, nextest=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -324,7 +350,7 @@ class NativeRunnerTests(unittest.TestCase):
                 patch.object(build.subprocess, "check_output", side_effect=compiler_or_metadata),
                 patch.object(v8, "resolve_codex_v8_cargo_env", create=True, return_value={"RUSTY_V8_ARCHIVE": "pinned-v8"}) as resolve_v8,
                 patch.object(build, "run") as run,
-                patch.object(build.shutil, "copy2") as copy,
+                patch.object(build.shutil, "copy2", side_effect=lambda src, dst: dst.touch()) as copy,
                 patch.object(build.shutil, "which", return_value="/usr/bin/cargo-nextest" if nextest else None),
                 patch.object(build.tarfile, "open"),
             ):
