@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
@@ -32,9 +33,8 @@ func (c *directNativeConnection) refreshInputHistory(ctx context.Context, thread
 	c.publishLocked()
 }
 
-func (c *directNativeConnection) saveInputHistory(ctx context.Context, text string) error {
-	c.mu.Lock()
-	thread := c.mainThread
-	c.mu.Unlock()
+func (c *directNativeConnection) saveInputHistory(ctx context.Context, thread, text string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
 	return c.wire.Call(ctx, "thread/inputHistory/append", map[string]string{"threadId": thread, "text": text}, nil)
 }

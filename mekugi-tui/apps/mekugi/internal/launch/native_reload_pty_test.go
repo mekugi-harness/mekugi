@@ -92,53 +92,7 @@ func TestReloadPTY(t *testing.T) {
 	cmd.Dir = home
 	cmd.Env = []string{"MEKUGI_RELOAD_PTY_TEST=1", "TERM=xterm-256color", "HOME=" + home, "CODEX_HOME=" + home,
 		"TMPDIR=" + home, "XDG_CONFIG_HOME=" + home, "XDG_STATE_HOME=" + home}
-	size := &pty.Winsize{Cols: 120, Rows: 30}
-	terminal, err := pty.StartWithSize(cmd, size)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer terminal.Close()
-	defer func() {
-		cancel()
-		if cmd.ProcessState == nil {
-			_ = cmd.Wait()
-		}
-	}()
-	screen := vt.NewEmulator(int(size.Cols), int(size.Rows))
-	stop := startEmulatorReplies(terminal, screen)
-	defer stop()
-	chunks := readPTYChunks(ctx, terminal, 32768, 16)
-	var output bytes.Buffer
-	send := func(keys string) {
-		t.Helper()
-		if _, err := io.WriteString(terminal, keys); err != nil {
-			t.Fatal(err)
-		}
-	}
-	await := func(needle string) string {
-		t.Helper()
-		for {
-			select {
-			case chunk, ok := <-chunks:
-				if !ok {
-					t.Fatalf("PTY closed before %q:\n%s", needle, ansi.Strip(output.String()))
-				}
-				output.Write(chunk)
-				if _, err := screen.Write(chunk); err != nil {
-					t.Fatal(err)
-				}
-				shown := screen.String()
-				if needle != "Reconnecting" && strings.Contains(shown, "Reconnecting") {
-					continue
-				}
-				if strings.Contains(shown, needle) || (strings.HasPrefix(needle, "replacement pid") && strings.Contains(output.String(), needle)) {
-					return shown
-				}
-			case <-ctx.Done():
-				t.Fatalf("waiting for %q:\n%s\n%s", needle, screen.String(), ansi.Strip(output.String()))
-			}
-		}
-	}
+	output, chunks, send, await := startNativePTY(t, ctx, cancel, cmd)
 	reload := func(keys, needle string) string {
 		t.Helper()
 		output.Reset()
@@ -154,18 +108,6 @@ func TestReloadPTY(t *testing.T) {
 		}
 		return shown
 	}
-	click := func(shown, label string) {
-		t.Helper()
-		for y, line := range strings.Split(shown, "\n") {
-			if left, _, ok := strings.Cut(line, label); ok && (label != "One-off" || strings.Contains(left, "Main")) {
-				x := ansi.StringWidth(left) + 2
-				send(fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x, y+1, x, y+1))
-				return
-			}
-		}
-		t.Fatalf("missing %q:\n%s", label, shown)
-	}
-
 	await("thr-prior transcript")
 	send("/resume Reload target\r")
 	await("Main transcript")
@@ -184,7 +126,7 @@ func TestReloadPTY(t *testing.T) {
 	await("Reconnecting")
 	await("parked 主!")
 	send("\x023")
-	click(await("second"), "second")
+	clickNativeTab(t, send, await("second"), "second")
 	await("thr-child transcript")
 	reload("\x02r\x02R", "thr-child transcript")
 	server.send(t, map[string]any{"jsonrpc": "2.0", "method": "item/completed", "params": jsontext.Value(`{"threadId":"thr-child","turnId":"child-turn","item":{"id":"followup","type":"agentMessage","text":"Live child update"}}`)})
@@ -192,7 +134,7 @@ func TestReloadPTY(t *testing.T) {
 	send("\x021")
 	await("parked 主!")
 	send("X")
-	click(await("parked 主X!"), "One-off")
+	clickNativeTab(t, send, await("parked 主X!"), "One-off")
 	if shown := await("parked side"); strings.Contains(shown, "Hidden fork history") {
 		t.Fatalf("One-off exposed Main's history:\n%s", shown)
 	}
@@ -207,7 +149,7 @@ func TestReloadPTY(t *testing.T) {
 		t.Fatalf("reload command became a draft:\n%s", shown)
 	}
 	send("parked main")
-	click(await("parked main"), "One-off")
+	clickNativeTab(t, send, await("parked main"), "One-off")
 	await("parked sideY")
 	send("\x03")
 	await("Draft cleared")
@@ -240,7 +182,7 @@ func TestReloadPTY(t *testing.T) {
 	defer server.mu.Unlock()
 	for method, want := range map[string]int{
 		"thread/fork": 1, "turn/start": 1, "turn/steer": 0, "turn/interrupt": 0, "thread/queue/add": 0,
-		"thread/archive": 0, "thread/inputHistory/append": 0,
+		"thread/archive": 0, "thread/inputHistory/append": 1,
 	} {
 		if got := len(server.params[method]); got != want {
 			t.Errorf("%s called %d times, want %d: %s", method, got, want, server.params[method])
@@ -251,4 +193,70 @@ func TestReloadPTY(t *testing.T) {
 			t.Fatalf("reload environment leaked into thread/resume")
 		}
 	}
+}
+
+func startNativePTY(t *testing.T, ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd) (*bytes.Buffer, <-chan []byte, func(string), func(string) string) {
+	t.Helper()
+	size := &pty.Winsize{Cols: 120, Rows: 30}
+	terminal, err := pty.StartWithSize(cmd, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { terminal.Close() })
+	t.Cleanup(func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	})
+	screen := vt.NewEmulator(int(size.Cols), int(size.Rows))
+	stop := startEmulatorReplies(terminal, screen)
+	t.Cleanup(stop)
+	chunks := readPTYChunks(ctx, terminal, 32768, 16)
+	output := new(bytes.Buffer)
+	send := func(keys string) {
+		t.Helper()
+		if _, err := io.WriteString(terminal, keys); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await := func(needle string) string {
+		t.Helper()
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					t.Fatalf("PTY closed before %q:\n%s", needle, ansi.Strip(output.String()))
+				}
+				output.Write(chunk)
+				if _, err := screen.Write(chunk); err != nil {
+					t.Fatal(err)
+				}
+				shown := screen.String()
+				if needle != "Reconnecting" && strings.Contains(shown, "Reconnecting") {
+					continue
+				}
+				if strings.Contains(shown, needle) || (strings.HasPrefix(needle, "replacement pid") || strings.HasPrefix(needle, "7501;")) && strings.Contains(output.String(), needle) {
+					return shown
+				}
+			case <-ctx.Done():
+				t.Fatalf("waiting for %q:\n%s\n%s", needle, screen.String(), ansi.Strip(output.String()))
+			}
+		}
+	}
+
+	return output, chunks, send, await
+}
+
+func clickNativeTab(t *testing.T, send func(string), shown, label string) {
+	t.Helper()
+	t.Helper()
+	for y, line := range strings.Split(shown, "\n") {
+		if left, _, ok := strings.Cut(line, label); ok && (label != "One-off" || strings.Contains(left, "Main")) {
+			x := ansi.StringWidth(left) + 2
+			send(fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x, y+1, x, y+1))
+			return
+		}
+	}
+	t.Fatalf("missing %q:\n%s", label, shown)
 }

@@ -872,11 +872,15 @@ func (c *directNativeConnection) Close() error {
 }
 
 func (c *directNativeConnection) finish(err error) {
+	// Next drains frames before the exit signal. Stop publishing now, but
+	// leave the wire open for the terminal's final draft and preference RPCs.
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
 	select {
 	case c.errCh <- err:
 	default:
 	}
-	_ = c.Close()
 }
 
 func (c *directNativeConnection) eventLoop(pending []appserver.Message) {

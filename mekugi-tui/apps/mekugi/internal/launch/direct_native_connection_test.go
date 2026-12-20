@@ -741,6 +741,7 @@ func TestDirectNativeConnectionEndToEnd(t *testing.T) {
 	approveResp := string(mock.responses[`"req-approve-1"`])
 	permResp := string(mock.responses[`"req-perm-1"`])
 	secretResp := string(mock.responses[`"req-secret-1"`])
+	history := slices.Clone(mock.params["thread/inputHistory/append"])
 	secretDeclineResp := string(mock.responses[`"req-secret-2"`])
 	steerParams := slices.Clone(mock.params["turn/steer"])
 	queueParams := slices.Clone(mock.params["thread/queue/add"])
@@ -765,6 +766,9 @@ func TestDirectNativeConnectionEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(secretResp, `"decision":"provide"`) || !strings.Contains(secretResp, `"secret":"topsecret"`) {
 		t.Fatalf("unexpected secret response: %s", secretResp)
+	}
+	if len(history) != 2 || !strings.Contains(string(history[0]), "steer [Image 1] this") || !strings.Contains(string(history[1]), queueDraft.Text) {
+		t.Fatalf("expected only Main steer and queue text in history: %s", history)
 	}
 	if !strings.Contains(secretDeclineResp, `"decision":"decline"`) {
 		t.Fatalf("unexpected declined secret response: %s", secretDeclineResp)

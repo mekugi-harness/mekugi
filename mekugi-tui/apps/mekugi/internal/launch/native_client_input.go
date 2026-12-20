@@ -485,6 +485,11 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 		return
 	case sessionpresentation.CancelComposer:
 		if editor.Text != "" {
+			if editor == c.editors["main"] {
+				text := editor.Text
+				editor.Remember(editor.Draft)
+				c.enqueue(sessionapi.NativeOperation{SaveDraft: &text}, nil, nil)
+			}
 			_, _ = editor.Apply(composer.Action{Kind: composer.DeleteAction, End: len(editor.Text)})
 			c.notice = "Draft cleared · Ctrl+Z restores"
 			c.refresh(time.Now())

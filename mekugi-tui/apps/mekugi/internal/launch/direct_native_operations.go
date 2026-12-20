@@ -94,7 +94,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	case op.Notice != nil:
 		c.handleNotice(*op.Notice)
 	case op.SaveDraft != nil:
-		err = c.saveInputHistory(ctx, *op.SaveDraft)
+		err = c.saveInputHistory(ctx, target.Thread, *op.SaveDraft)
 	}
 	c.mu.Lock()
 	ver := sessionpresentation.Version{Attachment: c.attachID, Revision: c.revision}
@@ -178,21 +178,23 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, originMain 
 	}
 	turnID := c.activeTurnForLocked(threadID)
 	busy := turnID != ""
+	main := threadID == c.mainThread
 	c.mu.Unlock()
 	if threadID == "" {
 		return errors.New("no active thread")
 	}
 	draft := in.Draft.Trimmed()
 	input := codexbinding.Input(draft)
-	if in.Intent.Operation == sessionpresentation.QueueComposer && busy {
-		return c.wire.Call(ctx, "thread/queue/add", map[string]any{
+	var err error
+	switch {
+	case in.Intent.Operation == sessionpresentation.QueueComposer && busy:
+		err = c.wire.Call(ctx, "thread/queue/add", map[string]any{
 			"threadId":            threadID,
 			"input":               input,
 			"clientUserMessageId": rand.Text(),
 		}, nil)
-	}
-	if busy {
-		err := c.steerInput(ctx, directSteerTurnID{thread: threadID, turn: turnID},
+	case busy:
+		err = c.steerInput(ctx, directSteerTurnID{thread: threadID, turn: turnID},
 			&directSteer{clientID: rand.Text(), draft: draft}, input, nil)
 		if refusal, ok := errors.AsType[*nativeAppServerRPCError](err); ok {
 			switch refusal.Code {
@@ -200,9 +202,19 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, originMain 
 				return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: refusal.Error()}
 			}
 		}
-		return err
+	default:
+		err = c.startInputTurn(ctx, threadID, input)
 	}
-	return c.startInputTurn(ctx, threadID, input)
+	if err == nil && main && text != "" {
+		// A history failure must never turn an admitted prompt into a retry.
+		if saveErr := c.saveInputHistory(ctx, threadID, draft.Text); saveErr != nil {
+			c.mu.Lock()
+			c.setFeedbackLocked("Could not save terminal input history: "+saveErr.Error(), true)
+			c.publishLocked()
+			c.mu.Unlock()
+		}
+	}
+	return err
 }
 
 // A turn may complete before its turn/start reply reaches the client.

@@ -158,6 +158,10 @@ native session naming, and
   outcome is unknown. If recovery fails, use `--resume` to reattach to live
   work or reopen saved history.
 
+Press Up in an empty Main composer to recall text for editing. With history
+persistence enabled, new sessions using the same Codex home can recall
+sent prompts, drafts cleared with Ctrl-C, and drafts left at normal exit.
+
 Alt+Up or Shift+Left restores locally waiting input. Esc interrupts then resends only
 uncommitted steers; committed input is never resent and Tab-queued input stays queued.
 Without steers, Esc interrupts without resending. Ctrl-C clears the draft first, then

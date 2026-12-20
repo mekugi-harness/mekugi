@@ -34,6 +34,16 @@ func TestNativeUIWalkthrough(t *testing.T) {
 	}
 	defer tty.Close()
 
+	ctx, workspace := startWalkthroughServer(t, tty)
+	ui := exec.CommandContext(ctx, binary, "codex")
+	ui.Dir, ui.Stdin, ui.Stdout, ui.Stderr = workspace, tty, tty, tty
+	if err := ui.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startWalkthroughServer(t *testing.T, tty *os.File) (context.Context, string) {
+	t.Helper()
 	native, err := exec.LookPath("mekugi-app-server")
 	if err != nil {
 		t.Fatal("native runtime not found; run just build-native first")
@@ -68,7 +78,7 @@ func TestNativeUIWalkthrough(t *testing.T) {
 	routes := http.NewServeMux()
 	routes.HandleFunc("POST /v1/responses", new(walkthroughProvider).serve)
 	provider := httptest.NewServer(routes)
-	defer provider.Close()
+	t.Cleanup(provider.Close)
 	config := `model = "gpt-6-luna"
 model_provider = "preview"
 approval_policy = "never"
@@ -94,19 +104,19 @@ supports_websockets = false
 		t.Fatal(err)
 	}
 	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
+	t.Cleanup(stop)
 	server := exec.CommandContext(ctx, native, "--listen", "unix://"+socket)
 	server.Dir, server.Stderr = workspace, tty
 	server.Cancel = func() error { return server.Process.Signal(syscall.SIGTERM) }
 	server.WaitDelay = 5 * time.Second
-	defer func() {
+	t.Cleanup(func() {
 		if server.Process != nil {
 			stop()
 			if err := server.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 				t.Errorf("preview native server shutdown: %v", err)
 			}
 		}
-	}()
+	})
 	ready, cancelReady := context.WithTimeout(ctx, 10*time.Second)
 	err = server.Start()
 	for err == nil {
@@ -122,11 +132,7 @@ supports_websockets = false
 		t.Fatal(err)
 	}
 
-	ui := exec.CommandContext(ctx, binary, "codex")
-	ui.Dir, ui.Stdin, ui.Stdout, ui.Stderr = workspace, tty, tty, tty
-	if err := ui.Run(); err != nil {
-		t.Fatal(err)
-	}
+	return ctx, workspace
 }
 
 type walkthroughProvider struct {

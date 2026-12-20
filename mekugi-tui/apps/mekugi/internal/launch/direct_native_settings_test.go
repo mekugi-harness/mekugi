@@ -427,6 +427,30 @@ func TestDirectNativePresetUsesScopedRPCsAndConfirmsReplacement(t *testing.T) {
 	}
 }
 
+func TestDirectNativeHistoryTracksAdmission(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	op := sessionapi.NativeOperation{Composer: &sessionapi.NativeComposerInput{
+		Intent: sessionpresentation.ComposerIntent{Operation: sessionpresentation.SubmitComposer},
+		Draft:  composer.Draft{Text: "ordinary prompt"},
+	}}
+	f.server.mu.Lock()
+	f.server.overrides["turn/start"] = func(jsontext.Value) any { return mockRPCError("refused") }
+	f.server.mu.Unlock()
+	if _, err := f.conn.Send(f.ctx, sessionapi.NativeTarget{}, op); err == nil {
+		t.Fatal("expected refusal")
+	}
+	f.server.mu.Lock()
+	delete(f.server.overrides, "turn/start")
+	f.server.overrides["thread/inputHistory/append"] = func(jsontext.Value) any { return mockRPCError("disk full") }
+	f.server.mu.Unlock()
+	f.send(op)
+	f.server.mu.Lock()
+	defer f.server.mu.Unlock()
+	if n := len(f.server.params["thread/inputHistory/append"]); n != 1 {
+		t.Fatalf("two submissions, one accepted, got %d history writes", n)
+	}
+}
+
 func TestDirectNativeSaveDraftIsUpHistoryOnNextAttachment(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "history.sock")
 	server := startMockNativeAppServer(t, socket)

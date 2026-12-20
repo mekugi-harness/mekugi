@@ -86,7 +86,10 @@ func (r *nativeClientRuntime) drainKeys(keys <-chan byte, now time.Time) {
 
 func nativeCallLane(operation sessionapi.NativeOperation) int {
 	switch {
-	case operation.Answers != nil || operation.Command != nil && *operation.Command == "/quit" || operation.Composer != nil && !strings.HasPrefix(strings.TrimSpace(operation.Composer.Draft.Text), "/"):
+	// Serialize draft saves with submissions and quit, including back-to-back Ctrl+C.
+	case operation.SaveDraft != nil, operation.Answers != nil,
+		operation.Command != nil && *operation.Command == "/quit",
+		operation.Composer != nil && !strings.HasPrefix(strings.TrimSpace(operation.Composer.Draft.Text), "/"):
 		return nativeInputCall
 	case operation.Output != nil:
 		return nativeObservationCall

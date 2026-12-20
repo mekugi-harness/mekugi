@@ -112,6 +112,37 @@ func TestNativeQuitCheckFailed(t *testing.T) {
 	}
 }
 
+func TestNativeDetachStopsFramesBeforeFlushing(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID != "" })
+	f.runningDelegate()
+	f.send(f.quitKeys(ev, "/quit\r"))
+	menu := f.awaitMenu(sessionpresentation.MenuExit)
+	result, err := f.conn.Send(f.ctx, menu.Target(), f.quitKeys(menu, "\r"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Background work can still emit notifications while the UI drains.
+	f.conn.handleServerMessage(appserver.Message{
+		Method: "thread/name/updated",
+		Params: jsontext.Value(`{"threadId":"thr-main","threadName":"Late title"}`),
+	})
+	for {
+		frame, err := f.conn.Next()
+		if err != nil {
+			if exit, ok := errors.AsType[*sessionapi.NativeExit](err); !ok || exit.Code != 0 {
+				t.Fatalf("detach: %v", err)
+			}
+			break
+		}
+		if frame.Frame.View.Version.Revision > result.Version.Revision {
+			t.Fatal("received a new frame after detach")
+		}
+	}
+	draft := "parked Main text"
+	f.send(sessionapi.NativeOperation{SaveDraft: &draft})
+}
+
 func TestNativeQuitRejectsPreviousStop(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID != "" })

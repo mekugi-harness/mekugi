@@ -142,6 +142,11 @@ func TestNativeAsyncQuestionInteraction(t *testing.T) {
 	key("\r")
 	sendAnswers()
 	checkInput("turn/start", "", `<question_answers>[{"id":"q9","other":"Check the edge case"}]</question_answers>`)
+	f.server.mu.Lock()
+	defer f.server.mu.Unlock()
+	if len(f.server.params["thread/inputHistory/append"]) != 0 {
+		t.Fatal("question reply saved to history")
+	}
 }
 
 func TestUISnapshotNativeAsyncQuestionTranscript(t *testing.T) {
