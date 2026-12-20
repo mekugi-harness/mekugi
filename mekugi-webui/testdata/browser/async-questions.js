@@ -49,7 +49,7 @@ async (page) => {
           {
             label: "Stable",
             description: "Only supported builds",
-            preview: "The stable update has no pre-release features.",
+            preview: { kind: "text", text: "The stable update has no pre-release features." },
             recommended: true,
           },
           { label: "Preview", recommended: false },
