@@ -187,6 +187,9 @@ fn content_item(item: grpc::ContentItem) -> Result<FunctionCallOutputContentItem
         grpc::content_item::Item::Audio(audio) => Ok(FunctionCallOutputContentItem::InputAudio {
             audio_url: audio.audio_url,
         }),
+        grpc::content_item::Item::Figure(figure) => {
+            Ok(FunctionCallOutputContentItem::InputFigure { json: figure.json })
+        }
     }
 }
 

@@ -133,6 +133,205 @@ pub(super) fn audio_callback(
     retval.set(v8::undefined(scope).into());
 }
 
+const INVALID_FIGURE: &str = "Invalid figure. Use text(figure.help()).";
+const FIGURE_TOO_LARGE: &str = "figure.payload exceeds 65536 bytes";
+
+struct FigurePrototypes<'s> {
+    object: v8::Local<'s, v8::Value>,
+    array: v8::Local<'s, v8::Value>,
+}
+
+fn extract_figure_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Result<String, &'static str> {
+    let prototypes = FigurePrototypes {
+        object: v8::Object::new(scope)
+            .get_prototype(scope)
+            .ok_or(INVALID_FIGURE)?,
+        array: v8::Array::new(scope, 0)
+            .get_prototype(scope)
+            .ok_or(INVALID_FIGURE)?,
+    };
+    let mut raw = String::new();
+    write_figure_data(scope, value, &prototypes, &mut Vec::new(), &mut raw)?;
+    Ok(raw)
+}
+
+/// Read only own data descriptors. JSON.stringify sees primitives only, so
+/// neither accessors nor author serialization hooks can run during extraction.
+fn write_figure_data<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+    prototypes: &FigurePrototypes<'s>,
+    ancestors: &mut Vec<v8::Local<'s, v8::Value>>,
+    raw: &mut String,
+) -> Result<(), &'static str> {
+    use codex_code_mode_protocol::MAX_FIGURE_JSON_BYTES as LIMIT;
+    if raw.len() >= LIMIT {
+        return Err(FIGURE_TOO_LARGE);
+    }
+    if ancestors.len() > codex_code_mode_protocol::figure_contract::MAX_DEPTH
+        || value.is_proxy()
+        || value.is_function()
+    {
+        return Err(INVALID_FIGURE);
+    }
+    if !value.is_object() {
+        if ancestors.is_empty()
+            || !(value.is_null()
+                || value.is_boolean()
+                || value.is_string()
+                || (value.is_number() && value.number_value(scope).is_some_and(f64::is_finite)))
+        {
+            return Err(INVALID_FIGURE);
+        }
+        if let Ok(string) = v8::Local::<v8::String>::try_from(value)
+            && string.length() > LIMIT - raw.len()
+        {
+            return Err(FIGURE_TOO_LARGE);
+        }
+        raw.push_str(
+            &v8::json::stringify(scope, value)
+                .ok_or(INVALID_FIGURE)?
+                .to_rust_string_lossy(scope),
+        );
+        return Ok(());
+    }
+    if ancestors.iter().any(|parent| parent.strict_equals(value))
+        || value.is_arguments_object()
+        || value.is_module_namespace_object()
+        || value.is_array_buffer_view()
+        || value.is_array_buffer()
+        || value.is_shared_array_buffer()
+        || value.is_date()
+        || value.is_map()
+        || value.is_set()
+        || value.is_promise()
+        || value.is_native_error()
+        || value.is_number_object()
+        || value.is_boolean_object()
+        || value.is_string_object()
+        || value.is_big_int_object()
+        || value.is_symbol_object()
+    {
+        return Err(INVALID_FIGURE);
+    }
+    let object = v8::Local::<v8::Object>::try_from(value).map_err(|_| INVALID_FIGURE)?;
+    let proto = object.get_prototype(scope).ok_or(INVALID_FIGURE)?;
+    let plain = prototypes.object;
+    let array = v8::Local::<v8::Array>::try_from(value).ok();
+    if let Some(array) = array {
+        if ancestors.is_empty() || !proto.strict_equals(prototypes.array) {
+            return Err(INVALID_FIGURE);
+        }
+        if array.length() as usize > (LIMIT - raw.len()) / 2 {
+            return Err(FIGURE_TOO_LARGE);
+        }
+        // Do not follow a modified Array.prototype into a proxy.
+        let prototype = v8::Local::<v8::Object>::try_from(proto).map_err(|_| INVALID_FIGURE)?;
+        if !prototype
+            .get_prototype(scope)
+            .is_some_and(|p| p.strict_equals(plain))
+        {
+            return Err(INVALID_FIGURE);
+        }
+    } else if !proto.is_null() && !proto.strict_equals(plain) {
+        return Err(INVALID_FIGURE);
+    }
+    let hook = v8::String::new(scope, "toJSON").ok_or(INVALID_FIGURE)?;
+    if object.has(scope, hook.into()) != Some(false) {
+        return Err(INVALID_FIGURE);
+    }
+    let keys = object
+        .get_own_property_names(
+            scope,
+            v8::GetPropertyNamesArgs {
+                property_filter: v8::PropertyFilter::ALL_PROPERTIES,
+                key_conversion: v8::KeyConversionMode::ConvertToString,
+                ..Default::default()
+            },
+        )
+        .ok_or(INVALID_FIGURE)?;
+    let count = array.map_or_else(|| keys.length(), |a| a.length());
+    if count as usize > (LIMIT - raw.len()) / 2 || (array.is_some() && keys.length() != count + 1) {
+        return Err(INVALID_FIGURE);
+    }
+    let data = v8::String::new(scope, "value").ok_or(INVALID_FIGURE)?;
+    ancestors.push(value);
+    raw.push(if array.is_some() { '[' } else { '{' });
+    for index in 0..count {
+        if index != 0 {
+            raw.push(',');
+        }
+        let key = keys.get_index(scope, index).ok_or(INVALID_FIGURE)?;
+        let name = v8::Local::<v8::String>::try_from(key).map_err(|_| INVALID_FIGURE)?;
+        if array.is_some() {
+            if name.length() > 10 || name.to_rust_string_lossy(scope) != index.to_string() {
+                return Err(INVALID_FIGURE);
+            }
+        } else {
+            write_figure_data(scope, key, prototypes, ancestors, raw)?;
+            raw.push(':');
+        }
+        let descriptor = object
+            .get_own_property_descriptor(scope, name.into())
+            .ok_or(INVALID_FIGURE)?;
+        let descriptor =
+            v8::Local::<v8::Object>::try_from(descriptor).map_err(|_| INVALID_FIGURE)?;
+        if descriptor.has_own_property(scope, data.into()) != Some(true) {
+            return Err(INVALID_FIGURE);
+        }
+        let child = descriptor.get(scope, data.into()).ok_or(INVALID_FIGURE)?;
+        write_figure_data(scope, child, prototypes, ancestors, raw)?;
+    }
+    ancestors.pop();
+    raw.push(if array.is_some() { ']' } else { '}' });
+    Ok(())
+}
+
+pub(super) fn figure_help_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+) {
+    let kind = if args.length() == 0 {
+        None
+    } else {
+        Some(
+            v8::Local::<v8::String>::try_from(args.get(0))
+                .ok()
+                .filter(|s| s.length() <= 16)
+                .map(|s| s.to_rust_string_lossy(scope))
+                .unwrap_or_default(),
+        )
+    };
+    let help = codex_code_mode_protocol::figure_help(kind.as_deref());
+    if let Some(value) = v8::String::new(scope, &help) {
+        retval.set(value.into());
+    }
+}
+
+pub(super) fn figure_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+) {
+    let root = v8::Local::new(scope, args.get(0));
+    let json = match extract_figure_data(scope, root)
+        .map_err(str::to_owned)
+        .and_then(|raw| codex_code_mode_protocol::validate_figure_json(&raw))
+    {
+        Ok(json) => json,
+        Err(error_text) => {
+            throw_type_error(scope, &error_text);
+            return;
+        }
+    };
+    emit_output_item(scope, OutputItem::InputFigure { json });
+    retval.set(v8::undefined(scope).into());
+}
+
 pub(super) fn image_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,

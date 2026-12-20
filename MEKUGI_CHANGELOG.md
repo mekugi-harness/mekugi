@@ -178,6 +178,21 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
+- Code Mode preserves v1 tables, bars, trends and diagrams. Version 2 adds
+  typed cells, grouped and signed bars, styled diagrams, cards with static
+  thumbnails, metrics, ratings, status, steps, timelines and PR snapshots.
+  Native validation freezes links, measurement interpretations and counts.
+  A v2 report combines plain text and up to eight figures in at most 12
+  blocks. It retains one function call output and emits one receipt.
+  `figure.help()` lists available types. Passing a type returns fields and
+  an example without emitting output. Original shapes default to v1.
+  HTTPS sources require v2 and are deduplicated by canonical URL.
+  Clients limited to v1 show an unsupported-version fallback for v2.
+  Each observation retains up to 16 figures and 512 KiB of normalized JSON
+  for the transcript. Raw and normalized figures each have a 64 KiB limit.
+  Models receive budgeted type-only receipts and a single loss count when
+  figures or receipts are omitted. Accessors and custom serializers fail.
+
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode

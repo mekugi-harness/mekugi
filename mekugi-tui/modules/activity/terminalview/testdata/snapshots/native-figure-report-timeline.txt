@@ -1,0 +1,13 @@
+Release decision
+Build and review
+Elapsed: 0 min → 10 min
+│ 9 min · Approved
+Build · passed: 0 min →
+6 min (6 min)
+Review · blocked: 2 min
+→ 6 min (4 min)
+Review · passed: 6 min →
+9 min (3 min)
+
+Review waited four
+minutes for the build.

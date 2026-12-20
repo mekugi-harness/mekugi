@@ -27,6 +27,7 @@ func (b Value) DirectoryDeletion() bool {
 // Values contain source text and bounded output facts, not renderer state or
 // handles into the attached output owner.
 type Value struct {
+	Figure           *Figure                      `json:",omitzero"`
 	CompactionMethod observation.CompactionMethod `json:"-"`
 	UserShell        bool
 	GroupHeader      string
@@ -336,4 +337,25 @@ func (b Value) EditVerb() string {
 		return "Moved"
 	}
 	return "Edited"
+}
+
+type FigureSource struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// Figure retains immutable, width-independent data for transcript reflow.
+type Figure struct {
+	Kind, Frozen, Fallback string
+	Sources                []FigureSource
+	Heading, Note          string
+	Bars                   []FigureBar
+	Lines                  []string
+	Columns                []string
+	Rows                   [][]string
+}
+
+type FigureBar struct {
+	Label, Text string
+	Value       float64
 }

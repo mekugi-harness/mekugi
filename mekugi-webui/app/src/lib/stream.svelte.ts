@@ -468,6 +468,17 @@ export function itemToEntry(
             : [{ kind: "op", verb: "Attachment unavailable", failed: true }],
         };
       }
+      if (
+        item.namespace === "functions" &&
+        item.name === "figure" &&
+        item.id.startsWith("code-mode-figure:")
+      ) {
+        return {
+          ...base,
+          kind: "figure",
+          text: typeof item.output === "string" ? item.output : "",
+        };
+      }
       // Other function outputs are model context, except the canonical exec diagnostic.
       if (
         item.namespace !== "functions" ||

@@ -1,0 +1,32 @@
+76 columns
+Changes
+Cost  -6.1 % favorable
+█████████████████████████████████████│
+Time  2 % unfavorable
+                                     │████████████
+Size  0 %
+                                     │
+56 columns
+Changes
+Cost  -6.1 % favorable
+███████████████████████████│
+Time  2 % unfavorable
+                           │█████████
+Size  0 %
+                           │
+40 columns
+Changes
+Cost  -6.1 % favorable
+███████████████████│
+Time  2 % unfavorable
+                   │██████
+Size  0 %
+                   │
+24 columns
+Changes
+Cost  -6.1 % favorable
+███████████│
+Time  2 % unfavorable
+           │████
+Size  0 %
+           │

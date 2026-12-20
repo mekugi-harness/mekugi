@@ -44,6 +44,7 @@ impl RetainedItem {
         let payload = match &mut item {
             OutputItem::InputImage { image_url, .. } => image_url,
             OutputItem::InputAudio { audio_url } => audio_url,
+            OutputItem::InputFigure { json } => json,
             OutputItem::InputText { text } if text.len() > MAX_OUTPUT_BYTES => {
                 // Eviction copies only the head and suffix that can survive.
                 return Self::Content(item);
@@ -86,7 +87,11 @@ impl RetainedItem {
         match self {
             Self::Content(OutputItem::InputText { text }) => text.len(),
             Self::Partial(text) => text.bytes,
-            Self::Content(OutputItem::InputImage { .. } | OutputItem::InputAudio { .. })
+            Self::Content(
+                OutputItem::InputImage { .. }
+                | OutputItem::InputAudio { .. }
+                | OutputItem::InputFigure { .. },
+            )
             | Self::Gap(_) => 0,
         }
     }
@@ -100,6 +105,7 @@ impl RetainedItem {
             }
             Self::Content(OutputItem::InputImage { .. }) => loss.image_items = 1,
             Self::Content(OutputItem::InputAudio { .. }) => loss.audio_items = 1,
+            Self::Content(OutputItem::InputFigure { .. }) => loss.figure_items = 1,
             Self::Partial(text) => {
                 loss.text_bytes = text.omitted.saturating_add(text.bytes as u64);
                 loss.text_items = 1;
@@ -173,6 +179,7 @@ pub(crate) struct BoundedOutput {
 struct MediaBytes {
     images: usize,
     audio: usize,
+    figures: codex_code_mode_protocol::host::FigureAdmission,
 }
 
 impl MediaBytes {
@@ -197,6 +204,16 @@ impl MediaBytes {
                     ..OutputOmission::default()
                 },
             ),
+            OutputItem::InputFigure { json } => {
+                return self
+                    .figures
+                    .admit(json)
+                    .then_some(())
+                    .ok_or(OutputOmission {
+                        figure_items: 1,
+                        ..OutputOmission::default()
+                    });
+            }
         };
         if len > limit - *used {
             return Err(omission);
@@ -416,6 +433,9 @@ impl HeadTailOutput {
                 }
                 RetainedItem::Content(OutputItem::InputAudio { audio_url }) => {
                     media.audio -= audio_url.len();
+                }
+                RetainedItem::Content(OutputItem::InputFigure { json }) => {
+                    media.figures.release(json);
                 }
                 _ => {}
             }

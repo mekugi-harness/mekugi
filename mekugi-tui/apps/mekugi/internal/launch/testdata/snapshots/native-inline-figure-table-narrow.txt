@@ -1,0 +1,5 @@
+"Deployments             "
+"#1                      "
+"Region: Taipei          "
+"Before: 12              "
+"After: 9                "

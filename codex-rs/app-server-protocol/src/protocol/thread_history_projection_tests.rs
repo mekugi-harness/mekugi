@@ -866,3 +866,82 @@ fn item_completed(thread_id: ThreadId, turn_id: &str, item: TurnItem) -> Rollout
         completed_at_ms: 123,
     }))
 }
+
+#[test]
+fn rich_figures_keep_order_across_live_resumed_and_paged_threads() {
+    use crate::protocol::thread_history::build_turns_from_rollout_items;
+    use codex_protocol::items::FunctionCallOutputItem;
+
+    let main = ThreadId::new();
+    let mut parent = Vec::new();
+    for (id, turn, root) in [
+        (main, "main", None),
+        (ThreadId::new(), "delegate", Some("main")),
+        (ThreadId::new(), "fork", None),
+    ] {
+        // A fork replays its inherited prefix with the original thread ID.
+        let mut records = if turn == "fork" {
+            parent.clone()
+        } else {
+            Vec::new()
+        };
+        records.push(RolloutItem::EventMsg(EventMsg::TurnStarted(
+            TurnStartedEvent {
+                turn_attribution: None,
+                turn_id: turn.into(),
+                root_turn_id: root.map(str::to_owned),
+                trace_id: None,
+                started_at: Some(1),
+                model_context_window: None,
+            },
+        )));
+        for (index,json) in [
+            r#"{"version":2,"type":"report","title":"CI","blocks":[{"type":"heading","text":"Frozen"},{"type":"metrics","title":"Time","items":[{"label":"Build","value":3,"interpretation":"neutral"}]},{"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]]}]}"#,
+            r#"{"version":2,"type":"pr","title":"Ship","repo":"a/b","number":4,"state":"open","url":"https://example.org/4","observedAt":42}"#,
+        ].into_iter().enumerate() {
+            records.push(item_completed(id,turn,TurnItem::FunctionCallOutput(FunctionCallOutputItem::code_mode_figure(turn,index,json.into()))));
+        }
+        records.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
+            TurnCompleteEvent {
+                root_turn_id: root.map(str::to_owned),
+                turn_id: turn.into(),
+                last_agent_message: None,
+                error: None,
+                started_at: Some(1),
+                completed_at: Some(2),
+                duration_ms: Some(1000),
+                time_to_first_token_ms: None,
+            },
+        )));
+        let mut live = ThreadHistoryBuilder::new();
+        let mut paged = ThreadHistoryBuilder::new();
+        for record in &records {
+            let RolloutItem::EventMsg(event) = record else {
+                unreachable!()
+            };
+            live.handle_event(event);
+            paged.handle_live_paginated_event(event);
+        }
+        let saved: Vec<RolloutItem> =
+            serde_json::from_slice(&serde_json::to_vec(&records).unwrap()).unwrap();
+        let resumed = build_turns_from_rollout_items(&saved);
+        assert_eq!(live.finish(), resumed);
+        assert_eq!(paged.finish(), resumed);
+        let items: Vec<_> = resumed
+            .iter()
+            .flat_map(|t| t.items.iter().map(|item| (t.id.clone(), item.clone())))
+            .collect();
+        assert_eq!(items.len(), if turn == "fork" { 4 } else { 2 });
+        assert_eq!(
+            saved
+                .into_iter()
+                .flat_map(|record| project(record).changed_items)
+                .map(|c| (c.turn_id, c.item))
+                .collect::<Vec<_>>(),
+            items
+        );
+        if id == main {
+            parent = records;
+        }
+    }
+}

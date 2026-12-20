@@ -46,9 +46,15 @@ pub(crate) fn render_output_with_spill(
     max_output_tokens: Option<usize>,
     spill_dir: Option<&Path>,
 ) -> Vec<OutputItem> {
-    let CollectedOutput { items, gaps } = output;
+    let CollectedOutput { items, mut gaps } = output;
+    let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
+    gaps.retain_mut(|gap| {
+        receipts.discard(std::mem::take(&mut gap.omitted.figure_items));
+        gap.omitted != OutputOmission::default()
+    });
     let mut boundaries: Vec<_> = gaps.iter().map(|gap| gap.boundary).collect();
     let mut content = Vec::with_capacity(items.len());
+    let mut figures = Vec::new();
     for item in items {
         match item {
             OutputItem::InputText { text } => {
@@ -68,12 +74,27 @@ pub(crate) fn render_output_with_spill(
             OutputItem::InputAudio { audio_url } => {
                 content.push(FunctionCallOutputContentItem::inline_audio(audio_url));
             }
+            OutputItem::InputFigure { json } => {
+                receipts.record(content.len());
+                content.push(FunctionCallOutputContentItem::InputText {
+                    text: codex_code_mode_protocol::format_figure_receipt(&json),
+                });
+                figures.push(OutputItem::InputFigure { json });
+            }
         }
     }
     let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
     // Core budgets mixed output in order. Keep that policy even if the
     // collector removed every image or audio item in the observation.
-    let formatted = if gaps
+    let formatted = if !receipts.is_empty() {
+        receipts.render(
+            content,
+            max_tokens,
+            estimate_tool_audio_tokens_without_cache,
+            &mut boundaries,
+            spill_dir,
+        )
+    } else if gaps
         .iter()
         .any(|gap| gap.omitted.image_items > 0 || gap.omitted.audio_items > 0)
     {
@@ -93,7 +114,9 @@ pub(crate) fn render_output_with_spill(
             spill_dir,
         )
     };
-    insert_loss_notices(formatted, boundaries, gaps)
+    let mut rendered = insert_loss_notices(formatted, boundaries, gaps);
+    rendered.extend(figures);
+    rendered
 }
 
 fn insert_loss_notices(

@@ -213,3 +213,46 @@ func TestSelectionTargetRetainsPaintedCommandOutput(t *testing.T) {
 		t.Fatalf("click lost combined output target: %+v", released.Target)
 	}
 }
+
+func TestWrappedCardLinkSelection(t *testing.T) {
+	const link = "https://example.org/docs/long/path/to/a/release?os=linux#part"
+	const item = `{"title":"Recorder","links":[{"label":"Docs","url":"` + link + `"}]}`
+	for _, tc := range []struct {
+		name, items          string
+		width, column, cells int
+	}{
+		{"single", item, 24, 0, 24},
+		{"left", item + "," + item, 56, 0, 26},
+		{"right", item + "," + item, 56, 29, 26},
+		{"neighbor", item + `,{"title":"Studio","headline":"Offline","description":"Local recording"}`, 56, 0, 26},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &activitypresentation.Figure{Kind: "cards", Heading: "Tools", Frozen: `{"layout":"compare","items":[` + tc.items + `]}`}
+			p := activityui.Painter{CopySource: true}
+			rows := p.Block(activityui.Block{Figure: f}, tc.width)
+			surface := Surface{Rect: Rect{W: tc.width, H: len(rows)}, Rows: rows, CopySource: make([][]terminalui.CopySpan, len(rows))}
+			first := -1
+			for i, row := range rows {
+				rows[i], surface.CopySource[i] = terminalui.ExtractCopy(row)
+				if strings.HasPrefix(ansi.Strip(ansi.Cut(rows[i], tc.column, tc.column+tc.cells)), "https://") {
+					first = i
+				}
+			}
+			if first < 0 {
+				t.Fatal(rows)
+			}
+			selection := NewSelection(surface, tc.column, first)
+			selection.Move(tc.column+(len(link)-1)%tc.cells, first+(len(link)-1)/tc.cells, true)
+			if got := selection.Text(); got != link {
+				t.Fatalf("copied %q, want %q", got, link)
+			}
+			if tc.name == "neighbor" {
+				selection = NewSelection(surface, 29, first)
+				selection.Move(55, first, true)
+				if got := selection.Text(); got != "Local recording" {
+					t.Fatalf("neighbor copied %q", got)
+				}
+			}
+		})
+	}
+}

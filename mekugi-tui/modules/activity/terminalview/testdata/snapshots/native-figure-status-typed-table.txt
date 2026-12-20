@@ -1,0 +1,5 @@
+└ CI matrix
+  | Job     | Result    | Change           | Logs                       |
+  |---------|-----------|------------------|----------------------------|
+  | [Linux] | ✓ passed  | -9 s (favorable) | Run https://example.org/42 |
+  | macOS   | ◐ running | 0                | null                       |

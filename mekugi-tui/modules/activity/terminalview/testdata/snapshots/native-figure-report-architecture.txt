@@ -1,0 +1,12 @@
+Tracing the upload
+Audio pipeline
+Recorder
+  → Decoder
+    → Archive
+
+Reproduce the delay
+1. Capture a sample
+Record ten seconds of speech.
+↓
+2. Measure decoding
+  time decode sample.wav

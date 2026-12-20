@@ -615,7 +615,11 @@ fn handle_runtime_response(
             ..
         } => (content_items, error_text),
     };
-    let mut content_items = into_function_call_output_content_items(content_items);
+    let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
+    let mut content_items = into_function_call_output_content_items(
+        content_items,
+        (output_truncation == CodeModeOutputTruncation::Client).then_some(&mut receipts),
+    );
     sanitize_image_detail_items(supports_original, &mut content_items);
     let success = error_text.is_none();
     if output_truncation == CodeModeOutputTruncation::Client {
@@ -627,8 +631,12 @@ fn handle_runtime_response(
                 text: format!("Script error:\n{error_text}"),
             });
         }
-        content_items =
-            truncate_code_mode_result(content_items, max_output_tokens, truncated_output_dir);
+        content_items = truncate_code_mode_result(
+            content_items,
+            receipts,
+            max_output_tokens,
+            truncated_output_dir,
+        );
     } else if let Some(text) = fs_receipt {
         let item = FunctionCallOutputContentItem::InputText { text };
         let pos = error_text.is_some().then(|| {
@@ -653,6 +661,47 @@ fn handle_runtime_response(
     )
 }
 
+/// Persist validated inline figures as transcript items without bloating model context.
+async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
+    let content_items = match response {
+        RuntimeResponse::Yielded { content_items, .. }
+        | RuntimeResponse::Terminated { content_items, .. }
+        | RuntimeResponse::Result { content_items, .. } => content_items,
+    };
+    let mut admission = codex_code_mode::host::FigureAdmission::default();
+    let mut index = 0;
+    for item in content_items {
+        let codex_code_mode::FunctionCallOutputContentItem::InputFigure { json } = item else {
+            continue;
+        };
+        if !admission.admit(json) {
+            continue;
+        }
+        exec.session
+            .send_event(
+                &exec.turn,
+                codex_protocol::protocol::EventMsg::ItemCompleted(
+                    codex_protocol::protocol::ItemCompletedEvent {
+                        thread_id: exec.session.thread_id,
+                        turn_id: exec.turn.sub_id.clone(),
+                        item: codex_protocol::items::TurnItem::FunctionCallOutput(
+                            codex_protocol::items::FunctionCallOutputItem::code_mode_figure(
+                                call_id,
+                                index,
+                                json.clone(),
+                            ),
+                        ),
+                        content_token_count: None,
+                        started_at_ms: None,
+                        completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                    },
+                ),
+            )
+            .await;
+        index += 1;
+    }
+}
+
 fn format_script_status(response: &RuntimeResponse) -> String {
     match response {
         RuntimeResponse::Yielded { cell_id, .. } => {
@@ -671,10 +720,20 @@ fn format_script_status(response: &RuntimeResponse) -> String {
 
 fn truncate_code_mode_result(
     items: Vec<FunctionCallOutputContentItem>,
+    receipts: codex_utils_output_truncation::FigureReceipts,
     max_output_tokens: Option<usize>,
     truncated_output_dir: Option<&Path>,
 ) -> Vec<FunctionCallOutputContentItem> {
     let max_output_tokens = resolve_max_tokens(max_output_tokens);
+    if !receipts.is_empty() {
+        return receipts.render(
+            items,
+            max_output_tokens,
+            estimate_tool_audio_tokens_without_cache,
+            &mut [],
+            truncated_output_dir,
+        );
+    }
     let policy = TruncationPolicy::Tokens(max_output_tokens);
     formatted_truncate_function_output_items_with_spill(
         items,
@@ -903,7 +962,12 @@ mod tests {
         }];
 
         assert_eq!(
-            truncate_code_mode_result(items, Some(5), /*truncated_output_dir*/ None),
+            truncate_code_mode_result(
+                items,
+                Default::default(),
+                Some(5),
+                /*truncated_output_dir*/ None
+            ),
             vec![FunctionCallOutputContentItem::InputText {
                 text: concat!(
                     "Warning: truncated output (original token count: 10)\n",
@@ -923,10 +987,64 @@ mod tests {
         ))];
 
         assert_eq!(
-            truncate_code_mode_result(items, Some(5), /*truncated_output_dir*/ None),
+            truncate_code_mode_result(
+                items,
+                Default::default(),
+                Some(5),
+                /*truncated_output_dir*/ None
+            ),
             vec![FunctionCallOutputContentItem::InputText {
                 text: "[omitted 1 audio items ...]".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn client_figure_receipts_never_spill_or_match_authored_text() {
+        use codex_code_mode::FunctionCallOutputContentItem as Item;
+        let figure = Item::InputFigure {
+            json: r#"{"type":"table","title":"private","columns":["x"],"rows":[[1]]}"#.into(),
+        };
+        for (budget, omitted) in [(0, 16), (4, 16), (5, 15)] {
+            let dir = tempfile::tempdir().expect("spill directory");
+            let mut items = vec![figure.clone(); 18];
+            items.push(Item::InputText {
+                text: "[figure: table]".into(),
+            });
+            let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
+            let content =
+                super::into_function_call_output_content_items(items, Some(&mut receipts));
+            let result =
+                truncate_code_mode_result(content, receipts, Some(budget), Some(dir.path()));
+            let texts: Vec<_> = result
+                .iter()
+                .map(|item| match item {
+                    FunctionCallOutputContentItem::InputText { text } => text.as_str(),
+                    _ => panic!("unexpected item"),
+                })
+                .collect();
+            assert_eq!(
+                texts.last().copied(),
+                Some(format!("[figures omitted: 2, receipts omitted: {omitted}]").as_str())
+            );
+            if budget == 4 {
+                assert_eq!(
+                    texts,
+                    vec![
+                        "[figure: table]",
+                        "[figures omitted: 2, receipts omitted: 16]"
+                    ]
+                );
+            } else {
+                let spills = std::fs::read_dir(dir.path())
+                    .expect("read directory")
+                    .map(|file| {
+                        std::fs::read_to_string(file.expect("spill").path()).expect("read spill")
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(spills, vec!["[figure: table]"]);
+                assert_eq!(texts.len(), if budget == 5 { 3 } else { 2 });
+            }
+        }
     }
 }

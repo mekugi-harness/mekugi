@@ -1,0 +1,15 @@
+Release review
+The patch passed validation. Merge after
+the release freeze.
+
+Cache parsed headers
+studio/audio #42 · open
+Review: approved
+✓ 1/1 passed
+✓ passed  Linux build
+Observed 2026-12-19 11:00:00 UTC
+PR
+https://github.com/studio/audio/pull/42
+
+Verification
+✓ passed  Linux build

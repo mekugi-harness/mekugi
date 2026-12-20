@@ -8,6 +8,7 @@
   import { outputLanguage } from "./highlight";
   import { failed, isUser, reasoningBody } from "./kinds";
   import Markdown from "./Markdown.svelte";
+  import FigureView from "./FigureView.svelte";
   import { inline, referenceContext } from "./markdown";
   import { observeOverflow } from "./overflow";
   import type { Entry, Value } from "./protocol";
@@ -372,6 +373,8 @@
             /></Message.Content
           >
         </Message.Root>
+      {:else if entry.kind === "figure"}
+        <FigureView raw={entry.text ?? ""} />
       {:else if entry.kind === "reasoning"}
         {#if reasoning.length > 1}
           <Reasoning

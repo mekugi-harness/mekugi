@@ -1,0 +1,9 @@
+└ Keep retries within the request deadline
+  orbit/client #42 · closed · sam
+  fix/deadline → main
+  Files 2 · +16 -0 · Commits 1
+  Unresolved threads: 0
+  Checks unknown
+  Commit ab12cde
+  Observed 2026-01-01 00:00:00 UTC
+  PR https://github.com/orbit/client/pull/42

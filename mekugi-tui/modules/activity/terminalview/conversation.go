@@ -749,7 +749,11 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 				}
 			}
 		}
-		out.hang(gutter, gutter, p.Markdown(entry.Text, width-2, false))
+		if len(blocks) > 0 && blocks[0].Figure != nil {
+			out.hang(gutter, gutter, p.Block(blocks[0], width-2))
+		} else {
+			out.hang(gutter, gutter, p.Markdown(entry.Text, width-2, false))
+		}
 	default:
 		v.agentItem(&out, entry, blocks, first, width, thread)
 		if len(blocks) > 1 && blocks[1].AttachmentID != "" {

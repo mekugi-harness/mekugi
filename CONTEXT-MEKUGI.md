@@ -51,6 +51,19 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 | `connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
 | `terminalsession` | Terminal attachment, input precedence, geometry, frozen selection, detached views, and frame delivery |
 
+## Figure owners
+
+- `codex-rs/code-mode-protocol/src/figure.rs` dispatches admission.
+  `figure/` owns v1 shapes, shared normalization, discovery and families.
+  The Code Mode runtime installs `figure.help` beside the output callback.
+- Terminal projection starts in `modules/activity/presentation/figure.go`.
+  `modules/activity/terminalview/figure*.go` draws at the available width.
+- In `mekugi-webui/app/src/lib/`, `figure.ts` and `FigureView.svelte` route
+  frozen data to `figures/<family>/`. Family changes own their entrypoints.
+  Reports reuse the leaf views with the inherited v2 schema.
+- [Figures and reports](docs/guide/sessions.md#figures-and-reports) covers
+  composition, discovery and replay.
+
 ## Key non-obvious boundaries
 
 Go owner paths below are relative to `mekugi-tui/`; shared contracts are at root.

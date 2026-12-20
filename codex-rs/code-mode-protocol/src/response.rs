@@ -17,4 +17,7 @@ pub enum FunctionCallOutputContentItem {
     InputAudio {
         audio_url: String,
     },
+    InputFigure {
+        json: String,
+    },
 }

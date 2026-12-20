@@ -1,0 +1,353 @@
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::collections::VecDeque;
+
+use super::common::MAX_DETAIL_CHARS;
+use super::common::MAX_ID_CHARS;
+use super::common::MAX_LABEL_CHARS;
+use super::common::MAX_NOTE_CHARS;
+use super::common::MAX_TITLE_CHARS;
+use super::common::MAX_UNIT_CHARS;
+use super::common::check_text;
+
+const MAX_TABLE_COLUMNS: usize = 16;
+const MAX_TABLE_ROWS: usize = 256;
+const MAX_BAR_ITEMS: usize = 64;
+const MAX_TREND_LABELS: usize = 64;
+const MAX_TREND_SERIES: usize = 8;
+const MAX_DIAGRAM_NODES: usize = 24;
+const MAX_DIAGRAM_EDGES: usize = 48;
+
+fn default_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FigureSpec {
+    Table(TableFigure),
+    Bar(BarFigure),
+    Trend(TrendFigure),
+    Diagram(DiagramFigure),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TableFigure {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<TableCell>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum TableCell {
+    String(String),
+    Number(f64),
+    Bool(bool),
+    Null,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BarFigure {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub items: Vec<BarItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BarItem {
+    pub label: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrendFigure {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub labels: Vec<String>,
+    pub series: Vec<TrendSeries>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrendSeries {
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DiagramFigure {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub nodes: Vec<DiagramNode>,
+    pub edges: Vec<DiagramEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DiagramNode {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DiagramEdge {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn check_common(
+    version: u32,
+    title: &str,
+    unit: Option<&str>,
+    note: Option<&str>,
+) -> Result<(), String> {
+    if !matches!(version, 1 | 2) {
+        return Err("figure.version must be 1 or 2".into());
+    }
+    check_text("title", title, MAX_TITLE_CHARS, true)?;
+    if let Some(unit) = unit {
+        check_text("unit", unit, MAX_UNIT_CHARS, false)?;
+    }
+    if let Some(note) = note {
+        check_text("note", note, MAX_NOTE_CHARS, false)?;
+    }
+    Ok(())
+}
+
+pub(super) fn normalize(value: serde_json::Value) -> Result<FigureSpec, String> {
+    let spec = serde_json::from_value(value).map_err(|_| super::INVALID.to_owned())?;
+    validate_figure_spec(&spec)?;
+    Ok(spec)
+}
+
+fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
+    if diagram.nodes.is_empty() || diagram.nodes.len() > MAX_DIAGRAM_NODES {
+        return Err(format!(
+            "figure.nodes must contain 1..={MAX_DIAGRAM_NODES} nodes"
+        ));
+    }
+    if diagram.edges.len() > MAX_DIAGRAM_EDGES {
+        return Err(format!(
+            "figure.edges must contain at most {MAX_DIAGRAM_EDGES} edges"
+        ));
+    }
+    let mut index_by_id: HashMap<&str, usize> = HashMap::with_capacity(diagram.nodes.len());
+    for (idx, node) in diagram.nodes.iter().enumerate() {
+        check_text(&format!("nodes[{idx}].id"), &node.id, MAX_ID_CHARS, true)?;
+        check_text(
+            &format!("nodes[{idx}].label"),
+            &node.label,
+            MAX_LABEL_CHARS,
+            true,
+        )?;
+        if let Some(detail) = node.detail.as_deref() {
+            check_text(
+                &format!("nodes[{idx}].detail"),
+                detail,
+                MAX_DETAIL_CHARS,
+                false,
+            )?;
+        }
+        if index_by_id.insert(node.id.as_str(), idx).is_some() {
+            return Err(format!("figure.nodes[{idx}].id must be unique"));
+        }
+    }
+    let mut indegree = vec![0usize; diagram.nodes.len()];
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); diagram.nodes.len()];
+    for (idx, edge) in diagram.edges.iter().enumerate() {
+        let Some(&from) = index_by_id.get(edge.from.as_str()) else {
+            return Err(format!(
+                "figure.edges[{idx}].from must reference an existing node"
+            ));
+        };
+        let Some(&to) = index_by_id.get(edge.to.as_str()) else {
+            return Err(format!(
+                "figure.edges[{idx}].to must reference an existing node"
+            ));
+        };
+        if from == to {
+            return Err(format!("figure.edges[{idx}] cannot self-loop"));
+        }
+        if let Some(label) = edge.label.as_deref() {
+            let limit = if diagram.version == 1 {
+                MAX_ID_CHARS
+            } else {
+                MAX_LABEL_CHARS
+            };
+            check_text(&format!("edges[{idx}].label"), label, limit, false)?;
+        }
+        adj[from].push(to);
+        indegree[to] += 1;
+    }
+    let mut queue: VecDeque<usize> = indegree
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &deg)| (deg == 0).then_some(idx))
+        .collect();
+    let mut visited = 0usize;
+    while let Some(u) = queue.pop_front() {
+        visited += 1;
+        for &v in &adj[u] {
+            indegree[v] -= 1;
+            if indegree[v] == 0 {
+                queue.push_back(v);
+            }
+        }
+    }
+    if visited != diagram.nodes.len() {
+        return Err("figure.edges must form an acyclic directed graph".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_figure_spec(spec: &FigureSpec) -> Result<(), String> {
+    match spec {
+        FigureSpec::Table(table) => {
+            check_common(
+                table.version,
+                &table.title,
+                table.unit.as_deref(),
+                table.note.as_deref(),
+            )?;
+            if table.columns.is_empty() || table.columns.len() > MAX_TABLE_COLUMNS {
+                return Err(format!(
+                    "figure.columns must contain 1..={MAX_TABLE_COLUMNS} items"
+                ));
+            }
+            for (idx, col) in table.columns.iter().enumerate() {
+                check_text(&format!("columns[{idx}]"), col, MAX_LABEL_CHARS, true)?;
+            }
+            if table.rows.is_empty() || table.rows.len() > MAX_TABLE_ROWS {
+                return Err(format!(
+                    "figure.rows must contain 1..={MAX_TABLE_ROWS} rows"
+                ));
+            }
+            let width = table.columns.len();
+            for (r, row) in table.rows.iter().enumerate() {
+                if row.len() != width {
+                    return Err(format!(
+                        "figure.rows[{r}] has {} cells, expected {width}",
+                        row.len()
+                    ));
+                }
+                for (c, cell) in row.iter().enumerate() {
+                    if let TableCell::Number(n) = cell
+                        && !n.is_finite()
+                    {
+                        return Err(format!("figure.rows[{r}][{c}] must be a finite number"));
+                    }
+                }
+            }
+        }
+        FigureSpec::Bar(bar) => {
+            check_common(
+                bar.version,
+                &bar.title,
+                bar.unit.as_deref(),
+                bar.note.as_deref(),
+            )?;
+            if bar.items.is_empty() || bar.items.len() > MAX_BAR_ITEMS {
+                return Err(format!(
+                    "figure.items must contain 1..={MAX_BAR_ITEMS} items"
+                ));
+            }
+            for (idx, item) in bar.items.iter().enumerate() {
+                check_text(
+                    &format!("items[{idx}].label"),
+                    &item.label,
+                    MAX_LABEL_CHARS,
+                    true,
+                )?;
+                if !item.value.is_finite() {
+                    return Err(format!("figure.items[{idx}].value must be a finite number"));
+                }
+            }
+        }
+        FigureSpec::Trend(trend) => {
+            check_common(
+                trend.version,
+                &trend.title,
+                trend.unit.as_deref(),
+                trend.note.as_deref(),
+            )?;
+            if trend.labels.is_empty() || trend.labels.len() > MAX_TREND_LABELS {
+                return Err(format!(
+                    "figure.labels must contain 1..={MAX_TREND_LABELS} items"
+                ));
+            }
+            for (idx, label) in trend.labels.iter().enumerate() {
+                check_text(&format!("labels[{idx}]"), label, MAX_LABEL_CHARS, true)?;
+            }
+            if trend.series.is_empty() || trend.series.len() > MAX_TREND_SERIES {
+                return Err(format!(
+                    "figure.series must contain 1..={MAX_TREND_SERIES} series"
+                ));
+            }
+            let expected = trend.labels.len();
+            for (s, series) in trend.series.iter().enumerate() {
+                check_text(
+                    &format!("series[{s}].name"),
+                    &series.name,
+                    MAX_LABEL_CHARS,
+                    true,
+                )?;
+                if series.values.len() != expected {
+                    return Err(format!(
+                        "figure.series[{s}].values has {} items, expected {expected}",
+                        series.values.len()
+                    ));
+                }
+                for (i, val) in series.values.iter().enumerate() {
+                    if !val.is_finite() {
+                        return Err(format!(
+                            "figure.series[{s}].values[{i}] must be a finite number"
+                        ));
+                    }
+                }
+            }
+        }
+        FigureSpec::Diagram(diagram) => {
+            check_common(
+                diagram.version,
+                &diagram.title,
+                diagram.unit.as_deref(),
+                diagram.note.as_deref(),
+            )?;
+            validate_diagram_dag(diagram)?;
+        }
+    }
+    Ok(())
+}

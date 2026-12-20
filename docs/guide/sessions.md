@@ -114,3 +114,43 @@ from **Context compacted** in the transcript. See the
 [compaction contract](../reference/agent-guidance.md#compaction-context) (note that stock
 Codex startup still reads a caller-configured `experimental_compact_prompt_file` even though native
 reset ignores it).
+
+## Figures and reports
+
+Ask for a report when you want a conclusion beside the evidence. For
+example, ask “Compare build times, show the checks and include the pull
+request as it looks now.” Mekugi saves the figures with the conversation.
+Reopening a report shows the recorded values. Follow a source link or ask
+for another check to see what changed.
+
+The browser shows interactive figures. The terminal wraps the same data
+to fit the pane and uses text for dense charts and image descriptions.
+Opening a saved report never runs the original JavaScript or fetches
+remote images, checks or reviews.
+
+In Code Mode, use `text(figure.help())` for the index and
+`text(figure.help("pr"))` for fields and an example. Use `shared` for
+common limits and sources. A report combines up to 12 blocks, including
+at most eight figures. Give each figure its own title. Blocks inherit
+version 2, so omit their version and keep reports at the top level.
+
+```js
+figure({
+  type: "report",
+  title: "Build comparison",
+  blocks: [
+    { type: "heading", text: "Linux" },
+    { type: "text", text: "The build finished in eight seconds." },
+    {
+      type: "metrics",
+      title: "Elapsed time",
+      items: [{ label: "Build", value: 8, unit: "s" }],
+    },
+  ],
+})
+```
+
+Headings and text are plain text. Each can contain up to 2,000 characters.
+The authored and saved JSON must each fit in 64 KiB. The model receives
+one `[figure: report]` receipt for the report. Include any values needed
+for further reasoning in a separate tool result.

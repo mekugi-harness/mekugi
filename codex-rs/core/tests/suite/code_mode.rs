@@ -5451,6 +5451,7 @@ async fn code_mode_wait_can_terminate_and_continue(
         r#"// @exec: {{"max_output_tokens": 100}}
 text("phase 1");
 yield_control();
+figure({{type:"table",title:"private",columns:["x"],rows:[[1]]}});
 text("0123456789012345678901234567890123456789");
 {termination_wait}
 text("phase 2");
@@ -5493,7 +5494,7 @@ text("phase 2");
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
                     "terminate": true,
-                    "max_tokens": 5,
+                    "max_tokens": 10,
                 }))?,
             ),
             ev_completed("resp-3"),
@@ -5513,7 +5514,8 @@ text("phase 2");
 
     let second_request = second_completion.single_request();
     let second_items = function_tool_output_items(&second_request, "call-2");
-    assert_eq!(second_items.len(), 2);
+    assert_eq!(second_items.len(), 3);
+    assert_eq!(text_item(&second_items, 1), "[figure: table]");
     assert_regex_match(
         concat!(
             r"(?s)\A",
@@ -5522,8 +5524,8 @@ text("phase 2");
         text_item(&second_items, /*index*/ 0),
     );
     assert_spilled_output(
-        text_item(&second_items, /*index*/ 1),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
+        text_item(&second_items, /*index*/ 2),
+        "0123456789…5 tokens truncated…0123456789",
     );
 
     responses::mount_sse_once(
@@ -9465,5 +9467,202 @@ await new Promise(() => {});
     }
     test.codex.shutdown_and_wait().await?;
     server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_rejection_is_pure_and_bounded() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (_test, follow_up) = run_code_mode_turn(
+        &server,
+        "Check figures",
+        r#"
+const spec = {type:"table",title:"private",columns:["x"],rows:[[1]]};
+figure(spec);
+let calls = 0;
+const trap = () => { calls++; return spec; };
+const cyclic = {...spec};
+cyclic.rows = [cyclic];
+for (const value of [
+  JSON.stringify(spec), null, [], trap, new Proxy(spec,{ownKeys:trap,get:trap}),
+  {...spec,get title(){return trap()}}, {...spec,toJSON:trap}, cyclic,
+  {...spec,rows:new Array(4294967295)}, {...spec,rows:[[1,,2]]},
+  {...spec,rows:[[Infinity]]}, {...spec,rows:[[NaN]]}, {...spec,rows:[[trap]]},
+  {...spec,rows:[[undefined]]}, {...spec,rows:[[Symbol()]]}, {...spec,rows:[[1n]]},
+  {...spec,title:"https://private.example/".repeat(5000)},
+  {...spec,type:"data:private;base64,AAAA"}
+]) {
+  try { figure(value); } catch (e) {
+    if (typeof e !== "string" || !e || e.length > 80 || e.includes("private")) {
+      throw Error("unexpected figure diagnostic");
+    }
+    continue;
+  }
+  throw Error("accepted invalid figure");
+}
+text(String(calls));
+figure(spec);
+"#,
+    )
+    .await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert_eq!(items.len(), 4, "{items:?}");
+    assert_eq!(text_item(&items, 1), "[figure: table]");
+    assert_eq!(text_item(&items, 2), "0");
+    assert_eq!(text_item(&items, 3), "[figure: table]");
+    Ok(())
+}
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_receipts_reset_after_yield(disabled: &'static [Feature]) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let mut builder = code_mode_test_builder(disabled);
+    let test = builder.build_with_auto_env(&server).await?;
+    let code = r#"// @exec: {"max_output_tokens":7}
+const spec = {type:"table",title:"private",columns:["x"],rows:[[1]]};
+text("A"); figure(spec); text("B"); figure(spec);
+yield_control();
+figure({type:"bar",title:"secret",items:[{label:"x",value:1}]});
+"#;
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_custom_tool_call("call-1", "exec", code),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let follow = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "waiting"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+    test.submit_turn("emit figures").await?;
+    let first = custom_tool_output_items(&follow.single_request(), "call-1");
+    assert_eq!(first.len(), 5, "{first:?}");
+    assert_eq!(text_item(&first, 1), "A");
+    assert_eq!(text_item(&first, 2), "[figure: table]");
+    assert_eq!(text_item(&first, 3), "B");
+    assert_eq!(
+        text_item(&first, 4),
+        "[figures omitted: 0, receipts omitted: 1]"
+    );
+    let cell_id = extract_running_cell_id(text_item(&first, 0));
+    let wait = responses::mount_function_call_agent_response(
+        &server,
+        "call-2",
+        &serde_json::json!({"cell_id":cell_id, "max_tokens":5}).to_string(),
+        "wait",
+    )
+    .await;
+    test.submit_turn("wait for remaining figures").await?;
+    let second = function_tool_output_items(&wait.completion.single_request(), "call-2");
+    assert_eq!(second.len(), 2, "{second:?}");
+    assert_eq!(text_item(&second, 1), "[figure: bar]");
+    Ok(())
+}
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_preserves_json_fields(disabled: &'static [Feature]) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (_test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Emit a table and a command result",
+        r#"// @exec: {"max_output_tokens":120}
+figure({type:"table",title:"private",columns:["x"],rows:[[1]]});
+text({output:"B".repeat(5000),exit_code:1,command:"echo " + "p".repeat(275)});
+"#,
+        code_mode_test_builder(disabled),
+    )
+    .await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(text_item(&items, 1), "[figure: table]");
+    let result: Value = serde_json::from_str(text_item(&items, 2))?;
+    assert_eq!(result["exit_code"], 1);
+    assert_eq!(result["command"], format!("echo {}", "p".repeat(275)));
+    assert!(
+        result["output"]
+            .as_str()
+            .expect("output")
+            .contains("tokens truncated")
+    );
+    Ok(())
+}
+
+#[test_case(&[]; "server")]
+#[test_case(&[Feature::CodeModeHostOutputTruncation]; "client")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_figure_report_replay_is_inert(disabled: &'static [Feature]) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let initial = code_mode_test_builder(disabled).build(&server).await?;
+    let marker = initial.workspace_path("report-runs");
+    std::fs::write(&marker, "0")?;
+    let code = format!(
+        r#"
+const path = {};
+const runs = Number(await fs.readFile(path,"utf8")) + 1;
+await fs.writeFile(path,String(runs));
+figure({{type:"report",title:["Frozen","evidence"].join(" "),blocks:[
+  {{type:"metrics",title:"Invocations",items:[{{label:"Runs",value:runs}}]}},
+  {{type:"status",title:"Validation",items:[{{label:"Build",state:"passed"}}]}}
+]}});
+"#,
+        serde_json::to_string(&marker)?
+    );
+    let follow = mount_code_mode_turn(&server, &code).await;
+    initial.submit_turn("Produce the report").await?;
+    let first = follow.single_request();
+    let items = custom_tool_output_items(&first, "call-1");
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(text_item(&items, 1), "[figure: report]");
+    assert!(text_item(&items, 2).contains("report-runs"));
+    assert_eq!(std::fs::read_to_string(&marker)?, "1");
+    let path = initial.codex.rollout_path().expect("saved report");
+    let resumed = code_mode_test_builder(disabled)
+        .restart(&server, &initial)
+        .await?;
+    let (records, _, _) = RolloutRecorder::load_rollout_items(&path).await?;
+    let mut reports = Vec::new();
+    for record in records {
+        if let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = record
+            && let TurnItem::FunctionCallOutput(output) = event.item
+            && output.name == "figure"
+            && let FunctionCallOutputBody::Text(raw) = output.output
+        {
+            reports.push(serde_json::from_str::<Value>(&raw)?);
+        }
+    }
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["title"], "Frozen evidence");
+    assert_eq!(reports[0]["blocks"][1]["counts"]["passed"], 1);
+    let next = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-2", "ok"),
+            ev_completed("resp-3"),
+        ]),
+    )
+    .await;
+    resumed.submit_turn("Continue").await?;
+    for request in [first, next.single_request()] {
+        let body = request.body_json().to_string();
+        assert!(body.contains("[figure: report]"));
+        assert!(!body.contains("Frozen evidence"));
+        assert!(!body.contains("code-mode-figure:call-1"));
+    }
+    assert_eq!(std::fs::read_to_string(marker)?, "1");
     Ok(())
 }

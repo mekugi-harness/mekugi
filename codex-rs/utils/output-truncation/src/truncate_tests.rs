@@ -1068,3 +1068,46 @@ fn formatted_output_at_token_boundaries_shifts_boundaries_past_header_when_strip
     );
     assert_eq!(&text[boundaries[0].text_offset..], body_tail);
 }
+
+#[test]
+fn figure_receipts_charge_before_json_and_count_later_omissions() {
+    let envelope = serde_json::json!({
+        "output": "B".repeat(5000),
+        "exit_code": 1,
+        "command": format!("echo {}", "p".repeat(275)),
+    });
+    let mut receipts = crate::FigureReceipts::default();
+    receipts.record(0);
+    receipts.record(2);
+    let items = receipts.render(
+        vec![
+            text("[figure: table]"),
+            text(&envelope.to_string()),
+            text("[figure: bar]"),
+        ],
+        120,
+        |_| 0,
+        &mut [],
+        None,
+    );
+    let [
+        receipt,
+        FunctionCallOutputContentItem::InputText { text: body },
+        notice,
+    ] = items.as_slice()
+    else {
+        panic!("unexpected output: {items:?}");
+    };
+    assert_eq!(receipt, &text("[figure: table]"));
+    assert_eq!(notice, &text("[figures omitted: 0, receipts omitted: 1]"));
+    assert!(approx_token_count(body) <= 115);
+    let parsed: serde_json::Value = serde_json::from_str(body).expect("valid JSON envelope");
+    assert_eq!(parsed["exit_code"], envelope["exit_code"]);
+    assert_eq!(parsed["command"], envelope["command"]);
+    assert!(
+        parsed["output"]
+            .as_str()
+            .expect("output")
+            .contains("tokens truncated")
+    );
+}

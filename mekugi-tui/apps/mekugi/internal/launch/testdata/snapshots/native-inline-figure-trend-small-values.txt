@@ -1,0 +1,8 @@
+"Latency                                                                     "
+"Interactive trend chart available in WebUI.                                 "
+"- API: 0.001 -> 0.003 (min 0.001, max 0.003)                                "
+"| Point | API   |                                                           "
+"|-------|-------|                                                           "
+"| Mon   | 0.001 |                                                           "
+"| Tue   | 0.002 |                                                           "
+"| Wed   | 0.003 |                                                           "

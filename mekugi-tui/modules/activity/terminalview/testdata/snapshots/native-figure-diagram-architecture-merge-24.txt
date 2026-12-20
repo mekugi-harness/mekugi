@@ -1,0 +1,5 @@
+"Event architecture      "
+"Queue → (batch) Store   "
+"Webhook → (live) Store  "
+"Store: Deduplicate      "
+"incoming events         "
