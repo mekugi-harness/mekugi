@@ -32,7 +32,12 @@ impl Overlay {
                     }
                 }
             }
-            AgentFsOp::WriteFile { path, data, flag } => {
+            AgentFsOp::WriteFile {
+                path,
+                data,
+                flag,
+                mode,
+            } => {
                 let exclusive = *flag == AgentFsWriteFlag::Wx;
                 let (target, node) = self.resolve(path, !exclusive).await?;
                 if exclusive && node.facts.kind != Kind::Missing {
@@ -42,7 +47,7 @@ impl Overlay {
                     return Err(Stop::Unavailable);
                 }
                 let before = self
-                    .replace_file(&target, node, data.as_bytes().into(), None)
+                    .replace_file(&target, node, data.as_bytes().into(), *mode)
                     .await?;
                 if partial {
                     self.last_write = Some((target, before));

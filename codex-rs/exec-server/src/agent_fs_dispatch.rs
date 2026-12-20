@@ -296,9 +296,14 @@ async fn stream_helper(
                 .await?;
             }
         }
-        AgentFsOp::WriteFile { path, data, flag } if call.stream_write && data.is_empty() => {
+        AgentFsOp::WriteFile {
+            path,
+            data,
+            flag,
+            mode,
+        } if call.stream_write && data.is_empty() => {
             let file = tokio::task::spawn_blocking(move || {
-                crate::agent_fs_ops::open_write(cwd.as_path(), &path, flag)
+                crate::agent_fs_ops::open_write(cwd.as_path(), &path, flag, mode)
             })
             .await
             .map_err(io::Error::other)??;

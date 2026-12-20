@@ -113,3 +113,71 @@ fn mkdir_applies_mode_when_provided() -> anyhow::Result<()> {
     assert_eq!(mode, 0o700);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir()?;
+    let created = temp.path().join("secret");
+    execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "secret".to_string(),
+            data: "initial".to_string(),
+            flag: AgentFsWriteFlag::W,
+            mode: Some(0o600),
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(fs::read_to_string(&created)?, "initial");
+    assert_eq!(fs::metadata(&created)?.permissions().mode() & 0o777, 0o600);
+
+    // Overwriting with an explicit mode updates permissions.
+    execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "secret".to_string(),
+            data: "updated".to_string(),
+            flag: AgentFsWriteFlag::W,
+            mode: Some(0o640),
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(fs::read_to_string(&created)?, "updated");
+    assert_eq!(fs::metadata(&created)?.permissions().mode() & 0o777, 0o640);
+
+    // Overwriting without mode preserves existing permissions.
+    execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "secret".to_string(),
+            data: "preserved".to_string(),
+            flag: AgentFsWriteFlag::W,
+            mode: None,
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(fs::read_to_string(&created)?, "preserved");
+    assert_eq!(fs::metadata(&created)?.permissions().mode() & 0o777, 0o640);
+
+    // Exclusive create applies mode.
+    let exclusive = temp.path().join("exclusive");
+    execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "exclusive".to_string(),
+            data: "only-new".to_string(),
+            flag: AgentFsWriteFlag::Wx,
+            mode: Some(0o600),
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(fs::read_to_string(&exclusive)?, "only-new");
+    assert_eq!(
+        fs::metadata(&exclusive)?.permissions().mode() & 0o777,
+        0o600
+    );
+    Ok(())
+}

@@ -50,6 +50,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
             path: "data".into(),
             data: data.clone(),
             flag,
+            mode: None,
         })
     };
     match context
@@ -97,6 +98,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
                 path: "/dev/full".into(),
                 data,
                 flag: AgentFsWriteFlag::W,
+                mode: None,
             }))
             .await?;
         assert!(matches!(result, AgentFsResult::Error(error) if error.code == "ENOSPC"));
@@ -330,6 +332,7 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
             path: path.into(),
             data: contents.into(),
             flag: AgentFsWriteFlag::W,
+            mode: None,
         },
         capture_store: Some(store_dir.clone()),
         session_id,
@@ -514,6 +517,7 @@ async fn remote_journal_only_restores_its_own_observed_mutations() -> Result<()>
             path: "file".into(),
             data: "after".into(),
             flag: AgentFsWriteFlag::W,
+            mode: None,
         },
         sandbox: FileSystemSandboxContext::from_permission_profile(
             PermissionProfile::Disabled,
@@ -559,6 +563,7 @@ async fn captured_fifo_write_can_be_cancelled_without_a_peer(
             path: "pipe".into(),
             data: "waiting".into(),
             flag: AgentFsWriteFlag::W,
+            mode: None,
         },
         sandbox: FileSystemSandboxContext::from_permission_profile(
             PermissionProfile::Disabled,

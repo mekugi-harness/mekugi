@@ -124,17 +124,21 @@
     async writeFile(file, data, opts) {
       let encoding;
       let flag = "w";
+      let mode;
       if (typeof opts === "string") {
         encoding = opts;
       } else {
-        ({ encoding, flag = "w" } = options(opts, ["encoding", "flag"], true));
+        ({ encoding, flag = "w", mode } = options(opts, ["encoding", "flag", "mode"], true));
+        if (mode !== undefined) mode = fileMode(mode);
       }
       if (encoding !== undefined && encoding !== null && !isUtf8Encoding(encoding)) {
         invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
       }
       if (flag !== "w" && flag !== "wx") invalid("flag", '"w" or "wx"', "ERR_INVALID_ARG_VALUE");
       data = string(data, "data");
-      return call("writeFile", { path: path(file), data, flag });
+      const payload = { path: path(file), data, flag };
+      if (mode !== undefined) payload.mode = mode;
+      return call("writeFile", payload);
     },
     async rename(oldPath, newPath) {
       return call("rename", { oldPath: path(oldPath, "oldPath"), newPath: path(newPath, "newPath") });

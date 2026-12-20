@@ -20,23 +20,49 @@ pub(super) fn resolve(cwd: &Path, path: &str) -> PathBuf {
     }
 }
 
-pub(super) fn open_write(cwd: &Path, path: &str, flag: AgentFsWriteFlag) -> Result<File, Failure> {
+pub(super) fn open_write(
+    cwd: &Path,
+    path: &str,
+    flag: AgentFsWriteFlag,
+    mode: Option<u32>,
+) -> Result<File, Failure> {
     let mut options = OpenOptions::new();
     options.write(true);
     match flag {
         AgentFsWriteFlag::W => options.create(true).truncate(true),
         AgentFsWriteFlag::Wx => options.create_new(true),
     };
-    options
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    let file = options
         .open(resolve(cwd, path))
-        .map_err(|e| Failure::at(e, "open", Some(path), None))
+        .map_err(|e| Failure::at(e, "open", Some(path), None))?;
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        // Apply mode explicitly via fchmod so overwriting an existing file and
+        // creating under a restrictive umask both result in the requested mode.
+        file.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|e| Failure::at(e, "chmod", Some(path), None))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(file)
 }
 
 pub(crate) fn execute(cwd: &Path, op: &AgentFsOp) -> Result<Option<String>, Failure> {
     match op {
         AgentFsOp::ReadFile { .. } => unreachable!("reads are dispatched to the helper stream"),
-        AgentFsOp::WriteFile { path, data, flag } => {
-            let mut file = open_write(cwd, path, *flag)?;
+        AgentFsOp::WriteFile {
+            path,
+            data,
+            flag,
+            mode,
+        } => {
+            let mut file = open_write(cwd, path, *flag, *mode)?;
             file.write_all(data.as_bytes())
                 .map_err(|e| Failure::at(e, "write", None, None))?;
             #[cfg(unix)]

@@ -17,6 +17,8 @@ pub enum AgentFsOp {
         path: String,
         data: String,
         flag: AgentFsWriteFlag,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<u32>,
     },
     Rename {
         old_path: String,

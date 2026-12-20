@@ -1752,7 +1752,11 @@ const invalidCalls = [
   [() => fs.writeFile("file", "data", ""), "ERR_INVALID_ARG_VALUE"],
   [() => fs.writeFile("file", "data", {encoding: "hex"}), "ERR_INVALID_ARG_VALUE"],
   [() => fs.writeFile("file", "data", {encoding: 123}), "ERR_INVALID_ARG_VALUE"],
-  [() => fs.writeFile("file", "data", {encoding: "utf8", mode: 0o600}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {mode: "abc"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {mode: "0o600"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {mode: null}), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.writeFile("file", "data", {mode: -1}), "ERR_OUT_OF_RANGE"],
+  [() => fs.writeFile("file", "data", {mode: 2 ** 32}), "ERR_OUT_OF_RANGE"],
   [() => fs.writeFile("file", "data", 123), "ERR_INVALID_ARG_TYPE"],
   [() => fs.writeFile("file", "data", []), "ERR_INVALID_ARG_TYPE"],
   [() => fs.writeFile("file", 12), "ERR_INVALID_ARG_TYPE"],
@@ -1866,6 +1870,10 @@ await fs.writeFile("w6", "v", { encoding: undefined, flag: undefined });
 await fs.writeFile("w7", "v", { encoding: null });
 await fs.writeFile("w8", "v", null);
 await fs.writeFile("w9", "v", undefined);
+await fs.writeFile("w10", "v", { mode: 0o600 });
+await fs.writeFile("w11", "v", { encoding: "utf8", mode: "600" });
+await fs.writeFile("w12", "v", { mode: undefined });
+await fs.writeFile("w13", "v", { flag: "wx", mode: 0o640 });
 await fs.mkdir("d1", null);
 await fs.mkdir("d2", undefined);
 await fs.mkdir("d3", { recursive: true, mode: 0o750 });
@@ -1909,6 +1917,10 @@ await fs.rm("r1", undefined);
             serde_json::json!({ "op": "writeFile", "path": "w7", "data": "v", "flag": "w" }),
             serde_json::json!({ "op": "writeFile", "path": "w8", "data": "v", "flag": "w" }),
             serde_json::json!({ "op": "writeFile", "path": "w9", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w10", "data": "v", "flag": "w", "mode": 0o600 }),
+            serde_json::json!({ "op": "writeFile", "path": "w11", "data": "v", "flag": "w", "mode": 0o600 }),
+            serde_json::json!({ "op": "writeFile", "path": "w12", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w13", "data": "v", "flag": "wx", "mode": 0o640 }),
             serde_json::json!({ "op": "mkdir", "path": "d1", "recursive": false }),
             serde_json::json!({ "op": "mkdir", "path": "d2", "recursive": false }),
             serde_json::json!({ "op": "mkdir", "path": "d3", "recursive": true, "mode": 0o750 }),
