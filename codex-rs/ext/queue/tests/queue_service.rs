@@ -594,11 +594,11 @@ async fn interrupted_turns_pause_queued_messages_but_failed_turns_drain_them() -
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn registered_queue_lifecycle_starts_messages_in_fifo_order() -> anyhow::Result<()> {
+async fn registered_queue_lifecycle_coalesces_messages_in_fifo_order() -> anyhow::Result<()> {
     let server = start_mock_server().await;
     let responses = responses::mount_sse_sequence(
         &server,
-        ["turn-a", "turn-b", "turn-c"]
+        ["turn-a", "turn-bc"]
             .into_iter()
             .map(responses::sse_completed)
             .collect(),
@@ -623,7 +623,67 @@ async fn registered_queue_lifecycle_starts_messages_in_fifo_order() -> anyhow::R
 
     tokio::time::timeout(Duration::from_secs(10), async {
         test.submit_text_turn("A").await?;
-        for _ in 0..2 {
+        wait_for_event_match(test.codex.as_ref(), |event| {
+            matches!(event, EventMsg::TurnComplete(_)).then_some(())
+        })
+        .await;
+        anyhow::Ok(())
+    })
+    .await??;
+
+    let prompts = responses
+        .requests()
+        .into_iter()
+        .map(|request| {
+            request
+                .message_input_texts("user")
+                .pop()
+                .context("model request has no user input")
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(vec!["A", "B\nC"], prompts);
+    assert!(queue.list(thread_id).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn coalesced_queue_dispatch_stops_at_non_message_barrier() -> anyhow::Result<()> {
+    let server = start_mock_server().await;
+    let responses = responses::mount_sse_sequence(
+        &server,
+        ["turn-a", "turn-bc", "turn-de"]
+            .into_iter()
+            .map(responses::sse_completed)
+            .collect(),
+    )
+    .await;
+    let (installed, extensions) = registered_queue_extensions();
+    let test = test_codex()
+        .with_extensions(extensions)
+        .with_config(|config| config.include_environment_context = false)
+        .build_with_auto_env(&server)
+        .await?;
+    let thread_id = test.session_configured.thread_id;
+    let staging = QueuedItemService::new(
+        loaded_thread_queue(&test)?,
+        Weak::new(),
+        Arc::new(NoopExtensionEventSink),
+    );
+    for prompt in ["B", "C"] {
+        staging.enqueue(thread_id, user_input(prompt)).await?;
+    }
+    staging
+        .enqueue_shell_command(thread_id, "echo barrier".to_string())
+        .await?;
+    for prompt in ["D", "E"] {
+        staging.enqueue(thread_id, user_input(prompt)).await?;
+    }
+    let queue = install_registered_queue(&test, installed.as_ref())?;
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        test.submit_text_turn("A").await?;
+        // Turn 2: coalesced "B\nC", Turn 3: shell command, Turn 4: coalesced "D\nE".
+        for _ in 0..3 {
             wait_for_event_match(test.codex.as_ref(), |event| {
                 matches!(event, EventMsg::TurnComplete(_)).then_some(())
             })
@@ -643,7 +703,7 @@ async fn registered_queue_lifecycle_starts_messages_in_fifo_order() -> anyhow::R
                 .context("model request has no user input")
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    assert_eq!(vec!["A", "B", "C"], prompts);
+    assert_eq!(vec!["A", "B\nC", "D\nE"], prompts);
     assert!(queue.list(thread_id).await?.is_empty());
     Ok(())
 }
@@ -828,17 +888,16 @@ async fn rejected_queue_messages_are_consumed_without_retrying_or_blocking_follo
         Weak::new(),
         Arc::new(NoopExtensionEventSink),
     );
-    for prompt in ["blocked", "C"] {
-        staging.enqueue(thread_id, user_input(prompt)).await?;
-    }
+    staging.enqueue(thread_id, user_input("blocked")).await?;
     let queue = install_registered_queue(&test, installed.as_ref())?;
 
     // Each turn runs an external hook. Use the event waits' progress deadlines
     // instead of sharing one wall-clock deadline across all three turns.
     test.submit_text_turn("A").await?;
-    for _ in 0..2 {
-        wait_for_hooked_turn(&test).await;
-    }
+    wait_for_hooked_turn(&test).await;
+    wait_for_queue_empty(&queue, thread_id).await?;
+    queue.enqueue(thread_id, user_input("C")).await?;
+    wait_for_hooked_turn(&test).await;
     wait_for_queue_empty(&queue, thread_id).await?;
 
     let prompts = responses

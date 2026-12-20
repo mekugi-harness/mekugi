@@ -26,11 +26,18 @@ impl LiveItems {
     }
 
     pub(crate) fn observe(&self, notification: &ServerNotification) {
-        self.0.lock().expect("live items").observe(notification);
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .observe(notification);
     }
 
     pub(crate) fn snapshot(&self) -> Vec<ItemStartedNotification> {
-        self.0.lock().expect("live items").items.clone()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .items
+            .clone()
     }
 }
 

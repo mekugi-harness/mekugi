@@ -81,6 +81,8 @@ pub(super) enum WorkspaceRoutingError {
     RefreshTokenRejected(RefreshTokenFailedError),
     #[error("workspace routing discovery failed")]
     DiscoveryFailed,
+    #[error("workspace routing discovery failed: {0}")]
+    DiscoveryTransport(String),
     #[error("selected workspace missing from routing discovery")]
     MissingWorkspace,
     #[error("duplicate workspace in routing discovery")]
@@ -549,12 +551,7 @@ impl AccountRequestProcessor {
                                         .ok_or(WorkspaceRoutingError::AccountChanged)?;
                                     continue;
                                 }
-                                return Err(if unauthorized {
-                                    WorkspaceRoutingError::DiscoveryUnauthorized
-                                } else {
-                                    WorkspaceRoutingError::DiscoveryFailed
-                                }
-                                .into());
+                                return Err(classify_discovery_error(&error, unauthorized).into());
                             }
                         }
                     };
@@ -663,6 +660,46 @@ impl AccountRequestProcessor {
             return Err(WorkspaceRoutingError::AccountChanged.into());
         }
         result
+    }
+}
+
+fn classify_discovery_error(
+    error: &codex_backend_client::RequestError,
+    unauthorized: bool,
+) -> WorkspaceRoutingError {
+    if unauthorized {
+        tracing::warn!("workspace routing discovery unauthorized (401)");
+        return WorkspaceRoutingError::DiscoveryUnauthorized;
+    }
+    match error {
+        codex_backend_client::RequestError::Policy(denied) => {
+            let cause = denied.to_string();
+            tracing::warn!(cause = %cause, "workspace routing discovery blocked by network policy");
+            WorkspaceRoutingError::DiscoveryTransport(cause)
+        }
+        codex_backend_client::RequestError::UnexpectedStatus { status, .. } => {
+            tracing::warn!(
+                status = status.as_u16(),
+                "workspace routing discovery failed"
+            );
+            WorkspaceRoutingError::DiscoveryFailed
+        }
+        codex_backend_client::RequestError::Other(inner) => {
+            if let Some(http_error) =
+                inner.downcast_ref::<codex_http_client::RouteAwareRequestError>()
+            {
+                let cause = http_error.safe_transport_cause();
+                tracing::warn!(
+                    failure_class = ?http_error.failure_class(),
+                    cause = %cause,
+                    "workspace routing discovery transport failed"
+                );
+                WorkspaceRoutingError::DiscoveryTransport(cause)
+            } else {
+                tracing::warn!("workspace routing discovery failed with non-transport error");
+                WorkspaceRoutingError::DiscoveryFailed
+            }
+        }
     }
 }
 

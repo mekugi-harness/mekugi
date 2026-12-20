@@ -323,6 +323,12 @@ async fn request_failures_classify_https_proxy_authentication_challenges() {
         Some(RouteFailureClass::ProxyAuthenticationRequired),
         "unexpected HTTPS proxy error: {error:?}"
     );
+    let cause = error.safe_transport_cause();
+    assert!(
+        cause.contains("proxy_407") && cause.contains("tunnel error: proxy authorization required"),
+        "unexpected safe_transport_cause: {cause}"
+    );
+    assert!(!cause.contains("://"), "cause exposed URL: {cause}");
 }
 
 #[test]
@@ -472,6 +478,10 @@ async fn without_url_redacts_transport_error_urls() {
     let error = RouteAwareRequestError::from(error).without_url();
 
     assert!(!error.to_string().contains(secret));
+    let cause = error.safe_transport_cause();
+    assert!(!cause.is_empty(), "expected non-empty transport cause");
+    assert!(!cause.contains(secret), "cause exposed secret: {cause}");
+    assert!(!cause.contains("://"), "cause exposed URL: {cause}");
 }
 
 #[tokio::test]

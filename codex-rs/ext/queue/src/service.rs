@@ -24,6 +24,7 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadQueueChangedEvent;
 use codex_protocol::protocol::W3cTraceContext;
+use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::MAX_QUEUE_ITEMS;
@@ -431,6 +432,22 @@ impl QueuedItemService {
         Ok(deleted)
     }
 
+    async fn delete_many_locked(
+        &self,
+        thread_id: ThreadId,
+        queued_item_ids: Vec<String>,
+    ) -> Result<bool, QueueServiceError> {
+        let deleted = !self
+            .queue
+            .take(thread_id, queued_item_ids)
+            .await?
+            .is_empty();
+        if deleted {
+            self.emit_changed(thread_id);
+        }
+        Ok(deleted)
+    }
+
     pub async fn reorder(
         &self,
         thread_id: ThreadId,
@@ -506,13 +523,11 @@ impl QueuedItemService {
         };
 
         loop {
-            let Some(record) = self
+            let records = self
                 .queue
-                .list_page(thread_id, /*offset*/ 0, /*limit*/ 1)
-                .await?
-                .into_iter()
-                .next()
-            else {
+                .list_page(thread_id, /*offset*/ 0, MAX_QUEUE_ITEMS)
+                .await?;
+            if records.is_empty() {
                 if let Some(compact_turn_id) = compact_to_continue {
                     thread
                         .continue_turn_if_idle(
@@ -522,27 +537,39 @@ impl QueuedItemService {
                         .await?;
                 }
                 return Ok(());
-            };
-            let queued_item_id = record.id.clone();
+            }
 
-            let item = match QueuedItem::try_from(record) {
-                Ok(item) => item,
-                Err(error) => {
-                    tracing::warn!(%queued_item_id, %error, "discarding invalid queued item");
+            let mut iter = records.into_iter();
+            let first = loop {
+                let Some(record) = iter.next() else {
+                    break None;
+                };
+                let queued_item_id = record.id.clone();
+                let item = match QueuedItem::try_from(record) {
+                    Ok(item) => item,
+                    Err(error) => {
+                        tracing::warn!(%queued_item_id, %error, "discarding invalid queued item");
+                        self.delete_locked(thread_id, queued_item_id).await?;
+                        continue;
+                    }
+                };
+                if matches!(item.input, QueuedInput::Message(ref input) if !matches!(input, TurnInput::UserInput { .. }))
+                {
+                    tracing::warn!(%queued_item_id, "discarding non-user queued input");
                     self.delete_locked(thread_id, queued_item_id).await?;
                     continue;
                 }
+                break Some(item);
             };
-            if matches!(item.input, QueuedInput::Message(ref input) if !matches!(input, TurnInput::UserInput { .. }))
-            {
-                tracing::warn!(%queued_item_id, "discarding non-user queued input");
-                self.delete_locked(thread_id, queued_item_id).await?;
+            let Some(first) = first else {
                 continue;
-            }
+            };
 
+            let (item, consumed_ids) = coalesce_leading_messages(first, iter);
+            let queued_item_id = item.id.clone();
             match submit_queued(&thread, item, None).await {
                 Ok(StartIfIdleSubmission::Started { .. }) => {
-                    self.delete_locked(thread_id, queued_item_id).await?;
+                    self.delete_many_locked(thread_id, consumed_ids).await?;
                     return Ok(());
                 }
                 Ok(StartIfIdleSubmission::NotSubmitted { reason }) => {
@@ -588,6 +615,151 @@ impl QueuedItemService {
     }
 }
 
+fn user_input_text_chars(content: &[UserInput]) -> usize {
+    content
+        .iter()
+        .filter_map(|item| match item {
+            UserInput::Text { text, .. } => Some(text.chars().count()),
+            _ => None,
+        })
+        .sum()
+}
+
+fn coalesce_leading_messages(
+    first: QueuedItem,
+    remaining: impl Iterator<Item = QueuedUserSubmissionRecord>,
+) -> (QueuedItem, Vec<String>) {
+    let first_id = first.id.clone();
+    let QueuedInput::Message(TurnInput::UserInput {
+        mut content,
+        client_id,
+    }) = first.input
+    else {
+        return (first, vec![first_id]);
+    };
+
+    let mut consumed_ids = vec![first_id];
+    let mut total_chars = user_input_text_chars(&content);
+    let mut has_text = content
+        .iter()
+        .any(|item| matches!(item, UserInput::Text { .. }));
+    let mut metadata = first.responsesapi_client_metadata;
+
+    for record in remaining {
+        let Ok(next) = QueuedItem::try_from(record) else {
+            break;
+        };
+        let QueuedInput::Message(TurnInput::UserInput {
+            content: next_content,
+            ..
+        }) = next.input
+        else {
+            break;
+        };
+
+        let next_has_text = next_content
+            .iter()
+            .any(|item| matches!(item, UserInput::Text { .. }));
+        let separator_chars = usize::from(has_text && next_has_text);
+        let next_chars = user_input_text_chars(&next_content);
+        let merged_chars = total_chars
+            .saturating_add(separator_chars)
+            .saturating_add(next_chars);
+        if merged_chars > MAX_USER_INPUT_TEXT_CHARS {
+            break;
+        }
+
+        append_user_input_with_newline(&mut content, has_text, next_content, next_has_text);
+        total_chars = merged_chars;
+        has_text |= next_has_text;
+        if let Some(next_metadata) = next.responsesapi_client_metadata {
+            metadata
+                .get_or_insert_with(HashMap::new)
+                .extend(next_metadata);
+        }
+        consumed_ids.push(next.id);
+    }
+
+    (
+        QueuedItem {
+            id: first.id,
+            input: QueuedInput::Message(TurnInput::UserInput { content, client_id }),
+            responsesapi_client_metadata: metadata,
+        },
+        consumed_ids,
+    )
+}
+
+fn append_user_input_with_newline(
+    target: &mut Vec<UserInput>,
+    target_has_text: bool,
+    next_content: Vec<UserInput>,
+    next_has_text: bool,
+) {
+    let mut next_iter = next_content.into_iter().peekable();
+    if target_has_text && next_has_text {
+        match (target.last_mut(), next_iter.peek()) {
+            (
+                Some(UserInput::Text {
+                    text,
+                    text_elements,
+                }),
+                Some(UserInput::Text { .. }),
+            ) => {
+                if let Some(UserInput::Text {
+                    text: next_text,
+                    text_elements: next_elements,
+                }) = next_iter.next()
+                {
+                    text.push('\n');
+                    let offset = text.len();
+                    text.push_str(&next_text);
+                    text_elements.extend(next_elements.into_iter().map(|elem| {
+                        elem.map_range(|range| ByteRange {
+                            start: offset + range.start,
+                            end: offset + range.end,
+                        })
+                    }));
+                }
+            }
+            (Some(UserInput::Text { text, .. }), _) => {
+                text.push('\n');
+            }
+            (_, Some(UserInput::Text { .. })) => {
+                if let Some(UserInput::Text {
+                    text: next_text,
+                    text_elements: next_elements,
+                }) = next_iter.next()
+                {
+                    let mut text = String::with_capacity(1 + next_text.len());
+                    text.push('\n');
+                    text.push_str(&next_text);
+                    let text_elements = next_elements
+                        .into_iter()
+                        .map(|elem| {
+                            elem.map_range(|range| ByteRange {
+                                start: 1 + range.start,
+                                end: 1 + range.end,
+                            })
+                        })
+                        .collect();
+                    target.push(UserInput::Text {
+                        text,
+                        text_elements,
+                    });
+                }
+            }
+            _ => {
+                target.push(UserInput::Text {
+                    text: "\n".to_string(),
+                    text_elements: Vec::new(),
+                });
+            }
+        }
+    }
+    target.extend(next_iter);
+}
+
 fn shell_command_payload(command: &str) -> Result<String, QueueServiceError> {
     let command = command.trim();
     if command.is_empty() {
@@ -631,13 +803,7 @@ async fn prepare_queued_user_input(mut input: TurnInput) -> Result<TurnInput, Qu
     if content.is_empty() {
         return Err(QueueServiceError::InvalidInput);
     }
-    let actual_chars: usize = content
-        .iter()
-        .filter_map(|item| match item {
-            UserInput::Text { text, .. } => Some(text.chars().count()),
-            _ => None,
-        })
-        .sum();
+    let actual_chars = user_input_text_chars(content);
     if actual_chars > MAX_USER_INPUT_TEXT_CHARS {
         return Err(QueueServiceError::InputTooLarge { actual_chars });
     }
@@ -753,3 +919,7 @@ impl TryFrom<QueuedUserSubmissionRecord> for QueuedItem {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

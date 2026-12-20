@@ -665,12 +665,10 @@ async fn interrupt_preserves_queue_and_queue_start_can_resume_a_non_head_item() 
 
     let responses = vec![
         blocked_turn_response()?,
-        create_final_assistant_message_sse_response("first queued message done")?,
         create_final_assistant_message_sse_response("second queued message done")?,
-        create_final_assistant_message_sse_response("message added after interruption done")?,
-        create_final_assistant_message_sse_response("message added after cold resume done")?,
+        create_final_assistant_message_sse_response("remaining queued messages done")?,
     ];
-    let (mut app, codex_home, _server) = queue_app(responses).await?;
+    let (mut app, codex_home, server) = queue_app(responses).await?;
     let thread_id = app
         .start_thread(ThreadStartParams::default())
         .await?
@@ -784,7 +782,7 @@ async fn interrupt_preserves_queue_and_queue_start_can_resume_a_non_head_item() 
             },
         })
         .await?;
-    for index in 0..4 {
+    for index in 0..2 {
         let completed: TurnCompletedNotification =
             timeout(READ_TIMEOUT, app.read_notification("turn/completed")).await??;
         if index == 0 {
@@ -793,6 +791,22 @@ async fn interrupt_preserves_queue_and_queue_start_can_resume_a_non_head_item() 
         assert_eq!(completed.turn.status, TurnStatus::Completed);
     }
     assert!(list_queue(&mut app, &thread_id).await?.data.is_empty());
+    let requests = server
+        .received_requests()
+        .await
+        .context("mock request capture unavailable")?;
+    let last_response_request = requests
+        .iter()
+        .rev()
+        .find(|request| request.url.path().ends_with("/responses"))
+        .context("expected coalesced request")?;
+    let last_body: serde_json::Value = serde_json::from_slice(&last_response_request.body)?;
+    assert!(
+        last_body.to_string().contains(
+            "first queued message\\nmessage added after interruption\\nmessage added after cold resume"
+        ),
+        "expected remaining queued messages to coalesce after non-head start: {last_body}"
+    );
 
     Ok(())
 }
@@ -971,10 +985,9 @@ async fn a_new_turn_preserves_queued_messages_until_it_completes() -> Result<()>
         blocked_turn_response()?,
         blocked_turn_response()?,
         create_final_assistant_message_sse_response("new turn done")?,
-        create_final_assistant_message_sse_response("first queued message done")?,
-        create_final_assistant_message_sse_response("second queued message done")?,
+        create_final_assistant_message_sse_response("coalesced queued messages done")?,
     ];
-    let (mut app, _codex_home, _server) = queue_app(responses).await?;
+    let (mut app, _codex_home, server) = queue_app(responses).await?;
     let thread_id = app
         .start_thread(ThreadStartParams::default())
         .await?
@@ -1037,12 +1050,28 @@ async fn a_new_turn_preserves_queued_messages_until_it_completes() -> Result<()>
     );
 
     decline_approval(&mut app, new_approval_id).await?;
-    for _ in 0..3 {
+    for _ in 0..2 {
         let completed: TurnCompletedNotification =
             timeout(READ_TIMEOUT, app.read_notification("turn/completed")).await??;
         assert_eq!(completed.turn.status, TurnStatus::Completed);
     }
     assert!(list_queue(&mut app, &thread_id).await?.data.is_empty());
+    let requests = server
+        .received_requests()
+        .await
+        .context("mock request capture unavailable")?;
+    let last_response_request = requests
+        .iter()
+        .rev()
+        .find(|request| request.url.path().ends_with("/responses"))
+        .context("expected coalesced request")?;
+    let last_body: serde_json::Value = serde_json::from_slice(&last_response_request.body)?;
+    assert!(
+        last_body
+            .to_string()
+            .contains("first queued message\\nsecond queued message"),
+        "expected coalesced queued prompt in final model request: {last_body}"
+    );
 
     Ok(())
 }
@@ -1164,7 +1193,11 @@ async fn queue_take_and_steer_preserve_waiting_inputs_until_admitted() -> Result
         timeout(READ_TIMEOUT, app.read_notification("turn/completed")).await??;
     assert_eq!(done.turn.id, turn_id);
     let requests = server.received_requests().await.context("mock requests")?;
-    let provider_input = requests[1].body_json::<Value>()?["input"].to_string();
+    let response_requests = requests
+        .iter()
+        .filter(|request| request.url.path().ends_with("/responses"))
+        .collect::<Vec<_>>();
+    let provider_input = response_requests[1].body_json::<Value>()?["input"].to_string();
     assert!(provider_input.contains("use this steer"));
     assert!(!provider_input.contains("draft one") && !provider_input.contains("shell-only"));
     Ok(())
@@ -1251,14 +1284,15 @@ async fn queue_drains_shell_before_prompt() -> Result<()> {
         std::fs::read_to_string(output_path).context("queued shell output file")?,
         "saved shell change\n"
     );
-    assert_eq!(
-        server
-            .received_requests()
-            .await
-            .context("mock request recording")?
-            .len(),
-        3
-    );
+    let requests = server
+        .received_requests()
+        .await
+        .context("mock request recording")?;
+    let response_requests = requests
+        .iter()
+        .filter(|request| request.url.path().ends_with("/responses"))
+        .count();
+    assert_eq!(response_requests, 3);
 
     let saved: ThreadChangesReadResponse = app
         .request(|request_id| ClientRequest::ThreadChangesRead {

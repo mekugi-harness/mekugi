@@ -1341,7 +1341,7 @@ async fn handle_pending_thread_resume_request(
             state
                 .live_items
                 .as_ref()
-                .map(|items| items.snapshot())
+                .map(crate::live_items::LiveItems::snapshot)
                 .unwrap_or_default(),
         )
     };

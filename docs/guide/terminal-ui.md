@@ -108,7 +108,10 @@ native session naming, and
   The dock answers your questions without picking up Main's work.
   If its answer requires compaction, close the dock, compact Main and ask again.
 - `/model` opens the model picker, without arguments. `/effort` (or
-  `/reasoning`) and `/tier` open pickers or accept values.
+  `/reasoning`), `/persistent` (or `/persistence`), and `/tier` open pickers or accept values.
+  `/persistent` toggles persistent reasoning on eligible models, opening an eligible-model picker
+  when the current model does not support it and restoring the previous reasoning effort when
+  disabled.
   `/tier default` clears the tier. Changes apply to the next turn.
   Model and reasoning controls, including Shift+Up/Down, target the selected Main
   or One-off conversation independently. Service-tier controls target Main.

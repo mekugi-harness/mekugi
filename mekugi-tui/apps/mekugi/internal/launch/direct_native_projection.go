@@ -537,6 +537,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.effort = ""
 			if s.Effort != nil {
 				c.effort = *s.Effort
+				c.rememberEffortBeforePersistentLocked(c.mainThread, c.effort)
 			}
 			c.tier = ""
 			if s.ServiceTier != nil {
@@ -549,6 +550,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.sideEffort = ""
 			if s.Effort != nil {
 				c.sideEffort = *s.Effort
+				c.rememberEffortBeforePersistentLocked(c.sideThread, c.sideEffort)
 			}
 			c.publishLocked()
 		default:

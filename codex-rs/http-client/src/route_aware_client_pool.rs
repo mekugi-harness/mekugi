@@ -201,6 +201,86 @@ impl RouteAwareRequestError {
             other => other,
         }
     }
+
+    /// Formats a URL- and credential-free transport cause summary for logs and user-facing errors.
+    ///
+    /// Walks the underlying error chain (including `io::Error::get_ref`) because `reqwest::Error`'s
+    /// `Display` collapses transport failures to `"error sending request"`. Segments containing a
+    /// URL scheme (`"://"`) are skipped so credentials or query tokens cannot leak.
+    pub fn safe_transport_cause(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(class) = self.failure_class() {
+            parts.push(class.to_string());
+        }
+        match self {
+            Self::Request(error) => {
+                collect_safe_reqwest_causes(error, &mut parts);
+                if parts.is_empty() {
+                    parts.push(fallback_reqwest_cause(error));
+                }
+            }
+            Self::Policy(denied) => return denied.to_string(),
+            Self::Timeout => return "request timed out".to_string(),
+            Self::TooManyRedirects => return "too many redirects".to_string(),
+            Self::UnsupportedRedirectScheme(scheme) => {
+                return format!("redirect target uses unsupported URL scheme: {scheme}");
+            }
+            Self::Route(_) => {
+                if parts.is_empty() {
+                    parts.push("outbound route resolution failed".to_string());
+                }
+            }
+            Self::Build(_) => {
+                if parts.is_empty() {
+                    parts.push("failed to build request".to_string());
+                }
+            }
+        }
+        parts.join(": ")
+    }
+}
+
+pub(crate) fn safe_reqwest_cause_summary(error: &reqwest::Error) -> String {
+    let mut parts = Vec::new();
+    collect_safe_reqwest_causes(error, &mut parts);
+    if parts.is_empty() {
+        fallback_reqwest_cause(error)
+    } else {
+        parts.join(": ")
+    }
+}
+
+fn fallback_reqwest_cause(error: &reqwest::Error) -> String {
+    if let Some(status) = error.status() {
+        format!("HTTP {}", status.as_u16())
+    } else if error.is_timeout() {
+        "request timed out".to_string()
+    } else if error.is_connect() {
+        "connection failed".to_string()
+    } else {
+        "request failed".to_string()
+    }
+}
+
+fn collect_safe_reqwest_causes(error: &reqwest::Error, parts: &mut Vec<String>) {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    while let Some(current) = source {
+        let text = current.to_string();
+        let trimmed = text.trim();
+        if !trimmed.is_empty()
+            && !trimmed.contains("://")
+            && !parts.iter().any(|existing| existing == trimmed)
+        {
+            parts.push(trimmed.to_string());
+        }
+        source = match current
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+        {
+            Some(inner) => Some(inner),
+            None => current.source(),
+        };
+    }
 }
 
 impl RouteAwareClientPool {

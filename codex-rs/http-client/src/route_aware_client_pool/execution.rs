@@ -172,9 +172,15 @@ impl RouteAwareClientPool {
                     result => result,
                 };
                 if follows_redirects_manually
-                    && let Err(RouteAwareRequestError::Request(error)) = &result
+                    && let Err(ref route_error @ RouteAwareRequestError::Request(ref error)) =
+                        result
                 {
-                    client.log_error_summary(&request_method, &request_url, error);
+                    client.log_error_summary(
+                        &request_method,
+                        &request_url,
+                        error,
+                        route_error.failure_class(),
+                    );
                 }
                 let response = result?;
                 let next_request = if follows_redirects_manually && is_redirect(response.status()) {

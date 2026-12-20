@@ -2312,6 +2312,29 @@ mod gateway_oauth_tests;
 #[path = "message_processor_thread_lifecycle_tests.rs"]
 mod thread_lifecycle_tests;
 
+fn parse_composer_prediction(raw: Option<String>) -> Option<String> {
+    let raw = raw?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = trimmed
+        .strip_prefix("```")
+        .and_then(|s| s.split_once('\n').map(|(_, body)| body))
+        .and_then(|s| s.strip_suffix("```"))
+        .map_or(trimmed, str::trim);
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate) {
+        return value
+            .get("suggestion")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+    (!candidate.starts_with(['{', '[']) && !candidate.eq_ignore_ascii_case("null"))
+        .then(|| trimmed.to_string())
+}
+
 #[cfg(test)]
 #[path = "message_processor_workspace_routing_tests.rs"]
 mod workspace_routing_tests;
@@ -2418,27 +2441,4 @@ mod remote_human_authority_tests {
             );
         }
     }
-}
-
-fn parse_composer_prediction(raw: Option<String>) -> Option<String> {
-    let raw = raw?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = trimmed
-        .strip_prefix("```")
-        .and_then(|s| s.split_once('\n').map(|(_, body)| body))
-        .and_then(|s| s.strip_suffix("```"))
-        .map_or(trimmed, str::trim);
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate) {
-        return value
-            .get("suggestion")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-    }
-    (!candidate.starts_with(['{', '[']) && !candidate.eq_ignore_ascii_case("null"))
-        .then(|| trimmed.to_string())
 }
