@@ -326,6 +326,20 @@
         ]
       },
       {
+        "id": "native-grouped-read",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-grouped-read.txt",
+        "snapshotHash": "cc4227e7fd0f6f3191e9bf8ddf99fb9636953fd0e80fa6d2c0858ced6c9c9c02",
+        "fixture": "TestUISnapshotNativeGroupedRead",
+        "columns": 52,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m└ \u001b[22m\u001b[34m\u001b[1mRead\u001b[0m \u001b[1mrules.md\u001b[22m\u001b[2m\u001b[22m \u001b[2m\u001b[4m(2 lines)\u001b[24m\u001b[22m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m  \u001b[22m     \u001b[1mtasks.md\u001b[22m\u001b[2m\u001b[22m \u001b[2m(3 lines)\u001b[22m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m  \u001b[22m     \u001b[1mimplementation.md\u001b[22m\u001b[2m\u001b[22m \u001b[2m(4 lines)\u001b[22m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-inline-figure-bar-signed",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-inline-figure-bar-signed.txt",

@@ -227,6 +227,9 @@ switch between sources. The dialog shows up to 1 MiB of text per attachment.
 Agent messages and context resets keep shorter previews. If a preview is
 missing, the dialog reports it without reading the current file.
 
+In a grouped `Read`, hover a file to underline its line count. Click the
+file to open its output in Details. The other reads stay available as tabs.
+
 Click output/errors/excerpts for retained content; `Ctrl-B !` opens the newest error.
 Command output links in replies open the output sheet. Links to retained lines
 jump to those lines. Local file and command output links use `#L12` for one

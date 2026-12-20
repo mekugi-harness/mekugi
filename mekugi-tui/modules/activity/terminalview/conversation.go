@@ -269,7 +269,7 @@ func (v *View) RenderConversation(width int) Feed {
 			key.Lead = v.entries[it.lead].Seq
 		}
 		if v.Snippet.Run == key.First {
-			key.Hover = v.Snippet.Block
+			key.Hover, key.ReadHover = v.Snippet.Block, v.Snippet.read
 		}
 		run, ok := v.Runs[key]
 		if ok && !run.Colored && !v.Painter.LayoutOnly {
@@ -729,8 +729,8 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			} else {
 				parts = append(parts, rows)
 			}
-			for range rows {
-				toggles = append(toggles, target)
+			for i := range rows {
+				toggles = append(toggles, block.readLayout.row(target, i, 2))
 			}
 		}
 		flush()

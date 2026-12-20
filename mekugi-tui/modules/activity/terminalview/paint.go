@@ -741,11 +741,100 @@ func (p *Painter) blockRows(block Block, width int) []string {
 	return p.Markdown(block.Body, width, false)
 }
 
+// readLayout captures the actual displayed cells, including abbreviated paths.
+// A row keeps the original command coordinates for frozen selections.
+type readLayout struct {
+	hover int
+	rows  []readRow
+}
+
+type readRow struct {
+	indent int
+	hits   []readHit
+}
+
+type readHit struct {
+	start, end, index int
+	source            uint64
+	operation, output int
+}
+
+func (l *readLayout) row(s Snippet, row, indent int) Snippet {
+	if l != nil && s != (Snippet{}) && row < len(l.rows) {
+		s.reads = &l.rows[row]
+		s.reads.indent = indent
+	}
+	return s
+}
+
+func (s Snippet) eventSnippet() Snippet {
+	s.reads = nil
+	return s
+}
+
+// AtColumn resolves a zero-based feed column while preserving the other tabs.
+func (s Snippet) AtColumn(column int, detail DetailSelection) (Snippet, DetailSelection) {
+	if s.reads == nil {
+		return s, detail
+	}
+	column -= s.reads.indent
+	for _, hit := range s.reads.hits {
+		if column >= hit.start && column < hit.end {
+			s.read = hit.index
+			detail.Source, detail.Operation, detail.Output = hit.source, hit.operation, hit.output
+			return s.eventSnippet(), detail
+		}
+	}
+	// Keep the row's existing Details action on the heading and separators.
+	return s.eventSnippet(), detail
+}
+
 // readRows lays out grouped read, search and skill targets after one verb.
 func (p *Painter) readRows(block Block, width int) []string {
 	color := block.verbColor(p.Theme)
 	lead, count := block.lead(p.Theme, color, block.Verb), ResultCount(block.Results, block.Verb)+readLines(block)
 	indent := ansi.StringWidth(lead)
+	layout := block.readLayout
+	hovered := func(i int) bool {
+		if layout != nil {
+			return layout.hover == i+1
+		}
+		return block.Hovered
+	}
+	record := func(items []string, start, gap int, wrapped bool) {
+		if layout == nil {
+			return
+		}
+		// MergeReads coalesces repeated paths in first-seen order.
+		members := make(map[string]readHit, len(items))
+		for _, member := range block.Members {
+			for _, read := range member.Reads {
+				if _, ok := members[read.Path]; !ok {
+					members[read.Path] = readHit{source: member.Source, operation: member.Operation, output: member.Output}
+				}
+			}
+		}
+		hits := make([]readHit, len(items))
+		column := start
+		for i, item := range items {
+			hit, ok := members[block.Reads[i].Path]
+			if !ok {
+				hit = readHit{source: block.Source, operation: block.Operation, output: block.Output}
+			}
+			hit.start, hit.end, hit.index = column, column+ansi.StringWidth(item), i+1
+			hits[i] = hit
+			if !wrapped {
+				column = hit.end + gap
+			}
+		}
+		layout.rows = []readRow{{hits: hits}}
+		if wrapped {
+			layout.rows = make([]readRow, len(items))
+			for i := range hits {
+				layout.rows[i].hits = hits[i : i+1]
+			}
+		}
+	}
 	literal := block.Verb == "Search" || block.Verb == "Web Search" || block.Verb == "Skill"
 	// fit shortens a path that cannot share its row with its ranges, gap
 	// cells after it, and, on the last row, the count after them.
@@ -763,7 +852,8 @@ func (p *Painter) readRows(block Block, width int) []string {
 		}
 		return pathterminal.Truncate(read.Path, room)
 	}
-	item := func(path string, read activitymodel.Read) string {
+	item := func(path string, i int) string {
+		read := block.Reads[i]
 		item := terminalui.StyledPath(path)
 		if literal {
 			item = p.code(block.Verb, path)
@@ -771,33 +861,35 @@ func (p *Painter) readRows(block Block, width int) []string {
 		if len(read.Ranges) > 0 {
 			item += " "
 		}
-		return item + readDetails(read, block.Hovered)
+		return item + readDetails(read, hovered(i))
 	}
 	var items []string
 	var paths []string
-	for _, read := range block.Reads {
-		items = append(items, item(read.Path, read))
+	for i, read := range block.Reads {
+		items = append(items, item(read.Path, i))
 		paths = append(paths, read.Path)
 	}
 	if prefix := pathdisplay.CommonDirectory(paths); prefix != "" && !literal {
 		var grouped []string
-		for _, read := range block.Reads {
-			grouped = append(grouped, item(strings.TrimPrefix(read.Path, prefix), read))
+		for i, read := range block.Reads {
+			grouped = append(grouped, item(strings.TrimPrefix(read.Path, prefix), i))
 		}
 		compact := terminalui.Dim + prefix + "{" + terminalui.Undim + strings.Join(grouped, terminalui.Dim+","+terminalui.Undim) + terminalui.Dim + "}" + terminalui.Undim + count
 		if indent+ansi.StringWidth(compact) <= width {
+			record(grouped, indent+ansi.StringWidth(prefix)+1, 1, false)
 			return []string{p.copyPathGroup(lead+compact, lead+strings.Join(items, " · ")+count)}
 		}
 	}
 	joined := strings.Join(items, terminalui.Dim+" · "+terminalui.Undim) + count
 	if indent+ansi.StringWidth(joined) <= width || indent > width/2 {
 		if block.compactSingleLine() {
+			record(items, indent, 3, false)
 			return []string{truncateCompactLine(lead+joined, width)}
 		}
 		return terminalui.Hang(lead, joined, width)
 	}
 	if len(items) < 2 {
-		line := item(fit(block.Reads[0], 1, true), block.Reads[0]) + count
+		line := item(fit(block.Reads[0], 1, true), 0) + count
 		if block.compactSingleLine() {
 			return []string{truncateCompactLine(lead+line, width)}
 		}
@@ -809,14 +901,15 @@ func (p *Painter) readRows(block Block, width int) []string {
 	column := 0
 	for i, read := range block.Reads {
 		paths[i] = fit(read, 2, i == len(block.Reads)-1)
-		items[i] = item(paths[i], read)
+		items[i] = item(paths[i], i)
 		column = max(column, ansi.StringWidth(paths[i]))
 	}
 	for i, read := range block.Reads {
 		if len(read.Ranges) > 0 && !literal && indent+column+2+ansi.StringWidth(readDetails(read, false)) <= width {
-			items[i] = terminalui.StyledPath(paths[i]) + strings.Repeat(" ", column-ansi.StringWidth(paths[i])+2) + readDetails(read, block.Hovered)
+			items[i] = terminalui.StyledPath(paths[i]) + strings.Repeat(" ", column-ansi.StringWidth(paths[i])+2) + readDetails(read, hovered(i))
 		}
 	}
+	record(items, indent, 0, true)
 	items[len(items)-1] += count
 	var lines []string
 	for i, item := range items {

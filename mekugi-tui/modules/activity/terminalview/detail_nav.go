@@ -120,7 +120,7 @@ func (idx detailRunIndex) block(s Snippet) (Block, bool) {
 func (f Feed) DetailSelections(snippets []Snippet) []DetailSelection {
 	details := make([]DetailSelection, len(snippets))
 	for row, snippet := range snippets {
-		if row > 0 && snippets[row-1] == snippet {
+		if row > 0 && snippets[row-1].eventSnippet() == snippet.eventSnippet() {
 			details[row] = details[row-1]
 		} else if merged := f.mergedEdits[snippet]; merged != nil {
 			details[row] = blockSelection(*merged)
@@ -175,7 +175,7 @@ func (v *View) collectDetailTargets(feed Feed, runs detailRunIndex) []DetailTarg
 		if row < len(feed.Questions) && feed.Questions[row] != 0 {
 			cand = DetailTarget{Entry: feed.Questions[row], Start: row, End: row + 1}
 		} else if row < len(feed.Snippets) && feed.Snippets[row] != (Snippet{}) {
-			s := feed.Snippets[row]
+			s := feed.Snippets[row].eventSnippet()
 			cand = runs.resolve(DetailTarget{Snippet: s, LastSnippet: s, Start: row, End: row + 1})
 		} else {
 			continue

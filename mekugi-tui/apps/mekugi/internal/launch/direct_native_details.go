@@ -177,8 +177,8 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 		}
 		items = append(items, item)
 		if i == 0 ||
-			(req.Operation != 0 && page.Operation == req.Operation) ||
-			(req.Output != 0 && page.Output == req.Output) ||
+			(req.Source == 0 || page.Source == req.Source) &&
+				(req.Operation != 0 && page.Operation == req.Operation || req.Output != 0 && page.Output == req.Output) ||
 			(req.Path != "" && (page.Path == req.Path || page.Label == req.Path)) {
 			selected = page.ID
 			selectedRec = rec

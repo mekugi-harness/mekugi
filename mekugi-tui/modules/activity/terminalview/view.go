@@ -133,6 +133,8 @@ type View struct {
 const EditNavigationSnippet = -1
 
 type Snippet struct {
+	reads *readRow
+	read  int // One-based hovered target within a grouped Read.
 	Run   uint64
 	Block int
 	Path  string // Exact edit-row target, before display shortening.
@@ -173,6 +175,7 @@ type RunKey struct {
 	Revision    uint64
 	Width, Clip int
 	Theme       diffrender.Theme
+	ReadHover   int
 	Hover       int // Hovered snippet block in this run, or -1.
 	Main        bool
 	Thread      ConversationThread // Main transcript thread placement.
@@ -422,10 +425,14 @@ func underlineLink(line string) string {
 // asks to open its full content in the shared dialog.
 func (v *View) PointSnippet(action byte, row, column int) bool {
 	var snippet Snippet
+	var detail DetailSelection
 	editHover := 0
 	index := row - v.FeedTop
 	if index >= 0 && index < len(v.FeedSnippets) && column >= v.FeedLeft && column <= v.FeedRight {
 		snippet = v.FeedSnippets[index]
+		if index < len(v.FeedDetails) {
+			snippet, detail = snippet.AtColumn(column-v.FeedLeft, v.FeedDetails[index])
+		}
 		if snippet.Block == EditNavigationSnippet {
 			editHover = index + 1
 		}
@@ -433,7 +440,7 @@ func (v *View) PointSnippet(action byte, row, column int) bool {
 	redraw := editHover != v.EditHover
 	v.EditHover = editHover
 	if action == '\r' && snippet != (Snippet{}) {
-		v.Opening = DetailTarget{Snippet: snippet, Detail: v.FeedDetails[index]}
+		v.Opening = DetailTarget{Snippet: snippet, Detail: detail}
 		redraw = true
 	}
 	if snippet != v.Snippet {
@@ -446,6 +453,12 @@ func (v *View) PointSnippet(action byte, row, column int) bool {
 // they do: operations, compact reasoning and collapsed narrative text open the shared dialog.
 // Under the pointer, the block underlines its count.
 func (v *View) ClickTarget(block *Block, snippet Snippet, width int) bool {
+	if block.Kind == "reads" && block.Verb == "Read" && len(block.Reads) > 1 && block.Compact {
+		block.readLayout = &readLayout{}
+		if v.Snippet.Run == snippet.Run && v.Snippet.Block == snippet.Block {
+			block.readLayout.hover = v.Snippet.read
+		}
+	}
 	if (block.Kind == "compaction" && block.Disclosure() != nil) || block.DetailCode != "" || len(block.WaitTargets) > 2 {
 		block.Hovered = v.Snippet == snippet
 		return true
@@ -1360,7 +1373,7 @@ func (v *View) LayoutFeed(width int) Feed {
 			key.Flash = flash
 		}
 		if v.Snippet.Run == key.First {
-			key.Hover = v.Snippet.Block
+			key.Hover, key.ReadHover = v.Snippet.Block, v.Snippet.read
 		}
 		run, ok := v.Runs[key]
 		for k := i; k <= last; k++ {
@@ -1550,8 +1563,10 @@ func (v *View) renderRun(first uint64, agent string, observed time.Time, blocks 
 		if block.EditOperation() {
 			snippet = Snippet{Run: block.Source, Block: EditNavigationSnippet, Path: block.EditPath()}
 		}
+		indent := 2 // Agent gutter, plus an optional tree branch.
 		switch {
 		case tree:
+			indent += 2
 			last := true
 			for nextIndex := index + 1; nextIndex < len(blocks) && groupedWorkdir(workdirs, nextIndex) == dir; nextIndex++ {
 				next := blocks[nextIndex]
@@ -1569,15 +1584,16 @@ func (v *View) renderRun(first uint64, agent string, observed time.Time, blocks 
 				rail = "  "
 			}
 		case v.ChildrenOnly && continued(block) && rail != "":
+			indent += 2
 			for k := range part {
 				part[k] = terminalui.Dim + rail + terminalui.Undim + part[k]
 			}
 		default:
 			rail = ""
 		}
-		for _, line := range part {
+		for i, line := range part {
 			run.Lines = append(run.Lines, gutter+ansi.Truncate(line, width-2, "…"))
-			run.Snippets = append(run.Snippets, snippet)
+			run.Snippets = append(run.Snippets, block.readLayout.row(snippet, i, indent))
 			run.Questions = append(run.Questions, 0)
 		}
 	}

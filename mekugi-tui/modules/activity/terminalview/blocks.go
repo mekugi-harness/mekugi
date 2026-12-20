@@ -22,6 +22,7 @@ type Block struct {
 
 // Annotation belongs only to terminal disclosure and layout, never feed records.
 type Annotation struct {
+	readLayout                                             *readLayout
 	VerbAlign, VerbColumn, PathAlign, StatAlign, StatScale int
 	TailRows, SourceRows, HiddenEdits                      int
 	BodyRows                                               int // Bounds a framed answer, frame included.

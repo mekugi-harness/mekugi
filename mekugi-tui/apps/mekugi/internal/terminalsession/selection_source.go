@@ -69,7 +69,7 @@ func (f *Frame) SelectionMouse(in FrameInput, previous *SourceSelection, mouse M
 				} else if index >= 0 && index < len(s.Snippets) {
 					out.Target.Snippet = s.Snippets[index]
 					if index < len(s.details) {
-						out.Target.Detail = s.details[index]
+						out.Target.Snippet, out.Target.Detail = s.Snippets[index].AtColumn(s.startX-s.Rect.X, s.details[index])
 					}
 				}
 			}

@@ -1,0 +1,4 @@
+"\x1b[2m└ \x1b[34;22;1mRead\x1b[m \x1b[1mrules.md\x1b[m \x1b[2;4m(2 lines)\x1b[m                           "
+"\x1b[2m  \x1b[m     \x1b[1mtasks.md\x1b[m \x1b[2m(3 lines)\x1b[m                           "
+"\x1b[2m  \x1b[m     \x1b[1mimplementation.md\x1b[m \x1b[2m(4 lines)\x1b[m                  "
+"                                                    "
