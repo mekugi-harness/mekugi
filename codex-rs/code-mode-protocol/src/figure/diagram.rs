@@ -13,7 +13,7 @@ pub(super) const FAMILY: Family = Family {
         r#"diagram Show a directed acyclic workflow
 Required title, nodes of {id,label}, edges of {from,to}
 Optional unit, note, sources, version, direction auto/down/right, node detail, role normal/decision/outcome, tone neutral/accent/positive/warning/negative, edge label, style solid/dashed
-Limits 1-24 nodes with unique IDs, 48 edges between distinct nodes
+Limits 1-24 nodes with unique IDs, 48 edges between distinct nodes; DAG only (no cycles: model retry/fix loops as a branch or re-run node)
 figure({"type":"diagram","title":"Release","nodes":[{"id":"test","label":"Passed?","role":"decision"},{"id":"go","label":"Ship","role":"outcome","tone":"positive"}],"edges":[{"from":"test","to":"go","label":"Yes"}]})"#,
     )],
     normalize: Some(normalize),

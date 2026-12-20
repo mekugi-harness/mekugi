@@ -5,7 +5,7 @@ trend     Multi-series lines
 diagram   Directed acyclic workflows
 cards     Products and comparisons
 metrics   Headline values, changes and meters
-ratings   Scores by criterion
+ratings   Scores and tradeoff comparisons
 status    Checks and confirmations
 steps     Ordered explanations and commands
 timeline  Intervals and milestones

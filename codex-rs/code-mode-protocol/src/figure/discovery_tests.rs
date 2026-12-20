@@ -21,9 +21,9 @@ fn discovery_and_receipts_fit_reference_budgets() {
     );
     assert_eq!(
         cold,
-        r#"- `figure(spec)` for charts, cards, PRs. `text(figure.help())` or pass "pr"."#
+        r#"- `figure(spec)`: diagrams, charts, timelines, tables, cards, status, PRs, reports. Prefer over Mermaid/ASCII/Markdown for visuals, comparisons, plans; call `text(figure.help())` first."#
     );
-    assert_eq!(tokens(cold), 25);
+    assert_eq!(tokens(cold), 47);
     let index = figure_help(None);
     assert_eq!(
         index,
@@ -33,7 +33,7 @@ trend     Multi-series lines
 diagram   Directed acyclic workflows
 cards     Products and comparisons
 metrics   Headline values, changes and meters
-ratings   Scores by criterion
+ratings   Scores and tradeoff comparisons
 status    Checks and confirmations
 steps     Ordered explanations and commands
 timeline  Intervals and milestones
@@ -42,7 +42,7 @@ report    Figures and text, no nesting
 shared    Units, states, links and sources
 text(figure.help("pr")) for fields and an example."#
     );
-    assert_eq!(tokens(&index), 109);
+    assert_eq!(tokens(&index), 111);
     assert_eq!(figure_help(Some("unknown")), UNKNOWN);
     for line in INDEX.lines() {
         let kind = line.split_whitespace().next().unwrap();
