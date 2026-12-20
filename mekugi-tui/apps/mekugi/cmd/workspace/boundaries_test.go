@@ -27,6 +27,8 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 		{"mekugi-tui/libraries/terminalui", ".", "mekugi-tui/libraries/sourceanalysis/markdownsyntax", true},
 		{"mekugi-tui/libraries/sourceanalysis", "markdownsyntax", "mekugi-tui/libraries/terminalui", false},
 		{"mekugi-tui/libraries/diffrender", ".", "mekugi-tui/libraries/textsanitize", true},
+		{"mekugi-tui/libraries/figureview", ".", "mekugi-tui/libraries/terminalui", true},
+		{"mekugi-tui/libraries/figureview", ".", "mekugi-tui/libraries/textsanitize", true},
 		{"mekugi-tui/libraries/terminalui", ".", "mekugi-tui/libraries/textsanitize", true},
 		{"mekugi-tui/libraries/textsanitize", ".", "mekugi-tui/libraries/diffrender", false},
 		{"mekugi-tui/modules/activity", "presentation", "mekugi-tui/libraries/textsanitize", true},

@@ -252,6 +252,7 @@ func allowedImport(directory, pkg, imported string) error {
 		allowed := map[string][]string{
 			"commandanalysis": {"sourceanalysis", "commandargs"},
 			"diffrender":      {"diffmodel", "pathdisplay", "textsanitize"},
+			"figureview":      {"terminalui", "textsanitize"},
 			"terminalui":      {"diffrender", "pathdisplay", "sourceanalysis", "textsanitize"},
 		}
 		library, _, _ := strings.Cut(strings.TrimPrefix(target, "libraries/"), "/")
