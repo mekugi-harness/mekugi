@@ -1,9 +1,10 @@
-package terminalview
+package figureview
 
 import (
 	"testing"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -21,8 +22,8 @@ func TestUISnapshotTimeline(t *testing.T) {
 		{"milestones", "Release plan", milestoneSchedule, 40},
 		{"narrow", "Approval window", decisionSchedule, 24},
 	} {
-		var p Painter
-		rows := p.figureRows(&presentation.Figure{Heading: tc.title, Kind: "timeline", Frozen: tc.raw}, tc.width)
+		p := painter{Painter: &terminalui.Painter{}}
+		rows := p.figureRows(&Figure{Heading: tc.title, Kind: "timeline", Frozen: tc.raw}, tc.width)
 		uisnapshot.AssertTerminal(t, "testdata/snapshots/native-figure-timeline-"+tc.name+".txt", rows, tc.width)
 	}
 }

@@ -9,7 +9,7 @@ const snapshotGlob = new Bun.Glob("mekugi-tui/**/testdata/snapshots/*.txt");
 const paths = new Set(await Array.fromAsync(snapshotGlob.scan({ cwd: root })));
 const groups = [
   ["session", "Session and shell", "apps/mekugi/"],
-  ["activity", "Transcript and agent activity", "modules/activity/"],
+  ["activity", "Transcript and agent activity", ["modules/activity/", "libraries/figureview/"]],
   ["changes", "Saved changes", "modules/changehistory/"],
   ["conversation", "Conversation input", "modules/conversation/"],
   ["live", "Live preview", "modules/livepreview/"],
@@ -41,7 +41,10 @@ for (const frame of loaded) {
 const missing = [...paths].filter((source) => !seen.has(source));
 if (missing.length) throw Error("Missing terminal frames:\n" + missing.join("\n"));
 const catalog = groups.map(([id, title, prefix]) => {
-  const candidates = [...seen].filter(([source]) => source.startsWith("mekugi-tui/" + prefix));
+  const prefixes = Array.isArray(prefix) ? prefix : [prefix];
+  const candidates = [...seen].filter(([source]) =>
+    prefixes.some((entry) => source.startsWith("mekugi-tui/" + entry)),
+  );
   const frames = candidates
     .toSorted(([a], [b]) => a.localeCompare(b))
     .flatMap(([source, variants]) => {

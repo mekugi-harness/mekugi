@@ -1,11 +1,12 @@
-package terminalview
+package figureview
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -27,8 +28,8 @@ func TestUISnapshotFigureReports(t *testing.T) {
 		{"prhistory", 56, `{"version":2,"type":"report","title":"Review queue","blocks":[{"checkCounts":{"blocked":0,"cancelled":0,"failed":0,"passed":1,"pending":0,"running":0,"skipped":0,"total":1,"unknown":0},"checks":[{"label":"Linux build","state":"passed"}],"number":42,"observedAt":1797678000,"repo":"studio/audio","review":"changes_requested","state":"closed","title":"Replace the decoder","type":"pr","url":"https://github.com/studio/audio/pull/42"},{"checkCounts":{"blocked":0,"cancelled":0,"failed":0,"passed":0,"pending":0,"running":1,"skipped":0,"total":1,"unknown":0},"checks":[{"label":"Windows","state":"running"}],"number":45,"observedAt":1797678000,"repo":"studio/audio","review":"pending","state":"open","title":"Update the audio codec","type":"pr","url":"https://github.com/studio/audio/pull/45"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var p Painter
-			figure := presentation.ParseFigure(tc.raw)
+			p := painter{Painter: &terminalui.Painter{}}
+			figure := Parse(tc.raw)
 			for _, width := range []int{76, 56, 40, 24} {
 				rows := p.figureRows(figure, width)
 				for _, line := range rows {

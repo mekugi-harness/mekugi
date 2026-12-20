@@ -1,4 +1,4 @@
-package presentation
+package figureview
 
 import (
 	"cmp"
@@ -12,6 +12,27 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 )
+
+type FigureSource struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// Figure retains immutable, width-independent data for transcript reflow.
+type Figure struct {
+	Kind, Frozen, Fallback string
+	Sources                []FigureSource
+	Heading, Note          string
+	Bars                   []FigureBar
+	Lines                  []string
+	Columns                []string
+	Rows                   [][]string
+}
+
+type FigureBar struct {
+	Label, Text string
+	Value       float64
+}
 
 type directFigureHeader struct {
 	Sources []FigureSource `json:"sources"`
@@ -63,14 +84,14 @@ func figureText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-// ParseFigure projects a frozen transcript item for width-independent reflow.
-func ParseFigure(raw string) *Figure {
+// Parse projects a frozen transcript item for width-independent reflow.
+func Parse(raw string) *Figure {
 	return parseFigure(raw, false)
 }
 
-// ParseReportLeaf inherits the report version without rewriting frozen JSON.
+// parseReportLeaf inherits the report version without rewriting frozen JSON.
 // The report decoder has already rejected explicit versions and nested reports.
-func ParseReportLeaf(raw string) *Figure {
+func parseReportLeaf(raw string) *Figure {
 	return parseFigure(raw, true)
 }
 

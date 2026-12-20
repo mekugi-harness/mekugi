@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type diagramNode struct {
@@ -25,7 +24,7 @@ type diagramEdge struct {
 	Style string `json:"style"`
 }
 
-func diagramRows(f *presentation.Figure, width int) []string {
+func diagramRows(f *Figure, width int) []string {
 	// Launch has already checked node identities, references and acyclicity.
 	if f.Fallback != "" {
 		return nil

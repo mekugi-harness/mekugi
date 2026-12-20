@@ -1,9 +1,10 @@
-package terminalview
+package figureview
 
 import (
 	"testing"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -23,8 +24,8 @@ func TestUISnapshotNativeFigureSteps(t *testing.T) {
 		{"long-command", 24, `[{"title":"Find the release","code":"git log --format='%h %s' --grep='東京のリリース 👩‍💻' --all"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var p Painter
-			f := &presentation.Figure{Kind: "steps", Heading: "Command order", Frozen: `{"version":2,"type":"steps","title":"Command order","items":` + tc.items + `}`}
+			p := painter{Painter: &terminalui.Painter{}}
+			f := &Figure{Kind: "steps", Heading: "Command order", Frozen: `{"version":2,"type":"steps","title":"Command order","items":` + tc.items + `}`}
 			uisnapshot.AssertTerminal(t, "testdata/snapshots/native-figure-steps-"+tc.name+".txt", p.figureRows(f, tc.width), tc.width)
 		})
 	}

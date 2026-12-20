@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type figureCard struct {
@@ -24,14 +23,14 @@ type figureCard struct {
 		Label string `json:"label"`
 		Value string `json:"value"`
 	} `json:"facts"`
-	Links []presentation.FigureSource `json:"links"`
+	Links []FigureSource `json:"links"`
 }
 
 func cardText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-func (c figureCard) rows(p *Painter, width, index, columns int) []string {
+func (c figureCard) rows(p *painter, width, index, columns int) []string {
 	title := cardText(c.Title)
 	if title == "" || len(c.Facts) > 8 || len(c.Metadata) > 6 || len(c.Links) > 4 {
 		return nil
@@ -90,7 +89,7 @@ func (c figureCard) rows(p *Painter, width, index, columns int) []string {
 	return lines
 }
 
-func (p *Painter) cardsRows(f *presentation.Figure, width int) []string {
+func (p *painter) cardsRows(f *Figure, width int) []string {
 	var data struct {
 		Layout string       `json:"layout"`
 		Items  []figureCard `json:"items"`

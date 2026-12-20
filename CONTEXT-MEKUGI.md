@@ -56,8 +56,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 - `codex-rs/code-mode-protocol/src/figure.rs` dispatches admission.
   `figure/` owns v1 shapes, shared normalization, discovery and families.
   The Code Mode runtime installs `figure.help` beside the output callback.
-- Terminal projection starts in `modules/activity/presentation/figure.go`.
-  `modules/activity/terminalview/figure*.go` draws at the available width.
+- Terminal parsing and width-adaptive rendering live in `libraries/figureview/`
+  (shared by `modules/activity/terminalview` and `modules/conversation/terminalview`).
 - In `mekugi-webui/app/src/lib/`, `figure.ts` and `FigureView.svelte` route
   frozen data to `figures/<family>/`. Family changes own their entrypoints.
   Reports reuse the leaf views with the inherited v2 schema.

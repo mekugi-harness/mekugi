@@ -15,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	activitymodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 )
@@ -522,7 +523,7 @@ func (b Block) verbColor(theme diffrender.Theme) string {
 
 func (p *Painter) blockRows(block Block, width int) []string {
 	if block.Figure != nil {
-		return p.figureRows(block.Figure, width)
+		return figureview.Render(&p.Painter, block.Figure, width)
 	}
 	if block.EditOperation() && block.GroupHeader != "" {
 		return p.editGroupRow(block, width)

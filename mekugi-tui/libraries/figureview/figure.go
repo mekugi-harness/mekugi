@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	"math"
@@ -7,10 +7,21 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
-func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
+type painter struct {
+	*terminalui.Painter
+}
+
+// Render lays out a parsed figure at up to available terminal columns.
+func Render(p *terminalui.Painter, f *Figure, available int) []string {
+	if p == nil {
+		p = &terminalui.Painter{}
+	}
+	return (&painter{Painter: p}).figureRows(f, available)
+}
+
+func (p *painter) figureRows(f *Figure, available int) []string {
 	width := max(1, min(76, available))
 	var lines []string
 	write := func(s string) { lines = append(lines, strings.Split(ansi.Wrap(s, width, ""), "\n")...) }
@@ -63,7 +74,7 @@ func (p *Painter) figureRows(f *presentation.Figure, available int) []string {
 	return p.finishFigure(lines, f, width)
 }
 
-func (p *Painter) appendFigureTable(lines []string, f *presentation.Figure, width int) []string {
+func (p *painter) appendFigureTable(lines []string, f *Figure, width int) []string {
 	if len(f.Columns) > 0 {
 		widths := make([]int, len(f.Columns))
 		table := terminalui.CopyID(f.Heading, p.CopyScope)
