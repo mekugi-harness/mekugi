@@ -524,6 +524,11 @@ pub struct ModelInfo {
     /// Reasoning effort used for multi-agent work when the user selects Ultra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_reasoning_effort: Option<ReasoningEffort>,
+    /// Opaque refresh hint for this row. Only the catalog ETag can renew the cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub model_etag: Option<String>,
     /// Optional rendering override once host skill reads are locally enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathless_host_skills: Option<bool>,
@@ -1285,6 +1290,7 @@ mod tests {
             tool_mode: None,
             multi_agent_version: None,
             multi_agent_reasoning_effort: None,
+            model_etag: None,
             pathless_host_skills: None,
         }
     }

@@ -253,6 +253,8 @@ pub enum ResponseEvent {
     },
     RateLimits(RateLimitSnapshot),
     ModelsEtag(String),
+    /// Refresh hint scoped to the model requested for this inference step.
+    ModelEtag(String),
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

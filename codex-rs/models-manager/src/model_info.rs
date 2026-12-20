@@ -97,6 +97,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         tool_mode: None,
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
+        model_etag: None,
         pathless_host_skills: None,
     }
 }

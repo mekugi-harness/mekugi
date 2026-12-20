@@ -177,7 +177,10 @@ async fn originator_catalogs_are_isolated_and_reused_from_disk() {
                     .await,
             );
             scoped
-                .refresh_if_new_etag(format!("\"{originator}\""), client.clone())
+                .refresh_if_new_etag(
+                    codex_models_manager::EtagHint::Catalog(format!("\"{originator}\"")),
+                    client.clone(),
+                )
                 .await;
         }
         assert_eq!(actual, catalogs);

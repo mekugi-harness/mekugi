@@ -107,7 +107,7 @@ impl ModelsManager for GatedModelsManager {
 
     fn refresh_if_new_etag(
         &self,
-        etag: String,
+        etag: codex_models_manager::EtagHint,
         factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, ()> {
         self.inner.refresh_if_new_etag(etag, factory)

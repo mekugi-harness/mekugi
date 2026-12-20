@@ -1,4 +1,5 @@
 use super::cache::FileModelsCache;
+use crate::EtagHint;
 use crate::ModelCatalogOriginator;
 use crate::cache::ModelsCache;
 use crate::cache::ModelsCacheEntry;
@@ -353,12 +354,11 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
         config: &'a ModelsManagerConfig,
     ) -> ModelsManagerFuture<'a, CatalogModel>;
 
-    /// Refresh models if the provided ETag differs from the cached ETag.
-    ///
-    /// Uses `Online` strategy to fetch latest models when ETags differ.
+    /// Refresh the full catalog when an exact provider row has a missing or different
+    /// ETag. Only a matching full catalog hint can renew the catalog TTL.
     fn refresh_if_new_etag(
         &self,
-        etag: String,
+        hint: EtagHint,
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, ()>;
 }
@@ -774,12 +774,12 @@ impl ModelsManager for OpenAiModelsManager {
 
     fn refresh_if_new_etag(
         &self,
-        etag: String,
+        hint: EtagHint,
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, ()> {
         Box::pin(OpenAiModelsManager::refresh_if_new_etag(
             self,
-            etag,
+            hint,
             http_client_factory,
         ))
     }
@@ -806,24 +806,52 @@ impl OpenAiModelsManager {
         }
     }
 
-    async fn refresh_if_new_etag(&self, etag: String, http_client_factory: HttpClientFactory) {
+    async fn refresh_if_new_etag(&self, hint: EtagHint, http_client_factory: HttpClientFactory) {
         let refresh_guard = self.catalog_source.refresh_lock().await;
-        let (identity, current_etag) = {
-            let entry = self.remote_models.read().await;
-            (entry.entry.identity.clone(), entry.entry.etag.clone())
+        let (identity, cached) = {
+            let state = self.remote_models.read().await;
+            let entry = &state.entry;
+            let identity = entry
+                .identity
+                .clone()
+                .filter(|id| Some(id) == self.endpoint_client.identity().as_ref());
+            let cached = match &hint {
+                EtagHint::Catalog(_) => entry.etag.clone(),
+                EtagHint::Model { slug, .. } => {
+                    // Only exact provider rows can acquire a baseline from discovery.
+                    if identity.is_none() || !state.provider_model_ids.contains(slug) {
+                        return;
+                    }
+                    entry
+                        .models
+                        .iter()
+                        .find(|model| model.slug == *slug)
+                        .and_then(|model| model.model_etag.clone())
+                }
+            };
+            (identity, cached)
         };
-        if let Some(identity) = identity
-            && Some(&identity) == self.endpoint_client.identity().as_ref()
-            && current_etag.as_deref() == Some(etag.as_str())
-        {
-            if let Some(cache) = self.settings.cache.as_ref()
-                && let Err(err) = cache
-                    .refresh_ttl(&crate::client_version_to_whole(), &identity, &etag)
-                    .await
-            {
-                error!("failed to renew cache TTL: {err}");
+        match &hint {
+            EtagHint::Model { etag, .. } => {
+                // Refresh untagged provider rows. A match says nothing about other rows' TTL.
+                if cached.as_ref() == Some(etag) {
+                    return;
+                }
             }
-            return;
+            EtagHint::Catalog(etag) => {
+                if let Some(identity) = identity.as_deref()
+                    && cached.as_ref() == Some(etag)
+                {
+                    if let Some(cache) = self.settings.cache.as_ref()
+                        && let Err(err) = cache
+                            .refresh_ttl(&crate::client_version_to_whole(), identity, etag)
+                            .await
+                    {
+                        error!("failed to renew cache TTL: {err}");
+                    }
+                    return;
+                }
+            }
         }
         drop(refresh_guard);
         if let Err(err) = self
@@ -1238,7 +1266,7 @@ impl ModelsManager for StaticModelsManager {
 
     fn refresh_if_new_etag(
         &self,
-        _etag: String,
+        _hint: EtagHint,
         _http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, ()> {
         Box::pin(async {})

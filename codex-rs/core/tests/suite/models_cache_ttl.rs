@@ -211,6 +211,55 @@ async fn guardian_reused_reviewer_avoids_stale_catalog_lookup(with_cache: bool) 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_etag_mismatch_refreshes_the_catalog_before_turn_completion() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = MockServer::start().await;
+    let mut model = test_remote_model(REMOTE_MODEL, /*priority*/ 1);
+    model.model_etag = Some("old".into());
+    let initial = responses::mount_models_once(
+        &server,
+        ModelsResponse {
+            models: vec![model.clone()],
+        },
+    )
+    .await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_model(REMOTE_MODEL)
+        .build_with_auto_env(&server)
+        .await?;
+    assert_eq!(initial.requests().len(), 1);
+
+    let manager = test.thread_manager.get_models_manager();
+    model.model_etag = Some("new".into());
+    let refreshed = responses::mount_models_once(
+        &server,
+        ModelsResponse {
+            models: vec![model.clone()],
+        },
+    )
+    .await;
+    let response = sse(vec![
+        ev_response_created("resp-1"),
+        ev_assistant_message("msg-1", "done"),
+        ev_completed("resp-1"),
+    ]);
+    responses::mount_response_once(
+        &server,
+        sse_response(response).insert_header("X-Model-Etag", "new"),
+    )
+    .await;
+
+    test.submit_text_turn("hi").await?;
+    assert_eq!(refreshed.requests().len(), 1);
+    assert_eq!(
+        manager.refreshed_model_catalog().as_deref(),
+        Some([model].as_slice())
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renews_cache_ttl_on_matching_models_etag() -> Result<()> {
     let server = MockServer::start().await;
 
@@ -737,6 +786,7 @@ fn test_remote_model(slug: &str, priority: i32) -> ModelInfo {
         tool_mode: None,
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
+        model_etag: None,
         pathless_host_skills: None,
     }
 }

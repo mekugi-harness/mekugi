@@ -1,6 +1,7 @@
 pub mod cache;
 mod catalog;
 pub(crate) mod config;
+mod etag;
 pub mod manager;
 pub mod model_info;
 pub mod model_presets;
@@ -11,6 +12,7 @@ pub use catalog::CatalogModel;
 pub use catalog::ModelOrigin;
 pub use codex_protocol::auth::AuthMode;
 pub use config::ModelsManagerConfig;
+pub use etag::EtagHint;
 pub use originator::ModelCatalogOriginator;
 
 /// Load the bundled model catalog shipped with `codex-models-manager`.

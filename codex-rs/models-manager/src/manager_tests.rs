@@ -650,9 +650,7 @@ async fn injected_cache_ttl_refresh_preserves_cached_payload() {
             DEFAULT_HTTP_CLIENT_FACTORY,
         )
         .await;
-    manager
-        .refresh_if_new_etag("cached-etag".to_string(), DEFAULT_HTTP_CLIENT_FACTORY)
-        .await;
+    apply_hint(&manager, EtagHint::Catalog("cached-etag".into())).await;
 
     let stored_entries = cache.stored_entries();
     assert_eq!(stored_entries.len(), 1);
@@ -1321,9 +1319,7 @@ async fn authoritative_catalog_refresh_failure_preserves_snapshot_and_freshness(
         let stored = cache.stored_entries();
         assert_eq!(initial.models, models);
 
-        manager
-            .refresh_if_new_etag("new-etag".to_string(), DEFAULT_HTTP_CLIENT_FACTORY)
-            .await;
+        apply_hint(&manager, EtagHint::Catalog("new-etag".into())).await;
         assert_eq!(manager.get_remote_models().await, models);
         assert_eq!(
             manager
@@ -1989,4 +1985,76 @@ async fn remote_catalog_strips_send_message_to_user_async_for_bundled_gpt_models
             .iter()
             .any(|tool| tool == "send_message_to_user_async")
     );
+}
+
+fn model_hint(slug: &str, etag: &str) -> EtagHint {
+    EtagHint::Model {
+        slug: slug.into(),
+        etag: etag.into(),
+    }
+}
+
+async fn apply_hint(manager: &OpenAiModelsManager, hint: EtagHint) {
+    manager
+        .refresh_if_new_etag(hint, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+}
+
+#[tokio::test]
+async fn model_etag_refreshes_changed_and_untagged_provider_rows() {
+    let mut selected = remote_model("selected", "Selected", /*priority*/ 0);
+    selected.model_etag = Some("old".into());
+    let legacy = remote_model("legacy", "Legacy", /*priority*/ 1);
+    let mut updated = selected.clone();
+    updated.model_etag = Some("new".into());
+    let mut tagged = legacy.clone();
+    tagged.model_etag = Some("first".into());
+    let first_refresh = vec![selected.clone(), tagged];
+    let endpoint = TestModelsEndpoint::new(vec![first_refresh.clone(), vec![updated.clone()]]);
+    let cache = TestModelsCache::with_entry(ModelsCacheEntry {
+        identity: Some("test-provider".into()),
+        fetched_at: Utc::now(),
+        etag: Some("catalog".into()),
+        client_version: Some(crate::client_version_to_whole()),
+        models: vec![selected, legacy],
+    });
+    let manager = OpenAiModelsManager::new_with_cache(
+        cache.clone(),
+        endpoint.clone(),
+        /*auth_manager*/ None,
+    );
+    manager
+        .raw_model_catalog(
+            RefreshStrategy::OnlineIfUncached,
+            DEFAULT_HTTP_CLIENT_FACTORY,
+        )
+        .await;
+    let bundled = load_remote_models_from_file().expect("bundled models should parse");
+    for (slug, hint) in [
+        ("selected", "old"),
+        (bundled[0].slug.as_str(), "new"),
+        ("absent", "new"),
+        ("selected-test", "different-slug"),
+        ("custom/selected", "different-slug"),
+    ] {
+        apply_hint(&manager, model_hint(slug, hint)).await;
+    }
+    assert_eq!(endpoint.fetch_count(), 0);
+    assert_eq!(cache.stored_entries(), vec![]);
+    manager.remote_models.write().await.entry.identity = Some("other".into());
+    apply_hint(&manager, model_hint("selected", "new")).await;
+    apply_hint(&manager, model_hint("legacy", "first")).await;
+    assert_eq!(endpoint.fetch_count(), 0);
+    manager.remote_models.write().await.entry.identity = Some("test-provider".into());
+    for _ in 0..2 {
+        apply_hint(&manager, model_hint("legacy", "first")).await;
+    }
+    assert_eq!(endpoint.fetch_count(), 1);
+    assert_eq!(cache.stored_entries()[0].models, first_refresh);
+    for _ in 0..2 {
+        apply_hint(&manager, model_hint("selected", "new")).await;
+    }
+    assert_eq!(endpoint.fetch_count(), 2);
+    assert_eq!(cache.stored_entries().len(), 2);
+    assert_eq!(cache.stored_entries()[1].models, vec![updated]);
 }
