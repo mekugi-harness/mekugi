@@ -71,7 +71,7 @@ const futureVersionPayload = JSON.stringify({
 });
 
 const meta = {
-  title: "Conversation/Figure",
+  title: "Visualizations/Core",
   component: FigureView,
   parameters: { layout: "padded" },
 } satisfies Meta<typeof FigureView>;

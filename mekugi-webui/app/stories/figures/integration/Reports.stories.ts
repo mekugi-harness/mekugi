@@ -4,7 +4,7 @@ import { expect, fn } from "storybook/test";
 import Transcript from "../../../src/lib/Transcript.svelte";
 
 const meta = {
-  title: "Conversation/Reports",
+  title: "Visualizations/Reports",
   component: Transcript,
   args: { onselect: fn(), entries: [] },
 } satisfies Meta<typeof Transcript>;

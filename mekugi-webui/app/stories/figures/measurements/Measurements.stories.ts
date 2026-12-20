@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { fn } from "storybook/test";
 import Transcript from "../../../src/lib/Transcript.svelte";
 const meta = {
-  title: "Conversation/Figures/Measurements",
+  title: "Visualizations/Measurements",
   component: Transcript,
   args: { entries: [], onselect: fn() },
 } satisfies Meta<typeof Transcript>;

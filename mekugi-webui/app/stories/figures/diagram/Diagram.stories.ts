@@ -4,7 +4,7 @@ import FigureView from "../../../src/lib/FigureView.svelte";
 import type { Graph } from "../../../src/lib/figures/diagram/model";
 
 const meta = {
-  title: "Figures/Diagram",
+  title: "Visualizations/Diagram",
   component: FigureView,
   parameters: { layout: "padded" },
 } satisfies Meta<typeof FigureView>;

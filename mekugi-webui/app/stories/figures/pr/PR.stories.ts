@@ -4,7 +4,7 @@ import Transcript from "../../../src/lib/Transcript.svelte";
 import type { Item, State } from "../../../src/lib/figures/status/model";
 
 const meta = {
-  title: "Conversation/Figures/PR",
+  title: "Visualizations/PR",
   component: Transcript,
   args: { entries: [], onselect: fn() },
 } satisfies Meta<typeof Transcript>;
