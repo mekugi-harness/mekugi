@@ -9,10 +9,10 @@ Pocket  9.4 %
 
 Listening tests
 Pocket
-  Speech  ■■■■□ 4/5
+  Speech   ■■■■□ 4/5
   Overlap  ■■□□□ 2/5
 Studio
-  Speech  ■■■■■ 5/5
+  Speech   ■■■■■ 5/5
   Overlap  ■■■■□ 4/5
 
 Storage

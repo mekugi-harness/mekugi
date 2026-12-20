@@ -115,7 +115,7 @@
           {#if !summary}{@render result(item.state)}{/if}
           <div class="min-w-0 flex-1">
             {item.label}
-            {#if item.detail}<p class="text-muted">{item.detail}</p>{/if}
+            {#if item.detail}<p class="mt-0.5 text-xs text-muted">{item.detail}</p>{/if}
           </div>
           {#if summary}{@render result(item.state)}{/if}
         </li>

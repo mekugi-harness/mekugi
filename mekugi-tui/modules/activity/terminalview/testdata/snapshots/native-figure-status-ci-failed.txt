@@ -1,8 +1,8 @@
 └ Release
   Attempt 2 · a605073
   ✗ failed · 1/3 passed
-  ✓ passed  Build
-  ✗ failed  Tests
+  ✓ passed   Build
+  ✗ failed   Tests
     Timeout after 30s
   ⊘ blocked  Publish
   Run https://example.org/ci/42

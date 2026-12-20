@@ -18,7 +18,7 @@
     <li class="min-w-0">
       {#if i}<ArrowDown aria-hidden="true" size={16} class="mx-auto my-2 text-muted" />{/if}
       <div class="mb-1 flex items-center gap-2">
-        <span class="min-w-0 flex-1 font-medium text-muted"
+        <span class="min-w-0 flex-1 font-medium text-ink"
           >{i + 1}. {step.title}
           {#if step.tone && step.tone !== "neutral"}
             <span class={["ml-1 text-xs uppercase", ink[step.tone]]}>{step.tone}</span>

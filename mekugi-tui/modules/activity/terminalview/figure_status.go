@@ -81,14 +81,18 @@ func (p *Painter) checkRows(data statusData, width int) []string {
 	if len(data.Meta) > 0 {
 		write(statusText(strings.Join(data.Meta, " · ")))
 	}
+	stateWidth := 0
 	first := ""
 	for _, state := range statusOrder {
 		count, ok := data.Counts[state]
 		if !ok || count < 0 {
 			return nil
 		}
-		if count > 0 && first == "" {
-			first = state
+		if count > 0 {
+			stateWidth = max(stateWidth, ansi.StringWidth(statusGlyphs[state]+" "+state))
+			if first == "" {
+				first = state
+			}
 		}
 	}
 	if first != data.Aggregate {
@@ -107,7 +111,12 @@ func (p *Painter) checkRows(data statusData, width int) []string {
 			return nil
 		}
 		data.Counts[item.State]--
-		write(statusGlyphs[item.State] + " " + item.State + "  " + label)
+		state := statusGlyphs[item.State] + " " + item.State
+		gap := 2
+		if stateWidth+gap+ansi.StringWidth(label) <= width {
+			gap += max(0, stateWidth-ansi.StringWidth(state))
+		}
+		write(state + strings.Repeat(" ", gap) + label)
 		if item.Detail != "" {
 			write("  " + statusText(item.Detail))
 		}

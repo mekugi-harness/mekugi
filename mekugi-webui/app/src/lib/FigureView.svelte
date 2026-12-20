@@ -29,7 +29,9 @@
 <figure
   class={[
     "min-w-0 [overflow-wrap:anywhere] text-sm text-ink",
-    !embedded && "my-2 rounded-lg border border-border bg-surface/60 p-3",
+    embedded
+      ? "border-t border-border pt-3"
+      : "my-2 rounded-lg border border-border bg-surface/60 p-3",
   ]}
 >
   {#if figure.kind === "fallback"}
@@ -38,7 +40,7 @@
     </figcaption>
     <p class="mt-1 text-xs text-muted">{figure.message}</p>
   {:else}
-    <figcaption class="mb-2 font-medium">
+    <figcaption class="mb-2 font-semibold">
       {figure.title}{#if figure.unit}<span class="ml-1 text-xs font-normal text-muted"
           >({figure.unit})</span
         >{/if}

@@ -70,7 +70,7 @@
   </div>
 {:else}
   {#each model.items as item, i (i)}
-    <section class="border-b border-border py-2 first:pt-0 last:border-0">
+    <section class="border-b border-border py-3 first:pt-0 last:border-0 last:pb-0">
       <h4 class="mb-2 font-semibold">{item.label}</h4>
       <dl
         class="grid gap-x-4 gap-y-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr))]"

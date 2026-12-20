@@ -5,8 +5,8 @@
   Review: changes requested
   Unresolved threads: 0
   ✗ failed · 1/3 passed
-  ✓ passed  Build
-  ✗ failed  Tests
+  ✓ passed   Build
+  ✗ failed   Tests
     Deadline exceeded
   ⊘ blocked  Release
   Commit ab12cde

@@ -80,6 +80,10 @@ func (d measurementData) render(kind string, width int) []string {
 		if d.Max < 2 || d.Max > 10 || len(d.Criteria) < 1 || len(d.Criteria) > 10 || len(d.Items) > 24 {
 			return nil
 		}
+		labelWidth := 0
+		for _, criterion := range d.Criteria {
+			labelWidth = max(labelWidth, ansi.StringWidth(measureText(criterion)))
+		}
 		for _, item := range d.Items {
 			if len(item.Scores) != len(d.Criteria) || measureText(item.Label) == "" {
 				return nil
@@ -97,7 +101,11 @@ func (d measurementData) render(kind string, width int) []string {
 					}
 					result = fmt.Sprintf("%s%s %d/%d", strings.Repeat("■", *score), strings.Repeat("□", d.Max-*score), *score, d.Max)
 				}
-				write("  " + name + "  " + result)
+				gap := 2
+				if 4+labelWidth+ansi.StringWidth(result) <= width {
+					gap += labelWidth - ansi.StringWidth(name)
+				}
+				write("  " + name + strings.Repeat(" ", gap) + result)
 			}
 		}
 		return rows

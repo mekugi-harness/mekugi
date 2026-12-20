@@ -157,7 +157,9 @@
     border: 2px dashed;
   }
   .span[aria-pressed="true"] span {
-    box-shadow: inset 0 -3px;
+    background: color-mix(in srgb, currentColor 26%, transparent);
+    outline: 1px solid currentColor;
+    outline-offset: 1px;
   }
   [data-tone="running"],
   [data-tone="passed"],

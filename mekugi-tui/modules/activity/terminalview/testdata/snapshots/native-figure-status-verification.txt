@@ -1,5 +1,5 @@
 └ Verification
-  ✓ passed  Build
-  ? unknown  Signing
+  ✓ passed     Build
+  ? unknown    Signing
   × cancelled  macOS
-  ↷ skipped  Upload
+  ↷ skipped    Upload
