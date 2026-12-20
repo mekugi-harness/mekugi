@@ -85,8 +85,7 @@ pub(crate) struct NormalizedQuestionInput {
 }
 
 pub(crate) fn question_parameters() -> JsonSchema {
-    let preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
-    let mut preview_figure = preview_figure;
+    let mut preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
     preview_figure.description = Some(
         "Structured figure object shown in the picker (same schema as Code Mode figure(...); call text(figure.help()) first). Leaf figures only (no report); mutually exclusive with preview."
             .into(),
@@ -145,8 +144,7 @@ fn normalize_preview_figure(raw_value: Value) -> Result<String, String> {
                 .into(),
         );
     }
-    let raw = serde_json::to_string(&raw_value)
-        .map_err(|_| "Invalid figure. Use text(figure.help()).".to_string())?;
+    let raw = raw_value.to_string();
     if raw.len() > MAX_PREVIEW_FIGURE_BYTES {
         return Err(format!(
             "preview_figure exceeds {MAX_PREVIEW_FIGURE_BYTES} bytes"
