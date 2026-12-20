@@ -176,6 +176,9 @@ git diff rust-v0.173.0 HEAD
   retained authored IDs do not reset the runtime question counter. The shared
   question schema instructs using option `preview` for appearance or interaction
   choices to show the same concrete example under each option in the picker, and
+  also accepts a mutually exclusive `preview_figure` leaf figure object (validated
+  and size-capped at admission time; v2 clients receive a tagged text-or-figure
+  `preview` object rather than a raw string).
   `request_user_input_async` appends sequencing guidance (batch independent
   questions; apply outstanding answers before asking dependent questions) to
   both bundled and catalog-supplied descriptions.

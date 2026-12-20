@@ -2,6 +2,7 @@
   import Alert from "./ui/Alert.svelte";
   import Attachments from "./Attachments.svelte";
   import Code from "./Code.svelte";
+  import FigureView from "./FigureView.svelte";
   import Markdown from "./Markdown.svelte";
   import { isMarkdownPreview } from "./markdown";
   import { onDestroy, tick, untrack } from "svelte";
@@ -268,13 +269,16 @@
               >
                 <Markdown text={question.question} breaks />
               </div>{/if}
-            <div class="question-layout">
+            <div
+              class="question-layout"
+              role="group"
+              onpointerleave={() => (hovered[question.id] = undefined)}
+            >
               <div>
                 {#each question.options ?? [] as option_, index}
                   <label
                     class={option}
                     onpointermove={(event) => previewOption(event, question.id, index)}
-                    onpointerleave={() => (hovered[question.id] = undefined)}
                   >
                     <input
                       class={radio}
@@ -303,7 +307,6 @@
                   class={option}
                   onpointermove={(event) =>
                     previewOption(event, question.id, question.options?.length ?? 0)}
-                  onpointerleave={() => (hovered[question.id] = undefined)}
                 >
                   <input
                     class={radio}
@@ -322,7 +325,17 @@
               </div>
               {#if preview}<section class="question-preview min-w-0" aria-label="Option preview">
                   <h3 class="mb-2 text-small text-muted">Preview</h3>
-                  {#if isMarkdownPreview(preview)}
+                  {#if preview.kind === "figure"}
+                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
+                    <div
+                      tabindex="0"
+                      role="region"
+                      aria-label="Preview figure"
+                      class="max-h-96 overflow-auto rounded-control border border-rule bg-surface p-3 wrap-anywhere"
+                    >
+                      <FigureView raw={preview.figure} bare />
+                    </div>
+                  {:else if isMarkdownPreview(preview.text)}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
                     <div
                       tabindex="0"
@@ -330,7 +343,7 @@
                       aria-label="Preview text"
                       class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 wrap-anywhere"
                     >
-                      <Markdown text={preview} breaks />
+                      <Markdown text={preview.text} breaks />
                     </div>
                   {:else}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
@@ -338,7 +351,7 @@
                       tabindex="0"
                       role="region"
                       aria-label="Preview text"
-                      class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 text-code whitespace-pre-wrap wrap-anywhere">{preview}</pre>
+                      class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 text-code whitespace-pre-wrap wrap-anywhere">{preview.text}</pre>
                   {/if}
                 </section>{/if}
             </div>

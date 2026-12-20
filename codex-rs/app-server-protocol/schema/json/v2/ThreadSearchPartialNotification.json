@@ -3976,9 +3976,13 @@
           "type": "string"
         },
         "preview": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToolRequestUserInputOptionPreview"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "recommended": {
@@ -3989,6 +3993,48 @@
         "label"
       ],
       "type": "object"
+    },
+    "ToolRequestUserInputOptionPreview": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "figure": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "figure"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "figure",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "TrustedContacts": {
       "enum": [

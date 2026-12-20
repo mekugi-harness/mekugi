@@ -7,9 +7,27 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
 
+type OptionPreview struct {
+	Kind   string
+	Text   string
+	Figure string
+}
+
+func (p OptionPreview) Empty() bool {
+	switch p.Kind {
+	case "text":
+		return p.Text == ""
+	case "figure":
+		return p.Figure == ""
+	default:
+		return true
+	}
+}
+
 type Option struct {
-	Label, Description, Preview string
-	Recommended                 bool
+	Label, Description string
+	Preview            OptionPreview
+	Recommended        bool
 }
 
 // Question contains editable non-secret state. Secret editors and answers stay

@@ -25,7 +25,7 @@ type diagramEdge struct {
 }
 
 func diagramRows(f *Figure, width int) []string {
-	// Launch has already checked node identities, references and acyclicity.
+	// The shared figure parser has already checked node identities, references and acyclicity.
 	if f.Fallback != "" {
 		return nil
 	}

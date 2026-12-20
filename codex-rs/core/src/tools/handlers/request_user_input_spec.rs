@@ -1,3 +1,4 @@
+use codex_protocol::request_user_input::QuestionOptionPreview;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiNamespace;
@@ -6,11 +7,15 @@ use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(crate) const MESSAGE_USER_NAMESPACE: &str = "message_user";
 pub(crate) const REQUEST_USER_INPUT_ASYNC_TOOL_NAME: &str = "request_user_input_async";
 pub(crate) const SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME: &str = "send_message_to_user_async";
+
+const MAX_PREVIEW_FIGURE_BYTES: usize = 16 * 1024;
+const MAX_TOTAL_PREVIEW_FIGURE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 pub(in crate::tools) enum AsyncUserToolNamespace {
@@ -42,30 +47,66 @@ fn message_user_spec(tool: ResponsesApiTool) -> ToolSpec {
     })
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RequestUserInputToolArgs {
     pub questions: Vec<QuestionInput>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct QuestionInput {
+    pub question: String,
+    pub header: Option<String>,
+    pub options: Option<Vec<QuestionOptionInput>>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QuestionOptionInput {
+    pub label: String,
+    pub description: Option<String>,
+    pub preview: Option<String>,
+    pub preview_figure: Option<Value>,
+    #[serde(default)]
+    pub recommended: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NormalizedRequestUserInputToolArgs {
+    pub questions: Vec<NormalizedQuestionInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NormalizedQuestionInput {
     pub question: String,
     pub header: Option<String>,
     pub options: Option<Vec<RequestUserInputQuestionOption>>,
 }
 
 pub(crate) fn question_parameters() -> JsonSchema {
+    let preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
+    let mut preview_figure = preview_figure;
+    preview_figure.description = Some(
+        "Structured figure object shown in the picker (same schema as Code Mode figure(...); call text(figure.help()) first). Leaf figures only (no report); mutually exclusive with preview."
+            .into(),
+    );
+
     let option = JsonSchema::object(
         BTreeMap::from([
             ("label".into(), JsonSchema::string(Some("Short user-facing label.".into()))),
             ("description".into(), JsonSchema::string(Some("Impact or tradeoff of this choice.".into()))),
-            ("preview".into(), JsonSchema::string(Some("Inline plain text or Markdown preview shown in the picker; no HTML. Use for appearance or interaction choices to show the same concrete example under each option.".into()))),
+            ("preview".into(), JsonSchema::string(Some("Inline plain text or Markdown preview shown in the picker; no HTML. Use for appearance or interaction choices to show the same concrete example under each option. Mutually exclusive with preview_figure.".into()))),
+            ("preview_figure".into(), preview_figure),
             ("recommended".into(), JsonSchema::boolean(Some("Mark at most one option recommended. Preserve option order; do not alter labels.".into()))),
-        ]), Some(vec!["label".into()]), Some(false.into()),
+        ]),
+        Some(vec!["label".into()]),
+        Some(false.into()),
     );
-    let mut options = JsonSchema::array(option, Some("Suggested choices in original order. The UI adds Other; omit options for free text only.".into()));
+    let mut options = JsonSchema::array(
+        option,
+        Some("Suggested choices in original order. The UI adds Other; omit options for free text only.".into()),
+    );
     options.min_items = Some(1);
     let question = JsonSchema::object(
         BTreeMap::from([
@@ -94,26 +135,94 @@ pub(crate) fn question_parameters() -> JsonSchema {
     )
 }
 
+fn normalize_preview_figure(raw_value: Value) -> Result<String, String> {
+    let Some(obj) = raw_value.as_object() else {
+        return Err("preview_figure must be a JSON object. Use text(figure.help()).".into());
+    };
+    if obj.get("type").and_then(Value::as_str) == Some("report") {
+        return Err(
+            "preview_figure does not support report; use a leaf figure type. Use text(figure.help())."
+                .into(),
+        );
+    }
+    let raw = serde_json::to_string(&raw_value)
+        .map_err(|_| "Invalid figure. Use text(figure.help()).".to_string())?;
+    if raw.len() > MAX_PREVIEW_FIGURE_BYTES {
+        return Err(format!(
+            "preview_figure exceeds {MAX_PREVIEW_FIGURE_BYTES} bytes"
+        ));
+    }
+    let frozen = codex_code_mode::validate_figure_json(&raw)?;
+    if frozen.len() > MAX_PREVIEW_FIGURE_BYTES {
+        return Err(format!(
+            "preview_figure exceeds {MAX_PREVIEW_FIGURE_BYTES} bytes"
+        ));
+    }
+    Ok(frozen)
+}
+
 pub(crate) fn normalize_request_user_input_tool_args(
     args: RequestUserInputToolArgs,
-) -> Result<RequestUserInputToolArgs, String> {
+) -> Result<NormalizedRequestUserInputToolArgs, String> {
     if args.questions.is_empty() {
         return Err("questions must not be empty".into());
     }
-    for question in &args.questions {
+    let mut total_figure_bytes = 0usize;
+    let mut normalized_questions = Vec::with_capacity(args.questions.len());
+    for question in args.questions {
         if question.question.trim().is_empty() {
             return Err("questions must contain non-empty question text".into());
         }
-        if let Some(options) = &question.options {
-            if options.is_empty() || options.iter().any(|option| option.label.trim().is_empty()) {
-                return Err("options must contain at least one non-empty label".into());
+        let normalized_options = match question.options {
+            None => None,
+            Some(options) => {
+                if options.is_empty() || options.iter().any(|option| option.label.trim().is_empty())
+                {
+                    return Err("options must contain at least one non-empty label".into());
+                }
+                if options.iter().filter(|option| option.recommended).count() > 1 {
+                    return Err("at most one option may be recommended per question".into());
+                }
+                let mut out = Vec::with_capacity(options.len());
+                for option in options {
+                    let preview = match (option.preview, option.preview_figure) {
+                        (Some(_), Some(_)) => {
+                            return Err(
+                                "option preview and preview_figure are mutually exclusive".into()
+                            );
+                        }
+                        (Some(text), None) => Some(QuestionOptionPreview::Text { text }),
+                        (None, Some(figure_value)) => {
+                            let frozen = normalize_preview_figure(figure_value)?;
+                            total_figure_bytes = total_figure_bytes.saturating_add(frozen.len());
+                            if total_figure_bytes > MAX_TOTAL_PREVIEW_FIGURE_BYTES {
+                                return Err(format!(
+                                    "total preview_figure payloads exceed {MAX_TOTAL_PREVIEW_FIGURE_BYTES} bytes"
+                                ));
+                            }
+                            Some(QuestionOptionPreview::Figure { figure: frozen })
+                        }
+                        (None, None) => None,
+                    };
+                    out.push(RequestUserInputQuestionOption {
+                        label: option.label,
+                        description: option.description,
+                        preview,
+                        recommended: option.recommended,
+                    });
+                }
+                Some(out)
             }
-            if options.iter().filter(|option| option.recommended).count() > 1 {
-                return Err("at most one option may be recommended per question".into());
-            }
-        }
+        };
+        normalized_questions.push(NormalizedQuestionInput {
+            question: question.question,
+            header: question.header,
+            options: normalized_options,
+        });
     }
-    Ok(args)
+    Ok(NormalizedRequestUserInputToolArgs {
+        questions: normalized_questions,
+    })
 }
 
 #[cfg(test)]

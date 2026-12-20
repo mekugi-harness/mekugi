@@ -35,6 +35,7 @@
     <div class="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
       <span>{model.nodes.length} nodes · {model.edges.length} connections</span>
       {#if dense}<button
+          type="button"
           class="min-h-11 rounded px-2 font-medium text-accent-ink hover:bg-accent-tint"
           aria-expanded={expanded}
           onclick={() => (expanded = !expanded)}>{expanded ? "Collapse" : "Expand diagram"}</button
@@ -96,6 +97,7 @@
         {#each drawing.nodes as { node, lines, role, width: w, height, x, y }, i (node.id)}
           <span hidden id={uid + "-node-" + i}>{[role, node.tone].filter(Boolean).join(", ")}</span>
           <button
+            type="button"
             class="node"
             data-tone={node.tone}
             aria-pressed={selected === node.id}

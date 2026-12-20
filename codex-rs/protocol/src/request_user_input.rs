@@ -3,6 +3,16 @@ use serde::Deserialize;
 use serde::Serialize;
 use ts_rs::TS;
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+#[ts(rename = "ToolRequestUserInputOptionPreview")]
+#[schemars(rename = "ToolRequestUserInputOptionPreview")]
+pub enum QuestionOptionPreview {
+    Text { text: String },
+    Figure { figure: String },
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export_to = "v2/")]
@@ -11,7 +21,9 @@ use ts_rs::TS;
 pub struct RequestUserInputQuestionOption {
     pub label: String,
     pub description: Option<String>,
-    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<QuestionOptionPreview>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recommended: bool,
 }

@@ -54,7 +54,7 @@ func (l *QuestionLayout) Key(m prompt.QuestionDockView, key string, empty bool) 
 	}
 	switch key {
 	case "\x1b[1;4A", "\x1b[1;4B":
-		if preview != "" {
+		if !preview.Empty() {
 			step := 1
 			if key == "\x1b[1;4A" {
 				step = -1

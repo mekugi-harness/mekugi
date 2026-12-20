@@ -579,10 +579,14 @@ export type Approval = {
   | { method: "hooks/trust"; requestId?: never; key: string; currentHash: string }
 );
 
+export type QuestionOptionPreview =
+  | { kind: "text"; text: string }
+  | { kind: "figure"; figure: string };
+
 export type QuestionOption = {
   label: string;
   description?: string;
-  preview?: string;
+  preview?: QuestionOptionPreview;
   recommended?: boolean;
 };
 

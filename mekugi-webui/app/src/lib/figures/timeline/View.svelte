@@ -26,6 +26,7 @@
   <div class="timeline text-xs tabular-nums">
     {#if dense}
       <button
+        type="button"
         class="min-h-11 text-accent underline sm:min-h-8"
         aria-expanded={expanded}
         onclick={() => (expanded = !expanded)}
@@ -40,6 +41,7 @@
           {#each lane.spans as s, j (j)}
             {@const x = percent(s.start, min, max)}
             <button
+              type="button"
               class="span"
               aria-label={interval(axis, lane.label, s)}
               data-tone={s.state}
@@ -87,6 +89,7 @@
         {#each items as item, i (i)}
           <li class="border-t border-border">
             <button
+              type="button"
               class="min-h-11 w-full py-2 text-left aria-pressed:text-accent"
               aria-pressed={item.span === current?.span}
               onclick={() => {

@@ -32,7 +32,10 @@ const question: QuestionCall = {
           label: "Connector only",
           description: "Keep all other exports intact.",
           recommended: true,
-          preview: "## Connector only\n\nOnly the connector package changes.",
+          preview: {
+            kind: "text",
+            text: "## Connector only\n\nOnly the connector package changes.",
+          },
         },
         { label: "Entire workspace", description: "Include both clients." },
       ],
@@ -152,5 +155,54 @@ export const SecretLocalOnly: Story = {
   async play({ canvas }) {
     await expect(canvas.getByText(/Secret prompts can only be answered locally/)).toBeVisible();
     await expect(canvas.queryByRole("textbox")).not.toBeInTheDocument();
+  },
+};
+export const QuestionFigurePreview: Story = {
+  args: {
+    item: {
+      id: "question-figure-preview",
+      requestId: 3,
+      threadId: "preview",
+      blocking: false,
+      questions: [
+        {
+          id: "delivery",
+          header: "Delivery",
+          question: "Which rollout strategy should we pick?",
+          options: [
+            {
+              label: "Direct",
+              description: "Lowest tail latency",
+              recommended: true,
+              preview: {
+                kind: "figure",
+                figure: JSON.stringify({
+                  type: "bar",
+                  version: 1,
+                  title: "P95 latency",
+                  unit: "ms",
+                  items: [
+                    { label: "Direct", value: 42 },
+                    { label: "Queued", value: 120 },
+                    { label: "Batch", value: 260 },
+                  ],
+                }),
+              },
+            },
+            {
+              label: "Text only",
+              description: "Compare with plain text",
+              preview: { kind: "text", text: "Plain text fallback." },
+            },
+          ],
+        },
+      ],
+    },
+    total: 1,
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("region", { name: "Preview figure" })).toBeVisible();
+    await expect(canvas.getByText("P95 latency")).toBeVisible();
+    await expect(canvas.getByText("42 ms")).toBeVisible();
   },
 };

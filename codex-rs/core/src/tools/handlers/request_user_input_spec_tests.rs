@@ -21,6 +21,10 @@ fn request_user_input_tool_includes_shared_questions_schema() {
         question["properties"]["options"]["items"]["properties"]["preview"]["type"],
         "string"
     );
+    assert_eq!(
+        question["properties"]["options"]["items"]["properties"]["preview_figure"]["type"],
+        "object"
+    );
     let preview_description =
         question["properties"]["options"]["items"]["properties"]["preview"]["description"]
             .as_str()
@@ -35,6 +39,8 @@ fn request_user_input_tool_includes_shared_questions_schema() {
 #[test_case(json!({"questions": [{"question":"Which?", "options":[]}]}), "options must contain at least one non-empty label"; "empty options")]
 #[test_case(json!({"questions": [{"question":"Which?", "options":[{"label":" "}]}]}), "options must contain at least one non-empty label"; "blank label")]
 #[test_case(json!({"questions": [{"question":"Which?", "options":[{"label":"A","recommended":true},{"label":"B","recommended":true}]}]}), "at most one option may be recommended per question"; "two recommendations")]
+#[test_case(json!({"questions": [{"question":"Which?", "options":[{"label":"A","preview":"text","preview_figure":{"type":"bar","title":"T","items":[{"label":"x","value":1}]}}]}]}), "option preview and preview_figure are mutually exclusive"; "both preview and preview_figure")]
+#[test_case(json!({"questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"report","title":"T","blocks":[{"type":"text","text":"hi"}]}}]}]}), "preview_figure does not support report; use a leaf figure type. Use text(figure.help())."; "report rejected")]
 fn normalize_request_user_input_rejects_invalid(value: serde_json::Value, expected: &str) {
     let args = serde_json::from_value(value).unwrap();
     assert_eq!(
@@ -44,21 +50,81 @@ fn normalize_request_user_input_rejects_invalid(value: serde_json::Value, expect
 }
 
 #[test]
-fn normalize_request_user_input_accepts_absent_options_and_preserves_order() {
+fn normalize_request_user_input_accepts_text_and_leaf_figure_previews() {
     let value = json!({"questions":[
         {"question":"Describe it"},
-        {"question":"Which?", "options":[{"label":"A"},{"label":"B","recommended":true,"preview":"diff"}]}
+        {"question":"Which?", "options":[
+            {"label":"A", "preview_figure":{"type":"bar","title":"Latency","unit":"ms","items":[{"label":"Now","value":12}]}},
+            {"label":"B","recommended":true,"preview":"diff"}
+        ]}
     ]});
     let args: RequestUserInputToolArgs = serde_json::from_value(value).unwrap();
-    assert_eq!(
-        normalize_request_user_input_tool_args(args.clone()),
-        Ok(args.clone())
-    );
-    let question = args.questions[1].clone();
-    let options = question.options.unwrap();
+    let normalized = normalize_request_user_input_tool_args(args).unwrap();
+    let options = normalized.questions[1].options.as_ref().unwrap();
     assert_eq!(options[0].label, "A");
+    match &options[0].preview {
+        Some(QuestionOptionPreview::Figure { figure }) => {
+            let parsed: Value = serde_json::from_str(figure).unwrap();
+            assert_eq!(parsed["type"], "bar");
+            assert_eq!(parsed["title"], "Latency");
+        }
+        other => panic!("expected figure preview, got {other:?}"),
+    }
     assert_eq!(options[1].label, "B");
     assert!(options[1].recommended);
+    assert_eq!(
+        options[1].preview,
+        Some(QuestionOptionPreview::Text {
+            text: "diff".into()
+        })
+    );
+}
+
+#[test]
+fn normalize_request_user_input_rejects_invalid_and_oversized_preview_figures() {
+    let invalid: RequestUserInputToolArgs = serde_json::from_value(json!({
+        "questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"unknown","title":"Bad"}}]}]
+    })).unwrap();
+    assert!(
+        normalize_request_user_input_tool_args(invalid)
+            .unwrap_err()
+            .contains("figure.help()")
+    );
+
+    let big_note = "x".repeat(MAX_PREVIEW_FIGURE_BYTES);
+    let oversized: RequestUserInputToolArgs = serde_json::from_value(json!({
+        "questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"bar","title":"T","note":big_note,"items":[{"label":"a","value":1}]}}]}]
+    })).unwrap();
+    assert!(
+        normalize_request_user_input_tool_args(oversized)
+            .unwrap_err()
+            .contains("16384 bytes")
+    );
+
+    let mut rows = Vec::new();
+    for i in 0..80 {
+        rows.push(json!([format!("row-{i:03}"), "a".repeat(160)]));
+    }
+    let medium_fig = json!({"type":"table","title":"Big","columns":["K","V"],"rows":rows});
+    let medium_len = serde_json::to_string(&medium_fig).unwrap().len();
+    assert!(
+        medium_len < MAX_PREVIEW_FIGURE_BYTES && medium_len * 5 > MAX_TOTAL_PREVIEW_FIGURE_BYTES
+    );
+    let total_oversized: RequestUserInputToolArgs = serde_json::from_value(json!({
+        "questions": [{"question":"Which?", "options":[
+            {"label":"1","preview_figure":medium_fig},
+            {"label":"2","preview_figure":medium_fig},
+            {"label":"3","preview_figure":medium_fig},
+            {"label":"4","preview_figure":medium_fig},
+            {"label":"5","preview_figure":medium_fig}
+        ]}]
+    }))
+    .unwrap();
+    assert!(
+        normalize_request_user_input_tool_args(total_oversized)
+            .unwrap_err()
+            .contains("65536 bytes")
+    );
 }
 
 #[test]

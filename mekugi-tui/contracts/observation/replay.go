@@ -62,9 +62,15 @@ func (q *Question) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type QuestionOptionPreview struct {
+	Kind   string `json:"kind"`
+	Text   string `json:"text,omitzero"`
+	Figure string `json:"figure,omitzero"`
+}
+
 type QuestionOption struct {
-	Label       string `json:"label"`
-	Description string `json:"description,omitzero"`
-	Preview     string `json:"preview,omitzero"`
-	Recommended bool   `json:"recommended,omitzero"`
+	Label       string                `json:"label"`
+	Description string                `json:"description,omitzero"`
+	Preview     QuestionOptionPreview `json:"preview,omitzero"`
+	Recommended bool                  `json:"recommended,omitzero"`
 }

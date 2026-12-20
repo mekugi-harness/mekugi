@@ -123,7 +123,12 @@ func (c *directNativeConnection) observeAsyncQuestionsLocked(rec *directItemReco
 func directQuestionView(question binding.Question) prompt.QuestionView {
 	view := prompt.QuestionView{ID: question.ID, Header: question.Header, Text: question.Question, Secret: question.IsSecret}
 	for _, option := range question.Options {
-		view.Choices = append(view.Choices, prompt.Option(option))
+		view.Choices = append(view.Choices, prompt.Option{
+			Label:       option.Label,
+			Description: option.Description,
+			Preview:     prompt.OptionPreview(option.Preview),
+			Recommended: option.Recommended,
+		})
 	}
 	return view
 }
