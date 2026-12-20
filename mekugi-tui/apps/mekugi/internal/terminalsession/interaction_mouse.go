@@ -17,7 +17,9 @@ func (in FrameInput) mouse(state *Interaction, pointer Mouse, yield func(InputEf
 	if shell != nil {
 		motion := in.Dialog == nil && !in.Playback && button&^28 == 35
 		if main != nil {
-			main.ProcessHover = motion && main.ProcessCount.Contains(x-shell.Layout.Main.X, y-shell.Layout.Main.Y)
+			mx, my := x-shell.Layout.Main.X, y-shell.Layout.Main.Y
+			main.ProcessHover = motion && main.ProcessCount.Contains(mx, my)
+			main.AgentHover = motion && main.AgentCount.Contains(mx, my)
 		}
 		shell.StatHover = 0
 		for _, target := range shell.Targets {
@@ -115,9 +117,16 @@ func (in FrameInput) mouse(state *Interaction, pointer Mouse, yield func(InputEf
 		return
 	}
 	if !in.Playback && state.Selection == nil && !shell.Dragging() && main != nil &&
-		main.ProcessCount.Contains(x-shell.Layout.Main.X, y-shell.Layout.Main.Y) && button == 0 && !release {
-		yield(InputEffect{Details: &DetailInput{Version: main.session.Version, View: in.Transcript, Kind: ProcessDetails}})
-		return
+		button == 0 && !release {
+		mx, my := x-shell.Layout.Main.X, y-shell.Layout.Main.Y
+		switch {
+		case main.ProcessCount.Contains(mx, my):
+			yield(InputEffect{Details: &DetailInput{Version: main.session.Version, View: in.Transcript, Kind: ProcessDetails}})
+			return
+		case main.AgentCount.Contains(mx, my):
+			in.statAction(state, StatRoster, yield)
+			return
+		}
 	}
 	if in.selectionMouse(state, pointer, yield) {
 		return

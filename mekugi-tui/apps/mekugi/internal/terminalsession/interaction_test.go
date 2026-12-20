@@ -1,11 +1,17 @@
 package terminalsession
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	activitypresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	activityui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
+	previewview "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/terminalview"
 )
 
 func TestPrefixResizeRepeat(t *testing.T) {
@@ -229,4 +235,45 @@ func TestMalformedMouseCannotChangePane(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClickRunningAgentCountOpensRoster(t *testing.T) {
+	in := FrameInput{
+		Main: &Main{}, Shell: &Shell{RosterLabel: "Agents"}, Prompts: &Prompts{},
+		Transcript: activityui.NewView(), Agents: activityui.NewView(), Live: &previewview.PreviewPane{},
+		Width: 86, Height: 20, Now: time.Unix(100, 0),
+	}
+	thread := sessionpresentation.Thread{ID: "main", Caller: "/root"}
+	in.Main.Update(sessionpresentation.View{Main: thread, Displayed: thread, Status: sessionpresentation.MainStatus{Processes: 2}})
+	in.Agents.UpdateRoster(&activitypresentation.Publication{Roster: []activitypresentation.AgentRow{
+		{Agent: activitypresentation.Agent{AgentFacts: activitypresentation.AgentFacts{Name: "/root/worker"}, Status: "responding"}},
+	}})
+	var frame Frame
+	render := func() []string {
+		t.Helper()
+		f, err := frame.Render(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Rows
+	}
+	for y, row := range render() {
+		line := ansi.Strip(row)
+		if before, _, ok := strings.Cut(line, "1 running agent"); ok {
+			if !strings.Contains(before, "2 running processes") {
+				t.Fatalf("missing neighboring count: %q", line)
+			}
+			var state Interaction
+			for _, b := range []byte(fmt.Sprintf("\x1b[<0;%d;%dM", ansi.StringWidth(before)+1, y+1)) {
+				for range in.Dispatch(&state, state.Decoder.Feed(b, in.Now)) {
+				}
+			}
+			got := ansi.Strip(strings.Join(render(), "\n"))
+			if in.Shell.Layout.Roster.H == 0 || !strings.Contains(got, "worker") {
+				t.Fatalf("click did not show worker in roster:\n%s", got)
+			}
+			return
+		}
+	}
+	t.Fatal("missing running agent count")
 }

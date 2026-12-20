@@ -190,7 +190,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 	out.Source = in.SourceContext()
 	out.Prompt = in.Prompts.Update(view)
 	in.Main.PromptRect, in.Main.ContentPainted = Rect{}, false
-	in.Main.NoticeDetails, in.Main.NoticeDismiss, in.Main.ProcessCount = Rect{}, Rect{}, Rect{}
+	in.Main.NoticeDetails, in.Main.NoticeDismiss, in.Main.ProcessCount, in.Main.AgentCount = Rect{}, Rect{}, Rect{}, Rect{}
 	width, height := max(1, in.Width), max(1, in.Height)
 	in.Agents.FeedOnly, in.Agents.Focused = true, shell.Focus == 3
 	in.Live.Motion.Enabled, in.Live.Motion.Now = true, in.Now

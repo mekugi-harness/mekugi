@@ -35,8 +35,8 @@ type Main struct {
 	Resume                                                 ResumePicker
 	Panel                                                  StatusPanel
 	ComposerRect, PromptRect, NoticeDetails, NoticeDismiss Rect
-	ProcessCount                                           Rect
-	ProcessHover                                           bool // The pointer is over ProcessCount.
+	ProcessCount, AgentCount                               Rect
+	ProcessHover, AgentHover                               bool
 	ComposerWidth                                          int
 	ContentPainted                                         bool
 	CursorColumn, PromptColumn                             *int
@@ -84,7 +84,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	presentation, readOnly := in.Session, in.ReadOnly
 	draftReadOnly := readOnly || presentation.Admission.ReadOnly
 	width, height = max(1, width), max(1, height)
-	m.NoticeDetails, m.NoticeDismiss, m.ProcessCount = Rect{}, Rect{}, Rect{}
+	m.NoticeDetails, m.NoticeDismiss, m.ProcessCount, m.AgentCount = Rect{}, Rect{}, Rect{}, Rect{}
 	if in.HideComposer {
 		m.ComposerRect, m.BTW.Rect = Rect{}, Rect{}
 		m.ContentPainted = height > 1
@@ -146,6 +146,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 			m.BTW.Rect.Y += len(welcome)
 			m.PromptRect.Y += len(welcome)
 			m.ProcessCount.Y += len(welcome)
+			m.AgentCount.Y += len(welcome)
 			m.NoticeDetails.Y += len(welcome)
 			m.NoticeDismiss.Y += len(welcome)
 			out.Feed.Y += len(welcome)
@@ -511,10 +512,13 @@ func contextBar(used float64, color string) string {
 // keep a dismissal control after their label, preceded by a details control
 // when the label hides text.
 func (m *Main) statusLine(theme diffrender.Theme, status sessionpresentation.MainStatus, runningAgents int, now time.Time, colors terminalui.Colors, width, row int) string {
-	label, count := paintMainStatus(theme, status, runningAgents, now, colors, m.session.ReadOnly != sessionpresentation.Replay, m.ProcessHover)
+	label, count, agents := paintMainStatus(theme, status, runningAgents, now, colors, m.session.ReadOnly != sessionpresentation.Replay, m.ProcessHover, m.AgentHover)
 	hit := func(visible int) {
 		if count.W > 0 && count.X+count.W <= visible {
 			m.ProcessCount = Rect{count.X, row, count.W, 1}
+		}
+		if agents.W > 0 && agents.X+agents.W <= visible {
+			m.AgentCount = Rect{agents.X, row, agents.W, 1}
 		}
 	}
 	full := MainStatusDetails(status)
@@ -541,7 +545,7 @@ func (m *Main) statusLine(theme diffrender.Theme, status sessionpresentation.Mai
 	plain := ansi.Strip(label)
 	if before, _, ok := strings.Cut(plain, "✗ "); ok && ansi.StringWidth(before)+4 > room {
 		label = theme.Danger() + "✗ " + activitypresentation.ErrorPreview(full) + terminalui.Reset
-		count = Rect{}
+		count, agents = Rect{}, Rect{}
 	}
 	if details && !control && !strings.HasSuffix(ansi.Strip(label), "…") {
 		label += "…"

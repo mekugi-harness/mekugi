@@ -65,9 +65,9 @@ func PaintSessionStatus(theme diffrender.Theme, label sessionpresentation.Label,
 // The running-process count is dark amber and underlined only while the
 // pointer is over it.
 // Source: apps/mekugi/internal/router/composer_notice.go:32:91@1145fbbc.
-func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStatus, runningAgents int, now time.Time, colors terminalui.Colors, clickable, hover bool) (string, Rect) {
+func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStatus, runningAgents int, now time.Time, colors terminalui.Colors, clickable, processHover, agentHover bool) (string, Rect, Rect) {
 	const separator = terminalui.Dim + " · " + terminalui.Undim
-	var count Rect
+	var count, agents Rect
 	label := PaintSessionStatus(theme, status.Composer, now, colors)
 	if status.ComposerOverride {
 		label = status.Composer.Text
@@ -93,7 +93,7 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 		text := fmt.Sprintf("%d running processes", status.Processes)
 		if clickable {
 			count = Rect{X: ansi.StringWidth(label), W: len(text), H: 1}
-			if hover {
+			if processHover {
 				label += "\x1b[4m"
 			}
 		}
@@ -115,16 +115,23 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 		if runningAgents == 1 {
 			noun = "agent"
 		}
-		label += theme.Accent() + fmt.Sprintf("%d running %s", runningAgents, noun) + terminalui.Reset
+		text := fmt.Sprintf("%d running %s", runningAgents, noun)
+		if clickable {
+			agents = Rect{X: ansi.StringWidth(label), W: len(text), H: 1}
+			if agentHover {
+				label += "\x1b[4m"
+			}
+		}
+		label += theme.Accent() + text + terminalui.Reset
 	}
 	notice := PaintSessionStatus(theme, status.Feedback, now, colors)
 	if notice == "" {
-		return label, count
+		return label, count, agents
 	}
 	if label == "" {
-		return notice, count
+		return notice, count, agents
 	}
-	return label + separator + notice, count
+	return label + separator + notice, count, agents
 }
 
 func MainStatusDetails(status sessionpresentation.MainStatus) string {

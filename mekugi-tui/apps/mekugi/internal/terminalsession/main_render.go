@@ -45,7 +45,7 @@ func (m *Main) Render(transcript *activityui.View, painter *activityui.Painter, 
 	picker := presentation.ReadOnly == sessionpresentation.Editable && m.Menu.Open() && options.Focused
 	width, height = max(1, width), max(1, height)
 	m.Menu.Rect, m.PromptRect = Rect{}, Rect{}
-	m.NoticeDetails, m.NoticeDismiss, m.ProcessCount = Rect{}, Rect{}, Rect{}
+	m.NoticeDetails, m.NoticeDismiss, m.ProcessCount, m.AgentCount = Rect{}, Rect{}, Rect{}, Rect{}
 	prompts.Rect = Rect{}
 	if !readOnly && presentation.Panel != nil {
 		m.ContentPainted = false

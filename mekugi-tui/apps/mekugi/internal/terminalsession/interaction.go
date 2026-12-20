@@ -125,7 +125,7 @@ func (in FrameInput) Dispatch(state *Interaction, event Input) iter.Seq[InputEff
 					in.Agents.SkillsHover = ""
 				}
 				if in.Main != nil {
-					in.Main.ProcessHover = false
+					in.Main.ProcessHover, in.Main.AgentHover = false, false
 				}
 				in.Shell.StatHover = 0
 			}
