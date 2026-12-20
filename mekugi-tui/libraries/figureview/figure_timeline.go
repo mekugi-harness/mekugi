@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	"encoding/json/v2"
@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type timelineData struct {
@@ -68,7 +67,7 @@ func (d timelineData) valid() bool {
 	return true
 }
 
-func timelineRows(f *presentation.Figure, width int) []string {
+func timelineRows(f *Figure, width int) []string {
 	var d timelineData
 	var rows []string
 	write := func(s string) { rows = append(rows, strings.Split(ansi.Wrap(s, width, ""), "\n")...) }

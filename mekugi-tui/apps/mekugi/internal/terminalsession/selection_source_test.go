@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activitypresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
@@ -227,7 +228,7 @@ func TestWrappedCardLinkSelection(t *testing.T) {
 		{"neighbor", item + `,{"title":"Studio","headline":"Offline","description":"Local recording"}`, 56, 0, 26},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &activitypresentation.Figure{Kind: "cards", Heading: "Tools", Frozen: `{"layout":"compare","items":[` + tc.items + `]}`}
+			f := &figureview.Figure{Kind: "cards", Heading: "Tools", Frozen: `{"layout":"compare","items":[` + tc.items + `]}`}
 			p := activityui.Painter{CopySource: true}
 			rows := p.Block(activityui.Block{Figure: f}, tc.width)
 			surface := Surface{Rect: Rect{W: tc.width, H: len(rows)}, Rows: rows, CopySource: make([][]terminalui.CopySpan, len(rows))}

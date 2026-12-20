@@ -1,15 +1,14 @@
-package terminalview
+package figureview
 
 import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 // A nil body delegates original shapes to the existing renderer.
-func (p *Painter) familyRows(f *presentation.Figure, width int) []string {
+func (p *painter) familyRows(f *Figure, width int) []string {
 	switch f.Kind {
 	case "cards":
 		return p.cardsRows(f, width)
@@ -31,7 +30,7 @@ func (p *Painter) familyRows(f *presentation.Figure, width int) []string {
 	return nil
 }
 
-func (p *Painter) finishFigure(lines []string, f *presentation.Figure, width int) []string {
+func (p *painter) finishFigure(lines []string, f *Figure, width int) []string {
 	write := func(text string) { lines = append(lines, strings.Split(ansi.Wrap(text, width, ""), "\n")...) }
 	if f.Note != "" {
 		write(f.Note)

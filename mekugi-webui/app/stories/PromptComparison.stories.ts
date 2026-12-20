@@ -35,7 +35,7 @@ const question: QuestionCall = {
         {
           label: "Changed parser",
           description: "Update only the affected fixtures.",
-          preview: "**Keep unchanged fixtures.**",
+          preview: { kind: "text", text: "**Keep unchanged fixtures.**" },
           recommended: true,
         },
       ],

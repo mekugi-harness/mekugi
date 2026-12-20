@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	"encoding/json/jsontext"
@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type statusItem struct {
@@ -31,7 +30,7 @@ func statusText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-func statusLink(link presentation.FigureSource) string {
+func statusLink(link FigureSource) string {
 	u, err := url.Parse(link.URL)
 	label := statusText(link.Label)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || label == "" || statusText(link.URL) != link.URL {
@@ -41,15 +40,15 @@ func statusLink(link presentation.FigureSource) string {
 }
 
 type statusData struct {
-	Items     []statusItem                `json:"items"`
-	Counts    map[string]int              `json:"counts"`
-	Aggregate string                      `json:"aggregate"`
-	Layout    string                      `json:"layout"`
-	Meta      []string                    `json:"meta"`
-	Links     []presentation.FigureSource `json:"links"`
+	Items     []statusItem   `json:"items"`
+	Counts    map[string]int `json:"counts"`
+	Aggregate string         `json:"aggregate"`
+	Layout    string         `json:"layout"`
+	Meta      []string       `json:"meta"`
+	Links     []FigureSource `json:"links"`
 }
 
-func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
+func (p *painter) statusRows(f *Figure, width int) []string {
 	if f.Kind == "table" {
 		if len(f.Columns) > 0 {
 			return nil
@@ -63,7 +62,7 @@ func (p *Painter) statusRows(f *presentation.Figure, width int) []string {
 	return p.checkRows(data, width)
 }
 
-func (p *Painter) checkRows(data statusData, width int) []string {
+func (p *painter) checkRows(data statusData, width int) []string {
 	if len(data.Items) == 0 || len(data.Items) > 64 || len(data.Meta) > 6 || len(data.Links) > 4 || len(data.Counts) != 9 || data.Counts["total"] != len(data.Items) {
 		return nil
 	}
@@ -129,7 +128,7 @@ func (p *Painter) checkRows(data statusData, width int) []string {
 	return p.statusLinks(lines, data.Links, width)
 }
 
-func (p *Painter) statusLinks(lines []string, links []presentation.FigureSource, width int) []string {
+func (p *painter) statusLinks(lines []string, links []FigureSource, width int) []string {
 	for i, link := range links {
 		text := statusLink(link)
 		if text == "" {
@@ -144,7 +143,7 @@ func (p *Painter) statusLinks(lines []string, links []presentation.FigureSource,
 	return lines
 }
 
-func (p *Painter) typedTableRows(raw, heading string, width int) []string {
+func (p *painter) typedTableRows(raw, heading string, width int) []string {
 	var data struct {
 		Columns []string       `json:"columns"`
 		Rows    [][]statusCell `json:"rows"`
@@ -152,7 +151,7 @@ func (p *Painter) typedTableRows(raw, heading string, width int) []string {
 	if json.Unmarshal([]byte(raw), &data) != nil || len(data.Columns) == 0 || len(data.Columns) > 16 || len(data.Rows) == 0 || len(data.Rows) > 256 {
 		return nil
 	}
-	table := presentation.Figure{Heading: heading, Columns: data.Columns}
+	table := Figure{Heading: heading, Columns: data.Columns}
 	for i, col := range table.Columns {
 		table.Columns[i] = statusText(col)
 		if table.Columns[i] == "" {
@@ -206,7 +205,7 @@ func (cell *statusCell) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			text = strings.TrimSpace(glyph + " " + c.State + " " + label)
 		}
 	case "link":
-		text = statusLink(presentation.FigureSource{Label: label, URL: c.URL})
+		text = statusLink(FigureSource{Label: label, URL: c.URL})
 	case "badge":
 		if label != "" {
 			text = "[" + label + "]"

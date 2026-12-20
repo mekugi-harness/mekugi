@@ -1,14 +1,17 @@
-package terminalview
+package figureview
 
 import (
+	json "encoding/json/v2"
 	"strings"
 	"testing"
+
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
 func TestStatusWidths(t *testing.T) {
-	var p Painter
+	p := painter{Painter: &terminalui.Painter{}}
 	label := strings.Repeat("界👩‍💻", 14)
 	f := checkFigure(t, "Verification", "auto", "unknown", statusItem{Label: label, State: "unknown"})
 	for _, width := range []int{76, 56, 40, 24} {
@@ -48,7 +51,7 @@ func TestStatusWidths(t *testing.T) {
 }
 
 func TestTypedTableCellAdmission(t *testing.T) {
-	var p Painter
+	p := painter{Painter: &terminalui.Painter{}}
 	const before = `{"columns":["Result"],"rows":[[`
 	const after = `]]}`
 	for _, raw := range []string{`{"kind":"status","state":"success"}`, `{"kind":"link","label":"Logs","url":"file:///tmp"}`, `{"kind":"value","value":3}`, `{"kind":"badge","label":" "}`, `[]`} {
@@ -61,4 +64,26 @@ func TestTypedTableCellAdmission(t *testing.T) {
 			t.Fatalf("%s: %v", raw, lines)
 		}
 	}
+}
+
+func checkFigure(t *testing.T, title, layout, aggregate string, items ...statusItem) *Figure {
+	t.Helper()
+	counts := map[string]int{"total": len(items), "passed": 0, "failed": 0, "running": 0, "pending": 0, "blocked": 0, "skipped": 0, "cancelled": 0, "unknown": 0}
+	for _, item := range items {
+		counts[item.State]++
+	}
+	data := map[string]any{"version": 2, "type": "status", "title": title, "layout": layout, "items": items, "counts": counts, "aggregate": aggregate}
+	if layout == "summary" {
+		data["meta"] = []string{"Attempt 2", "a605073"}
+		data["links"] = []FigureSource{{Label: "Run", URL: "https://example.org/ci/42"}}
+	}
+	raw, err := json.Marshal(&data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Figure{Heading: title, Kind: "status", Frozen: string(raw), Fallback: "unsupported"}
+}
+
+func typedFigure() *Figure {
+	return &Figure{Heading: "CI matrix", Kind: "table", Fallback: "invalid table cell", Frozen: `{"version":2,"type":"table","title":"CI matrix","columns":["Job","Result","Change","Logs"],"rows":[[{"kind":"badge","label":"Linux"},{"kind":"status","state":"passed"},{"kind":"value","value":-9,"unit":"s","interpretation":"favorable","delta":true,"better":"lower"},{"kind":"link","label":"Run","url":"https://example.org/42"}],["macOS",{"kind":"status","state":"running"},0,null]]}`}
 }

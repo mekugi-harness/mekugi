@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	"encoding/json/jsontext"
@@ -9,10 +9,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
-func (p *Painter) reportRows(f *presentation.Figure, width int) []string {
+func (p *painter) reportRows(f *Figure, width int) []string {
 	var report struct {
 		Blocks []jsontext.Value `json:"blocks"`
 	}
@@ -39,10 +38,10 @@ func (p *Painter) reportRows(f *presentation.Figure, width int) []string {
 			rows = append(rows, "")
 		}
 		if valid && !prose {
-			child := presentation.ParseReportLeaf(string(raw))
-			painter := *p
-			painter.CopyScope = terminalui.CopyID(f.Heading, p.CopyScope+uint64(i)+1)
-			rows = append(rows, painter.figureRows(child, width)...)
+			child := parseReportLeaf(string(raw))
+			base := *p.Painter
+			base.CopyScope = terminalui.CopyID(f.Heading, p.CopyScope+uint64(i)+1)
+			rows = append(rows, (&painter{Painter: &base}).figureRows(child, width)...)
 			continue
 		}
 		line := "Report block unavailable"

@@ -35,5 +35,6 @@
   Blocking responses include every question. Host replies use compact choices, written answers, or
   explicit skips; transcript and replay resolve choices against retained question options.
   Terminal previews follow option focus (side-by-side at ≥80 columns, stacked below otherwise);
-  Alt+Shift+Up/Down scrolls Markdown previews, Tab adds a note in either mode. Recommendations are
-  separate indicators and never submit an answer.
+  focused options can display either Markdown text or a structured leaf figure, Alt+Shift+Up/Down
+  scrolls either preview, and Tab adds a note in either mode. Recommendations are separate
+  indicators and never submit an answer.

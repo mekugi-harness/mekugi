@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 type meterRange struct {
@@ -45,7 +44,7 @@ func measureText(s string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(s, false)), " ")
 }
 
-func measurementsRows(f *presentation.Figure, width int) []string {
+func measurementsRows(f *Figure, width int) []string {
 	if f.Kind == "trend" {
 		return nil
 	}
@@ -53,7 +52,7 @@ func measurementsRows(f *presentation.Figure, width int) []string {
 	if json.Unmarshal([]byte(f.Frozen), &d) != nil {
 		return []string{"Invalid measurement data"}
 	}
-	// Older v2 bars with only sources use the original presentation.
+	// Older v2 bars with only sources use the original
 	if f.Kind == "bar" && len(f.Bars) > 0 && d.Labels == nil && d.Series == nil {
 		plain := true
 		for _, item := range d.Items {

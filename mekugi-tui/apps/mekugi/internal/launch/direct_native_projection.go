@@ -17,6 +17,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
@@ -1362,7 +1363,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 	if kind == "figure" {
 		rec.entry.Kind = "text"
-		figure := activity.ParseFigure(decodeJSONString(fields["output"]))
+		figure := figureview.Parse(decodeJSONString(fields["output"]))
 		rec.entry.Text = figure.Heading
 		rec.entry.Values = []activity.Value{{Kind: "figure", Body: figure.Heading, Figure: figure}}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)

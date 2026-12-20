@@ -1,12 +1,13 @@
-package terminalview
+package figureview
 
 import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 	"strings"
 	"testing"
+
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 )
 
 func TestUISnapshotFigureMeasurements(t *testing.T) {
@@ -19,11 +20,11 @@ func TestUISnapshotFigureMeasurements(t *testing.T) {
 		{"ratings-missing", "ratings", "Partial results", `{"max":5,"criteria":["Speed","Cost"],"items":[{"label":"Studio","scores":[0,null]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var p Painter
+			p := painter{Painter: &terminalui.Painter{}}
 			var out strings.Builder
 			for _, width := range []int{76, 56, 40, 24} {
 				fmt.Fprintf(&out, "%d columns\n", width)
-				for _, row := range p.figureRows(&presentation.Figure{Heading: tc.title, Kind: tc.kind, Frozen: tc.raw}, width) {
+				for _, row := range p.figureRows(&Figure{Heading: tc.title, Kind: tc.kind, Frozen: tc.raw}, width) {
 					if ansi.StringWidth(row) > width {
 						t.Fatalf("%d: %q", width, row)
 					}

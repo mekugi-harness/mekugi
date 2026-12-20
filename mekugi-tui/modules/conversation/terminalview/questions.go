@@ -9,10 +9,19 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 )
+
+type figureRenderKey struct {
+	width      int
+	theme      diffrender.Theme
+	colors     terminalui.Colors
+	layoutOnly bool
+}
 
 // QuestionLayout belongs to one answer editor, independent of its host handle.
 type QuestionLayout struct {
@@ -20,17 +29,27 @@ type QuestionLayout struct {
 	top, textTop           int
 	previewTop, previewMax int
 	selected               int
-	preview                string
+	preview                prompt.OptionPreview
+	parsedFigure           *figureview.Figure
+	renderedKey            figureRenderKey
+	renderedFigure         []string
 }
 
-func (l *QuestionLayout) focus(q prompt.QuestionView) string {
-	preview := ""
+func (l *QuestionLayout) focus(q prompt.QuestionView) prompt.OptionPreview {
+	var preview prompt.OptionPreview
 	if q.Selected >= 0 && q.Selected < len(q.Choices) {
 		preview = q.Choices[q.Selected].Preview
 	}
 	if l.selected != q.Selected || l.preview != preview {
 		l.previewTop, l.previewMax = 0, 0
 		l.selected, l.preview = q.Selected, preview
+		l.renderedKey = figureRenderKey{}
+		l.renderedFigure = nil
+		if preview.Kind == "figure" && preview.Figure != "" {
+			l.parsedFigure = figureview.Parse(preview.Figure)
+		} else {
+			l.parsedFigure = nil
+		}
 	}
 	return preview
 }
@@ -131,6 +150,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 	view := d.Call
 	question := view.Questions[d.Index]
 	preview := layout.focus(question)
+	hasPreview := !preview.Empty()
 	padding := min(2, max(0, (width-20)/2))
 	inner := max(1, width-2*padding)
 	state := "open"
@@ -147,7 +167,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		detail = restoreInlineStyle(p.InlineComplete(promptText(question.Header)), dim, "")
 	}
 	rows := []string{terminalui.PanelHeading(accent, title, detail, dim+state+reset, inner)}
-	if height >= 10 && (preview == "" || height >= 14) {
+	if height >= 10 && (!hasPreview || height >= 14) {
 		rows = append(rows, "")
 	}
 	keys := [][2]string{{fmt.Sprintf("1–%d", min(9, len(question.Choices)+1)), "choose"}, {"type", "answer"}}
@@ -165,7 +185,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		keys = append(keys, [2]string{"enter", "next"}, [2]string{"←/→", arrows})
 	}
 	keys = append(keys, [2]string{"ctrl+]", "skip"}, [2]string{"esc", "hide"})
-	if preview != "" {
+	if hasPreview {
 		keys = append(keys, [2]string{"alt+shift+↑/↓", "preview"})
 	}
 	hints := func(pairs [][2]string) []string { return panelKeys(pairs, inner) }
@@ -179,14 +199,14 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		if question.Selected < len(question.Choices) {
 			compact = append(compact, [2]string{"tab", "note"})
 		}
-		if preview != "" {
+		if hasPreview {
 			compact = append(compact, [2]string{"alt+shift+↑/↓", "preview"})
 		}
 		foot = hints(compact)
 	}
 	if d.Confirm {
 		hint := " · enter submit · esc back"
-		if preview != "" {
+		if hasPreview {
 			hint += " · alt+shift+↑/↓ preview"
 		}
 		foot = promptWrap(accent+fmt.Sprintf("Submit with %d unanswered?", d.Gaps)+reset+dim+hint+reset, inner)
@@ -199,7 +219,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		text[i] = "  " + line
 	}
 	textRoom := max(1, height-len(rows)-len(foot)-5)
-	if preview != "" {
+	if hasPreview {
 		textRoom = max(1, textRoom-4)
 	}
 	layout.textTop = min(layout.textTop, max(0, len(text)-textRoom))
@@ -207,21 +227,21 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 	if len(text) > textRoom {
 		rows = append(rows, "  "+dim+ansi.Truncate("pgup/pgdn question text", inner-2, "")+reset)
 	}
-	if height >= 10 && (preview == "" || height >= 14) {
+	if height >= 10 && (!hasPreview || height >= 14) {
 		rows = append(rows, "")
 	}
 	options := append(slices.Clone(question.Choices), prompt.Option{Label: "Other", Description: "Type your answer"})
 	optionWidth := inner
-	wide := preview != "" && width >= 80
+	wide := hasPreview && width >= 80
 	if wide {
 		optionWidth = (inner - 3) / 2
 	}
 	room := max(1, height-len(rows)-len(foot)-1)
-	if preview != "" {
+	if hasPreview {
 		room = max(1, height-len(rows)-len(foot))
 	}
 	optionRoom := max(1, room-1)
-	if preview != "" && !wide {
+	if hasPreview && !wide {
 		optionRoom = max(1, (room-2)/2)
 	}
 	allRows := 0
@@ -230,12 +250,12 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 	}
 	var start, end int
 	showDesc := true
-	if len(options) <= 8 && allRows <= room && (preview == "" || wide || allRows <= optionRoom) {
+	if len(options) <= 8 && allRows <= room && (!hasPreview || wide || allRows <= optionRoom) {
 		start, end = 0, len(options)
 		layout.top = 0
 	} else {
 		budget := optionRoom
-		if preview != "" && !wide {
+		if hasPreview && !wide {
 			budget = max(1, optionRoom-1)
 		}
 		if budget < 2 {
@@ -275,7 +295,7 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 	if end-start < len(options) {
 		optionRows = append(optionRows, "  "+dim+ansi.Truncate(fmt.Sprintf("option %d/%d", question.Selected+1, len(options)), optionWidth-2, "")+reset)
 	}
-	if preview == "" {
+	if !hasPreview {
 		rows = append(rows, optionRows...)
 	} else {
 		if !wide {
@@ -285,7 +305,23 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 		if wide {
 			previewWidth, previewRoom = inner-optionWidth-3, room
 		}
-		lines := p.MarkdownComplete(preview, max(1, previewWidth), false)
+		var lines []string
+		switch preview.Kind {
+		case "figure":
+			key := figureRenderKey{
+				width:      max(1, previewWidth),
+				theme:      p.Theme,
+				colors:     p.Colors,
+				layoutOnly: p.LayoutOnly,
+			}
+			if layout.renderedFigure == nil || layout.renderedKey != key {
+				layout.renderedKey = key
+				layout.renderedFigure = figureview.Render(p, layout.parsedFigure, key.width)
+			}
+			lines = layout.renderedFigure
+		case "text":
+			lines = p.MarkdownComplete(preview.Text, max(1, previewWidth), false)
+		}
 		if len(lines) == 0 {
 			lines = []string{""}
 		}
@@ -305,7 +341,12 @@ func Questions(d prompt.QuestionDockView, p *terminalui.Painter, layout *Questio
 				pane = append(pane, dim+ansi.Truncate(rule, previewWidth, "")+reset)
 			}
 		}
-		pane = append(pane, lines[layout.previewTop:min(len(lines), layout.previewTop+visible)]...)
+		for _, line := range lines[layout.previewTop:min(len(lines), layout.previewTop+visible)] {
+			if ansi.StringWidth(line) > previewWidth {
+				line = truncateStyled(line, previewWidth)
+			}
+			pane = append(pane, line)
+		}
 		if wide {
 			for i := 0; i < max(len(optionRows), len(pane)); i++ {
 				left, right := "", ""

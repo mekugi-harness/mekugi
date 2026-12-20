@@ -1,0 +1,13 @@
+  ── Question 1 of 1 · Delivery ────────────────────────────────────────────────────── open ──
+  
+    Which rollout strategy should we pick?
+  
+  ❯ 1. Direct [Recommended]                    │ Preview 1–4/4
+       Lowest tail latency                     │ P95 latency (ms)
+    2. Text only                               │ Direct █████                           42 ms
+       Compare with plain text                 │ Queued ██████████████                  120 ms
+    3. Invalid figure                          │ Batch  ███████████████████████████████ 260 ms
+    4. Other                                   │ 
+       Type your answer                        │ 
+  
+  1–4 choose · type answer · tab note · ctrl+] skip · esc hide · alt+shift+↑/↓ preview

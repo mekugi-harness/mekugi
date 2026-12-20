@@ -668,6 +668,8 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
 #[test_case(json!({"questions": []}), "questions must not be empty"; "no_questions")]
 #[test_case(json!({"questions": [{"question": " "}]}), "questions must contain non-empty question text"; "blank_question")]
 #[test_case(json!({"questions": [{"question": "Which?", "options": []}]}), "options must contain at least one non-empty label"; "empty_options")]
+#[test_case(json!({"questions": [{"question": "Which?", "options": [{"label": "A", "preview": "x", "preview_figure": {"type": "bar", "title": "T", "items": [{"label": "a", "value": 1}]}}]}]}), "option preview and preview_figure are mutually exclusive"; "both_preview_and_preview_figure")]
+#[test_case(json!({"questions": [{"question": "Which?", "options": [{"label": "A", "preview_figure": {"type": "report", "title": "R", "sections": [{"type": "bar", "title": "B", "items": [{"label": "a", "value": 1}]}]}}]}]}), "preview_figure does not support report; use a leaf figure type. Use text(figure.help())."; "report_preview_figure")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_async_questions_do_not_emit_an_item(
     arguments: serde_json::Value,
@@ -720,6 +722,111 @@ async fn invalid_async_questions_do_not_emit_an_item(
     assert_eq!(
         responses.requests()[1].function_call_output_text("invalid"),
         Some(expected_error.to_string())
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const CALL_ID: &str = "async-figure-preview";
+    let figure = json!({
+        "type": "bar",
+        "title": "Latency (ms)",
+        "items": [
+            {"label": "Direct", "value": 42},
+            {"label": "Queued", "value": 120}
+        ]
+    });
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call_with_namespace(
+                    CALL_ID,
+                    "functions",
+                    "request_user_input_async",
+                    &json!({
+                        "questions": [{
+                            "question": "Which delivery path?",
+                            "options": [
+                                {"label": "Direct", "preview_figure": figure, "recommended": true},
+                                {"label": "Text", "preview": "Plain text preview"}
+                            ]
+                        }]
+                    })
+                    .to_string(),
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("final-message", "Done."),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_model_info_override("gpt-5.2", |model| {
+            model.tool_mode = Some(ToolMode::CodeModeOnly);
+            model
+                .experimental_supported_tools
+                .push("request_user_input_async".to_string());
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Compare delivery paths.".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let started = wait_for_event_match(test.codex.as_ref(), |event| {
+        let EventMsg::ItemStarted(event) = event else {
+            return None;
+        };
+        let TurnItem::AgentMessage(message) = &event.item else {
+            return None;
+        };
+        (message.delivery == Some(AgentMessageDelivery::Async)).then(|| message.clone())
+    })
+    .await;
+    wait_for_event(test.codex.as_ref(), |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let questions = started.questions.expect("questions");
+    let options = questions[0].options.as_ref().expect("options");
+    let Some(codex_protocol::request_user_input::QuestionOptionPreview::Figure { figure: frozen }) =
+        options[0].preview.as_ref()
+    else {
+        panic!(
+            "expected frozen figure preview, got {:?}",
+            options[0].preview
+        );
+    };
+    let parsed: serde_json::Value = serde_json::from_str(frozen)?;
+    assert_eq!(parsed["type"], "bar");
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["title"], "Latency (ms)");
+    assert_eq!(parsed["items"][0]["label"], "Direct");
+    assert_eq!(parsed["items"][0]["value"], 42.0);
+    assert_eq!(
+        options[1].preview,
+        Some(
+            codex_protocol::request_user_input::QuestionOptionPreview::Text {
+                text: "Plain text preview".to_string(),
+            }
+        )
+    );
+    assert_eq!(
+        responses.requests()[1].function_call_output_text(CALL_ID),
+        Some(r#"{"ids":["q1"]}"#.to_string())
     );
     Ok(())
 }

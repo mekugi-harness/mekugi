@@ -3199,7 +3199,7 @@ mod tests {
                         .map(|label: String| {
                             codex_protocol::request_user_input::RequestUserInputQuestionOption {
                                 recommended: label == "Production",
-                                preview: (label == "Production").then(|| "deployment diff".into()),
+                                preview: (label == "Production").then(|| codex_protocol::request_user_input::QuestionOptionPreview::Text { text: "deployment diff".into() }),
                                 label,
                                 ..Default::default()
                             }

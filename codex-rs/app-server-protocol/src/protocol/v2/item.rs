@@ -59,6 +59,7 @@ use codex_protocol::protocol::ItemApproval as CoreItemApproval;
 use codex_protocol::protocol::PatchApplyStatus as CorePatchApplyStatus;
 use codex_protocol::protocol::ReviewDecision as CoreReviewDecision;
 use codex_protocol::protocol::SubAgentActivityKind as CoreSubAgentActivityKind;
+pub use codex_protocol::request_user_input::QuestionOptionPreview as ToolRequestUserInputOptionPreview;
 pub use codex_protocol::request_user_input::RequestUserInputAnswer as ToolRequestUserInputAnswer;
 pub use codex_protocol::request_user_input::RequestUserInputQuestionOption as ToolRequestUserInputOption;
 use codex_utils_absolute_path::AbsolutePathBuf;

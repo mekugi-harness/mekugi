@@ -19,8 +19,8 @@ func previewDock() *prompt.Questions {
 		Questions: []prompt.Question{{
 			ID: "q1", Question: "How should we publish the release?", Selected: 1,
 			Choices: []prompt.Option{
-				{Label: "Immediate", Preview: "Publish all changes now."},
-				{Label: "Staged", Recommended: true, Preview: "Release plan\n\n1. Publish to the canary group.\n2. Monitor errors for one hour.\n3. Expand to all customers.\n\n<b>Plain text, not HTML.</b>"},
+				{Label: "Immediate", Preview: textPreview("Publish all changes now.")},
+				{Label: "Staged", Recommended: true, Preview: textPreview("Release plan\n\n1. Publish to the canary group.\n2. Monitor errors for one hour.\n3. Expand to all customers.\n\n<b>Plain text, not HTML.</b>")},
 				{Label: "Later", Description: "Keep the current version"},
 			},
 		}},
@@ -42,7 +42,7 @@ func TestQuestionPreviewFocusScrollAndClear(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		lines = append(lines, fmt.Sprintf("preview line %02d", i))
 	}
-	m.Current().Choices[0].Preview = strings.Join(lines, "\n")
+	m.Current().Choices[0].Preview = textPreview(strings.Join(lines, "\n"))
 	var layout terminalview.QuestionLayout
 	paint := func(width int) string {
 		rows := previewRows(m, &layout, width, 14)
@@ -99,7 +99,7 @@ func TestQuestionPreviewFocusScrollAndClear(t *testing.T) {
 func TestQuestionPreviewPlainTextAndAsyncNote(t *testing.T) {
 	m := previewDock()
 	m.Current().Selected = 0
-	m.Current().Choices[0].Preview = "<b>literal</b>\x1b[2J\x1b]52;c;hidden\a"
+	m.Current().Choices[0].Preview = textPreview("<b>literal</b>\x1b[2J\x1b]52;c;hidden\a")
 	var layout terminalview.QuestionLayout
 	for _, width := range []int{48, 96} {
 		rows := previewRows(m, &layout, width, 10)
@@ -120,7 +120,7 @@ func TestQuestionPreviewPlainTextAndAsyncNote(t *testing.T) {
 
 func TestQuestionRecommendedDescription(t *testing.T) {
 	m := previewDock()
-	m.Current().Choices[1].Preview = ""
+	m.Current().Choices[1].Preview = prompt.OptionPreview{}
 	m.Current().Choices[1].Description = "Monitor before expanding"
 	rows := previewRows(m, new(terminalview.QuestionLayout), 96, 14)
 	text := ansi.Strip(strings.Join(rows, "\n"))
@@ -178,7 +178,7 @@ func TestUISnapshotQuestionPreviews(t *testing.T) {
 			}
 			if !fixture.preview {
 				for i := range m.Current().Choices {
-					m.Current().Choices[i].Preview = ""
+					m.Current().Choices[i].Preview = prompt.OptionPreview{}
 				}
 			}
 			rows := previewRows(m, new(terminalview.QuestionLayout), fixture.width, 18)
@@ -203,7 +203,7 @@ func TestQuestionMarkdownInQuestionNotesAndPreview(t *testing.T) {
 				{
 					Label:       "Use `Markdown` component",
 					Description: "Render `code` spans and **bold** notes",
-					Preview:     "Preview `inline`:\n\n```go\nfunc ok() bool { return true }\n```",
+					Preview:     textPreview("Preview `inline`:\n\n```go\nfunc ok() bool { return true }\n```"),
 				},
 				{
 					Label:       "Include **/*.go",
@@ -265,7 +265,7 @@ func TestUISnapshotQuestionDockMarkdown(t *testing.T) {
 					Label:       "Use `Markdown`",
 					Recommended: true,
 					Description: "Render `code` and **bold** notes",
-					Preview:     "Preview `inline`:\n\n```go\nfunc ok() bool { return true }\n```",
+					Preview:     textPreview("Preview `inline`:\n\n```go\nfunc ok() bool { return true }\n```"),
 				},
 				{
 					Label:       "Keep `<pre>`",
@@ -289,4 +289,72 @@ func TestUISnapshotQuestionDockMarkdown(t *testing.T) {
 			uisnapshot.AssertTerminal(t, "testdata/snapshots/question-markdown-"+tc.name+"-ansi.txt", append(rows, "plain after dock"), 96)
 		})
 	}
+}
+
+func figurePreviewDock() *prompt.Questions {
+	barFigure := `{"type":"bar","title":"P95 latency","unit":"ms","items":[{"label":"Direct","value":42},{"label":"Queued","value":120},{"label":"Batch","value":260}]}`
+	c := prompt.Call{
+		ID: "figure-preview", Thread: "main",
+		Questions: []prompt.Question{{
+			ID: "q1", Header: "Delivery", Question: "Which rollout strategy should we pick?", Selected: 0,
+			Choices: []prompt.Option{
+				{Label: "Direct", Recommended: true, Description: "Lowest tail latency", Preview: figurePreview(barFigure)},
+				{Label: "Text only", Description: "Compare with plain text", Preview: textPreview("Plain text fallback.")},
+				{Label: "Invalid figure", Preview: figurePreview("{not-json")},
+			},
+		}},
+	}
+	var questions prompt.Questions
+	questions.Calls = append(questions.Calls, &c)
+	questions.Open(&c)
+	return &questions
+}
+
+func TestQuestionFigurePreviewRenderAndFallback(t *testing.T) {
+	m := figurePreviewDock()
+	var layout terminalview.QuestionLayout
+	for _, width := range []int{52, 96} {
+		rows := previewRows(m, &layout, width, 18)
+		for _, row := range rows {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("width=%d figure preview exceeded width: %q", width, row)
+			}
+		}
+		plain := ansi.Strip(strings.Join(rows, "\n"))
+		for _, want := range []string{"P95 latency", "Direct", "42 ms", "260 ms", "alt+shift+↑/↓"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("width=%d missing %q in:\n%s", width, want, plain)
+			}
+		}
+	}
+	m.Current().Selected = 2
+	fallback := ansi.Strip(strings.Join(previewRows(m, &layout, 96, 18), "\n"))
+	if !strings.Contains(fallback, "Figure unavailable") {
+		t.Fatalf("expected invalid figure fallback, got:\n%s", fallback)
+	}
+}
+
+func TestUISnapshotQuestionFigurePreviews(t *testing.T) {
+	for _, fixture := range []struct {
+		name  string
+		width int
+	}{
+		{"question-figure-preview-wide", 96},
+		{"question-figure-preview-narrow", 52},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			m := figurePreviewDock()
+			rows := previewRows(m, new(terminalview.QuestionLayout), fixture.width, 18)
+			uisnapshot.Assert(t, "testdata/snapshots/"+fixture.name+".txt", strings.Join(rows, "\n")+"\n")
+			uisnapshot.AssertTerminal(t, "testdata/snapshots/"+fixture.name+"-ansi.txt", append(rows, "plain after dock"), fixture.width)
+		})
+	}
+}
+
+func textPreview(text string) prompt.OptionPreview {
+	return prompt.OptionPreview{Kind: "text", Text: text}
+}
+
+func figurePreview(figure string) prompt.OptionPreview {
+	return prompt.OptionPreview{Kind: "figure", Figure: figure}
 }

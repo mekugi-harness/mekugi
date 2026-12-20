@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
@@ -9,10 +9,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
-func (p *Painter) stepsRows(f *presentation.Figure, width int) []string {
+func (p *painter) stepsRows(f *Figure, width int) []string {
 	var data struct {
 		Items []struct {
 			Title      string `json:"title"`

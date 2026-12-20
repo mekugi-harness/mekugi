@@ -1,12 +1,13 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
 	"strings"
 	"testing"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 func TestStepsWrapping(t *testing.T) {
@@ -15,9 +16,9 @@ func TestStepsWrapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p Painter
+	p := painter{Painter: &terminalui.Painter{}}
 	for _, width := range []int{100, 76, 56, 40, 24} {
-		rows := p.figureRows(&presentation.Figure{Heading: "Example", Kind: "steps", Frozen: string(data)}, width)
+		rows := p.figureRows(&Figure{Heading: "Example", Kind: "steps", Frozen: string(data)}, width)
 		var got strings.Builder
 		for _, row := range rows {
 			if ansi.StringWidth(row) > min(76, width) || strings.Contains(row, "\x1b") {

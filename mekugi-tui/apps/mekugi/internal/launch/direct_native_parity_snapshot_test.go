@@ -572,7 +572,7 @@ func TestUISnapshotNativeQuestionDock(t *testing.T) {
 				"options":[
 					{"label":"Everything","description":"Update all parser fixtures."},
 					{"label":"Changed parser","description":"Update only the affected fixtures.",
-						"preview":"**Keep unchanged fixtures.**","recommended":true}
+						"preview":{"kind":"text","text":"**Keep unchanged fixtures.**"},"recommended":true}
 				]
 			}]
 		}
@@ -594,7 +594,7 @@ func TestUISnapshotNativeBlockingQuestionPreview(t *testing.T) {
 				"options":[
 					{"label":"Everything","description":"Update all parser fixtures."},
 					{"label":"Changed parser","description":"Update only the affected fixtures.",
-						"preview":"**Keep unchanged fixtures.**","recommended":true}
+						"preview":{"kind":"text","text":"**Keep unchanged fixtures.**"},"recommended":true}
 				]
 			}]
 		}`),

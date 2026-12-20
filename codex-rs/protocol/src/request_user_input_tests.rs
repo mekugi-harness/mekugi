@@ -23,7 +23,7 @@ fn request_user_input_compact_answers_round_trip_without_metadata() {
 fn request_user_input_resolves_original_option_index_and_note() {
     let question: RequestUserInputQuestion = serde_json::from_value(json!({
         "id":"q1", "question":"Which?", "options":[
-            {"label":"A"}, {"label":"B","description":"impact", "preview":"diff", "recommended":true}
+            {"label":"A"}, {"label":"B","description":"impact", "preview":{"kind":"text","text":"diff"}, "recommended":true}
         ]
     })).unwrap();
     let answer: RequestUserInputAnswer =

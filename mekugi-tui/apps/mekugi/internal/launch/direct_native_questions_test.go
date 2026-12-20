@@ -25,7 +25,7 @@ const questionBatch = `{
 		{"id":"q8","question":"Which fixtures should I update?","options":[
 			{"label":"Everything"},
 			{"label":"Changed parser","description":"Update affected fixtures only.",
-			 "preview":"Keep the other fixtures.","recommended":true}
+			 "preview":{"kind":"text","text":"Keep the other fixtures."},"recommended":true}
 		]},
 		{"id":"q9","question":"What else?","options":[{"label":"Nothing"}]},
 		{"id":"q10","question":"Review later?","options":[{"label":"Yes"}]}

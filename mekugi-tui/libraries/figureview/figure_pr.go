@@ -1,4 +1,4 @@
-package terminalview
+package figureview
 
 import (
 	json "encoding/json/v2"
@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
 
 var prCommit = regexp.MustCompile("^[0-9a-f]{7,64}$")
 
-func (p *Painter) prRows(f *presentation.Figure, width int) []string {
+func (p *painter) prRows(f *Figure, width int) []string {
 	var d struct {
 		Repo       string `json:"repo"`
 		Number     uint64 `json:"number"`
@@ -30,11 +29,11 @@ func (p *Painter) prRows(f *presentation.Figure, width int) []string {
 			Deletions *uint64 `json:"deletions"`
 			Commits   *uint64 `json:"commits"`
 		} `json:"changes"`
-		Review     string                      `json:"review"`
-		Unresolved *uint64                     `json:"unresolved"`
-		Checks     []statusItem                `json:"checks"`
-		Counts     map[string]int              `json:"checkCounts"`
-		Links      []presentation.FigureSource `json:"links"`
+		Review     string         `json:"review"`
+		Unresolved *uint64        `json:"unresolved"`
+		Checks     []statusItem   `json:"checks"`
+		Counts     map[string]int `json:"checkCounts"`
+		Links      []FigureSource `json:"links"`
 	}
 	const maxSafe = 1<<53 - 1
 	if json.Unmarshal([]byte(f.Frozen), &d) != nil || d.Number == 0 || d.Number > maxSafe ||
@@ -127,5 +126,5 @@ func (p *Painter) prRows(f *presentation.Figure, width int) []string {
 		}
 		write("Observed " + time.Unix(*d.ObservedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
-	return p.statusLinks(lines, append([]presentation.FigureSource{{Label: "PR", URL: d.URL}}, d.Links...), width)
+	return p.statusLinks(lines, append([]FigureSource{{Label: "PR", URL: d.URL}}, d.Links...), width)
 }
