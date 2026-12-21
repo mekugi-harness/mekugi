@@ -1,5 +1,5 @@
 {
-  "source": "737242ce31e50c4dd2e63efbc8d676138ce3d11333a0127367d8212c03b72749",
+  "source": "ad57a6c3cfdcdae469b97f282f2eac2504a0c38a14e8c35e6fa5cc650fdd8db4",
   "storyIndex": "87fbb1bdc8d7a5c6263daef2313c76bee249532498efb2b5ffb10e0743047c96",
   "styles": {
     "assets/CoverageChanges-CXlSgbaL.css": "0ba103b4e5b640abc00408c1387038193f3d17f3bb60074029b298ea2da07207",
@@ -283,7 +283,7 @@
       "phone": "d3771f78e37d8bfe000e12f0b1aedd44268067652dcc6eba7098c284f35b1369"
     },
     "client-comparison-approvals-and-questions--command": {
-      "desktop": "e8bdd58e3ac2efb12e598317e895c08e5a8cc85a9ef3afc3f88607998e7289b3",
+      "desktop": "68b6144349aa7667a80896c8e708b8d2320cd30af379298475cb8863e4516cce",
       "phone": "0ef6508b36b67e42fd76f2eff46f9dcc73a72b6c9c2a9c720ed96ee4a237fba3"
     },
     "client-comparison-approvals-and-questions--file-change": {
@@ -299,16 +299,16 @@
       "phone": "065125c7f4279d95d5baa7b52bbf58facb961e33df2dbdec44ddf7f793f3bd1e"
     },
     "client-comparison-inline-figures--cards-comparison": {
-      "desktop": "daf3f04e1501b9d0b4958b136dc7113d674c6327f619458d98268ab80dee70a6",
+      "desktop": "ede3eaa955e4e040456c8cd5a8f3e874a41504f7803502ef4b31c6d58e7bd73b",
       "phone": "6c955532a89a3a3d177bd6ad02d82ebdde45f05cf0671123070c89fbcb269911"
     },
     "client-comparison-inline-figures--diagram": {
-      "desktop": "6fce1a2af604bb97f5596776c09116d59d421518c8f3642e3ba6845e3f1a6f98",
+      "desktop": "6b10fd9d9dbbd56f64c75de23b93578a1bee66c6692920eed3da5af71bd84a51",
       "phone": "24e24710dd585d9d877d313288f33e1859327abe992d979622d23816181ef9ab"
     },
     "client-comparison-inline-figures--diagram-architecture": {
-      "desktop": "b05281b3e7e6a65406742f17dd5df318820c4ecfdbf27b25edc9cb715f375ff2",
-      "phone": "8ac0e0c601b0a754710ed87107a735e7e9379f98ab0b625ea466c19e2c0afd0b"
+      "desktop": "e55f08dccf4365c782db780302cea4ca80671ee450150f3eb41bd7cf4f984b56",
+      "phone": "b4721aa3fc12085ccf0055e211967b6356c2524ed1c643f15dfa7ac8f3febf2a"
     },
     "client-comparison-inline-figures--grouped-bar": {
       "desktop": "e3bf92b60f934832d984ce1c9b284c341c30ec1c0b4974b894c52ac4466f7b4b",
@@ -328,7 +328,7 @@
     },
     "client-comparison-inline-figures--status-ci-failed": {
       "desktop": "4978b5cb7d02439ce5c95c22b63f5af4e27bb662bd39556d2110c8338ebf34fa",
-      "phone": "4b9317bd3003c71701b41a737740b41ce06d250c83e8ff329fab21eff46da360"
+      "phone": "50d8899d0ed9d90b6a900e8f922a5199bd654893c3576af971169ae155f55e1b"
     },
     "client-comparison-inline-figures--status-typed-table": {
       "desktop": "08cf4badd6096dc099420f1d600ef44942a52440760d085dc1b0de8e0d34e9fd",
@@ -339,11 +339,11 @@
       "phone": "705b81a27a0f47117087b1ba5edd1fe7cfbcf8b31c30236d4031e252702a55a7"
     },
     "client-comparison-inline-figures--steps-command": {
-      "desktop": "98316c3121d7457d0e5b8a7d2df354a62252375995ca70342fe664c41c907398",
+      "desktop": "91f3d16d459a70546cd7c151b1406eb759a077602d09ab96d3cb7136ca5d1660",
       "phone": "b1dec8ed27f5e58fb2f3ae8dcf05988074d686e47d2883c0148d0fa2d3b71fbb"
     },
     "client-comparison-inline-figures--table": {
-      "desktop": "02b88b45989aa7638b5f262ea1f4820ffbfddada88c39e9dfa2238d29f76b8f0",
+      "desktop": "4371f2358178435bbb92657b93fbeb979d8df312dcefe6becd7ae1a93d00052a",
       "phone": "25a16d1d08b0abf12b39887a128249690eba0a58b716a40d24051ac5b70d4437"
     },
     "client-comparison-inline-figures--timeline-concurrent": {
@@ -351,7 +351,7 @@
       "phone": "065f447b5aded565b5e004341d6eb1a057ed10d35fc05487fd64c3ddd51d5675"
     },
     "client-comparison-inline-figures--trend": {
-      "desktop": "4e01ae94055c035c238a1a29b85b7f8a5be41c3944aa05c08fc411e535d0a769",
+      "desktop": "35d652dc83267b93f6ba011199b967708c44c657d8b621577577dcd4de3f30e3",
       "phone": "feae65b1e32a94ef11df3817536f504477b28f7f1c4f1b29654cdbbbb43c3536"
     },
     "client-comparison-rich-reports--architecture": {
@@ -367,15 +367,15 @@
       "phone": "d3f62c57cdfcc6474a7df1aeacae32dafb4572cef88a98fe180a0ed32b0823b0"
     },
     "client-comparison-rich-reports--decision-timeline": {
-      "desktop": "8713d785d6671986e4b5024fb692bf7dc946fc187cbad76a24aaa744c760680f",
+      "desktop": "26282bd8558b0da1b8e89344d231102b209e8889122fce263a7dbce7f160a476",
       "phone": "9f37f37be0075e4b1767a36ba06fbf407529d77944a1270b512778f79b3a5383"
     },
     "client-comparison-rich-reports--model-comparison": {
-      "desktop": "d8844f8ddab32fbd6ded153eb470e1fb88343ea245f5bf2821c6f986dca87bca",
+      "desktop": "a675e1e5c8158dae474f720ce5dd9824c2e7347ce1bff53f539495f3b43524d5",
       "phone": "2fb0170a2b580a5ec1dc4875a7695cca1b19f2bab9bdd786b576ed90c007ef4c"
     },
     "client-comparison-rich-reports--recommendations": {
-      "desktop": "b34fb9e16603672719a5dc47af95ece270efbfbbef77d86f60cb01328dc5b131",
+      "desktop": "63f51b7ad59f26aa19da83255d0ed03bc5fa913901b1e23b5defaa85c0baa0ad",
       "phone": "01f299b6cdb5c7eb04997a5ee78bdbeb886eb7beb8ef853020aa3e0221eb0b1e"
     },
     "client-comparison-session-review--agent-totals": {
@@ -491,7 +491,7 @@
       "phone": "ab81bf4fe2a23ff642c320215b22c64b167a62b4bf94d24a223ca4c104858f5a"
     },
     "coverage-approvals-and-questions--command-approval": {
-      "desktop": "0d212d1eb33d67d133ffc36d87e2a932f9883dbc8feaba31ad07cc3dbd660973",
+      "desktop": "68ae43cac64dc9cf52320d565fee3082b1eee36e91630cbe8c29698bca52acc3",
       "phone": "49932292fbb72efb2188a428e0ca2feb4af303d368686ea805b67ca8e3d750b5"
     },
     "coverage-approvals-and-questions--denial-reason": {
@@ -628,7 +628,7 @@
     },
     "coverage-item-and-file-details--file-edit": {
       "desktop": "20e5fcc924a53ef800de70afe2f1a2e5f8c8d797488cb0113ae834a7739ef788",
-      "phone": "51d221802cb51b632c554e4b902d61ca8678f72c52a60e938da77ee389f9d36e"
+      "phone": "fb2a41445035d42cf3401c1a7b34368c639965411c16391fa6017568a9cfdb1b"
     },
     "coverage-item-and-file-details--file-preview": {
       "desktop": "801e5345e31a77760c5d9e610a7dd99ec419d03902361d3d3b8ac31bf6cc8ed3",
@@ -647,11 +647,11 @@
       "phone": "b1a90fd04d9993bf202f483a816d9eaa55c9b700d4a4d5122815a9ce0ca76e90"
     },
     "coverage-item-and-file-details--running-command": {
-      "desktop": "29e9faeb59c6e118e1f438c6beeaafd0566c25fedadf3c74eae4cf951db72c2a",
+      "desktop": "0a6ff5fc397617d7630b0812e4d86925c02403c9d584ac688bbf4d520db72503",
       "phone": "2922b29418157eb70f298c72619903ee269b0d36f168c11d9304334d949eb893"
     },
     "coverage-item-and-file-details--source-attachment": {
-      "desktop": "254277d8f9b3141ee2e72055d686dccbcac8de7e24d3b21650f7aeada0715f87",
+      "desktop": "82b5bd301f49ef075defb31f288d9418010268678e9499aa6376173972734092",
       "phone": "69bd5fa593a9e1b132afa66432ead9332dba911277779c66c00dbf562fa99da4"
     },
     "coverage-item-and-file-details--unavailable-attachment": {
@@ -904,7 +904,7 @@
     },
     "visualizations-core--diagram-keyboard-selected": {
       "desktop": "3aeb501c3c61f26f954fc3c805d736b88fd5fc6b7c77bc695f44626f076bc1be",
-      "phone": "2b0700f04e34a596e6c1bcc2dc17e357dac5366d4b282990fcb0b5e7baccc635"
+      "phone": "6a07aa2ee6d11201b27badd5ce6bf3bd8f0c9e20606123efc8f2d153c49adcb7"
     },
     "visualizations-core--diagram-long-labels": {
       "desktop": "cf04fc2f9d51c7a85e9826d649a8e5a4b28ad25a61edfbfe380417167935f1b1",
@@ -992,7 +992,7 @@
     },
     "visualizations-diagram--voice-workflow": {
       "desktop": "cfe7c8ae1320154fbf392f49653bcbfa5b8c48346e71f74f4b5517469562e217",
-      "phone": "1c88e980f1716a6bd9bc3cefe406d42986aab896ab53b985d77ef18a1d5cbe4d"
+      "phone": "fff8830e7139e9da8a48ebb61d08b71db3ee07c59eef9c1a94da0b079843a602"
     },
     "visualizations-measurements--bar-grouped-storage": {
       "desktop": "f796975e5c862d25338fc22268bbc1e908e0b84b9c615da2c537557e6639ae46",
@@ -1239,8 +1239,8 @@
       "phone": "22ed6b81a8757a139edd6a78ce1ffcae317d26b5a3a6bb9e484ca5baa121ac81"
     },
     "workspace-settings--add-machine": {
-      "desktop": "a60ce25406e6978b24c3d0f42ddfb18a09c461ed7473a2d7f147f592037e6d22",
-      "phone": "facab091be0648e6f4f2bf496a93d15bf540feb7ae4d721918bf86d0cb5ce788"
+      "desktop": "e78fbf38aa8786d665b04f81d558bc4fd2eaa06d9a026db76927781ef58af747",
+      "phone": "dd505036d513b0bf67cb3f284fd6ad42bef03ff2693d5ed29f225639d28b5c1e"
     },
     "workspace-settings--appearance": {
       "desktop": "bf9c31e30d27f38d647df03d5b449cda4895692b3cbee8e9055eae30e4e42949",
@@ -1256,11 +1256,11 @@
     },
     "workspace-settings--phone-menu": {
       "desktop": "bf9c31e30d27f38d647df03d5b449cda4895692b3cbee8e9055eae30e4e42949",
-      "phone": "c4c1ed5f6eac5bf7db87dd45530e89503532558b60d36ea3c77155c46752b304"
+      "phone": "0c71bd2f0b05a8c31e0fd3a8394863d080eac3af34d7be03e0d8f913afe47f0a"
     },
     "workspace-settings--saved-machines": {
       "desktop": "599d59e9f00c16945eefe202da87646c2591738af2743eb510e814e51f41aa70",
-      "phone": "dbc02ebf5436f46b826c809d8f93db536d3a56a2d6577c9a747ad335f61ae7b6"
+      "phone": "296a3cdb8095c5801a32cfe4286335fffcc9eb3428b20f9ae310f56a1de8c66e"
     },
     "workspace-sidebar--empty": {
       "desktop": "6687be9b0c90dd1d38d95e848995870adc9b19d55142dc65a2f9e7d523babd02",
