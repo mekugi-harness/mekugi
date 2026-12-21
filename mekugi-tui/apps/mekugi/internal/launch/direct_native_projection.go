@@ -1334,6 +1334,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			kind = "figure"
 			itemID = "native:figure:" + threadID + ":" + turnID + ":" + itemID
 		}
+		if decodeJSONString(fields["namespace"]) == "functions" &&
+			decodeJSONString(fields["name"]) == "figure_help" && strings.HasPrefix(itemID, "code-mode-figure-help:") {
+			kind = "figure_help"
+			itemID = "native:figure-help:" + threadID + ":" + turnID + ":" + itemID
+		}
 	}
 
 	rec := c.ensureItemLocked(threadID, turnID, itemID, itemType, kind)
@@ -1371,6 +1376,16 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		figure := figureview.Parse(decodeJSONString(fields["output"]))
 		rec.entry.Text = figure.Heading
 		rec.entry.Values = []activity.Value{{Kind: "figure", Body: figure.Heading, Figure: figure}}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		rec.entry.Revision++
+		return itemType
+	}
+	if kind == "figure_help" {
+		rec.entry.Kind = "tool"
+		rec.entry.Values = []activity.Value{{
+			Content: activityfeed.Content{Kind: "op", Verb: "Checked", Label: "visualization capabilities"},
+			Exited:  true,
+		}}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
 		rec.entry.Revision++
 		return itemType

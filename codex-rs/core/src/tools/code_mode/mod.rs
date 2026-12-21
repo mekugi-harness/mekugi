@@ -747,11 +747,44 @@ pub(super) fn record_code_mode_figure_use(
 /// Publish transcript media without copying image payloads into notifications.
 #[tracing::instrument(skip_all)]
 async fn emit_media_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
-    let content_items = match response {
-        RuntimeResponse::Yielded { content_items, .. }
-        | RuntimeResponse::Terminated { content_items, .. }
-        | RuntimeResponse::Result { content_items, .. } => content_items,
+    let (content_items, figure_usage) = match response {
+        RuntimeResponse::Yielded {
+            content_items,
+            figure_usage,
+            ..
+        }
+        | RuntimeResponse::Terminated {
+            content_items,
+            figure_usage,
+            ..
+        }
+        | RuntimeResponse::Result {
+            content_items,
+            figure_usage,
+            ..
+        } => (content_items, figure_usage),
     };
+    if figure_usage.has_help() {
+        exec.session
+            .send_event(
+                &exec.turn,
+                codex_protocol::protocol::EventMsg::ItemCompleted(
+                    codex_protocol::protocol::ItemCompletedEvent {
+                        thread_id: exec.session.thread_id,
+                        turn_id: exec.turn.sub_id.clone(),
+                        item: codex_protocol::items::TurnItem::FunctionCallOutput(
+                            codex_protocol::items::FunctionCallOutputItem::code_mode_figure_help(
+                                call_id,
+                            ),
+                        ),
+                        content_token_count: None,
+                        started_at_ms: None,
+                        completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                    },
+                ),
+            )
+            .await;
+    }
     let mut admission = codex_code_mode::host::FigureAdmission::default();
     let mut index = 0;
     for (position, item) in content_items.iter().enumerate() {

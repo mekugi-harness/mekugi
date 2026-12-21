@@ -383,3 +383,28 @@ func TestFigureMetricUnitOverride(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFigureHelpProjection(t *testing.T) {
+	c := &directNativeConnection{
+		mainThread:    "main",
+		items:         make(map[string][]*directItemRecord),
+		itemsByID:     make(map[directItemKey]*directItemRecord),
+		threadCallers: map[string]string{"main": "/root"},
+	}
+	c.upsertWireItemLocked("main", "turn", []byte(`{"type":"functionCallOutput","namespace":"functions","name":"figure_help","id":"code-mode-figure-help:call-1","output":""}`), true)
+	if len(c.items["main"]) != 1 {
+		t.Fatalf("expected 1 projected entry, got %d", len(c.items["main"]))
+	}
+	entry := c.items["main"][0].entry
+	if entry.Kind != "tool" || len(entry.Values) != 1 {
+		t.Fatalf("unexpected entry: %+v", entry)
+	}
+	val := entry.Values[0]
+	if val.Content.Kind != "op" || val.Content.Verb != "Checked" || val.Content.Label != "visualization capabilities" || !val.Exited {
+		t.Fatalf("unexpected value: %+v", val)
+	}
+	got := ansi.Strip(renderFigure(entry, 76))
+	if !strings.Contains(got, "Checked visualization capabilities") {
+		t.Fatalf("expected rendered output to contain 'Checked visualization capabilities', got:\n%s", got)
+	}
+}

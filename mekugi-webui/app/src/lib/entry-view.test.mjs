@@ -851,6 +851,37 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     itemToEntry({ ...receipt, output: "https://example.com/image.png" }, 1, 1, "turn"),
     undefined,
   );
+  const figureHelp = itemToEntry(
+    {
+      type: "functionCallOutput",
+      id: "code-mode-figure-help:call-1",
+      namespace: "functions",
+      name: "figure_help",
+      output: "",
+    },
+    1,
+    1,
+    "turn",
+  );
+  assert.equal(figureHelp?.kind, "tool");
+  assert.deepEqual(figureHelp?.values, [
+    { kind: "op", verb: "Checked", label: "visualization capabilities" },
+  ]);
+  assert.equal(
+    itemToEntry(
+      {
+        type: "functionCallOutput",
+        id: "other:call-1",
+        namespace: "functions",
+        name: "figure_help",
+        output: "",
+      },
+      1,
+      1,
+      "turn",
+    ),
+    undefined,
+  );
   const generated = itemToEntry(
     { id: "gen", type: "imageGeneration", status: "completed", result: "cGl4ZWxz" },
     5,

@@ -481,6 +481,17 @@ export function itemToEntry(
       }
       if (
         item.namespace === "functions" &&
+        item.name === "figure_help" &&
+        item.id.startsWith("code-mode-figure-help:")
+      ) {
+        return {
+          ...base,
+          kind: "tool",
+          values: [{ kind: "op", verb: "Checked", label: "visualization capabilities" }],
+        };
+      }
+      if (
+        item.namespace === "functions" &&
         item.name === "image" &&
         item.id.startsWith("code-mode-image:") &&
         typeof item.output === "string" &&
