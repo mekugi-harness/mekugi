@@ -521,7 +521,7 @@
   }
 
   export function addReference(value: string, description: string, source: string) {
-    if (disabled || shell) return false;
+    if (disabled || shell || !value.trim()) return false;
     const labels = new Set(items.map(referenceLabel));
     let placeholder = `[Selected ${description}]`;
     for (let number = 2; labels.has(placeholder) || text.includes(placeholder); number++) {

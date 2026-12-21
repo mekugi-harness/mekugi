@@ -352,11 +352,31 @@ export function uploadBytes(items: PendingAttachment[]): number {
   return items.reduce((size, item) => size + ("file" in item ? item.file.size : 0), 0);
 }
 
+const selectionPlaceholderPattern = /\[Selected [^\]\r\n]+\]/g;
+
+export function orphanedSelectionPlaceholder(
+  text: string,
+  items: PendingAttachment[],
+): string | undefined {
+  const bound = new Set(
+    items.flatMap((item) => {
+      if (!("file" in item) || item.reference === undefined) return [];
+      const label = attachmentPlaceholder(item);
+      return label ? [label] : [];
+    }),
+  );
+  for (const match of text.matchAll(selectionPlaceholderPattern)) {
+    const label = match[0];
+    if (!bound.has(label)) return label;
+  }
+  return undefined;
+}
+
 export function submissionAttachments(
   text: string,
   items: PendingAttachment[],
 ): PendingAttachment[] {
-  return activeAttachments(text, items).filter((item) => {
+  const active = activeAttachments(text, items).filter((item) => {
     const label = attachmentPlaceholder(item);
     if (!label) return true;
     if (attachmentOffsets(text, label).length > 1)
@@ -365,6 +385,13 @@ export function submissionAttachments(
       );
     return true;
   });
+  const orphan = orphanedSelectionPlaceholder(text, active);
+  if (orphan) {
+    throw new Error(
+      `The reference ${orphan} is missing its selected content. Remove it or select the text again before sending.`,
+    );
+  }
+  return active;
 }
 
 export async function prepareAttachments(

@@ -184,6 +184,9 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, originMain 
 		return errors.New("no active thread")
 	}
 	draft := in.Draft.Trimmed()
+	if err := draft.ValidateSelections(); err != nil {
+		return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: err.Error()}
+	}
 	input := codexbinding.Input(draft)
 	var err error
 	switch {

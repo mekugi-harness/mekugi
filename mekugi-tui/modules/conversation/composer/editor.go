@@ -286,7 +286,7 @@ func (e *Editor) InsertImage(path string) {
 }
 
 func (e *Editor) InsertSelection(description, text, source string, pending []Draft) error {
-	if text == "" {
+	if strings.TrimSpace(text) == "" {
 		return nil
 	}
 	if len(text) > attachments.Budget/2 {

@@ -261,3 +261,60 @@ func TestHistoryRolloverRestoresExpiredBrowseDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionErrorPayloadAndOrphanedValidation(t *testing.T) {
+	diagnostic := "exec script failed: SyntaxError: Unexpected token '{'"
+	var e Editor
+	if err := e.InsertSelection("message", "   \t  ", "", nil); err != nil {
+		t.Fatalf("whitespace selection returned error: %v", err)
+	}
+	if e.Text != "" || len(e.Selections) != 0 {
+		t.Fatalf("whitespace selection mutated editor: %+v", e.Draft)
+	}
+	if err := e.InsertSelection("message", diagnostic, "", nil); err != nil {
+		t.Fatalf("InsertSelection: %v", err)
+	}
+	if err := e.Draft.ValidateSelections(); err != nil {
+		t.Fatalf("bound selection failed validation: %v", err)
+	}
+	wantSelections := UserSelectionsPrefix + "- message: " + diagnostic
+	if got := e.Draft.UserSelections(); got != wantSelections {
+		t.Fatalf("UserSelections() = %q, want %q", got, wantSelections)
+	}
+
+	orphan := Draft{Text: "Explain [Selected message]"}
+	if err := orphan.ValidateSelections(); err == nil || !strings.Contains(err.Error(), "[Selected message]") {
+		t.Fatalf("expected orphaned [Selected message] error, got %v", err)
+	}
+	emptyBound := Draft{
+		Text:       "Explain [Selected message]",
+		Selections: []Token{{Start: len("Explain "), End: len("Explain [Selected message]"), Text: "  "}},
+	}
+	if err := emptyBound.ValidateSelections(); err == nil || !strings.Contains(err.Error(), "[Selected message]") {
+		t.Fatalf("expected empty bound selection error, got %v", err)
+	}
+}
+
+func TestParseUserSelectionsRoundTrip(t *testing.T) {
+	var e Editor
+	if err := e.InsertSelection("message", "exec script failed: SyntaxError: Unexpected token '{'", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.InsertSelection("message", "line 1\n```js\nconst x = 1;\n```", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	appendix := e.Draft.UserSelections()
+	parsed, unmatched := ParseUserSelections(appendix)
+	if unmatched != "" {
+		t.Fatalf("unexpected unmatched tail: %q", unmatched)
+	}
+	if len(parsed) != 2 {
+		t.Fatalf("got %d parsed selections, want 2: %+v", len(parsed), parsed)
+	}
+	if parsed[0].Label != "message" || parsed[0].Text != "exec script failed: SyntaxError: Unexpected token '{'" {
+		t.Fatalf("parsed[0] = %+v", parsed[0])
+	}
+	if parsed[1].Label != "message 2" || parsed[1].Text != "line 1\n```js\nconst x = 1;\n```" {
+		t.Fatalf("parsed[1] = %+v", parsed[1])
+	}
+}

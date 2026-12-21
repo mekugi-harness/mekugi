@@ -196,11 +196,21 @@ func directQueuedDraft(raw jsontext.Value) (composer.Draft, error) {
 	}
 	var draft composer.Draft
 	var previous string
+	type selectionSpan struct {
+		start, end int
+		label      string
+	}
+	var selectionSpans []selectionSpan
+	var parsedSelections []composer.ParsedSelection
 	for _, part := range parts {
 		switch part.Type {
 		case "text":
 			if strings.HasPrefix(part.Text, composer.UserSelectionsPrefix) {
-				draft.AnswerSelections += part.Text
+				items, unmatched := composer.ParseUserSelections(part.Text)
+				parsedSelections = append(parsedSelections, items...)
+				if unmatched != "" {
+					draft.AnswerSelections += unmatched
+				}
 				continue
 			}
 			if previous == "text" && part.Text != "" {
@@ -215,6 +225,9 @@ func directQueuedDraft(raw jsontext.Value) (composer.Draft, error) {
 				}
 				if label := part.Text[start:end]; strings.HasPrefix(label, "@") {
 					draft.Files = append(draft.Files, composer.Token{Start: at + start, End: at + end, Path: label[1:]})
+				} else if strings.HasPrefix(label, composer.SelectionPrefix) && strings.HasSuffix(label, "]") {
+					name := strings.TrimSuffix(strings.TrimPrefix(label, composer.SelectionPrefix), "]")
+					selectionSpans = append(selectionSpans, selectionSpan{start: at + start, end: at + end, label: name})
 				}
 			}
 		case "image", "localImage":
@@ -248,6 +261,70 @@ func directQueuedDraft(raw jsontext.Value) (composer.Draft, error) {
 			}
 		}
 		previous = part.Type
+	}
+	if len(parsedSelections) > 0 {
+		consumed := make([]bool, len(parsedSelections))
+		matchParsed := func(label string) (composer.ParsedSelection, bool) {
+			for i, sel := range parsedSelections {
+				if consumed[i] {
+					continue
+				}
+				if sel.Label == label || (sel.Source != "" && sel.Label+" ("+sel.Source+")" == label) {
+					consumed[i] = true
+					return sel, true
+				}
+			}
+			return composer.ParsedSelection{}, false
+		}
+		for _, span := range selectionSpans {
+			if sel, ok := matchParsed(span.label); ok {
+				draft.Selections = append(draft.Selections, composer.Token{
+					Start: span.start, End: span.end, Text: sel.Text, Source: sel.Source,
+				})
+			}
+		}
+		// Also rehydrate selections queued without text_elements (for example from WebUI).
+		for i, sel := range parsedSelections {
+			if consumed[i] {
+				continue
+			}
+			placeholder := composer.SelectionPrefix + sel.Label + "]"
+			for offset := 0; offset < len(draft.Text); {
+				rel := strings.Index(draft.Text[offset:], placeholder)
+				if rel < 0 {
+					break
+				}
+				start := offset + rel
+				end := start + len(placeholder)
+				overlaps := slices.ContainsFunc(draft.Selections, func(tok composer.Token) bool {
+					return tok.Start < end && tok.End > start
+				})
+				if !overlaps {
+					draft.Selections = append(draft.Selections, composer.Token{
+						Start: start, End: end, Text: sel.Text, Source: sel.Source,
+					})
+					consumed[i] = true
+					break
+				}
+				offset = end
+			}
+		}
+		slices.SortFunc(draft.Selections, func(a, b composer.Token) int { return a.Start - b.Start })
+		var extra composer.Draft
+		for i, sel := range parsedSelections {
+			if consumed[i] {
+				continue
+			}
+			placeholder := composer.SelectionPrefix + sel.Label + "]"
+			start := len(extra.Text)
+			extra.Text += placeholder
+			extra.Selections = append(extra.Selections, composer.Token{
+				Start: start, End: len(extra.Text), Text: sel.Text, Source: sel.Source,
+			})
+		}
+		if rest := extra.UserSelections(); rest != "" {
+			draft.AnswerSelections += rest
+		}
 	}
 	return draft, nil
 }

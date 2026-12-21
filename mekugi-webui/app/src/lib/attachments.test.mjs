@@ -310,3 +310,38 @@ test("new-workspace host paths defer probing until thread creation", async () =>
     { id: "bad-1", path: "../outside.png", deferred: true, placeholder: missingPlaceholder },
   ]);
 });
+
+test("tool error selection keeps its diagnostic payload and rejects orphaned [Selected message]", async () => {
+  const diagnostic = "exec script failed: SyntaxError: Unexpected token '{'";
+  const items = [
+    {
+      id: "err-sel",
+      file: new File([diagnostic], "message"),
+      reference: "",
+      placeholder: "[Selected message]",
+    },
+  ];
+  const text = "Explain [Selected message]";
+  const active = submissionAttachments(text, items);
+  assert.deepEqual(active, items);
+  const prepared = await prepareAttachments(active, new AbortController().signal, () => {});
+  assert.deepEqual(prepared, [
+    {
+      source: "selection",
+      name: "message",
+      placeholder: "[Selected message]",
+      path: "",
+      inline: true,
+      data: diagnostic,
+    },
+  ]);
+
+  assert.throws(
+    () => submissionAttachments("Explain [Selected message]", []),
+    /missing its selected content/,
+  );
+  assert.throws(
+    () => submissionAttachments("Explain [Selected message] and [Selected message 2]", items),
+    /\[Selected message 2\].*missing its selected content/,
+  );
+});
