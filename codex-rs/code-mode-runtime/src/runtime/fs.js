@@ -147,17 +147,18 @@
       }
       if (flag !== "w" && flag !== "wx") invalid("flag", '"w" or "wx"', "ERR_INVALID_ARG_VALUE");
       const payload = { path: path(file), flag };
-      if (ArrayBuffer.isView(data)) {
-        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        payload.data = bytes.toBase64();
-        payload.encoding = "base64";
-      } else if (typeof data === "string") {
+      // Replay removes binary globals. Text writes must not consult them.
+      if (typeof data === "string") {
         if (normalizedEncoding === "base64") {
           payload.data = data;
           payload.encoding = "base64";
         } else {
           payload.data = data.toWellFormed();
         }
+      } else if (ArrayBuffer.isView(data)) {
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        payload.data = bytes.toBase64();
+        payload.encoding = "base64";
       } else {
         invalid("data", "a string or ArrayBufferView");
       }
