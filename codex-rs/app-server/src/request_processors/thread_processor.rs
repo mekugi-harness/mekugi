@@ -1198,8 +1198,18 @@ impl ThreadRequestProcessor {
     }
 
     pub(crate) async fn thread_workspace(&self, id: &str) -> Result<String, JSONRPCErrorError> {
-        let (_, thread) = self.load_thread(id).await?;
-        Ok(thread.config().await.cwd.display().to_string())
+        let thread_id = ThreadId::from_string(id)
+            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+        if let Ok(thread) = self.thread_manager.get_thread(thread_id).await {
+            return Ok(thread.config().await.cwd.display().to_string());
+        }
+        // A workspace picked from the thread list need not have a live session.
+        let stored = self
+            .read_stored_thread_for_read(thread_id, /*include_history*/ false)
+            .await
+            .map_err(thread_read_view_error)?
+            .ok_or_else(|| invalid_request(format!("thread not found: {id}")))?;
+        Ok(stored.cwd.display().to_string())
     }
 
     pub(crate) async fn thread_read(

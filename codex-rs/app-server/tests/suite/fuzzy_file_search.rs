@@ -59,6 +59,40 @@ async fn initialized_mcp(codex_home: &TempDir) -> Result<TestAppServer> {
 }
 
 #[tokio::test]
+async fn thread_file_search_uses_saved_workspace_without_resume() -> Result<()> {
+    let home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    std::fs::write(workspace.path().join("saved-needle.txt"), "saved")?;
+    let timestamp = "2026-01-01T00-00-00";
+    let thread_id = app_test_support::create_fake_rollout(
+        home.path(),
+        timestamp,
+        "2026-01-01T00:00:00Z",
+        "saved",
+        None,
+        None,
+    )?;
+    let path = app_test_support::rollout_path(home.path(), timestamp, &thread_id);
+    let rollout = std::fs::read_to_string(&path)?;
+    let (meta, rest) = rollout.split_once('\n').unwrap();
+    let mut meta: serde_json::Value = serde_json::from_str(meta)?;
+    meta["payload"]["cwd"] = serde_json::json!(workspace.path());
+    std::fs::write(path, format!("{meta}\n{rest}"))?;
+    let mut app = initialized_mcp(&home).await?;
+    let response: ThreadFileSearchResponse = app
+        .request(|request_id| ClientRequest::ThreadFileSearch {
+            request_id,
+            params: ThreadFileSearchParams {
+                thread_id,
+                query: "saved-needle".to_string(),
+            },
+        })
+        .await?;
+    assert_eq!(response.paths, vec!["saved-needle.txt"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn thread_file_search_uses_the_workspace_and_skips_symlinked_directories() -> Result<()> {
     let codex_home = TempDir::new()?;
     let workspace = TempDir::new()?;

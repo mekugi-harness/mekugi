@@ -437,7 +437,8 @@ git diff rust-v0.173.0 HEAD
   V2 delivery during startup uses the worker's existing residency reservation.
   Cancelled spawns retain that slot until cleanup finishes.
 - `thread/files/search` returns fuzzy matches in the selected thread's
-  workspace without traversing directory symlinks. VCS metadata is
+  live or saved workspace without resuming it or following directory
+  symlinks. VCS metadata is
   excluded even when ignored files are requested. The explicit-root fuzzy
   search interface is unchanged.
 - `thread/changes/read` returns native diffs, provenance, display labels, and
