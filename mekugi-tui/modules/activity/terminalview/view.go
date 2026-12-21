@@ -35,6 +35,7 @@ const (
 type View struct {
 	ImageProtocol                   terminalui.ImageProtocol
 	ImageCellWidth, ImageCellHeight int
+	ImageTmuxPassthrough            bool
 	ImagePreviews                   map[terminalui.ImageSource]*terminalui.ImagePreview
 	ImageDemands                    []terminalui.ImageSource
 	ImagePlacements                 []terminalui.ImagePlacement

@@ -178,3 +178,125 @@ func TestImageThumbnailSizeAndHalfBlocks(t *testing.T) {
 		t.Fatalf("unexpected half-block colors: %q", lines)
 	}
 }
+
+func TestImagePreviewHiDPIDecodeAndEncode(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1600, 900))
+	for y := range 900 {
+		for x := range 1600 {
+			src.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 180, 255})
+		}
+	}
+	var input bytes.Buffer
+	if err := png.Encode(&input, src); err != nil {
+		t.Fatal(err)
+	}
+	preview := DecodePreview(&input)
+	if preview == nil {
+		t.Fatal("valid HiDPI PNG refused")
+	}
+	if got := preview.Pixels.Bounds().Size(); got != image.Pt(1600, 900) {
+		t.Fatalf("decoded preview downscaled prematurely: got %v, want (1600,900)", got)
+	}
+	const cellW, cellH = 18, 36
+	cols, rows := preview.Size(80, KittyImages, cellW, cellH)
+	if cols < 40 || rows < 10 {
+		t.Fatalf("expected larger transcript cell box, got %dx%d", cols, rows)
+	}
+	encoded := (ImagePlacement{Image: preview, Columns: cols, Rows: rows, TotalRows: rows}).Encode(KittyImages, cellW, cellH, 7)
+	var data strings.Builder
+	for _, chunk := range strings.Split(encoded, "\x1b_G")[1:] {
+		_, payload, _ := strings.Cut(chunk, ";")
+		payload, _, _ = strings.Cut(payload, "\x1b\\")
+		data.WriteString(payload)
+	}
+	raw, err := base64.StdEncoding.DecodeString(data.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() <= cols*8 || decoded.Bounds().Dy() <= rows*16 {
+		t.Fatalf("encoded Kitty image still crushed to 8x16 cells: %v for %dx%d cells at %dx%d px/cell", decoded.Bounds(), cols, rows, cellW, cellH)
+	}
+	if decoded.Bounds().Dx() > cols*cellW || decoded.Bounds().Dy() > rows*cellH {
+		t.Fatalf("encoded Kitty image overflows real cell box: %v > %dx%d", decoded.Bounds(), cols*cellW, rows*cellH)
+	}
+}
+
+func TestImageCapabilityQueriesAndParsers(t *testing.T) {
+	qKnown := ImageCapabilityQueries(func(k string) string {
+		if k == "TERM_PROGRAM" {
+			return "ghostty"
+		}
+		return ""
+	})
+	if qKnown != "\x1b[16t" {
+		t.Fatalf("known terminal query = %q, want CSI 16t only", qKnown)
+	}
+
+	qUnknown := ImageCapabilityQueries(func(k string) string {
+		if k == "TERM" {
+			return "xterm-256color"
+		}
+		return ""
+	})
+	if !strings.Contains(qUnknown, "\x1b[16t") || !strings.Contains(qUnknown, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\") {
+		t.Fatalf("unknown terminal query missing CSI 16t or Kitty probe: %q", qUnknown)
+	}
+
+	qTmux := ImageCapabilityQueries(func(k string) string {
+		if k == "TMUX" {
+			return "/tmp/tmux-1000/default,1,0"
+		}
+		return ""
+	})
+	if !strings.Contains(qTmux, "\x1bPtmux;\x1b\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\x1b\\\x1b\\") {
+		t.Fatalf("tmux query missing DCS passthrough Kitty probe: %q", qTmux)
+	}
+
+	if qDumb := ImageCapabilityQueries(func(k string) string {
+		if k == "TERM" {
+			return "dumb"
+		}
+		return ""
+	}); qDumb != "" {
+		t.Fatalf("dumb terminal should not be queried: %q", qDumb)
+	}
+
+	if !ParseKittyProbeReply("\x1b_Gi=31;OK\x1b\\") {
+		t.Fatal("positive Kitty probe reply rejected")
+	}
+	if ParseKittyProbeReply("\x1b_Gi=31;EINVAL\x1b\\") || ParseKittyProbeReply("\x1b]11;rgb:0/0/0\a") {
+		t.Fatal("non-OK reply accepted as Kitty probe")
+	}
+
+	if w, h, ok := ParseCellSizeReply("\x1b[6;36;18t"); !ok || w != 18 || h != 36 {
+		t.Fatalf("CSI 16t parse = (%d,%d,%v), want (18,36,true)", w, h, ok)
+	}
+	for _, bad := range []string{"\x1b[6;0;18t", "\x1b[6;36t", "\x1b[6;999;18t", "\x1b[4;36;18t"} {
+		if _, _, ok := ParseCellSizeReply(bad); ok {
+			t.Fatalf("invalid CSI 16t reply accepted: %q", bad)
+		}
+	}
+}
+
+func TestImageFrameTmuxPassthrough(t *testing.T) {
+	preview := &ImagePreview{Pixels: image.NewRGBA(image.Rect(0, 0, 64, 64))}
+	frame := ImageFrame{
+		Protocol:        KittyImages,
+		CellWidth:       16,
+		CellHeight:      32,
+		TmuxPassthrough: true,
+		Placements:      []ImagePlacement{{Image: preview, X: 2, Y: 3, Columns: 4, Rows: 2, TotalRows: 2}},
+	}
+	painted := frame.Paint()
+	if !strings.HasPrefix(painted, "\x1b7\x1b[4;3H\x1bPtmux;\x1b\x1b_G") || !strings.HasSuffix(painted, "\x1b\x1b\\\x1b\\\x1b8") {
+		t.Fatalf("unexpected tmux passthrough paint framing: %q", painted)
+	}
+	cleared := frame.Clear()
+	if !strings.Contains(cleared, "\x1bPtmux;\x1b\x1b_G") {
+		t.Fatalf("expected tmux passthrough delete sequence in Clear(): %q", cleared)
+	}
+}

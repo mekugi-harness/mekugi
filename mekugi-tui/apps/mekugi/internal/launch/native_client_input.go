@@ -112,7 +112,7 @@ func (c *nativeClient) drainInput() {
 		}
 		queued := c.input[i]
 		event := queued.event
-		independent := event.Kind == terminalsession.ColorInput || event.Kind == terminalsession.FocusInput || event.Kind == terminalsession.MouseInput || event.Kind == terminalsession.KeyInput && (event.Text == "\x03" || event.Text == "\x02" || strings.HasPrefix(event.Text, "\x1b["))
+		independent := event.Kind == terminalsession.ColorInput || event.Kind == terminalsession.FocusInput || event.Kind == terminalsession.MouseInput || event.Kind == terminalsession.TerminalReplyInput || event.Kind == terminalsession.KeyInput && (event.Text == "\x03" || event.Text == "\x02" || strings.HasPrefix(event.Text, "\x1b["))
 		menu := c.event.Frame.View.Menu
 		if (queued.resume != 0 || menu != nil && menu.Kind == sessionpresentation.MenuManageSkills) && event.Kind == terminalsession.KeyInput {
 			switch event.Text {
@@ -144,7 +144,7 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 	if event.Kind == terminalsession.PasteEnd {
 		defer func() { c.pasteEditor = nil }()
 	}
-	if pending := c.selection; pending != nil && event.Kind != terminalsession.ColorInput && event.Kind != terminalsession.FocusInput {
+	if pending := c.selection; pending != nil && event.Kind != terminalsession.ColorInput && event.Kind != terminalsession.FocusInput && event.Kind != terminalsession.TerminalReplyInput {
 		if event.Kind == terminalsession.KeyInput && event.Text == "\x1b" {
 			c.selection = nil
 			return
@@ -168,6 +168,10 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 	in := u.FrameInput(time.Now(), mekugiVersion())
 	for effect := range in.Dispatch(&u.Interaction, event) {
 		switch {
+		case effect.TerminalReply != "":
+			if c.runtime != nil {
+				c.runtime.previews.handleReply(effect.TerminalReply)
+			}
 		case effect.Focused != nil:
 			c.notifications.focused = *effect.Focused
 			c.enqueue(sessionapi.NativeOperation{Focused: effect.Focused}, nil, nil)

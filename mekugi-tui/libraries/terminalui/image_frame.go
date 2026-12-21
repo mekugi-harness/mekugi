@@ -12,17 +12,22 @@ type ImageFrame struct {
 	Placements            []ImagePlacement
 	Protocol              ImageProtocol
 	CellWidth, CellHeight int
+	TmuxPassthrough       bool
 }
 
 func (f ImageFrame) Equal(next ImageFrame) bool {
-	return f.Protocol == next.Protocol && f.CellWidth == next.CellWidth && f.CellHeight == next.CellHeight && slices.Equal(f.Placements, next.Placements)
+	return f.Protocol == next.Protocol && f.CellWidth == next.CellWidth && f.CellHeight == next.CellHeight && f.TmuxPassthrough == next.TmuxPassthrough && slices.Equal(f.Placements, next.Placements)
 }
 
 func (f ImageFrame) Clear() string {
 	var b strings.Builder
 	for i, p := range f.Placements {
 		if f.Protocol == KittyImages || f.Protocol == KittyFileImages {
-			b.WriteString(DeleteImage(0xc100 + i))
+			del := DeleteImage(0xc100 + i)
+			if f.TmuxPassthrough {
+				del = WrapTmuxKitty(del)
+			}
+			b.WriteString(del)
 		}
 		for y := p.Y; y < p.Y+p.Rows; y++ {
 			fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[%dX", y+1, p.X+1, p.Columns)
@@ -36,6 +41,9 @@ func (f ImageFrame) Paint() string {
 	for i, p := range f.Placements {
 		encoded := p.Encode(f.Protocol, f.CellWidth, f.CellHeight, 0xc100+i)
 		if encoded != "" {
+			if f.TmuxPassthrough && (f.Protocol == KittyImages || f.Protocol == KittyFileImages) {
+				encoded = WrapTmuxKitty(encoded)
+			}
 			fmt.Fprintf(&b, "\x1b7\x1b[%d;%dH%s\x1b8", p.Y+1, p.X+1, encoded)
 		}
 	}

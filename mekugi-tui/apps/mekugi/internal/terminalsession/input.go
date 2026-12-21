@@ -19,6 +19,7 @@ const (
 	ColorInput
 	FocusInput
 	MouseInput
+	TerminalReplyInput
 )
 
 type Input struct {
@@ -86,7 +87,11 @@ func (d *Decoder) Feed(key byte, now time.Time) Input {
 		}
 		var input Input
 		if !d.discard {
-			input = Input{ColorInput, string(d.reply)}
+			kind := ColorInput
+			if len(d.reply) >= 2 && d.reply[1] == '_' {
+				kind = TerminalReplyInput
+			}
+			input = Input{kind, string(d.reply)}
 		}
 		d.reply, d.discard, d.replyEscape = nil, false, false
 		return input
@@ -111,8 +116,8 @@ func (d *Decoder) Feed(key byte, now time.Time) Input {
 		d.sequence = ""
 		return Input{KeyInput, text}
 	}
-	if d.sequence == "\x1b" && key == ']' {
-		d.sequence, d.reply = "", []byte{27, ']'}
+	if d.sequence == "\x1b" && (key == ']' || key == '_') {
+		d.sequence, d.reply = "", []byte{27, key}
 		return Input{}
 	}
 	if d.sequence != "" {
@@ -137,6 +142,9 @@ func (d *Decoder) Feed(key byte, now time.Time) Input {
 		}
 		if strings.HasPrefix(s, "\x1b[<") {
 			return Input{MouseInput, s}
+		}
+		if strings.HasPrefix(s, "\x1b[6;") && strings.HasSuffix(s, "t") {
+			return Input{TerminalReplyInput, s}
 		}
 		return Input{KeyInput, s}
 	}

@@ -363,7 +363,8 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) error {
 	// Source: apps/mekugi/internal/launch/app_server_ui.go:468:468@42f43ded.
 	for {
 		suspended := false
-		err := terminalui.WithRawPane(ctx, stdin, stdout, "\x1b[?1049h\x1b[?25l\x1b[?1003;1004;1006;2004h\x1b]10;?\x1b\\\x1b]11;?\x1b\\", "\x1b[?2026l\x1b[?1003;1004;1006;2004l\x1b[0m\x1b[?25h\x1b[?1049l", func(keys <-chan byte) (runErr error) {
+		enter := "\x1b[?1049h\x1b[?25l\x1b[?1003;1004;1006;2004h\x1b]10;?\x1b\\\x1b]11;?\x1b\\" + terminalui.ImageCapabilityQueries(os.Getenv)
+		err := terminalui.WithRawPane(ctx, stdin, stdout, enter, "\x1b[?2026l\x1b[?1003;1004;1006;2004l\x1b[0m\x1b[?25h\x1b[?1049l", func(keys <-chan byte) (runErr error) {
 			suspensions := make(chan os.Signal, 1)
 			signal.Notify(suspensions, syscall.SIGTSTP)
 			defer signal.Stop(suspensions)

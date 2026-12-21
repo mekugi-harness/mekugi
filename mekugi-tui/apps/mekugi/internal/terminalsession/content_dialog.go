@@ -206,7 +206,7 @@ func (d *ContentDialog) Layout(width int) {
 	}
 	key := contentDialogKey{modelVisible: page.ModelVisible, targetIndex: selectedTarget, id: page.ID, revision: page.Revision, width: width, version: page.OutputVersion, retained: page.Retained, theme: d.View.Painter.Theme, file: d.File}
 	key.image = d.Image
-	key.imageColumns, key.imageRows = d.Image.Size(width, d.View.ImageProtocol, d.View.ImageCellWidth, d.View.ImageCellHeight)
+	key.imageColumns, key.imageRows = d.Image.SizeIn(min(120, width-2), 24, d.View.ImageProtocol, d.View.ImageCellWidth, d.View.ImageCellHeight)
 	if d.ImageSource() != (terminalui.ImageSource{}) {
 		switch {
 		case d.View.ImageProtocol == terminalui.NoImages:
@@ -322,7 +322,7 @@ func (d *ContentDialog) SheetHeight(width, limit int) int {
 // Images places the acquired pixels only inside the current dialog body.
 // Frozen text selections cover graphics just as they do in the transcript.
 func (d *ContentDialog) Images() terminalui.ImageFrame {
-	frame := terminalui.ImageFrame{Protocol: d.View.ImageProtocol, CellWidth: d.View.ImageCellWidth, CellHeight: d.View.ImageCellHeight}
+	frame := terminalui.ImageFrame{Protocol: d.View.ImageProtocol, CellWidth: d.View.ImageCellWidth, CellHeight: d.View.ImageCellHeight, TmuxPassthrough: d.View.ImageTmuxPassthrough}
 	if d.Image == nil || d.Selection != nil || d.rect.W == 0 || d.laidKey.imageRows == 0 {
 		return frame
 	}

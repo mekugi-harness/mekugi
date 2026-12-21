@@ -414,7 +414,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 			out.ImageDemands = []terminalui.ImageSource{source}
 		}
 	} else if in.Dialog == nil && in.Selection == nil && view.Panel == nil && view.Resume == nil {
-		out.Images = terminalui.ImageFrame{Protocol: transcript.ImageProtocol, CellWidth: transcript.ImageCellWidth, CellHeight: transcript.ImageCellHeight}
+		out.Images = terminalui.ImageFrame{Protocol: transcript.ImageProtocol, CellWidth: transcript.ImageCellWidth, CellHeight: transcript.ImageCellHeight, TmuxPassthrough: transcript.ImageTmuxPassthrough}
 		if !in.Main.Keybindings && !in.Main.Menu.Open() {
 			out.ImageDemands = append(out.ImageDemands, transcript.ImageDemands...)
 			for _, p := range transcript.ImagePlacements {

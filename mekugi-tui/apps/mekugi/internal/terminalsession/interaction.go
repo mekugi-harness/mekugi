@@ -78,6 +78,7 @@ type InputEffect struct {
 	Locked        bool
 	EditorPath    string
 	Focused       *bool
+	TerminalReply string
 }
 
 // Dispatch preserves the decoder's event boundaries before interpreting panes.
@@ -116,6 +117,9 @@ func (in FrameInput) Dispatch(state *Interaction, event Input) iter.Seq[InputEff
 			return
 		case ColorInput:
 			in.TerminalColor(event.Text)
+			return
+		case TerminalReplyInput:
+			yield(InputEffect{TerminalReply: event.Text})
 			return
 		case FocusInput:
 			focused := event.Text == "\x1b[I"

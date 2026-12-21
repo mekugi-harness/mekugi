@@ -70,6 +70,84 @@ func DetectImages(getenv func(string) string) ImageProtocol {
 	return NoImages
 }
 
+// InTmux reports whether the process is running inside a tmux pane.
+func InTmux(getenv func(string) string) bool {
+	return getenv("TMUX") != "" || getenv("TMUX_PANE") != ""
+}
+
+const kittyCapabilityProbe = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+
+// ImageCapabilityQueries returns non-blocking startup queries for cell pixel
+// dimensions (CSI 16t) and, when environment detection found no native graphics
+// protocol (e.g. inside tmux, zellij, herdr, or an unrecognized terminal), a
+// Kitty graphics capability probe.
+func ImageCapabilityQueries(getenv func(string) string) string {
+	if strings.EqualFold(getenv("TERM"), "dumb") {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\x1b[16t")
+	if DetectImages(getenv) == NoImages {
+		if InTmux(getenv) {
+			b.WriteString(wrapTmuxPassthroughSequence(kittyCapabilityProbe))
+		} else {
+			b.WriteString(kittyCapabilityProbe)
+		}
+	}
+	return b.String()
+}
+
+// ParseKittyProbeReply reports whether reply is a positive Kitty graphics
+// capability query response (e.g. "\x1b_Gi=31;OK\x1b\\").
+func ParseKittyProbeReply(reply string) bool {
+	return strings.HasPrefix(reply, "\x1b_G") && strings.Contains(reply, ";OK")
+}
+
+// ParseCellSizeReply parses an xterm CSI 16t cell-pixel reply
+// ("\x1b[6;<height>;<width>t") and returns (cellWidth, cellHeight, ok).
+func ParseCellSizeReply(reply string) (int, int, bool) {
+	if !strings.HasPrefix(reply, "\x1b[6;") || !strings.HasSuffix(reply, "t") {
+		return 0, 0, false
+	}
+	parts := strings.Split(reply[4:len(reply)-1], ";")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	height, e1 := strconv.Atoi(parts[0])
+	width, e2 := strconv.Atoi(parts[1])
+	if e1 != nil || e2 != nil || width <= 0 || height <= 0 || width > 256 || height > 512 {
+		return 0, 0, false
+	}
+	return width, height, true
+}
+
+func wrapTmuxPassthroughSequence(seq string) string {
+	if seq == "" {
+		return ""
+	}
+	return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
+}
+
+// WrapTmuxKitty wraps each Kitty graphics APC sequence in a tmux DCS
+// passthrough envelope so chunked transmissions stay within tmux's buffer.
+func WrapTmuxKitty(seq string) string {
+	if seq == "" {
+		return ""
+	}
+	var b strings.Builder
+	for len(seq) > 0 {
+		end := strings.Index(seq, "\x1b\\")
+		if end < 0 {
+			b.WriteString(wrapTmuxPassthroughSequence(seq))
+			break
+		}
+		chunk := seq[:end+2]
+		b.WriteString(wrapTmuxPassthroughSequence(chunk))
+		seq = seq[end+2:]
+	}
+	return b.String()
+}
+
 // ImagePreview retains only a bounded thumbnail. Loading belongs to acquisition,
 // not painting; unchanged placements need no repeated encoding.
 type ImagePreview struct {
@@ -116,7 +194,17 @@ type ImageSource struct {
 	Composer        bool   // Draft attachment preview, distinct from transcript and dialog entries.
 }
 
-const ImageInputLimit = 32 << 20
+const (
+	ImageInputLimit        = 32 << 20
+	previewMaxWidth        = 2048
+	previewMaxHeight       = 1536
+	defaultKittyCellWidth  = 16
+	defaultKittyCellHeight = 32
+	maxTranscriptColumns   = 80
+	maxTranscriptRows      = 16
+	maxSixelWidth          = 1024
+	maxSixelHeight         = 768
+)
 
 func DecodePreview(r io.Reader) *ImagePreview {
 	data, err := io.ReadAll(io.LimitReader(r, ImageInputLimit+1))
@@ -131,9 +219,17 @@ func DecodePreview(r io.Reader) *ImagePreview {
 	if err != nil {
 		return nil
 	}
-	w, h := imageFit(config.Width, config.Height, 384, 160)
+	w, h := imageFit(config.Width, config.Height, previewMaxWidth, previewMaxHeight)
+	if w == config.Width && h == config.Height {
+		if rgba, ok := pixels.(*image.RGBA); ok && rgba.Bounds().Min == (image.Point{}) {
+			return &ImagePreview{Pixels: rgba}
+		}
+		copied := image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.Copy(copied, image.Point{}, pixels, pixels.Bounds(), draw.Src, nil)
+		return &ImagePreview{Pixels: copied}
+	}
 	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), pixels, pixels.Bounds(), draw.Src, nil)
+	draw.CatmullRom.Scale(scaled, scaled.Bounds(), pixels, pixels.Bounds(), draw.Src, nil)
 	return &ImagePreview{Pixels: scaled}
 }
 
@@ -154,22 +250,40 @@ type ImagePlacement struct {
 	X, Y, Columns, Rows, First, TotalRows int
 }
 
-func (p *ImagePreview) Size(width int, protocol ImageProtocol, cellWidth, cellHeight int) (int, int) {
-	if p == nil || width <= 2 || protocol == NoImages {
+func effectiveCellSize(protocol ImageProtocol, cellWidth, cellHeight int) (int, int) {
+	if cellWidth > 0 && cellHeight > 0 {
+		return cellWidth, cellHeight
+	}
+	switch protocol {
+	case KittyImages, KittyFileImages:
+		return defaultKittyCellWidth, defaultKittyCellHeight
+	case NoImages:
+		return 8, 16
+	default:
 		return 0, 0
 	}
-	if protocol == KittyImages || protocol == KittyFileImages {
-		cellWidth, cellHeight = 8, 16
+}
+
+func (p *ImagePreview) Size(width int, protocol ImageProtocol, cellWidth, cellHeight int) (int, int) {
+	return p.SizeIn(min(maxTranscriptColumns, width-2), maxTranscriptRows, protocol, cellWidth, cellHeight)
+}
+
+// SizeIn fits a preview into a bounded cell box using real terminal cell pixel
+// dimensions when available.
+func (p *ImagePreview) SizeIn(maxColumns, maxRows int, protocol ImageProtocol, cellWidth, cellHeight int) (int, int) {
+	if p == nil || p.Pixels == nil || maxColumns <= 0 || maxRows <= 0 || protocol == NoImages {
+		return 0, 0
 	}
+	cellWidth, cellHeight = effectiveCellSize(protocol, cellWidth, cellHeight)
 	if cellWidth <= 0 || cellHeight <= 0 {
 		return 0, 0
 	}
-	maxW, maxH := min(48, width-2)*cellWidth, 6*cellHeight
+	maxW, maxH := maxColumns*cellWidth, maxRows*cellHeight
 	if protocol == SixelImages {
-		maxW, maxH = min(maxW, 160), min(maxH, 80)
+		maxW, maxH = min(maxW, maxSixelWidth), min(maxH, maxSixelHeight)
 	}
 	w, h := imageFit(p.Pixels.Bounds().Dx(), p.Pixels.Bounds().Dy(), maxW, maxH)
-	return (w + cellWidth - 1) / cellWidth, (h + cellHeight - 1) / cellHeight
+	return min(maxColumns, max(1, (w+cellWidth-1)/cellWidth)), min(maxRows, max(1, (h+cellHeight-1)/cellHeight))
 }
 
 // ThumbnailSize fits a preview into a bounded cell box for compact attachment
@@ -178,15 +292,13 @@ func (p *ImagePreview) ThumbnailSize(maxColumns, maxRows int, protocol ImageProt
 	if p == nil || p.Pixels == nil || maxColumns <= 0 || maxRows <= 0 {
 		return 0, 0
 	}
-	if protocol != SixelImages {
-		cellWidth, cellHeight = 8, 16
-	}
+	cellWidth, cellHeight = effectiveCellSize(protocol, cellWidth, cellHeight)
 	if cellWidth <= 0 || cellHeight <= 0 {
 		return 0, 0
 	}
 	maxW, maxH := maxColumns*cellWidth, maxRows*cellHeight
 	if protocol == SixelImages {
-		maxW, maxH = min(maxW, 160), min(maxH, 80)
+		maxW, maxH = min(maxW, maxSixelWidth), min(maxH, maxSixelHeight)
 	}
 	w, h := imageFit(p.Pixels.Bounds().Dx(), p.Pixels.Bounds().Dy(), maxW, maxH)
 	cols := min(maxColumns, max(1, (w+cellWidth-1)/cellWidth))
@@ -202,7 +314,7 @@ func (p *ImagePreview) HalfBlocks(columns, rows int) []string {
 		return nil
 	}
 	scaled := image.NewRGBA(image.Rect(0, 0, columns, rows*2))
-	draw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), p.Pixels, p.Pixels.Bounds(), draw.Src, nil)
+	draw.BiLinear.Scale(scaled, scaled.Bounds(), p.Pixels, p.Pixels.Bounds(), draw.Src, nil)
 	out := make([]string, rows)
 	for row := range rows {
 		var b strings.Builder
@@ -258,15 +370,18 @@ func (p ImagePlacement) Encode(protocol ImageProtocol, cellWidth, cellHeight, id
 		options := kitty.Options{Action: kitty.TransmitAndPut, Transmission: kitty.File, Format: kitty.PNG, ID: id, Columns: p.Columns, Rows: p.Rows, Y: top, Width: pixels.Bounds().Dx(), Height: bottom - top, Quiet: 2, DoNotMoveCursor: true}
 		return ansi.KittyGraphics([]byte(base64.StdEncoding.EncodeToString([]byte(p.Image.file))), options.Options()...)
 	}
-	if protocol == KittyImages {
-		cellWidth, cellHeight = 8, 16
-	}
+	cellWidth, cellHeight = effectiveCellSize(protocol, cellWidth, cellHeight)
 	if cellWidth <= 0 || cellHeight <= 0 {
 		return ""
 	}
 	w, h := imageFit(pixels.Bounds().Dx(), pixels.Bounds().Dy(), p.Columns*cellWidth, p.TotalRows*cellHeight)
-	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), pixels, pixels.Bounds(), draw.Src, nil)
+	var scaled *image.RGBA
+	if w == pixels.Bounds().Dx() && h == pixels.Bounds().Dy() {
+		scaled = pixels
+	} else {
+		scaled = image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), pixels, pixels.Bounds(), draw.Src, nil)
+	}
 	top, bottom := min(h, p.First*cellHeight), min(h, (p.First+p.Rows)*cellHeight)
 	if protocol == KittyImages {
 		top, bottom = p.First*h/p.TotalRows, (p.First+p.Rows)*h/p.TotalRows

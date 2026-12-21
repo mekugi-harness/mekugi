@@ -31,6 +31,9 @@ type imagePreviews struct {
 	images     map[terminalui.ImageSource]*terminalui.ImagePreview
 	order      []terminalui.ImageSource
 	protocol   terminalui.ImageProtocol
+	probed     terminalui.ImageProtocol
+	cellWidth  int
+	cellHeight int
 	pending    bool
 	results    chan imagePreviewResult
 	cancel     context.CancelFunc
@@ -59,24 +62,43 @@ func (p *imagePreviews) close() {
 	p.reset()
 }
 
+func (p *imagePreviews) handleReply(reply string) {
+	if terminalui.ParseKittyProbeReply(reply) {
+		p.probed = terminalui.KittyImages
+		return
+	}
+	if w, h, ok := terminalui.ParseCellSizeReply(reply); ok {
+		p.cellWidth, p.cellHeight = w, h
+	}
+}
+
 func (p *imagePreviews) prepare(stdout *os.File, terminal *terminalsession.Attachment, scope terminalsession.SourceContext) {
 	if p.scope != scope || p.images == nil {
 		p.reset()
 		p.scope = scope
 	}
 	protocol := terminalui.DetectImages(os.Getenv)
+	tmuxPassthrough := false
+	if protocol == terminalui.NoImages && p.probed != terminalui.NoImages {
+		protocol = p.probed
+		tmuxPassthrough = terminalui.InTmux(os.Getenv)
+	}
 	cellWidth, cellHeight := 0, 0
-	if protocol == terminalui.SixelImages {
+	if protocol != terminalui.NoImages {
 		if size, err := pty.GetsizeFull(stdout); err == nil && size.Cols > 0 && size.Rows > 0 {
 			cellWidth, cellHeight = int(size.X)/int(size.Cols), int(size.Y)/int(size.Rows)
 		}
-		if cellWidth <= 0 || cellHeight <= 0 {
+		if (cellWidth <= 0 || cellHeight <= 0) && p.cellWidth > 0 && p.cellHeight > 0 {
+			cellWidth, cellHeight = p.cellWidth, p.cellHeight
+		}
+		if protocol == terminalui.SixelImages && (cellWidth <= 0 || cellHeight <= 0) {
 			protocol = terminalui.NoImages
 		}
 	}
 	p.protocol = protocol
 	for _, target := range []*activityui.View{terminal.Transcript, terminal.Agents} {
 		target.ImageProtocol, target.ImageCellWidth, target.ImageCellHeight = protocol, cellWidth, cellHeight
+		target.ImageTmuxPassthrough = tmuxPassthrough
 		target.ImagePreviews = p.images
 	}
 	var dialog terminalui.ImageSource
