@@ -7,7 +7,7 @@ displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
   linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.99.1 with
-  clippy/rustfmt/rust-src, mold, sccache, cargo-nextest, Node.js 26.13 LTS,
+  clippy/rustfmt/rust-src, mold, cargo-nextest, Node.js 26.13 LTS,
   Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, ripgrep, Docker Engine,
   and native Linux build libraries).
 sourceUrl: https://github.com/mekugi-harness/mekugi
@@ -49,11 +49,6 @@ args:
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
     description: golang.org/x/tools/cmd/deadcode version matching CI
     buildArg: DEADCODE_VERSION
-  sccacheVersion:
-    default: "0.19.0"
-    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
-    description: sccache version matching CI
-    buildArg: SCCACHE_VERSION
   nextestVersion:
     default: "0.9.152"
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -77,7 +72,6 @@ provides:
   - "just@${{ kit.args.justVersion }}"
   - "golangci-lint@${{ kit.args.golangciLintVersion }}"
   - "deadcode@${{ kit.args.deadcodeVersion }}"
-  - "sccache@${{ kit.args.sccacheVersion }}"
   - "cargo-nextest@${{ kit.args.nextestVersion }}"
   - "uv@${{ kit.args.uvVersion }}"
 
@@ -172,12 +166,6 @@ capabilities:
   - type: com.docker.sandbox/volume@1
     optional: true
     config:
-      path: /home/agent/.cache/sccache
-      mode: "0755"
-
-  - type: com.docker.sandbox/volume@1
-    optional: true
-    config:
       path: /home/agent/.cache/uv
       mode: "0755"
 
@@ -195,7 +183,6 @@ capabilities:
               /home/agent/.cargo/registry \
               /home/agent/.cargo/git \
               /home/agent/.bun/install/cache \
-              /home/agent/.cache/sccache \
               /home/agent/.cache/uv
             do
               mkdir -p "$d"
@@ -218,7 +205,7 @@ capabilities:
         This Ubuntu 26.04 LTS sandbox provides the Linux build, test, lint, and format
         toolchain for Mekugi (`mekugi-tui`, `mekugi-webui`, and the native Rust
         runtime in `codex-rs`): Go (CGO), `golangci-lint`, `deadcode`, Rust
-        (`clippy`, `rustfmt`, `rust-src`), `mold`, `sccache` (`RUSTC_WRAPPER`),
+        (`clippy`, `rustfmt`, `rust-src`), `mold`,
         `cargo-nextest`, Node.js, Bun, Just, Python 3, `uv`, `ripgrep`,
         clang/gcc/cmake, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`, and Docker Engine.
 
