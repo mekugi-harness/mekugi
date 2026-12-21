@@ -365,7 +365,12 @@ async fn disconnected_v2_child_lifecycle(
             &processor,
             owner_id,
             &owner,
-            json!({"id": 2, "method": "thread/start", "params": {"ephemeral": ephemeral}}),
+            // The gated mock serves parent and child turns, not background title requests.
+            json!({"id": 2, "method": "thread/start", "params": {
+                "ephemeral": ephemeral,
+                "cwd": home.path(),
+                "family": {"environment": {"CODEX_HOME": home.path(), "MEKUGI_AUTO_TITLE": "0"}}
+            }}),
         )
         .await;
         let parent: ThreadStartResponse =
@@ -806,7 +811,11 @@ decision = "prompt-user"
             &processor,
             incompatible_id,
             &incompatible,
-            json!({"id": 2, "method": "thread/start", "params": {}}),
+            // The gated mock serves parent and child turns, not background title requests.
+            json!({"id": 2, "method": "thread/start", "params": {
+                "cwd": home.path(),
+                "family": {"environment": {"CODEX_HOME": home.path(), "MEKUGI_AUTO_TITLE": "0"}}
+            }}),
         )
         .await;
         let parent: ThreadStartResponse =
