@@ -696,6 +696,34 @@ func TestUISnapshotNativeBTWAlongsideOneoff(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-btw-alongside-oneoff.txt", f.rows(ev, width, 20), width)
 }
 
+func TestUISnapshotNativeProcessDetail(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	start := time.Date(2023, 11, 14, 22, 14, 12, 0, time.UTC)
+	f.conn.mu.Lock()
+	f.conn.now = func() time.Time { return start }
+	f.conn.mu.Unlock()
+	const command = "git diff --cached --quiet && git diff --check && git commit -m 'fix(mise): install locked tools after pull'"
+	f.server.mu.Lock()
+	f.server.bgTerminals = []map[string]any{
+		{"threadId": "thr-main", "turnId": "turn-1", "itemId": "cmd",
+			"processId": "proc", "command": command, "cwd": "/tmp/ws"},
+	}
+	f.server.mu.Unlock()
+	f.send(sessionapi.NativeOperation{Command: new("/ps")})
+	f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Details != nil && ev.Frame.Details.View.Processes
+	})
+	f.notify("item/commandExecution/outputDelta", `{
+		"threadId":"thr-main","turnId":"turn-1","itemId":"cmd",
+		"delta":"Checking staged files...\nFormatting passed\nRunning tests...\n"
+	}`)
+	active := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Details != nil && len(ev.Frame.Details.View.Pages[0].Tail) > 0
+	})
+	const width = 80
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-process-detail.txt", f.rows(active, width, 36), width)
+}
+
 func TestUISnapshotNativeProcessFamily(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.server.mu.Lock()
@@ -724,6 +752,9 @@ func TestUISnapshotNativeProcessFamily(t *testing.T) {
 	})
 	f.client.renderer.terminal.Dialog.ShowPage(1)
 	f.assert("process-family-retained", settled, 76, 18)
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\r"})
+	f.assert("process-detail-narrow", settled, 40, 18)
+	f.assert("process-detail-short", settled, 24, 11)
 }
 
 func TestUISnapshotNativeAwayMode(t *testing.T) {
@@ -1138,6 +1169,10 @@ func (f *nativeParitySnapshot) rows(ev sessionapi.NativeEvent, width, height int
 		renderer.terminal.Transcript.Painter.Clock = clock
 		renderer.terminal.Agents.Clock = clock
 		renderer.terminal.Agents.Painter.Clock = clock
+		if dialog := renderer.terminal.Dialog; dialog != nil && dialog.View != nil {
+			dialog.View.Clock = clock
+			dialog.View.Painter.Clock = clock
+		}
 		rendered, err := renderer.render(f.ctx, io.Discard, now, "0.172.0")
 		if err != nil {
 			f.t.Fatal(err)

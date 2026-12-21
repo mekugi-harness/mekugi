@@ -1,0 +1,11 @@
+  Caller: worker
+  Status: exit 2
+  Runtime: 0s
+  Command:
+  tail -f worker.log
+  
+  ╭─ Output · 1 line ╮
+  │  ┆ unavailable   │
+  ← back · esc close
+  gpt-5 (medium) · sta…
+  Main • Direct Session

@@ -91,7 +91,8 @@ func TestDirectNativeProcessesCompoundAndClassifiedCommandsAndRuntime(t *testing
 	for _, want := range []string{
 		"Status: running",
 		"Runtime: 12s",
-		"Command: " + compoundCmd,
+		"Caller: main",
+		compoundCmd,
 	} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("detail view missing %q:\n%s", want, detail)
@@ -158,11 +159,26 @@ func TestDirectNativeProcessesUntrackedFallbackRuntime(t *testing.T) {
 	for _, want := range []string{
 		"Status: running",
 		"Runtime: 7s",
-		"Command: tail -f server.log",
+		"Caller: main",
+		"tail -f server.log",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("untracked detail view missing %q:\n%s", want, detail)
 		}
+	}
+	dialog := f.client.renderer.terminal.Dialog
+	before, _, found := strings.Cut(detail, "[×]")
+	if !found {
+		t.Fatal("missing process close control")
+	}
+	x := ansi.StringWidth(before[strings.LastIndex(before, "\n")+1:])
+	y := strings.Count(before, "\n")
+	beforeCommand, _, _ := strings.Cut(detail, "tail -f server.log")
+	if got := dialog.Mouse(0, 3, strings.Count(beforeCommand, "\n"), false); got.Action != 0 {
+		t.Fatalf("command click returned %+v", got)
+	}
+	if got := dialog.Mouse(0, x, y, false); got.Action != terminalsession.DialogClose {
+		t.Fatalf("close control returned %+v", got)
 	}
 }
 

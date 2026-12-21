@@ -36,11 +36,15 @@ func styledProcessStatus(page sessionpresentation.DetailItem, theme diffrender.T
 	return status
 }
 
-// Divider, owner, status, runtime, command, two frame edges, output, footer.
-const processDetailMinHeight = 9
+// Heading, two frame edges, one output row and footer, in addition to the header.
+const processDetailChrome = 5
+
+// Compact metadata, command label and code, and the gap before output.
+const processDetailMinHeight = processDetailChrome + 4
 
 type processPane struct {
 	invocation                  bool
+	heading                     bool
 	logState                    dialogPageState
 	seenLines, outputLines      int
 	completion                  string
@@ -54,9 +58,38 @@ type processPane struct {
 	stopArmed *sessionpresentation.Process
 }
 
-// processDetailHeight measures the same wrapped rows the viewport will paint.
-func (d *ContentDialog) processDetailHeight(width, limit int) int {
-	if width < 12 || limit < processDetailMinHeight {
+// Build the header once so a runtime tick cannot change its height before paint.
+func (d *ContentDialog) processHeader(width, limit int) []string {
+	if !d.ProcessDetail || width < 12 {
+		return nil
+	}
+	width -= 4
+	page := d.Pages[d.Page]
+	owner := textsanitize.Safe(pathdisplay.AgentDisplayName(page.Owner), false)
+	caller := boldProcessLabel("Caller:") + " " + owner
+	rows := []string{ansi.Truncate(caller, width, "…")}
+	const sep = "  ·  "
+	for _, field := range []string{
+		boldProcessLabel("Status:") + " " + styledProcessStatus(page, d.View.Painter.Theme),
+		boldProcessLabel("Runtime:") + " " + d.processRuntime(page),
+	} {
+		last := len(rows) - 1
+		if ansi.StringWidth(rows[last]+sep+field) <= width {
+			rows[last] += terminalui.Dim + sep + terminalui.Undim + field
+		} else {
+			rows = append(rows, field)
+		}
+	}
+	rows = append(rows, boldProcessLabel("Command:"))
+	// Reserve the gap before output and at least one command row.
+	minimum := processDetailChrome + len(rows) + 2
+	budget := max(1, (limit-minimum)/3)
+	rows = append(rows, d.processCommandRows(processCommand(page), width, budget)...)
+	return append(rows, "")
+}
+
+func (d *ContentDialog) processDetailHeight(width, limit, minimum int) int {
+	if width < 12 || limit < minimum {
 		return limit
 	}
 	if d.Selection != nil && (d.rect.W != width || d.rect.H > limit) {
@@ -66,15 +99,14 @@ func (d *ContentDialog) processDetailHeight(width, limit int) int {
 	if d.Selection == nil {
 		d.Layout(width)
 	}
-	commandRows := d.processCommandRows(processCommand(d.Pages[d.Page]), width, limit)
-	fixed := processDetailMinHeight - 2 + len(commandRows)
-	return fixed + min(max(1, d.total()), limit-fixed)
+	return min(limit, minimum+max(0, d.total()-1))
 }
 
 // paintProcesses keeps the selector or fixed detail chrome in the Main pane.
-func (d *ContentDialog) paintProcesses(rows []string, rect Rect, limit int) {
+func (d *ContentDialog) paintProcesses(rows []string, rect Rect, header []string) {
 	minimum := d.Chrome() + 1
 	if d.ProcessDetail {
+		// On short screens the heading and bottom rule can yield to wrapped fields.
 		minimum = processDetailMinHeight
 	}
 	if rect.W < 12 || rect.H < minimum {
@@ -108,7 +140,11 @@ func (d *ContentDialog) paintProcesses(rows []string, rect Rect, limit int) {
 			lines = append(lines, "")
 		}
 	} else {
-		lines = d.appendProcessDetail(lines, width, limit)
+		d.process.heading = rect.H >= processDetailChrome+len(header)
+		if !d.process.heading {
+			lines = lines[:0]
+		}
+		lines = d.appendProcessDetail(append(lines, header...), width)
 	}
 	footer := d.footer(d.View.Painter.Theme, rect.W)
 	if d.Selection != nil && !d.Selection.Dragging() {
@@ -178,19 +214,15 @@ func (d *ContentDialog) updateProcesses(view sessionpresentation.DetailView) {
 	}
 }
 
-func (d *ContentDialog) appendProcessDetail(lines []string, width, limit int) []string {
-	page := d.Pages[d.Page]
-	owner := textsanitize.Safe(pathdisplay.AgentDisplayName(page.Owner), false)
-	lines = append(lines,
-		boldProcessLabel(ansi.Truncate(owner, width, "…")),
-		boldProcessLabel("Status:")+" "+styledProcessStatus(page, d.theme),
-		boldProcessLabel("Runtime:")+" "+d.processRuntime(page),
-	)
-	lines = append(lines, d.processCommandRows(processCommand(page), width, limit)...)
+func (d *ContentDialog) appendProcessDetail(lines []string, width int) []string {
 	// The shared dialog already reserves three rows above the body.
 	// The output frame's top edge adds one to these metadata rows.
 	d.bodyOffset, d.bodyInset = len(lines)-2, 1
-	d.rows -= d.bodyOffset + 1 // Bottom edge has its own row.
+	d.rows -= d.bodyOffset
+	bottomRule := d.rows > 1
+	if bottomRule {
+		d.rows--
+	}
 	if d.Selection == nil {
 		d.Layout(width)
 	}
@@ -227,12 +259,13 @@ func (d *ContentDialog) appendProcessDetail(lines []string, width, limit int) []
 		}
 		lines = append(lines, color+"│"+reset+row+strings.Repeat(" ", max(0, width-2-ansi.StringWidth(row)))+color+"│"+reset)
 	}
-	return append(lines, color+"╰"+strings.Repeat("─", width-2)+"╯"+reset)
+	if bottomRule {
+		lines = append(lines, color+"╰"+strings.Repeat("─", width-2)+"╯"+reset)
+	}
+	return lines
 }
 
-func (d *ContentDialog) processCommandRows(code string, width, limit int) []string {
-	// Leave enough log rows even for chained commands and multiline scripts.
-	budget := max(1, (limit-processDetailMinHeight)/3)
+func (d *ContentDialog) processCommandRows(code string, width, budget int) []string {
 	theme := d.View.Painter.Theme
 	p := &d.process
 	if p.commandRows != nil && p.command == code && p.commandTheme == theme &&
@@ -241,14 +274,10 @@ func (d *ContentDialog) processCommandRows(code string, width, limit int) []stri
 	}
 	p.command, p.commandTheme, p.commandWidth, p.commandBudget = code, theme, width, budget
 	safe := textsanitize.Safe(code, false)
-	label := boldProcessLabel("Command:") + " "
 	var rows []string
 	if len(safe) <= width*budget {
-		for i, row := range d.View.Painter.Highlight("bash", safe) {
-			if i == 0 {
-				row = label + row
-			}
-			rows = append(rows, terminalui.Wrap(row, width, true)...)
+		for _, row := range d.View.Painter.Highlight("bash", safe) {
+			rows = append(rows, terminalui.Wrap(row, width, false)...)
 		}
 	}
 	if len(rows) == 0 || len(rows) > budget {
@@ -256,8 +285,8 @@ func (d *ContentDialog) processCommandRows(code string, width, limit int) []stri
 		if multiline {
 			first += " …"
 		}
-		short := ansi.Truncate(first, width-ansi.StringWidth(label), "…")
-		rows = []string{label + strings.Join(d.View.Painter.Highlight("bash", short), "")}
+		short := ansi.Truncate(first, width, "…")
+		rows = []string{strings.Join(d.View.Painter.Highlight("bash", short), "")}
 	}
 	p.commandRows = rows
 	return rows

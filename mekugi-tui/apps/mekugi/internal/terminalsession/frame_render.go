@@ -212,7 +212,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 	var roster []string
 	var mainImageDemands []terminalui.ImageSource
 	var mainImagePlacements []terminalui.ImagePlacement
-	processLimit := 0
+	var processHeader []string
 	content := ShellContent{}
 	if plan.Left.W >= 4 && plan.Left.H >= 1 {
 		iw, ih := plan.Layout.Main.W, plan.Layout.Main.H
@@ -224,18 +224,19 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 			minimum := in.Dialog.Chrome() + 1
 			switch {
 			case in.Dialog.ProcessDetail:
-				minimum = processDetailMinHeight
+				processHeader = in.Dialog.processHeader(iw, ih/2)
+				minimum = processDetailChrome + len(processHeader)
 			case !in.Dialog.Processes:
 				// A content sheet keeps the three body rows it is fitted to.
 				minimum = in.Dialog.Chrome() + 3
 			}
-			processLimit = min(ih, max(minimum, ih/2))
+			processLimit := min(ih, max(minimum, ih/2))
 			panelHeight := processLimit
 			switch {
 			case !in.Dialog.Processes:
 				panelHeight = in.Dialog.SheetHeight(iw, processLimit)
 			case in.Dialog.ProcessDetail:
-				panelHeight = in.Dialog.processDetailHeight(iw, processLimit)
+				panelHeight = in.Dialog.processDetailHeight(iw, processLimit, minimum)
 			default:
 				panelHeight = min(panelHeight, in.Dialog.Chrome()+len(in.Dialog.Pages)+1)
 			}
@@ -352,7 +353,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 		in.Dialog.FileLinkDemands = nil
 		switch {
 		case in.Dialog.Processes:
-			in.Dialog.paintProcesses(out.Rows, processRect, processLimit)
+			in.Dialog.paintProcesses(out.Rows, processRect, processHeader)
 		case processRect.H > 0:
 			in.Dialog.Paint(out.Rows, processRect)
 		default:

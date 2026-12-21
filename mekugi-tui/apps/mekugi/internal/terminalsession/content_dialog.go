@@ -293,7 +293,7 @@ func (d *ContentDialog) ImageSource() terminalui.ImageSource {
 // Paint docks content as a sheet in area, or the process view in its panel.
 func (d *ContentDialog) Paint(rows []string, area Rect) {
 	if d.Processes {
-		d.paintProcesses(rows, area, area.H)
+		d.paintProcesses(rows, area, d.processHeader(area.W, area.H))
 		return
 	}
 	bodyWidth := d.Prepare(area.W, area.H)
@@ -425,6 +425,9 @@ func (d *ContentDialog) Mouse(button, x, y int, release bool) DialogIntent {
 				return DialogIntent{}
 			}
 		case 0:
+			if y == d.rect.Y && d.process.heading {
+				return d.Dialog.Mouse(button, x, y, release)
+			}
 			if d.Selection == nil && d.rect.Contains(x, y) && y < body.Y+d.rows &&
 				!body.Contains(x, y) {
 				return DialogIntent{}
