@@ -788,6 +788,55 @@ class NativeRunnerTests(unittest.TestCase):
             with self.subTest(config=config, environment=environment):
                 self.run_action("build", target_config=config, target_env=environment)
 
+    def test_disk_space_precheck_fails_fast_and_honors_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target_dir = root / "targets" / "nested-worktree"
+            low_usage = SimpleNamespace(
+                total=100 * 1024**3, used=99 * 1024**3, free=512 * 1024**2
+            )
+            ok_usage = SimpleNamespace(
+                total=100 * 1024**3, used=20 * 1024**3, free=80 * 1024**3
+            )
+            with patch.object(build.shutil, "disk_usage", return_value=low_usage):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    r"insufficient free disk space for native test.*512 MiB free, need at least 4096 MiB",
+                ):
+                    build._check_free_disk_space(
+                        (target_dir,), action="test", env={}, target_dir=target_dir
+                    )
+                build._check_free_disk_space(
+                    (target_dir,),
+                    action="test",
+                    env={"MEKUGI_MIN_FREE_DISK_MIB": "0"},
+                    target_dir=target_dir,
+                )
+                build._check_free_disk_space(
+                    (target_dir,),
+                    action="test",
+                    env={"MEKUGI_MIN_FREE_DISK_MIB": "256"},
+                    target_dir=target_dir,
+                )
+            with patch.object(build.shutil, "disk_usage", return_value=ok_usage):
+                build._check_free_disk_space(
+                    (target_dir,), action="build", env={}, target_dir=target_dir
+                )
+            for bad in ("-1", "abc"):
+                with self.assertRaisesRegex(RuntimeError, r"invalid MEKUGI_MIN_FREE_DISK_MIB"):
+                    build._check_free_disk_space(
+                        (target_dir,),
+                        action="check",
+                        env={"MEKUGI_MIN_FREE_DISK_MIB": bad},
+                        target_dir=target_dir,
+                    )
+
+    def test_main_fails_fast_on_low_disk_before_cargo(self):
+        low_usage = SimpleNamespace(total=100 * 1024**3, used=99 * 1024**3, free=100 * 1024**2)
+        with patch.object(build.shutil, "disk_usage", return_value=low_usage):
+            with self.assertRaisesRegex(RuntimeError, r"insufficient free disk space for native check"):
+                self.run_action("check")
+
 
 if __name__ == "__main__":
     unittest.main()

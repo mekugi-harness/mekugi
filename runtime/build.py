@@ -27,6 +27,15 @@ FORK_LIB_PACKAGES = ("codex-models-manager", "codex-features", "codex-prompts")
 CORE_LIB_TEST_FILTERS = ("context_sources::tests", "mekugi_guidance::tests")
 # Own test target so the runtime selection does not compile the whole `all` suite.
 CORE_GUIDANCE_TEST = "first_request_guidance"
+_MIN_FREE_DISK_MIB_ENV = "MEKUGI_MIN_FREE_DISK_MIB"
+_DEFAULT_MIN_FREE_DISK_MIB = {
+    "build": 4096,
+    "test": 4096,
+    "package": 4096,
+    "check": 2048,
+    "clippy": 2048,
+    "nextest": 2048,
+}
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _NEXTEST_RULE_RE = re.compile(r"^─{4,}$")
@@ -159,6 +168,55 @@ def _warn_if_cargo_locked(args) -> None:
         sys.stderr.flush()
     except OSError:
         return
+
+
+def _existing_ancestor(path: Path) -> Path:
+    cur = path
+    while not cur.exists():
+        parent = cur.parent
+        if parent == cur:
+            return cur
+        cur = parent
+    return cur
+
+
+def _check_free_disk_space(
+    paths: tuple[Path, ...], *, action: str, env, target_dir: Path | None = None
+) -> None:
+    raw = env.get(_MIN_FREE_DISK_MIB_ENV)
+    if raw is None or raw == "":
+        min_mib = _DEFAULT_MIN_FREE_DISK_MIB.get(action, 2048)
+    else:
+        try:
+            min_mib = int(raw)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"invalid {_MIN_FREE_DISK_MIB_ENV} value {raw!r}: expected non-negative integer MiB"
+            ) from exc
+        if min_mib < 0:
+            raise RuntimeError(
+                f"invalid {_MIN_FREE_DISK_MIB_ENV} value {raw!r}: expected non-negative integer MiB"
+            )
+    if min_mib == 0:
+        return
+    seen_devs: set[int] = set()
+    for path in paths:
+        probe = _existing_ancestor(path)
+        try:
+            dev = probe.stat().st_dev
+            if dev in seen_devs:
+                continue
+            seen_devs.add(dev)
+            free_mib = shutil.disk_usage(probe).free // (1024 * 1024)
+        except OSError:
+            continue
+        if free_mib < min_mib:
+            hint = f", or prune stale Rust caches under {target_dir.parent}" if target_dir is not None else ""
+            raise RuntimeError(
+                f"insufficient free disk space for native {action} on {probe}: "
+                f"{free_mib} MiB free, need at least {min_mib} MiB "
+                f"(set {_MIN_FREE_DISK_MIB_ENV}=0 to bypass{hint})"
+            )
 
 
 def is_compact(env) -> bool:
@@ -518,6 +576,10 @@ def main():
                 if selector not in targets.get(package, ()):
                     parser.error(f"no {selector[0]} target {selector[1]!r} in package {package!r}")
     target_dir = Path(metadata["target_directory"])
+    disk_paths = (target_dir, output)
+    if args.action == "package":
+        disk_paths = (*disk_paths, args.archive.resolve().parent)
+    _check_free_disk_space(disk_paths, action=args.action, env=env, target_dir=target_dir)
     # Cargo's test loader can find a host-local shared OpenSSL that an extracted
     # package cannot. Link its static archives into both runtime executables.
     env["OPENSSL_STATIC"] = "1"
