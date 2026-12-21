@@ -308,6 +308,10 @@ async (page) => {
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
   const command = page.locator("#composer-text");
+  const ring = page.getByRole("button", { name: /Context usage: 10%/ });
+  await ring.hover();
+  await page.getByRole("tooltip").filter({ hasText: "27,180 of 272,000 tokens" }).waitFor();
+  await command.hover();
   const commandOverlay = await shellSyntax(command);
   await command.fill("");
   await commandOverlay.waitFor({ state: "detached" });

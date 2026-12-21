@@ -12,11 +12,15 @@
     mode = "ready",
     attachedFile = false,
     waiting = false,
+    quiet = false,
+    connecting = false,
   }: {
     draft: string;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
     attachedFile?: boolean;
     waiting?: boolean;
+    quiet?: boolean;
+    connecting?: boolean;
   } = $props();
   const machine = new Machine(
     "Studio laptop",
@@ -46,7 +50,14 @@
   stream.roster = {
     total: 2,
     agents: [
-      { name: "/root", label: "main", state: "idle" },
+      {
+        name: "/root",
+        label: "main",
+        state: "idle",
+        context: 48000,
+        window: 128000,
+        activity: "Reading src/main.ts",
+      },
       { name: "/root/check", label: "check", role: "Reviewer", state: "working" },
     ],
   };
@@ -108,7 +119,9 @@
   machine.request = request;
   let shown = $state(false);
   $effect.pre(() => {
-    machine.connection = mode === "offline" ? "lost" : "open";
+    stream.turnStartedAt = 1000;
+    stream.lastActivityAt = quiet ? 2000 : 60000;
+    machine.connection = connecting ? "connecting" : mode === "offline" ? "lost" : "open";
     stream.activeTurnId = mode === "working" ? "turn-1" : undefined;
   });
   onMount(() => {
@@ -144,6 +157,7 @@
       <Composer
         bind:this={composer}
         {machine}
+        now={61000}
         thread="preview"
         input={{ stoppable: mode === "working" }}
         agent={mode === "delegate" ? "/root/check" : "/root"}

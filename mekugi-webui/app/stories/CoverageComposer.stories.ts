@@ -110,3 +110,21 @@ export const OverwriteDraft: Story = {
     await expect(canvas.getByText("First follow-up")).toBeVisible();
   },
 };
+
+export const QuietTurn: Story = {
+  args: { mode: "working", quiet: true },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Reading src/main.ts")).toBeVisible();
+    await expect(canvas.getByText(/No update for 59s/)).toBeVisible();
+  },
+};
+export const Connecting: Story = { args: { connecting: true } };
+export const ContextUsage: Story = {
+  async play({ canvas, canvasElement }) {
+    const ring = canvas.getByRole("button", { name: /Context usage: 38%/ });
+    ring.focus();
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole("tooltip"),
+    ).toHaveTextContent(/48,000 of 128,000 tokens/);
+  },
+};

@@ -30,6 +30,8 @@
   import { semantic, skillsAfterEdit } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText, newIdentity } from "./transport";
+  import ContextRing from "./ContextRing.svelte";
+  import ThreadActivity from "./ThreadActivity.svelte";
   import ThreadSettings from "./ThreadSettings.svelte";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
@@ -45,6 +47,7 @@
     machine,
     thread,
     input,
+    now = Date.now(),
     agent = "/root",
     role,
     initial,
@@ -59,6 +62,7 @@
     machine: Machine;
     thread: string;
     input?: Input;
+    now?: number;
     agent?: string;
     role?: string;
     initial?: InitialInput;
@@ -569,6 +573,7 @@
   >
     {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
   </p>
+  <ThreadActivity {stream} {machine} {now} {asking} />
   <ComposerCard
     {shell}
     accepts={!disabled && !shell}
@@ -726,6 +731,10 @@
               modelsLoaded = loaded;
             }}
           />
+          <ContextRing
+            agent={stream.roster.agents.find((a) => a.thread === thread) ??
+              stream.byName.get("/root")}
+          />
           {#if stoppable}
             <Button
               variant="danger"
@@ -760,11 +769,15 @@
     </p>
   {/if}
   {#if settingsError}<Alert class="mt-2 wrap-anywhere">{settingsError}</Alert>{/if}
-  {#if unavailable}
+  {#if unavailable && unavailable !== machine.state.text}
     <p class="mt-1.5 px-1 text-small text-muted">{unavailable}</p>
   {/if}
-  <p class="mt-1.5 px-1 text-small text-muted" class:sr-only={!notice} role="status">
-    {notice}
+  <p
+    class="mt-1.5 px-1 text-small text-muted"
+    class:sr-only={!notice || !!stream.retryNotice}
+    role="status"
+  >
+    {stream.retryNotice ? "" : notice}
   </p>
 </div>
 

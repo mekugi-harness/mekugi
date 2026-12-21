@@ -30,7 +30,6 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
-  import Dot from "./ui/Dot.svelte";
   import Field from "./ui/Field.svelte";
   import SessionTitle from "./SessionTitle.svelte";
   import { input as inputStyle } from "./ui/styles";
@@ -752,25 +751,6 @@
       {/if}
     </div>
     <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
-      {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
-        {@const label = machine.connection !== "open" ? machine.state.text : status}
-        <span
-          class={[
-            "mr-1 inline-flex min-w-0 items-center gap-1.5 text-small",
-            machine.connection !== "open" && "max-sm:hidden",
-          ]}
-          title={label}
-        >
-          <Dot
-            tone={machine.connection !== "open"
-              ? machine.state.tone || "warn"
-              : stream.status.alert
-                ? "alert"
-                : "running"}
-          />
-          <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
-        </span>
-      {/if}
       {#if !phone.current || !session}
         {@render inspectorActions()}
       {/if}
@@ -918,6 +898,7 @@
           bind:this={composer}
           {machine}
           thread={displayed}
+          now={wall}
           input={stream.input}
           agent={view.agent ?? "/root"}
           role={root?.role}

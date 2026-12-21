@@ -142,6 +142,12 @@ outside the workspace. Open a completed edit or command's details to inspect
 its own changes. See
 [what gets captured](agent-tools.md#captured-changes).
 
+The line above the composer shows the current action, elapsed time and
+connection problems. After 30 seconds without activity it shows how long
+the thread has been quiet. Hover over the ring beside the model or focus
+it with Tab to see the percentage and token count. A dashed ring means
+usage is unavailable.
+
 Active processes stay above the composer, with **Stop** for each process.
 `/ps` points you to that dock. Select the thread title (the info button on a
 phone) to open **Session details**. It shows thread usage and a **Features**

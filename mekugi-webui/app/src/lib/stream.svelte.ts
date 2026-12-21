@@ -1467,6 +1467,9 @@ export class Stream {
   });
   live = $state.raw<Preview[]>([]);
   processes = $state.raw<BackgroundTerminal[]>([]);
+  // Sampled by the composer clock. Avoid invalidating the UI on every token.
+  lastActivityAt?: number;
+  turnStartedAt = $state<number>();
   activeTurnId = $state<string | undefined>();
   latestCompletedTurnId = $state<string | undefined>();
 
@@ -1974,6 +1977,8 @@ export class Stream {
     }
     if (this.activeTurnId !== activeTurn?.id) this.retryNotice = undefined;
     this.activeTurnId = activeTurn?.id;
+    this.turnStartedAt = activeTurn?.startedAt != null ? activeTurn.startedAt * 1000 : undefined;
+    this.lastActivityAt = Date.now();
     const status = threadStatusToStatus(thread.status);
     if (activeTurn) status.running = true;
     this.status = status;
@@ -2551,6 +2556,16 @@ export class Stream {
       this.#catchupNotifications.push(notification);
       return;
     }
+    if (
+      "threadId" in notification.params &&
+      notification.params.threadId === id &&
+      (notification.method.startsWith("item/") ||
+        notification.method === "thread/activity/updated" ||
+        notification.method === "thread/tokenUsage/updated" ||
+        notification.method === "turn/started")
+    ) {
+      this.lastActivityAt = Date.now();
+    }
     switch (notification.method) {
       case "serverRequest/resolved":
         if (notification.params.threadId === id) {
@@ -2725,6 +2740,7 @@ export class Stream {
         if (matchesMain) {
           this.retryNotice = undefined;
           this.activeTurnId = turn.id;
+          this.turnStartedAt = startedAt ?? Date.now();
           this.status = {
             ...this.status,
             running: true,
@@ -2767,6 +2783,7 @@ export class Stream {
         if (matchesMain) {
           if (this.activeTurnId === turn.id) {
             this.activeTurnId = undefined;
+            this.turnStartedAt = undefined;
             this.retryNotice = undefined;
           }
           this.status = {
