@@ -31,6 +31,41 @@ function imagePreview(input: Extract<UserInput, { type: "image" }>, name: string
   return new File([], name);
 }
 
+// A native text snapshot bundles files, each starting at byte zero.
+// Reassemble its UTF-8 chunks so each marker controls just its own upload.
+function unpackFiles(frames: string[], labels: string[]) {
+  const files: { name: string; chunks: string[]; placeholder: string }[] = [];
+  const remaining = new Set(labels);
+  for (const frame of frames) {
+    const end = frame.indexOf("\n");
+    const header = frame.slice(0, end);
+    const split = header.lastIndexOf(" (UTF-8 bytes ");
+    if (end < 0 || split < 0) return;
+    let name: unknown;
+    try {
+      name = JSON.parse(header.slice("Attached file ".length, split));
+    } catch {
+      return;
+    }
+    if (typeof name !== "string") return;
+    if (header.startsWith(" (UTF-8 bytes 0:", split)) {
+      const base = "[File " + name.replace(/[\r\n]/g, " ");
+      const placeholder = remaining.has(base + "]")
+        ? base + "]"
+        : [...remaining].find(
+            (label) => label.startsWith(base + " ") && /^\d+\]$/.test(label.slice(base.length + 1)),
+          );
+      if (!placeholder) return;
+      remaining.delete(placeholder);
+      files.push({ name, chunks: [], placeholder });
+    }
+    const file = files.at(-1);
+    if (!file || file.name !== name) return;
+    file.chunks.push(frame.slice(end + 1));
+  }
+  return files;
+}
+
 export function restoreInput(draft: RecoveryDraft) {
   const bodies = draft.input.filter(editableRecoveryPart);
   const text =
@@ -88,7 +123,15 @@ export function restoreInput(draft: RecoveryDraft) {
               retained,
             });
           }
-        } else if (textUploadFrames(part.text).length) {
+        } else {
+          const frames = textUploadFrames(part.text);
+          if (!frames.length) break;
+          const uploads = files.length > 1 ? unpackFiles(frames, files) : undefined;
+          if (uploads?.length) {
+            for (const { name, chunks, placeholder } of uploads)
+              items.push({ id: nextId(), file: new File(chunks, name), placeholder });
+            break;
+          }
           const placeholder = files.length === 1 ? files[0] : undefined;
           items.push({
             id: nextId(),

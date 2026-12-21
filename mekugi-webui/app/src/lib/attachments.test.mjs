@@ -12,6 +12,8 @@ import {
   uploadLimit,
 } from "./attachments.ts";
 
+import { restoreInput } from "./restored-input.ts";
+
 const originalFileReader = globalThis.FileReader;
 let readers;
 // A controllable FileReader boundary. Payloads come from actual File bytes;
@@ -344,4 +346,30 @@ test("tool error selection keeps its diagnostic payload and rejects orphaned [Se
     () => submissionAttachments("Explain [Selected message] and [Selected message 2]", items),
     /\[Selected message 2\].*missing its selected content/,
   );
+});
+
+test("removing one queued file marker excludes just that file on resend", async () => {
+  const files = [
+    { source: "textUpload", name: "a.txt", data: "omit this" },
+    { source: "textUpload", name: "b.txt", data: "keep".repeat(16000) },
+  ];
+  const draft = restoreInput({
+    id: "queued",
+    input: [
+      {
+        type: "text",
+        text: "[File a.txt] [File b.txt]",
+        text_elements: [{ placeholder: "[File a.txt]" }, { placeholder: "[File b.txt]" }],
+      },
+      { type: "text", text: textUploadSnapshot(files, "queued"), text_elements: [] },
+    ],
+  });
+  const active = submissionAttachments("[File b.txt]", draft.items);
+  assert.deepEqual(
+    active.map((item) => item.placeholder),
+    ["[File b.txt]"],
+  );
+  const ready = prepareAttachments(active, new AbortController().signal, () => {});
+  await readers[0].finish();
+  assert.deepEqual(await ready, [{ ...files[1], placeholder: "[File b.txt]" }]);
 });
