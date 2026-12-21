@@ -23,7 +23,15 @@ impl ConfigRequestProcessor {
         &self,
         params: ThreadPresetsListParams,
     ) -> Result<ThreadPresetsListResponse, JSONRPCErrorError> {
-        let config = self.preset_config(&params.thread_id).await?;
+        let config = match (params.thread_id, params.cwd) {
+            (Some(thread_id), None) => self.preset_config(&thread_id).await?,
+            (None, cwd) => self
+                .config_manager
+                .load_latest_config(cwd)
+                .await
+                .map_err(preset_read_error)?,
+            (Some(_), Some(_)) => return Err(invalid_request("Specify either threadId or cwd.")),
+        };
         Ok(ThreadPresetsListResponse {
             presets: config
                 .tui_quick_dials
@@ -133,11 +141,13 @@ impl ConfigRequestProcessor {
         self.config_manager
             .load_latest_config_with_session_layers(thread.config().await.as_ref())
             .await
-            .map_err(|error| {
-                tracing::warn!(%error, "could not load composer presets");
-                internal_error("Could not read presets from the active configuration.")
-            })
+            .map_err(preset_read_error)
     }
+}
+
+fn preset_read_error(error: std::io::Error) -> JSONRPCErrorError {
+    tracing::warn!(%error, "could not load composer presets");
+    internal_error("Could not read presets from the active configuration.")
 }
 
 fn to_preset(dial: QuickDial) -> ComposerPreset {

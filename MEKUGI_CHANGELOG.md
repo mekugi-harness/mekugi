@@ -365,7 +365,9 @@ git diff rust-v0.173.0 HEAD
   Managed daemon recovery leaves family threads on disk for clients to resume
   with fresh caller settings and credentials.
   `thread/presets/list` and `thread/presets/write` expose shared preset slots
-  without exposing the full machine configuration.
+  without exposing the full machine configuration. Before thread start,
+  listing accepts a workspace via `cwd` or uses machine defaults. Existing
+  `threadId` reads and Main-only writes are unchanged.
 - V2 delegation supports recipient-authorized preload, agent and subtree
   inspection, and foreign messages routed through their original resource
   owner. Side questions and progress summaries use a tool-free auxiliary

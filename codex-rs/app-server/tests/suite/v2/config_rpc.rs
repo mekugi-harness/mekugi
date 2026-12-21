@@ -77,6 +77,43 @@ fn write_config(codex_home: &TempDir, contents: &str) -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn composer_presets_before_thread_start_follow_the_selected_workspace() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    write_config(
+        &codex_home,
+        "[tui.presets.2]\ninput = 'user'\nlabel = 'Review'\n",
+    )?;
+    let workspace = TempDir::new()?;
+    let project = workspace.path().join(".codex");
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(
+        project.join("config.toml"),
+        "[tui.presets.2]\ninput = 'project'\n",
+    )?;
+    set_project_trust_level(codex_home.path(), workspace.path(), TrustLevel::Trusted)?;
+    let mut server = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    for (params, input) in [
+        (json!({ "cwd": workspace.path() }), "project"),
+        (json!({}), "user"),
+    ] {
+        let request = server
+            .send_raw_request("thread/presets/list", Some(params))
+            .await?;
+        let response: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, server.read_response(request)).await??;
+        assert_eq!(
+            response,
+            json!({ "presets": { "2": { "input": input, "label": "Review" } } })
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn composer_presets_write_only_current_slots_in_the_active_user_config() -> Result<()> {
     let codex_home = TempDir::new()?;
     let workspace = TempDir::new()?;

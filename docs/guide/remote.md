@@ -119,8 +119,11 @@ tab until you reload or close it.
 Use **+** beside the draft to attach files or host paths, open presets or
 start a shell command. Attachments keep their order, with up to 32 MiB of
 decoded uploads per message. As in the terminal, `/`, `@` and `$` complete
-commands, files and skills, and a leading `!` runs shell input; Enter sends or
-steers, and Tab queues while Main works. Presets saved on the execution machine
+commands, files and skills. In New Thread and Main, `$` also finds presets
+by label. Selecting one inserts its text without sending. New Thread uses
+the selected workspace or machine defaults if none is selected.
+A leading `!` runs shell input. Enter sends or steers, and Tab queues while
+Main works. Presets saved on the execution machine
 are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).

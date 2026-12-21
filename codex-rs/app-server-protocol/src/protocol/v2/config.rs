@@ -350,7 +350,12 @@ pub struct ComposerPreset {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadPresetsListParams {
-    pub thread_id: String,
+    /// Read the loaded Main thread's configuration.
+    #[ts(optional = nullable)]
+    pub thread_id: Option<String>,
+    /// Before thread start, resolve presets for this workspace or use machine defaults.
+    #[ts(optional = nullable)]
+    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
