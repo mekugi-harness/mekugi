@@ -359,7 +359,7 @@ async (page) => {
     await page.getByText(name + " request", { exact: true }).waitFor();
     await page.getByText(name + " reply", { exact: true }).waitFor();
     const attached = page.locator("[data-entry]").filter({ hasText: "@same.txt" });
-    await button("Details", attached).click();
+    await attached.getByText("@same.txt", { exact: true }).click();
     await details.getByText(name + " attachment contents", { exact: true }).waitFor();
   };
   await checkTurn("Runner");
