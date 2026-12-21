@@ -45,12 +45,15 @@ _install-files: workspace-check webui build-native
         mv -f "$stage/$file" "$dir/$file"
     done
 
+# Install mekugi and native runtime into ~/.local/bin and restart if idle.
 install: _install-files
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
 
+# Install mekugi and native runtime into ~/.local/bin and restart immediately.
 install-restart: _install-files
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
+# Remove installed mekugi and native runtime files from ~/.local/bin.
 uninstall:
     {{ install_bin }}; for file in mekugi {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
 
@@ -68,9 +71,11 @@ harbor-test:
         --with-editable './benchmarks/harbor[bundle]' --with pytest==9.1.1 \
         python -m pytest -q -rs benchmarks/harbor/tests/test_integration.py
 
+# Verify Go workspace imports and package layout.
 workspace-check:
     {{ workspace }} check
 
+# Check Markdown links and heading anchors across repository docs.
 docs-check:
     {{ workspace }} docs-check
 
@@ -82,12 +87,15 @@ integrate +args:
 build-native *args:
     {{ just }} _test-env python3 runtime/build.py build "$@"
 
+# Type-check native Rust crates (default: fork runtime crates; Cargo selectors go after --).
 check-native *args:
     {{ just }} _test-env python3 runtime/build.py check "$@"
 
+# Stage native runtime and run regression or --lib-test/--bin-test/--integration-test batches (Cargo selectors go after --).
 test-native *args:
     {{ just }} _test-env python3 runtime/build.py test "$@"
 
+# Build and archive the native runtime tarball (supports --reuse-staged).
 package-native *args:
     {{ just }} _test-env python3 runtime/build.py package "$@"
 
@@ -96,6 +104,7 @@ package-native *args:
 webui: _webui-deps
     {{ tool_output }} bun run --silent build
 
+# Run WebUI unit tests, svelte-check, lint, and format checks in parallel.
 [script('bash')]
 [working-directory('mekugi-webui/app')]
 webui-check: _webui-deps
@@ -166,8 +175,12 @@ webui-story-visuals mode='check' images='':
     if [ "$mode" != inputs ]; then
         bun install --frozen-lockfile --offline --no-progress --no-summary
     fi
+    if [ "$mode" = update ]; then
+        bun -e 'import { existsSync } from "node:fs"; import { chromium } from "playwright"; const p = chromium.executablePath(); if (!existsSync(p)) { console.error("Missing Playwright Chromium at " + p + ". Run `bunx playwright install chromium` first."); process.exit(1); }'
+    fi
     bun run scripts/story-visuals.mjs "$mode" "$images"
 
+# Format WebUI source files in place.
 [working-directory('mekugi-webui/app')]
 webui-fmt: _webui-deps
     {{ tool_output }} bun run --silent format
@@ -320,6 +333,7 @@ test-host:
     done
     {{ just }} test {{ launch }} -run "$pattern" -tags=codex_e2e -count=1 -v
 
+# Run golangci-lint and deadcode checks across the Go workspace.
 [script('sh')]
 lint: workspace-check
     set -eu
@@ -404,18 +418,23 @@ _test-env +command:
 fmt:
     python3 scripts/format.py
 
+# Check formatting for Rust, justfile, and maintained Python scripts without editing.
 fmt-check:
     python3 scripts/format.py --check
 
+# Run cargo clippy --fix --allow-dirty (pass -p <crate> to scope).
 fix *args:
     {{ just }} _test-env python3 runtime/build.py clippy --fix --allow-dirty "$@"
 
+# Run cargo clippy with workspace target-dir and profile (pass -p <crate> to scope).
 clippy *args:
     {{ just }} _test-env python3 runtime/build.py clippy "$@"
 
+# Run cargo nextest with workspace target-dir and local profile (pass -p <crate> or filters).
 test-rust *args:
     {{ just }} _test-env python3 runtime/build.py nextest "$@"
 
+# Regenerate codex-rs/core/config.schema.json.
 [working-directory('codex-rs')]
 write-config-schema:
     {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} --profile dev-small -p codex-config-schema --bin codex-write-config-schema
@@ -425,6 +444,7 @@ write-config-schema:
 write-app-server-schema *args:
     {{ just }} _test-env env OPENSSL_STATIC=1 python3 app-server-protocol/scripts/write_schema_fixtures.py "$@"
 
+# Regenerate hook event JSON schemas.
 [working-directory('codex-rs')]
 write-hooks-schema:
     {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} --profile dev-small -p codex-hooks --bin write_hooks_schema_fixtures
