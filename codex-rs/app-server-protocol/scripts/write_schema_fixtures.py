@@ -51,6 +51,8 @@ def main() -> None:
     command = [
         "cargo",
         "test",
+        "--profile",
+        "dev-small",
         "-p",
         "codex-app-server-protocol",
         "--lib",

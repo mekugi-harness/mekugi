@@ -418,7 +418,7 @@ test-rust *args:
 
 [working-directory('codex-rs')]
 write-config-schema:
-    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} -p codex-config-schema --bin codex-write-config-schema
+    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} --profile dev-small -p codex-config-schema --bin codex-write-config-schema
 
 # Regenerate native protocol artifacts without either SDK.
 [working-directory('codex-rs')]
@@ -427,4 +427,4 @@ write-app-server-schema *args:
 
 [working-directory('codex-rs')]
 write-hooks-schema:
-    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} -p codex-hooks --bin write_hooks_schema_fixtures
+    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} --profile dev-small -p codex-hooks --bin write_hooks_schema_fixtures
