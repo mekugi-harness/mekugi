@@ -1,4 +1,4 @@
-//! Shared v2 limits and native semantic facts.
+//! Shared limits and native semantic facts.
 use super::INVALID;
 use serde::Deserialize;
 use serde::Serialize;

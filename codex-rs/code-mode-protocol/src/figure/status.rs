@@ -26,7 +26,7 @@ figure({"type":"status","title":"Verification","items":[{"label":"Unit tests","s
             r#"table Compare rows and typed cells
 Required title, columns (strings), matching rows of strings, numbers, booleans, null or objects with kind: status (state, optional label), link (label,url HTTPS), badge (label), value (number value, optional display,unit,delta boolean,better higher|lower|neutral)
 Optional unit, note, sources, version. See status help for states.
-Limits 1-16 columns, 1-256 rows, 512 characters per v2 string cell
+Limits 1-16 columns, 1-256 rows, 512 characters per string cell
 figure({"type":"table","title":"CI","columns":["Job","Result"],"rows":[["Tests",{"kind":"status","state":"running"}]]})"#,
         ),
     ],

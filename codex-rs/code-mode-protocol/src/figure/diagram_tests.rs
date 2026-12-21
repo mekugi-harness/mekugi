@@ -15,7 +15,7 @@ fn freeze(data: &Value) -> Value {
 fn lowest_compatible_version_and_parallel_edges() {
     let mut data = workflow();
     assert_eq!(freeze(&data)["version"], 1);
-    data["version"] = json!(2);
+    data["version"] = json!(1);
     assert_eq!(freeze(&data), data);
     data.as_object_mut().unwrap().remove("version");
     data["edges"][0]["style"] = json!("solid");
@@ -24,8 +24,8 @@ fn lowest_compatible_version_and_parallel_edges() {
         .as_array_mut()
         .unwrap()
         .push(json!({"from":"a","to":"b","style":"dashed"}));
-    assert_eq!(freeze(&data)["version"], 2);
-    data["version"] = json!(2);
+    assert_eq!(freeze(&data)["version"], 1);
+    data["version"] = json!(1);
     for direction in ["auto", "down", "right"] {
         data["direction"] = json!(direction);
         for role in ["normal", "decision", "outcome"] {
@@ -51,15 +51,15 @@ fn invalid_options_and_topology_are_rejected() {
         ("/edges/0", "extra", json!(true)),
     ] {
         let mut data = workflow();
-        data["version"] = json!(2);
+        data["version"] = json!(1);
         data.pointer_mut(path).unwrap()[key] = value;
         assert!(validate_figure_json(&data.to_string()).is_err(), "{data}");
     }
     let mut data = workflow();
     data["direction"] = json!("down");
-    data["version"] = json!(1);
-    assert!(validate_figure_json(&data.to_string()).is_err());
     data["version"] = json!(2);
+    assert!(validate_figure_json(&data.to_string()).is_err());
+    data["version"] = json!(1);
     data["edges"]
         .as_array_mut()
         .unwrap()
@@ -70,7 +70,7 @@ fn invalid_options_and_topology_are_rejected() {
 #[test]
 fn graph_size_limits() {
     let mut data = workflow();
-    data["version"] = json!(2);
+    data["version"] = json!(1);
     data["edges"] = json!(vec![data["edges"][0].clone(); 48]);
     for i in 2..24 {
         data["nodes"]

@@ -30,7 +30,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 
-pub const FIGURE_SCHEMA_VERSION: u32 = 2;
+pub const FIGURE_SCHEMA_VERSION: u32 = 1;
 const INVALID: &str = "Invalid figure. Use text(figure.help()).";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,10 +59,6 @@ pub struct CodeModeFigureUsage {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub receipts_omitted: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub v1: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub v2: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub reports: u64,
 }
 
@@ -85,8 +81,6 @@ impl CodeModeFigureUsage {
             || self.retained > 0
             || self.omitted > 0
             || self.receipts_omitted > 0
-            || self.v1 > 0
-            || self.v2 > 0
             || self.reports > 0
     }
 
@@ -99,14 +93,11 @@ impl CodeModeFigureUsage {
         self.retained = self.retained.saturating_add(other.retained);
         self.omitted = self.omitted.saturating_add(other.omitted);
         self.receipts_omitted = self.receipts_omitted.saturating_add(other.receipts_omitted);
-        self.v1 = self.v1.saturating_add(other.v1);
-        self.v2 = self.v2.saturating_add(other.v2);
         self.reports = self.reports.saturating_add(other.reports);
     }
 }
 
-// Each owner ships help and normalization together. None leaves v1 and
-// its source-bearing v2 equivalent available for the original types.
+// Each owner ships help and normalization together.
 struct Family {
     types: &'static [&'static str],
     pages: &'static [(&'static str, &'static str)],
@@ -151,11 +142,11 @@ pub fn validate_figure_json_with_meta(raw: &str) -> Result<ValidatedFigure, Stri
     let original = matches!(kind, "table" | "bar" | "trend" | "diagram");
     let version = match data.get("version").map(Value::as_u64) {
         None => None,
-        Some(Some(n @ (1 | 2))) => Some(n),
-        _ => return Err("figure.version must be 1 or 2".into()),
+        Some(Some(1)) => Some(1),
+        _ => return Err("figure.version must be 1".into()),
     };
-    if version != Some(2) && original && data.get("sources").is_none() {
-        let legacy_input = if owner.normalize.is_none() || version == Some(1) {
+    if original && data.get("sources").is_none() {
+        let legacy_input = if owner.normalize.is_none() {
             data.take()
         } else {
             data.clone()
@@ -170,24 +161,22 @@ pub fn validate_figure_json_with_meta(raw: &str) -> Result<ValidatedFigure, Stri
                     is_report: false,
                 });
             }
-            Err(err) if version == Some(1) || owner.normalize.is_none() => return Err(err),
+            Err(err) if owner.normalize.is_none() => return Err(err),
             Err(_) => {}
         }
     }
-    if version == Some(1) {
-        return Err("figure.version must be 2 for this shape".into());
-    }
-    let frozen = normalize_v2(data, owner.normalize.ok_or(INVALID)?)?;
+    let _ = version;
+    let frozen = normalize_v1(data, owner.normalize.ok_or(INVALID)?)?;
     let json = serde_json::to_string(&frozen).map_err(|_| INVALID)?;
     size_check(&json)?;
     Ok(ValidatedFigure {
         json,
-        version: 2,
+        version: 1,
         is_report,
     })
 }
 
-fn normalize_v2(
+fn normalize_v1(
     mut data: Value,
     normalize: impl FnOnce(Value) -> Result<Value, String>,
 ) -> Result<Value, String> {

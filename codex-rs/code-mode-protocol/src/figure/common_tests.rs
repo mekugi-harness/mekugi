@@ -10,20 +10,22 @@ fn lowest_version_and_source_admission() {
         validate_figure_json(&v.to_string()).map(|s| serde_json::from_str::<Value>(&s).unwrap())
     };
     assert_eq!(freeze(&bar).unwrap()["version"], 1);
+    bar["version"] = 1.into();
+    assert_eq!(freeze(&bar).unwrap()["version"], 1);
     bar["version"] = 2.into();
-    assert_eq!(freeze(&bar).unwrap()["version"], 2);
+    assert!(freeze(&bar).is_err());
     bar.as_object_mut().unwrap().remove("version");
     let source = json!({"label":" CI ","url":"https://EXAMPLE.com:443/a/../?q=x#y"});
     bar["sources"] = json!([source,{"label":"Other","url":"https://example.com/?q=x#y"}]);
     let frozen = freeze(&bar).unwrap();
-    assert_eq!(frozen["version"], 2);
+    assert_eq!(frozen["version"], 1);
     assert_eq!(
         frozen["sources"],
         json!([{"label":"CI","url":"https://example.com/?q=x#y"}])
     );
-    bar["version"] = 1.into();
-    assert!(freeze(&bar).is_err());
     bar["version"] = 2.into();
+    assert!(freeze(&bar).is_err());
+    bar["version"] = 1.into();
     bar["sources"] = json!(vec![source.clone(); 9]);
     assert!(freeze(&bar).is_err());
     for url in [
@@ -98,7 +100,7 @@ fn disabled_types_and_nested_facts_are_not_authorable() {
             }
             assert!(super::discovery::page(kind).is_none());
             assert!(
-                validate_figure_json(&json!({"type":kind,"version":2,"title":"Test"}).to_string())
+                validate_figure_json(&json!({"type":kind,"version":1,"title":"Test"}).to_string())
                     .is_err()
             );
         }
@@ -111,7 +113,7 @@ fn disabled_types_and_nested_facts_are_not_authorable() {
     assert!(validate_tree(&json!([v]), 0).is_err());
     for blocks in [
         json!([{"type":"report"}]),
-        json!([{"type":"bar","version":2}]),
+        json!([{"type":"bar","version":1}]),
         json!(vec![json!({"type":"text"}); 13]),
         json!(vec![json!({"type":"bar"}); 9]),
     ] {

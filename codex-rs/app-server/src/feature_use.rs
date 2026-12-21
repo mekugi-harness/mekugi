@@ -87,8 +87,6 @@ impl FeatureUse {
                 retained,
                 omitted,
                 receipts_omitted,
-                v1,
-                v2,
                 reports,
             } => {
                 counts.figure_calls += valid + rejected;
@@ -97,8 +95,6 @@ impl FeatureUse {
                 counts.figure_retained += retained;
                 counts.figure_omitted += omitted;
                 counts.figure_receipts_omitted += receipts_omitted;
-                counts.figure_v1 += v1;
-                counts.figure_v2 += v2;
                 counts.figure_reports += reports;
             }
             FeatureUseEvent::AsyncQuestionsObserved {
@@ -175,8 +171,6 @@ mod tests {
                 retained: 16,
                 omitted: 2,
                 receipts_omitted: 3,
-                v1: 4,
-                v2: 14,
                 reports: 1,
             },
             FeatureUseEvent::AsyncQuestionsObserved {
@@ -238,8 +232,6 @@ mod tests {
             figure_retained: 16,
             figure_omitted: 2,
             figure_receipts_omitted: 3,
-            figure_v1: 4,
-            figure_v2: 14,
             figure_reports: 1,
             async_question_requests: 1,
             async_questions: 2,

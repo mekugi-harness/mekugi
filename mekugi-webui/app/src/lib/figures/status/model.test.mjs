@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseFigure } from "../../figure.ts";
-const parse = (data) => parseFigure(JSON.stringify({ version: 2, title: "CI", ...data }));
+const parse = (data) => parseFigure(JSON.stringify({ version: 1, title: "CI", ...data }));
 test("retained checks cannot turn a cancelled run into success", () => {
   const data = {
     type: "status",

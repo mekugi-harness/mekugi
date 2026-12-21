@@ -134,8 +134,8 @@ fn check_common(
     unit: Option<&str>,
     note: Option<&str>,
 ) -> Result<(), String> {
-    if !matches!(version, 1 | 2) {
-        return Err("figure.version must be 1 or 2".into());
+    if version != 1 {
+        return Err("figure.version must be 1".into());
     }
     check_text("title", title, MAX_TITLE_CHARS, true)?;
     if let Some(unit) = unit {
@@ -202,12 +202,7 @@ fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
             return Err(format!("figure.edges[{idx}] cannot self-loop"));
         }
         if let Some(label) = edge.label.as_deref() {
-            let limit = if diagram.version == 1 {
-                MAX_ID_CHARS
-            } else {
-                MAX_LABEL_CHARS
-            };
-            check_text(&format!("edges[{idx}].label"), label, limit, false)?;
+            check_text(&format!("edges[{idx}].label"), label, MAX_ID_CHARS, false)?;
         }
         adj[from].push(to);
         indegree[to] += 1;

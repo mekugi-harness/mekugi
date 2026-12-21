@@ -32,7 +32,7 @@ figure({"type":"trend","title":"Latency","labels":["Mon","Tue"],"series":[{"name
         "shared" => {
             r#"shared Common figure fields
 Required type, title and family fields
-Optional unit, note, version (defaults to lowest compatible), sources (v2) of {label,url} with absolute HTTPS URLs without credentials
+Optional unit, note, version, sources of {label,url} with absolute HTTPS URLs without credentials
 Limits 64 KiB JSON, depth 8, title 200 characters, unit 32, note 500, 8 sources, label 100, URL 2048
 figure({"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]],"sources":[{"label":"CI","url":"https://example.org/ci"}]})"#
         }

@@ -20,7 +20,7 @@ function diagram(
   return {
     raw: JSON.stringify({
       type: "diagram",
-      version: 2,
+      version: 1,
       title,
       direction,
       nodes: labels.map((item, id) => ({

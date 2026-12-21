@@ -3389,8 +3389,6 @@ async fn execute_tracks_figure_help_and_figure_usage_counts() {
             retained: 0,
             omitted: 0,
             receipts_omitted: 0,
-            v1: 1,
-            v2: 2,
             reports: 1,
         }
     );

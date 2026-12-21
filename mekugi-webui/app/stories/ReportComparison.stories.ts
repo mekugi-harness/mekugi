@@ -3,7 +3,7 @@ import { expect } from "storybook/test";
 import FigureComparison from "./FigureComparison.svelte";
 
 const architectureReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Tracing the upload",
   blocks: [
@@ -32,7 +32,7 @@ const architectureReport = {
 };
 
 const benchmarkReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Decoder benchmark",
   blocks: [
@@ -104,7 +104,7 @@ const benchmarkReport = {
 };
 
 const comparisonReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Transcription models",
   blocks: [
@@ -144,7 +144,7 @@ const comparisonReport = {
 };
 
 const prReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Release review",
   blocks: [
@@ -193,7 +193,7 @@ const prReport = {
 };
 
 const recommendationsReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Recording interviews",
   blocks: [
@@ -231,7 +231,7 @@ const recommendationsReport = {
 };
 
 const timelineReport = {
-  version: 2,
+  version: 1,
   type: "report",
   title: "Release decision",
   blocks: [

@@ -219,10 +219,10 @@ test("v2 consumes frozen sources and rejects unsafe retained links", () => {
     title: "Build times",
     type: "bar",
     unit: "s",
-    version: 2,
+    version: 1,
   };
   const parsed = parseFigure(JSON.stringify(bar));
-  assert.equal(parsed.version, 2);
+  assert.equal(parsed.version, 1);
   assert.deepEqual(parsed.sources, bar.sources);
   for (const url of [
     "http://example.org/",
@@ -240,7 +240,7 @@ test("v2 consumes frozen sources and rejects unsafe retained links", () => {
       rows: [[{ unexpected: true }]],
       title: "Test matrix",
       type: "table",
-      version: 2,
+      version: 1,
     },
 
     { type: { toString: 0 } },
@@ -252,7 +252,7 @@ test("v2 consumes frozen sources and rejects unsafe retained links", () => {
 
 test("reports keep valid siblings and never descend into a second report", () => {
   const report = {
-    version: 2,
+    version: 1,
     type: "report",
     title: "CI",
     blocks: [
@@ -269,7 +269,7 @@ test("reports keep valid siblings and never descend into a second report", () =>
   assert.equal(blocks[0].text, "<b>Results</b>");
   assert.equal(blocks[1].figure.kind, "fallback");
   assert.equal(blocks[2].figure.kind, "fallback");
-  assert.equal(blocks[3].figure.version, 2);
+  assert.equal(blocks[3].figure.version, 1);
   assert.equal(blocks[4].text, "**Done**");
   for (const children of [[], Array(9).fill(report.blocks[3]), Array(13).fill(report.blocks[0])]) {
     assert.equal(parseFigure(JSON.stringify({ ...report, blocks: children })).kind, "fallback");

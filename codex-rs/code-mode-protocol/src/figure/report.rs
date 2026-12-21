@@ -47,14 +47,14 @@ fn normalize(mut data: Value) -> Result<Value, String> {
             }
         } else {
             *block = if kind == "cards" {
-                super::normalize_v2(block.take(), |data| {
+                super::normalize_v1(block.take(), |data| {
                     cards::normalize_with_budget(data, &mut budget)
                 })?
             } else {
                 let normalize = super::family(kind)
                     .and_then(|owner| owner.normalize)
                     .ok_or(INVALID)?;
-                super::normalize_v2(block.take(), normalize)?
+                super::normalize_v1(block.take(), normalize)?
             };
             block.as_object_mut().ok_or(INVALID)?.remove("version");
         }

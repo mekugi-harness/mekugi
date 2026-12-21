@@ -5,7 +5,7 @@ import { parseFigure } from "../../figure.ts";
 const read = (data) =>
   parseFigure(
     JSON.stringify({
-      version: 2,
+      version: 1,
       type: "pr",
       title: "Retry",
       repo: "orbit/client",

@@ -38,8 +38,6 @@ type FeatureUse struct {
 	FigureRetained            uint64 `json:"figureRetained"`
 	FigureOmitted             uint64 `json:"figureOmitted"`
 	FigureReceiptsOmitted     uint64 `json:"figureReceiptsOmitted"`
-	FigureV1                  uint64 `json:"figureV1"`
-	FigureV2                  uint64 `json:"figureV2"`
 	FigureReports             uint64 `json:"figureReports"`
 	AsyncQuestionRequests     uint64 `json:"asyncQuestionRequests"`
 	AsyncQuestions            uint64 `json:"asyncQuestions"`

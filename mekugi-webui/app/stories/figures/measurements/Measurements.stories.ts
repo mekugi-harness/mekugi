@@ -17,7 +17,7 @@ export const MetricsStrip: Story = {
     entries: entries({
       title: "Change since last run",
       type: "metrics",
-      version: 2,
+      version: 1,
       layout: "strip",
       better: "lower",
       delta: true,
@@ -34,7 +34,7 @@ export const MetricsStorageComparison: Story = {
     entries: entries({
       title: "Installed size",
       type: "metrics",
-      version: 2,
+      version: 1,
       items: [
         {
           display: "1.2 GB",
@@ -62,7 +62,7 @@ export const MetricsLowerIsBetter: Story = {
     entries: entries({
       title: "Resource changes",
       type: "metrics",
-      version: 2,
+      version: 1,
       better: "lower",
       delta: true,
       items: [
@@ -78,7 +78,7 @@ export const BarGroupedStorage: Story = {
     entries: entries({
       title: "Model storage",
       type: "bar",
-      version: 2,
+      version: 1,
       labels: ["Q4", "Q8"],
       series: [
         {
@@ -103,7 +103,7 @@ export const BarSignedSavings: Story = {
     entries: entries({
       title: "Resource changes",
       type: "bar",
-      version: 2,
+      version: 1,
       better: "lower",
       delta: true,
       items: [
@@ -119,7 +119,7 @@ export const RatingsApplicationMatrix: Story = {
     entries: entries({
       title: "Editor ratings",
       type: "ratings",
-      version: 2,
+      version: 1,
       criteria: ["Speed", "Ease of use", "Extensions", "Privacy", "Value"],
       max: 5,
       items: [
@@ -138,7 +138,7 @@ export const RatingsMissingScores: Story = {
     entries: entries({
       title: "Partial results",
       type: "ratings",
-      version: 2,
+      version: 1,
       criteria: ["Speed", "Cost"],
       items: [{ label: "Studio", scores: [0, null] }],
       max: 5,

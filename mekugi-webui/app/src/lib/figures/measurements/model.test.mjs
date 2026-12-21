@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { parseFigure } from "../../figure.ts";
 
-const read = (data) => parseFigure(JSON.stringify({ version: 2, title: "Test", ...data })).model;
+const read = (data) => parseFigure(JSON.stringify({ version: 1, title: "Test", ...data })).model;
 test("frozen bars use a common numeric scale and retain interpretations", () => {
   const series = {
     name: "A",

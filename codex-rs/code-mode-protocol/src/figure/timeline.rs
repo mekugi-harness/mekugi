@@ -109,7 +109,7 @@ fn normalize(mut data: Value) -> Result<Value, String> {
     };
     let valid = |n: f64| n.is_finite() && (!epoch || (n >= 0. && n.fract() == 0.));
     let blank = |s: &String| s.trim().is_empty() || s.chars().any(char::is_control);
-    if t.version != 2
+    if t.version != 1
         || t.r#type != "timeline"
         || blank(&t.title)
         || t.note.as_ref().is_some_and(blank)

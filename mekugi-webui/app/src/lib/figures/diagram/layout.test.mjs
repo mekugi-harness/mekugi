@@ -4,9 +4,10 @@ import { layout } from "./layout";
 import { parseFigure } from "../../figure";
 
 const graph = {
-  version: 2,
+  version: 1,
   type: "diagram",
   title: "Review",
+  direction: "auto",
   nodes: ["a", "b", "c", "d"].map((id) => ({
     id,
     label: id === "c" ? "分析".repeat(10) + "\n👩‍💻" : id,

@@ -736,8 +736,6 @@ pub(super) fn record_code_mode_figure_use(
                     retained: usage.retained,
                     omitted: usage.omitted,
                     receipts_omitted: usage.receipts_omitted,
-                    v1: usage.v1,
-                    v2: usage.v2,
                     reports: usage.reports,
                 },
             );

@@ -16,7 +16,7 @@ function story(data: object, question = "How did the release build go?"): Story 
     args: {
       entries: [
         { position: 1, seq: 1, turn: 1, text: question },
-        { position: 2, seq: 2, kind: "figure", text: JSON.stringify({ version: 2, ...data }) },
+        { position: 2, seq: 2, kind: "figure", text: JSON.stringify({ version: 1, ...data }) },
       ],
     },
   };

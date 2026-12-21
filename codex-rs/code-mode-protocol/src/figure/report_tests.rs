@@ -24,7 +24,7 @@ fn embeds_each_help_example_with_inherited_version_and_frozen_facts() {
             .strip_suffix(')')
             .unwrap();
         let mut leaf: Value = serde_json::from_str(example).unwrap();
-        leaf["version"] = json!(2);
+        leaf["version"] = json!(1);
         let mut expected: Value =
             serde_json::from_str(&validate_figure_json(&leaf.to_string()).unwrap()).unwrap();
         for v in [&mut leaf, &mut expected] {
@@ -34,7 +34,7 @@ fn embeds_each_help_example_with_inherited_version_and_frozen_facts() {
         let frozen = validate_figure_json(&report(json!([text, leaf]))).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&frozen).unwrap(),
-            json!({"version":2,"type":"report","title":"Results","blocks":[text,expected]})
+            json!({"version":1,"type":"report","title":"Results","blocks":[text,expected]})
         );
     }
 }
@@ -49,7 +49,7 @@ fn bounds_blocks_and_rejects_invalid_children() {
         json!([]),
         json!(vec![leaf.clone(); 9]),
         json!([{"type":"report","title":"Nested","blocks":[leaf]}]),
-        json!([{"type":"text","text":"X","version":2}]),
+        json!([{"type":"text","text":"X","version":1}]),
         json!([{"type":"text","text":" "}]),
         json!([{"type":"heading","text":"X","html":true}]),
         json!([{"type":"pr","repo":"a/b","url":"https://example.org","number":1,"state":"open"}]),

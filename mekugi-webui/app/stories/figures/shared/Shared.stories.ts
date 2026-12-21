@@ -25,12 +25,12 @@ const builds = {
   title: "Build times",
   type: "bar",
   unit: "s",
-  version: 2,
+  version: 1,
 };
 export const FigureShell: Story = {
   args: {
     entries: entries({
-      version: 2,
+      version: 1,
       title: builds.title,
       type: "bar",
       items: builds.items,
@@ -54,7 +54,7 @@ export const FigureMalformed: Story = {
       rows: [[{ unexpected: true }]],
       title: "Test matrix",
       type: "table",
-      version: 2,
+      version: 1,
     }),
   },
   async play({ canvas }) {
@@ -76,7 +76,7 @@ export const ReportExistingFigures: Story = {
       ],
       title: "CI report",
       type: "report",
-      version: 2,
+      version: 1,
     }),
   },
   async play({ canvas }) {

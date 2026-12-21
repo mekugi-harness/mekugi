@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseFigure } from "../../figure";
 
 function figure(items, layout) {
-  return parseFigure(JSON.stringify({ version: 2, type: "cards", title: "Tools", layout, items }));
+  return parseFigure(JSON.stringify({ version: 1, type: "cards", title: "Tools", layout, items }));
 }
 
 test("cards resolve automatic layout and preserve explicit comparisons", () => {

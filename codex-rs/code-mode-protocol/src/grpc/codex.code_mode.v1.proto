@@ -366,8 +366,7 @@ message FigureUsage {
   uint64 retained = 6;
   uint64 omitted = 7;
   uint64 receipts_omitted = 8;
-  uint64 v1 = 9;
-  uint64 v2 = 10;
+  reserved 9, 10;
   uint64 reports = 11;
 }
 

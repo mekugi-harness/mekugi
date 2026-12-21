@@ -31,7 +31,7 @@ function story(title: string, layout: string, items: object[], links: typeof sou
           position: 2,
           seq: 2,
           kind: "figure",
-          text: JSON.stringify({ version: 2, type: "cards", title, layout, items, sources: links }),
+          text: JSON.stringify({ version: 1, type: "cards", title, layout, items, sources: links }),
         },
       ],
     },

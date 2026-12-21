@@ -40,7 +40,7 @@ fn concurrent_and_touching() {
     let mut v = schedule();
     v["axis"]["unit"] = json!("epoch_seconds");
     let frozen = freeze(&v).unwrap();
-    v["version"] = json!(2);
+    v["version"] = json!(1);
     v["axis"]["kind"] = json!("number");
     assert_eq!(serde_json::from_str::<Value>(&frozen).unwrap(), v);
     v["axis"]["kind"] = json!("epoch_seconds");

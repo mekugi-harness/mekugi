@@ -19,7 +19,7 @@ type prCheckItem struct {
 func prFigure(t *testing.T, state, review string, unresolved int, checks []prCheckItem) *figureview.Figure {
 	t.Helper()
 	const title = "Keep retries within the request deadline"
-	data := map[string]any{"type": "pr", "version": 2, "title": title, "number": 42, "state": state, "repo": "orbit/client", "url": "https://github.com/orbit/client/pull/42", "head": "fix/deadline", "base": "main", "author": "sam", "commit": "ab12cde", "observedAt": 1767225600, "changes": map[string]int{"files": 2, "additions": 16, "deletions": 0, "commits": 1}, "unresolved": unresolved}
+	data := map[string]any{"type": "pr", "version": 1, "title": title, "number": 42, "state": state, "repo": "orbit/client", "url": "https://github.com/orbit/client/pull/42", "head": "fix/deadline", "base": "main", "author": "sam", "commit": "ab12cde", "observedAt": 1767225600, "changes": map[string]int{"files": 2, "additions": 16, "deletions": 0, "commits": 1}, "unresolved": unresolved}
 	if review != "" {
 		data["review"] = review
 	}

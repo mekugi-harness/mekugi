@@ -78,8 +78,6 @@
         ["Retained", "figureRetained"],
         ["Omitted", "figureOmitted"],
         ["Receipts omitted", "figureReceiptsOmitted"],
-        ["v1", "figureV1"],
-        ["v2", "figureV2"],
         ["Reports", "figureReports"],
       ],
     },

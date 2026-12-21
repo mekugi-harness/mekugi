@@ -19,7 +19,7 @@ function transcript(question: string, title: string, items: Model["items"]) {
         position: 2,
         seq: 2,
         kind: "figure",
-        text: JSON.stringify({ type: "steps", version: 2, title, items }),
+        text: JSON.stringify({ type: "steps", version: 1, title, items }),
       },
     ],
   };

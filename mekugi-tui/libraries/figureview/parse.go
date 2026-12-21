@@ -95,13 +95,22 @@ func parseReportLeaf(raw string) *Figure {
 	return parseFigure(raw, true)
 }
 
+func hasExtendedFigureFields(raw string) bool {
+	for _, key := range []string{`"better"`, `"delta"`, `"display"`, `"interpretation"`, `"direction"`, `"role"`, `"tone"`, `"style"`, `"layout"`, `"kind"`} {
+		if strings.Contains(raw, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func parseFigure(raw string, embedded bool) *Figure {
 	var h directFigureHeader
 	if len(raw) > 65536 || json.Unmarshal([]byte(raw), &h) != nil {
 		return &Figure{Heading: "Figure unavailable (invalid payload)"}
 	}
 	if embedded {
-		version := 2
+		version := 1
 		h.Version = &version
 	}
 	title, unit := figureText(h.Title), figureText(h.Unit)
@@ -112,11 +121,12 @@ func parseFigure(raw string, embedded bool) *Figure {
 		}
 		return &Figure{Heading: label + " (" + reason + ")"}
 	}
-	if h.Version != nil && *h.Version != 1 && *h.Version != 2 {
+	if h.Version != nil && *h.Version != 1 {
 		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
 	}
 	f := &Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
-	if h.Version != nil && *h.Version == 2 {
+	original := h.Type == "bar" || h.Type == "table" || h.Type == "trend" || h.Type == "diagram"
+	if embedded || !original || len(h.Sources) > 0 || hasExtendedFigureFields(raw) {
 		if title == "" || len(h.Sources) > 8 {
 			return fallback("invalid figure data")
 		}
@@ -141,6 +151,10 @@ func parseFigure(raw string, embedded bool) *Figure {
 	if f.Frozen != "" {
 		fallback = func(reason string) *Figure {
 			return &Figure{Kind: f.Kind, Frozen: raw, Heading: f.Heading, Note: f.Note, Sources: f.Sources, Fallback: reason}
+		}
+	} else if title != "" && h.Version != nil {
+		fallback = func(reason string) *Figure {
+			return &Figure{Kind: h.Type, Frozen: raw, Heading: f.Heading, Note: f.Note, Sources: f.Sources, Fallback: reason}
 		}
 	}
 	switch h.Type {

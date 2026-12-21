@@ -21,7 +21,7 @@ fn preserves_order_and_literals() {
     ]);
     assert_eq!(
         replay(items.clone()).unwrap(),
-        json!({"type":"steps","version":2,"title":"Build","unit":"runs","note":"Local","items":items})
+        json!({"type":"steps","version":1,"title":"Build","unit":"runs","note":"Local","items":items})
     );
 }
 

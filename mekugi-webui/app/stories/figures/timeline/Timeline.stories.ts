@@ -37,7 +37,7 @@ function args(data: object) {
         position: 2,
         seq: 2,
         kind: "figure",
-        text: JSON.stringify({ type: "timeline", version: 2, axis, ...data }),
+        text: JSON.stringify({ type: "timeline", version: 1, axis, ...data }),
       },
     ],
   };

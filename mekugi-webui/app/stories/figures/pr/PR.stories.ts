@@ -30,7 +30,7 @@ function ci(...checks: Item[]) {
 }
 function story(fields: object, summary: string): Story {
   const data = {
-    version: 2,
+    version: 1,
     type: "pr",
     title: "Keep retries within the request deadline",
     repo: "orbit/client",

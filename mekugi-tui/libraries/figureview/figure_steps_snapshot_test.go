@@ -25,7 +25,7 @@ func TestUISnapshotNativeFigureSteps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := painter{Painter: &terminalui.Painter{}}
-			f := &Figure{Kind: "steps", Heading: "Command order", Frozen: `{"version":2,"type":"steps","title":"Command order","items":` + tc.items + `}`}
+			f := &Figure{Kind: "steps", Heading: "Command order", Frozen: `{"version":1,"type":"steps","title":"Command order","items":` + tc.items + `}`}
 			uisnapshot.AssertTerminal(t, "testdata/snapshots/native-figure-steps-"+tc.name+".txt", p.figureRows(f, tc.width), tc.width)
 		})
 	}

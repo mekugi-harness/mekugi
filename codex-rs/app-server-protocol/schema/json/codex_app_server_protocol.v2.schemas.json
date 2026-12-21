@@ -9022,16 +9022,6 @@
           "minimum": 0.0,
           "type": "integer"
         },
-        "figureV1": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "figureV2": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
         "figureValid": {
           "format": "uint64",
           "minimum": 0.0,
@@ -9165,8 +9155,6 @@
         "figureRejected",
         "figureReports",
         "figureRetained",
-        "figureV1",
-        "figureV2",
         "figureValid",
         "finals",
         "followupSources",

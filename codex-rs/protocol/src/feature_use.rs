@@ -80,10 +80,6 @@ pub enum FeatureUseEvent {
         #[serde(default)]
         receipts_omitted: u64,
         #[serde(default)]
-        v1: u64,
-        #[serde(default)]
-        v2: u64,
-        #[serde(default)]
         reports: u64,
     },
     AsyncQuestionsObserved {
@@ -137,8 +133,6 @@ pub struct FeatureUseCounts {
     pub figure_retained: u64,
     pub figure_omitted: u64,
     pub figure_receipts_omitted: u64,
-    pub figure_v1: u64,
-    pub figure_v2: u64,
     pub figure_reports: u64,
     pub async_question_requests: u64,
     pub async_questions: u64,

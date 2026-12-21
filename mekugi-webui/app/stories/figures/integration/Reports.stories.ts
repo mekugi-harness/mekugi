@@ -56,7 +56,7 @@ export const ArchitectureInvestigationReport: Story = story(
     ],
     title: "Tracing the upload",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Tracing the upload", "Audio pipeline", "Reproduce the delay", "time decode sample.wav"],
 );
@@ -130,7 +130,7 @@ export const BenchmarkResultReport: Story = story(
     ],
     title: "Decoder benchmark",
     type: "report",
-    version: 2,
+    version: 1,
   },
   [
     "Decoder benchmark",
@@ -179,7 +179,7 @@ export const ModelComparisonReport: Story = story(
     ],
     title: "Transcription models",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Transcription models", "Word error rate", "Listening tests", "Storage", "Pocket"],
 );
@@ -200,7 +200,7 @@ export const RichReportMalformedChild: Story = story(
     ],
     title: "Recovered results",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Recovered results", "Invalid report block", "Storage", "Studio"],
 );
@@ -251,7 +251,7 @@ export const CIAndPRReport: Story = story(
     ],
     title: "Release review",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Release review", "Cache parsed headers", "Verification", "Linux build"],
 );
@@ -291,7 +291,7 @@ export const ApplicationRecommendationsReport: Story = story(
     ],
     title: "Recording interviews",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Recording interviews", "Recording apps", "Sound Desk"],
 );
@@ -373,7 +373,7 @@ export const RichReportReplay: Story = story(
     ],
     title: "Saved release check",
     type: "report",
-    version: 2,
+    version: 1,
   },
   [
     "Saved release check",
@@ -406,7 +406,7 @@ export const DecisionTimelineReport: Story = story(
     ],
     title: "Release decision",
     type: "report",
-    version: 2,
+    version: 1,
   },
   ["Release decision", "Build and review", "Approved"],
 );

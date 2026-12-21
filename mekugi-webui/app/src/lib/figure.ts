@@ -22,7 +22,7 @@ type FamilyFigure = {
   title: string;
   unit?: string;
   note?: string;
-  version: 2;
+  version: 1;
   model: FamilyModel;
 };
 function parseFamily(data: Record<string, unknown>): FamilyModel | null {
@@ -56,7 +56,7 @@ export type FigureCell = string | number | boolean | null;
 
 export type BarFigure = {
   kind: "bar";
-  version: 1 | 2;
+  version: 1;
   title: string;
   unit?: string;
   note?: string;
@@ -65,7 +65,7 @@ export type BarFigure = {
 
 export type TableFigure = {
   kind: "table";
-  version: 1 | 2;
+  version: 1;
   title: string;
   unit?: string;
   note?: string;
@@ -80,7 +80,7 @@ export type TrendSeries = {
 
 export type TrendFigure = {
   kind: "trend";
-  version: 1 | 2;
+  version: 1;
   title: string;
   unit?: string;
   note?: string;
@@ -102,7 +102,7 @@ export type DiagramEdge = {
 
 export type DiagramFigure = {
   kind: "diagram";
-  version: 1 | 2;
+  version: 1;
   title: string;
   unit?: string;
   note?: string;
@@ -183,14 +183,6 @@ function parseRecord(data: Record<string, unknown>): ParsedFigure {
   const unit = cleanText(data.unit);
   const note = cleanText(data.note);
   const version = data.version === undefined ? 1 : data.version;
-  if (version === 2) {
-    const sources = parseSources(data.sources);
-    if (!title || !sources) return { kind: "fallback", title, message: "Invalid figure data" };
-    const model = parseFamily(data);
-    if (model) return { kind: "family", model, title, unit, note, version, sources };
-    const parsed = parseOriginal(data, title, unit, note);
-    return parsed.kind === "fallback" ? parsed : { ...parsed, version: 2, sources };
-  }
   if (version !== 1) {
     return {
       kind: "fallback",
@@ -199,7 +191,29 @@ function parseRecord(data: Record<string, unknown>): ParsedFigure {
         "Unsupported figure schema v" + (typeof version === "number" ? String(version) : "unknown"),
     };
   }
-  return parseOriginal(data, title, unit, note);
+  const sources = parseSources(data.sources);
+  if (!sources) return { kind: "fallback", title, message: "Invalid figure data" };
+  if (
+    (data.type === "bar" ||
+      data.type === "table" ||
+      data.type === "trend" ||
+      data.type === "diagram") &&
+    data.sources === undefined &&
+    !hasExtendedFields(data)
+  ) {
+    return parseOriginal(data, title, unit, note);
+  }
+  if (!title) return { kind: "fallback", title, message: "Invalid figure data" };
+  const model = parseFamily(data);
+  if (model) return { kind: "family", model, title, unit, note, version: 1, sources };
+  const parsed = parseOriginal(data, title, unit, note);
+  return parsed.kind === "fallback" ? parsed : { ...parsed, version: 1, sources };
+}
+function hasExtendedFields(data: Record<string, unknown>): boolean {
+  const raw = JSON.stringify(data);
+  return /"(?:better|delta|display|interpretation|direction|role|tone|style|layout|kind)"\s*:/.test(
+    raw,
+  );
 }
 function parseOriginal(
   data: Record<string, unknown>,

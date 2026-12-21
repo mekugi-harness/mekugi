@@ -26,7 +26,7 @@ export function parse(
     } else {
       if (++figures > 8) return null;
       if (valid && child.type !== "report" && typeof child.type === "string") {
-        blocks.push({ kind: "figure", figure: parseLeaf({ ...child, version: 2 }) });
+        blocks.push({ kind: "figure", figure: parseLeaf({ ...child, version: 1 }) });
         continue;
       }
     }

@@ -143,7 +143,7 @@ export const MetricsStrip: Story = {
     group: "activity",
     fixture: "native-figure-measurements-metrics-strip",
     figure: {
-      version: 2,
+      version: 1,
       type: "metrics",
       title: "Run totals",
       layout: "strip",
@@ -165,7 +165,7 @@ export const GroupedBar: Story = {
     group: "activity",
     fixture: "native-figure-measurements-bars-grouped",
     figure: {
-      version: 2,
+      version: 1,
       type: "bar",
       title: "Models",
       labels: ["Q4", "Q8"],
@@ -198,7 +198,7 @@ export const RatingsMatrix: Story = {
     group: "activity",
     fixture: "native-figure-measurements-ratings-matrix",
     figure: {
-      version: 2,
+      version: 1,
       type: "ratings",
       title: "Applications",
       criteria: ["Speed", "Cost"],
@@ -221,7 +221,7 @@ export const CardsComparison: Story = {
     group: "activity",
     fixture: "native-figure-cards-model-comparison",
     figure: {
-      version: 2,
+      version: 1,
       type: "cards",
       title: "Transcription models",
       layout: "compare",
@@ -250,7 +250,7 @@ export const StatusCIFailed: Story = {
     group: "activity",
     fixture: "native-figure-status-ci-failed",
     figure: {
-      version: 2,
+      version: 1,
       type: "status",
       title: "Release",
       layout: "summary",
@@ -289,7 +289,7 @@ export const StatusTypedTable: Story = {
     group: "activity",
     fixture: "native-figure-status-typed-table",
     figure: {
-      version: 2,
+      version: 1,
       type: "table",
       title: "CI matrix",
       columns: ["Job", "Result", "Change", "Logs"],
@@ -323,7 +323,7 @@ export const StatusVerification: Story = {
     group: "activity",
     fixture: "native-figure-status-verification",
     figure: {
-      version: 2,
+      version: 1,
       type: "status",
       title: "Verification",
       layout: "list",
@@ -361,7 +361,7 @@ export const DiagramArchitecture: Story = {
     group: "activity",
     fixture: "native-figure-diagram-architecture-merge-76",
     figure: {
-      version: 2,
+      version: 1,
       type: "diagram",
       title: "Event architecture",
       direction: "right",
@@ -390,7 +390,7 @@ export const StepsCommand: Story = {
     group: "activity",
     fixture: "native-figure-steps-command-transformation",
     figure: {
-      version: 2,
+      version: 1,
       type: "steps",
       title: "Command order",
       items: [
@@ -419,7 +419,7 @@ export const PROpen: Story = {
     group: "activity",
     fixture: "native-figure-pr-open",
     figure: {
-      version: 2,
+      version: 1,
       type: "pr",
       title: "Keep retries within the request deadline",
       repo: "orbit/client",
@@ -468,7 +468,7 @@ export const TimelineConcurrent: Story = {
     group: "activity",
     fixture: "native-figure-timeline-concurrent",
     figure: {
-      version: 2,
+      version: 1,
       type: "timeline",
       title: "Parallel builds",
       axis: { label: "Build", kind: "epoch_seconds", min: 1704067200, max: 1704067260 },

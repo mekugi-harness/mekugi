@@ -14,7 +14,7 @@ fn freeze(data: &Value) -> Value {
 fn freezes_independent_facts() {
     let mut data = pr();
     let frozen = freeze(&data);
-    assert_eq!(frozen["version"], 2);
+    assert_eq!(frozen["version"], 1);
     assert_eq!(frozen["url"], "https://example.org/42");
     for key in [
         "review",
@@ -41,7 +41,7 @@ fn freezes_independent_facts() {
         ] {
             data["review"] = json!(review);
             let mut expected = data.clone();
-            expected["version"] = json!(2);
+            expected["version"] = json!(1);
             expected["url"] = json!("https://example.org/42");
             expected["commit"] = json!("abcd123");
             assert_eq!(freeze(&data), expected);

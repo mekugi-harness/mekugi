@@ -360,8 +360,6 @@ pub(super) fn figure_callback(
         scope,
         codex_code_mode_protocol::CodeModeFigureUsage {
             valid: 1,
-            v1: u64::from(validated.version == 1),
-            v2: u64::from(validated.version == 2),
             reports: u64::from(validated.is_report),
             ..Default::default()
         },

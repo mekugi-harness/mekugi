@@ -72,7 +72,7 @@ func checkFigure(t *testing.T, title, layout, aggregate string, items ...statusI
 	for _, item := range items {
 		counts[item.State]++
 	}
-	data := map[string]any{"version": 2, "type": "status", "title": title, "layout": layout, "items": items, "counts": counts, "aggregate": aggregate}
+	data := map[string]any{"version": 1, "type": "status", "title": title, "layout": layout, "items": items, "counts": counts, "aggregate": aggregate}
 	if layout == "summary" {
 		data["meta"] = []string{"Attempt 2", "a605073"}
 		data["links"] = []FigureSource{{Label: "Run", URL: "https://example.org/ci/42"}}
@@ -85,5 +85,5 @@ func checkFigure(t *testing.T, title, layout, aggregate string, items ...statusI
 }
 
 func typedFigure() *Figure {
-	return &Figure{Heading: "CI matrix", Kind: "table", Fallback: "invalid table cell", Frozen: `{"version":2,"type":"table","title":"CI matrix","columns":["Job","Result","Change","Logs"],"rows":[[{"kind":"badge","label":"Linux"},{"kind":"status","state":"passed"},{"kind":"value","value":-9,"unit":"s","interpretation":"favorable","delta":true,"better":"lower"},{"kind":"link","label":"Run","url":"https://example.org/42"}],["macOS",{"kind":"status","state":"running"},0,null]]}`}
+	return &Figure{Heading: "CI matrix", Kind: "table", Fallback: "invalid table cell", Frozen: `{"version":1,"type":"table","title":"CI matrix","columns":["Job","Result","Change","Logs"],"rows":[[{"kind":"badge","label":"Linux"},{"kind":"status","state":"passed"},{"kind":"value","value":-9,"unit":"s","interpretation":"favorable","delta":true,"better":"lower"},{"kind":"link","label":"Run","url":"https://example.org/42"}],["macOS",{"kind":"status","state":"running"},0,null]]}`}
 }

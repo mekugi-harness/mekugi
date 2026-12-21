@@ -250,14 +250,14 @@ func TestFigureTranscriptCopyAcrossRepeatedLabels(t *testing.T) {
 
 func TestFrozenFigureRouting(t *testing.T) {
 	for _, kind := range []string{"cards", "metrics", "ratings", "status", "steps", "pr", "timeline", "report", "table", "bar", "trend", "diagram"} {
-		raw := fmt.Sprintf(`{"type":%q,"version":2,"title":"CI"}`, kind)
+		raw := fmt.Sprintf(`{"type":%q,"version":1,"title":"CI"}`, kind)
 		figure := projectedFigure(raw).Values[0].Figure
 		if figure.Frozen != raw || figure.Kind != kind || figure.Fallback == "" {
 			t.Fatalf("%s: %+v", kind, figure)
 		}
 	}
 	for _, link := range []string{"http://example.org/", "https://user@example.org/", "javascript:alert(1)", "https://example.org/\\u001b[0m"} {
-		raw := fmt.Sprintf(`{"type":"bar","version":2,"title":"CI","items":[{"label":"A","value":1}],"sources":[{"label":"Test","url":"%s"}]}`, link)
+		raw := fmt.Sprintf(`{"type":"bar","version":1,"title":"CI","items":[{"label":"A","value":1}],"sources":[{"label":"Test","url":"%s"}]}`, link)
 		if got := formatDirectFigure(raw); !strings.Contains(got, "invalid source") {
 			t.Fatal(got)
 		}
@@ -268,7 +268,7 @@ func TestFigureCopiesWrappedSourcesAndSignificantSpaces(t *testing.T) {
 	const path = "reports/June  build.txt"
 	const first = "https://example.org/releases/42?os=linux&arch=amd64#build"
 	const second = "https://another.example/releases/43?os=linux&arch=amd64#build"
-	entry := projectedFigure(fmt.Sprintf(`{"version":2,"type":"table","title":"CI","columns":["Path"],"rows":[["\u001b[31m%s\u001b[0m"]],"sources":[{"label":"First","url":%q},{"label":"Second","url":%q}]}`, path, first, second))
+	entry := projectedFigure(fmt.Sprintf(`{"version":1,"type":"table","title":"CI","columns":["Path"],"rows":[["\u001b[31m%s\u001b[0m"]],"sources":[{"label":"First","url":%q},{"label":"Second","url":%q}]}`, path, first, second))
 	for _, width := range []int{26, 42} {
 		surface := figureSelectionSurface(entry, width)
 		for _, want := range []string{path, first, second} {
@@ -301,8 +301,8 @@ func TestFigureCopiesWrappedSourcesAndSignificantSpaces(t *testing.T) {
 func TestFigureCopyWrappedStatusLinks(t *testing.T) {
 	const link = "https://example.org/actions/runs/1234567890123456?job=linux#logs"
 	for kind, raw := range map[string]string{
-		"table":  `{"version":2,"type":"table","title":"CI","columns":["Logs","Job"],"rows":[[{"kind":"link","label":"Run","url":%q},"Build"]]}`,
-		"status": `{"version":2,"type":"status","title":"CI","aggregate":"passed","items":[{"state":"passed","label":"Build"}],"counts":{"total":1,"passed":1,"failed":0,"running":0,"pending":0,"blocked":0,"skipped":0,"cancelled":0,"unknown":0},"links":[{"label":"Run","url":%q}]}`,
+		"table":  `{"version":1,"type":"table","title":"CI","columns":["Logs","Job"],"rows":[[{"kind":"link","label":"Run","url":%q},"Build"]]}`,
+		"status": `{"version":1,"type":"status","title":"CI","aggregate":"passed","items":[{"state":"passed","label":"Build"}],"counts":{"total":1,"passed":1,"failed":0,"running":0,"pending":0,"blocked":0,"skipped":0,"cancelled":0,"unknown":0},"links":[{"label":"Run","url":%q}]}`,
 	} {
 		entry := projectedFigure(fmt.Sprintf(raw, link))
 		for _, width := range []int{26, 20} {
@@ -332,7 +332,7 @@ func TestFigureCopyWrappedStatusLinks(t *testing.T) {
 }
 
 func TestReportHistoryAndLiveProjection(t *testing.T) {
-	const raw = `{"version":2,"type":"report","title":"Recorded","blocks":[{"type":"heading","text":"<b>記錄</b>"},{"type":"table","title":"Run","columns":["Target"],"rows":[["Linux"]]},{"type":"report"},{"type":"text","version":null,"text":"hidden"},{"type":"text","text":"Finished"}]}`
+	const raw = `{"version":1,"type":"report","title":"Recorded","blocks":[{"type":"heading","text":"<b>記錄</b>"},{"type":"table","title":"Run","columns":["Target"],"rows":[["Linux"]]},{"type":"report"},{"type":"text","version":null,"text":"hidden"},{"type":"text","text":"Finished"}]}`
 	output, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +354,7 @@ func TestReportHistoryAndLiveProjection(t *testing.T) {
 func TestFigureStepCopyPreservesCommand(t *testing.T) {
 	const command = "printf  '長い名前 with  spaces' > results.txt\ncat results.txt"
 	steps := fmt.Sprintf(`{"type":"steps","title":"Commands","items":[{"title":"Save","code":%q}]}`, command)
-	for _, raw := range []string{`{"version":2,` + steps[1:], `{"version":2,"type":"report","title":"Example","blocks":[` + steps + `]}`} {
+	for _, raw := range []string{`{"version":1,` + steps[1:], `{"version":1,"type":"report","title":"Example","blocks":[` + steps + `]}`} {
 		entry := projectedFigure(raw)
 		for _, width := range []int{24, 40, 76} {
 			surface := figureSelectionSurface(entry, width)
@@ -378,7 +378,7 @@ func TestFigureStepCopyPreservesCommand(t *testing.T) {
 }
 
 func TestFigureMetricUnitOverride(t *testing.T) {
-	got := formatDirectFigure(`{"version":2,"type":"metrics","title":"Run","unit":"ms","items":[{"label":"Time","value":8,"interpretation":"neutral"},{"label":"Retries","value":2,"unit":"","interpretation":"neutral"}]}`)
+	got := formatDirectFigure(`{"version":1,"type":"metrics","title":"Run","unit":"ms","items":[{"label":"Time","value":8,"interpretation":"neutral"},{"label":"Retries","value":2,"unit":"","interpretation":"neutral"}]}`)
 	if !strings.Contains(got, "8 ms") || !strings.Contains(got, "Retries  2") || strings.Contains(got, "2 ms") {
 		t.Fatal(got)
 	}

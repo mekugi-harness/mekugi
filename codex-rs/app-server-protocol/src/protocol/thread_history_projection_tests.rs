@@ -896,8 +896,8 @@ fn rich_figures_keep_order_across_live_resumed_and_paged_threads() {
             },
         )));
         for (index,json) in [
-            r#"{"version":2,"type":"report","title":"CI","blocks":[{"type":"heading","text":"Frozen"},{"type":"metrics","title":"Time","items":[{"label":"Build","value":3,"interpretation":"neutral"}]},{"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]]}]}"#,
-            r#"{"version":2,"type":"pr","title":"Ship","repo":"a/b","number":4,"state":"open","url":"https://example.org/4","observedAt":42}"#,
+            r#"{"version":1,"type":"report","title":"CI","blocks":[{"type":"heading","text":"Frozen"},{"type":"metrics","title":"Time","items":[{"label":"Build","value":3,"interpretation":"neutral"}]},{"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]]}]}"#,
+            r#"{"version":1,"type":"pr","title":"Ship","repo":"a/b","number":4,"state":"open","url":"https://example.org/4","observedAt":42}"#,
         ].into_iter().enumerate() {
             records.push(item_completed(id,turn,TurnItem::FunctionCallOutput(FunctionCallOutputItem::code_mode_figure(turn,index,json.into()))));
         }
