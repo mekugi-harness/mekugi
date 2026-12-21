@@ -22,6 +22,18 @@ if (typeof globalThis.fetch === "function") {
       }
       return Promise.resolve(new Response(null, { status: 204 }));
     }
+    if (url === "/api/threads/state" || url.startsWith("/api/threads/state/")) {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ states: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
     return nativeFetch(input, init);
   };
 }

@@ -1,3 +1,4 @@
+import { SvelteMap } from "svelte/reactivity";
 import type {
   InitializeResponse,
   Listed,
@@ -30,12 +31,47 @@ import type { InitialInput, PendingAttachment } from "./attachments";
 import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
+export type ThreadCardState = {
+  machineId: string;
+  threadId: string;
+  pinned?: boolean;
+  readAt?: number;
+  stateKey?: string;
+  unread?: boolean;
+};
+type ThreadStatePatch = Partial<Pick<ThreadCardState, "pinned" | "readAt" | "stateKey" | "unread">>;
+type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
 type ListingChange =
   | Listed
   | Partial<Pick<Listed, "title" | "description" | "status" | "waiting" | "updated">>
   | null;
 const lastMachineKey = "mekugi.last-machine.v1";
 const machinesEndpoint = "/api/machines";
+const threadStatesEndpoint = "/api/threads/state";
+
+export function threadStateKey(thread: Pick<Listed, "status" | "waiting">): string {
+  if (thread.status.alert) return "alert";
+  if (thread.waiting) return "waiting";
+  return thread.status.running ? "running" : "idle";
+}
+
+export function threadStateId(machineId: string, threadId: string): string {
+  return machineId + "\0" + threadId;
+}
+
+export function isThreadUnread(thread: Listed, state?: ThreadCardState): boolean {
+  if (!state) return false;
+  if (state.unread) return true;
+  const updated = thread.updated ?? thread.started ?? 0;
+  if (state.readAt && updated > state.readAt) return true;
+  if (state.stateKey && threadStateKey(thread) !== state.stateKey) return true;
+  return false;
+}
+
+function isDocumentFocused(): boolean {
+  if (typeof document === "undefined") return false;
+  return !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+}
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
   archived: false,
@@ -546,7 +582,7 @@ export class Machine {
     this.start();
   }
 
-  #changeListing(threadId: string, change: ListingChange, ordered = false): void {
+  #changeListing(threadId: string, change: ListingChange, ordered = false): Listed | undefined {
     const changes = this.#threadRefresh?.changes;
     if (changes) {
       const previous = changes.get(threadId);
@@ -559,13 +595,25 @@ export class Machine {
     if (index < 0) {
       if (change && "id" in change) {
         this.sessions = ordered ? insertListingInOrder(current, change) : [change, ...current];
+        return change;
       }
-      return;
+      return undefined;
     }
     const next = current.slice();
-    if (!change) next.splice(index, 1);
-    else next[index] = mergeListing(current[index], change);
+    if (!change) {
+      next.splice(index, 1);
+      this.sessions = next;
+      return undefined;
+    }
+    const merged = mergeListing(current[index], change);
+    next[index] = merged;
     this.sessions = next;
+    return merged;
+  }
+
+  #syncListingReadState(threadId: string, updated: Listed | undefined): void {
+    if (hub.isActivelyFocused(this.id, threadId)) void hub.markRead(this.id, threadId, updated);
+    else if (updated) void hub.markUnread(this.id, threadId);
   }
 
   #handleNotification(notification: ServerNotification): void {
@@ -582,12 +630,16 @@ export class Machine {
       case "turn/completed": {
         const { threadId, turn } = notification.params;
         const at = notification.method === "turn/started" ? turn.startedAt : turn.completedAt;
-        if (at && Number.isFinite(at)) this.#changeListing(threadId, { updated: at * 1000 });
+        const updated =
+          at && Number.isFinite(at)
+            ? this.#changeListing(threadId, { updated: at * 1000 })
+            : this.sessions?.find((s) => s.id === threadId);
+        this.#syncListingReadState(threadId, updated);
         break;
       }
       case "thread/status/changed": {
         const { threadId, status } = notification.params;
-        this.#changeListing(threadId, listedActivity(status));
+        this.#syncListingReadState(threadId, this.#changeListing(threadId, listedActivity(status)));
         break;
       }
       case "thread/name/updated": {
@@ -602,6 +654,7 @@ export class Machine {
       case "thread/deleted": {
         this.#unarchiveReads.get(notification.params.threadId)?.abort();
         this.#changeListing(notification.params.threadId, null);
+        void hub.forgetThreadState(this.id, notification.params.threadId);
         break;
       }
       case "thread/unarchived": {
@@ -661,12 +714,16 @@ export class Machine {
 
 class Hub {
   machines = $state.raw<Machine[]>([]);
+  threadStates = new SvelteMap<string, ThreadCardState>();
   loaded = $state(false);
   storageError = $state<string>();
   ready: Promise<void>;
   #lastMachine?: string;
   #restoreError?: string;
   #failedWrites = new Set<string>();
+  #threadWriteQueues = new Map<string, { inFlight: Promise<void>; pending?: QueuedThreadWrite }>();
+  #focusedThread?: { machineId: string; threadId: string };
+  #pinVersion = $state(0);
 
   constructor() {
     try {
@@ -721,9 +778,242 @@ class Hub {
     } catch {
       restoreError = "Saved machines could not be read from the server.";
     }
+    await this.#loadThreadStates();
     this.#restoreError = restoreError;
     if (!this.#failedWrites.size) this.storageError = restoreError;
     this.loaded = true;
+  }
+
+  async #loadThreadStates(): Promise<void> {
+    if (
+      typeof fetch !== "function" ||
+      typeof location !== "object" ||
+      !/^https?:$/.test(location.protocol ?? "")
+    )
+      return;
+    try {
+      const response = await fetch(threadStatesEndpoint, { cache: "no-store" });
+      if (!response.ok) return;
+      const payload = (await response.json()) as { states?: unknown };
+      if (!payload || !Array.isArray(payload.states)) return;
+      for (const item of payload.states) {
+        if (
+          !item ||
+          typeof item !== "object" ||
+          typeof (item as ThreadCardState).machineId !== "string" ||
+          typeof (item as ThreadCardState).threadId !== "string"
+        )
+          continue;
+        const state = item as ThreadCardState;
+        const key = threadStateId(state.machineId, state.threadId);
+        if (!this.threadStates.has(key) && !this.#threadWriteQueues.has(key)) {
+          this.threadStates.set(key, state);
+          if (state.pinned) this.#pinVersion += 1;
+        }
+      }
+    } catch {
+      // Keep empty state map when server state cannot be fetched.
+    }
+  }
+
+  #enqueueThreadWrite(machineId: string, threadId: string, op: QueuedThreadWrite): Promise<void> {
+    const key = threadStateId(machineId, threadId);
+    const existing = this.#threadWriteQueues.get(key);
+    if (existing) {
+      if (op.delete) {
+        existing.pending = { delete: true };
+      } else if (existing.pending && !existing.pending.delete) {
+        existing.pending = { delete: false, patch: { ...existing.pending.patch, ...op.patch } };
+      } else {
+        existing.pending = { delete: false, patch: { ...op.patch } };
+      }
+      return existing.inFlight;
+    }
+    const entry: { inFlight: Promise<void>; pending?: QueuedThreadWrite } = {
+      inFlight: Promise.resolve(),
+      pending: op.delete ? { delete: true } : { delete: false, patch: { ...op.patch } },
+    };
+    const drain = (async () => {
+      try {
+        while (entry.pending) {
+          const next = entry.pending;
+          entry.pending = undefined;
+          await this.#sendThreadWrite(machineId, threadId, next);
+        }
+      } finally {
+        this.#threadWriteQueues.delete(key);
+      }
+    })();
+    entry.inFlight = drain;
+    this.#threadWriteQueues.set(key, entry);
+    return drain;
+  }
+
+  async #sendThreadWrite(
+    machineId: string,
+    threadId: string,
+    op: QueuedThreadWrite,
+  ): Promise<void> {
+    if (
+      typeof fetch !== "function" ||
+      typeof location !== "object" ||
+      !/^https?:$/.test(location.protocol ?? "")
+    )
+      return;
+    const url =
+      threadStatesEndpoint +
+      "/" +
+      encodeURIComponent(machineId) +
+      "/" +
+      encodeURIComponent(threadId);
+    try {
+      await fetch(
+        url,
+        op.delete
+          ? { method: "DELETE" }
+          : {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ machineId, threadId, ...op.patch }),
+            },
+      );
+    } catch {
+      // Leave optimistic in-memory state intact on transient network failure.
+    }
+  }
+
+  #setThreadState(state: ThreadCardState): void {
+    const key = threadStateId(state.machineId, state.threadId);
+    const wasPinned = !!this.threadStates.get(key)?.pinned;
+    if (!state.pinned && !state.readAt && !state.stateKey && !state.unread)
+      this.threadStates.delete(key);
+    else this.threadStates.set(key, state);
+    if (wasPinned !== !!state.pinned) this.#pinVersion += 1;
+  }
+
+  threadState(machineId: string, threadId: string): ThreadCardState | undefined {
+    return this.threadStates.get(threadStateId(machineId, threadId));
+  }
+
+  isPinned(machineId: string, threadId: string): boolean {
+    return !!this.threadState(machineId, threadId)?.pinned;
+  }
+
+  isUnread(machineId: string, thread: Listed): boolean {
+    return isThreadUnread(thread, this.threadState(machineId, thread.id));
+  }
+
+  isActivelyFocused(machineId: string, threadId: string): boolean {
+    return (
+      isDocumentFocused() &&
+      this.#focusedThread?.machineId === machineId &&
+      this.#focusedThread?.threadId === threadId
+    );
+  }
+
+  focusThread(machineId: string, threadId: string): void {
+    this.#focusedThread = { machineId, threadId };
+    const machine = this.machines.find((m) => m.id === machineId);
+    const thread = machine?.sessions?.find((s) => s.id === threadId);
+    void this.markRead(machineId, threadId, thread);
+  }
+
+  clearThreadFocus(): void {
+    this.#focusedThread = undefined;
+  }
+
+  async togglePin(machineId: string, threadId: string): Promise<void> {
+    const current = this.threadState(machineId, threadId);
+    const pinned = !current?.pinned;
+    const next: ThreadCardState = {
+      machineId,
+      threadId,
+      ...current,
+      pinned,
+    };
+    this.#setThreadState(next);
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { pinned } });
+  }
+
+  async markRead(machineId: string, threadId: string, thread?: Listed): Promise<void> {
+    const current = this.threadState(machineId, threadId);
+    const threadUpdated = thread?.updated ?? thread?.started ?? 0;
+    const nextStateKey = thread ? threadStateKey(thread) : current?.stateKey;
+    const readAt = Math.max(Date.now(), threadUpdated, current?.readAt ?? 0);
+    if (
+      current &&
+      !current.unread &&
+      current.stateKey === nextStateKey &&
+      (current.readAt ?? 0) >= threadUpdated
+    ) {
+      return;
+    }
+    const patch: ThreadStatePatch = {
+      readAt,
+      ...(nextStateKey ? { stateKey: nextStateKey } : {}),
+      unread: false,
+    };
+    const next: ThreadCardState = {
+      machineId,
+      threadId,
+      ...(current?.pinned ? { pinned: true } : {}),
+      ...patch,
+    };
+    this.#setThreadState(next);
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch });
+  }
+
+  async markUnread(machineId: string, threadId: string): Promise<void> {
+    const current = this.threadState(machineId, threadId);
+    if (current?.unread) return;
+    const next: ThreadCardState = {
+      machineId,
+      threadId,
+      ...current,
+      unread: true,
+    };
+    this.#setThreadState(next);
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { unread: true } });
+  }
+
+  async forgetThreadState(machineId: string, threadId: string): Promise<void> {
+    const key = threadStateId(machineId, threadId);
+    const wasPinned = !!this.threadStates.get(key)?.pinned;
+    this.threadStates.delete(key);
+    if (wasPinned) this.#pinVersion += 1;
+    if (
+      this.#focusedThread?.machineId === machineId &&
+      this.#focusedThread?.threadId === threadId
+    ) {
+      this.#focusedThread = undefined;
+    }
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: true });
+  }
+
+  async #removeThread(
+    owner: Machine,
+    threadId: string,
+    method: "thread/archive" | "thread/delete",
+  ): Promise<string | undefined> {
+    try {
+      await owner.request(method, { threadId });
+      owner.sessions = owner.sessions?.filter((s) => s.id !== threadId);
+      await this.forgetThreadState(owner.id, threadId);
+      if (view.machine === owner.id && view.session === threadId) {
+        select(this.allMachines ? undefined : owner.id);
+      }
+      return undefined;
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
+  async archiveThread(owner: Machine, threadId: string): Promise<string | undefined> {
+    return this.#removeThread(owner, threadId, "thread/archive");
+  }
+
+  async deleteThread(owner: Machine, threadId: string): Promise<string | undefined> {
+    return this.#removeThread(owner, threadId, "thread/delete");
   }
 
   async #save(id: string, machine?: Machine): Promise<void> {
@@ -792,13 +1082,19 @@ class Hub {
   }
 
   threads = $derived.by(() => {
+    void this.#pinVersion;
     const rows = this.allMachines
       ? this.machines.flatMap((owner) => owner.rows)
       : (this.selected?.rows.slice() ?? []);
-    rows.sort(
-      ({ thread: a }, { thread: b }) =>
-        (b.updated ?? b.started ?? 0) - (a.updated ?? a.started ?? 0),
-    );
+    rows.sort((a, b) => {
+      const pinDelta =
+        Number(this.isPinned(b.owner.id, b.thread.id)) -
+        Number(this.isPinned(a.owner.id, a.thread.id));
+      if (pinDelta !== 0) return pinDelta;
+      return (
+        (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0)
+      );
+    });
     return rows;
   });
 
@@ -823,6 +1119,15 @@ class Hub {
   async remove(id: string): Promise<void> {
     this.machines.find((machine) => machine.id === id)?.close();
     this.machines = this.machines.filter((machine) => machine.id !== id);
+    let unpinned = false;
+    for (const [key, state] of this.threadStates) {
+      if (state.machineId === id) {
+        if (state.pinned) unpinned = true;
+        this.threadStates.delete(key);
+      }
+    }
+    if (unpinned) this.#pinVersion += 1;
+    if (this.#focusedThread?.machineId === id) this.#focusedThread = undefined;
     if (view.machine === id) select(undefined);
     await this.#save(id);
   }

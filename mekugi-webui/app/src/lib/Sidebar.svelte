@@ -4,7 +4,8 @@
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { SvelteSet } from "svelte/reactivity";
-  import { hub } from "./hub.svelte";
+  import { hub, type Machine } from "./hub.svelte";
+  import type { Listed } from "./protocol";
   import { projectLabels, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
   import Mark from "./Mark.svelte";
@@ -14,6 +15,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
 
   import Button from "./ui/Button.svelte";
+  import Dialog from "./ui/Dialog.svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -47,6 +49,23 @@
   const workspaces = $derived(workspaceGroups(threads.map((row) => row.thread)));
   const workspaceLabels = $derived(projectLabels(workspaces.map((group) => group.path)));
   const expandedWorkspaces = new SvelteSet<string>();
+  let actionError = $state<string>();
+  let pendingDelete = $state<{
+    owner: Machine;
+    thread: Listed;
+    pending?: boolean;
+    error?: string;
+  }>();
+  async function confirmDelete() {
+    if (!pendingDelete || pendingDelete.pending) return;
+    const target = pendingDelete;
+    pendingDelete = { ...target, pending: true, error: undefined };
+    const error = await hub.deleteThread(target.owner, target.thread.id);
+    if (pendingDelete?.owner === target.owner && pendingDelete?.thread.id === target.thread.id) {
+      if (error) pendingDelete = { ...target, pending: false, error };
+      else pendingDelete = undefined;
+    }
+  }
   function toggleWorkspace(path: string) {
     if (expandedWorkspaces.has(path)) {
       expandedWorkspaces.delete(path);
@@ -155,7 +174,23 @@
               <ThreadCard
                 {thread}
                 {now}
-                {onnavigate}
+                pinned={hub.isPinned(owner.id, thread.id)}
+                unread={hub.isUnread(owner.id, thread)}
+                onnavigate={() => {
+                  hub.focusThread(owner.id, thread.id);
+                  onnavigate();
+                }}
+                onpin={() => void hub.togglePin(owner.id, thread.id)}
+                onarchive={() => {
+                  actionError = undefined;
+                  void hub.archiveThread(owner, thread.id).then((error) => {
+                    if (error) actionError = error;
+                  });
+                }}
+                ondelete={() => {
+                  actionError = undefined;
+                  pendingDelete = { owner, thread };
+                }}
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
                 current={machine === owner && view.session === thread.id}
@@ -164,6 +199,9 @@
             </li>
           {/each}
         </ul>
+        {#if actionError}
+          <p role="status" class="mt-1 px-2.5 text-small text-negative">{actionError}</p>
+        {/if}
       {:else if workspaces.length}
         <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button
@@ -302,6 +340,35 @@
       {appearance.storageError}
     </p>{/if}
 </nav>
+
+{#if pendingDelete}
+  <Dialog
+    title="Delete this thread?"
+    onclose={() => {
+      if (!pendingDelete?.pending) pendingDelete = undefined;
+    }}
+  >
+    <p class="mb-2 font-medium wrap-anywhere">{pendingDelete.thread.title}</p>
+    <p>
+      This permanently deletes this thread and any spawned child threads or subagents. This cannot
+      be undone.
+    </p>
+    {#if pendingDelete.error}
+      <p role="alert" class="mt-2 text-small text-negative">{pendingDelete.error}</p>
+    {/if}
+    <div class="mt-4 flex justify-end gap-2">
+      <Button
+        variant="quiet"
+        data-initial-focus
+        disabled={pendingDelete.pending}
+        onclick={() => (pendingDelete = undefined)}>Cancel</Button
+      >
+      <Button variant="danger" disabled={pendingDelete.pending} onclick={confirmDelete}
+        >{pendingDelete.pending ? "Deleting…" : "Delete"}</Button
+      >
+    </div>
+  </Dialog>
+{/if}
 
 <style>
   .navigation-crown {

@@ -11,7 +11,7 @@
   import DisplayPopover from "./DisplayPopover.svelte";
   import { basename, statusText } from "./format";
   import MachineTarget from "./MachineTarget.svelte";
-  import type { Machine } from "./hub.svelte";
+  import { hub, type Machine } from "./hub.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
   import * as DialogPrimitive from "./ui/dialog";
@@ -104,6 +104,21 @@
   $effect(() => {
     const timer = setInterval(() => (wall = Date.now()), 1000);
     return () => clearInterval(timer);
+  });
+
+  function handleWindowBlur() {
+    hub.clearThreadFocus();
+  }
+  function handleVisibilityChange() {
+    if (document.hidden) hub.clearThreadFocus();
+  }
+  $effect(() => {
+    window.addEventListener("blur", handleWindowBlur);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", handleWindowBlur);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   });
 
   $effect(() => {
@@ -826,7 +841,12 @@
         {/if}
         <div class="@container/thread-panes flex min-h-0 flex-1">
           <div class="flex min-h-0 min-w-0 flex-1 flex-col @min-[40rem]/thread-panes:flex-row">
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div
+              class="flex min-h-0 min-w-0 flex-1 flex-col"
+              role="presentation"
+              onpointerdown={() => hub.focusThread(machine.id, id)}
+              onfocusin={() => hub.focusThread(machine.id, id)}
+            >
               <Transcript
                 entries={transcriptEntries}
                 transcript={stream}
@@ -894,29 +914,35 @@
             {/if}
           </div>
         {/if}
-        <Composer
-          bind:this={composer}
-          {machine}
-          thread={displayed}
-          now={wall}
-          input={stream.input}
-          agent={view.agent ?? "/root"}
-          role={root?.role}
-          initial={firstInput}
-          oninitial={() => {
-            if (showingSide && oneOff)
-              oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });
-            else oninitial();
-          }}
-          oneOffOpen={!!oneOff}
-          inOneOff={showingSide}
-          ononeoff={openOneOff}
-          onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
-          asking={hasPrompts}
-          unavailable={stream.connection !== "open"
-            ? machine.error || machine.state.text
-            : undefined}
-        />
+        <div
+          role="presentation"
+          onpointerdown={() => hub.focusThread(machine.id, id)}
+          onfocusin={() => hub.focusThread(machine.id, id)}
+        >
+          <Composer
+            bind:this={composer}
+            {machine}
+            thread={displayed}
+            now={wall}
+            input={stream.input}
+            agent={view.agent ?? "/root"}
+            role={root?.role}
+            initial={firstInput}
+            oninitial={() => {
+              if (showingSide && oneOff)
+                oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });
+              else oninitial();
+            }}
+            oneOffOpen={!!oneOff}
+            inOneOff={showingSide}
+            ononeoff={openOneOff}
+            onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
+            asking={hasPrompts}
+            unavailable={stream.connection !== "open"
+              ? machine.error || machine.state.text
+              : undefined}
+          />
+        </div>
       </div>
 
       {#if panel}

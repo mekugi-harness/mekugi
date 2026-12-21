@@ -115,6 +115,7 @@ export type RemoteHumanMethod =
   | "thread/resume"
   | "thread/fork"
   | "thread/archive"
+  | "thread/delete"
   | "thread/unsubscribe"
   | "thread/name/set"
   | "thread/title/suggest"

@@ -49,6 +49,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Threads: Story = {};
+export const PinnedAndUnread: Story = {
+  args: {
+    pinnedIds: ["attention"],
+    unreadIds: ["working", "attention"],
+  },
+};
 export const AcrossMachines: Story = { args: { extraMachines: ["mac-mini"] } };
 export const Workspaces: Story = { args: { workspaceList: true } };
 export const WorkspacesWithWorktrees: Story = {

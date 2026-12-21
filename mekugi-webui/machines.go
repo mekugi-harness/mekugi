@@ -6,11 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 )
 
@@ -27,6 +24,9 @@ type Options struct {
 	// MachinesFile stores saved machines as private JSON on disk.
 	// When empty, machines are kept in memory for the lifetime of the handler.
 	MachinesFile string
+	// ThreadsFile stores server-side thread UI state (pin and read/unread state)
+	// as private JSON on disk. When empty, state is kept in memory for the lifetime of the handler.
+	ThreadsFile string
 }
 
 type machinesPayload struct {
@@ -34,154 +34,54 @@ type machinesPayload struct {
 }
 
 type machineStore struct {
-	mu       sync.Mutex
-	path     string
-	machines []Machine
+	store *collectionStore[Machine]
 }
 
 func newMachineStore(path string) *machineStore {
-	return &machineStore{path: path, machines: []Machine{}}
+	return &machineStore{
+		store: newCollectionStore(
+			path,
+			".machines-*.tmp",
+			func(data []byte) ([]Machine, error) {
+				var payload machinesPayload
+				if err := json.Unmarshal(data, &payload); err != nil {
+					return nil, err
+				}
+				return payload.Machines, nil
+			},
+			func(items []Machine) ([]byte, error) {
+				return json.Marshal(machinesPayload{Machines: items})
+			},
+		),
+	}
 }
 
 func (s *machineStore) list() ([]Machine, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.path == "" {
-		return slices.Clone(s.machines), nil
-	}
-	return s.readFileLocked()
+	return s.store.list()
 }
 
 func (s *machineStore) upsert(machine Machine) (Machine, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var current []Machine
-	if s.path != "" {
-		var err error
-		current, err = s.readFileLocked()
-		if err != nil {
-			return Machine{}, err
+	err := s.store.update(func(current []Machine) []Machine {
+		if index := slices.IndexFunc(current, func(item Machine) bool { return item.ID == machine.ID }); index >= 0 {
+			current[index] = machine
+			return current
 		}
-	} else {
-		current = slices.Clone(s.machines)
+		return append(current, machine)
+	})
+	if err != nil {
+		return Machine{}, err
 	}
-	if index := slices.IndexFunc(current, func(item Machine) bool { return item.ID == machine.ID }); index >= 0 {
-		current[index] = machine
-	} else {
-		current = append(current, machine)
-	}
-	if s.path != "" {
-		if err := s.writeFileLocked(current); err != nil {
-			return Machine{}, err
-		}
-	}
-	s.machines = current
 	return machine, nil
 }
 
 func (s *machineStore) delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var current []Machine
-	if s.path != "" {
-		var err error
-		current, err = s.readFileLocked()
-		if err != nil {
-			return err
-		}
-	} else {
-		current = slices.Clone(s.machines)
-	}
-	next := slices.DeleteFunc(current, func(item Machine) bool { return item.ID == id })
-	if s.path != "" {
-		if err := s.writeFileLocked(next); err != nil {
-			return err
-		}
-	}
-	s.machines = next
-	return nil
-}
-
-func (s *machineStore) readFileLocked() ([]Machine, error) {
-	data, err := os.ReadFile(s.path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []Machine{}, nil
-		}
-		return nil, err
-	}
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return []Machine{}, nil
-	}
-	var payload machinesPayload
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-	if payload.Machines == nil {
-		return []Machine{}, nil
-	}
-	return payload.Machines, nil
-}
-
-func (s *machineStore) writeFileLocked(machines []Machine) error {
-	if machines == nil {
-		machines = []Machine{}
-	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(machinesPayload{Machines: machines})
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".machines-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, s.path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return s.store.update(func(current []Machine) []Machine {
+		return slices.DeleteFunc(current, func(item Machine) bool { return item.ID == id })
+	})
 }
 
 func validMachineID(id string) bool {
-	if id == "" || id == "." || id == ".." || len(id) > 128 {
-		return false
-	}
-	for _, r := range id {
-		if r == '/' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
+	return validResourceID(id, 128)
 }
 
 func validateMachine(id string, raw Machine) (Machine, error) {
@@ -299,4 +199,3 @@ func (h assetHandler) serveMachines(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
-

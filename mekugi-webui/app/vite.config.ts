@@ -17,6 +17,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api/machines": process.env.MEKUGI_WEB_API ?? "http://127.0.0.1:7777",
+      "/api/threads/state": process.env.MEKUGI_WEB_API ?? "http://127.0.0.1:7777",
     },
   },
   // Syntax grammars are separate chunks loaded on first use; the largest (C++)

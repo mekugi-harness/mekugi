@@ -1,7 +1,7 @@
 <script lang="ts">
   import Sidebar from "../src/lib/Sidebar.svelte";
   import { provideSettings } from "../src/lib/Settings.svelte";
-  import { hub, Machine } from "../src/lib/hub.svelte";
+  import { hub, Machine, threadStateId, type ThreadCardState } from "../src/lib/hub.svelte";
   import type { Listed } from "../src/lib/protocol";
   import { view } from "../src/lib/view.svelte";
 
@@ -12,6 +12,8 @@
     selected,
     status,
     workspaceList = false,
+    pinnedIds = [],
+    unreadIds = [],
   }: {
     machine: string;
     extraMachines?: string[];
@@ -19,6 +21,8 @@
     selected: string;
     status: "ready" | "offline" | "loading" | "failed" | "unconfigured";
     workspaceList?: boolean;
+    pinnedIds?: string[];
+    unreadIds?: string[];
   } = $props();
 
   const noop = () => {};
@@ -45,11 +49,21 @@
       return extra;
     });
     hub.machines = status === "unconfigured" ? [] : [target, ...others];
+    hub.threadStates.clear();
+    for (const id of new Set([...pinnedIds, ...unreadIds])) {
+      hub.threadStates.set(threadStateId(target.id, id), {
+        machineId: target.id,
+        threadId: id,
+        ...(pinnedIds.includes(id) ? { pinned: true } : {}),
+        ...(unreadIds.includes(id) ? { unread: true } : {}),
+      });
+    }
     view.machine = workspaceList && others.length ? undefined : target.id;
     view.allMachines = !workspaceList && others.length > 0;
     view.session = workspaceList ? undefined : selected;
     return () => {
       hub.machines = [];
+      hub.threadStates.clear();
       view.allMachines = undefined;
       view.machine = view.session = undefined;
     };

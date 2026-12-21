@@ -20,12 +20,17 @@ func Handler() http.Handler {
 // NewHandler serves the page, bundled assets, and server-side machine storage.
 func NewHandler(opts Options) http.Handler {
 	assets, _ := fs.Sub(dist, "dist/app") // The literal path is always valid.
-	return assetHandler{assets: assets, machines: newMachineStore(opts.MachinesFile)}
+	return assetHandler{
+		assets:   assets,
+		machines: newMachineStore(opts.MachinesFile),
+		threads:  newThreadStateStore(opts.ThreadsFile),
+	}
 }
 
 type assetHandler struct {
 	assets   fs.FS
 	machines *machineStore
+	threads  *threadStateStore
 }
 
 // Explicit machines may use any HTTP(S)/WebSocket origin. Other resources stay
@@ -39,6 +44,10 @@ func (h assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.URL.Path == "/api/machines" || strings.HasPrefix(r.URL.Path, "/api/machines/") {
 		h.serveMachines(w, r)
+		return
+	}
+	if r.URL.Path == "/api/threads/state" || strings.HasPrefix(r.URL.Path, "/api/threads/state/") {
+		h.serveThreadStates(w, r)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")

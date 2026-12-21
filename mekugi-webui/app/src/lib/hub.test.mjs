@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 
 const serverRecords = new Map();
+const serverThreadStates = new Map();
+const threadStateRequests = [];
+let threadStateWriteBarrier;
 let rawServerPayload;
 let blockedRead = false;
 let blockedWrite = false;
@@ -50,12 +53,46 @@ globalThis.fetch = async (url, init = {}) => {
       return new Response(null, { status: 204 });
     }
   }
+  if (url === "/api/threads/state" && method === "GET") {
+    return new Response(JSON.stringify({ states: [...serverThreadStates.values()] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  if (typeof url === "string" && url.startsWith("/api/threads/state/")) {
+    const rest = url.slice("/api/threads/state/".length);
+    const slash = rest.indexOf("/");
+    const machineId = decodeURIComponent(rest.slice(0, slash));
+    const threadId = decodeURIComponent(rest.slice(slash + 1));
+    const key = machineId + "\u0000" + threadId;
+    if (threadStateWriteBarrier) await threadStateWriteBarrier();
+    if (method === "PUT") {
+      const patch = JSON.parse(init.body);
+      threadStateRequests.push({ method, key, patch });
+      const prev = serverThreadStates.get(key) ?? { machineId, threadId };
+      const merged = { ...prev, ...patch, machineId, threadId };
+      if (!merged.pinned && !merged.readAt && !merged.stateKey && !merged.unread) {
+        serverThreadStates.delete(key);
+      } else {
+        serverThreadStates.set(key, merged);
+      }
+      return new Response(JSON.stringify(merged), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (method === "DELETE") {
+      threadStateRequests.push({ method, key });
+      serverThreadStates.delete(key);
+      return new Response(null, { status: 204 });
+    }
+  }
   return new Response("Not found", { status: 404 });
 };
 globalThis.location = { hash: "", pathname: "/", search: "", protocol: "http:" };
 globalThis.history = { pushState: (_state, _title, url) => (location.hash = url) };
 globalThis.addEventListener = () => {};
-const { hub, Machine } = await import("./hub.svelte.ts");
+const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select } = await import("./view.svelte.ts");
 const { Connector } = await import("./transport.ts");
 const Hub = hub.constructor;
@@ -74,6 +111,9 @@ async function restore() {
 }
 beforeEach(() => {
   serverRecords.clear();
+  serverThreadStates.clear();
+  threadStateRequests.length = 0;
+  threadStateWriteBarrier = undefined;
   storageValues.clear();
   rawServerPayload = undefined;
   blockedRead = blockedWrite = false;
@@ -120,6 +160,107 @@ test("the sidebar follows every page of non-archived threads across providers an
   } finally {
     machine.close();
   }
+});
+
+test("thread read/unread patches preserve persisted pins and serialize per-thread writes", async () => {
+  const owner = await restore();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  owner.machines = [machine];
+  // Simulate a pin persisted by another tab that is not in local memory yet.
+  serverThreadStates.set("m1\u0000t1", { machineId: "m1", threadId: "t1", pinned: true });
+
+  await owner.markRead("m1", "t1", {
+    id: "t1",
+    title: "Pinned thread",
+    status: { running: false, text: "Idle" },
+    updated: 1_000,
+  });
+  assert.equal(threadStateRequests.length, 1);
+  assert.equal("pinned" in threadStateRequests[0].patch, false);
+  assert.equal(serverThreadStates.get("m1\u0000t1")?.pinned, true);
+
+  // Coalesce/serialize concurrent writes for the same thread key.
+  const firstGate = Promise.withResolvers();
+  let calls = 0;
+  threadStateWriteBarrier = async () => {
+    calls += 1;
+    if (calls === 1) await firstGate.promise;
+  };
+  const p1 = owner.togglePin("m1", "t2");
+  const p2 = owner.markUnread("m1", "t2");
+  const p3 = owner.markRead("m1", "t2", {
+    id: "t2",
+    title: "Queued thread",
+    status: { running: false, text: "Idle" },
+    updated: 2_000,
+  });
+  firstGate.resolve();
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(
+    {
+      pinned: serverThreadStates.get("m1\u0000t2")?.pinned,
+      unread: serverThreadStates.get("m1\u0000t2")?.unread,
+    },
+    { pinned: true, unread: false },
+  );
+});
+
+test("pinned threads sort ahead of newer unpinned threads", async () => {
+  const owner = await restore();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  machine.sessions = [
+    { id: "newer", title: "Newer", status: {}, updated: 5_000 },
+    { id: "older", title: "Older", status: {}, updated: 1_000 },
+  ];
+  owner.machines = [machine];
+  view.machine = "m1";
+  assert.deepEqual(
+    owner.threads.map((r) => r.thread.id),
+    ["newer", "older"],
+  );
+  await owner.togglePin("m1", "older");
+  assert.deepEqual(
+    owner.threads.map((r) => r.thread.id),
+    ["older", "newer"],
+  );
+});
+
+test("isThreadUnread flags explicit unread, newer updates, and status changes", () => {
+  const base = {
+    id: "t1",
+    title: "Task",
+    updated: 2000,
+    status: { running: false, text: "Idle" },
+  };
+  assert.equal(isThreadUnread(base, undefined), false);
+  assert.equal(
+    isThreadUnread(base, { machineId: "m1", threadId: "t1", readAt: 2000, stateKey: "idle" }),
+    false,
+  );
+  assert.equal(
+    isThreadUnread(base, { machineId: "m1", threadId: "t1", readAt: 1000, stateKey: "idle" }),
+    true,
+  );
+  assert.equal(
+    isThreadUnread(base, { machineId: "m1", threadId: "t1", readAt: 2000, stateKey: "running" }),
+    true,
+  );
+  assert.equal(
+    isThreadUnread(base, {
+      machineId: "m1",
+      threadId: "t1",
+      unread: true,
+      readAt: 5000,
+      stateKey: "idle",
+    }),
+    true,
+  );
+  assert.equal(threadStateKey({ status: { running: true, text: "Working" } }), "running");
+  assert.equal(
+    threadStateKey({ status: { running: true, text: "Waiting" }, waiting: 1 }),
+    "waiting",
+  );
+  assert.equal(threadStateKey({ status: { running: false, alert: true, text: "Error" } }), "alert");
 });
 
 test("All machines interleaves threads by last update and keeps duplicate IDs distinct", async () => {

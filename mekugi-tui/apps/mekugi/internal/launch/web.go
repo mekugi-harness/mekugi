@@ -19,7 +19,7 @@ func RunWeb(ctx context.Context, args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:7777", "HTTP listen address for browser assets")
-	machinesFile := flags.String("machines-file", "", "private JSON file for saved web UI machines")
+	machinesFile := flags.String("machines-file", "", "private JSON file for saved web UI machines (thread-state.json is stored beside it)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -46,7 +46,8 @@ func RunWeb(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mekugi web: cannot listen on the requested address")
 		return 1
 	}
-	server := &http.Server{Handler: webui.NewHandler(webui.Options{MachinesFile: *machinesFile}), ReadHeaderTimeout: 10 * time.Second}
+	threadsFile := filepath.Join(filepath.Dir(*machinesFile), "thread-state.json")
+	server := &http.Server{Handler: webui.NewHandler(webui.Options{MachinesFile: *machinesFile, ThreadsFile: threadsFile}), ReadHeaderTimeout: 10 * time.Second}
 	defer server.Close()
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()

@@ -62,6 +62,41 @@ test("thread cards keep one current destination, full identity and activity on i
   expect(offline).not.toContain("Updated ");
 });
 
+test("thread cards expose tridot quick actions outside the link and render unread/pinned states", () => {
+  const thread = {
+    id: "id",
+    title: "Recover VM 102 from I/O error",
+    workspace: "/home/yusing/projects/seeuu",
+    updated: now - 3_600_000,
+    status: { running: false, text: "Idle" },
+  };
+  const html = render(ThreadCard, {
+    props: {
+      thread,
+      project: "seeuu",
+      machine: "arch-dev",
+      current: false,
+      href: "#thread=id",
+      now,
+      pinned: true,
+      unread: true,
+      onnavigate() {},
+      onpin() {},
+      onarchive() {},
+      ondelete() {},
+    },
+  }).body;
+  expect(html.match(/<a\b/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="Thread actions for Recover VM 102 from I/O error"');
+  expect(html).toContain('aria-label="Unread"');
+  expect(html).toContain('data-pinned="true"');
+  expect(html).toContain('data-unread="true"');
+  expect(html).toContain("1h");
+  const links = html.match(/<a\b[\s\S]*?<\/a>/g) ?? [];
+  expect(links).toHaveLength(1);
+  expect(links[0]).not.toContain('aria-label="Thread actions for Recover VM 102 from I/O error"');
+});
+
 test("parseWorktree extracts parent workspace and relative worktree name", () => {
   expect(parseWorktree("/home/yusing/projects/mekugi/.worktrees/plane-1023")).toEqual({
     parent: "/home/yusing/projects/mekugi",
