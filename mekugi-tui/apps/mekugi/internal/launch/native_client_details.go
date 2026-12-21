@@ -34,7 +34,7 @@ func (c *nativeClient) buildTranscriptDetailRequest(view *activityui.View, threa
 		if last && target.LastSnippet != (activityui.Snippet{}) {
 			snippet, detail = target.LastSnippet, target.LastDetail
 		}
-		request.Source, request.Path = detail.Source, snippet.Path
+		request.Source, request.Path, request.ReadPath = detail.Source, snippet.Path, detail.ReadPath
 		request.Edit = snippet.Block == activityui.EditNavigationSnippet
 		request.Operation, request.Output, request.Sources = detail.Operation, detail.Output, detail.Sources
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -152,8 +153,12 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 	var selectedPage sessionpresentation.DetailItem
 	for i, page := range pages {
 		page.CombinedOutput = combinedRun || page.BatchExit
-		page.Targets = c.resolveCommandTargetsLocked(page.Value)
 		rec := c.findRecordBySeqLocked(threadID, page.Source)
+		// Code Mode records successful fs.readFile calls as path-only receipts.
+		// Ordinary reads with retained output keep their historical bytes.
+		localRead := !combinedRun && page.Verb == "Read" && page.Output == 0 && rec != nil &&
+			strings.HasPrefix(rec.id, "code-mode-read:")
+		page.Targets = c.resolveCommandTargetsLocked(page.Value, localRead)
 		var outVer uint64
 		retained := false
 		outputLive := false
@@ -174,6 +179,30 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 			Retained:      retained,
 			PatchPending:  page.CaptureID != "" && page.Code == "",
 			OutputLive:    outputLive,
+		}
+		if localRead && len(page.Targets) > 0 {
+			for j, target := range page.Targets {
+				file := item
+				if j > 0 {
+					file.ID += "/read" + strconv.Itoa(j+1)
+				}
+				file.LocalRead = true
+				file.Path, file.SyntaxPath = target.Label, target.Path
+				file.Code, file.DetailCode = "", ""
+				file.Reads = []activityfeed.Read{{Path: target.Label}}
+				file.Targets = nil
+				if target.SavedDiff {
+					target.Preview = false
+					file.Targets = []activity.DetailTargetAction{target}
+				}
+				items = append(items, file)
+				if (i == 0 || page.Source == req.Source) && j == 0 ||
+					page.Source == req.Source && req.ReadPath == target.Label {
+					// Keep the explicitly selected file when a receipt has multiple tabs.
+					selected, selectedRec, selectedPage = file.ID, rec, file
+				}
+			}
+			continue
 		}
 		items = append(items, item)
 		if i == 0 ||
@@ -428,7 +457,7 @@ func (c *directNativeConnection) hasSavedDiffPathLocked(absPath string) bool {
 	return false
 }
 
-func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value) []activity.DetailTargetAction {
+func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value, localRead bool) []activity.DetailTargetAction {
 	if val.Verb == "Skill" {
 		return nil
 	}
@@ -456,11 +485,14 @@ func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value)
 			resolved = filepath.Join(baseDir, resolved)
 		}
 		resolved = filepath.Clean(resolved)
-		info, err := os.Stat(resolved)
-		preview := err == nil && info.Mode().IsRegular()
 		savedDiff := c.hasSavedDiffPathLocked(resolved)
-		if !preview && !savedDiff {
-			return
+		var preview bool
+		if !localRead {
+			info, err := os.Stat(resolved)
+			preview = err == nil && info.Mode().IsRegular()
+			if !preview && !savedDiff {
+				return
+			}
 		}
 		var ranges []string
 		for _, r := range rawRanges {
@@ -468,7 +500,10 @@ func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value)
 				ranges = append(ranges, r)
 			}
 		}
-		label := pathdisplay.ForWorkspace(c.workspace, resolved)
+		label := rawPath
+		if !localRead {
+			label = pathdisplay.ForWorkspace(c.workspace, resolved)
+		}
 		actions = mergeDetailTargetActions(actions, []activity.DetailTargetAction{{
 			Label:     label,
 			Path:      resolved,
@@ -666,14 +701,14 @@ func (c *directNativeConnection) refreshCommandDetailsLocked(rec *directItemReco
 	}
 	details := *c.details
 	for i, page := range details.View.Pages {
-		if page.Source != rec.seq || page.Operation != result.Operation {
+		if page.LocalRead || page.Source != rec.seq || page.Operation != result.Operation {
 			continue
 		}
 		details.View.Pages = slices.Clone(details.View.Pages)
 		prev := page.Value
 		page.Value = result
 		if !sameCommandTargetInputs(prev, result) {
-			page.Targets = c.resolveCommandTargetsLocked(result)
+			page.Targets = c.resolveCommandTargetsLocked(result, false)
 		}
 		page.OutputVersion = rec.entry.Revision
 		page.Retained = rec.output != ""
@@ -751,6 +786,31 @@ func (c *directNativeConnection) handleDetailOutput(ctx context.Context, req ses
 	for index, p := range c.details.View.Pages {
 		if p.ID != req.Page || p.OutputVersion != req.Version {
 			continue
+		}
+		if p.LocalRead {
+			c.mu.Unlock()
+			source, raster, err := readDetailFile(ctx, p.SyntaxPath)
+			c.mu.Lock()
+			if ctx.Err() != nil || c.details == nil || c.details.View.ID != req.ID {
+				return
+			}
+			output := &sessionpresentation.DetailOutput{
+				DetailOutputRequest: req,
+				View:                activityfeed.OutputView{Done: true},
+			}
+			switch {
+			case err != nil:
+				output.Notice = "Current file unavailable: " + err.Error()
+			case raster:
+				output.Notice = "Current file is not text."
+			default:
+				output.View.Lines = strings.Split(textsanitize.Safe(source, false), "\n")
+			}
+			details := *c.details
+			details.Output = output
+			c.details = &details
+			c.publishLocked()
+			return
 		}
 		var rec *directItemRecord
 		if p.Process != nil {

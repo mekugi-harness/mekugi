@@ -2786,6 +2786,23 @@
         ]
       },
       {
+        "id": "native-read-event-contents",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-read-event-contents.txt",
+        "snapshotHash": "8e0873eb9316bc8304d7df05a589c6d07358f2eb9736a121be313eb45823a288",
+        "fixture": "TestUISnapshotNativeReadEventContents",
+        "columns": 90,
+        "rows": [
+          "\u001b[1G\u001b[0m                                                                                          \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0mCurrent file contents\u001b[0m                                                                   \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m\u001b[0m                                                                                        \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m\u001b[2m1 │\u001b[22m \u001b[35mconst\u001b[39m current = \u001b[33m2\u001b[39m;\u001b[0m                                                                  \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m\u001b[2m2 │\u001b[22m \u001b[35mexport\u001b[39m { current };\u001b[0m                                                                 \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m\u001b[2m3 │\u001b[22m \u001b[0m                                                                                    \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[2m↑↓ PgUp/PgDn g/G scroll · ←/→ event · / find · y copy · esc close\u001b[22m\u001b[0m                       \u001b[0m"
+        ]
+      },
+      {
         "id": "native-read-only-admission",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-read-only-admission.txt",

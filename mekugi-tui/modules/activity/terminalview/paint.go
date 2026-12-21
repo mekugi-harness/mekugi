@@ -758,6 +758,7 @@ type readHit struct {
 	start, end, index int
 	source            uint64
 	operation, output int
+	path              string
 }
 
 func (l *readLayout) row(s Snippet, row, indent int) Snippet {
@@ -783,6 +784,7 @@ func (s Snippet) AtColumn(column int, detail DetailSelection) (Snippet, DetailSe
 		if column >= hit.start && column < hit.end {
 			s.read = hit.index
 			detail.Source, detail.Operation, detail.Output = hit.source, hit.operation, hit.output
+			detail.ReadPath = hit.path
 			return s.eventSnippet(), detail
 		}
 	}
@@ -823,6 +825,7 @@ func (p *Painter) readRows(block Block, width int) []string {
 				hit = readHit{source: block.Source, operation: block.Operation, output: block.Output}
 			}
 			hit.start, hit.end, hit.index = column, column+ansi.StringWidth(item), i+1
+			hit.path = block.Reads[i].Path
 			hits[i] = hit
 			if !wrapped {
 				column = hit.end + gap

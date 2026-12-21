@@ -29,6 +29,7 @@ type DetailSelection struct {
 	Source            uint64
 	Operation, Output int
 	Sources           []uint64
+	ReadPath          string
 }
 
 type detailEventKey struct {

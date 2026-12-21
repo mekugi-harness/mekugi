@@ -17,6 +17,7 @@ type DetailItem struct {
 	OutputVersion        uint64
 	Retained, OutputLive bool
 	PatchPending         bool `json:",omitempty"`
+	LocalRead            bool `json:",omitempty"` // SyntaxPath supplies current text, not retained output.
 }
 
 type DetailView struct {
@@ -34,7 +35,8 @@ type DetailOutputRequest struct {
 
 type DetailOutput struct {
 	DetailOutputRequest
-	InlineImage string `json:"-"` // Event-owned base64 raster data, never a path.
+	Notice      string `json:",omitempty"` // Why current file content is unavailable.
+	InlineImage string `json:"-"`          // Event-owned base64 raster data, never a path.
 	View        feed.OutputView
 }
 

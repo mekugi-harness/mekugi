@@ -134,19 +134,19 @@ type NativePreferenceUpdate struct {
 // NativeSessionFacts are detached values from the invocation's existing history,
 // preference, notification and accounting owners. Clients retain no new ledger.
 type NativeSessionFacts struct {
-	History            []composer.HistoryEntry
-	HistoryRevision    uint64
-	SideHistory        []composer.HistoryEntry
-	SideHistoryThread  string
-	Preferences        jsontext.Value `json:"preferences,omitzero"`
-	Usage              NativeUsage
-	DebugDirectory     string
-	Diagnostics        string
-	Archived           bool
-	Notifications      NativeNotificationSettings
-	PredictionTurn     string
-	ActionRequired     bool
-	Busy               bool
+	History           []composer.HistoryEntry
+	HistoryRevision   uint64
+	SideHistory       []composer.HistoryEntry
+	SideHistoryThread string
+	Preferences       jsontext.Value `json:"preferences,omitzero"`
+	Usage             NativeUsage
+	DebugDirectory    string
+	Diagnostics       string
+	Archived          bool
+	Notifications     NativeNotificationSettings
+	PredictionTurn    string
+	ActionRequired    bool
+	Busy              bool
 }
 
 type NativeUsage struct {
@@ -202,7 +202,8 @@ type NativeDetailRequest struct {
 	Operation    int `json:",omitzero"`
 	Sources      []uint64
 	Agent        bool
-	Edit         bool `json:",omitzero"`
+	Edit         bool   `json:",omitzero"`
+	ReadPath     string `json:",omitzero"`
 	Path, Caller string
 }
 

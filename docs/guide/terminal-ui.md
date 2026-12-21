@@ -233,6 +233,8 @@ missing, the dialog reports it without reading the current file.
 
 In a grouped `Read`, hover a file to underline its line count. Click the
 file to open its output in Details. The other reads stay available as tabs.
+Code Mode `fs.readFile` events open the current file contents directly;
+shell reads with recorded output show the original output instead.
 
 Click output/errors/excerpts for retained content; `Ctrl-B !` opens the newest error.
 Command output links in replies open the output sheet. Links to retained lines

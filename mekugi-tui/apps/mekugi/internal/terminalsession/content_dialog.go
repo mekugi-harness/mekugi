@@ -237,6 +237,15 @@ func (d *ContentDialog) Layout(width int) {
 	if d.File != nil && d.File != d.laidKey.file {
 		d.RevealLine(d.File.First)
 	}
+	if page.LocalRead {
+		page.Body = "Loading current file…"
+		if output != nil {
+			page.Body = "Current file contents"
+			if d.Output.Notice != "" {
+				page.Kind, page.Body = "error", d.Output.Notice
+			}
+		}
+	}
 	document := d.View.Painter.DetailDocument(page.DetailPage, output, d.File, width, selectedTarget)
 	if key.runRange.Available {
 		for i := range document.Lines {
