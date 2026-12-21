@@ -361,7 +361,7 @@ terminal-story-frames mode='check':
     target=mekugi-webui/app/stories/terminal
     bun run "$target/collect.mjs" "$export_dir/raw" "$export_dir/expected/catalog.json"
     changed=0
-    for file in catalog.json shell-dark.json shell-light.json shell-terminal.json; do
+    for file in catalog.json shell-dark.json shell-light.json shell-terminal.json image-preview.json; do
         if [ "$mode" = update ]; then
             cp "$export_dir/expected/$file" "$target/$file"
         elif ! cmp -s "$export_dir/expected/$file" "$target/$file"; then

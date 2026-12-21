@@ -1,5 +1,19 @@
 <script lang="ts" module>
-  export type TerminalFrameData = { columns: number; rows: readonly string[] };
+  export type TerminalImagePlacement = {
+    x: number;
+    y: number;
+    columns: number;
+    rows: number;
+    dataUrl: string;
+    alt?: string;
+    pixelWidth?: number;
+    pixelHeight?: number;
+  };
+  export type TerminalFrameData = {
+    columns: number;
+    rows: readonly string[];
+    images?: readonly TerminalImagePlacement[];
+  };
 </script>
 
 <script lang="ts">
@@ -16,6 +30,7 @@
   let host = $state<HTMLDivElement>();
   let renderedText = $state<string>();
   let panelWidth = $state(0);
+  let screenBox = $state<{ left: number; top: number; cellW: number; cellH: number }>();
   const fontSize = $derived(
     panelWidth
       ? Math.max(10, Math.min(14, Math.floor((panelWidth - 24) / (frame.columns * 0.6))))
@@ -31,6 +46,7 @@
     let disposed = false;
     let terminal: Terminal | undefined;
     renderedText = undefined;
+    screenBox = undefined;
     void document.fonts.load(size + 'px "JetBrains Mono Variable"').then(() => {
       if (disposed) return;
       terminal = new Terminal({
@@ -55,6 +71,23 @@
           renderedText = Array.from({ length: rows.length }, (_, index) =>
             screen.getLine(index)?.translateToString(true),
           ).join("\n");
+          const screenEl = surface.querySelector<HTMLElement>(".xterm-screen");
+          if (
+            frame.images?.length &&
+            screenEl &&
+            surface.parentElement &&
+            columns > 0 &&
+            rows.length > 0
+          ) {
+            const containerRect = surface.parentElement.getBoundingClientRect();
+            const screenRect = screenEl.getBoundingClientRect();
+            screenBox = {
+              left: screenRect.left - containerRect.left,
+              top: screenRect.top - containerRect.top,
+              cellW: screenRect.width / columns,
+              cellH: screenRect.height / rows.length,
+            };
+          }
         },
       );
     });
@@ -70,7 +103,23 @@
   class:terminal-light={theme === "light"}
   bind:clientWidth={panelWidth}
 >
-  <div class="min-w-max p-3" bind:this={host} aria-hidden="true" inert></div>
+  <div class="relative min-w-max p-3">
+    <div bind:this={host} aria-hidden="true" inert></div>
+    {#if screenBox && frame.images?.length}
+      {#each frame.images as img, i (img.x + "-" + img.y + "-" + i)}
+        <img
+          src={img.dataUrl}
+          alt={img.alt ?? "Terminal inline image"}
+          data-terminal-image="true"
+          class="pointer-events-none absolute select-none object-contain"
+          style:left={screenBox.left + img.x * screenBox.cellW + "px"}
+          style:top={screenBox.top + img.y * screenBox.cellH + "px"}
+          style:width={img.columns * screenBox.cellW + "px"}
+          style:height={img.rows * screenBox.cellH + "px"}
+        />
+      {/each}
+    {/if}
+  </div>
   {#if renderedText !== undefined}
     <pre class="sr-only" aria-label="Terminal frame output">{renderedText}</pre>
   {/if}

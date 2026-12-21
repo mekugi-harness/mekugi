@@ -2,6 +2,8 @@
   import TerminalFrame from "./TerminalFrame.svelte";
   import catalog from "./terminal/catalog.json";
 
+  import imagePreview from "./terminal/image-preview.json";
+
   let { area, fixture }: { area: string; fixture?: string } = $props();
   let local = $state<string>();
   const group = $derived(catalog.find((entry) => entry.id === area));
@@ -38,7 +40,14 @@
       </p>
       {#key frame.id}
         <TerminalFrame
-          frame={{ columns: frame.columns, rows: frame.rows }}
+          frame={{
+            columns: frame.columns,
+            rows: frame.rows,
+            images:
+              frame.snapshotHash === imagePreview.snapshotHash
+                ? imagePreview.frames.find((entry) => entry.id === "native-hidpi")?.images
+                : undefined,
+          }}
           theme={frame.theme === "light" ? "light" : "dark"}
         />
       {/key}
