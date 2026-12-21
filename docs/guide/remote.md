@@ -90,11 +90,18 @@ a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
 With multiple machines, **All machines** shows threads from every machine
-by last update, newest first. The first option in the sidebar’s machine
-menu shows the total number configured. Opening a thread keeps the
-combined list.
+with pinned threads first. Each group shows the newest updates first.
+The first option in the sidebar’s machine menu shows the total number
+configured. Opening a thread keeps the combined list.
 Choose a machine when starting a new thread or use the footer to narrow
 the list to one machine.
+
+Use the menu next to a thread’s age to pin, unpin, archive or delete it.
+Deletion requires confirmation and includes spawned child threads.
+A dot marks unread activity. Open the thread or interact with its
+transcript or composer to clear it. The Web UI host saves pins and read
+status in `thread-state.json` beside the machines file. Reserve that name
+for thread state when choosing a custom machines file.
 
 Select a workspace to include worktrees under `.worktrees/`,
 `.claude/worktrees/`, `.codex/worktrees/`, and `.git/worktrees/`. Expand

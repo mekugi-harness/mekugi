@@ -1,5 +1,5 @@
 {
-  "source": "de2092fffbf57463ee0d7eb98bec14f4b8d0dc91830f483300171a80b9704536",
+  "source": "c455ef68eda314f202a0dd34bd1db14bbb18b4170791b02a9a7cba8e3d9f06cb",
   "storyIndex": "0e976653ac106e3261d2951c667952e291722885eeb7ba2d7adf5d5456dd17e3",
   "styles": {
     "assets/CoverageChanges-CXlSgbaL.css": "0ba103b4e5b640abc00408c1387038193f3d17f3bb60074029b298ea2da07207",
@@ -10,10 +10,10 @@
     "assets/Prompt-JKDIkl2L.css": "dcdef710ea6c7b34ec141f8057e5057bdabbf7324ed66c7e341757b0db6c12aa",
     "assets/Settings-DjjGZ_yP.css": "df68a69547576165fd33232eeeec62014daef12aae900a01cc3330ed4dd8498d",
     "assets/ShellComposerComparison-CXo_otw-.css": "393d60030f88398492bcf796e89ff0601e10644103d09bb2352b2ff4c5dd71c4",
-    "assets/Sidebar-B7Ef3Nuo.css": "b972eb015db0bbb47555063fb1169e4791f875029b715125a90a5133e49dcd15",
+    "assets/Sidebar-_-w2cNRQ.css": "6e526c610719ef7b9b2b88aa9dabc7de9c86612e55e53027f9dcbd5bfffc221c",
     "assets/TerminalFrame-CfCV6y_q.css": "78c200b5bad5f79e0fd54184cb176362c14742c0c26f966a1f1c109509506984",
     "assets/Transcript-DdJSggx1.css": "a95b51559806cbfbacb51ddcbb282c5bb211bb3f5e8aad58c5cb7bf64e55a72b",
-    "assets/iframe-C5-3cQxs.css": "29941e1b98b935d6c9dfed3e60662458ad69e179294e111b995654b3bfdd1e49",
+    "assets/iframe-CV1rSaCk.css": "d2cda66acbc300500c07d2807a864775c7dd0e03e31c95f75face984fef36409",
     "assets/select-CV-KWLNP.css": "77781424ad291ef2757fa6622f6989e009af29438d4463c36d053f51d5996ecf"
   },
   "ids": [
@@ -1371,20 +1371,20 @@
       "phone": "c38318c5ca8e4e4e904340f775034b1313a7615f5b743e6509b4816d53187f2e"
     },
     "workspace-sidebar--across-machines": {
-      "desktop": "ad8131bd07ad6e264fbd5a338b9ba85c06c90f36e4e8fff9dd5d817c5485043f",
-      "phone": "f785539c215eac60c7aaf35ba29c73483a0d56b9df558f35471723d36461df66"
+      "desktop": "3c56e9a567dd5b211d0d9983fe1d2fb92f5dfaa423d20dece193a749c70d5449",
+      "phone": "d0c630f1e76528c516d705b74e17b4bcecd123a57ed7e057d9192335f660b369"
     },
     "workspace-sidebar--empty": {
       "desktop": "6687be9b0c90dd1d38d95e848995870adc9b19d55142dc65a2f9e7d523babd02",
       "phone": "76c537df7ae2688b2a62557d3c046c433a4e0f2bef057b5bb19ee5b04daa635c"
     },
     "workspace-sidebar--last-known": {
-      "desktop": "a02e8e88ac46b26fa9b6859a247c4a5a8c3b7b36c767bc50dbfa39d950c144b4",
-      "phone": "b063d5cc2f7a77e555ae54469626dee545efcc87cfa181b0c1c27ba272d55eb7"
+      "desktop": "c3469773598442c1a95318319d2429abd06397b7196d731b8f80d4264328a3ba",
+      "phone": "3d48826af9a68cf88ffc7c224d0a90e0fca7d60290958009d175ca7001ed1738"
     },
     "workspace-sidebar--list-failed": {
-      "desktop": "45d2ae92a88b69e48ae1347d8ba524b8a708024a000dc7400319d3f23ee32463",
-      "phone": "3bdaeb409e90471d591a6dd40ef2e7efce842c61163caca1d2d93e8c4a997f17"
+      "desktop": "afabfb70defb1b8bf6ff62752bcaea6d9e3f362f1ed867ac797d1a2e84893b7a",
+      "phone": "b24902e2b3de20cf467ce0a9a1fa934b52a1d5965674cbbdaf0662b5266436cc"
     },
     "workspace-sidebar--loading": {
       "desktop": "93812793d47461c65ec7dc46469a8d36d834086fb0f0537694d9b1fe0a5ae1cd",
@@ -1395,12 +1395,12 @@
       "phone": "91362e4d46abc4c715d6c0e9ecc3cb3dc71b15bf88cf79a972576ddfaec8c88d"
     },
     "workspace-sidebar--pinned-and-unread": {
-      "desktop": "356a14b1908d68eea3942b0e9b9a96d1e42a56ec13f1dba78c16168424ff9dda",
-      "phone": "446f7b2fa47104ffaff2558f42176d10f14dd88f48926a125257188dba5eb24a"
+      "desktop": "f26bd27f12d61863bd93106ba281958ce90fa6c03a74ee2599371b0712b79c47",
+      "phone": "e596d798741ea8bc1323fa0ff2a8e272bfe190524ffcd98098647a58a59cf5d7"
     },
     "workspace-sidebar--threads": {
-      "desktop": "c06d293fc6c2b166a62c05f9457dee11d099da69052555c1f0bf39e6271689bd",
-      "phone": "a5ca19942957b0f38092368dd3bfc52db08a67f7422a5d99ab5b78add9a401f7"
+      "desktop": "3d32b01f5c22f05dd7c4f7c1d2edf6519ea966750278607f8acb34343569ff4c",
+      "phone": "77f69b393064a44a116f59cde6c7118fd57b0e820d9f3eb6d5989208eb190219"
     },
     "workspace-sidebar--workspaces": {
       "desktop": "389a2bdfe619f6f7ed61d89d73fc22ad75b0871e9d02dc0d668acb420e3c0f49",

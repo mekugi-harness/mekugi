@@ -91,6 +91,7 @@
           current: view.machine === machine.id && view.session === s.id,
           run: () => {
             select(machine.id, s.id);
+            hub.focusThread(machine.id, s.id, s);
             onclose();
           },
         });

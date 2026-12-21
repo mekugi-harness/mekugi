@@ -267,6 +267,16 @@
             <a
               class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
               href={owner.connection === "open" ? hub.threadLink(row) : undefined}
+              onclick={(event) => {
+                if (
+                  owner.connection === "open" &&
+                  !event.metaKey &&
+                  !event.ctrlKey &&
+                  !event.shiftKey &&
+                  !event.altKey
+                )
+                  hub.focusThread(owner.id, thread.id, thread);
+              }}
               title={[name, thread.workspace, statusLabel].filter(Boolean).join("\n")}
             >
               <span

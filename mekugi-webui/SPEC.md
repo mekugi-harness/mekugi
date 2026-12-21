@@ -40,7 +40,11 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all standalone threads. Both scopes show the latest updates first.
+  to all standalone threads. Both scopes show pinned threads first and
+  order each group by latest update. A sidebar dot marks unread activity.
+  Existing threads without read history start clear. Opening a thread
+  from the list or switcher, or interacting with its transcript or composer,
+  acknowledges activity while the page has focus.
   Opening a thread preserves the selected scope. In All machines, New thread
   uses the current or last selected machine, even when offline. Without a
   saved selection, it uses the first connected machine or the first configured

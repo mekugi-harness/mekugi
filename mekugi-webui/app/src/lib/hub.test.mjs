@@ -65,6 +65,7 @@ globalThis.fetch = async (url, init = {}) => {
     const machineId = decodeURIComponent(rest.slice(0, slash));
     const threadId = decodeURIComponent(rest.slice(slash + 1));
     const key = machineId + "\u0000" + threadId;
+    if (blockedWrite) return new Response(null, { status: 500 });
     if (threadStateWriteBarrier) await threadStateWriteBarrier();
     if (method === "PUT") {
       const patch = JSON.parse(init.body);
@@ -178,6 +179,7 @@ test("thread read/unread patches preserve persisted pins and serialize per-threa
   assert.equal(threadStateRequests.length, 1);
   assert.equal("pinned" in threadStateRequests[0].patch, false);
   assert.equal(serverThreadStates.get("m1\u0000t1")?.pinned, true);
+  assert.equal(owner.isPinned("m1", "t1"), true);
 
   // Coalesce/serialize concurrent writes for the same thread key.
   const firstGate = Promise.withResolvers();
@@ -203,6 +205,25 @@ test("thread read/unread patches preserve persisted pins and serialize per-threa
     },
     { pinned: true, unread: false },
   );
+});
+
+test("read status survives a reload and detects newer machine activity despite browser clock skew", async () => {
+  const owner = await restore();
+  const listing = { id: "t", updated: 2000, status: {} };
+  await owner.markRead("m", "t", listing);
+  const restored = await restore();
+  assert.equal(restored.isUnread("m", listing), false);
+  assert.equal(restored.isUnread("m", { ...listing, updated: 3000 }), true);
+  assert.equal(restored.isUnread("other", listing), false);
+});
+
+test("failed pin writes restore the previous pin and surface a storage warning", async () => {
+  const owner = await restore();
+  await owner.togglePin("m", "t");
+  blockedWrite = true;
+  await owner.togglePin("m", "t");
+  assert.equal(owner.isPinned("m", "t"), true);
+  assert.match(owner.threadStorageError, /could not be saved/);
 });
 
 test("pinned threads sort ahead of newer unpinned threads", async () => {

@@ -11,6 +11,15 @@ across coordinated updates while preserving those requirements.
   `/api/machines` (`GET`, `PUT /api/machines/{id}`, `DELETE /api/machines/{id}`,
   `Cache-Control: no-store`). It never proxies machine APIs or runs sessions. Index and manifest
   revalidate; hashed assets cache indefinitely.
+- **Thread cards** store pins and read status in private
+  `thread-state.json` beside the machines file. `GET /api/threads/state`
+  lists saved states. `PUT /api/threads/state/{machineId}/{threadId}`
+  merges supplied fields and returns the saved state. Reads store the
+  machine’s last update in `readUpdatedAt` separately from the browser’s
+  `readAt`, both in Unix milliseconds. Background unread patches include
+  `expectedReadAt` so a later read wins. Pins merge
+  independently. `DELETE` on the same path clears the state. Responses
+  use `Cache-Control: no-store`.
 - **CSP & untrusted content**: responses forbid framing, plugins, and base-URL changes, restrict
   scripts/styles to bundled assets (+ inline styles), and permit connections only to explicitly
   selected WS(S) connectors. Markdown raw HTML and unsafe schemes stay inert; remote Markdown

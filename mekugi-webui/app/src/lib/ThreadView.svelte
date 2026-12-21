@@ -109,13 +109,22 @@
   function handleWindowBlur() {
     hub.clearThreadFocus();
   }
+  function trackFocus(event: Event) {
+    if (event.target instanceof Element && event.target.closest("[data-thread-reader]")) {
+      if (!showingSide) hub.focusThread(machine.id, id);
+    } else hub.clearThreadFocus();
+  }
   function handleVisibilityChange() {
     if (document.hidden) hub.clearThreadFocus();
   }
   $effect(() => {
+    document.addEventListener("pointerdown", trackFocus, true);
+    document.addEventListener("focusin", trackFocus, true);
     window.addEventListener("blur", handleWindowBlur);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      document.removeEventListener("pointerdown", trackFocus, true);
+      document.removeEventListener("focusin", trackFocus, true);
       window.removeEventListener("blur", handleWindowBlur);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
@@ -140,6 +149,7 @@
       forking = false;
     });
     return () => {
+      hub.clearThreadFocus(owner.id, main);
       streams.release(thread, owner);
       semantic.release(thread, owner);
     };
@@ -841,12 +851,7 @@
         {/if}
         <div class="@container/thread-panes flex min-h-0 flex-1">
           <div class="flex min-h-0 min-w-0 flex-1 flex-col @min-[40rem]/thread-panes:flex-row">
-            <div
-              class="flex min-h-0 min-w-0 flex-1 flex-col"
-              role="presentation"
-              onpointerdown={() => hub.focusThread(machine.id, id)}
-              onfocusin={() => hub.focusThread(machine.id, id)}
-            >
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-reader>
               <Transcript
                 entries={transcriptEntries}
                 transcript={stream}
@@ -914,11 +919,7 @@
             {/if}
           </div>
         {/if}
-        <div
-          role="presentation"
-          onpointerdown={() => hub.focusThread(machine.id, id)}
-          onfocusin={() => hub.focusThread(machine.id, id)}
-        >
+        <div data-thread-reader>
           <Composer
             bind:this={composer}
             {machine}

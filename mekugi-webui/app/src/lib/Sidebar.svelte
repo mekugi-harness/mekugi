@@ -6,7 +6,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { hub, type Machine } from "./hub.svelte";
   import type { Listed } from "./protocol";
-  import { projectLabels, workspaceGroups } from "./listings";
+  import { projectLabels, threadName, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
@@ -177,7 +177,7 @@
                 pinned={hub.isPinned(owner.id, thread.id)}
                 unread={hub.isUnread(owner.id, thread)}
                 onnavigate={() => {
-                  hub.focusThread(owner.id, thread.id);
+                  hub.focusThread(owner.id, thread.id, thread);
                   onnavigate();
                 }}
                 onpin={() => void hub.togglePin(owner.id, thread.id)}
@@ -199,9 +199,6 @@
             </li>
           {/each}
         </ul>
-        {#if actionError}
-          <p role="status" class="mt-1 px-2.5 text-small text-negative">{actionError}</p>
-        {/if}
       {:else if workspaces.length}
         <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button
@@ -336,6 +333,12 @@
       onclick={(event) => onmachines(event.currentTarget)}
     />
   </div>
+  {#if actionError}
+    <p role="alert" class="px-2.5 py-1 text-small text-negative">{actionError}</p>
+  {/if}
+  {#if hub.threadStorageError}
+    <p role="alert" class="px-2.5 py-1 text-small text-negative">{hub.threadStorageError}</p>
+  {/if}
   {#if appearance.storageError}<p role="status" class="py-1 px-2.5 text-small text-muted">
       {appearance.storageError}
     </p>{/if}
@@ -348,7 +351,7 @@
       if (!pendingDelete?.pending) pendingDelete = undefined;
     }}
   >
-    <p class="mb-2 font-medium wrap-anywhere">{pendingDelete.thread.title}</p>
+    <p class="mb-2 font-medium wrap-anywhere">{threadName(pendingDelete.thread)}</p>
     <p>
       This permanently deletes this thread and any spawned child threads or subagents. This cannot
       be undone.

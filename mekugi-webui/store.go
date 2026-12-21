@@ -91,9 +91,6 @@ func (s *collectionStore[T]) readFileLocked() ([]T, error) {
 }
 
 func (s *collectionStore[T]) writeFileLocked(items []T) error {
-	if items == nil {
-		items = []T{}
-	}
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

@@ -11,12 +11,13 @@ import (
 
 // ThreadState describes server-side web UI state for a thread on a machine.
 type ThreadState struct {
-	MachineID string `json:"machineId"`
-	ThreadID  string `json:"threadId"`
-	Pinned    bool   `json:"pinned,omitempty"`
-	ReadAt    int64  `json:"readAt,omitempty"`
-	StateKey  string `json:"stateKey,omitempty"`
-	Unread    bool   `json:"unread,omitempty"`
+	MachineID     string `json:"machineId"`
+	ThreadID      string `json:"threadId"`
+	Pinned        bool   `json:"pinned,omitempty"`
+	ReadUpdatedAt *int64 `json:"readUpdatedAt,omitempty"`
+	ReadAt        int64  `json:"readAt,omitempty"`
+	StateKey      string `json:"stateKey,omitempty"`
+	Unread        bool   `json:"unread,omitempty"`
 }
 
 func (s ThreadState) isEmpty() bool {
@@ -24,12 +25,14 @@ func (s ThreadState) isEmpty() bool {
 }
 
 type threadStatePatch struct {
-	MachineID string  `json:"machineId,omitempty"`
-	ThreadID  string  `json:"threadId,omitempty"`
-	Pinned    *bool   `json:"pinned,omitempty"`
-	ReadAt    *int64  `json:"readAt,omitempty"`
-	StateKey  *string `json:"stateKey,omitempty"`
-	Unread    *bool   `json:"unread,omitempty"`
+	MachineID      string  `json:"machineId,omitempty"`
+	ThreadID       string  `json:"threadId,omitempty"`
+	ReadUpdatedAt  *int64  `json:"readUpdatedAt,omitempty"`
+	ExpectedReadAt *int64  `json:"expectedReadAt,omitempty"`
+	Pinned         *bool   `json:"pinned,omitempty"`
+	ReadAt         *int64  `json:"readAt,omitempty"`
+	StateKey       *string `json:"stateKey,omitempty"`
+	Unread         *bool   `json:"unread,omitempty"`
 }
 
 type threadStatesPayload struct {
@@ -77,8 +80,15 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 		if patch.Pinned != nil {
 			merged.Pinned = *patch.Pinned
 		}
+		// A background tab can report the same event after another tab has
+		// acknowledged it. Merge pins independently of the read cursor.
+		if patch.ExpectedReadAt != nil && *patch.ExpectedReadAt != merged.ReadAt ||
+			patch.ReadAt != nil && *patch.ReadAt < merged.ReadAt {
+			patch.ReadAt, patch.StateKey, patch.Unread = nil, nil, nil
+		}
 		if patch.ReadAt != nil {
 			merged.ReadAt = *patch.ReadAt
+			merged.ReadUpdatedAt = patch.ReadUpdatedAt
 		}
 		if patch.StateKey != nil {
 			merged.StateKey = strings.TrimSpace(*patch.StateKey)
@@ -123,6 +133,9 @@ func validateThreadStatePatch(machineID, threadID string, raw threadStatePatch) 
 	if raw.ThreadID != "" && raw.ThreadID != threadID {
 		return errors.New("thread id does not match path")
 	}
+	if raw.ReadUpdatedAt != nil && (*raw.ReadUpdatedAt < 0 || raw.ReadAt == nil) {
+		return errors.New("readUpdatedAt requires readAt and a non-negative value")
+	}
 	if raw.ReadAt != nil && *raw.ReadAt < 0 {
 		return errors.New("readAt must be non-negative")
 	}
@@ -145,9 +158,6 @@ func (h assetHandler) serveThreadStates(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Thread state could not be read from the server."})
 			return
-		}
-		if states == nil {
-			states = []ThreadState{}
 		}
 		writeJSON(w, http.StatusOK, threadStatesPayload{States: states})
 		return

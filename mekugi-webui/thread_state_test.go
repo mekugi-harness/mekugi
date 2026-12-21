@@ -194,6 +194,18 @@ func TestThreadStatePartialPatchPreservesUnmentionedFields(t *testing.T) {
 	if !got.Pinned || got.ReadAt != 2000 || got.StateKey != "idle" || got.Unread {
 		t.Fatalf("read patch erased pinned or failed merge: %+v", got)
 	}
+	got = putRaw(`{"expectedReadAt":0,"unread":true}`)
+	if got.Unread || !got.Pinned || got.ReadAt != 2000 {
+		t.Fatalf("late background notification replaced a read: %+v", got)
+	}
+	got = putRaw(`{"readAt":1000,"stateKey":"running","unread":false}`)
+	if got.StateKey != "idle" || got.ReadAt != 2000 {
+		t.Fatalf("stale read replaced a newer acknowledgement: %+v", got)
+	}
+	got = putRaw(`{"expectedReadAt":2000,"unread":true}`)
+	if !got.Unread || !got.Pinned {
+		t.Fatalf("new activity ignored: %+v", got)
+	}
 	got = putRaw("{\"pinned\":false}")
 	if got.Pinned || got.ReadAt != 2000 || got.StateKey != "idle" {
 		t.Fatalf("unpin patch erased readAt/stateKey: %+v", got)

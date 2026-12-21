@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-webui"
@@ -40,6 +41,10 @@ func RunWeb(ctx context.Context, args []string, stderr io.Writer) int {
 			return 1
 		}
 		*machinesFile = filepath.Join(stateDir, "web", "machines.json")
+	}
+	if strings.EqualFold(filepath.Base(filepath.Clean(*machinesFile)), "thread-state.json") {
+		fmt.Fprintln(stderr, "mekugi web: thread-state.json is reserved for saved thread state")
+		return 2
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {

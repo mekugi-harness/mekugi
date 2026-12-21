@@ -267,6 +267,7 @@ test-browser-renders:
         TestBrowserCommandTargetNavigation \
         TestBrowserEditReceipts \
         TestBrowserFleet \
+        TestBrowserThreadCards \
         TestBrowserHookTrust \
         TestBrowserLiveDiff \
         TestBrowserPermissionReconnect \

@@ -36,10 +36,14 @@ export type ThreadCardState = {
   threadId: string;
   pinned?: boolean;
   readAt?: number;
+  // Compare the machine's update time with its own clock, even if the browser is ahead.
+  readUpdatedAt?: number;
   stateKey?: string;
   unread?: boolean;
 };
-type ThreadStatePatch = Partial<Pick<ThreadCardState, "pinned" | "readAt" | "stateKey" | "unread">>;
+type ThreadStatePatch = Partial<
+  Pick<ThreadCardState, "pinned" | "readAt" | "readUpdatedAt" | "stateKey" | "unread">
+> & { expectedReadAt?: number };
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
 type ListingChange =
   | Listed
@@ -63,7 +67,7 @@ export function isThreadUnread(thread: Listed, state?: ThreadCardState): boolean
   if (!state) return false;
   if (state.unread) return true;
   const updated = thread.updated ?? thread.started ?? 0;
-  if (state.readAt && updated > state.readAt) return true;
+  if (state.readAt && updated > (state.readUpdatedAt ?? state.readAt)) return true;
   if (state.stateKey && threadStateKey(thread) !== state.stateKey) return true;
   return false;
 }
@@ -582,6 +586,7 @@ export class Machine {
     this.start();
   }
 
+  // Publish every listing change, returning a row only for new activity.
   #changeListing(threadId: string, change: ListingChange, ordered = false): Listed | undefined {
     const changes = this.#threadRefresh?.changes;
     if (changes) {
@@ -605,15 +610,30 @@ export class Machine {
       this.sessions = next;
       return undefined;
     }
-    const merged = mergeListing(current[index], change);
+    const previous = current[index];
+    const merged = mergeListing(previous, change);
     next[index] = merged;
     this.sessions = next;
-    return merged;
+    return merged.updated !== previous.updated ||
+      threadStateKey(merged) !== threadStateKey(previous)
+      ? merged
+      : undefined;
   }
 
   #syncListingReadState(threadId: string, updated: Listed | undefined): void {
-    if (hub.isActivelyFocused(this.id, threadId)) void hub.markRead(this.id, threadId, updated);
-    else if (updated) void hub.markUnread(this.id, threadId);
+    if (!updated) return;
+    if (hub.isActivelyFocused(this.id, threadId))
+      void hub.markRead(this.id, threadId, updated, true);
+    else {
+      const state = hub.threadState(this.id, threadId);
+      if (!state?.readAt || isThreadUnread(updated, state)) void hub.markUnread(this.id, threadId);
+    }
+  }
+
+  removeListing(threadId: string): void {
+    this.#unarchiveReads.get(threadId)?.abort();
+    this.#changeListing(threadId, null);
+    void hub.forgetThreadState(this.id, threadId);
   }
 
   #handleNotification(notification: ServerNotification): void {
@@ -623,7 +643,7 @@ export class Machine {
         this.#recordUpdatedAt(notification.params.thread);
         const listed = threadToListed(notification.params.thread);
         this.#unarchiveReads.get(listed.id)?.abort();
-        this.#changeListing(listed.id, listed);
+        this.#syncListingReadState(listed.id, this.#changeListing(listed.id, listed));
         break;
       }
       case "turn/started":
@@ -652,9 +672,7 @@ export class Machine {
       }
       case "thread/archived":
       case "thread/deleted": {
-        this.#unarchiveReads.get(notification.params.threadId)?.abort();
-        this.#changeListing(notification.params.threadId, null);
-        void hub.forgetThreadState(this.id, notification.params.threadId);
+        this.removeListing(notification.params.threadId);
         break;
       }
       case "thread/unarchived": {
@@ -722,7 +740,9 @@ class Hub {
   #restoreError?: string;
   #failedWrites = new Set<string>();
   #threadWriteQueues = new Map<string, { inFlight: Promise<void>; pending?: QueuedThreadWrite }>();
-  #focusedThread?: { machineId: string; threadId: string };
+  #focusedThread?: { machineId: string; threadId: string; sessions?: Listed[] };
+  threadStorageError = $state<string>();
+  #threadChannel?: BroadcastChannel;
   #pinVersion = $state(0);
 
   constructor() {
@@ -730,6 +750,13 @@ class Hub {
       this.#lastMachine = localStorage.getItem(lastMachineKey) ?? undefined;
     } catch {
       // Keep the selection for this tab when browser storage is unavailable.
+    }
+    if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+      this.#threadChannel = new BroadcastChannel("mekugi.thread-state");
+      this.#threadChannel.addEventListener("message", ({ data }: MessageEvent<ThreadCardState>) => {
+        const key = threadStateId(data.machineId, data.threadId);
+        if (!this.#threadWriteQueues.has(key)) this.#setThreadState(data);
+      });
     }
     this.ready = this.#load();
   }
@@ -743,13 +770,14 @@ class Hub {
       this.loaded = true;
       return;
     }
+    const threadStates = this.#loadThreadStates();
+    const restored: Machine[] = [];
     let restoreError: string | undefined;
     try {
       const response = await fetch(machinesEndpoint, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = (await response.json()) as { machines?: unknown };
       if (!payload || !Array.isArray(payload.machines)) throw new Error("Invalid machines payload");
-      const restored: Machine[] = [];
       const existing = new Set(this.machines.map((machine) => machine.id));
       for (const record of payload.machines) {
         try {
@@ -771,14 +799,14 @@ class Hub {
             "Some saved machines could not be restored. Add them again under Machines.";
         }
       }
-      if (restored.length) {
-        this.machines = [...restored, ...this.machines];
-        for (const machine of restored) machine.start();
-      }
     } catch {
       restoreError = "Saved machines could not be read from the server.";
     }
-    await this.#loadThreadStates();
+    await threadStates;
+    if (restored.length) {
+      this.machines = [...restored, ...this.machines];
+      for (const machine of restored) machine.start();
+    }
     this.#restoreError = restoreError;
     if (!this.#failedWrites.size) this.storageError = restoreError;
     this.loaded = true;
@@ -792,10 +820,13 @@ class Hub {
     )
       return;
     try {
-      const response = await fetch(threadStatesEndpoint, { cache: "no-store" });
-      if (!response.ok) return;
+      const response = await fetch(threadStatesEndpoint, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error();
       const payload = (await response.json()) as { states?: unknown };
-      if (!payload || !Array.isArray(payload.states)) return;
+      if (!Array.isArray(payload?.states)) throw new Error();
       for (const item of payload.states) {
         if (
           !item ||
@@ -807,12 +838,12 @@ class Hub {
         const state = item as ThreadCardState;
         const key = threadStateId(state.machineId, state.threadId);
         if (!this.threadStates.has(key) && !this.#threadWriteQueues.has(key)) {
-          this.threadStates.set(key, state);
-          if (state.pinned) this.#pinVersion += 1;
+          this.#setThreadState(state);
         }
       }
     } catch {
-      // Keep empty state map when server state cannot be fetched.
+      this.threadStorageError =
+        "Saved pins and read status could not be loaded. Reload to try again.";
     }
   }
 
@@ -823,7 +854,11 @@ class Hub {
       if (op.delete) {
         existing.pending = { delete: true };
       } else if (existing.pending && !existing.pending.delete) {
-        existing.pending = { delete: false, patch: { ...existing.pending.patch, ...op.patch } };
+        const pending = existing.pending.patch;
+        // Keep a queued acknowledgement before a subsequent background update.
+        existing.pending = { delete: false, patch: { ...pending, ...op.patch } };
+        if (existing.pending.patch.readAt !== undefined)
+          delete existing.pending.patch.expectedReadAt;
       } else {
         existing.pending = { delete: false, patch: { ...op.patch } };
       }
@@ -838,7 +873,15 @@ class Hub {
         while (entry.pending) {
           const next = entry.pending;
           entry.pending = undefined;
-          await this.#sendThreadWrite(machineId, threadId, next);
+          const saved = await this.#sendThreadWrite(machineId, threadId, next);
+          if (saved) {
+            if (!entry.pending) this.#setThreadState(saved);
+            this.#threadChannel?.postMessage(saved);
+          } else if (!next.delete && next.patch.pinned !== undefined) {
+            const state = this.threadState(machineId, threadId);
+            if (!!state?.pinned === next.patch.pinned)
+              this.#setThreadState({ machineId, threadId, ...state, pinned: !next.patch.pinned });
+          }
         }
       } finally {
         this.#threadWriteQueues.delete(key);
@@ -853,7 +896,7 @@ class Hub {
     machineId: string,
     threadId: string,
     op: QueuedThreadWrite,
-  ): Promise<void> {
+  ): Promise<ThreadCardState | undefined> {
     if (
       typeof fetch !== "function" ||
       typeof location !== "object" ||
@@ -867,28 +910,34 @@ class Hub {
       "/" +
       encodeURIComponent(threadId);
     try {
-      await fetch(
+      const signal = AbortSignal.timeout(10000);
+      const response = await fetch(
         url,
         op.delete
-          ? { method: "DELETE" }
+          ? { method: "DELETE", signal }
           : {
+              signal,
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ machineId, threadId, ...op.patch }),
             },
       );
+      if (!response.ok) throw new Error();
+      if (op.delete) return { machineId, threadId };
+      if (response.status === 204) return this.threadState(machineId, threadId);
+      return (await response.json()) as ThreadCardState;
     } catch {
-      // Leave optimistic in-memory state intact on transient network failure.
+      this.threadStorageError =
+        "Some pins or read changes could not be saved. Reload to check saved state.";
     }
   }
 
   #setThreadState(state: ThreadCardState): void {
     const key = threadStateId(state.machineId, state.threadId);
-    const wasPinned = !!this.threadStates.get(key)?.pinned;
+    if (!!state.pinned !== !!this.threadStates.get(key)?.pinned) this.#pinVersion += 1;
     if (!state.pinned && !state.readAt && !state.stateKey && !state.unread)
       this.threadStates.delete(key);
     else this.threadStates.set(key, state);
-    if (wasPinned !== !!state.pinned) this.#pinVersion += 1;
   }
 
   threadState(machineId: string, threadId: string): ThreadCardState | undefined {
@@ -906,20 +955,34 @@ class Hub {
   isActivelyFocused(machineId: string, threadId: string): boolean {
     return (
       isDocumentFocused() &&
+      view.machine === machineId &&
+      view.session === threadId &&
       this.#focusedThread?.machineId === machineId &&
       this.#focusedThread?.threadId === threadId
     );
   }
 
-  focusThread(machineId: string, threadId: string): void {
-    this.#focusedThread = { machineId, threadId };
-    const machine = this.machines.find((m) => m.id === machineId);
-    const thread = machine?.sessions?.find((s) => s.id === threadId);
+  focusThread(machineId: string, threadId: string, listing?: Listed): void {
+    if (!isDocumentFocused()) return;
+    const sessions = this.machines.find((m) => m.id === machineId)?.sessions;
+    if (
+      !listing &&
+      this.isActivelyFocused(machineId, threadId) &&
+      this.#focusedThread?.sessions === sessions &&
+      !this.threadState(machineId, threadId)?.unread
+    )
+      return;
+    this.#focusedThread = { machineId, threadId, sessions };
+    const thread = listing ?? sessions?.find((s) => s.id === threadId);
     void this.markRead(machineId, threadId, thread);
   }
 
-  clearThreadFocus(): void {
-    this.#focusedThread = undefined;
+  clearThreadFocus(machineId?: string, threadId?: string): void {
+    if (
+      !machineId ||
+      (this.#focusedThread?.machineId === machineId && this.#focusedThread.threadId === threadId)
+    )
+      this.#focusedThread = undefined;
   }
 
   async togglePin(machineId: string, threadId: string): Promise<void> {
@@ -935,28 +998,35 @@ class Hub {
     await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { pinned } });
   }
 
-  async markRead(machineId: string, threadId: string, thread?: Listed): Promise<void> {
+  async markRead(
+    machineId: string,
+    threadId: string,
+    thread?: Listed,
+    activity = false,
+  ): Promise<void> {
     const current = this.threadState(machineId, threadId);
     const threadUpdated = thread?.updated ?? thread?.started ?? 0;
     const nextStateKey = thread ? threadStateKey(thread) : current?.stateKey;
-    const readAt = Math.max(Date.now(), threadUpdated, current?.readAt ?? 0);
+    const readAt = Math.max(Date.now(), threadUpdated, (current?.readAt ?? 0) + 1);
     if (
-      current &&
+      !activity &&
+      current?.readAt &&
       !current.unread &&
       current.stateKey === nextStateKey &&
-      (current.readAt ?? 0) >= threadUpdated
+      (current.readUpdatedAt ?? current.readAt) >= threadUpdated
     ) {
       return;
     }
     const patch: ThreadStatePatch = {
       readAt,
+      ...(thread ? { readUpdatedAt: threadUpdated } : {}),
       ...(nextStateKey ? { stateKey: nextStateKey } : {}),
       unread: false,
     };
     const next: ThreadCardState = {
       machineId,
       threadId,
-      ...(current?.pinned ? { pinned: true } : {}),
+      ...current,
       ...patch,
     };
     this.#setThreadState(next);
@@ -973,20 +1043,15 @@ class Hub {
       unread: true,
     };
     this.#setThreadState(next);
-    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { unread: true } });
+    await this.#enqueueThreadWrite(machineId, threadId, {
+      delete: false,
+      patch: { unread: true, expectedReadAt: current?.readAt ?? 0 },
+    });
   }
 
   async forgetThreadState(machineId: string, threadId: string): Promise<void> {
-    const key = threadStateId(machineId, threadId);
-    const wasPinned = !!this.threadStates.get(key)?.pinned;
-    this.threadStates.delete(key);
-    if (wasPinned) this.#pinVersion += 1;
-    if (
-      this.#focusedThread?.machineId === machineId &&
-      this.#focusedThread?.threadId === threadId
-    ) {
-      this.#focusedThread = undefined;
-    }
+    this.#setThreadState({ machineId, threadId });
+    this.clearThreadFocus(machineId, threadId);
     await this.#enqueueThreadWrite(machineId, threadId, { delete: true });
   }
 
@@ -997,8 +1062,7 @@ class Hub {
   ): Promise<string | undefined> {
     try {
       await owner.request(method, { threadId });
-      owner.sessions = owner.sessions?.filter((s) => s.id !== threadId);
-      await this.forgetThreadState(owner.id, threadId);
+      owner.removeListing(threadId);
       if (view.machine === owner.id && view.session === threadId) {
         select(this.allMachines ? undefined : owner.id);
       }
@@ -1085,17 +1149,19 @@ class Hub {
     void this.#pinVersion;
     const rows = this.allMachines
       ? this.machines.flatMap((owner) => owner.rows)
-      : (this.selected?.rows.slice() ?? []);
-    rows.sort((a, b) => {
-      const pinDelta =
-        Number(this.isPinned(b.owner.id, b.thread.id)) -
-        Number(this.isPinned(a.owner.id, a.thread.id));
-      if (pinDelta !== 0) return pinDelta;
+      : (this.selected?.rows ?? []);
+    const pinned: typeof rows = [];
+    const others: typeof rows = [];
+    for (const row of rows)
+      (this.isPinned(row.owner.id, row.thread.id) ? pinned : others).push(row);
+    const byUpdate = (a: (typeof rows)[number], b: (typeof rows)[number]) => {
       return (
         (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0)
       );
-    });
-    return rows;
+    };
+    pinned.sort(byUpdate);
+    others.sort(byUpdate);
+    return pinned.concat(others);
   });
 
   threadLink({ thread, owner }: { thread: Listed; owner: Machine }) {
@@ -1119,14 +1185,11 @@ class Hub {
   async remove(id: string): Promise<void> {
     this.machines.find((machine) => machine.id === id)?.close();
     this.machines = this.machines.filter((machine) => machine.id !== id);
-    let unpinned = false;
     for (const [key, state] of this.threadStates) {
       if (state.machineId === id) {
-        if (state.pinned) unpinned = true;
         this.threadStates.delete(key);
       }
     }
-    if (unpinned) this.#pinVersion += 1;
     if (this.#focusedThread?.machineId === id) this.#focusedThread = undefined;
     if (view.machine === id) select(undefined);
     await this.#save(id);

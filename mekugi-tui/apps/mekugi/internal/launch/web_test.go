@@ -22,6 +22,7 @@ func TestRunWebArguments(t *testing.T) {
 		{[]string{"--session", "thread"}, 2, "flag provided but not defined"},
 		{[]string{"--token-file", "secret"}, 2, "flag provided but not defined"},
 		{[]string{"thread"}, 2, "unexpected positional arguments"},
+		{[]string{"--machines-file", "./thread-state.json"}, 2, "reserved"},
 		{[]string{"--listen", "invalid-address"}, 1, "cannot listen"},
 	} {
 		var diagnostic bytes.Buffer

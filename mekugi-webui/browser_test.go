@@ -95,6 +95,10 @@ func TestBrowserLiveDiff(t *testing.T) {
 	compareBrowserBaseline(t, "live-diff")
 }
 
+func TestBrowserThreadCards(t *testing.T) {
+	runBrowserFixture(t, "thread-cards")
+}
+
 func TestBrowserFleet(t *testing.T) {
 	compareBrowserBaseline(t, "fleet")
 }

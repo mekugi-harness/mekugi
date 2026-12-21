@@ -81,9 +81,13 @@
     aria-disabled={!href || undefined}
     aria-label={description}
     title={description}
-    onclick={href ? onnavigate : undefined}
+    onclick={href
+      ? (event) => {
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onnavigate();
+        }
+      : undefined}
   >
-    <span class="metadata" class:pr-6={hasActions}>
+    <span class="metadata" class:pr-6={hasActions} class:touch-actions={hasActions}>
       {#if mark}
         <span class="monogram" data-tone={mark.tone} aria-hidden="true">{mark.initials}</span>
       {:else}
@@ -165,7 +169,7 @@
   {/if}
   {#if unread}
     <span
-      class="unread-dot pointer-events-none absolute top-1/2 right-2.5 size-2 -translate-y-1/2 rounded-full bg-blue-500"
+      class="unread-dot pointer-events-none absolute top-1/2 size-2 translate-x-1/2 -translate-y-1/2 rounded-full bg-accent"
       role="img"
       aria-label="Unread"
       title="Unread"
@@ -175,7 +179,10 @@
 
 <style>
   .navigation-thread {
-    padding: 0.5625rem 0.625rem;
+    --inset: 0.625rem;
+    --icon-center: calc(var(--inset) + 0.4375rem);
+    --metadata-center: calc(0.5625rem + 1.0625rem / 2);
+    padding: 0.5625rem var(--inset);
     border-radius: 0.5625rem;
     color: var(--mk-ink);
   }
@@ -191,10 +198,34 @@
 
   .thread-actions {
     position: absolute;
-    top: 0.4375rem;
-    right: 0.375rem;
+    top: calc(var(--metadata-center) - 0.625rem);
+    right: calc(var(--icon-center) - 0.625rem);
     display: flex;
     align-items: center;
+  }
+
+  .unread-dot {
+    right: var(--icon-center);
+  }
+
+  @media (hover: none), (width < 40rem) {
+    .thread-actions {
+      top: 0;
+      right: 0;
+    }
+    .thread-menu-trigger {
+      min-width: 44px;
+      min-height: 44px;
+      position: relative;
+    }
+    .thread-menu-trigger :global(svg) {
+      position: absolute;
+      right: var(--inset);
+      top: calc(var(--metadata-center) - 0.4375rem);
+    }
+    .metadata.touch-actions {
+      padding-right: 2.5rem;
+    }
   }
 
   .thread-menu-trigger {
