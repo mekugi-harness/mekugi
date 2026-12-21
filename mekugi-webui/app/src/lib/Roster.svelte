@@ -215,7 +215,7 @@
         <span class="flex min-w-0 items-center gap-2">
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none disabled:cursor-default"
+            class="flex min-w-0 flex-1 items-center gap-2 text-left after:absolute after:inset-0 after:rounded-card disabled:cursor-default"
             disabled={agent.nonAttachable}
             title={agent.nonAttachable ? "Interactive view unavailable" : undefined}
             aria-current={agent.name === selected ? "true" : undefined}

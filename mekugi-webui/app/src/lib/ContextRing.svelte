@@ -21,7 +21,7 @@
   <Tooltip.Trigger
     type="button"
     aria-label={label}
-    class="grid size-7 max-sm:size-11 shrink-0 place-items-center rounded-full text-muted focus-visible:ring-2 focus-visible:ring-ring"
+    class="grid size-7 max-sm:size-11 shrink-0 place-items-center rounded-full text-muted"
   >
     <svg
       viewBox="0 0 20 20"

@@ -10,7 +10,7 @@
     href={source.url}
     target="_blank"
     rel="noopener noreferrer"
-    class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 focus-visible:outline-2 sm:min-h-8"
+    class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 sm:min-h-8"
     >{source.label}</a
   >
 {/snippet}

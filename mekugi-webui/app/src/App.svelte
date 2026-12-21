@@ -1,4 +1,5 @@
 <script lang="ts">
+  import KeyboardFocus from "./lib/ui/KeyboardFocus.svelte";
   import { tick } from "svelte";
   import type { InitialInput } from "./lib/attachments";
   import { hub, type Machine } from "./lib/hub.svelte";
@@ -133,6 +134,7 @@
 <svelte:window {onkeydown} />
 <svelte:head><title>{machine ? machine.label + " · Mekugi" : "Mekugi"}</title></svelte:head>
 
+<KeyboardFocus />
 <Tooltip.Provider delayDuration={300}>
   <div class="relative flex h-dvh bg-surface" inert={switcher}>
     {#if sidebar}

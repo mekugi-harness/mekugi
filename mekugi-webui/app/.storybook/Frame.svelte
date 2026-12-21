@@ -1,4 +1,5 @@
 <script lang="ts">
+  import KeyboardFocus from "../src/lib/ui/KeyboardFocus.svelte";
   import { untrack, type Snippet } from "svelte";
   import { appearance, type Theme } from "../src/lib/theme.svelte";
   import { preferences, type Palette } from "../src/lib/preferences.svelte";
@@ -17,6 +18,7 @@
   });
 </script>
 
+<KeyboardFocus />
 <Tooltip.Provider delayDuration={300}>
   {@render children()}
 </Tooltip.Provider>

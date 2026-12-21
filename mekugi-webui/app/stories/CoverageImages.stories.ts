@@ -93,6 +93,8 @@ export const TranscriptScreenshots: Story = {
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(page.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(trigger).toHaveFocus());
+      await expect(getComputedStyle(trigger).outlineStyle).toBe("none");
+      await expect(getComputedStyle(trigger).boxShadow).toBe("none");
     }
   },
 };

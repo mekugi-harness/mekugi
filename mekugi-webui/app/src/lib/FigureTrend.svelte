@@ -113,7 +113,7 @@
         type="button"
         onclick={() => toggleSeries(si)}
         aria-pressed={!hidden}
-        class="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-accent rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
+        class="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
           ? 'text-muted line-through'
           : 'bg-raised/60 text-ink'}"
       >
@@ -128,7 +128,7 @@
   </div>
 
   <svg
-    class="focus-visible:outline-2 focus-visible:outline-accent h-[200px] w-full touch-pan-y select-none rounded border border-border/60 bg-ground/40"
+    class="h-[200px] w-full touch-pan-y select-none rounded border border-border/60 bg-ground/40"
     viewBox="0 0 {W} {H}"
     role="slider"
     aria-valuemin="1"
@@ -234,8 +234,7 @@
   </div>
 
   <details class="text-xs">
-    <summary
-      class="min-h-11 cursor-pointer leading-[44px] focus-visible:outline-2 focus-visible:outline-accent text-muted hover:text-ink"
+    <summary class="min-h-11 cursor-pointer leading-[44px] text-muted hover:text-ink"
       >Show underlying data</summary
     >
     <div class="mt-1.5 overflow-x-auto">

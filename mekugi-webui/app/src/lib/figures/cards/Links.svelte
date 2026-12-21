@@ -6,7 +6,7 @@
 
 {#snippet source(link: Source)}
   <a
-    class="inline-flex min-h-11 min-w-11 items-center text-accent underline underline-offset-4 focus-visible:outline-2 sm:min-h-8"
+    class="inline-flex min-h-11 min-w-11 items-center text-accent underline underline-offset-4 sm:min-h-8"
     href={link.url}
     target="_blank"
     rel="noopener noreferrer">{link.label}</a
@@ -21,7 +21,7 @@
           type="button"
           aria-expanded={open}
           onclick={() => (open = !open)}
-          class="min-h-11 min-w-11 cursor-pointer content-center text-accent focus-visible:outline-2 sm:min-h-8"
+          class="min-h-11 min-w-11 cursor-pointer content-center text-accent sm:min-h-8"
           aria-label="{open ? 'Hide' : 'Show'} {links.length - 1} more sources"
           >+{links.length - 1}</button
         >

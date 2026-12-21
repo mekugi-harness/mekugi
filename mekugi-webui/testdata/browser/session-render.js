@@ -336,14 +336,18 @@ async (page) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
     return getComputedStyle(element).borderTopColor;
   });
-  await presetPrompt.focus();
+  await presetPrompt.click();
+  if (await presetPrompt.evaluate((field) => getComputedStyle(field).outlineStyle !== "none")) {
+    throw new Error("Clicking the preset prompt showed a keyboard outline");
+  }
   const resting = await borderColor(presetLabel);
   await page.keyboard.press("Tab");
   if (
     !(await presetLabel.evaluate((field) => {
       const style = getComputedStyle(field);
       return field === document.activeElement && field.matches(":focus-visible") &&
-        style.outlineStyle === "solid" && style.outlineWidth === "2px";
+        style.outlineStyle === "solid" && style.outlineWidth === "1px" &&
+        style.outlineColor !== style.caretColor;
     })) || await borderColor(presetLabel) !== resting
   ) throw new Error("Preset Label should retain one keyboard outline, not add an accent border");
   await page.keyboard.press("Escape");

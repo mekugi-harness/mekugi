@@ -66,7 +66,6 @@
   --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
   --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
   --composer-shadow: 0 2px 7px #0000000c;
-  --composer-shadow-focus: none;
   --topbar: 3.25rem;
   /* shadcn-svelte reads the same palette as the application compositions. */
   --background: var(--surface);
@@ -173,7 +172,6 @@
   --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--border);
   --sheet-shadow: none;
   --composer-shadow: 0 2px 7px #0000000c;
-  --composer-shadow-focus: none;
   --mk-ink: #d6d6db;
   --mk-sky: #70d2e1;
   --mk-sky-bg: #093239;
@@ -389,14 +387,12 @@
   --color-accent-foreground: var(--text);
   --color-destructive: var(--destructive);
   --color-input: var(--control);
-  --color-ring: var(--accent);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --shadow-float: var(--float-shadow);
   --shadow-sheet: var(--sheet-shadow);
   --shadow-composer: var(--composer-shadow);
-  --shadow-composer-focus: var(--composer-shadow-focus);
 }
 
 /* An agent role's colour, set as --role on the element or an ancestor. */
@@ -474,8 +470,16 @@
     height: 100%;
   }
   :focus-visible {
-    outline: 2px solid var(--mk-focus);
+    outline-style: none;
+  }
+  /* Only change the style on focus, so transitions never flash the
+     browser's default outline width or color. */
+  :where(button, a[href], input, textarea, select, summary, [tabindex="0"], [contenteditable]) {
+    outline: 1px none var(--muted);
     outline-offset: 2px;
+    :root[data-keyboard-focus] &:focus-visible {
+      outline-style: solid;
+    }
   }
   button:not(:disabled),
   summary {

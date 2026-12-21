@@ -132,7 +132,7 @@
 >
   {#if children}
     <Dialog.Trigger
-      class="block max-w-full cursor-zoom-in rounded-control focus-visible:ring-2 focus-visible:ring-ring"
+      class="block max-w-full cursor-zoom-in rounded-control"
       aria-label={`Open ${label}`}
       title={label}
     >

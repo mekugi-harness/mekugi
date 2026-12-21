@@ -49,12 +49,10 @@
     class={[
       "h-auto flex-col items-stretch rounded-composer border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
       dragging
-        ? "border-dashed border-accent bg-accent-tint shadow-composer-focus"
-        : shell
-          ? "border-negative focus-within:ring-1 focus-within:ring-negative"
-          : invalid
-            ? "border-negative"
-            : "hover:border-muted/60 focus-within:border-[var(--mk-focus)] focus-within:shadow-composer-focus",
+        ? "border-dashed border-accent bg-accent-tint shadow-none"
+        : shell || invalid
+          ? "border-negative"
+          : "hover:border-muted/60",
     ]}
   >
     {@render children()}

@@ -228,7 +228,7 @@
         aria-activedescendant={items.length ? `quick-item-${active}` : undefined}
         aria-label="Search machines, threads and actions"
         placeholder="Jump to a machine, thread, or action…"
-        class="min-w-0 flex-1 bg-transparent text-body text-ink focus:outline-none max-sm:text-base"
+        class="min-w-0 flex-1 bg-transparent text-body text-ink max-sm:text-base"
         autocomplete="off"
         spellcheck="false"
       />

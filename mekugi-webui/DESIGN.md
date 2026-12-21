@@ -78,8 +78,10 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   offer Standard/Fast only where a supported thread tier can be changed.
   For icon buttons, give icon-only controls tooltips and accessible names. Render agent names
   through `AgentName` (`quiet` in secondary text) and empty states in muted ink.
-- **Focus**: only interactive controls show focus rings. Never make containers focusable to park
-  focus (temporary hand-off rows drop `tabindex` on blur; self-focused dialogs show no ring).
+- Keyboard navigation shows one thin neutral outline on the active control.
+  Clicking, tapping or dismissing a pointer-opened dialog leaves no outline.
+  Keep focus on the trigger after dismissal. Temporary hand-off rows drop
+  `tabindex` on blur. Self-focused dialogs show no outline.
 - Panel tabs are underlined text tabs (even when alone); segments are for in-content toggles.
   Dialogs use `Field`, quiet Cancel first, primary submit, `danger` for destructive confirms, and
   `Alert` (not warning `Notice`) for failures; phone dialogs are safe-area bottom sheets.

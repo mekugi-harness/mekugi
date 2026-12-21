@@ -189,8 +189,4 @@
     background: var(--accent-tint);
     box-shadow: 0 0 0 1px var(--accent-ink);
   }
-  button:focus-visible {
-    outline: 3px solid var(--accent-ink);
-    outline-offset: 3px;
-  }
 </style>

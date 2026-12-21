@@ -60,7 +60,7 @@ export const caretButton = `${triangle} before:rotate-90 aria-expanded:before:-r
 
 // Composers share one frame; their text grows with its content.
 export const composerText =
-  "block max-h-[40dvh] w-full resize-none border-0 bg-transparent px-4 leading-[1.375rem] text-ink field-sizing-content focus-visible:outline-none max-sm:px-3.5 max-sm:text-base";
+  "block max-h-[40dvh] w-full resize-none border-0 bg-transparent px-4 leading-[1.375rem] text-ink field-sizing-content max-sm:px-3.5 max-sm:text-base";
 export const composerTools = "flex items-center px-2.5 pt-1 pb-2 max-sm:px-2";
 
 // Inline clickable operand pills inside command rows (reads and search targets).

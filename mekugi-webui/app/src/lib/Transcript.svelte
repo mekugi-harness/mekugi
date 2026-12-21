@@ -421,7 +421,7 @@
       {#if inspect}
         <button
           type="button"
-          class="inspect pointer-events-none absolute inset-0 rounded-control focus-visible:ring-2 focus-visible:ring-ring"
+          class="inspect pointer-events-none absolute inset-0 rounded-control"
           aria-label={label}
           onclick={inspect}
         ></button>

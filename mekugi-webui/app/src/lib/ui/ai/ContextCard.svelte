@@ -63,10 +63,7 @@
             aria-haspopup={hasPopup}
             aria-expanded={expanded}
             aria-controls={controls}
-            class={[
-              "relative z-10 rounded-control text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-              triggerClass,
-            ]}
+            class={["relative z-10 rounded-control text-muted", triggerClass]}
           >
             {@render indicator()}
           </button>
