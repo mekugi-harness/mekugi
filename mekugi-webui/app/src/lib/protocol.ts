@@ -32,6 +32,8 @@ export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
 export type { Model } from "@codex-protocol/v2/Model";
 export type { ModelListResponse } from "@codex-protocol/v2/ModelListResponse";
 export type { PermissionProfileListResponse } from "@codex-protocol/v2/PermissionProfileListResponse";
+export type { ProfileListResponse } from "@codex-protocol/v2/ProfileListResponse";
+export type { ProfileSummary } from "@codex-protocol/v2/ProfileSummary";
 export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
 export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
 export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
@@ -103,6 +105,7 @@ export type RemoteHumanMethod =
   | "initialize"
   | "model/list"
   | "permissionProfile/list"
+  | "profile/list"
   | "skills/list"
   | "hooks/list"
   | "hooks/trust"
@@ -632,6 +635,7 @@ export type Prompts = {
 
 export type Start = {
   workspace?: string;
+  profile?: string;
   model?: string;
   effort?: string;
 };

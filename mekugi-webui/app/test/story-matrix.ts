@@ -9,7 +9,7 @@ import * as models from "../stories/ModelControl.stories";
 import * as threads from "../stories/NewThread.stories";
 
 const { HiddenHooks } = composeStories(display);
-const { Ready } = composeStories(threads);
+const { Ready, ProfileDraft } = composeStories(threads);
 const { Decisions } = composeStories(approvals);
 const { QuickSwitcher } = composeStories(machines);
 const { Fast } = composeStories(models);
@@ -19,7 +19,7 @@ for (const [viewport, width, height] of [
   ["desktop", 1280, 800],
 ] as const) {
   for (const theme of ["light", "dark"]) {
-    test.each([Ready, Decisions, QuickSwitcher, Fast, HiddenHooks])(
+    test.each([Ready, ProfileDraft, Decisions, QuickSwitcher, Fast, HiddenHooks])(
       `${theme} ${viewport} $id`,
       async (story) => {
         // Vitest sizes the iframe. Storybook applies the preview decorator and runs the play steps.

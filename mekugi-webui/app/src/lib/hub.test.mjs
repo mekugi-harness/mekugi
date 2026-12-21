@@ -95,7 +95,7 @@ globalThis.history = { pushState: (_state, _title, url) => (location.hash = url)
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select } = await import("./view.svelte.ts");
-const { Connector } = await import("./transport.ts");
+const { Connector, TransportError } = await import("./transport.ts");
 const Hub = hub.constructor;
 const owners = [];
 const started = [];
@@ -830,6 +830,91 @@ test("untitled thread provisional titles preserve literal symbols like C#", asyn
     });
     await machine.refreshThreads();
     assert.equal(machine.sessions[0].title, "Fix C# parser for a > b");
+  } finally {
+    machine.close();
+  }
+});
+
+test("New thread lists profiles, scopes model/list, and createSession forwards profile", async () => {
+  const owner = await restore();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  const calls = [];
+  try {
+    machine.request = async (method, params) => {
+      calls.push([method, params]);
+      if (method === "profile/list") {
+        return {
+          data: [
+            { id: null, providerId: "openai", baseUrl: null, isDefault: false },
+            {
+              id: "juniper",
+              providerId: "juniper",
+              baseUrl: "https://juniper.example/v1",
+              isDefault: true,
+            },
+          ],
+        };
+      }
+      if (method === "model/list") {
+        return {
+          data: [
+            {
+              id: "sprout-standard",
+              model: "sprout-standard",
+              displayName: "Sprout",
+              isDefault: true,
+            },
+          ],
+        };
+      }
+      if (method === "thread/start") {
+        return { thread: thread("new") };
+      }
+      throw new Error("unexpected " + method);
+    };
+    const { signal } = new AbortController();
+    const selection = await owner.startProfiles(machine, undefined, signal);
+    assert.equal(selection.profile, "juniper");
+    const options = await owner.startModels(machine, selection.profile, signal);
+    assert.equal(options.defaultModel, "sprout-standard");
+    assert.deepEqual(calls, [
+      ["profile/list", {}],
+      ["model/list", { includeHidden: false, profile: "juniper" }],
+    ]);
+
+    const created = await owner.createSession(
+      { workspace: "/src", profile: "juniper", model: "sprout-standard" },
+      machine,
+    );
+    assert.equal("error" in created, false);
+    assert.deepEqual(calls[2], [
+      "thread/start",
+      { cwd: "/src", profile: "juniper", model: "sprout-standard" },
+    ]);
+    const restored = await owner.startProfiles(machine, "", signal);
+    assert.equal(restored.profile, "");
+    machine.request = async () => {
+      throw new TransportError("Unavailable", "refused");
+    };
+    assert.deepEqual(await owner.startProfiles(machine, undefined, signal), {
+      error: "Unavailable",
+    });
+    for (const rpc of [
+      { code: -32601, message: "Unknown method" },
+      {
+        code: -32000,
+        message: "Requires local authority",
+        data: { status: 403, outcome: "not_admitted" },
+      },
+    ]) {
+      machine.request = async () => {
+        throw new TransportError(rpc.message, "refused", rpc.data?.status, rpc);
+      };
+      assert.deepEqual(await owner.startProfiles(machine, undefined, signal), {
+        profiles: [],
+        profile: "",
+      });
+    }
   } finally {
     machine.close();
   }

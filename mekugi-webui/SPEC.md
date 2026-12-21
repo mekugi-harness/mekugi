@@ -49,6 +49,8 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   uses the current or last selected machine, even when offline. Without a
   saved selection, it uses the first connected machine or the first configured
   one. The draft page lets you switch machines before sending.
+  New thread lists the machine's profile imports before the model picker.
+  The selected profile scopes both the model list and thread startup.
   Workspace filters include nested worktrees, which are hidden from new
   thread suggestions.
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,

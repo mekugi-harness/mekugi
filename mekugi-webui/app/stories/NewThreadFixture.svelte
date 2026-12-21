@@ -1,16 +1,53 @@
 <script lang="ts">
   import NewThread from "../src/lib/NewThread.svelte";
   import { Machine, hub } from "../src/lib/hub.svelte";
+  import type { Model, ProfileSummary } from "../src/lib/protocol";
+  import { TransportError } from "../src/lib/transport";
   import { models } from "./models";
+
+  const fixtureProfiles: ProfileSummary[] = [
+    { id: null, providerId: "openai", baseUrl: null, isDefault: true },
+    {
+      id: "birch",
+      providerId: "birch",
+      baseUrl: "https://birch.example/v1",
+      isDefault: false,
+    },
+    {
+      id: "juniper",
+      providerId: "juniper",
+      baseUrl: "https://juniper.example/v1",
+      isDefault: false,
+    },
+    {
+      id: "juniper-quick",
+      providerId: "juniper",
+      baseUrl: "https://juniper.example/v1",
+      isDefault: false,
+    },
+  ];
+  const profileModels: Record<string, Model[]> = {
+    "juniper-quick": [
+      {
+        ...models[0],
+        id: "sprout-quick",
+        model: "sprout-quick",
+        displayName: "Sprout Quick Edition",
+        isDefault: true,
+      },
+    ],
+  };
 
   let {
     state,
     draft,
+    profile,
     workspace,
     height = "100dvh",
   }: {
     state: "ready" | "loading" | "failed" | "offline";
     draft: string;
+    profile?: string;
     workspace: string;
     height?: string;
   } = $props();
@@ -23,12 +60,20 @@
           { id: "recent", workspace, status: {} },
         ]
       : [];
-    machine.draft = { text: draft, items: [] };
+    machine.draft = { text: draft, items: [], profile };
     machine.connection = state === "offline" ? "lost" : "open";
     machine.request = async <T>(
       method: Parameters<typeof machine.request>[0],
       params?: unknown,
     ) => {
+      if (method === "profile/list") return { data: fixtureProfiles } as T;
+      if (method === "model/list") {
+        if (state === "loading") return new Promise<T>(() => {});
+        if (state === "failed")
+          throw new TransportError("Could not read the model catalog.", "refused");
+        const { profile: selected } = params as { profile?: string };
+        return { data: (selected && profileModels[selected]) || models } as T;
+      }
       if (
         method === "thread/presets/list" &&
         (params as { cwd?: string }).cwd === (workspace || undefined)
@@ -71,16 +116,10 @@
       hub.machines = [];
     };
   });
-
-  const startOptions: typeof hub.startOptions = async () => {
-    if (state === "loading") return new Promise(() => {});
-    if (state === "failed") return { error: "Could not read the model catalog." };
-    return { models, defaultModel: models[0].id };
-  };
 </script>
 
 <div class="flex" style:height>
   {#key target}
-    <NewThread machine={target} {startOptions} onopened={() => {}} />
+    <NewThread machine={target} onopened={() => {}} />
   {/key}
 </div>

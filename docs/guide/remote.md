@@ -121,7 +121,20 @@ If a link names a machine this browser doesn’t have, choose a machine explicit
 
 **New thread** opens a draft on the last selected machine, even if it is
 offline. Change the machine above the composer before sending.
-Workspaces, models and attachment paths belong to that machine.
+Workspaces, profiles, models and attachment paths belong to that machine.
+Choose **Profile** before **Model** to use a
+[profile import](configuration.md#codex-profile-imports) for the model list
+and the new thread. The picker shows the provider key and base URL. When
+profiles share a provider, their file names appear in parentheses without
+`.config.toml`. The default matches the provider in `config.toml`, preferring
+a matching file name. If no profile matches, the machine uses `config.toml`
+with `openai` as the default provider.
+
+The profile applies when starting a thread. After a server restart,
+reopening it uses the saved provider key. If only the profile defines that
+provider, reopening may fail. Profiles with the same key can also have
+different settings that the key alone cannot restore.
+
 Unsent drafts stay on their original machine and thread in this
 tab until you reload or close it.
 Use **+** beside the draft to attach files or host paths, open presets or

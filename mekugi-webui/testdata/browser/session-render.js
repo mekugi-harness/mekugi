@@ -200,6 +200,7 @@ async (page) => {
   };
   const family = [thread, ...descendants];
   const startupOptions = [];
+  const catalogRequested = Promise.withResolvers();
   let control;
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
@@ -220,7 +221,27 @@ async (page) => {
         case "thread/presets/list":
           send({ presets: {} });
           break;
+        case "profile/list":
+          send({
+            data: [
+              { id: null, providerId: "openai", baseUrl: null, isDefault: true },
+              { id: "juniper", providerId: "juniper", baseUrl: "https://juniper.example/v1", isDefault: false },
+              { id: "juniper-quick", providerId: "juniper", baseUrl: "https://juniper.example/quick", isDefault: false },
+            ],
+          });
+          break;
         case "model/list":
+          if (params.profile === "juniper") {
+            catalogRequested.resolve(() => socket.send(JSON.stringify({
+              jsonrpc: "2.0", id, error: { code: -32600, message: "Catalog unavailable" },
+            })));
+            break;
+          }
+          if (params.profile === "juniper-quick") {
+            send({ data: [{ id: "sprout-quick", displayName: "Sprout", isDefault: true,
+              supportedReasoningEfforts: [] }] });
+            break;
+          }
           send({ data: params.threadId === thread.id
             ? [{ id: "custom/vendor-model", displayName: "Vendor model" }]
             : [{
@@ -232,7 +253,7 @@ async (page) => {
             }] });
           break;
         case "thread/start":
-          startupOptions.push({ model: params.model, config: params.config });
+          startupOptions.push({ profile: params.profile, model: params.model, config: params.config });
           socket.send(JSON.stringify({
             jsonrpc: "2.0", id,
             error: { code: -32600, message: "No default model is available." },
@@ -330,10 +351,29 @@ async (page) => {
   await page.keyboard.press("Escape");
   await start.click();
   await noDefault.waitFor();
+  const profile = page.getByTitle("Model profile", { exact: true });
+  await profile.click();
+  const menu = page.getByRole("listbox", { name: "Profile" });
+  await menu.waitFor();
+  const profileBaseline = await menu.ariaSnapshot();
+  await menu.getByText("juniper (juniper)", { exact: true }).click();
+  const failCatalog = await catalogRequested.promise;
+  await first.press("Enter");
+  if (await start.isEnabled()) throw new Error("Pending catalog allowed startup");
+  failCatalog();
+  await page.getByText("Catalog unavailable", { exact: false }).waitFor();
+  await first.press("Enter");
+  if (await start.isEnabled()) throw new Error("Failed catalog allowed startup");
+  await profile.click();
+  await menu.getByText("juniper (juniper-quick)", { exact: true }).click();
+  await settings.filter({ hasText: "Sprout" }).waitFor();
+  await start.click();
+  await noDefault.waitFor();
   const expected = [
     { model: null },
     { model: "gpt-test", config: { model_reasoning_effort: "medium" } },
     { model: "gpt-test" },
+    { profile: "juniper-quick", model: "sprout-quick" },
   ];
   if (JSON.stringify(startupOptions) !== JSON.stringify(expected)) {
     throw new Error(`Unexpected model or reasoning sent at startup: ${JSON.stringify(startupOptions)}`);
@@ -830,6 +870,7 @@ async (page) => {
   await copyCode.nth(1).waitFor();
   if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
   return [
+    `Profiles\n${profileBaseline}`,
     `Shell composer\n${firstShell}\n${shellPrompt}\n${shellTarget}`,
     `Agent usage\n${rosterBaseline}`,
     `Session metrics\n${metricsBaseline}`,

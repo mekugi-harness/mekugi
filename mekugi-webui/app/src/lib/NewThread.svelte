@@ -20,7 +20,7 @@
   import { hub, type Machine } from "./hub.svelte";
   import { parseWorktree } from "./listings";
   import ModelControl from "./ModelControl.svelte";
-  import type { Model, Start, ThreadPresetsListResponse } from "./protocol";
+  import type { Model, ProfileSummary, Start, ThreadPresetsListResponse } from "./protocol";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
   import * as InputGroup from "./ui/input-group";
@@ -34,18 +34,16 @@
   // runs and with which model.
   let {
     machine,
-    startOptions = (target) => hub.startOptions(target),
     onopened,
   }: {
     machine: Machine;
-    startOptions?: typeof hub.startOptions;
     onopened: (machine: string, initial: InitialInput) => void;
   } = $props();
-  // The latest acquisition of a machine's models. A failure keeps its
-  // machine identity, so only Retry reads again; a superseded read is dropped.
-  let acquired = $state.raw<{ machine: string; models?: Model[]; error?: string }>();
-  const models = $derived(acquired?.machine === machine.id ? acquired.models : undefined);
-  const loadError = $derived(acquired?.machine === machine.id ? acquired.error : undefined);
+  // App keys NewThread by machine. Only the latest catalog may enable submission.
+  let profiles = $state.raw<ProfileSummary[]>();
+  let models = $state.raw<Model[]>();
+  let loadError = $state<string>();
+  let modelController = $state.raw<AbortController>();
   const workspaces = $derived.by(() => {
     const paths = new Set<string>();
     for (const session of machine.sessions ?? []) {
@@ -59,6 +57,7 @@
   let selectedWorkspace = $state(savedDraft.workspace ?? untrack(() => view.workspace));
   const workspace = $derived(selectedWorkspace ?? workspaces[0] ?? "");
   const workspaceAdmitted = $derived(workspaces.includes(workspace));
+  let profile = $state(savedDraft.profile ?? "");
   let model = $state(savedDraft.model ?? "");
   let effort = $state(savedDraft.effort ?? "");
   let text = $state(savedDraft.text);
@@ -101,9 +100,11 @@
             skills,
             items,
             workspace: workspace || undefined,
-            model: models ? model : savedDraft.model,
+            profile: profiles ? profile : savedDraft.profile,
+            model,
             effort,
           };
+    modelController?.abort();
     controller?.abort();
   });
 
@@ -130,19 +131,56 @@
   // A new listing must not move an in-progress draft to another workspace.
   $effect(() => {
     if (selectedWorkspace === undefined && workspaces[0]) selectedWorkspace = workspaces[0];
-    if (owner.connection === "open" && !acquired) untrack(() => load(owner));
+    if (owner.connection === "open" && !profiles && !modelController && !loadError)
+      untrack(() => load());
   });
-  async function load(target: Machine) {
-    const acquisition = { machine: target.id };
-    acquired = acquisition;
-    const result = await startOptions(target);
-    if (disposed || machine.id !== target.id || acquired !== acquisition) return;
+  function profileChoices(list: ProfileSummary[]) {
+    const counts = new Map<string, number>();
+    for (const item of list) {
+      counts.set(item.providerId, (counts.get(item.providerId) ?? 0) + 1);
+    }
+    return list.map((item) => {
+      const duplicate = (counts.get(item.providerId) ?? 0) > 1;
+      return {
+        value: item.id ?? "",
+        label: duplicate && item.id ? `${item.providerId} (${item.id})` : item.providerId,
+        detail: item.baseUrl ?? undefined,
+      };
+    });
+  }
+
+  async function load(next?: string) {
+    modelController?.abort();
+    const pending = new AbortController();
+    modelController = pending;
+    loadError = undefined;
+    error = undefined;
+    if (!profiles) {
+      const result = await hub.startProfiles(owner, savedDraft.profile, pending.signal);
+      if (pending.signal.aborted) return;
+      if ("error" in result) {
+        loadError = result.error;
+        modelController = undefined;
+        return;
+      }
+      profiles = result.profiles;
+      next = result.profile;
+    }
+    if (next !== undefined && next !== profile) {
+      profile = next;
+      model = "";
+      effort = "";
+    }
+    const result = await hub.startModels(owner, profile, pending.signal);
+    if (pending.signal.aborted) return;
+    modelController = undefined;
     if ("error" in result) {
-      acquired = { ...acquisition, error: result.error };
+      models = undefined;
+      loadError = result.error;
       return;
     }
-    acquired = { ...acquisition, models: result.models };
-    if (model && result.models.some((candidate) => modelId(candidate) === model)) return;
+    models = result.models;
+    if (model && models.some((candidate) => modelId(candidate) === model)) return;
     model = result.defaultModel;
     effort = "";
   }
@@ -150,6 +188,8 @@
   async function start() {
     if (
       controller ||
+      modelController ||
+      !models ||
       fileRequest ||
       !connected ||
       !workspace.trim() ||
@@ -162,13 +202,13 @@
     error = undefined;
     const target = machine;
     try {
-      if (!models) throw new Error(`Wait for ${target.label}'s workspaces and models.`);
       if (!text.trim() && !activeItems.length)
         throw new Error("Write a first message or attach something.");
       const submitted = submissionAttachments(text, items);
       const hasDeferred = submitted.some((item) => "path" in item && item.deferred);
       const request: Start = {
         workspace,
+        profile: profile || undefined,
         model,
         effort: effort || undefined,
       };
@@ -281,6 +321,7 @@
   const ready = $derived(
     connected &&
       !busy &&
+      !modelController &&
       !fileRequest &&
       !tray?.checkingPath() &&
       !!models &&
@@ -449,20 +490,34 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if models}
-            <div class="ml-auto min-w-0">
-              <ModelControl
-                {models}
-                {model}
-                {effort}
-                automatic
-                disabled={busy}
-                onmodel={(value) => {
-                  model = value;
-                  effort = "";
-                }}
-                oneffort={(value) => (effort = value)}
-              />
+          {#if profiles?.length || models}
+            <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+              {#if profiles?.length}
+                <Picker
+                  class="min-w-0 shrink"
+                  label="Profile"
+                  title="Model profile"
+                  value={profile}
+                  groups={[{ choices: profileChoices(profiles) }]}
+                  disabled={busy}
+                  confirmed
+                  onchange={(next) => void load(next)}
+                />
+              {/if}
+              {#if models}
+                <ModelControl
+                  {models}
+                  {model}
+                  {effort}
+                  automatic
+                  disabled={busy || !!modelController}
+                  onmodel={(value) => {
+                    model = value;
+                    effort = "";
+                  }}
+                  oneffort={(value) => (effort = value)}
+                />
+              {/if}
             </div>
           {:else if connected && !loadError}
             <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
@@ -490,7 +545,7 @@
           </p>
         {:else if loadError}<p class="text-negative">
             {loadError}
-            <button type="button" class="underline" onclick={() => load(machine)}>Retry</button>
+            <button type="button" class="underline" onclick={() => load()}>Retry</button>
           </p>{/if}
       </div>
     </div>

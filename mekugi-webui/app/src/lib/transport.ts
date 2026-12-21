@@ -126,6 +126,7 @@ const READ_ONLY_METHODS = new Set<RemoteHumanMethod>([
   "initialize",
   "model/list",
   "permissionProfile/list",
+  "profile/list",
   "skills/list",
   "hooks/list",
   "featureUse/read",

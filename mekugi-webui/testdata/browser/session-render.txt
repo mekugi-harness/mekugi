@@ -1,3 +1,10 @@
+Profiles
+- listbox "Profile":
+  - group:
+    - option "openai" [selected]
+    - option "juniper (juniper) https://juniper.example/v1"
+    - option "juniper (juniper-quick) https://juniper.example/quick"
+
 Shell composer
 - textbox "Shell command":
   - /placeholder: Shell command on Release workstation

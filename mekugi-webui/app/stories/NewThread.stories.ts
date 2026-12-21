@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import NewThreadFixture from "./NewThreadFixture.svelte";
 
 const meta = {
@@ -14,8 +14,41 @@ export const Ready: Story = {
     await expect(
       await canvas.findByRole("button", { name: /Workspace on Studio laptop: atlas/ }),
     ).toBeVisible();
+    await expect(await canvas.findByRole("combobox", { name: "Model profile" })).toHaveTextContent(
+      "openai",
+    );
     await expect(
       await canvas.findByRole("button", { name: /Model settings: Atlas/ }),
+    ).toBeVisible();
+  },
+};
+export const ProfileDraft: Story = {
+  args: { profile: "juniper-quick", draft: "Continue reviewing the staged changes." },
+  async play({ canvas }) {
+    const profile = await canvas.findByRole("combobox", { name: "Model profile" });
+    await expect(profile).toHaveTextContent("juniper (juniper-quick)");
+    const model = await canvas.findByRole("button", {
+      name: /Model settings: Sprout Quick Edition/,
+    });
+    const send = canvas.getByRole("button", { name: "Start thread" });
+    const [p, m, b] = [profile, model, send].map((item) => item.getBoundingClientRect());
+    await expect(p.right <= m.left && m.right <= b.left).toBe(true);
+    await expect(Math.max(p.top, m.top, b.top)).toBeLessThan(
+      Math.min(p.bottom, m.bottom, b.bottom),
+    );
+  },
+};
+export const ProfileSwitch: Story = {
+  async play({ canvas, userEvent }) {
+    const picker = await canvas.findByRole("combobox", { name: "Model profile" });
+    await userEvent.click(picker);
+    const duplicate = await within(picker.ownerDocument.body).findByRole("option", {
+      name: /juniper \(juniper-quick\)/,
+    });
+    await expect(duplicate).toHaveTextContent("https://juniper.example/v1");
+    await userEvent.click(duplicate);
+    await expect(
+      await canvas.findByRole("button", { name: /Model settings: Sprout Quick Edition/ }),
     ).toBeVisible();
   },
 };

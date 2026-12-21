@@ -4,6 +4,8 @@ import type {
   Listed,
   Model,
   ModelListResponse,
+  ProfileListResponse,
+  ProfileSummary,
   RemoteHumanMethod,
   RequestId,
   ResourceRequest,
@@ -20,6 +22,7 @@ import type {
 } from "./protocol";
 import {
   Connector,
+  TransportError,
   selectionHash,
   errorText,
   newIdentity,
@@ -234,6 +237,7 @@ export class Machine {
     items: PendingAttachment[];
     skills?: InitialInput["skills"];
     workspace?: string;
+    profile?: string;
     model?: string;
     effort?: string;
   }>({ text: "", items: [] });
@@ -1209,13 +1213,47 @@ class Hub {
     }
   }
 
-  async startOptions(
+  async startProfiles(
     machine: Machine,
+    preferred: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ profiles: ProfileSummary[]; profile: string } | { error: string }> {
+    try {
+      const { data: profiles } = await machine.request<ProfileListResponse>(
+        "profile/list",
+        {},
+        { signal },
+      );
+      const selected =
+        profiles.find((item) => (item.id ?? "") === preferred) ??
+        profiles.find((item) => item.isDefault);
+      return { profiles, profile: selected?.id ?? "" };
+    } catch (error) {
+      // Servers predating profile/list only have the default catalog.
+      const rpc = error instanceof TransportError ? error.rpcError : undefined;
+      if (
+        rpc?.code === -32601 ||
+        (rpc?.code === -32000 && rpc.data?.status === 403 && rpc.data.outcome === "not_admitted")
+      )
+        return { profiles: [], profile: "" };
+      return { error: errorText(error) };
+    }
+  }
+
+  async startModels(
+    machine: Machine,
+    profile: string,
+    signal: AbortSignal,
   ): Promise<{ models: Model[]; defaultModel: string } | { error: string }> {
     try {
-      const response = await machine.request<ModelListResponse>("model/list", {
-        includeHidden: false,
-      });
+      const response = await machine.request<ModelListResponse>(
+        "model/list",
+        {
+          includeHidden: false,
+          ...(profile ? { profile } : {}),
+        },
+        { signal },
+      );
       const models = response.data ?? [];
       const visible = models.filter((m) => !m.hidden);
       const list = visible.length ? visible : models;
@@ -1238,6 +1276,7 @@ class Hub {
       const config = start.effort ? { model_reasoning_effort: start.effort } : null;
       const params: ThreadStartParams = {
         cwd: start.workspace || null,
+        ...(start.profile ? { profile: start.profile } : {}),
         model: start.model || null,
         ...(config ? { config } : {}),
       };
