@@ -141,14 +141,15 @@ async fn attachment_probe_distinguishes_directories_from_named_pipes() {
             .success()
     );
     assert!(
-        read_workspace_image_file(temp.path(), Path::new("."), ImageFileRead::Probe)
+        read_workspace_image_file(temp.path(), None, Path::new("."), ImageFileRead::Probe)
             .await
             .expect("directories are not images")
             .is_empty()
     );
-    let error = read_workspace_image_file(temp.path(), Path::new("pipe"), ImageFileRead::Probe)
-        .await
-        .expect_err("named pipes cannot be read as image attachments");
+    let error =
+        read_workspace_image_file(temp.path(), None, Path::new("pipe"), ImageFileRead::Probe)
+            .await
+            .expect_err("named pipes cannot be read as image attachments");
     assert_eq!(error.status(), StatusCode::NOT_FOUND);
 }
 
@@ -189,13 +190,13 @@ async fn workspace_image_read_confines_paths_and_returns_uniform_errors() {
         workspace_alias.join("nested/ok.png"),
     ] {
         assert_eq!(
-            read_workspace_image_file(&root, &candidate, ImageFileRead::Preview)
+            read_workspace_image_file(&root, None, &candidate, ImageFileRead::Preview)
                 .await
                 .expect("inside workspace image should be readable"),
             TINY_PNG
         );
         assert_eq!(
-            read_workspace_image_file(&workspace_alias, &candidate, ImageFileRead::Probe)
+            read_workspace_image_file(&workspace_alias, None, &candidate, ImageFileRead::Probe)
                 .await
                 .expect("aliased workspace probe should succeed"),
             TINY_PNG
@@ -205,15 +206,20 @@ async fn workspace_image_read_confines_paths_and_returns_uniform_errors() {
     // Outside-workspace, traversal, sibling-prefix, symlink-escape, and missing paths all yield
     // the exact same 404 response in both probe and preview modes (no existence oracle).
     let baseline_probe = response_parts(
-        read_workspace_image_file(&root, Path::new("missing.png"), ImageFileRead::Probe)
+        read_workspace_image_file(&root, None, Path::new("missing.png"), ImageFileRead::Probe)
             .await
             .expect_err("missing inside path must fail"),
     )
     .await;
     let baseline_preview = response_parts(
-        read_workspace_image_file(&root, Path::new("missing.png"), ImageFileRead::Preview)
-            .await
-            .expect_err("missing inside path must fail"),
+        read_workspace_image_file(
+            &root,
+            None,
+            Path::new("missing.png"),
+            ImageFileRead::Preview,
+        )
+        .await
+        .expect_err("missing inside path must fail"),
     )
     .await;
     assert_eq!(baseline_probe.0, StatusCode::NOT_FOUND);
@@ -233,7 +239,7 @@ async fn workspace_image_read_confines_paths_and_returns_uniform_errors() {
     ];
     for candidate in rejected_candidates {
         for mode in [ImageFileRead::Probe, ImageFileRead::Preview] {
-            let err = read_workspace_image_file(&root, &candidate, mode)
+            let err = read_workspace_image_file(&root, None, &candidate, mode)
                 .await
                 .expect_err("outside or escaping candidate must be rejected");
             assert_eq!(
@@ -594,6 +600,7 @@ async fn open_confined_resource_file_reads_files_behind_search_only_directories(
     assert_eq!(
         read_workspace_image_file(
             &workspace,
+            None,
             Path::new("shared/diagram.png"),
             ImageFileRead::Preview,
         )
@@ -816,4 +823,138 @@ fn finds_published_user_and_generated_and_tool_images() {
         ),
         Some(mcp_url)
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn session_screenshots_survive_scratch_cleanup_and_stay_private() -> Result<()> {
+    use codex_protocol::items::{AgentMessageContent, AgentMessageItem, TurnItem};
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let thread = test.session_configured.thread_id.to_string();
+    let session = test.session_configured.session_id;
+    let scratch = session_tmp_path(session);
+    std::fs::create_dir_all(&scratch)?;
+    let dir = tempfile::tempdir_in(&scratch)?;
+    let other = tempfile::tempdir()?;
+    let outside = other.path().join("private.png");
+    let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")?;
+    std::fs::write(&outside, &png)?;
+    let symlink = dir.path().join("escape.png");
+    std::os::unix::fs::symlink(&outside, &symlink)?;
+    let text = dir.path().join("note.txt");
+    std::fs::write(&text, "ok")?;
+    let (processor, _rx) = test_processor_with_store(&test, test.thread_store.clone()).await?;
+    let request = |body| ResourceParams {
+        thread: thread.clone(),
+        startup: String::new(),
+        subscription: String::new(),
+        body: Some(body),
+    };
+    for (body, expected) in [
+        (
+            serde_json::json!({"paths":[text,symlink,outside]}),
+            serde_json::json!({"paths":[text]}),
+        ),
+        (
+            serde_json::json!({"path":text}),
+            serde_json::json!({"text":"ok"}),
+        ),
+    ] {
+        let (status, bytes) = response_parts(handle_file(&processor, request(body)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes)?,
+            expected
+        );
+    }
+    let mut markdown = String::new();
+    let names = ["hidpi-vs-legacy", "native-hidpi", "composer-thumbnails"];
+    let paths = names.map(|name| dir.path().join(format!("{name}.png")));
+    for (path, name) in paths.iter().zip(names) {
+        std::fs::write(path, &png)?;
+        markdown.push_str(&format!("### {name}\n\n![{name}]({})\n\n", path.display()));
+    }
+    assert!(
+        open_thread_file(test.cwd_path(), Some(SessionId::new()), &paths[0])
+            .await
+            .is_none()
+    );
+    let alias_session = SessionId::new();
+    let alias = session_tmp_path(alias_session);
+    std::os::unix::fs::symlink(other.path(), &alias)?;
+    let escaped = open_thread_file(
+        test.cwd_path(),
+        Some(alias_session),
+        &alias.join("private.png"),
+    )
+    .await;
+    std::fs::remove_file(alias)?;
+    assert!(escaped.is_none());
+    let probe = attachment_request(
+        &thread,
+        "",
+        &paths[0].to_string_lossy(),
+        /*probe*/ true,
+    );
+    assert_eq!(
+        handle_attachment_image(&processor, probe).await.status(),
+        StatusCode::OK
+    );
+    let mut jobs = tokio::task::JoinSet::new();
+    // A delegate shares SESSION_TMP, but retained bytes belong to the publishing thread.
+    let child = ThreadId::new();
+    let child_path = dir.path().join("child.png");
+    std::fs::write(&child_path, &png)?;
+    for (owner, text) in [
+        (test.session_configured.thread_id, markdown),
+        (child, format!("[Child]({})", child_path.display())),
+    ] {
+        processor.thread_state_manager.image_captures.capture(
+            &mut jobs,
+            &TurnItem::AgentMessage(AgentMessageItem {
+                id: "reply".into(),
+                content: vec![AgentMessageContent::Text { text }],
+                moderation: None,
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+            }),
+            &Arc::new(RetainedImages::new(test.codex_home_path(), owner)),
+            test.cwd_path(),
+            owner,
+            session,
+        );
+    }
+    jobs.join_all().await;
+    let child_images = RetainedImages::new(test.codex_home_path(), child);
+    assert_eq!(
+        child_images
+            .lookup(&format!("reply\0{}", child_path.display()))
+            .await,
+        Some(png.clone())
+    );
+    dir.close()?;
+    let preview =
+        |path: &Path| request(serde_json::json!({"path":path,"markdown":true,"itemId":"reply"}));
+    for path in paths {
+        let response = handle_attachment_image(&processor, preview(&path)).await;
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/png");
+        assert_eq!(
+            response_parts(response).await,
+            (StatusCode::OK, png.clone())
+        );
+    }
+    let invalid = test.cwd_path().join("fake.png");
+    std::fs::write(&invalid, TINY_PNG)?;
+    for path in [invalid, outside, symlink, child_path] {
+        assert_eq!(
+            handle_attachment_image(&processor, preview(&path))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    Ok(())
 }

@@ -519,12 +519,17 @@ git diff rust-v0.173.0 HEAD
   loaded threads only for their own socket; the default socket retains the
   existing recovery file.
   `POST /api/resources/file` accepts a bounded batch of candidate paths and
-  returns those that are readable regular files in the selected thread's
-  workspace, without reading their contents.
-  `POST /api/resources/attachment-image` confines reads and probes to canonical
-  admitted workspaces: the target thread's workspace or an existing thread's
-  workspace when no thread ID is supplied. Non-workspace and unreadable
-  paths return uniform errors.
+  returns readable regular files without reading their contents. File
+  reads, path checks and `POST /api/resources/attachment-image` accept
+  paths in the selected thread's workspace or its `SESSION_TMP`. Without
+  a thread ID, attachment reads still require an admitted workspace.
+  Completed messages can retain decoded and verified raster images by
+  thread. Ephemeral threads keep images in memory. Markdown previews use
+  `markdown` and `itemId` on the attachment endpoint. Only message arrival
+  can fetch public HTTP(S) images.
+  Code Mode publishes image digests as `functions.image` function outputs.
+  Clients can request the bytes by item ID and digest via
+  `POST /api/resources/image` or ignore these transcript items.
   Remote-human connections enforce authority at `mekugi-app-server`, blocking
   native startup / host process RPCs and private secret prompts (`sudo`
   password, GPG passphrase, and `is_secret` user input) while leaving active

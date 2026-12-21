@@ -131,7 +131,7 @@ pub(super) async fn delete_thread(
         };
     let deleted_state_rows = delete_state_rows(store, &[thread_id]).await?;
     if found_rollout || deleted_state_rows > 0 {
-        prune_thread_retained_files(store.config.codex_home.as_path(), thread_id).await;
+        prune_deleted_thread_files(store.config.codex_home.as_path(), thread_id).await;
         Ok(())
     } else {
         Err(ThreadStoreError::ThreadNotFound { thread_id })
@@ -181,9 +181,21 @@ pub(super) async fn delete_threads(
     // Retain the complete retry graph until every rollout has been removed.
     delete_state_rows(store, &thread_ids).await?;
     for thread_id in thread_ids {
-        prune_thread_retained_files(store.config.codex_home.as_path(), thread_id).await;
+        prune_deleted_thread_files(store.config.codex_home.as_path(), thread_id).await;
     }
     Ok(())
+}
+
+// Archived sessions remain readable. Only a hard delete drops the thread's images.
+#[tracing::instrument(skip_all)]
+async fn prune_deleted_thread_files(home: &Path, thread_id: ThreadId) {
+    prune_thread_retained_files(home, thread_id).await;
+    let images = codex_utils_image::RetainedImages::directory(home, thread_id);
+    if let Err(err) = tokio::fs::remove_dir_all(&images).await
+        && err.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(%thread_id, "failed to remove session images: {err}");
+    }
 }
 
 pub(super) async fn delete_state_rows(
@@ -953,6 +965,8 @@ SELECT
             codex_protocol::SessionId::from(thread_id),
         );
         std::fs::create_dir_all(change_history.join("blobs")).expect("create change history");
+        let images = codex_utils_image::RetainedImages::directory(home.path(), thread_id);
+        std::fs::create_dir_all(&images).expect("create retained images");
         let spill_id =
             codex_utils_output_truncation::spill_truncated_output(&spill_dir, "spilled output")
                 .expect("write spill");
@@ -965,6 +979,7 @@ SELECT
 
         assert!(!spill_dir.exists());
         assert!(!change_history.exists());
+        assert!(!images.exists());
         let _ = std::fs::remove_dir_all(&session_tmp);
     }
 }

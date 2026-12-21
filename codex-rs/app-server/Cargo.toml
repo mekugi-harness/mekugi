@@ -94,6 +94,9 @@ futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 shlex = { workspace = true }
+pulldown-cmark = { workspace = true }
+reqwest = { workspace = true }
+urlencoding = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }

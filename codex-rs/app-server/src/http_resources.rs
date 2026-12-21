@@ -28,18 +28,24 @@ use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::UserInput;
+use codex_protocol::SessionId;
+use codex_protocol::shell_environment::session_tmp_path;
+use codex_utils_image::RetainedImages;
 use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 use tokio::io::AsyncReadExt;
 
+#[path = "transcript_images.rs"]
+pub(crate) mod transcript_images;
+
 use crate::daemon_status::DaemonRuntimeStatus;
 use crate::request_processors::ThreadRequestProcessor;
 
 const PROTOCOL_HEADER: &str = "Mekugi-Protocol";
 const PROTOCOL_VERSION: &str = "9";
-const UPLOAD_LIMIT: usize = 32 << 20;
+const UPLOAD_LIMIT: usize = RetainedImages::LIMIT;
 const DEFAULT_RESOURCE_BODY_LIMIT: usize = 1024;
 const ATTACHMENT_IMAGE_BODY_LIMIT: usize = 64 << 10;
 const DETAIL_FILE_LIMIT: usize = 8 << 20;
@@ -108,6 +114,10 @@ struct AttachmentImageBody {
     workspace: String,
     #[serde(default)]
     probe: bool,
+    #[serde(default)]
+    markdown: bool,
+    #[serde(default)]
+    item_id: String,
 }
 
 #[derive(Deserialize)]
@@ -301,12 +311,13 @@ async fn handle_file(
         );
     };
     let workspace = Path::new(response.thread.cwd.as_str());
+    let session = SessionId::from_string(&response.thread.session_id).ok();
     let path = match body {
         FileBody::Read { path } => path,
         FileBody::Check { paths } => {
             let mut files = Vec::new();
             for path in paths {
-                if open_confined_resource_file(workspace, &path)
+                if open_thread_file(workspace, session, &path)
                     .await
                     .is_some_and(|(_, metadata)| metadata.is_file())
                 {
@@ -316,7 +327,7 @@ async fn handle_file(
             return json_response(&serde_json::json!({ "paths": files }));
         }
     };
-    let Some((file, metadata)) = open_confined_resource_file(workspace, &path).await else {
+    let Some((file, metadata)) = open_thread_file(workspace, session, &path).await else {
         return error_response(
             StatusCode::NOT_FOUND,
             "The requested file is not available in this workspace.",
@@ -484,6 +495,22 @@ async fn handle_image(
     if params.thread.is_empty() {
         return error_response(StatusCode::BAD_REQUEST, "A thread id is required.");
     }
+    // Ephemeral threads have no persisted turns. Only their live thread
+    // can supply Code Mode bytes, addressed by the published digest.
+    if image_body
+        .item_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("code-mode-image:"))
+        && image_body.index.unwrap_or_default() == 0
+        && let Ok(id) = codex_protocol::ThreadId::from_string(&params.thread)
+        && let Ok(live) = thread_processor.thread_manager.get_thread(id).await
+        && let Some(images) = live.thread_extension_data().get::<RetainedImages>()
+    {
+        return match images.read(&image_body.image).await {
+            Some(bytes) => raster_image_response(bytes),
+            None => attachment_unavailable_response(),
+        };
+    }
     let response = match thread_processor
         .thread_read_response_inner(ThreadReadParams {
             thread_id: params.thread,
@@ -500,6 +527,40 @@ async fn handle_image(
         }
     };
     let workspace = PathBuf::from(response.thread.cwd.as_str());
+    if let Some(id) = image_body.item_id.as_deref()
+        && id.starts_with("code-mode-image:")
+        && image_body.index.unwrap_or_default() == 0
+        && let Some(digest) = response
+            .thread
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.items)
+            .find_map(|item| match &item.payload {
+                ThreadItemPayload::FunctionCallOutput {
+                    id: candidate,
+                    name,
+                    namespace,
+                    output: codex_protocol::models::FunctionCallOutputBody::Text(digest),
+                    ..
+                } if candidate == id
+                    && name == "image"
+                    && namespace.as_deref() == Some("functions")
+                    && digest == &image_body.image =>
+                {
+                    Some(digest)
+                }
+                _ => None,
+            })
+    {
+        let store = RetainedImages::new(
+            thread_processor.config.codex_home.as_path(),
+            &response.thread.id,
+        );
+        return match store.read(digest).await {
+            Some(bytes) => raster_image_response(bytes),
+            None => attachment_unavailable_response(),
+        };
+    }
     let matched_source = find_published_image_source(&response.thread.turns, &image_body);
     let Some(source) = matched_source else {
         return error_response(
@@ -628,6 +689,9 @@ async fn handle_attachment_image(
             return error_response(StatusCode::BAD_REQUEST, "Invalid attachment image request.");
         }
     };
+    if request.markdown {
+        return transcript_images::preview(thread_processor, params.thread, request).await;
+    }
     if request.path.is_empty() || request.path.starts_with("data:") || request.path.contains("://")
     {
         return error_response(
@@ -635,6 +699,7 @@ async fn handle_attachment_image(
             "Choose an attachment path on the execution machine.",
         );
     }
+    let mut session = None;
     let workspace = if !params.thread.is_empty() {
         if !request.workspace.is_empty() {
             return error_response(
@@ -657,6 +722,7 @@ async fn handle_attachment_image(
                 );
             }
         };
+        session = SessionId::from_string(&response.thread.session_id).ok();
         let Some(workspace) =
             canonicalize_workspace_dir(Path::new(response.thread.cwd.as_str())).await
         else {
@@ -680,7 +746,7 @@ async fn handle_attachment_image(
     } else {
         ImageFileRead::Preview
     };
-    match read_workspace_image_file(&workspace, Path::new(&request.path), mode).await {
+    match read_workspace_image_file(&workspace, session, Path::new(&request.path), mode).await {
         Ok(bytes) if request.probe => {
             json_response(&serde_json::json!({ "mime": detect_raster_mime(&bytes) }))
         }
@@ -864,13 +930,54 @@ async fn read_image_bytes(
     Ok(bytes)
 }
 
+// Only a thread lookup can grant the second root. Never infer it from the supplied path.
+#[tracing::instrument(skip_all)]
+async fn open_thread_file(
+    workspace: &Path,
+    session: Option<SessionId>,
+    candidate: &Path,
+) -> Option<(tokio::fs::File, std::fs::Metadata)> {
+    if let Some(id) = session {
+        let scratch = session_tmp_path(id);
+        if let Ok(relative) = candidate.strip_prefix(&scratch) {
+            // Canonicalize only the system temp parent. Walk the session directory
+            // itself with O_NOFOLLOW, even when /tmp is an alias (macOS).
+            #[cfg(unix)]
+            {
+                let root = tokio::fs::canonicalize(scratch.parent()?)
+                    .await
+                    .ok()?
+                    .join(scratch.file_name()?);
+                let relative = relative.to_owned();
+                return tokio::task::spawn_blocking(move || open_confined_unix(&root, &relative))
+                    .await
+                    .ok()?
+                    .ok();
+            }
+            #[cfg(not(unix))]
+            {
+                if tokio::fs::symlink_metadata(&scratch)
+                    .await
+                    .ok()?
+                    .is_symlink()
+                {
+                    return None;
+                }
+                return open_confined_resource_file(&scratch, &scratch.join(relative)).await;
+            }
+        }
+    }
+    open_confined_resource_file(workspace, candidate).await
+}
+
 #[tracing::instrument(skip_all)]
 async fn read_workspace_image_file(
     workspace: &Path,
+    session: Option<SessionId>,
     candidate: &Path,
     mode: ImageFileRead,
 ) -> Result<Vec<u8>, Response> {
-    let (file, metadata) = open_confined_resource_file(workspace, candidate)
+    let (file, metadata) = open_thread_file(workspace, session, candidate)
         .await
         .ok_or_else(attachment_unavailable_response)?;
     read_image_bytes(file, metadata, mode).await

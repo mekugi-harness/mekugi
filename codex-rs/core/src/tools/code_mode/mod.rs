@@ -661,8 +661,9 @@ fn handle_runtime_response(
     )
 }
 
-/// Persist validated inline figures as transcript items without bloating model context.
-async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
+/// Publish transcript media without copying image payloads into notifications.
+#[tracing::instrument(skip_all)]
+async fn emit_media_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
     let content_items = match response {
         RuntimeResponse::Yielded { content_items, .. }
         | RuntimeResponse::Terminated { content_items, .. }
@@ -670,13 +671,39 @@ async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &Runtime
     };
     let mut admission = codex_code_mode::host::FigureAdmission::default();
     let mut index = 0;
-    for item in content_items {
-        let codex_code_mode::FunctionCallOutputContentItem::InputFigure { json } = item else {
-            continue;
+    for (position, item) in content_items.iter().enumerate() {
+        use codex_code_mode::FunctionCallOutputContentItem as Output;
+        use codex_protocol::items::FunctionCallOutputItem;
+        let receipt = match item {
+            Output::InputFigure { json } if admission.admit(json) => {
+                let figure = FunctionCallOutputItem::code_mode_figure(call_id, index, json.clone());
+                index += 1;
+                figure
+            }
+            Output::InputImage { image_url, .. } => {
+                let store = if exec.turn.config.ephemeral {
+                    exec.session
+                        .services
+                        .thread_extension_data
+                        .get_or_init(codex_utils_image::RetainedImages::ephemeral)
+                } else {
+                    Arc::new(codex_utils_image::RetainedImages::new(
+                        exec.turn.config.codex_home.as_path(),
+                        exec.session.thread_id,
+                    ))
+                };
+                let Some(digest) = store.save_data_url(image_url).await else {
+                    continue;
+                };
+                FunctionCallOutputItem {
+                    id: format!("code-mode-image:{call_id}:{position}"),
+                    name: "image".into(),
+                    namespace: Some("functions".into()),
+                    output: codex_protocol::models::FunctionCallOutputBody::Text(digest),
+                }
+            }
+            _ => continue,
         };
-        if !admission.admit(json) {
-            continue;
-        }
         exec.session
             .send_event(
                 &exec.turn,
@@ -684,13 +711,7 @@ async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &Runtime
                     codex_protocol::protocol::ItemCompletedEvent {
                         thread_id: exec.session.thread_id,
                         turn_id: exec.turn.sub_id.clone(),
-                        item: codex_protocol::items::TurnItem::FunctionCallOutput(
-                            codex_protocol::items::FunctionCallOutputItem::code_mode_figure(
-                                call_id,
-                                index,
-                                json.clone(),
-                            ),
-                        ),
+                        item: codex_protocol::items::TurnItem::FunctionCallOutput(receipt),
                         content_token_count: None,
                         started_at_ms: None,
                         completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
@@ -698,7 +719,6 @@ async fn emit_figure_items(exec: &ExecContext, call_id: &str, response: &Runtime
                 ),
             )
             .await;
-        index += 1;
     }
 }
 

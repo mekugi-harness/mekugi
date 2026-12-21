@@ -11,6 +11,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   coordination (`core/src/{agent,thread_manager}`), direct provider requests and
   usage (model client, `core/src/session/usage_metrics.rs`, and
   `app-server/src/request_processors/token_usage_replay.rs`), retained edits and private Git tree comparison (`change-history`),
+  file and image resources (`app-server/src/http_resources.rs`), Markdown
+  image capture (`app-server/src/transcript_images.rs`), retained session
+  images (`utils/image/src/retained.rs`),
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   executor filesystem observations and effects (`exec-server`),

@@ -1487,7 +1487,9 @@ dependencies = [
  "keyring",
  "libc",
  "pretty_assertions",
+ "pulldown-cmark",
  "rcgen",
+ "reqwest 0.12.28",
  "rmcp",
  "serde",
  "serde_json",
@@ -1510,6 +1512,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "urlencoding",
  "uuid",
  "wiremock",
 ]
@@ -3465,6 +3468,7 @@ dependencies = [
  "codex-state",
  "codex-thread-context-ids-test-support",
  "codex-utils-absolute-path",
+ "codex-utils-image",
  "codex-utils-output-truncation",
  "codex-utils-path",
  "codex-utils-path-uri",
@@ -3643,8 +3647,11 @@ dependencies = [
  "mime_guess",
  "moxcms",
  "png",
+ "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

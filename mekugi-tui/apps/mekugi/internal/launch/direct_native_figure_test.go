@@ -101,6 +101,15 @@ func TestFormatDirectFigureDiagramIncludesIsolatedNodes(t *testing.T) {
 	}
 }
 
+func TestDirectCodeModeImageHasNoGenericToolRow(t *testing.T) {
+	c := &directNativeConnection{mainThread: "main", items: make(map[string][]*directItemRecord), itemsByID: make(map[directItemKey]*directItemRecord)}
+	raw := []byte(`{"type":"functionCallOutput","namespace":"functions","name":"image","id":"code-mode-image:call-1:0","output":"` + strings.Repeat("ab", 32) + `"}`)
+	c.upsertWireItemLocked("main", "turn", raw, true)
+	if len(c.items["main"]) != 0 {
+		t.Fatal("image receipt became a generic tool row")
+	}
+}
+
 const directFigureWidth = 76
 
 func projectedFigure(raw string) presentation.Entry {

@@ -1,3 +1,6 @@
+mod retained;
+pub use retained::RetainedImages;
+
 use std::io::Cursor;
 use std::num::NonZeroUsize;
 use std::path::Path;

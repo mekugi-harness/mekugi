@@ -6475,6 +6475,87 @@ async fn code_mode_replaces_malformed_image() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_retains_inline_images_ephemeral() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[])
+        .with_config(|config| config.ephemeral = true)
+        .build(&server)
+        .await?;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let follow = mount_code_mode_turn(
+        &server,
+        &format!(r#"image("data:image/png;base64,{png}");"#),
+    )
+    .await;
+    test.submit_turn("Show an image").await?;
+    assert_eq!(
+        custom_tool_output_items(&follow.single_request(), "call-1").len(),
+        2
+    );
+    let memory = test
+        .codex
+        .thread_extension_data()
+        .get::<codex_utils_image::RetainedImages>()
+        .expect("live image cache");
+    let bytes = BASE64_STANDARD.decode(png)?;
+    let digest = "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5";
+    assert_eq!(memory.read(digest).await, Some(bytes));
+    assert!(!test.codex_home_path().join("session-images").exists());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_retains_inline_images_for_replay() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[]).build(&server).await?;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let code = format!(
+        r#"
+const image_url = "data:image/png;base64,{png}";
+image(image_url);
+generatedImage({{image_url}});
+"#
+    );
+    let follow = mount_code_mode_turn(&server, &code).await;
+    test.submit_turn("Show both images").await?;
+    assert!(
+        !follow
+            .single_request()
+            .body_json()
+            .to_string()
+            .contains("code-mode-image:")
+    );
+    test.codex.flush_rollout().await?;
+    let path = test.codex.rollout_path().expect("saved images");
+    let (records, _, _) = RolloutRecorder::load_rollout_items(&path).await?;
+    let mut images = Vec::new();
+    for record in records {
+        if let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = record
+            && let TurnItem::FunctionCallOutput(output) = event.item
+            && output.name == "image"
+            && output.namespace.as_deref() == Some("functions")
+            && let FunctionCallOutputBody::Text(digest) = output.output
+        {
+            images.push((output.id, digest));
+        }
+    }
+    assert_eq!(images.len(), 2);
+    assert_ne!(images[0].0, images[1].0);
+    assert_eq!(images[0].1, images[1].1);
+    let retained = codex_utils_image::RetainedImages::new(
+        test.codex_home_path(),
+        test.session_configured.thread_id,
+    );
+    assert_eq!(
+        retained.read(&images[0].1).await,
+        Some(BASE64_STANDARD.decode(png)?)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_resizes_explicit_original_image() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

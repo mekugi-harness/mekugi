@@ -1315,6 +1315,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			return itemType
 		}
 	case "functionCallOutput":
+		// The browser resolves retained Code Mode images by digest over HTTP.
+		if strings.HasPrefix(itemID, "code-mode-image:") && decodeJSONString(fields["namespace"]) == "functions" &&
+			decodeJSONString(fields["name"]) == "image" {
+			return itemType
+		}
 		if decodeJSONString(fields["namespace"]) == "context" && slices.Contains([]string{"attachments", "preload"}, decodeJSONString(fields["name"])) {
 			kind = "attachments"
 		}

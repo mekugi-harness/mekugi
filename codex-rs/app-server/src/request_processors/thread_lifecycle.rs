@@ -694,6 +694,17 @@ async fn start_listener(
         let mut deferred_title_prompt: Option<(String, String)> = None;
         let mut title_task = std::future::pending::<()>().boxed();
         let mut replays = JoinSet::new();
+        let mut image_jobs = JoinSet::new();
+        let images = if config_snapshot.ephemeral {
+            conversation
+                .thread_extension_data()
+                .get_or_init(codex_utils_image::RetainedImages::ephemeral)
+        } else {
+            Arc::new(codex_utils_image::RetainedImages::new(
+                &codex_home,
+                conversation_id,
+            ))
+        };
         let mut mcp_turn_id = String::new();
         let mut mcp_result_ids = Vec::new();
         let shutdown_complete = loop {
@@ -724,6 +735,11 @@ async fn start_listener(
                     )
                     .await;
                 }
+                Some(result) = image_jobs.join_next(), if !image_jobs.is_empty() => {
+                    if let Err(error) = result {
+                        warn!("image retention failed: {error}");
+                    }
+                }
                 Some(result) = replays.join_next(), if !replays.is_empty() => {
                     if let Err(error) = result {
                         warn!("thread resume replay task failed: {error}");
@@ -738,6 +754,12 @@ async fn start_listener(
                         }
                     };
 
+                    if let EventMsg::ItemCompleted(completed) = &event.msg {
+                        thread_state_manager.image_captures.capture(
+                            &mut image_jobs, &completed.item, &images, config_snapshot.cwd().as_path(),
+                            conversation_id, conversation.startup_metadata().session_id,
+                        );
+                    }
                     if can_auto_title {
                         let prompt_to_generate = match &event.msg {
                             EventMsg::UserMessage(user) if deferred_title_prompt.is_none() => {
@@ -996,6 +1018,7 @@ async fn start_listener(
         };
         // Dropping the set aborts replay workers before this listener retires.
         drop(replays);
+        image_jobs.shutdown().await;
         // The thread owns its event sender, so waiting for channel closure retains
         // the runtime. Keep only the notification relay after ShutdownComplete.
         drop(conversation);
