@@ -146,6 +146,7 @@ async fn assert_partial_results(provider: &dyn CodeModeSessionProvider) {
         assert_eq!(
             completed,
             WaitOutcome::LiveCell(RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: completed.code_mode_host_duration(),
                 cell_id,
                 content_items: vec![FunctionCallOutputContentItem::InputText {

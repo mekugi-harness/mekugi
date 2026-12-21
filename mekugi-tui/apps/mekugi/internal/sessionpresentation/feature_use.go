@@ -70,4 +70,27 @@ func addFeatureUse(u *observation.FeatureUse, other observation.FeatureUse) {
 	u.MessageSources += other.MessageSources
 	u.SelfCompactionsCompleted += other.SelfCompactionsCompleted
 	u.SelfCompactionFailures += other.SelfCompactionFailures
+	u.ReloadSourceFailures += other.ReloadSourceFailures
+	u.Followups += other.Followups
+	u.SpawnSources += other.SpawnSources
+	u.FollowupSources += other.FollowupSources
+	u.FigureHelpCalls += other.FigureHelpCalls
+	u.FigureHelpIndex += other.FigureHelpIndex
+	u.FigureHelpByType += other.FigureHelpByType
+	u.FigureHelpUnknown += other.FigureHelpUnknown
+	u.FigureCalls += other.FigureCalls
+	u.FigureValid += other.FigureValid
+	u.FigureRejected += other.FigureRejected
+	u.FigureRetained += other.FigureRetained
+	u.FigureOmitted += other.FigureOmitted
+	u.FigureReceiptsOmitted += other.FigureReceiptsOmitted
+	u.FigureV1 += other.FigureV1
+	u.FigureV2 += other.FigureV2
+	u.FigureReports += other.FigureReports
+	u.AsyncQuestionRequests += other.AsyncQuestionRequests
+	u.AsyncQuestions += other.AsyncQuestions
+	u.AsyncPreviewTextOptions += other.AsyncPreviewTextOptions
+	u.AsyncPreviewFigureRequests += other.AsyncPreviewFigureRequests
+	u.AsyncPreviewFigureOptions += other.AsyncPreviewFigureOptions
+	u.AsyncPreviewFigureRejectedRequests += other.AsyncPreviewFigureRejectedRequests
 }

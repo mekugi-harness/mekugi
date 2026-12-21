@@ -100,6 +100,7 @@ fn tool_call_decodes_structured_input_and_namespace() {
 #[test]
 fn runtime_response_decodes_mixed_content_items() {
     let outcome = grpc::ExecutionOutcome {
+        figure_usage: None,
         code_mode_host_duration_ns: 0,
         cell_id: "cell".to_string(),
         content_items: vec![
@@ -130,6 +131,7 @@ fn runtime_response_decodes_mixed_content_items() {
     assert_eq!(
         runtime_response(outcome),
         Ok(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: Some(Duration::ZERO),
             cell_id: CellId::new("cell".to_string()),
             content_items: vec![
@@ -155,6 +157,7 @@ fn wait_outcome_preserves_missing_cell_state() {
     let response = grpc::WaitResponse {
         state: Some(grpc::wait_response::State::MissingCell(
             grpc::ExecutionOutcome {
+                figure_usage: None,
                 code_mode_host_duration_ns: 0,
                 cell_id: "missing".to_string(),
                 content_items: Vec::new(),
@@ -168,6 +171,7 @@ fn wait_outcome_preserves_missing_cell_state() {
     assert_eq!(
         wait_outcome(tonic::Response::new(response)),
         Ok(WaitOutcome::MissingCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: Some(Duration::ZERO),
             cell_id: CellId::new("missing".to_string()),
             content_items: Vec::new(),
@@ -178,6 +182,7 @@ fn wait_outcome_preserves_missing_cell_state() {
 #[test]
 fn oversized_response_cell_ids_are_rejected() {
     let response = grpc::ExecutionOutcome {
+        figure_usage: None,
         code_mode_host_duration_ns: 0,
         cell_id: "x".repeat(grpc::MAX_IDENTIFIER_BYTES + 1),
         content_items: Vec::new(),
@@ -198,6 +203,7 @@ fn oversized_response_cell_ids_are_rejected() {
 #[test]
 fn invalid_output_enums_and_missing_oneofs_are_rejected() {
     let invalid_image = grpc::ExecutionOutcome {
+        figure_usage: None,
         code_mode_host_duration_ns: 0,
         cell_id: "cell".to_string(),
         content_items: vec![grpc::ContentItem {
@@ -221,6 +227,7 @@ fn invalid_output_enums_and_missing_oneofs_are_rejected() {
 fn host_timing_preserves_zero_and_nanosecond_precision() {
     for code_mode_host_duration_ns in [0, 1_234_567, u64::MAX] {
         let outcome = grpc::ExecutionOutcome {
+            figure_usage: None,
             cell_id: "cell".to_string(),
             content_items: Vec::new(),
             code_mode_host_duration_ns,
@@ -232,6 +239,7 @@ fn host_timing_preserves_zero_and_nanosecond_precision() {
             cell_id: CellId::new("cell".to_string()),
             content_items: Vec::new(),
             code_mode_host_duration: Some(Duration::from_nanos(code_mode_host_duration_ns)),
+            figure_usage: Default::default(),
         };
         assert_eq!(runtime_response(outcome.clone()).as_ref(), Ok(&expected));
         assert_eq!(
@@ -249,6 +257,7 @@ fn completed_wait_reads_optional_buffered_duration_from_response_metadata() {
         let mut response = tonic::Response::new(grpc::WaitResponse {
             state: Some(grpc::wait_response::State::LiveCell(
                 grpc::ExecutionOutcome {
+                    figure_usage: None,
                     cell_id: "cell".to_string(),
                     outcome: Some(grpc::execution_outcome::Outcome::Completed(
                         grpc::ExecutionCompleted::default(),

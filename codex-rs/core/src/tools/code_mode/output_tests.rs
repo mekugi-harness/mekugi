@@ -91,6 +91,7 @@ fn max_output_tokens_above_history_budget_preserves_spill_id_without_double_trun
     );
     let large_text = "A".repeat(10_000);
     let response = RuntimeResponse::Result {
+        figure_usage: Default::default(),
         cell_id: CellId::new("cell-1".to_string()),
         content_items: vec![CodeModeContentItem::InputText { text: large_text }],
         error_text: None,

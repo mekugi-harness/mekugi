@@ -1,3 +1,4 @@
+use codex_code_mode_protocol::CodeModeFigureUsage;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
 use codex_code_mode_protocol::CodeModeSessionCellExecutionLimits;
 use codex_code_mode_protocol::CodeModeToolKind;
@@ -116,38 +117,44 @@ fn json_field(value: Option<Vec<u8>>, field: &str) -> Result<Option<JsonValue>, 
 pub(super) fn execution_outcome(
     response: RuntimeResponse,
 ) -> Result<proto::ExecutionOutcome, MissingCodeModeHostDuration> {
-    let (cell_id, content_items, outcome, code_mode_host_duration) = match response {
+    let (cell_id, content_items, outcome, code_mode_host_duration, figure_usage) = match response {
         RuntimeResponse::Yielded {
             cell_id,
             content_items,
             code_mode_host_duration,
+            figure_usage,
         } => (
             cell_id,
             content_items,
             proto::execution_outcome::Outcome::Yielded(proto::ExecutionYielded {}),
             code_mode_host_duration,
+            figure_usage,
         ),
         RuntimeResponse::Terminated {
             cell_id,
             content_items,
             code_mode_host_duration,
+            figure_usage,
         } => (
             cell_id,
             content_items,
             proto::execution_outcome::Outcome::Terminated(proto::ExecutionTerminated {}),
             code_mode_host_duration,
+            figure_usage,
         ),
         RuntimeResponse::Result {
             cell_id,
             content_items,
             error_text,
             code_mode_host_duration,
+            figure_usage,
             ..
         } => (
             cell_id,
             content_items,
             proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted { error_text }),
             code_mode_host_duration,
+            figure_usage,
         ),
     };
     let code_mode_host_duration = code_mode_host_duration.ok_or(MissingCodeModeHostDuration)?;
@@ -157,7 +164,24 @@ pub(super) fn execution_outcome(
         outcome: Some(outcome),
         code_mode_host_duration_ns: u64::try_from(code_mode_host_duration.as_nanos())
             .unwrap_or(u64::MAX),
+        figure_usage: (!figure_usage.is_empty()).then(|| proto_figure_usage(figure_usage)),
     })
+}
+
+fn proto_figure_usage(usage: CodeModeFigureUsage) -> proto::FigureUsage {
+    proto::FigureUsage {
+        help_index: usage.help_index,
+        help_by_type: usage.help_by_type,
+        help_unknown: usage.help_unknown,
+        valid: usage.valid,
+        rejected: usage.rejected,
+        retained: usage.retained,
+        omitted: usage.omitted,
+        receipts_omitted: usage.receipts_omitted,
+        v1: usage.v1,
+        v2: usage.v2,
+        reports: usage.reports,
+    }
 }
 
 pub(super) fn wait_response(

@@ -223,6 +223,7 @@ fn handle_runtime_response_orders_fs_receipt_before_script_error() {
                 error_text: Some("boom".into()),
                 result_buffered_for: Duration::ZERO,
                 code_mode_host_duration: Some(Duration::from_millis(10)),
+                figure_usage: Default::default(),
             },
             Some(4000),
             mode,

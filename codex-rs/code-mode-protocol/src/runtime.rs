@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value as JsonValue;
 
 use crate::CellId;
+use crate::CodeModeFigureUsage;
 use crate::CodeModeToolKind;
 use crate::FunctionCallOutputContentItem;
 use crate::ToolDefinition;
@@ -134,12 +135,16 @@ pub enum RuntimeResponse {
         content_items: Vec<FunctionCallOutputContentItem>,
         #[serde(skip_serializing_if = "Option::is_none")]
         code_mode_host_duration: Option<Duration>,
+        #[serde(default, skip_serializing_if = "CodeModeFigureUsage::is_empty")]
+        figure_usage: CodeModeFigureUsage,
     },
     Terminated {
         cell_id: CellId,
         content_items: Vec<FunctionCallOutputContentItem>,
         #[serde(skip_serializing_if = "Option::is_none")]
         code_mode_host_duration: Option<Duration>,
+        #[serde(default, skip_serializing_if = "CodeModeFigureUsage::is_empty")]
+        figure_usage: CodeModeFigureUsage,
     },
     Result {
         cell_id: CellId,
@@ -154,10 +159,20 @@ pub enum RuntimeResponse {
         result_buffered_for: Duration,
         #[serde(skip_serializing_if = "Option::is_none")]
         code_mode_host_duration: Option<Duration>,
+        #[serde(default, skip_serializing_if = "CodeModeFigureUsage::is_empty")]
+        figure_usage: CodeModeFigureUsage,
     },
 }
 
 impl RuntimeResponse {
+    pub fn figure_usage(&self) -> CodeModeFigureUsage {
+        match self {
+            Self::Yielded { figure_usage, .. }
+            | Self::Terminated { figure_usage, .. }
+            | Self::Result { figure_usage, .. } => *figure_usage,
+        }
+    }
+
     /// Returns timing for this observation, excluding background work between requests.
     pub fn code_mode_host_duration(&self) -> Option<Duration> {
         match self {

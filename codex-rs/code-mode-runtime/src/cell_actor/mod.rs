@@ -407,6 +407,9 @@ async fn run_cell<H: CellHost>(
                     RuntimeEvent::ContentItem(item) => {
                         output.push(item);
                     }
+                    RuntimeEvent::FigureUsage(usage) => {
+                        output.record_figure_usage(usage);
+                    }
                     RuntimeEvent::YieldRequested => {
                         if let Some(observer) = observer.take_if(|observer| {
                             matches!(observer.observation.mode, ObserveMode::YieldAfter(_))

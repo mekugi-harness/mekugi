@@ -96,6 +96,7 @@ impl codex_code_mode::CodeModeSession for WaitTestSession {
                         cell_id: request.cell_id,
                         content_items: Vec::new(),
                         code_mode_host_duration: None,
+                        figure_usage: Default::default(),
                     },
                 ))
             });
@@ -112,6 +113,7 @@ impl codex_code_mode::CodeModeSession for WaitTestSession {
             Ok(codex_code_mode::WaitOutcome::MissingCell(
                 codex_code_mode::RuntimeResponse::Result {
                     code_mode_host_duration: None,
+                    figure_usage: Default::default(),
                     result_buffered_for: std::time::Duration::ZERO,
                     error_text: Some(format!("exec cell {cell_id} not found")),
                     cell_id,

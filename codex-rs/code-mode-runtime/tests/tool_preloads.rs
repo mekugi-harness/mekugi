@@ -104,6 +104,7 @@ fn result(cell_id: CellId, outcome: Result<&str, &str>) -> RuntimeResponse {
         Err(error) => (Vec::new(), Some(error.to_string())),
     };
     RuntimeResponse::Result {
+        figure_usage: Default::default(),
         cell_id,
         content_items,
         error_text,
@@ -170,6 +171,7 @@ async fn preloads_follow_the_session_and_the_current_cells_tool_binding() {
         assert_eq!(
             started.initial_response().await.unwrap(),
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 cell_id,
                 content_items: vec![FunctionCallOutputContentItem::InputText {
                     text: expected.to_string(),

@@ -13506,6 +13506,36 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "asyncPreviewFigureOptions": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "asyncPreviewFigureRejectedRequests": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "asyncPreviewFigureRequests": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "asyncPreviewTextOptions": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "asyncQuestionRequests": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "asyncQuestions": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "compactionPreloads": {
             "format": "uint64",
             "minimum": 0.0,
@@ -13521,7 +13551,82 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "figureCalls": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureHelpByType": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureHelpCalls": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureHelpIndex": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureHelpUnknown": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureOmitted": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureReceiptsOmitted": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureRejected": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureReports": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureRetained": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureV1": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureV2": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "figureValid": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "finals": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "followupSources": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "followups": {
             "format": "uint64",
             "minimum": 0.0,
             "type": "integer"
@@ -13561,6 +13666,11 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "reloadSourceFailures": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "selfCompactionFailures": {
             "format": "uint64",
             "minimum": 0.0,
@@ -13596,6 +13706,11 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "spawnSources": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "spawns": {
             "format": "uint64",
             "minimum": 0.0,
@@ -13610,10 +13725,31 @@
         "required": [
           "allWaits",
           "assignmentSources",
+          "asyncPreviewFigureOptions",
+          "asyncPreviewFigureRejectedRequests",
+          "asyncPreviewFigureRequests",
+          "asyncPreviewTextOptions",
+          "asyncQuestionRequests",
+          "asyncQuestions",
           "compactionPreloads",
           "compactions",
           "completionChanges",
+          "figureCalls",
+          "figureHelpByType",
+          "figureHelpCalls",
+          "figureHelpIndex",
+          "figureHelpUnknown",
+          "figureOmitted",
+          "figureReceiptsOmitted",
+          "figureRejected",
+          "figureReports",
+          "figureRetained",
+          "figureV1",
+          "figureV2",
+          "figureValid",
           "finals",
+          "followupSources",
+          "followups",
           "messageSources",
           "messages",
           "outputDeduplicationBytes",
@@ -13621,6 +13757,7 @@
           "preloadRejections",
           "progressWaits",
           "progressYields",
+          "reloadSourceFailures",
           "selfCompactionFailures",
           "selfCompactions",
           "selfCompactionsCompleted",
@@ -13628,6 +13765,7 @@
           "sideQuestionRejections",
           "sideQuestions",
           "spawnPreloads",
+          "spawnSources",
           "spawns",
           "waits"
         ],

@@ -10,6 +10,7 @@ use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ImageDetail as ProtocolImageDetail;
 use codex_protocol::models::ImageReference;
 use codex_utils_audio::estimate_tool_audio_tokens_without_cache;
+use codex_utils_output_truncation::FigureReceiptStats;
 use codex_utils_output_truncation::OutputBoundary;
 use codex_utils_output_truncation::formatted_output_at_token_boundaries_with_spill;
 use codex_utils_output_truncation::mixed_output_at_token_boundaries_with_spill;
@@ -41,11 +42,20 @@ pub(crate) fn render_output(
     render_output_with_spill(output, max_output_tokens, /*spill_dir*/ None)
 }
 
+#[cfg(test)]
 pub(crate) fn render_output_with_spill(
     output: CollectedOutput,
     max_output_tokens: Option<usize>,
     spill_dir: Option<&Path>,
 ) -> Vec<OutputItem> {
+    render_output_with_spill_and_stats(output, max_output_tokens, spill_dir).0
+}
+
+pub(crate) fn render_output_with_spill_and_stats(
+    output: CollectedOutput,
+    max_output_tokens: Option<usize>,
+    spill_dir: Option<&Path>,
+) -> (Vec<OutputItem>, FigureReceiptStats) {
     let CollectedOutput { items, mut gaps } = output;
     let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
     gaps.retain_mut(|gap| {
@@ -86,8 +96,8 @@ pub(crate) fn render_output_with_spill(
     let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
     // Core budgets mixed output in order. Keep that policy even if the
     // collector removed every image or audio item in the observation.
-    let formatted = if !receipts.is_empty() {
-        receipts.render(
+    let (formatted, figure_stats) = if !receipts.is_empty() {
+        receipts.render_with_stats(
             content,
             max_tokens,
             estimate_tool_audio_tokens_without_cache,
@@ -98,25 +108,31 @@ pub(crate) fn render_output_with_spill(
         .iter()
         .any(|gap| gap.omitted.image_items > 0 || gap.omitted.audio_items > 0)
     {
-        mixed_output_at_token_boundaries_with_spill(
-            content,
-            max_tokens,
-            estimate_tool_audio_tokens_without_cache,
-            &mut boundaries,
-            spill_dir,
+        (
+            mixed_output_at_token_boundaries_with_spill(
+                content,
+                max_tokens,
+                estimate_tool_audio_tokens_without_cache,
+                &mut boundaries,
+                spill_dir,
+            ),
+            FigureReceiptStats::default(),
         )
     } else {
-        formatted_output_at_token_boundaries_with_spill(
-            content,
-            max_tokens,
-            estimate_tool_audio_tokens_without_cache,
-            &mut boundaries,
-            spill_dir,
+        (
+            formatted_output_at_token_boundaries_with_spill(
+                content,
+                max_tokens,
+                estimate_tool_audio_tokens_without_cache,
+                &mut boundaries,
+                spill_dir,
+            ),
+            FigureReceiptStats::default(),
         )
     };
     let mut rendered = insert_loss_notices(formatted, boundaries, gaps);
     rendered.extend(figures);
-    rendered
+    (rendered, figure_stats)
 }
 
 fn insert_loss_notices(

@@ -69,6 +69,7 @@ pub(crate) enum RuntimeEvent {
     Started,
     Pending,
     ContentItem(OutputItem),
+    FigureUsage(codex_code_mode_protocol::CodeModeFigureUsage),
     YieldRequested,
     ToolCall {
         id: String,

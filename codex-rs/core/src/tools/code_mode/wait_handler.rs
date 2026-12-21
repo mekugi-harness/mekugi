@@ -18,7 +18,7 @@ use super::DEFAULT_WAIT_YIELD_TIME_MS;
 use super::ExecContext;
 use super::WAIT_TOOL_NAME;
 use super::clamp_code_mode_max_output_tokens;
-use super::handle_runtime_response;
+use super::handle_runtime_response_with_usage;
 use super::telemetry::CodeModeToolCallGuard;
 use super::telemetry::trace_id;
 use super::wait_spec::create_wait_tool;
@@ -233,7 +233,7 @@ impl CodeModeWaitHandler {
                     .finish_cell_fs(&exec, &response)
                     .await;
                 super::emit_media_items(&exec, &call_id, &response).await;
-                Ok(boxed_tool_output(handle_runtime_response(
+                let (output, figure_usage) = handle_runtime_response_with_usage(
                     &step_context.settings.model_info,
                     response,
                     max_output_tokens,
@@ -244,7 +244,9 @@ impl CodeModeWaitHandler {
                         &crate::exec_env::session_tmp_path(exec.session.session_id()),
                     )),
                     fs_receipt,
-                )))
+                );
+                super::record_code_mode_figure_use(&exec, &call_id, figure_usage);
+                Ok(boxed_tool_output(output))
             }
             _ => Err(FunctionCallError::RespondToModel(format!(
                 "{WAIT_TOOL_NAME} expects JSON arguments"

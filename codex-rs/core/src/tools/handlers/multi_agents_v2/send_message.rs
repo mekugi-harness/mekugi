@@ -46,15 +46,38 @@ impl Handler {
         let observed_question = (args.btw && plaintext_message_source(&invocation.source))
             .then(|| args.message.clone());
         if let Some(recipient) = super::foreign::target(&invocation, &args.target).await? {
-            let message = message_content(args.message)?;
+            use codex_protocol::feature_use::FeatureUseEvent;
+            let runtime = &invocation.session.services.local_agent_runtime;
+            let message = match message_content(args.message) {
+                Ok(message) => message,
+                Err(error) => {
+                    if args.btw {
+                        runtime.record_feature_use(
+                            invocation.session.thread_id,
+                            invocation.call_id.clone(),
+                            FeatureUseEvent::SideQuestionRejected,
+                        );
+                    }
+                    return Err(error);
+                }
+            };
             let sources = crate::context_sources::has_message_sources(&message);
             let target = recipient.id();
             analytics.set_receiver(target);
             let text = if args.btw {
-                let answer = recipient
-                    .answer(&message)
-                    .await
-                    .map_err(|e| collab_v2_agent_error(target, e))?;
+                runtime.record_feature_use(
+                    invocation.session.thread_id,
+                    invocation.call_id.clone(),
+                    FeatureUseEvent::MessageAccepted { sources, btw: true },
+                );
+                let answer = recipient.answer(&message).await.map_err(|e| {
+                    runtime.record_feature_use(
+                        invocation.session.thread_id,
+                        invocation.call_id.clone(),
+                        FeatureUseEvent::SideQuestionFailed,
+                    );
+                    collab_v2_agent_error(target, e)
+                })?;
                 if let Some(question) = observed_question {
                     observe_side_answer(&invocation, target.to_string(), question, &answer).await;
                 }
@@ -74,20 +97,16 @@ impl Handler {
                     ),
                 )
                 .await;
-                String::new()
-            };
-            invocation
-                .session
-                .services
-                .local_agent_runtime
-                .record_feature_use(
+                runtime.record_feature_use(
                     invocation.session.thread_id,
                     invocation.call_id.clone(),
-                    codex_protocol::feature_use::FeatureUseEvent::MessageAccepted {
+                    FeatureUseEvent::MessageAccepted {
                         sources,
-                        btw: args.btw,
+                        btw: false,
                     },
                 );
+                String::new()
+            };
             return Ok(boxed_tool_output(FunctionToolOutput::from_text(
                 text,
                 Some(true),

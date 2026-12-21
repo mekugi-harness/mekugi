@@ -590,6 +590,7 @@ pub(super) fn clamp_code_mode_max_output_tokens(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn handle_runtime_response(
     model_info: &codex_protocol::openai_models::ModelInfo,
     response: RuntimeResponse,
@@ -600,20 +601,53 @@ fn handle_runtime_response(
     truncated_output_dir: Option<&Path>,
     fs_receipt: Option<String>,
 ) -> CodeModeToolOutput {
+    handle_runtime_response_with_usage(
+        model_info,
+        response,
+        max_output_tokens,
+        output_truncation,
+        wall_time,
+        experimental_show_cell_overhead,
+        truncated_output_dir,
+        fs_receipt,
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_runtime_response_with_usage(
+    model_info: &codex_protocol::openai_models::ModelInfo,
+    response: RuntimeResponse,
+    max_output_tokens: Option<usize>,
+    output_truncation: CodeModeOutputTruncation,
+    wall_time: Duration,
+    experimental_show_cell_overhead: bool,
+    truncated_output_dir: Option<&Path>,
+    fs_receipt: Option<String>,
+) -> (CodeModeToolOutput, codex_code_mode::CodeModeFigureUsage) {
     let script_status = format_script_status(&response);
     let supports_original = can_request_original_image_detail(model_info);
     let host_duration = response
         .code_mode_host_duration()
         .filter(|_| experimental_show_cell_overhead);
 
-    let (content_items, error_text) = match response {
-        RuntimeResponse::Yielded { content_items, .. }
-        | RuntimeResponse::Terminated { content_items, .. } => (content_items, None),
+    let (content_items, error_text, mut figure_usage) = match response {
+        RuntimeResponse::Yielded {
+            content_items,
+            figure_usage,
+            ..
+        }
+        | RuntimeResponse::Terminated {
+            content_items,
+            figure_usage,
+            ..
+        } => (content_items, None, figure_usage),
         RuntimeResponse::Result {
             content_items,
             error_text,
+            figure_usage,
             ..
-        } => (content_items, error_text),
+        } => (content_items, error_text, figure_usage),
     };
     let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
     let mut content_items = into_function_call_output_content_items(
@@ -631,12 +665,18 @@ fn handle_runtime_response(
                 text: format!("Script error:\n{error_text}"),
             });
         }
-        content_items = truncate_code_mode_result(
+        let (truncated, stats) = truncate_code_mode_result(
             content_items,
             receipts,
             max_output_tokens,
             truncated_output_dir,
         );
+        content_items = truncated;
+        figure_usage.retained = figure_usage.retained.saturating_add(stats.retained);
+        figure_usage.omitted = figure_usage.omitted.saturating_add(stats.omitted);
+        figure_usage.receipts_omitted = figure_usage
+            .receipts_omitted
+            .saturating_add(stats.receipts_omitted);
     } else if let Some(text) = fs_receipt {
         let item = FunctionCallOutputContentItem::InputText { text };
         let pos = error_text.is_some().then(|| {
@@ -653,12 +693,55 @@ fn handle_runtime_response(
             None => content_items.push(item),
         }
     }
-    CodeModeToolOutput::new(
-        FunctionToolOutput::from_content(content_items, Some(success)),
-        script_status,
-        wall_time,
-        host_duration,
+    (
+        CodeModeToolOutput::new(
+            FunctionToolOutput::from_content(content_items, Some(success)),
+            script_status,
+            wall_time,
+            host_duration,
+        ),
+        figure_usage,
     )
+}
+
+pub(super) fn record_code_mode_figure_use(
+    exec: &ExecContext,
+    call_id: &str,
+    usage: codex_code_mode::CodeModeFigureUsage,
+) {
+    if usage.has_help() {
+        exec.session
+            .services
+            .local_agent_runtime
+            .record_feature_use(
+                exec.session.thread_id,
+                call_id.to_string(),
+                codex_protocol::feature_use::FeatureUseEvent::FigureHelpUsed {
+                    index: usage.help_index,
+                    by_type: usage.help_by_type,
+                    unknown: usage.help_unknown,
+                },
+            );
+    }
+    if usage.has_figures() {
+        exec.session
+            .services
+            .local_agent_runtime
+            .record_feature_use(
+                exec.session.thread_id,
+                call_id.to_string(),
+                codex_protocol::feature_use::FeatureUseEvent::FigureObserved {
+                    valid: usage.valid,
+                    rejected: usage.rejected,
+                    retained: usage.retained,
+                    omitted: usage.omitted,
+                    receipts_omitted: usage.receipts_omitted,
+                    v1: usage.v1,
+                    v2: usage.v2,
+                    reports: usage.reports,
+                },
+            );
+    }
 }
 
 /// Publish transcript media without copying image payloads into notifications.
@@ -743,10 +826,13 @@ fn truncate_code_mode_result(
     receipts: codex_utils_output_truncation::FigureReceipts,
     max_output_tokens: Option<usize>,
     truncated_output_dir: Option<&Path>,
-) -> Vec<FunctionCallOutputContentItem> {
+) -> (
+    Vec<FunctionCallOutputContentItem>,
+    codex_utils_output_truncation::FigureReceiptStats,
+) {
     let max_output_tokens = resolve_max_tokens(max_output_tokens);
     if !receipts.is_empty() {
-        return receipts.render(
+        return receipts.render_with_stats(
             items,
             max_output_tokens,
             estimate_tool_audio_tokens_without_cache,
@@ -755,11 +841,14 @@ fn truncate_code_mode_result(
         );
     }
     let policy = TruncationPolicy::Tokens(max_output_tokens);
-    formatted_truncate_function_output_items_with_spill(
-        items,
-        policy,
-        estimate_tool_audio_tokens_without_cache,
-        truncated_output_dir,
+    (
+        formatted_truncate_function_output_items_with_spill(
+            items,
+            policy,
+            estimate_tool_audio_tokens_without_cache,
+            truncated_output_dir,
+        ),
+        codex_utils_output_truncation::FigureReceiptStats::default(),
     )
 }
 
@@ -987,7 +1076,8 @@ mod tests {
                 Default::default(),
                 Some(5),
                 /*truncated_output_dir*/ None
-            ),
+            )
+            .0,
             vec![FunctionCallOutputContentItem::InputText {
                 text: concat!(
                     "Warning: truncated output (original token count: 10)\n",
@@ -1012,7 +1102,8 @@ mod tests {
                 Default::default(),
                 Some(5),
                 /*truncated_output_dir*/ None
-            ),
+            )
+            .0,
             vec![FunctionCallOutputContentItem::InputText {
                 text: "[omitted 1 audio items ...]".to_string(),
             }]
@@ -1034,8 +1125,11 @@ mod tests {
             let mut receipts = codex_utils_output_truncation::FigureReceipts::default();
             let content =
                 super::into_function_call_output_content_items(items, Some(&mut receipts));
-            let result =
+            let (result, stats) =
                 truncate_code_mode_result(content, receipts, Some(budget), Some(dir.path()));
+            assert_eq!(stats.retained, 16);
+            assert_eq!(stats.omitted, 2);
+            assert_eq!(stats.receipts_omitted, omitted as u64);
             let texts: Vec<_> = result
                 .iter()
                 .map(|item| match item {

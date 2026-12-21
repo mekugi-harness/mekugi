@@ -65,6 +65,7 @@ try { image(value); } catch { text(calls); }
     assert_eq!(
         result,
         WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: result.code_mode_host_duration(),
             cell_id: id.clone(),
             content_items: Vec::new(),
@@ -77,6 +78,7 @@ try { image(value); } catch { text(calls); }
     assert_eq!(
         initial,
         RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: initial.code_mode_host_duration(),
             cell_id: id,
             content_items: Vec::new(),

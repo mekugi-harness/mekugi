@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use codex_code_mode_protocol::CellId;
+use codex_code_mode_protocol::CodeModeFigureUsage;
 use codex_code_mode_protocol::CodeModeNestedToolCall;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
 use codex_code_mode_protocol::CodeModeToolKind;
@@ -111,6 +112,10 @@ pub(super) fn runtime_response(outcome: grpc::ExecutionOutcome) -> Result<Runtim
     let code_mode_host_duration = Some(Duration::from_nanos(outcome.code_mode_host_duration_ns));
     super::validate_identifier(&outcome.cell_id, "cell ID")?;
     let cell_id = CellId::new(outcome.cell_id);
+    let figure_usage = outcome
+        .figure_usage
+        .map(code_mode_figure_usage)
+        .unwrap_or_default();
     let content_items = outcome
         .content_items
         .into_iter()
@@ -124,11 +129,13 @@ pub(super) fn runtime_response(outcome: grpc::ExecutionOutcome) -> Result<Runtim
             cell_id,
             content_items,
             code_mode_host_duration,
+            figure_usage,
         },
         grpc::execution_outcome::Outcome::Terminated(_) => RuntimeResponse::Terminated {
             cell_id,
             content_items,
             code_mode_host_duration,
+            figure_usage,
         },
         grpc::execution_outcome::Outcome::Completed(completed) => RuntimeResponse::Result {
             cell_id,
@@ -136,9 +143,26 @@ pub(super) fn runtime_response(outcome: grpc::ExecutionOutcome) -> Result<Runtim
             error_text: completed.error_text,
             result_buffered_for: Duration::ZERO,
             code_mode_host_duration,
+            figure_usage,
         },
     };
     Ok(response)
+}
+
+fn code_mode_figure_usage(usage: grpc::FigureUsage) -> CodeModeFigureUsage {
+    CodeModeFigureUsage {
+        help_index: usage.help_index,
+        help_by_type: usage.help_by_type,
+        help_unknown: usage.help_unknown,
+        valid: usage.valid,
+        rejected: usage.rejected,
+        retained: usage.retained,
+        omitted: usage.omitted,
+        receipts_omitted: usage.receipts_omitted,
+        v1: usage.v1,
+        v2: usage.v2,
+        reports: usage.reports,
+    }
 }
 
 pub(super) fn wait_outcome(

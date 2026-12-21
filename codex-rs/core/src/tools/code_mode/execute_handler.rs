@@ -20,7 +20,7 @@ use std::sync::Arc;
 use super::ExecContext;
 use super::PUBLIC_TOOL_NAME;
 use super::clamp_code_mode_max_output_tokens;
-use super::handle_runtime_response;
+use super::handle_runtime_response_with_usage;
 use super::is_exec_tool_name;
 use super::output::CodeModeToolOutput;
 use super::prepare_code_mode_tool_definitions;
@@ -213,7 +213,7 @@ impl CodeModeExecuteHandler {
                 .await;
         }
         super::emit_media_items(&exec, &call_id, &response).await;
-        Ok(handle_runtime_response(
+        let (output, figure_usage) = handle_runtime_response_with_usage(
             &step_context.settings.model_info,
             response,
             max_output_tokens,
@@ -224,7 +224,9 @@ impl CodeModeExecuteHandler {
                 &crate::exec_env::session_tmp_path(exec.session.session_id()),
             )),
             fs_receipt,
-        ))
+        );
+        super::record_code_mode_figure_use(&exec, &call_id, figure_usage);
+        Ok(output)
     }
 }
 

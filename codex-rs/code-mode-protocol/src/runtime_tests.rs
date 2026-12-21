@@ -18,11 +18,13 @@ fn code_mode_host_duration_survives_runtime_serialization() {
             cell_id: CellId::new("yielded-cell".to_string()),
             content_items: content_items.clone(),
             code_mode_host_duration: None,
+            figure_usage: Default::default(),
         },
         RuntimeResponse::Terminated {
             cell_id: CellId::new("terminated-cell".to_string()),
             content_items: content_items.clone(),
             code_mode_host_duration: None,
+            figure_usage: Default::default(),
         },
         RuntimeResponse::Result {
             cell_id: CellId::new("completed-cell".to_string()),
@@ -30,6 +32,7 @@ fn code_mode_host_duration_survives_runtime_serialization() {
             result_buffered_for: Duration::ZERO,
             error_text: Some("execution failed".to_string()),
             code_mode_host_duration: None,
+            figure_usage: Default::default(),
         },
     ] {
         for duration in [

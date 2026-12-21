@@ -74,6 +74,7 @@ text(JSON.stringify([3, 1, 2].sort((a, b) => a - b)));
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id,
             content_items: vec![FunctionCallOutputContentItem::InputText {

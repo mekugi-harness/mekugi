@@ -251,6 +251,7 @@ async fn terminates_helpers_waiting_for_unsettled_inputs() {
                 cell_id,
                 content_items: Vec::new(),
                 code_mode_host_duration: None,
+                figure_usage: Default::default(),
             }),
         );
     }

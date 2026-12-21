@@ -134,6 +134,24 @@ pub(crate) fn question_parameters() -> JsonSchema {
     )
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NormalizeRequestUserInputError {
+    Invalid(String),
+    PreviewFigure(String),
+}
+
+impl NormalizeRequestUserInputError {
+    pub(crate) fn is_preview_figure(&self) -> bool {
+        matches!(self, Self::PreviewFigure(_))
+    }
+
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Invalid(msg) | Self::PreviewFigure(msg) => msg,
+        }
+    }
+}
+
 fn normalize_preview_figure(raw_value: Value) -> Result<String, String> {
     let Some(obj) = raw_value.as_object() else {
         return Err("preview_figure must be a JSON object. Use text(figure.help()).".into());
@@ -159,43 +177,62 @@ fn normalize_preview_figure(raw_value: Value) -> Result<String, String> {
     Ok(frozen)
 }
 
+#[cfg(test)]
 pub(crate) fn normalize_request_user_input_tool_args(
     args: RequestUserInputToolArgs,
 ) -> Result<NormalizedRequestUserInputToolArgs, String> {
+    normalize_request_user_input_tool_args_detailed(args)
+        .map_err(NormalizeRequestUserInputError::into_message)
+}
+
+pub(crate) fn normalize_request_user_input_tool_args_detailed(
+    args: RequestUserInputToolArgs,
+) -> Result<NormalizedRequestUserInputToolArgs, NormalizeRequestUserInputError> {
     if args.questions.is_empty() {
-        return Err("questions must not be empty".into());
+        return Err(NormalizeRequestUserInputError::Invalid(
+            "questions must not be empty".into(),
+        ));
     }
     let mut total_figure_bytes = 0usize;
     let mut normalized_questions = Vec::with_capacity(args.questions.len());
     for question in args.questions {
         if question.question.trim().is_empty() {
-            return Err("questions must contain non-empty question text".into());
+            return Err(NormalizeRequestUserInputError::Invalid(
+                "questions must contain non-empty question text".into(),
+            ));
         }
         let normalized_options = match question.options {
             None => None,
             Some(options) => {
                 if options.is_empty() || options.iter().any(|option| option.label.trim().is_empty())
                 {
-                    return Err("options must contain at least one non-empty label".into());
+                    return Err(NormalizeRequestUserInputError::Invalid(
+                        "options must contain at least one non-empty label".into(),
+                    ));
                 }
                 if options.iter().filter(|option| option.recommended).count() > 1 {
-                    return Err("at most one option may be recommended per question".into());
+                    return Err(NormalizeRequestUserInputError::Invalid(
+                        "at most one option may be recommended per question".into(),
+                    ));
                 }
                 let mut out = Vec::with_capacity(options.len());
                 for option in options {
                     let preview = match (option.preview, option.preview_figure) {
                         (Some(_), Some(_)) => {
-                            return Err(
-                                "option preview and preview_figure are mutually exclusive".into()
-                            );
+                            return Err(NormalizeRequestUserInputError::PreviewFigure(
+                                "option preview and preview_figure are mutually exclusive".into(),
+                            ));
                         }
                         (Some(text), None) => Some(QuestionOptionPreview::Text { text }),
                         (None, Some(figure_value)) => {
-                            let frozen = normalize_preview_figure(figure_value)?;
+                            let frozen = normalize_preview_figure(figure_value)
+                                .map_err(NormalizeRequestUserInputError::PreviewFigure)?;
                             total_figure_bytes = total_figure_bytes.saturating_add(frozen.len());
                             if total_figure_bytes > MAX_TOTAL_PREVIEW_FIGURE_BYTES {
-                                return Err(format!(
-                                    "total preview_figure payloads exceed {MAX_TOTAL_PREVIEW_FIGURE_BYTES} bytes"
+                                return Err(NormalizeRequestUserInputError::PreviewFigure(
+                                    format!(
+                                        "total preview_figure payloads exceed {MAX_TOTAL_PREVIEW_FIGURE_BYTES} bytes"
+                                    ),
                                 ));
                             }
                             Some(QuestionOptionPreview::Figure { figure: frozen })

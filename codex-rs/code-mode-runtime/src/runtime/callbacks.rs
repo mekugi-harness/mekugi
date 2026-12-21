@@ -306,7 +306,28 @@ pub(super) fn figure_help_callback(
                 .unwrap_or_default(),
         )
     };
-    let help = codex_code_mode_protocol::figure_help(kind.as_deref());
+    let (help, lookup_kind) = codex_code_mode_protocol::figure_help_lookup(kind.as_deref());
+    let delta = match lookup_kind {
+        codex_code_mode_protocol::FigureHelpKind::Index => {
+            codex_code_mode_protocol::CodeModeFigureUsage {
+                help_index: 1,
+                ..Default::default()
+            }
+        }
+        codex_code_mode_protocol::FigureHelpKind::ByType => {
+            codex_code_mode_protocol::CodeModeFigureUsage {
+                help_by_type: 1,
+                ..Default::default()
+            }
+        }
+        codex_code_mode_protocol::FigureHelpKind::Unknown => {
+            codex_code_mode_protocol::CodeModeFigureUsage {
+                help_unknown: 1,
+                ..Default::default()
+            }
+        }
+    };
+    emit_figure_usage(scope, delta);
     if let Some(value) = v8::String::new(scope, &help) {
         retval.set(value.into());
     }
@@ -318,17 +339,39 @@ pub(super) fn figure_callback(
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
     let root = v8::Local::new(scope, args.get(0));
-    let json = match extract_figure_data(scope, root)
+    let validated = match extract_figure_data(scope, root)
         .map_err(str::to_owned)
-        .and_then(|raw| codex_code_mode_protocol::validate_figure_json(&raw))
+        .and_then(|raw| codex_code_mode_protocol::validate_figure_json_with_meta(&raw))
     {
-        Ok(json) => json,
+        Ok(validated) => validated,
         Err(error_text) => {
+            emit_figure_usage(
+                scope,
+                codex_code_mode_protocol::CodeModeFigureUsage {
+                    rejected: 1,
+                    ..Default::default()
+                },
+            );
             throw_type_error(scope, &error_text);
             return;
         }
     };
-    emit_output_item(scope, OutputItem::InputFigure { json });
+    emit_figure_usage(
+        scope,
+        codex_code_mode_protocol::CodeModeFigureUsage {
+            valid: 1,
+            v1: u64::from(validated.version == 1),
+            v2: u64::from(validated.version == 2),
+            reports: u64::from(validated.is_report),
+            ..Default::default()
+        },
+    );
+    emit_output_item(
+        scope,
+        OutputItem::InputFigure {
+            json: validated.json,
+        },
+    );
     retval.set(v8::undefined(scope).into());
 }
 
@@ -358,6 +401,19 @@ fn emit_output_item(scope: &v8::PinScope<'_, '_>, item: OutputItem) {
         let _ = state
             .event_tx
             .blocking_send(RuntimeEvent::ContentItem(item));
+    }
+}
+
+fn emit_figure_usage(
+    scope: &v8::PinScope<'_, '_>,
+    usage: codex_code_mode_protocol::CodeModeFigureUsage,
+) {
+    if let Some(state) = scope.get_slot::<RuntimeState>()
+        && !state.exit_requested
+    {
+        let _ = state
+            .event_tx
+            .blocking_send(RuntimeEvent::FigureUsage(usage));
     }
 }
 

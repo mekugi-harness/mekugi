@@ -82,7 +82,7 @@ async fn reports_cell_actor_panics_to_the_owner() {
     assert_eq!(
         started.initial_event().await,
         Ok(CellEvent::Completed {
-            content_items: OutputCollector::Client(vec![OutputItem::InputText {
+            content_items: OutputCollector::client(vec![OutputItem::InputText {
                 text: "done".to_string(),
             }]),
             result_buffered_for: Duration::ZERO,
@@ -123,7 +123,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
     drop(stored_values);
     assert_eq!(commit.await, CompletionCommit::Rejected);
     let terminated = CellEvent::Terminated {
-        content_items: OutputCollector::Client(Vec::new()),
+        content_items: OutputCollector::client(Vec::new()),
     };
     assert_eq!(
         cell_state.finish_termination(terminated.clone()),
@@ -157,7 +157,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
     assert_eq!(
         reader.initial_event().await,
         Ok(CellEvent::Completed {
-            content_items: OutputCollector::Client(vec![OutputItem::InputText {
+            content_items: OutputCollector::client(vec![OutputItem::InputText {
                 text: "undefined".to_string(),
             }]),
             result_buffered_for: Duration::ZERO,
@@ -253,7 +253,7 @@ async fn drop_terminates_cells_when_the_registry_is_locked() {
     assert_eq!(
         started.initial_event().await,
         Ok(CellEvent::Yielded {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         })
     );
 

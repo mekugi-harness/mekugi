@@ -81,6 +81,7 @@ audio(block); content(block);"#
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![expected; 4],
@@ -134,6 +135,7 @@ async fn audio_helper_bounds_wav_data_and_preserves_outputs_after_yield() {
     assert_eq!(
         response,
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -167,6 +169,7 @@ async fn audio_helper_bounds_wav_data_and_preserves_outputs_after_yield() {
     assert_eq!(
         actual,
         WaitOutcome::LiveCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: expected,

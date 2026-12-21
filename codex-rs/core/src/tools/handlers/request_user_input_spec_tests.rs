@@ -158,3 +158,23 @@ fn request_user_input_rejects_authored_ids_and_host_only_fields() {
         );
     }
 }
+
+#[test]
+fn request_user_input_detailed_error_distinguishes_preview_figure_rejections() {
+    let bad_figure: RequestUserInputToolArgs = serde_json::from_value(json!({
+        "questions": [{
+            "question": "Which?",
+            "options": [{"label": "A", "preview_figure": {"type": "nope"}}]
+        }]
+    }))
+    .unwrap();
+    let err = normalize_request_user_input_tool_args_detailed(bad_figure).unwrap_err();
+    assert!(err.is_preview_figure());
+
+    let bad_question: RequestUserInputToolArgs = serde_json::from_value(json!({
+        "questions": [{"question": "   "}]
+    }))
+    .unwrap();
+    let err = normalize_request_user_input_tool_args_detailed(bad_question).unwrap_err();
+    assert!(!err.is_preview_figure());
+}

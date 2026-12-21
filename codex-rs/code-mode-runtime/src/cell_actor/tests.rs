@@ -336,7 +336,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
     assert_eq!(
         harness.initial_event_rx.await.expect("initial event"),
         Ok(CellEvent::Completed {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec runtime ended unexpectedly".to_string()),
         })
@@ -371,7 +371,7 @@ async fn yield_timer_preempts_buffered_runtime_output() {
     assert_eq!(
         harness.initial_event_rx.await.unwrap(),
         Ok(CellEvent::Yielded {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         })
     );
 
@@ -380,7 +380,7 @@ async fn yield_timer_preempts_buffered_runtime_output() {
     assert_eq!(
         termination.await,
         Ok(CellEvent::Terminated {
-            content_items: OutputCollector::Client(vec![OutputItem::InputText {
+            content_items: OutputCollector::client(vec![OutputItem::InputText {
                 text: "queued output".to_string(),
             }]),
         })
@@ -417,7 +417,7 @@ async fn queued_termination_preempts_unobserved_runtime_completion() {
     let termination = harness.handle.terminate();
 
     let terminated = Ok(CellEvent::Terminated {
-        content_items: OutputCollector::Client(vec![OutputItem::InputText {
+        content_items: OutputCollector::client(vec![OutputItem::InputText {
             text: "queued output".to_string(),
         }]),
     });
@@ -469,7 +469,7 @@ async fn observation_dropped_before_dequeue_does_not_consume_output() {
             .observe(ObserveMode::YieldAfter(Duration::ZERO))
             .await,
         Ok(CellEvent::Yielded {
-            content_items: OutputCollector::Client(vec![OutputItem::InputText {
+            content_items: OutputCollector::client(vec![OutputItem::InputText {
                 text: "survives pre-dequeue cancellation".to_string(),
             }]),
         })
@@ -480,7 +480,7 @@ async fn observation_dropped_before_dequeue_does_not_consume_output() {
     assert_eq!(
         termination.await,
         Ok(CellEvent::Terminated {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         })
     );
     harness.task.await.unwrap();
@@ -535,7 +535,7 @@ async fn dropped_yield_observer_preserves_output_for_the_next_observation() {
             .observe(ObserveMode::YieldAfter(Duration::ZERO))
             .await,
         Ok(CellEvent::Yielded {
-            content_items: OutputCollector::Client(vec![OutputItem::InputText {
+            content_items: OutputCollector::client(vec![OutputItem::InputText {
                 text: "survives active cancellation".to_string(),
             }]),
         })
@@ -546,7 +546,7 @@ async fn dropped_yield_observer_preserves_output_for_the_next_observation() {
     assert_eq!(
         termination.await,
         Ok(CellEvent::Terminated {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         })
     );
     harness.task.await.unwrap();
@@ -607,7 +607,7 @@ async fn dropped_pending_observer_preserves_the_frontier_for_the_next_observatio
     assert_eq!(
         harness.handle.observe(ObserveMode::PendingFrontier).await,
         Ok(CellEvent::Pending {
-            content_items: OutputCollector::Client(vec![item]),
+            content_items: OutputCollector::client(vec![item]),
             pending_tool_call_ids: vec!["tool-1".to_string()],
         })
     );
@@ -621,7 +621,7 @@ async fn dropped_pending_observer_preserves_the_frontier_for_the_next_observatio
     assert_eq!(
         termination.await,
         Ok(CellEvent::Terminated {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         })
     );
     harness.task.await.unwrap();
@@ -631,7 +631,7 @@ async fn dropped_pending_observer_preserves_the_frontier_for_the_next_observatio
 async fn only_the_first_termination_claims_a_buffered_completion() {
     let cell_state = CellState::new(CancellationToken::new());
     let completion = CellEvent::Completed {
-        content_items: OutputCollector::Client(Vec::new()),
+        content_items: OutputCollector::client(Vec::new()),
         result_buffered_for: Duration::ZERO,
         error_text: None,
     };
@@ -652,7 +652,7 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
     assert_eq!(first_termination.await, Ok(completion.clone()));
     assert_eq!(
         cell_state.finish_termination(CellEvent::Terminated {
-            content_items: OutputCollector::Client(Vec::new()),
+            content_items: OutputCollector::client(Vec::new()),
         }),
         Some(completion)
     );
@@ -673,7 +673,7 @@ async fn termination_claim_prevents_stored_value_commit() {
     assert!(!commit_ran);
 
     let terminated = CellEvent::Terminated {
-        content_items: OutputCollector::Client(Vec::new()),
+        content_items: OutputCollector::client(Vec::new()),
     };
     assert_eq!(
         cell_state.finish_termination(terminated.clone()),
@@ -686,7 +686,7 @@ async fn termination_claim_prevents_stored_value_commit() {
 async fn failed_completion_delivery_rebuffers_the_event() {
     let cell_state = CellState::new(CancellationToken::new());
     let completion = |result_buffered_for| CellEvent::Completed {
-        content_items: OutputCollector::Client(vec![OutputItem::InputText {
+        content_items: OutputCollector::client(vec![OutputItem::InputText {
             text: "done".to_string(),
         }]),
         result_buffered_for,

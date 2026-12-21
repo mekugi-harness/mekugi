@@ -540,7 +540,8 @@ fn pending_outcome(
                 output_truncation,
                 max_output_tokens,
                 truncated_output_dir,
-            ),
+            )
+            .0,
             pending_tool_call_ids,
         }),
         event => Ok(ExecuteToPendingOutcome::Completed(runtime_response(
@@ -561,42 +562,54 @@ fn runtime_response(
     truncated_output_dir: Option<&Path>,
 ) -> Result<RuntimeResponse, String> {
     match event {
-        runtime::CellEvent::Yielded { content_items } => Ok(RuntimeResponse::Yielded {
-            cell_id: cell_id.clone(),
-            content_items: rendered_items(
+        runtime::CellEvent::Yielded { content_items } => {
+            let (content_items, figure_usage) = rendered_items(
                 content_items,
                 output_truncation,
                 max_output_tokens,
                 truncated_output_dir,
-            ),
-            code_mode_host_duration: None,
-        }),
+            );
+            Ok(RuntimeResponse::Yielded {
+                cell_id: cell_id.clone(),
+                content_items,
+                code_mode_host_duration: None,
+                figure_usage,
+            })
+        }
         runtime::CellEvent::Completed {
             content_items,
             error_text,
             result_buffered_for,
-        } => Ok(RuntimeResponse::Result {
-            cell_id: cell_id.clone(),
-            content_items: rendered_items(
+        } => {
+            let (content_items, figure_usage) = rendered_items(
                 content_items,
                 output_truncation,
                 max_output_tokens,
                 truncated_output_dir,
-            ),
-            error_text,
-            result_buffered_for,
-            code_mode_host_duration: None,
-        }),
-        runtime::CellEvent::Terminated { content_items } => Ok(RuntimeResponse::Terminated {
-            cell_id: cell_id.clone(),
-            content_items: rendered_items(
+            );
+            Ok(RuntimeResponse::Result {
+                cell_id: cell_id.clone(),
+                content_items,
+                error_text,
+                result_buffered_for,
+                code_mode_host_duration: None,
+                figure_usage,
+            })
+        }
+        runtime::CellEvent::Terminated { content_items } => {
+            let (content_items, figure_usage) = rendered_items(
                 content_items,
                 output_truncation,
                 max_output_tokens,
                 truncated_output_dir,
-            ),
-            code_mode_host_duration: None,
-        }),
+            );
+            Ok(RuntimeResponse::Terminated {
+                cell_id: cell_id.clone(),
+                content_items,
+                code_mode_host_duration: None,
+                figure_usage,
+            })
+        }
         runtime::CellEvent::Pending { .. } => {
             Err("cell returned a pending frontier unexpectedly".to_string())
         }
@@ -608,12 +621,25 @@ fn rendered_items(
     mode: CodeModeOutputTruncation,
     max_output_tokens: Option<usize>,
     truncated_output_dir: Option<&Path>,
-) -> Vec<FunctionCallOutputContentItem> {
-    let items = items.into_collected_output();
+) -> (
+    Vec<FunctionCallOutputContentItem>,
+    codex_code_mode_protocol::CodeModeFigureUsage,
+) {
+    let (items, mut figure_usage) = items.into_collected_output_and_usage();
     match mode {
-        CodeModeOutputTruncation::Client => items.into_untruncated_items(),
+        CodeModeOutputTruncation::Client => (items.into_untruncated_items(), figure_usage),
         CodeModeOutputTruncation::Server => {
-            crate::output::render_output_with_spill(items, max_output_tokens, truncated_output_dir)
+            let (rendered, stats) = crate::output::render_output_with_spill_and_stats(
+                items,
+                max_output_tokens,
+                truncated_output_dir,
+            );
+            figure_usage.retained = figure_usage.retained.saturating_add(stats.retained);
+            figure_usage.omitted = figure_usage.omitted.saturating_add(stats.omitted);
+            figure_usage.receipts_omitted = figure_usage
+                .receipts_omitted
+                .saturating_add(stats.receipts_omitted);
+            (rendered, figure_usage)
         }
     }
 }

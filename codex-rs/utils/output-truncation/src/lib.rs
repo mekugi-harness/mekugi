@@ -855,6 +855,13 @@ pub struct FigureReceipts {
     omitted: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FigureReceiptStats {
+    pub retained: u64,
+    pub omitted: u64,
+    pub receipts_omitted: u64,
+}
+
 impl FigureReceipts {
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty() && self.discarded == 0
@@ -869,13 +876,26 @@ impl FigureReceipts {
     }
 
     pub fn render(
-        mut self,
+        self,
         items: Vec<FunctionCallOutputContentItem>,
         max_tokens: usize,
         estimate_audio: impl Fn(&AudioReference) -> usize,
         boundaries: &mut [OutputBoundary],
         spill_dir: Option<&Path>,
     ) -> Vec<FunctionCallOutputContentItem> {
+        self.render_with_stats(items, max_tokens, estimate_audio, boundaries, spill_dir)
+            .0
+    }
+
+    pub fn render_with_stats(
+        mut self,
+        items: Vec<FunctionCallOutputContentItem>,
+        max_tokens: usize,
+        estimate_audio: impl Fn(&AudioReference) -> usize,
+        boundaries: &mut [OutputBoundary],
+        spill_dir: Option<&Path>,
+    ) -> (Vec<FunctionCallOutputContentItem>, FigureReceiptStats) {
+        let retained = self.positions.len() as u64;
         normalize_boundaries(&items, boundaries);
         self.preserve_json = items
             .iter()
@@ -896,7 +916,12 @@ impl FigureReceipts {
                 ),
             });
         }
-        result
+        let stats = FigureReceiptStats {
+            retained,
+            omitted: self.discarded,
+            receipts_omitted: self.omitted,
+        };
+        (result, stats)
     }
 }
 

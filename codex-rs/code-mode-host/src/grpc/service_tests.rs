@@ -234,6 +234,7 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
         proto::ExecuteEvent {
             event: Some(proto::execute_event::Event::Outcome(
                 proto::ExecutionOutcome {
+                    figure_usage: None,
                     code_mode_host_duration_ns: yielded_outcome.code_mode_host_duration_ns,
                     cell_id: cell_id.clone(),
                     content_items: vec![proto::ContentItem {
@@ -267,6 +268,7 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
         proto::WaitResponse {
             state: Some(proto::wait_response::State::LiveCell(
                 proto::ExecutionOutcome {
+                    figure_usage: None,
                     code_mode_host_duration_ns: completed_outcome.code_mode_host_duration_ns,
                     cell_id: cell_id.clone(),
                     content_items: vec![proto::ContentItem {

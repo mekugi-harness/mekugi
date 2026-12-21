@@ -57,6 +57,44 @@ pub enum FeatureUseEvent {
         #[serde(default)]
         sources: bool,
     },
+    ReloadSourcesFailed {
+        count: u64,
+    },
+    FigureHelpUsed {
+        #[serde(default)]
+        index: u64,
+        #[serde(default)]
+        by_type: u64,
+        #[serde(default)]
+        unknown: u64,
+    },
+    FigureObserved {
+        #[serde(default)]
+        valid: u64,
+        #[serde(default)]
+        rejected: u64,
+        #[serde(default)]
+        retained: u64,
+        #[serde(default)]
+        omitted: u64,
+        #[serde(default)]
+        receipts_omitted: u64,
+        #[serde(default)]
+        v1: u64,
+        #[serde(default)]
+        v2: u64,
+        #[serde(default)]
+        reports: u64,
+    },
+    AsyncQuestionsObserved {
+        #[serde(default)]
+        questions: u64,
+        #[serde(default)]
+        preview_text_options: u64,
+        #[serde(default)]
+        preview_figure_options: u64,
+    },
+    AsyncPreviewFigureRejected,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -85,4 +123,27 @@ pub struct FeatureUseCounts {
     pub message_sources: u64,
     pub self_compactions_completed: u64,
     pub self_compaction_failures: u64,
+    pub reload_source_failures: u64,
+    pub followups: u64,
+    pub spawn_sources: u64,
+    pub followup_sources: u64,
+    pub figure_help_calls: u64,
+    pub figure_help_index: u64,
+    pub figure_help_by_type: u64,
+    pub figure_help_unknown: u64,
+    pub figure_calls: u64,
+    pub figure_valid: u64,
+    pub figure_rejected: u64,
+    pub figure_retained: u64,
+    pub figure_omitted: u64,
+    pub figure_receipts_omitted: u64,
+    pub figure_v1: u64,
+    pub figure_v2: u64,
+    pub figure_reports: u64,
+    pub async_question_requests: u64,
+    pub async_questions: u64,
+    pub async_preview_text_options: u64,
+    pub async_preview_figure_requests: u64,
+    pub async_preview_figure_options: u64,
+    pub async_preview_figure_rejected_requests: u64,
 }

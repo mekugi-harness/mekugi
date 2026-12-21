@@ -220,6 +220,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
             .context("missing exec timing")?;
         assert!(duration >= Duration::from_millis(/*millis*/ 150));
         let yielded = RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             cell_id: cell_id.clone(),
             content_items: Vec::new(),
             code_mode_host_duration: Some(duration),
@@ -251,6 +252,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
             assert_eq!(
                 outcome,
                 WaitOutcome::LiveCell(RuntimeResponse::Yielded {
+                    figure_usage: Default::default(),
                     cell_id: cell_id.clone(),
                     content_items: Vec::new(),
                     code_mode_host_duration: Some(duration),
@@ -270,6 +272,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
         assert_eq!(
             terminated,
             WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+                figure_usage: Default::default(),
                 cell_id: cell_id.clone(),
                 content_items: Vec::new(),
                 code_mode_host_duration: Some(duration),
@@ -295,6 +298,7 @@ async fn observation_timing_excludes_previous_requests_and_background_time() -> 
         assert_eq!(
             missing,
             WaitOutcome::MissingCell(RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 result_buffered_for: Duration::ZERO,
                 error_text: Some(format!("exec cell {cell_id} not found")),
                 cell_id,

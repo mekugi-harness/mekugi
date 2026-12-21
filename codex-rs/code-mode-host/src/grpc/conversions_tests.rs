@@ -90,6 +90,7 @@ fn rejects_missing_names_unknown_tool_kinds_and_invalid_json_schemas() {
 #[test]
 fn maps_text_image_audio_and_terminal_error_without_losing_details() {
     let response = wait_response(WaitOutcome::LiveCell(RuntimeResponse::Result {
+        figure_usage: Default::default(),
         code_mode_host_duration: Some(Duration::from_nanos(/*nanos*/ 123_456_789)),
         cell_id: CellId::new("cell".to_string()),
         content_items: vec![
@@ -120,6 +121,7 @@ fn maps_text_image_audio_and_terminal_error_without_losing_details() {
     assert_eq!(
         state,
         proto::wait_response::State::LiveCell(proto::ExecutionOutcome {
+            figure_usage: None,
             code_mode_host_duration_ns: 123_456_789,
             cell_id: "cell".to_string(),
             content_items: vec![
@@ -157,6 +159,7 @@ fn wait_metadata_distinguishes_an_unbuffered_result_from_no_result() {
         error_text: None,
         result_buffered_for: Duration::ZERO,
         code_mode_host_duration: Some(Duration::ZERO),
+        figure_usage: Default::default(),
     };
     for (outcome, expected) in [
         (WaitOutcome::LiveCell(result.clone()), Some("0")),
@@ -179,6 +182,7 @@ fn grpc_encoding_rejects_untimed_runtime_output() {
         cell_id: CellId::new("cell".to_string()),
         content_items: Vec::new(),
         code_mode_host_duration: None,
+        figure_usage: Default::default(),
     };
     assert_eq!(
         execution_outcome(response.clone()),

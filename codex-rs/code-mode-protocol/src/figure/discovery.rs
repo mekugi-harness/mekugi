@@ -39,11 +39,28 @@ figure({"type":"table","title":"Tests","columns":["Passed"],"rows":[[12]],"sourc
         _ => return None,
     })
 }
-pub fn figure_help(kind: Option<&str>) -> String {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FigureHelpKind {
+    Index,
+    ByType,
+    Unknown,
+}
+
+pub fn figure_help_lookup(kind: Option<&str>) -> (String, FigureHelpKind) {
     if let Some(kind) = kind {
-        return page(kind).unwrap_or(UNKNOWN).to_owned();
+        return match page(kind) {
+            Some(help) => (help.to_owned(), FigureHelpKind::ByType),
+            None => (UNKNOWN.to_owned(), FigureHelpKind::Unknown),
+        };
     }
-    format!("{INDEX}\ntext(figure.help(\"pr\")) for fields and an example.")
+    (
+        format!("{INDEX}\ntext(figure.help(\"pr\")) for fields and an example."),
+        FigureHelpKind::Index,
+    )
+}
+
+pub fn figure_help(kind: Option<&str>) -> String {
+    figure_help_lookup(kind).0
 }
 #[cfg(test)]
 #[path = "discovery_tests.rs"]

@@ -619,6 +619,20 @@ async fn run_compact_task_inner(
         return Err(CodexErr::TurnAborted);
     }
     compaction.source_acquisition = reload.as_ref().map(|(_, receipt)| receipt.clone());
+    if let Some(receipt) = &compaction.source_acquisition {
+        let failed = receipt
+            .sources
+            .iter()
+            .filter(|source| !source.success)
+            .count() as u64;
+        if failed > 0 {
+            sess.services.local_agent_runtime.record_feature_use(
+                sess.thread_id,
+                compaction.id.clone(),
+                codex_protocol::feature_use::FeatureUseEvent::ReloadSourcesFailed { count: failed },
+            );
+        }
+    }
     // This reset installs history without making a remote compaction request.
     let trace = sess.services.rollout_thread_trace.compaction_trace_context(
         &turn_context.sub_id,

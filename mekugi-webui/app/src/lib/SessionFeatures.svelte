@@ -17,6 +17,7 @@
         ["Total", "compactions"],
         ["Self-initiated", "selfCompactions"],
         ["With preload", "compactionPreloads"],
+        ["Reload failures", "reloadSourceFailures"],
         ["Self completed", "selfCompactionsCompleted"],
         ["Self failed", "selfCompactionFailures"],
       ],
@@ -25,6 +26,7 @@
       title: "Spawns",
       rows: [
         ["Total", "spawns"],
+        ["Followups", "followups"],
         ["With preload", "spawnPreloads"],
         ["Preload rejected", "preloadRejections"],
       ],
@@ -58,8 +60,38 @@
       title: "Source-bearing sends",
       rows: [
         ["Total", "assignmentSources", "messageSources"],
-        ["Assignments", "assignmentSources"],
+        ["Spawns", "spawnSources"],
+        ["Followups", "followupSources"],
         ["Messages", "messageSources"],
+      ],
+    },
+    {
+      title: "Figures",
+      rows: [
+        ["Help calls", "figureHelpCalls"],
+        ["Help index", "figureHelpIndex"],
+        ["Help by type", "figureHelpByType"],
+        ["Help unknown", "figureHelpUnknown"],
+        ["Calls", "figureCalls"],
+        ["Valid", "figureValid"],
+        ["Rejected", "figureRejected"],
+        ["Retained", "figureRetained"],
+        ["Omitted", "figureOmitted"],
+        ["Receipts omitted", "figureReceiptsOmitted"],
+        ["v1", "figureV1"],
+        ["v2", "figureV2"],
+        ["Reports", "figureReports"],
+      ],
+    },
+    {
+      title: "Async questions",
+      rows: [
+        ["Requests", "asyncQuestionRequests"],
+        ["Questions", "asyncQuestions"],
+        ["Text previews", "asyncPreviewTextOptions"],
+        ["Figure requests", "asyncPreviewFigureRequests"],
+        ["Figure previews", "asyncPreviewFigureOptions"],
+        ["Figure rejected", "asyncPreviewFigureRejectedRequests"],
       ],
     },
     {
@@ -72,7 +104,7 @@
   ];
 
   let open = $state(false);
-  let snapshot = $state.raw<{ self: Counts | undefined; descendants: Counts[] }>();
+  let snapshot = $state.raw<{ self: Counts; descendants: Counts[] }>();
   let failure = $state<string>();
 
   async function read(target: Machine, id: string, signal: AbortSignal) {
@@ -89,13 +121,21 @@
         { signal },
       );
       if (signal.aborted) return;
-      snapshot = {
-        self: threads[id],
-        descendants: ids
-          .slice(1)
-          .map((child) => threads[child])
-          .filter((row): row is Counts => Boolean(row)),
-      };
+      const self = threads[id];
+      if (!self) {
+        failure = "native feature measurement is incomplete";
+        return;
+      }
+      const descendants: Counts[] = [];
+      for (const child of ids.slice(1)) {
+        const row = threads[child];
+        if (!row) {
+          failure = "native feature measurement is incomplete";
+          return;
+        }
+        descendants.push(row);
+      }
+      snapshot = { self, descendants };
     } catch (error) {
       if (!signal.aborted) failure = error instanceof Error ? error.message : String(error);
     }
@@ -144,9 +184,7 @@
             {#each rows as [label, ...keys] (label)}
               <tr>
                 <th class="pl-2 text-left font-normal" scope="row">{label}</th>
-                <td class="pr-2 text-right tabular-nums"
-                  >{snapshot.self ? count([snapshot.self], keys) : "—"}</td
-                >
+                <td class="pr-2 text-right tabular-nums">{count([snapshot.self], keys)}</td>
                 <td class="text-right tabular-nums">{count(snapshot.descendants, keys)}</td>
               </tr>
             {/each}

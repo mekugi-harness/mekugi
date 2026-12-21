@@ -42,6 +42,7 @@ impl FeatureUse {
             FeatureUseEvent::ChildAdmitted { preload, sources } => {
                 counts.spawns += 1;
                 counts.spawn_preloads += u64::from(preload);
+                counts.spawn_sources += u64::from(sources);
                 counts.assignment_sources += u64::from(sources);
             }
             FeatureUseEvent::PreloadRejected => counts.preload_rejections += 1,
@@ -63,7 +64,56 @@ impl FeatureUse {
             }
             FeatureUseEvent::ProgressDelivered => counts.progress_yields += 1,
             FeatureUseEvent::AssignmentDelivered { sources } => {
-                counts.assignment_sources += u64::from(sources)
+                counts.followups += 1;
+                counts.followup_sources += u64::from(sources);
+                counts.assignment_sources += u64::from(sources);
+            }
+            FeatureUseEvent::ReloadSourcesFailed { count } => {
+                counts.reload_source_failures += count;
+            }
+            FeatureUseEvent::FigureHelpUsed {
+                index,
+                by_type,
+                unknown,
+            } => {
+                counts.figure_help_calls += index + by_type + unknown;
+                counts.figure_help_index += index;
+                counts.figure_help_by_type += by_type;
+                counts.figure_help_unknown += unknown;
+            }
+            FeatureUseEvent::FigureObserved {
+                valid,
+                rejected,
+                retained,
+                omitted,
+                receipts_omitted,
+                v1,
+                v2,
+                reports,
+            } => {
+                counts.figure_calls += valid + rejected;
+                counts.figure_valid += valid;
+                counts.figure_rejected += rejected;
+                counts.figure_retained += retained;
+                counts.figure_omitted += omitted;
+                counts.figure_receipts_omitted += receipts_omitted;
+                counts.figure_v1 += v1;
+                counts.figure_v2 += v2;
+                counts.figure_reports += reports;
+            }
+            FeatureUseEvent::AsyncQuestionsObserved {
+                questions,
+                preview_text_options,
+                preview_figure_options,
+            } => {
+                counts.async_question_requests += 1;
+                counts.async_questions += questions;
+                counts.async_preview_text_options += preview_text_options;
+                counts.async_preview_figure_requests += u64::from(preview_figure_options > 0);
+                counts.async_preview_figure_options += preview_figure_options;
+            }
+            FeatureUseEvent::AsyncPreviewFigureRejected => {
+                counts.async_preview_figure_rejected_requests += 1;
             }
         }
     }
@@ -113,6 +163,28 @@ mod tests {
                 bytes: 512,
                 tokens: 128,
             },
+            FeatureUseEvent::ReloadSourcesFailed { count: 2 },
+            FeatureUseEvent::FigureHelpUsed {
+                index: 1,
+                by_type: 2,
+                unknown: 1,
+            },
+            FeatureUseEvent::FigureObserved {
+                valid: 18,
+                rejected: 1,
+                retained: 16,
+                omitted: 2,
+                receipts_omitted: 3,
+                v1: 4,
+                v2: 14,
+                reports: 1,
+            },
+            FeatureUseEvent::AsyncQuestionsObserved {
+                questions: 2,
+                preview_text_options: 1,
+                preview_figure_options: 3,
+            },
+            FeatureUseEvent::AsyncPreviewFigureRejected,
         ];
         for (operation, event) in events.into_iter().enumerate() {
             let fact = FeatureUseFact {
@@ -152,6 +224,29 @@ mod tests {
             message_sources: 1,
             self_compactions_completed: 1,
             self_compaction_failures: 1,
+            reload_source_failures: 2,
+            followups: 1,
+            spawn_sources: 1,
+            followup_sources: 1,
+            figure_help_calls: 4,
+            figure_help_index: 1,
+            figure_help_by_type: 2,
+            figure_help_unknown: 1,
+            figure_calls: 19,
+            figure_valid: 18,
+            figure_rejected: 1,
+            figure_retained: 16,
+            figure_omitted: 2,
+            figure_receipts_omitted: 3,
+            figure_v1: 4,
+            figure_v2: 14,
+            figure_reports: 1,
+            async_question_requests: 1,
+            async_questions: 2,
+            async_preview_text_options: 1,
+            async_preview_figure_requests: 1,
+            async_preview_figure_options: 3,
+            async_preview_figure_rejected_requests: 1,
         };
         for _ in 0..2 {
             let snapshot = features.read(vec!["actor".into(), "recipient".into()]);

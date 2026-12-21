@@ -7,16 +7,18 @@ use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::handlers::request_user_input_spec::RequestUserInputToolArgs;
-use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args;
+use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args_detailed;
 use crate::tools::handlers::request_user_input_spec::question_parameters;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_protocol::feature_use::FeatureUseEvent;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
+use codex_protocol::request_user_input::QuestionOptionPreview;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
@@ -67,8 +69,45 @@ impl RequestUserInputAsyncHandler {
             )));
         };
         let args: RequestUserInputToolArgs = parse_arguments(&arguments)?;
-        let args = normalize_request_user_input_tool_args(args)
-            .map_err(FunctionCallError::RespondToModel)?;
+        let args = match normalize_request_user_input_tool_args_detailed(args) {
+            Ok(args) => args,
+            Err(err) => {
+                if err.is_preview_figure() {
+                    session.services.local_agent_runtime.record_feature_use(
+                        session.thread_id,
+                        call_id.clone(),
+                        FeatureUseEvent::AsyncPreviewFigureRejected,
+                    );
+                }
+                return Err(FunctionCallError::RespondToModel(err.into_message()));
+            }
+        };
+        let mut preview_text_options = 0u64;
+        let mut preview_figure_options = 0u64;
+        for question in &args.questions {
+            if let Some(options) = &question.options {
+                for option in options {
+                    match option.preview {
+                        Some(QuestionOptionPreview::Text { .. }) => {
+                            preview_text_options = preview_text_options.saturating_add(1);
+                        }
+                        Some(QuestionOptionPreview::Figure { .. }) => {
+                            preview_figure_options = preview_figure_options.saturating_add(1);
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+        session.services.local_agent_runtime.record_feature_use(
+            session.thread_id,
+            call_id.clone(),
+            FeatureUseEvent::AsyncQuestionsObserved {
+                questions: args.questions.len() as u64,
+                preview_text_options,
+                preview_figure_options,
+            },
+        );
         let ids = session.allocate_question_ids(args.questions.len()).await;
         let questions = args
             .questions

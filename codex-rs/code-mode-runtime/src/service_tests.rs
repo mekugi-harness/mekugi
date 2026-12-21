@@ -86,6 +86,7 @@ async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
     assert_eq!(
         response.await.unwrap().unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -116,6 +117,7 @@ async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
     assert_eq!(
         response.await.unwrap().unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -141,6 +143,7 @@ async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
     assert_eq!(
         response.await.unwrap().unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -258,6 +261,7 @@ async fn execute_waits_for_nested_tool_during_yield_grace() {
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -299,6 +303,7 @@ async fn execute_and_wait_clamp_yield_grace_without_stopping_the_cell() {
     assert_eq!(
         initial_response.await.unwrap().unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -322,6 +327,7 @@ async fn execute_and_wait_clamp_yield_grace_without_stopping_the_cell() {
     assert_eq!(
         wait_response.await.unwrap().unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -344,6 +350,7 @@ async fn execute_and_wait_clamp_yield_grace_without_stopping_the_cell() {
     assert_eq!(
         completion.await.unwrap().unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -399,6 +406,7 @@ async fn wait_waits_for_nested_tool_during_yield_grace() {
     assert_eq!(
         response.unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -450,6 +458,7 @@ async fn zero_yield_limit_is_immediate_and_scoped_to_its_session() {
     assert_eq!(
         zero_response.await.unwrap().unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -471,6 +480,7 @@ async fn zero_yield_limit_is_immediate_and_scoped_to_its_session() {
     assert_eq!(
         zero_wait.await.unwrap().unwrap(),
         WaitOutcome::LiveCell(RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -481,6 +491,7 @@ async fn zero_yield_limit_is_immediate_and_scoped_to_its_session() {
     assert_eq!(
         limited_response.await.unwrap().unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -513,6 +524,7 @@ async fn tool_start_acknowledgement_reports_error_before_invocation() {
     assert_eq!(
         response.unwrap(),
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -542,6 +554,7 @@ async fn tool_start_acknowledgement_reports_termination_before_invocation() {
     );
     assert_eq!(startup, Err("cell closed before nested tool started"));
     let response = RuntimeResponse::Terminated {
+        figure_usage: Default::default(),
         code_mode_host_duration: None,
         cell_id: cell_id("1"),
         content_items: Vec::new(),
@@ -730,6 +743,7 @@ async fn synchronous_exit_returns_successfully() {
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -826,6 +840,7 @@ throw {
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -848,6 +863,7 @@ throw {
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("2"),
                 content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -893,6 +909,7 @@ text("after exit");
     assert_eq!(
         response.await.unwrap().unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -915,6 +932,7 @@ text("after exit");
     assert_eq!(
         actual,
         WaitOutcome::LiveCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -934,6 +952,7 @@ text("after exit");
         )
         .await,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("2"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -982,6 +1001,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
     assert_eq!(
         write_response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -992,6 +1012,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
     assert_eq!(
         same_session,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("2"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -1004,6 +1025,7 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
     assert_eq!(
         other_session,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -1041,6 +1063,7 @@ text(load("key"));
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -1175,6 +1198,7 @@ async fn shutdown_interrupts_cpu_bound_cells() {
     assert_eq!(
         cell.initial_response().await.unwrap(),
         RuntimeResponse::Yielded {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -1224,6 +1248,7 @@ async fn execute_to_pending_returns_completed_for_synchronous_results() {
     assert_eq!(
         response,
         ExecuteToPendingOutcome::Completed(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -1270,6 +1295,7 @@ async fn execute_to_pending_returns_once_the_runtime_is_quiescent() {
     assert_eq!(
         termination,
         WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -1314,6 +1340,7 @@ await Promise.all([
     assert_eq!(
         termination,
         WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -1382,6 +1409,7 @@ await Promise.all([
     assert_eq!(
         termination,
         WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -1449,6 +1477,7 @@ await new Promise(() => {});
     assert_eq!(
         termination,
         WaitOutcome::LiveCell(RuntimeResponse::Terminated {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -1503,6 +1532,7 @@ text("done");
         resumed_response,
         WaitToPendingOutcome::LiveCell(ExecuteToPendingOutcome::Completed(
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -2045,6 +2075,7 @@ assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\
     assert_eq!(
         valid_response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -2368,6 +2399,7 @@ text("after exit");
     assert_eq!(
         exited,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("3"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -2398,6 +2430,7 @@ async fn v8_console_is_not_exposed_on_global_this() {
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -2440,6 +2473,7 @@ text(value);
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -2481,6 +2515,7 @@ text(formatter.format(new Date("2025-01-02T03:04:05Z")));
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputText {
@@ -2518,6 +2553,7 @@ text(JSON.stringify(returnsUndefined));
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -2562,6 +2598,7 @@ content(block);"#
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: [
@@ -2626,6 +2663,7 @@ async fn output_helpers_surface_input_errors() {
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
@@ -2663,6 +2701,7 @@ audio({
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -2703,6 +2742,7 @@ async fn audio_helper_rejects_non_data_urls() {
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
@@ -2740,6 +2780,7 @@ content(block);
     assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![FunctionCallOutputContentItem::InputImage {
@@ -2771,6 +2812,7 @@ image({type: "image", data: "DaTa:image/png;base64,YQ==", mimeType: ""}, "LOW");
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -2825,6 +2867,7 @@ async fn content_helper_forwards_mixed_mcp_blocks_in_order() {
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -2908,6 +2951,7 @@ try { content(iterable); } catch (error) { text(error); }
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: expected
@@ -2951,6 +2995,7 @@ for (const block of [
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -2983,6 +3028,7 @@ generatedImage({
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![
@@ -3026,6 +3072,7 @@ image(
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputImage {
@@ -3063,6 +3110,7 @@ image(
     assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: vec![FunctionCallOutputContentItem::InputImage {
@@ -3098,6 +3146,7 @@ image({
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: vec![FunctionCallOutputContentItem::InputImage {
@@ -3135,6 +3184,7 @@ async fn image_helpers_reject_remote_urls() {
             assert_eq!(
                     response,
                     RuntimeResponse::Result {
+                        figure_usage: Default::default(),
                         code_mode_host_duration: None,
                         cell_id: cell_id("1"),
                         content_items: Vec::new(),
@@ -3171,6 +3221,7 @@ async fn image_helpers_reject_invalid_image_outputs() {
         assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
@@ -3207,6 +3258,7 @@ image({
     assert_eq!(
         response,
         RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: Vec::new(),
@@ -3243,6 +3295,7 @@ image({
     assert_eq!(
             response,
             RuntimeResponse::Result {
+                figure_usage: Default::default(),
                 code_mode_host_duration: None,
                 cell_id: cell_id("1"),
                 content_items: Vec::new(),
@@ -3273,11 +3326,72 @@ async fn wait_reports_missing_cell_separately_from_runtime_results() {
     assert_eq!(
         response,
         WaitOutcome::MissingCell(RuntimeResponse::Result {
+            figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("missing"),
             content_items: Vec::new(),
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec cell missing not found".to_string()),
         })
+    );
+}
+
+#[tokio::test]
+async fn execute_tracks_figure_help_and_figure_usage_counts() {
+    let service = InProcessCodeModeSession::new();
+    let script = r#"
+        text(figure.help());
+        text(figure.help("table"));
+        text(figure.help("nonexistent_kind"));
+        figure({ type: "table", title: "T", columns: ["a"], rows: [[1]] });
+        figure({
+            version: 2,
+            type: "table",
+            title: "T2",
+            columns: ["a"],
+            rows: [[2]]
+        });
+        figure({
+            type: "report",
+            title: "R",
+            blocks: [{ type: "text", text: "b" }]
+        });
+        try {
+            figure({ type: "unknown_type" });
+        } catch (_) {}
+    "#;
+    let response = execute(
+        &service,
+        ExecuteRequest {
+            source: script.to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        error_text,
+        figure_usage,
+        ..
+    } = response
+    else {
+        panic!("expected RuntimeResponse::Result, got {response:?}");
+    };
+    assert_eq!(error_text, None);
+    assert_eq!(
+        figure_usage,
+        codex_code_mode_protocol::CodeModeFigureUsage {
+            help_index: 1,
+            help_by_type: 1,
+            help_unknown: 1,
+            valid: 3,
+            rejected: 1,
+            retained: 0,
+            omitted: 0,
+            receipts_omitted: 0,
+            v1: 1,
+            v2: 2,
+            reports: 1,
+        }
     );
 }

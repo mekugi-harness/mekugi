@@ -3,6 +3,7 @@
 //! Keeps omission accounting inside this module until rendered. No actor or
 //! transport state belongs here.
 
+use codex_code_mode_protocol::CodeModeFigureUsage;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
 use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
 use codex_utils_output_truncation::OutputBoundary;
@@ -16,42 +17,65 @@ pub(crate) use output_collection::BoundedOutput;
 pub(crate) use output_collection::MAX_OUTPUT_ITEMS;
 #[cfg(test)]
 pub(crate) use output_render::render_output;
-pub(crate) use output_render::render_output_with_spill;
+pub(crate) use output_render::render_output_with_spill_and_stats;
 
 /// Bound the buffered server diagnostic independently of model-visible output.
 pub(crate) const MAX_SERVER_DIAGNOSTIC_BYTES: usize = 64 * 1024;
 
-/// The actor transfers the whole collector at each observation, so a failed
-/// synchronous send can restore the original state, including any omissions.
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
-pub(crate) enum OutputCollector {
+enum OutputStorage {
     Client(Vec<OutputItem>),
     /// Allocate storage only when the observation receives output.
     Server(Option<Box<BoundedOutput>>),
 }
 
+/// The actor transfers the whole collector at each observation, so a failed
+/// synchronous send can restore the original state, including any omissions.
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
+pub(crate) struct OutputCollector {
+    storage: OutputStorage,
+    figure_usage: CodeModeFigureUsage,
+}
+
 impl OutputCollector {
     pub(crate) fn new(mode: CodeModeOutputTruncation) -> Self {
-        match mode {
-            CodeModeOutputTruncation::Client => Self::Client(Vec::new()),
-            CodeModeOutputTruncation::Server => Self::Server(None),
+        let storage = match mode {
+            CodeModeOutputTruncation::Client => OutputStorage::Client(Vec::new()),
+            CodeModeOutputTruncation::Server => OutputStorage::Server(None),
+        };
+        Self {
+            storage,
+            figure_usage: CodeModeFigureUsage::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn client(items: Vec<OutputItem>) -> Self {
+        Self {
+            storage: OutputStorage::Client(items),
+            figure_usage: CodeModeFigureUsage::default(),
         }
     }
 
     pub(crate) fn push(&mut self, item: OutputItem) {
-        match self {
-            Self::Client(items) => items.push(item),
-            Self::Server(output) => output.get_or_insert_with(Box::default).push(item),
+        match &mut self.storage {
+            OutputStorage::Client(items) => items.push(item),
+            OutputStorage::Server(output) => output.get_or_insert_with(Box::default).push(item),
         }
+    }
+
+    pub(crate) fn record_figure_usage(&mut self, usage: CodeModeFigureUsage) {
+        self.figure_usage.merge(usage);
     }
 
     /// Server errors share the observation's output budget; their diagnostic
     /// has an independent bound. Client errors retain their original formatting.
     pub(crate) fn collect_error(&mut self, error_text: String) -> String {
-        match self {
-            Self::Client(_) => error_text,
-            Self::Server(output) => {
+        match &mut self.storage {
+            OutputStorage::Client(_) => error_text,
+            OutputStorage::Server(output) => {
                 output
                     .get_or_insert_with(Box::default)
                     .push_error(&error_text);
@@ -66,9 +90,13 @@ impl OutputCollector {
     }
 
     pub(crate) fn take(&mut self) -> Self {
-        match self {
-            Self::Client(items) => Self::Client(std::mem::take(items)),
-            Self::Server(output) => Self::Server(output.take()),
+        let storage = match &mut self.storage {
+            OutputStorage::Client(items) => OutputStorage::Client(std::mem::take(items)),
+            OutputStorage::Server(output) => OutputStorage::Server(output.take()),
+        };
+        Self {
+            storage,
+            figure_usage: std::mem::take(&mut self.figure_usage),
         }
     }
 
@@ -81,12 +109,18 @@ impl OutputCollector {
     }
 
     /// Flatten the retained state only after the observer owns it.
+    #[cfg(test)]
     pub(crate) fn into_collected_output(self) -> CollectedOutput {
-        match self {
-            Self::Client(items) => items.into(),
-            Self::Server(Some(output)) => output.into_collected_output(),
-            Self::Server(None) => CollectedOutput::default(),
-        }
+        self.into_collected_output_and_usage().0
+    }
+
+    pub(crate) fn into_collected_output_and_usage(self) -> (CollectedOutput, CodeModeFigureUsage) {
+        let output = match self.storage {
+            OutputStorage::Client(items) => items.into(),
+            OutputStorage::Server(Some(output)) => output.into_collected_output(),
+            OutputStorage::Server(None) => CollectedOutput::default(),
+        };
+        (output, self.figure_usage)
     }
 }
 

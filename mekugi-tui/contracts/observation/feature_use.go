@@ -24,4 +24,27 @@ type FeatureUse struct {
 	MessageSources            uint64 `json:"messageSources"`
 	SelfCompactionsCompleted  uint64 `json:"selfCompactionsCompleted"`
 	SelfCompactionFailures    uint64 `json:"selfCompactionFailures"`
+	ReloadSourceFailures      uint64 `json:"reloadSourceFailures"`
+	Followups                 uint64 `json:"followups"`
+	SpawnSources              uint64 `json:"spawnSources"`
+	FollowupSources           uint64 `json:"followupSources"`
+	FigureHelpCalls           uint64 `json:"figureHelpCalls"`
+	FigureHelpIndex           uint64 `json:"figureHelpIndex"`
+	FigureHelpByType          uint64 `json:"figureHelpByType"`
+	FigureHelpUnknown         uint64 `json:"figureHelpUnknown"`
+	FigureCalls               uint64 `json:"figureCalls"`
+	FigureValid               uint64 `json:"figureValid"`
+	FigureRejected            uint64 `json:"figureRejected"`
+	FigureRetained            uint64 `json:"figureRetained"`
+	FigureOmitted             uint64 `json:"figureOmitted"`
+	FigureReceiptsOmitted     uint64 `json:"figureReceiptsOmitted"`
+	FigureV1                  uint64 `json:"figureV1"`
+	FigureV2                  uint64 `json:"figureV2"`
+	FigureReports             uint64 `json:"figureReports"`
+	AsyncQuestionRequests     uint64 `json:"asyncQuestionRequests"`
+	AsyncQuestions            uint64 `json:"asyncQuestions"`
+	AsyncPreviewTextOptions   uint64 `json:"asyncPreviewTextOptions"`
+	AsyncPreviewFigureRequests uint64 `json:"asyncPreviewFigureRequests"`
+	AsyncPreviewFigureOptions uint64 `json:"asyncPreviewFigureOptions"`
+	AsyncPreviewFigureRejectedRequests uint64 `json:"asyncPreviewFigureRejectedRequests"`
 }

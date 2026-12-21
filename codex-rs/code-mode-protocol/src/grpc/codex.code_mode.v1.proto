@@ -348,11 +348,27 @@ message ExecutionOutcome {
   // Always supplied by the host; zero is a valid measurement.
   uint64 code_mode_host_duration_ns = 6;
 
+  optional FigureUsage figure_usage = 7;
+
   oneof outcome {
     ExecutionYielded yielded = 3;
     ExecutionTerminated terminated = 4;
     ExecutionCompleted completed = 5;
   }
+}
+
+message FigureUsage {
+  uint64 help_index = 1;
+  uint64 help_by_type = 2;
+  uint64 help_unknown = 3;
+  uint64 valid = 4;
+  uint64 rejected = 5;
+  uint64 retained = 6;
+  uint64 omitted = 7;
+  uint64 receipts_omitted = 8;
+  uint64 v1 = 9;
+  uint64 v2 = 10;
+  uint64 reports = 11;
 }
 
 message ExecutionYielded {}
