@@ -6,10 +6,12 @@
     palettes,
     hookModes,
     thoughtModes,
+    toolModes,
     timestampModes,
     telemetryModes,
     type HookMode,
     type ThoughtMode,
+    type ToolMode,
     type TimestampMode,
     type TelemetryMode,
   } from "./preferences.svelte";
@@ -37,6 +39,19 @@
     { choices: values.map((value) => ({ value, label: labels[value] ?? label(value) })) },
   ];
 </script>
+
+{#snippet toolActivity()}
+  <div class={compact ? "mt-2 flex min-h-10 items-center justify-between gap-3" : row}>
+    Tool activity
+    <Picker
+      label="Tool activity"
+      class={picker}
+      value={preferences.tools}
+      groups={choices(toolModes)}
+      onchange={(value) => preferences.setTools(value as ToolMode)}
+    />
+  </div>
+{/snippet}
 
 {#snippet preset()}
   {#if preferences.preset === "custom"}<span class="text-muted">Custom view</span>{/if}
@@ -100,6 +115,7 @@
   </section>
 {:else if compact}
   {@render preset()}
+  {@render toolActivity()}
   <div class="flex items-center justify-between">
     Live Diff {@render liveDiff()}
   </div>
@@ -130,6 +146,7 @@
         onchange={(value) => preferences.setThoughts(value as ThoughtMode)}
       />
     </div>
+    {@render toolActivity()}
     <div class={row}>
       Timestamps
       <Picker

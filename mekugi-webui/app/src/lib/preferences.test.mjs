@@ -23,6 +23,7 @@ test("defaults start in Focus preset with hooks on errors-only and sumi palette"
   const owner = new Preferences();
   owner.apply();
   assert.equal(owner.hooks, "errors");
+  assert.equal(owner.tools, "auto");
   assert.equal(owner.thoughts, "collapsed");
   assert.equal(owner.timestamps, "hover");
   assert.equal(owner.telemetry, "compact");
@@ -37,11 +38,12 @@ test("invalid or corrupt saved payloads fall back cleanly to defaults", () => {
   assert.equal(owner.hooks, "errors");
   assert.equal(owner.palette, "sumi");
 
-  saved = JSON.stringify({ hooks: "bogus", palette: "neon", timestamps: "auto" });
+  saved = JSON.stringify({ hooks: "bogus", tools: "bogus", palette: "neon", timestamps: "auto" });
   owner = new Preferences();
   assert.equal(owner.hooks, "errors");
   assert.equal(owner.palette, "sumi");
   assert.equal(owner.timestamps, "auto");
+  assert.equal(owner.tools, "auto");
   assert.equal(owner.preset, "custom");
 });
 
@@ -59,12 +61,16 @@ test("presets, toggles, and palette updates persist and restore", () => {
 
   const restored = new Preferences();
   assert.equal(restored.preset, "debug");
+  assert.equal(restored.tools, "expanded");
   assert.equal(restored.palette, "violet");
 
   restored.toggleDebug();
   assert.equal(restored.preset, "focus");
   assert.equal(restored.hooks, "errors");
 
+  assert.equal(restored.tools, "auto");
+  restored.setTools("compact");
+  assert.equal(new Preferences().tools, "compact");
   restored.toggleHooks();
   assert.equal(restored.hooks, "all");
   restored.toggleHooks();

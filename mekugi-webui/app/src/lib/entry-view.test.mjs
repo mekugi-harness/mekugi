@@ -1993,6 +1993,30 @@ test("attachment Details resolve only the selected item's retained content", asy
   }
 });
 
+const transcript = (values) =>
+  render(Transcript, {
+    props: { entries: [{ kind: "tool", seq: 1, values }] },
+  }).body;
+const tool = (verb, extra) => ({
+  kind: "tool",
+  values: [{ kind: "op", verb, exitCode: 0, workdir: "/repo", ...extra }],
+});
+const renderTools = (entries) =>
+  render(Transcript, {
+    props: {
+      entries: entries.map((entry, seq) => ({
+        turnId: "turn",
+        agent: "/root",
+        content: { itemId: String(seq) },
+        seq,
+        ...entry,
+      })),
+      onselect() {},
+    },
+  }).body;
+const summaries = (html) =>
+  [...html.matchAll(/<summary[^>]*>([^]*?)<\/summary>/g)].map((m) => text(m[1]).trim());
+
 test("only a complete successful inspection batch folds, with all steps and output kept", () => {
   const values = commandValues({
     command: "cat a && rg token b",
@@ -2007,7 +2031,7 @@ test("only a complete successful inspection batch folds, with all steps and outp
     aggregatedOutput: "the combined output",
   });
   const summary = /<details[^>]*>\s*<summary[^>]*>[^]*?1 read step · 1 search step/;
-  const folded = view(values);
+  const folded = transcript(values);
   assert.match(folded, summary);
   assert.match(text(folded), /Read.*a.*Search.*token/s);
   assert.match(text(folded), /the combined output/);
@@ -2020,7 +2044,7 @@ test("only a complete successful inspection batch folds, with all steps and outp
     { approval: "pending" },
     { approval: "approved" },
   ]) {
-    assert.doesNotMatch(view([read, search, { ...exit, ...result }]), summary);
+    assert.doesNotMatch(transcript([read, search, { ...exit, ...result }]), summary);
   }
   for (const step of [
     { workdir: "/other" },
@@ -2030,9 +2054,58 @@ test("only a complete successful inspection batch folds, with all steps and outp
     { verb: "Ran" },
     { approval: "approvedForSession" },
   ]) {
-    assert.doesNotMatch(view([read, { ...search, ...step }, exit]), summary);
+    assert.doesNotMatch(transcript([read, { ...search, ...step }, exit]), summary);
   }
-  assert.doesNotMatch(view([...values, edit("a", ["sed"])]), summary);
+  assert.doesNotMatch(transcript([...values, edit("a", ["sed"])]), summary);
+});
+
+test("tool activity groups adjacent successes and preserves individual details", () => {
+  const previous = preferences.tools;
+  try {
+    const read = tool("Read", { code: "notes.md" });
+    const search = tool("Search", { code: "needle" });
+    const run = tool("Ran", { code: "git log" });
+    const entries = [read, search, tool("List"), tool("Inspect"), tool("Skill"), run];
+    preferences.tools = "auto";
+    const grouped = renderTools(entries);
+    expect(summaries(grouped)).toMatchSnapshot();
+    assert.match(text(grouped), /notes.md.*needle.*git log/s);
+    assert.equal((grouped.match(/aria-label="Details"/g) ?? []).length, 6);
+    for (const different of [
+      { turnId: "next" },
+      { agent: "child" },
+      tool("Search", { workdir: "/elsewhere" }),
+    ]) {
+      assert.equal(summaries(renderTools([read, { ...search, ...different }])).length, 2);
+    }
+    const web = { type: "webSearch", id: "web", query: "docs" };
+    assert.deepEqual(summaries(renderTools([itemToEntry(web, 1, 1, "turn", "/root", true)])), []);
+    assert.deepEqual(summaries(renderTools([itemToEntry(web, 1, 1, "turn")])), ["1 search step"]);
+    preferences.tools = "expanded";
+    assert.deepEqual(summaries(renderTools(entries)), []);
+    preferences.tools = "compact";
+    assert.deepEqual(summaries(renderTools(entries)), ["6 tool calls"]);
+    for (const boundary of [
+      { kind: "reply", text: "Update" },
+      { ...run, running: true },
+      tool("Ran", { exitCode: 1 }),
+      tool("Ran", { exitCode: undefined }),
+      tool("Call", { failed: true }),
+      tool("Ran", { approval: "approved" }),
+      tool("Ran", { approval: "pending" }),
+      tool("Ran", { skipped: true }),
+    ]) {
+      assert.deepEqual(summaries(renderTools([read, boundary, search])), [
+        "1 tool call",
+        "1 tool call",
+      ]);
+    }
+    assert.deepEqual(summaries(renderTools([tool("Call"), tool("Edit", { path: "a" })])), [
+      "1 tool call · 1 edit",
+    ]);
+  } finally {
+    preferences.tools = previous;
+  }
 });
 
 test("timestamp modes retain the prompt time, suppress adjacent duplicates and respect Off", () => {

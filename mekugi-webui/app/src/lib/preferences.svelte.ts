@@ -8,6 +8,9 @@ export type HookMode = (typeof hookModes)[number];
 export const thoughtModes = ["hidden", "collapsed", "expanded"] as const;
 export type ThoughtMode = (typeof thoughtModes)[number];
 
+export const toolModes = ["auto", "expanded", "compact"] as const;
+export type ToolMode = (typeof toolModes)[number];
+
 export const timestampModes = ["hover", "auto", "off"] as const;
 export type TimestampMode = (typeof timestampModes)[number];
 
@@ -23,6 +26,7 @@ export type ViewPreset = (typeof presets)[number];
 export type StoredPreferences = {
   hooks: HookMode;
   thoughts: ThoughtMode;
+  tools: ToolMode;
   timestamps: TimestampMode;
   telemetry: TelemetryMode;
   liveDiff: boolean;
@@ -31,18 +35,21 @@ export type StoredPreferences = {
 
 export const presetValues: Record<ViewPreset, Omit<StoredPreferences, "liveDiff" | "palette">> = {
   focus: {
+    tools: "auto",
     hooks: "errors",
     thoughts: "collapsed",
     timestamps: "hover",
     telemetry: "compact",
   },
   standard: {
+    tools: "auto",
     hooks: "errors",
     thoughts: "collapsed",
     timestamps: "auto",
     telemetry: "detailed",
   },
   debug: {
+    tools: "expanded",
     hooks: "all",
     thoughts: "collapsed",
     timestamps: "auto",
@@ -61,6 +68,7 @@ function pick<T extends string>(value: unknown, allowed: readonly T[], fallback:
 class Preferences {
   hooks = $state<HookMode>("errors");
   thoughts = $state<ThoughtMode>("collapsed");
+  tools = $state<ToolMode>("auto");
   timestamps = $state<TimestampMode>("hover");
   telemetry = $state<TelemetryMode>("compact");
   liveDiff = $state(true);
@@ -74,6 +82,7 @@ class Preferences {
         const parsed = JSON.parse(raw) as Partial<StoredPreferences>;
         this.hooks = pick(parsed.hooks, hookModes, "errors");
         this.thoughts = pick(parsed.thoughts, thoughtModes, "collapsed");
+        this.tools = pick(parsed.tools, toolModes, "auto");
         this.timestamps = pick(parsed.timestamps, timestampModes, "hover");
         this.telemetry = pick(parsed.telemetry, telemetryModes, "compact");
         this.liveDiff = parsed.liveDiff !== false;
@@ -90,6 +99,7 @@ class Preferences {
       if (
         this.hooks === target.hooks &&
         this.thoughts === target.thoughts &&
+        this.tools === target.tools &&
         this.timestamps === target.timestamps &&
         this.telemetry === target.telemetry
       ) {
@@ -104,6 +114,7 @@ class Preferences {
       const payload: StoredPreferences = {
         hooks: this.hooks,
         thoughts: this.thoughts,
+        tools: this.tools,
         timestamps: this.timestamps,
         telemetry: this.telemetry,
         liveDiff: this.liveDiff,
@@ -128,6 +139,11 @@ class Preferences {
 
   setThoughts(mode: ThoughtMode): void {
     this.thoughts = mode;
+    this.persist();
+  }
+
+  setTools(mode: ToolMode): void {
+    this.tools = mode;
     this.persist();
   }
 
@@ -156,6 +172,7 @@ class Preferences {
     const target = presetValues[preset];
     this.hooks = target.hooks;
     this.thoughts = target.thoughts;
+    this.tools = target.tools;
     this.timestamps = target.timestamps;
     this.telemetry = target.telemetry;
     this.persist();

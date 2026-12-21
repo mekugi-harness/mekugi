@@ -47,3 +47,9 @@ exports[`attachment Details resolve only the selected item's retained content 1`
   "compaction Context reset No summary was generated. Reloaded sources @log Preview · 7 of 42 bytes earlier",
 ]
 `;
+
+exports[`tool activity groups adjacent successes and preserves individual details 1`] = `
+[
+  "1 read step · 1 search step · 1 list step · 1 inspection step · 1 skill step",
+]
+`;

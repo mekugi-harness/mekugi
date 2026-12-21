@@ -110,6 +110,50 @@ export const FoldedInspection: Story = {
     await expect(summary.closest("details")).toHaveAttribute("open");
   },
 };
+const tools: Entry[] = [
+  {
+    ...command,
+    outcome: undefined,
+    values: [{ kind: "op", verb: "Skill", code: "commit", exitCode: 0 }],
+  },
+  {
+    ...command,
+    seq: 4,
+    itemId: "list",
+    outcome: undefined,
+    values: [{ kind: "op", verb: "List", code: "src", exitCode: 0 }],
+  },
+  {
+    ...command,
+    seq: 5,
+    itemId: "run-tests",
+    outcome: undefined,
+    values: [{ kind: "op", verb: "Ran", code: "bun test", exitCode: 0 }],
+  },
+];
+function toolStory(mode: typeof preferences.tools): Story {
+  return {
+    args: { entries: [prompt, ...tools, reply] },
+    beforeEach() {
+      const previous = preferences.tools;
+      preferences.tools = mode;
+      return () => {
+        preferences.tools = previous;
+      };
+    },
+    async play({ canvas }) {
+      if (mode === "expanded") await expect(canvas.getByText("commit")).toBeVisible();
+      else
+        await expect(
+          canvas.getByText(mode === "auto" ? "1 skill step · 1 list step" : "3 tool calls"),
+        ).toBeVisible();
+    },
+  };
+}
+export const AutoTools = toolStory("auto");
+export const CompactTools = toolStory("compact");
+export const ExpandedTools = toolStory("expanded");
+
 export const FailedActivity: Story = {
   args: { entries: [prompt, command, reply] },
   async play({ canvas }) {

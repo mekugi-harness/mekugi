@@ -109,55 +109,6 @@
     return { values, via };
   });
   const values = $derived(edits.values);
-  // Keep an inspected live command mounted as it settles, so completing
-  // the command never takes keyboard focus off a file link.
-  let inspectingLive = $state(false);
-  // Only fold source steps of one successful read/search invocation. The
-  // command result tells us nothing about which individual steps ran.
-  const inspection = $derived.by(() => {
-    const result = values.at(-1);
-    if (
-      entry.kind !== "tool" ||
-      inspectingLive ||
-      entry.running ||
-      entry.outcome ||
-      entry.sourceReceipts?.length ||
-      values.length < 3 ||
-      !result?.batchExit ||
-      result.kind !== "op" ||
-      result.verb !== "Ran" ||
-      result.exitCode !== 0
-    )
-      return;
-    let reads = 0,
-      searches = 0;
-    for (const value of values) {
-      if (
-        value.workdir !== result.workdir ||
-        value.approval ||
-        value.running ||
-        value.live ||
-        value.pending ||
-        value.skipped ||
-        value.effect ||
-        value.changes ||
-        failed(value)
-      )
-        return;
-      if (value === result) break;
-      if (value.kind !== "op" && value.kind !== "reads") return;
-      if (value.verb === "Read") reads++;
-      else if (value.verb === "Search") searches++;
-      else return;
-    }
-    return [
-      reads && (reads === 1 ? "1 read step" : reads + " read steps"),
-      searches && (searches === 1 ? "1 search step" : searches + " search steps"),
-      result.duration && duration(result.duration),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  });
   let openFiles = $state<Record<number, boolean>>({});
   const rows = $derived.by(() => {
     const out: { value: Value; index: number; hidden?: Value[] }[] = [];
@@ -477,9 +428,6 @@
           <!-- Tool rows sit on the page without a frame; their output wells
              are the only raised surface. -->
           <Trace.Root
-            onfocusin={() => {
-              if (entry.running) inspectingLive = true;
-            }}
             class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 gap-y-0 max-sm:grid-cols-[minmax(0,1fr)_auto]"
           >
             {#each rows as { value, index, hidden } (index)}
@@ -574,22 +522,7 @@
             {/each}
           </Trace.Root>
         {/snippet}
-        {#if inspection}
-          <details class="group/disclosure">
-            <summary
-              class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted hover:text-ink focus-visible:bg-active focus-visible:text-ink focus-visible:outline-none pointer-coarse:min-h-11 max-sm:min-h-11"
-            >
-              <Icon name="search" size={14} />
-              {inspection}
-              <span class="-rotate-90 transition-transform group-open/disclosure:rotate-0">
-                <Icon name="chevron" size={14} />
-              </span>
-            </summary>
-            {@render toolRows()}
-          </details>
-        {:else}
-          {@render toolRows()}
-        {/if}
+        {@render toolRows()}
         {#if entry.images?.length || entry.audio?.length}
           <div class="flex flex-wrap items-start gap-2 pt-1 pb-2">
             {#each entry.images ?? [] as image, index (`${image}:${index}`)}

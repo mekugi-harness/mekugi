@@ -285,6 +285,25 @@ async (page) => {
   // Emit a live Search row to verify live parity + mixed file / non-file operands.
   search("cmd-search", ["src/fixtures", "logs.v2", "codex-rs/", "CONTEXT*", "src/first.go"]);
 
+  const activity = page.locator("summary").filter({ hasText: /skill step/ });
+  await activity.waitFor();
+  if (!/read step/.test(await activity.innerText()))
+    throw new Error("Adjacent skill and read calls did not group");
+  await activity.click();
+  await page.getByText("legacy.go", { exact: true }).first().waitFor();
+  async function toolMode(name) {
+    await page.getByRole("button", { name: "Display settings" }).click();
+    await page.getByRole("combobox", { name: /Tool activity/ }).click();
+    await page.getByRole("option", { name, exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Display settings" }).waitFor({ state: "hidden" });
+  }
+  await toolMode("Compact");
+  const compact = page.locator("summary").filter({ hasText: "2 tool calls" });
+  await compact.waitFor();
+  await toolMode("Expanded");
+  await compact.waitFor({ state: "detached" });
+
   // 1. Multi-path read renders on separate lines (different vertical offsets).
   const firstReadBtn = page.locator('button[data-command-target="/workspace/src/my file.go"][data-command-range="1:2"]');
   const secondReadBtn = page.locator('button[data-command-target="/workspace/src/two.go"][data-command-range="3:4"]');

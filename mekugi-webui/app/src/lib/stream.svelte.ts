@@ -487,6 +487,7 @@ export function itemToEntry(
         return {
           ...base,
           kind: "tool",
+          running: live || undefined,
           values: [{ kind: "op", verb: "Checked", label: "visualization capabilities" }],
         };
       }
@@ -500,6 +501,7 @@ export function itemToEntry(
         return {
           ...base,
           kind: "tool",
+          running: live || undefined,
           images: [item.output],
           values: [{ kind: "read", verb: "View", label: "Image" }],
         };
@@ -663,12 +665,14 @@ export function itemToEntry(
       return {
         ...base,
         kind: "tool",
+        running: live || undefined,
         values: [{ kind: "search", verb: "search", label: item.query }],
       };
     case "imageView":
       return {
         ...base,
         kind: "tool",
+        running: live || undefined,
         images: [item.path],
         values: [{ kind: "read", verb: "View", path: item.path }],
       };

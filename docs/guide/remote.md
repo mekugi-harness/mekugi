@@ -134,6 +134,13 @@ For a new workspace, enter the path after `@` and select **Attach path**.
 Mekugi checks the path when the thread starts. Type `- `, `1. ` or `> `
 to format a list or quote. Shift+Enter continues it. A blank item ends it.
 
+Choose **Tool activity** in **Display settings** or **Settings → Conversation**.
+**Auto** groups successful reads, searches, lists, inspections and skill
+lookups. **Compact** groups all successful tool calls. **Expanded** shows
+each call inline. Running work, failures and approvals stay visible.
+Open a summary to see individual calls and their output. Groups stay within
+one agent, turn and working directory. Your browser remembers the setting.
+
 Select an event row to inspect it. Select an image to open it on the page.
 Scroll over the image with two fingers or use the mouse wheel to zoom.
 Drag or use the arrow keys to pan. Double-click to reset the view.

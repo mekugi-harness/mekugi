@@ -14,6 +14,7 @@
     mergeEdits,
     responseText,
   } from "./kinds";
+  import { groupTools, activitySummary } from "./tool-activity";
   import Path from "./Path.svelte";
   import { preferences } from "./preferences.svelte";
   import ReferenceSelection from "./ReferenceSelection.svelte";
@@ -88,6 +89,8 @@
     return !entry.values?.some(failed);
   };
 
+  // A completion must not unmount a focused command link.
+  let focusedLive = $state<string>();
   const filtered = $derived.by(() => {
     let hiddenHooks = 0;
     const grouped: {
@@ -111,7 +114,13 @@
         continue;
       }
       if (
+        preferences.tools === "auto" &&
         last?.views &&
+        last.entry.turnId === entry.turnId &&
+        !last.entry.running &&
+        !entry.running &&
+        !last.entry.outcome &&
+        !entry.outcome &&
         isView(entry) &&
         entry.agent === last.entry.agent &&
         entry.values?.[0]?.verb === last.entry.values?.[0]?.verb
@@ -119,7 +128,16 @@
         last.views.push(entry);
         continue;
       }
-      if (last && !last.thoughts && !last.views && joinsEdit(last.entry, entry)) {
+      if (
+        preferences.tools === "auto" &&
+        last &&
+        !last.thoughts &&
+        !last.views &&
+        last.entry.turnId === entry.turnId &&
+        joinsEdit(last.entry, entry) &&
+        !currentEntry(last.entry).values?.[0]?.approval &&
+        !currentEntry(entry).values?.[0]?.approval
+      ) {
         (last.edits ??= [last.entry]).push(entry);
         continue;
       }
@@ -187,7 +205,17 @@
     onhiddenhooks?.(filtered.hiddenHooks);
   });
 
-  const segments = $derived(segmentWorkdirRows(rows, workdirGroups(rows, workspace)));
+  const segments = $derived.by(() => {
+    const { grouped, directories } = groupTools(
+      rows,
+      workdirGroups(rows, workspace),
+      preferences.tools,
+      currentEntry,
+      focusedLive,
+    );
+    return segmentWorkdirRows(grouped, directories);
+  });
+  type DisplayRow = Extract<(typeof segments)[number], { kind: "row" }>["row"];
   const segmentKey = (segment: (typeof segments)[number]) =>
     segment.kind === "row"
       ? segment.row.id
@@ -221,15 +249,17 @@
       position.anchor = transcript?.scroll?.anchor;
       return position;
     }
-    const row = hit?.closest<HTMLElement>("[data-entry-id]");
-    if (row?.dataset.entryId && viewport.contains(row)) {
-      position.anchor = { id: row.dataset.entryId, offset: row.getBoundingClientRect().top - top };
+    const row = hit?.closest<HTMLElement>("[data-entry-id], [data-activity-id]");
+    const id = row?.dataset.entryId ?? row?.dataset.activityId;
+    if (row && id && viewport.contains(row)) {
+      position.anchor = { id, offset: row.getBoundingClientRect().top - top };
     }
     return position;
   }
 
   function findRow(viewport: HTMLElement, id: string) {
-    return viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
+    const row = viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
+    return row?.closest<HTMLElement>("details.activity:not([open])") ?? row;
   }
 
   function restorePosition(viewport: HTMLElement, position: ReadingPosition) {
@@ -372,6 +402,28 @@
   }
 </script>
 
+{#snippet activityRow(row: DisplayRow, groupWorkdir?: string)}
+  {#if row.activity}
+    <details class="activity group/disclosure">
+      <summary
+        data-activity-id={row.id}
+        class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted hover:text-ink focus-visible:bg-active focus-visible:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+      >
+        <Icon name={preferences.tools === "compact" ? "terminal" : "search"} size={14} />
+        <span>{activitySummary(row.activity)}</span>
+        <span class="-rotate-90 transition-transform group-open/disclosure:rotate-0">
+          <Icon name="chevron" size={14} />
+        </span>
+      </summary>
+      {#each row.activity.members as member (member.id)}
+        {@render transcriptRow(member, groupWorkdir)}
+      {/each}
+    </details>
+  {:else}
+    {@render transcriptRow(row, groupWorkdir)}
+  {/if}
+{/snippet}
+
 {#snippet transcriptRow(row: (typeof rows)[number], groupWorkdir?: string)}
   {@const views = row.views?.map(currentEntry)}
   {@const thoughts = renderedThoughts(row.thoughts)}
@@ -411,6 +463,16 @@
           : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
     ]}
     class:deferred={!eager.has(row)}
+    onfocusin={() => {
+      if (entry.running && entry.kind === "tool") focusedLive = row.id;
+    }}
+    onfocusout={(event) => {
+      if (
+        focusedLive === row.id &&
+        !event.currentTarget.contains(event.relatedTarget as Node | null)
+      )
+        focusedLive = undefined;
+    }}
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
@@ -510,11 +572,11 @@
                   </div>
                 </div>
                 {#each seg.rows as row (row.id)}
-                  {@render transcriptRow(row, seg.workdir)}
+                  {@render activityRow(row, seg.workdir)}
                 {/each}
               </section>
             {:else}
-              {@render transcriptRow(seg.row)}
+              {@render activityRow(seg.row)}
             {/if}
           {/each}
         {:else if transcript?.hydrating || transcript?.connection === "connecting"}
@@ -585,8 +647,12 @@
   ) {
     --heading-height: 26px;
   }
-  .work:has(> :global(article[data-kind="tool"] > div > details > summary)) {
-    --heading-height: 2rem;
+  .activity {
+    padding-block: 0.125rem;
+    padding-left: 22px;
+  }
+  .activity > .work {
+    margin-left: -22px;
   }
   @media (pointer: coarse) {
     .work:has(> :global(article[data-kind="reasoning"] [data-slot="trace-collapsible-trigger"])) {
@@ -594,7 +660,6 @@
     }
   }
   @media (pointer: coarse), (width < 40rem) {
-    .work:has(> :global(article[data-kind="tool"] > div > details > summary)),
     .work:has(> :global(article[data-kind="compaction"] :is(button, summary))) {
       --heading-height: 2.75rem;
     }
@@ -630,7 +695,7 @@
     top: calc(var(--glyph-center) + 6px);
     bottom: 0;
   }
-  .work + .answer {
+  :is(.work, .activity) + .answer {
     margin-top: 16px;
     border-top: 1px solid var(--rule);
     padding-top: 12px;
