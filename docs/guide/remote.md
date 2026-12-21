@@ -131,7 +131,10 @@ Mekugi checks the path when the thread starts. Type `- `, `1. ` or `> `
 to format a list or quote. Shift+Enter continues it. A blank item ends it.
 
 Select an event row to inspect it. Select an image to open it on the page.
-Press Escape or click outside the image to close it.
+Scroll over the image with two fingers or use the mouse wheel to zoom.
+Drag or use the arrow keys to pan. Double-click to reset the view.
+You can also use **+**, **-** and **0** to zoom in, zoom out and reset.
+Press Escape or click outside the viewer to close it.
 Select an attachment row to see the saved text or image, even
 after reopening the thread. Agent messages and context resets can include
 shorter previews. Unavailable attachments stay labeled with their source.

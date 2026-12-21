@@ -136,7 +136,7 @@ async (page) => {
           { type: "input_text", text: "skip café\nReady to ship." },
           {
             type: "input_image",
-            image_url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            image_url: "data:image/gif;base64,R0lGODlhYABAAPAAAEaCtAAAACH5BAAAAAAALAAAAABgAEAAAAJWhI+py+0Po5y02ouz3rz7D4biSJbmiabqyrbuC8fyTNf2jef6zvf+DwwKh8Si8YhMKpfMpvMJjUqn1Kr1is1qt9yu9wsOi8fksvmMTqvX7Lb7DY/LVwUAOw==",
             detail: "low",
           },
           { type: "input_image", file_id: "expired" },
@@ -602,6 +602,51 @@ async (page) => {
       const attached = page.locator("[data-entry]").filter({ hasText: "@delivery.txt" });
       await attached.getByText("@delivery.txt", {exact:true}).click();
       await details.getByRole("img", { name: "Image 2" }).evaluate((img) => img.decode());
+      if (palette === "dark") {
+        const trigger = details.getByRole("button", { name: "Open Image 2" });
+        await trigger.click();
+        const viewer = page.getByRole("dialog", { name: "Image 2" });
+        const image = viewer.getByRole("img");
+        await image.evaluate((img) => img.decode());
+        await image.hover();
+        const original = await image.boundingBox();
+        const cx = original.x + original.width / 2;
+        const cy = original.y + original.height / 2;
+        const target = { img: await image.elementHandle(), width: original.width };
+        const zoomed = ({ img, width }) => img.getBoundingClientRect().width > width;
+        const fitted = ({ img, width }) => Math.abs(img.getBoundingClientRect().width - width) < 1;
+        await page.mouse.wheel(0, -400);
+        await page.waitForFunction(zoomed, target);
+        const enlarged = await image.boundingBox();
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx + 14, cy + 10, { steps: 3 });
+        await page.mouse.up();
+        await page.waitForFunction(({ img, x, y }) => {
+          const moved = img.getBoundingClientRect();
+          return Math.abs(moved.x - x - 14) <= 1 && Math.abs(moved.y - y - 10) <= 1;
+        }, { ...target, x: enlarged.x, y: enlarged.y });
+        await page.keyboard.press("0");
+        await page.waitForFunction(fitted, target);
+        await image.dispatchEvent("wheel", { ctrlKey: true, deltaY: -30, clientX: cx, clientY: cy });
+        await page.waitForFunction(zoomed, target);
+        await image.dblclick();
+        await page.waitForFunction(fitted, target);
+        await page.keyboard.press("=");
+        await page.waitForFunction(zoomed, target);
+        const centered = await image.boundingBox();
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(({ img, x }) => img.getBoundingClientRect().x < x,
+          { ...target, x: centered.x });
+        await page.keyboard.press("Escape");
+        await viewer.waitFor({ state: "hidden" });
+        await trigger.click();
+        await image.hover();
+        if (Math.abs((await image.boundingBox()).width - original.width) > 1)
+          throw new Error("Reopening the image kept the previous zoom");
+        await page.keyboard.press("Escape");
+        await viewer.waitFor({ state: "hidden" });
+      }
       const sources = await details.getByRole("list").evaluate((list) => {
         const box = list.getBoundingClientRect();
         if (box.left < 0 || box.right > innerWidth || list.scrollWidth > list.clientWidth)
