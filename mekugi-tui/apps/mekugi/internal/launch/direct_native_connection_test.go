@@ -82,6 +82,8 @@ func startMockNativeAppServer(t *testing.T, socket string) *mockNativeAppServer 
 			return
 		}
 		defer conn.CloseNow()
+		// Match the native server's message limit for large thread/start requests.
+		conn.SetReadLimit(64 << 20)
 		m.mu.Lock()
 		m.conn = conn
 		m.mu.Unlock()
