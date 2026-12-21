@@ -153,8 +153,9 @@
 
   const text = "my-2 whitespace-pre-wrap";
   const note = "my-2 text-small text-muted";
-  const option = "flex min-h-11 cursor-pointer items-start gap-2.5 py-2.5";
-  const radio = "mt-[3px] flex-none accent-accent";
+  const option =
+    "flex min-h-11 cursor-pointer items-start gap-2.5 rounded-control px-2 py-2 hover:bg-active has-checked:bg-active";
+  const radio = "mt-1 size-4 flex-none accent-accent";
   const written = "my-2 mb-3 grid gap-2";
   const answerBox = `${input} resize-y`;
   const approvalVariants = {
@@ -165,7 +166,7 @@
 </script>
 
 <article
-  class="rounded-float border border-border bg-raised p-4 shadow-xs wrap-anywhere max-sm:p-3"
+  class="min-w-0 border-t border-rule pt-3 text-body wrap-anywhere"
   data-prompt
   bind:this={card}
 >
@@ -227,28 +228,31 @@
       <Alert>Secret prompts can only be answered locally on the execution machine.</Alert>
     {/if}
     <form
+      class="grid justify-items-end [&>fieldset]:w-full"
       onsubmit={(event) => {
         event.preventDefault();
         submitAnswers(call?.questions[questionIndex]?.id);
       }}
     >
-      <div class="mb-3 flex items-center gap-3">
-        <Button
-          variant="quiet"
-          aria-label="Previous question"
-          disabled={disabled || position === 0}
-          onclick={onprevious}>Previous</Button
-        >
-        <span class="text-small text-muted" aria-live="polite"
-          >{position + 1} of {total || call.questions.length}</span
-        >
-        <Button
-          variant="quiet"
-          aria-label="Next question"
-          disabled={disabled || position + 1 >= (total || call.questions.length)}
-          onclick={onnext}>Next</Button
-        >
-      </div>
+      {#if (total || call.questions.length) > 1}
+        <div class="mb-2 flex items-center justify-end gap-1">
+          <Button
+            variant="quiet"
+            aria-label="Previous question"
+            disabled={disabled || position === 0}
+            onclick={onprevious}>Previous</Button
+          >
+          <span class="text-small text-muted" aria-live="polite"
+            >{position + 1} of {total || call.questions.length}</span
+          >
+          <Button
+            variant="quiet"
+            aria-label="Next question"
+            disabled={disabled || position + 1 >= (total || call.questions.length)}
+            onclick={onnext}>Next</Button
+          >
+        </div>
+      {/if}
       {#each call.questions.slice(questionIndex, questionIndex + 1) as question (question.id)}
         {#if question.isSecret}
           <p class={text}>Answer this secret prompt in the terminal.</p>
@@ -260,7 +264,7 @@
             typeof previewIndex === "number"
               ? question.options?.[previewIndex]?.preview
               : undefined}
-          <fieldset class="mb-4 min-w-0" disabled={questionDisabled}>
+          <fieldset class="mb-2 min-w-0" disabled={questionDisabled}>
             <legend class="font-semibold"
               ><Markdown text={question.header || "Question"} inline /></legend
             >
@@ -293,11 +297,11 @@
                       onblur={() => (focused[question.id] = undefined)}
                     />
                     <span
-                      ><span class="flex flex-wrap items-center gap-2"
+                      ><span class="flex flex-wrap items-center gap-2 font-medium"
                         ><Markdown text={option_.label} inline />{#if option_.recommended}<Tag
                             >Recommended</Tag
                           >{/if}</span
-                      >{#if option_.description}<small class="block text-small text-muted"
+                      >{#if option_.description}<small class="mt-0.5 block text-body text-muted"
                           ><Markdown text={option_.description} inline /></small
                         >{/if}</span
                     >

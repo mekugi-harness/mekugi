@@ -370,7 +370,13 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 					steps.waitFor(idle)
 					steps.fill("#composer-text", test.message)
 					steps.press("Enter")
-					steps.waitText(test.message)
+					// The optimistic echo can appear before the turn starts.
+					// Wait for its answer before creating a separate shell edit.
+					steps.waitFor(fmt.Sprintf(`(() => {
+						const message = [...document.querySelectorAll('[data-kind=user]')].find(row => row.textContent.includes(%q));
+						return message && [...document.querySelectorAll('[data-entry] .prose p')].some(p =>
+							p.textContent.startsWith('Reference me.') && (message.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING));
+					})()`, test.message))
 					steps.waitFor(idle)
 					steps.fill("#composer-text", "!")
 					steps.waitFor(`document.querySelector('#composer-text')?.value === '' &&
@@ -446,7 +452,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 			browser.steps(func(steps *browserSteps) {
 				steps.waitText("Reference me.")
 				steps.action("page.getByRole(%q, { name: %q }).click()", "button", "Display settings")
-				steps.click(`[aria-label="Predictions"] button[data-value="on"]`)
+				steps.waitFor(`document.querySelector('[aria-label="Predictions"][aria-checked="true"]') !== null`)
 				steps.press("Escape")
 				steps.waitText(provider.prediction)
 				steps.action("page.locator(%q).focus()", "#composer-text")
@@ -455,8 +461,8 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				document.activeElement.value === %q && !document.querySelector('button[aria-label="Interrupt turn"]')`, provider.prediction))
 				steps.fill("#composer-text", "")
 				steps.action("page.getByRole(%q, { name: %q }).click()", "button", "Display settings")
-				steps.click(`[aria-label="Predictions"] button[data-value="off"]`)
-				steps.click(`[aria-label="Predictions"] button[data-value="on"]`)
+				steps.click(`[aria-label="Predictions"][aria-checked="true"]`)
+				steps.click(`[aria-label="Predictions"][aria-checked="false"]`)
 				steps.press("Escape")
 				steps.waitText(provider.prediction)
 				steps.clickRole("button", provider.prediction)
@@ -464,7 +470,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				document.activeElement.value === %q`, provider.prediction))
 				steps.fill("#composer-text", "")
 				steps.action("page.getByRole(%q, { name: %q }).click()", "button", "Display settings")
-				steps.click(`[aria-label="Predictions"] button[data-value="off"]`)
+				steps.click(`[aria-label="Predictions"][aria-checked="true"]`)
 				steps.press("Escape")
 				steps.waitFor(`!document.getElementById('composer-prediction')`)
 			})

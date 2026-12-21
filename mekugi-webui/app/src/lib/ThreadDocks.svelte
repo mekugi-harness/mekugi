@@ -215,8 +215,8 @@
       </div>
     {/if}
     {#if queued.length}
-      <div class="rounded-float bg-raised px-3.5 py-2.5 text-small shadow-xs">
-        <p class="font-medium text-muted">Queued ({queued.length})</p>
+      <div class="mx-2 min-w-0 border-t border-rule pt-2">
+        <p class="text-small font-medium text-muted">Queued ({queued.length})</p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
         <div
           bind:this={queueScroller}
@@ -225,10 +225,13 @@
           aria-label="Queued messages"
           class="mt-1 max-h-36 overflow-y-auto"
         >
-          <ul class="grid gap-1">
+          <ul class="grid grid-cols-1 gap-0.5">
             {#each queued as item, i (item.id)}
-              <li class="flex min-w-0 items-center gap-1 text-ink">
-                <span class="min-w-0 flex-1 truncate">{preview(item)}</span>
+              {@const summary = preview(item)}
+              <li
+                class="flex min-h-9 min-w-0 items-center gap-1 rounded-control px-2 text-body hover:bg-active focus-within:bg-active"
+              >
+                <span class="min-w-0 flex-1 truncate" title={summary}>{summary}</span>
                 {#if item.kind === "message"}
                   <Button
                     size="sm"
