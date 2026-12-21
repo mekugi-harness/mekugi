@@ -15,6 +15,7 @@
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
+  import { parseWorktree } from "./listings";
   import ModelControl from "./ModelControl.svelte";
   import type { Model, Start } from "./protocol";
   import Button from "./ui/Button.svelte";
@@ -45,7 +46,7 @@
   const workspaces = $derived.by(() => {
     const paths = new Set<string>();
     for (const session of machine.sessions ?? []) {
-      if (session.workspace) paths.add(session.workspace);
+      if (session.workspace && !parseWorktree(session.workspace)) paths.add(session.workspace);
       if (paths.size === 20) break;
     }
     return [...paths];

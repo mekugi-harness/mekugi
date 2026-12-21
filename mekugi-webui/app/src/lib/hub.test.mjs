@@ -30,7 +30,7 @@ globalThis.location = { hash: "", pathname: "/", search: "" };
 globalThis.history = { pushState: (_state, _title, url) => (location.hash = url) };
 globalThis.addEventListener = () => {};
 const { hub, Machine } = await import("./hub.svelte.ts");
-const { view } = await import("./view.svelte.ts");
+const { view, select } = await import("./view.svelte.ts");
 const { Connector } = await import("./transport.ts");
 const Hub = hub.constructor;
 const owners = [];
@@ -50,6 +50,7 @@ beforeEach(() => {
   blockedRead = blockedWrite = false;
   started.length = 0;
   Object.assign(view, {
+    allMachines: undefined,
     machine: undefined,
     newThread: false,
     session: undefined,
@@ -90,6 +91,36 @@ test("the sidebar follows every page of non-archived threads across providers an
   } finally {
     machine.close();
   }
+});
+
+test("All machines interleaves threads by start time and keeps duplicate IDs distinct", () => {
+  const owner = restore();
+  const a = new Machine("Alpha", "https://alpha.example", "fixture", "a");
+  const b = new Machine("Beta", "https://beta.example", "fixture", "b");
+  owner.machines = [a, b];
+  a.sessions = [
+    { id: "same", started: 30 },
+    { id: "old", started: 10, updated: 100 },
+  ];
+  b.sessions = [{ id: "same", started: 20 }];
+  assert.deepEqual(
+    owner.threads.map((t) => t.href),
+    [
+      "#machine=a&thread=same&scope=all",
+      "#machine=b&thread=same&scope=all",
+      "#machine=a&thread=old&scope=all",
+    ],
+  );
+  select("b", "same");
+  assert.equal(owner.selected, b);
+  assert.equal(owner.threads.length, 3);
+  select("b");
+  assert.deepEqual(
+    owner.threads.map((t) => t.href),
+    ["#machine=b&thread=same"],
+  );
+  select(undefined);
+  assert.equal(owner.threads.length, 3);
 });
 
 function thread(id, name = id) {

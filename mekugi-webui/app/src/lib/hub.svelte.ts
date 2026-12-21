@@ -19,6 +19,7 @@ import type {
 } from "./protocol";
 import {
   Connector,
+  selectionHash,
   errorText,
   newIdentity,
   type Connection,
@@ -692,6 +693,28 @@ class Hub {
   get selected(): Machine | undefined {
     return this.machines.find((machine) => machine.id === view.machine);
   }
+
+  get allMachines(): boolean {
+    return this.machines.length > 1 && (!view.machine || (!!view.allMachines && !!this.selected));
+  }
+
+  get connectedCount(): number {
+    return this.machines.filter((machine) => machine.connection === "open").length;
+  }
+
+  threads = $derived.by(() => {
+    const allMachines = this.allMachines;
+    const sources = allMachines ? this.machines : this.selected ? [this.selected] : [];
+    const rows = sources.flatMap((owner) =>
+      (owner.sessions ?? []).map((thread) => ({
+        ...thread,
+        owner,
+        href: selectionHash({ machine: owner.id, session: thread.id, allMachines }),
+      })),
+    );
+    if (sources.length > 1) rows.sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
+    return rows;
+  });
 
   async add(label: string, endpoint: string, token: string): Promise<string | undefined> {
     try {

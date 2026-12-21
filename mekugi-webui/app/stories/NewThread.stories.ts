@@ -12,6 +12,9 @@ type Story = StoryObj<typeof meta>;
 export const Ready: Story = {
   async play({ canvas }) {
     await expect(
+      await canvas.findByRole("button", { name: /Workspace on Studio laptop: atlas/ }),
+    ).toBeVisible();
+    await expect(
       await canvas.findByRole("button", { name: /Model settings: Atlas/ }),
     ).toBeVisible();
   },

@@ -17,7 +17,12 @@
 
   const target = $derived.by(() => {
     const machine = new Machine("Studio laptop", "https://example.invalid", "fixture", "preview");
-    machine.sessions = workspace ? [{ id: "recent", workspace, status: {} }] : [];
+    machine.sessions = workspace
+      ? [
+          { id: "tree", workspace: workspace + "/.worktrees/local/tickets", status: {} },
+          { id: "recent", workspace, status: {} },
+        ]
+      : [];
     machine.draft = { text: draft, items: [] };
     machine.connection = state === "offline" ? "lost" : "open";
     return machine;

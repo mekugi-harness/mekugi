@@ -1,15 +1,19 @@
 <script lang="ts">
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import GitBranch from "@lucide/svelte/icons/git-branch";
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import SquarePen from "@lucide/svelte/icons/square-pen";
+  import { SvelteSet } from "svelte/reactivity";
   import { hub } from "./hub.svelte";
-  import { projectLabels } from "./listings";
+  import { projectLabels, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
+  import NewThreadMenu from "./NewThreadMenu.svelte";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
   import { useSettings } from "./Settings.svelte";
   import SettingsIcon from "@lucide/svelte/icons/settings";
-  import { selectionHash } from "./transport";
+
   import Button from "./ui/Button.svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -37,14 +41,20 @@
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const folders = $derived.by(() => {
-    const paths = new Map<string, number>();
-    for (const { workspace } of machine?.sessions ?? []) {
-      if (workspace) paths.set(workspace, (paths.get(workspace) ?? 0) + 1);
+  const threads = $derived(hub.threads);
+  const projects = $derived(
+    projectLabels(threads.flatMap(({ workspace }) => (workspace ? [workspace] : []))),
+  );
+  const workspaces = $derived(workspaceGroups(threads));
+  const workspaceLabels = $derived(projectLabels(workspaces.map((group) => group.path)));
+  const expandedWorkspaces = new SvelteSet<string>();
+  function toggleWorkspace(path: string) {
+    if (expandedWorkspaces.has(path)) {
+      expandedWorkspaces.delete(path);
+    } else {
+      expandedWorkspaces.add(path);
     }
-    return paths;
-  });
-  const projects = $derived(projectLabels(folders.keys()));
+  }
   const openSettings = useSettings();
   const row =
     "flex w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left transition-colors max-sm:min-h-11 pointer-coarse:min-h-11";
@@ -88,7 +98,9 @@
         />
       </div>
     </div>
-    {#if machine?.connection === "open"}
+    {#if hub.allMachines}
+      <NewThreadMenu railClass="{row} navigation-row min-h-9 text-body text-ink" {onnavigate} />
+    {:else if machine?.connection === "open"}
       <button
         type="button"
         class="{row} navigation-row min-h-9 text-body text-(--mk-ink)"
@@ -105,22 +117,25 @@
     {/if}
   </div>
   <div class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
-    {#if machine}
-      {#if view.session || view.newThread}
+    {#if machine || hub.allMachines}
+      {#if machine && (view.session || view.newThread)}
+        {@const scope = hub.allMachines ? "all machines" : machine.label}
         <button
           type="button"
           class="{row} {section} navigation-row mb-1 min-h-8 hover:text-ink"
-          aria-label="Threads on {machine.label}"
-          title="View all threads on {machine.label}"
+          aria-label="Threads on {scope}"
+          title="View all threads on {scope}"
           onclick={() => {
-            select(machine.id);
+            select(hub.allMachines ? undefined : machine.id);
             onnavigate();
           }}
         >
           <span class="flex-1">Threads</span>
           <ListFilter aria-hidden="true" size="0.9375rem" strokeWidth={1.65} />
         </button>
-        {#if machine.listError && machine.connection === "open"}
+        {#if hub.allMachines}
+          {#if !threads.length}<p class={heading}>No open threads</p>{/if}
+        {:else if machine.listError && machine.connection === "open"}
           <button
             type="button"
             class="{row} min-h-8 text-small text-negative hover:bg-active/55"
@@ -136,23 +151,22 @@
           {/if}
         {/if}
         <ul class="grid gap-1">
-          {#each machine.sessions ?? [] as thread (thread.id)}
+          {#each threads as thread (thread.href)}
+            {@const owner = thread.owner}
             <li class="min-w-0">
               <ThreadCard
                 {thread}
                 {now}
                 {onnavigate}
-                machine={machine.label}
+                machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
-                current={view.session === thread.id}
-                href={machine.connection === "open"
-                  ? selectionHash({ machine: machine.id, session: thread.id })
-                  : undefined}
+                current={machine === owner && view.session === thread.id}
+                href={owner.connection === "open" ? thread.href : undefined}
               />
             </li>
           {/each}
         </ul>
-      {:else if folders.size}
+      {:else if workspaces.length}
         <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button
           type="button"
@@ -164,26 +178,96 @@
           }}
         >
           <Icon name="grid" /><span class="flex-1">All workspaces</span><span
-            class="text-small text-muted tabular-nums">{machine.sessions?.length}</span
+            class="text-small text-muted tabular-nums">{threads.length}</span
           >
         </button>
-        {#each folders as [path, count] (path)}
-          <button
-            type="button"
-            class="{row} {listRow}"
-            aria-pressed={view.workspace === path}
-            title={path}
-            onclick={() => {
-              view.workspace = path;
-              onnavigate();
-            }}
-          >
-            <span class="text-muted"><Icon name="folder" /></span>
-            <span class="min-w-0 flex-1 truncate"
-              ><Path path={projects.get(path) || path} title={path} /></span
+        {#each workspaces as group, index (group.path)}
+          {@const label = workspaceLabels.get(group.path) || group.path}
+          {#if group.worktrees.length}
+            {@const open = expandedWorkspaces.has(group.path)}
+            {@const groupId = `workspace-worktrees-${index}`}
+            {@const worktreeCount = group.worktrees.length}
+            {@const worktreeWord = worktreeCount === 1 ? "worktree" : "worktrees"}
+            <div
+              class="navigation-row flex min-h-8 w-full min-w-0 items-center rounded-control text-body text-muted transition-colors hover:text-ink has-[>[aria-pressed=true]]:font-semibold has-[>[aria-pressed=true]]:text-ink"
             >
-            <span class="text-small text-muted tabular-nums">{count}</span>
-          </button>
+              <button
+                type="button"
+                class="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-control pl-2.5 pr-1 text-left max-sm:min-h-11 pointer-coarse:min-h-11"
+                aria-pressed={view.workspace === group.path}
+                title={group.path}
+                onclick={() => {
+                  view.workspace = group.path;
+                  onnavigate();
+                }}
+              >
+                <span class="shrink-0 text-muted"><Icon name="folder" /></span>
+                <span class="min-w-0 flex-1 truncate"><Path path={label} title={group.path} /></span
+                >
+              </button>
+              <button
+                type="button"
+                class="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-control px-1.5 text-small font-normal text-muted transition-colors hover:bg-active/60 hover:text-ink max-sm:min-h-11 max-sm:px-2.5 pointer-coarse:min-h-11"
+                aria-expanded={open}
+                aria-controls={groupId}
+                aria-label="{open ? 'Hide' : 'Show'} {worktreeCount} {worktreeWord} for {label}"
+                title="{open ? 'Hide' : 'Show'} {worktreeCount} {worktreeWord}"
+                onclick={() => toggleWorkspace(group.path)}
+              >
+                <ChevronRight
+                  size="0.875rem"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  class={open ? "rotate-90 transition-transform" : "transition-transform"}
+                />
+                <span class="tabular-nums">{worktreeCount}</span>
+              </button>
+              <span class="shrink-0 pr-2.5 pl-1 text-small font-normal text-muted tabular-nums"
+                >{group.count}</span
+              >
+            </div>
+            {#if open}
+              <ul id={groupId} class="ml-4 grid border-l border-rule pl-2">
+                {#each group.worktrees as worktree (worktree.path)}
+                  <li class="min-w-0">
+                    <button
+                      type="button"
+                      class="{row} {listRow}"
+                      aria-pressed={view.workspace === worktree.path}
+                      title={worktree.path}
+                      onclick={() => {
+                        view.workspace = worktree.path;
+                        onnavigate();
+                      }}
+                    >
+                      <span class="shrink-0 text-muted"
+                        ><GitBranch size="0.875rem" strokeWidth={1.65} aria-hidden="true" /></span
+                      >
+                      <span class="min-w-0 flex-1 truncate"
+                        ><Path path={worktree.label} title={worktree.path} /></span
+                      >
+                      <span class="text-small text-muted tabular-nums">{worktree.count}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          {:else}
+            <button
+              type="button"
+              class="{row} {listRow}"
+              aria-pressed={view.workspace === group.path}
+              title={group.path}
+              onclick={() => {
+                view.workspace = group.path;
+                onnavigate();
+              }}
+            >
+              <span class="shrink-0 text-muted"><Icon name="folder" /></span>
+              <span class="min-w-0 flex-1 truncate"><Path path={label} title={group.path} /></span>
+              <span class="text-small text-muted tabular-nums">{group.count}</span>
+            </button>
+          {/if}
         {/each}
       {/if}
     {/if}

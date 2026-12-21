@@ -1,10 +1,10 @@
 <script lang="ts">
   import AutoPage from "./AutoPage.svelte";
   import { basename, date, statusText } from "./format";
-  import type { Machine } from "./hub.svelte";
-  import { activity, activityCounts, threadName } from "./listings";
+  import { hub, type Machine } from "./hub.svelte";
+  import { activity, activityCounts, matchesWorkspace, threadName } from "./listings";
   import Path from "./Path.svelte";
-  import { selectionHash } from "./transport";
+  import NewThreadMenu from "./NewThreadMenu.svelte";
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
@@ -20,7 +20,7 @@
     onsidebar,
     onmachines,
   }: {
-    machine: Machine;
+    machine: Machine | undefined;
     sidebar: boolean;
     onsidebar: () => void;
     onmachines: (trigger: HTMLElement, focus?: Machine) => void;
@@ -29,11 +29,14 @@
   let shown = $state(100);
   let query = $state("");
   let filter = $state<"all" | "attention" | "working">("all");
-  const online = $derived(machine.connection === "open");
-  const connection = $derived(machine.state);
-  const threads = $derived(machine.sessions ?? []);
+  const label = $derived(machine?.label ?? "All machines");
+  const targets = $derived(machine ? [machine] : hub.machines);
+  const refreshing = $derived(targets.some((target) => target.refreshing));
+  const threads = $derived(hub.threads);
   const scoped = $derived(
-    view.workspace ? threads.filter((s) => s.workspace === view.workspace) : threads,
+    view.workspace
+      ? threads.filter((s) => matchesWorkspace(s.workspace, view.workspace!))
+      : threads,
   );
   const counts = $derived(activityCounts(scoped));
   const filters = $derived([
@@ -47,9 +50,14 @@
       (s) =>
         (filter === "all" || filter === activity(s)) &&
         (!term ||
-          [threadName(s), s.description, s.workspace, s.id, statusText(s.status)].some((value) =>
-            value?.toLowerCase().includes(term),
-          )),
+          [
+            threadName(s),
+            machine ? undefined : s.owner.label,
+            s.description,
+            s.workspace,
+            s.id,
+            statusText(s.status),
+          ].some((value) => value?.toLowerCase().includes(term))),
     );
   });
   const columns =
@@ -72,32 +80,42 @@
           <h1
             id="machine-heading"
             class="max-w-full truncate text-heading font-semibold tracking-[-0.025em] max-sm:text-lg max-sm:leading-6"
-            title={machine.label}
+            title={label}
           >
-            {machine.label}
+            {label}
           </h1>
-          <span
-            class={[
-              "inline-flex items-center gap-1.5 text-small font-medium",
-              online
-                ? "text-muted"
-                : connection.tone === "alert"
-                  ? "text-negative"
-                  : "text-working-ink",
-            ]}
-          >
-            <Dot tone={connection.tone || "idle"} size={6} />{connection.text}
-          </span>
+          {#if machine}
+            {@const connection = machine.state}
+            <span
+              class={[
+                "inline-flex items-center gap-1.5 text-small font-medium",
+                machine.connection === "open"
+                  ? "text-muted"
+                  : connection.tone === "alert"
+                    ? "text-negative"
+                    : "text-working-ink",
+              ]}
+            >
+              <Dot tone={connection.tone || "idle"} size={6} />{connection.text}
+            </span>
+          {:else}<span class="text-small text-muted"
+              >{hub.connectedCount} of {targets.length} connected</span
+            >{/if}
         </div>
-        <p class="mt-0.5 truncate text-small text-muted max-sm:hidden" title={machine.endpoint}>
-          {machine.endpoint}
-        </p>
+        {#if machine}<p
+            class="mt-0.5 truncate text-small text-muted max-sm:hidden"
+            title={machine.endpoint}
+          >
+            {machine.endpoint}
+          </p>{/if}
       </div>
-      {#if online}
+      {#if !machine}
+        <NewThreadMenu />
+      {:else if machine.connection === "open"}
         <Button
           variant="quiet"
           icon="restart"
-          label="Refresh threads on {machine.label}"
+          label="Refresh threads on {label}"
           tooltip
           disabled={machine.refreshing}
           onclick={() => machine.refreshThreads()}
@@ -106,64 +124,68 @@
           variant="primary"
           icon="plus"
           size="lg"
-          title="New thread on {machine.label}"
+          title="New thread on {label}"
           onclick={() => compose(machine.id)}>New<span class="max-sm:sr-only"> thread</span></Button
         >
       {/if}
-      <p class="w-full truncate pl-12 text-small text-muted sm:hidden">
-        {machine.endpoint}
-      </p>
+      {#if machine}<p class="w-full truncate pl-12 text-small text-muted sm:hidden">
+          {machine.endpoint}
+        </p>{/if}
     </header>
 
-    {#if !online}
-      <section
-        class="mt-8 flex flex-wrap items-center gap-4 rounded-card bg-raised p-5"
-        aria-live="polite"
-      >
-        <span class="text-muted"><Icon name="server" size={24} /></span>
-        <div class="min-w-0 flex-1 basis-64">
-          <h2 class="font-semibold">
-            {machine.connection === "connecting"
-              ? "Connecting to " + machine.label
-              : machine.connection === "reconnecting"
-                ? "Restoring the connection"
-                : "Connection unavailable"}
-          </h2>
-          <p class="mt-1 text-muted">
-            {#if machine.connection === "required"}The connector rejected the saved token. Replace
-              it to reconnect.
-            {:else if machine.connection === "incompatible"}The connector and this browser use
-              different protocol versions.
-            {:else if machine.connection === "lost"}Check the connector address and allowed origin.
-              Mekugi will keep trying.
-            {:else if machine.connection === "disconnected"}The session server disconnected. Check
-              that it’s running, then retry.
-            {:else}Waiting for the connector to respond…{/if}
-          </p>
+    {#each targets as target (target.id)}
+      {#if target.connection !== "open"}
+        <section
+          class="mt-8 flex flex-wrap items-center gap-4 rounded-card bg-raised p-5"
+          aria-live="polite"
+        >
+          <span class="text-muted"><Icon name="server" size={24} /></span>
+          <div class="min-w-0 flex-1 basis-64">
+            <h2 class="font-semibold">
+              {#if !machine}{target.label} ·
+              {/if}
+              {target.connection === "connecting"
+                ? "Connecting to " + target.label
+                : target.connection === "reconnecting"
+                  ? "Restoring the connection"
+                  : "Connection unavailable"}
+            </h2>
+            <p class="mt-1 text-muted">
+              {#if target.connection === "required"}The connector rejected the saved token. Replace
+                it to reconnect.
+              {:else if target.connection === "incompatible"}The connector and this browser use
+                different protocol versions.
+              {:else if target.connection === "lost"}Check the connector address and allowed origin.
+                Mekugi will keep trying.
+              {:else if target.connection === "disconnected"}The session server disconnected. Check
+                that it’s running, then retry.
+              {:else}Waiting for the connector to respond…{/if}
+            </p>
+          </div>
+          {#if target.connection === "required"}
+            <Button onclick={(event) => onmachines(event.currentTarget, target)}
+              >Replace token</Button
+            >
+          {:else if target.connection !== "connecting" && target.connection !== "reconnecting"}
+            <Button variant="quiet" onclick={(event) => onmachines(event.currentTarget)}
+              >Manage machines</Button
+            >
+            <Button variant="primary" icon="restart" onclick={() => target.retry()}
+              >Retry now</Button
+            >
+          {/if}
+        </section>
+      {:else if target.listError}
+        <div class="mt-6 flex items-center gap-3">
+          <Alert
+            >Couldn’t load all threads on {target.label}. Any listed threads may be out of date.</Alert
+          >
+          <Button disabled={target.refreshing} onclick={() => target.refreshThreads()}>Retry</Button
+          >
         </div>
-        {#if machine.connection === "required"}
-          <Button onclick={(event) => onmachines(event.currentTarget, machine)}
-            >Replace token</Button
-          >
-        {:else if machine.connection !== "connecting" && machine.connection !== "reconnecting"}
-          <Button variant="quiet" onclick={(event) => onmachines(event.currentTarget)}
-            >Manage machines</Button
-          >
-          <Button variant="primary" icon="restart" onclick={() => machine.retry()}>Retry now</Button
-          >
-        {/if}
-      </section>
-    {:else if machine.listError}
-      <div class="mt-6 flex items-center gap-3">
-        <Alert
-          >Couldn’t load all threads on {machine.label}. Any listed threads may be out of date.</Alert
-        >
-        <Button disabled={machine.refreshing} onclick={() => machine.refreshThreads()}>Retry</Button
-        >
-      </div>
-    {/if}
-
-    {#if !online && threads.length}
+      {/if}
+    {/each}
+    {#if machine && machine.connection !== "open" && threads.length}
       <h2 class="mt-8 text-base font-semibold">Last known threads</h2>
       <p class="mt-1 text-muted">Activity may have changed since the connection closed.</p>
     {/if}
@@ -213,7 +235,7 @@
           <Input
             type="search"
             class="pl-9"
-            aria-label="Filter threads on {machine.label}"
+            aria-label="Filter threads on {label}"
             placeholder="Filter threads…"
             bind:value={query}
           />
@@ -227,8 +249,8 @@
           class="text-right">Started</span
         >
       </div>
-      <ul aria-label="Threads on {machine.label}" aria-busy={machine.refreshing}>
-        {#each results.slice(0, shown) as thread (thread.id)}
+      <ul aria-label="Threads on {label}" aria-busy={refreshing}>
+        {#each results.slice(0, shown) as thread (thread.href)}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
@@ -242,7 +264,7 @@
           <li>
             <a
               class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
-              href={online ? selectionHash({ machine: machine.id, session: thread.id }) : undefined}
+              href={thread.owner.connection === "open" ? thread.href : undefined}
               title={[name, thread.workspace, statusLabel].filter(Boolean).join("\n")}
             >
               <span
@@ -274,6 +296,13 @@
                     <span class="sr-only">{statusLabel}</span>
                   {/if}
                 </span>
+                {#if !machine}
+                  <span class="col-start-2 truncate text-small text-muted"
+                    >{thread.owner.label}{#if hub.ambiguous(thread.owner)}
+                      · {thread.owner.endpoint}{/if}{#if thread.owner.connection !== "open"}
+                      · {thread.owner.state.text}{/if}</span
+                  >
+                {/if}
                 {#if thread.workspace}
                   <span class="col-start-2 hidden truncate text-small text-muted max-[1080px]:block"
                     ><Path path={basename(thread.workspace)} title={thread.workspace} /></span
@@ -307,14 +336,14 @@
       {#if results.length > shown}
         <AutoPage cursor={String(shown)} onpage={() => (shown += 100)} />
       {/if}
-    {:else if online && !machine.listError}
-      {#if machine.refreshing}
+    {:else if targets.some((target) => target.connection === "open" && !target.listError)}
+      {#if refreshing}
         <Skeleton class="mt-10 h-10" aria-label="Loading threads" />
       {:else}
         <div class="grid justify-items-center gap-2 py-[16dvh] text-center text-muted">
           <Icon name="compose" size={26} />
           <h2 class="text-base font-medium text-ink">No open threads</h2>
-          <p>Start a new thread on {machine.label} to see it here.</p>
+          <p>Start a new thread{machine ? " on " + label : ""} to see it here.</p>
         </div>
       {/if}
     {/if}

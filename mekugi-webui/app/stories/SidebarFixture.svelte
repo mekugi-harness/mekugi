@@ -7,12 +7,14 @@
 
   let {
     machine,
+    extraMachines = [],
     threads,
     selected,
     status,
     workspaceList = false,
   }: {
     machine: string;
+    extraMachines?: string[];
     threads: Listed[];
     selected: string;
     status: "ready" | "offline" | "loading" | "failed" | "unconfigured";
@@ -28,11 +30,27 @@
     target.refreshing = status === "loading";
     target.listError = status === "failed";
     target.sessions = threads;
-    hub.machines = status === "unconfigured" ? [] : [target];
-    view.machine = target.id;
+    const others = extraMachines.map((label, i) => {
+      const extra = new Machine(label, `https://example-${i + 2}.invalid`, "fixture", `extra-${i}`);
+      extra.connection = "open";
+      extra.sessions = [
+        {
+          id: "selected",
+          title: "Review release",
+          workspace: "/projects/release",
+          status: {},
+          updated: Date.now(),
+        },
+      ];
+      return extra;
+    });
+    hub.machines = status === "unconfigured" ? [] : [target, ...others];
+    view.machine = workspaceList && others.length ? undefined : target.id;
+    view.allMachines = !workspaceList && others.length > 0;
     view.session = workspaceList ? undefined : selected;
     return () => {
       hub.machines = [];
+      view.allMachines = undefined;
       view.machine = view.session = undefined;
     };
   });

@@ -705,6 +705,7 @@ function pause(milliseconds: number | undefined, signal: AbortSignal): Promise<v
 }
 
 export interface Selection {
+  allMachines?: boolean;
   machine?: string;
   newThread?: boolean;
   session?: string;
@@ -716,6 +717,8 @@ export function selectionHash(selection: Selection): string {
   if (selection.machine) params.set("machine", selection.machine);
   if (selection.machine && selection.newThread && !selection.session) params.set("new", "1");
   if (selection.machine && selection.session) params.set("thread", selection.session);
+  if (selection.machine && selection.allMachines && (selection.session || selection.newThread))
+    params.set("scope", "all");
   if (selection.machine && selection.session && selection.agent && selection.agent !== "/root")
     params.set("agent", selection.agent);
   return params.size ? `#${params}` : "";
@@ -727,5 +730,11 @@ export function parseSelection(hash: string): Selection {
   const session = machine ? params.get("thread") || undefined : undefined;
   const agent = session ? params.get("agent") || undefined : undefined;
   const newThread = !!machine && !session && params.get("new") === "1";
-  return { machine, newThread, session, agent: agent === "/root" ? undefined : agent };
+  return {
+    ...(params.get("scope") === "all" && (session || newThread) ? { allMachines: true } : {}),
+    machine,
+    newThread,
+    session,
+    agent: agent === "/root" ? undefined : agent,
+  };
 }

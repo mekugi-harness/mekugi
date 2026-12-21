@@ -49,7 +49,40 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Threads: Story = {};
+export const AcrossMachines: Story = { args: { extraMachines: ["mac-mini"] } };
 export const Workspaces: Story = { args: { workspaceList: true } };
+export const WorkspacesWithWorktrees: Story = {
+  args: {
+    workspaceList: true,
+    extraMachines: ["mac-mini"],
+    threads: [
+      { ...thread, id: "m1", workspace: "/home/yusing/projects/mekugi" },
+      { ...thread, id: "m2", workspace: "/home/yusing/projects/mekugi/.worktrees/plane-1023" },
+      {
+        ...thread,
+        id: "m3",
+        workspace: "/home/yusing/projects/mekugi/.worktrees/local/tickets",
+      },
+      {
+        ...thread,
+        id: "m4",
+        workspace: "/home/yusing/projects/mekugi/.worktrees/feat-mekugi-1021-figure-integration",
+      },
+      { ...thread, id: "s1", workspace: "/home/yusing/projects/scrapit" },
+      {
+        ...thread,
+        id: "s2",
+        workspace: "/home/yusing/projects/scrapit/.worktrees/dot-fast-20261220",
+      },
+      {
+        ...thread,
+        id: "u1",
+        workspace: "/home/yusing/projects/netcup/seeuu/.worktrees/dot-fast-20261220",
+      },
+      { ...thread, id: "g1", workspace: "/home/yusing/projects/netcup/godoxy" },
+    ],
+  },
+};
 export const LastKnown: Story = { args: { status: "offline" } };
 export const Empty: Story = { args: { threads: [] } };
 export const Loading: Story = { args: { threads: [], status: "loading" } };

@@ -37,8 +37,12 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
 - **Machine workbench**: the sidebar shows connection state and activity across configured
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
-- **Chat layout & controls**: sidebar lists threads on the selected machine; composer shares `/`, `@`, `$`,
-  `!`, presets, model/effort/Fast pickers, inline selection Reference, active-process bar with Stop,
+- **Chat layout & controls**: with multiple machines the sidebar defaults
+  to all threads ordered by start time. Opening a thread preserves this
+  scope. New threads require an explicit machine. Workspace filters include
+  nested worktrees, which are hidden from new thread suggestions.
+  The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
+  inline selection Reference, active-process bar with Stop,
   and Retry/Edit/Discard recovery for rejected submissions. Right panel (sheet on phone) hosts
   Agents roster, Changes (per-caller composed diffs), and Details; live edits stream
   beside the transcript, or below it in a narrow pane, with independent per-card scrolling.

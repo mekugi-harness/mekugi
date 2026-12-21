@@ -49,6 +49,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const AllMachines: Story = {
+  args: { allMachines: true },
+  async play({ canvas }) {
+    await expect(await canvas.findByRole("link", { name: /Prepare release/ })).toHaveAttribute(
+      "href",
+      "#machine=build&thread=release&scope=all",
+    );
+    await expect(
+      canvas.getByRole("link", { name: /Compare connector releases/ }),
+    ).toHaveTextContent("Studio laptop");
+  },
+};
 export const Activity: Story = {
   async play({ canvas }) {
     await expect(canvas.getByRole("heading", { name: "Studio laptop" })).toBeVisible();

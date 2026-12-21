@@ -103,6 +103,11 @@ test("endpointURL normalizes valid HTTP/HTTPS URLs and rejects invalid ones", ()
 });
 
 test("selectionHash and parseSelection round-trip machine, thread, and agent", () => {
+  const combined = parseSelection(
+    selectionHash({ machine: "m1", session: "t1", allMachines: true }),
+  );
+  assert.equal(combined.allMachines, true);
+  assert.equal(combined.machine, "m1");
   const hash = selectionHash({ machine: "m1", session: "t1", agent: "/root/helper" });
   assert.deepEqual(parseSelection(hash), {
     machine: "m1",

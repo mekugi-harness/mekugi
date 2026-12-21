@@ -13,6 +13,7 @@
     refreshing = false,
     listError = false,
     workspace,
+    allMachines = false,
     switcher = false,
   }: {
     connection?: Machine["connection"];
@@ -20,6 +21,7 @@
     refreshing?: boolean;
     listError?: boolean;
     workspace?: string;
+    allMachines?: boolean;
     switcher?: boolean;
   } = $props();
 
@@ -47,7 +49,7 @@
       workspace: view.workspace,
     };
     hub.machines = [main, other];
-    view.machine = main.id;
+    view.machine = allMachines ? undefined : main.id;
     view.session = undefined;
     mounted = true;
     return () => {
@@ -68,7 +70,12 @@
 </script>
 
 <div class="h-dvh">
-  <Workbench machine={main} sidebar={false} onsidebar={noop} onmachines={noop} />
+  <Workbench
+    machine={allMachines ? undefined : main}
+    sidebar={false}
+    onsidebar={noop}
+    onmachines={noop}
+  />
   {#if switcher && showSwitcher}
     <QuickSwitcher onclose={() => (showSwitcher = false)} ontogglesidebar={noop} />
   {/if}

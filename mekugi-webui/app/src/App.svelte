@@ -171,7 +171,7 @@
             oninitial={() => (firstInput = undefined)}
           />
         {/key}
-      {:else if machine && !view.newThread}
+      {:else if (machine || hub.allMachines) && !view.newThread}
         {#key machine}
           <Workbench {machine} {sidebar} onsidebar={openSidebar} onmachines={manage} />
         {/key}

@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { renderModules } from "../../test/render.mjs";
-import { projectLabels, updateAge } from "./listings.ts";
+import {
+  matchesWorkspace,
+  parseWorktree,
+  projectLabels,
+  updateAge,
+  workspaceGroups,
+} from "./listings.ts";
 
 const { load, render } = await renderModules();
 const { default: ThreadCard } = await load("$lib/ThreadCard.svelte");
@@ -54,4 +60,87 @@ test("thread cards keep one current destination, full identity and activity on i
   expect(offline).not.toContain("href=");
   expect(offline).toContain("No workspace");
   expect(offline).not.toContain("Updated ");
+});
+
+test("parseWorktree extracts parent workspace and relative worktree name", () => {
+  expect(parseWorktree("/home/yusing/projects/mekugi/.worktrees/plane-1023")).toEqual({
+    parent: "/home/yusing/projects/mekugi",
+    name: "plane-1023",
+  });
+  expect(parseWorktree("/home/yusing/projects/mekugi/.worktrees/local/tickets/")).toEqual({
+    parent: "/home/yusing/projects/mekugi",
+    name: "local/tickets",
+  });
+  expect(parseWorktree("/repo/.claude/worktrees/feat-x")).toEqual({
+    parent: "/repo",
+    name: "feat-x",
+  });
+  expect(parseWorktree("/home/yusing/projects/mekugi")).toBeUndefined();
+  expect(parseWorktree("/.worktrees/orphan")).toBeUndefined();
+});
+
+test("workspaceGroups nests worktrees under their original workspace and rolls up counts", () => {
+  const groups = workspaceGroups([
+    { workspace: "/home/yusing/projects/mekugi" },
+    { workspace: "/home/yusing/projects/mekugi/.worktrees/plane-1023" },
+    { workspace: "/home/yusing/projects/scrapit/.worktrees/dot-fast-20261220" },
+    { workspace: "/home/yusing/projects/netcup/seeuu/.worktrees/dot-fast-20261220" },
+    { workspace: "/home/yusing/projects/mekugi/.worktrees/local/tickets" },
+    { workspace: "/home/yusing/projects/mekugi/.worktrees/plane-1023" },
+    { workspace: "/home/yusing/projects/scrapit" },
+    { workspace: undefined },
+  ]);
+  expect(groups).toEqual([
+    {
+      path: "/home/yusing/projects/mekugi",
+      count: 4,
+      worktrees: [
+        {
+          path: "/home/yusing/projects/mekugi/.worktrees/plane-1023",
+          label: "plane-1023",
+          count: 2,
+        },
+        {
+          path: "/home/yusing/projects/mekugi/.worktrees/local/tickets",
+          label: "local/tickets",
+          count: 1,
+        },
+      ],
+    },
+    {
+      path: "/home/yusing/projects/scrapit",
+      count: 2,
+      worktrees: [
+        {
+          path: "/home/yusing/projects/scrapit/.worktrees/dot-fast-20261220",
+          label: "dot-fast-20261220",
+          count: 1,
+        },
+      ],
+    },
+    {
+      path: "/home/yusing/projects/netcup/seeuu",
+      count: 1,
+      worktrees: [
+        {
+          path: "/home/yusing/projects/netcup/seeuu/.worktrees/dot-fast-20261220",
+          label: "dot-fast-20261220",
+          count: 1,
+        },
+      ],
+    },
+  ]);
+});
+
+test("matchesWorkspace includes nested worktrees for a parent workspace and isolates individual worktrees", () => {
+  const parent = "/home/yusing/projects/mekugi";
+  const wtA = "/home/yusing/projects/mekugi/.worktrees/plane-1023";
+  const wtB = "/home/yusing/projects/mekugi/.worktrees/plane-1022";
+  expect(matchesWorkspace(parent, parent)).toBe(true);
+  expect(matchesWorkspace(wtA, parent)).toBe(true);
+  expect(matchesWorkspace("/home/yusing/projects/mekugi-mcp", parent)).toBe(false);
+  expect(matchesWorkspace(wtA, wtA)).toBe(true);
+  expect(matchesWorkspace(parent, wtA)).toBe(false);
+  expect(matchesWorkspace(wtB, wtA)).toBe(false);
+  expect(matchesWorkspace(undefined, parent)).toBe(false);
 });

@@ -88,8 +88,15 @@ Install Mekugi using your browser's **Install app**, **Add to Dock** or
 a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
-Select a machine in the sidebar to see its threads. Filter by workspace, search
-for a title or path, or use **Working** and **Needs attention** to find active
+With multiple machines, **All machines** shows threads from every machine
+by start time, newest first. Opening a thread keeps that list in the sidebar.
+Choose a machine when starting a new thread or use the footer to narrow
+the list to one machine.
+
+Select a workspace to include its worktrees, or expand it to filter by one
+worktree. The new thread picker hides worktree suggestions. You can still
+enter a path directly. Search for a title or path, or use **Working** and
+**Needs attention** to find active
 work, pending approvals, questions and errors. The last known list stays visible
 if a connection drops. **Retry now** reconnects without replaying requests.
 If the connector rejects a token, select **Replace token**.
