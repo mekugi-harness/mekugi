@@ -39,9 +39,12 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
   to all standalone threads. Both scopes show the latest updates first.
-  Opening a thread preserves the selected scope. New threads require an
-  explicit machine. Workspace filters include
-  nested worktrees, which are hidden from new thread suggestions.
+  Opening a thread preserves the selected scope. In All machines, New thread
+  uses the current or last selected machine, even when offline. Without a
+  saved selection, it uses the first connected machine or the first configured
+  one. The draft page lets you switch machines before sending.
+  Workspace filters include nested worktrees, which are hidden from new
+  thread suggestions.
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
   inline selection Reference, active-process bar with Stop,
   and Retry/Edit/Discard recovery for rejected submissions. Right panel (sheet on phone) hosts
