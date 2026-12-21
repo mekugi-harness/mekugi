@@ -107,8 +107,13 @@ just webui-story-visuals update /path/to/review-screenshots
 git diff -- mekugi-webui/app/test/storybook-visuals.json
 ```
 
-Review the emitted PNGs before staging the record. A source change that
-does not affect the rendered pages still needs a fresh review record.
+Use an empty review directory so older PNGs cannot obscure the changes.
+Review the emitted PNGs before staging the record. The update builds
+Storybook and captures both sizes for new stories and stories whose Vite
+imports changed. Editing one story file refreshes all its examples.
+Changes to shared styles, the preview, renderer, browser version or build
+configuration refresh every story. Unchanged stories keep their reviewed
+hashes. Even when no PNGs change, stage the updated source record.
 
 If a linked worktree inherits an absolute hooks path from an older checkout,
 use this worktree's hooks on the actual commit until that checkout is updated:

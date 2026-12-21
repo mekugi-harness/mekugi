@@ -13,30 +13,83 @@ const visualInputs = [
   "mekugi-webui/app/scripts/story-visuals.mjs",
   "codex-rs/app-server-protocol/schema/typescript/**/*",
 ];
-const skipInputs = new Set([
-  "mekugi-webui/app/stories/terminal/catalog.json",
-  "mekugi-webui/app/stories/terminal/collect.mjs",
-]);
 const cases = {
   desktop: { width: 1280, height: 800, theme: "dark" },
   phone: { width: 390, height: 844, theme: "light" },
 };
 
-async function inputHash() {
+export async function visualSources() {
   const scan = { cwd: root, dot: true };
   const names = new Set();
   for (const pattern of visualInputs) {
     for await (const name of new Bun.Glob(pattern).scan(scan)) {
-      if (!skipInputs.has(name)) names.add(name);
+      if (name !== "mekugi-webui/app/stories/terminal/collect.mjs") names.add(name);
     }
   }
   if (!names.size) throw Error("No Storybook source files found");
+  const files = new Map();
   const hash = createHash("sha256");
   for (const name of [...names].toSorted()) {
     const contents = await Bun.file(join(root, name)).bytes();
-    hash.update(name).update("\0").update(createHash("sha256").update(contents).digest());
+    const digest = createHash("sha256").update(contents).digest();
+    hash.update(name).update("\0").update(digest);
+    files.set(join(root, name), digest.toString("hex"));
   }
-  return hash.digest("hex");
+  return { source: hash.digest("hex"), files };
+}
+
+function fingerprint(value) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+// Use Vite's resolved imports, including lazy modules, aliases and Svelte
+// transforms. Keep absolute build paths out of the checked-in fingerprints.
+export function storyInputs(files, graph, entries, ids, styles) {
+  const shared = [...files.keys()].filter(
+    (path) =>
+      path.endsWith(".css") ||
+      (path.startsWith(app) &&
+        !path.startsWith(join(app, "stories") + sep) &&
+        !path.startsWith(join(app, "src") + sep)),
+  );
+  function dependencies(entry) {
+    const start = resolve(app, entry);
+    if (!files.has(start) || !graph[start]?.length)
+      throw Error("Missing Storybook imports for " + entry);
+    const seen = new Set([start]);
+    const paths = new Set();
+    for (const id of seen) {
+      const path = id.split("?")[0];
+      if (files.has(path)) paths.add(path);
+      if (!graph[id]) throw Error("Incomplete Storybook graph at " + id);
+      for (const child of graph[id]) seen.add(child);
+    }
+    return [...paths];
+  }
+  const digest = (paths) =>
+    fingerprint(paths.toSorted().map((path) => [path.slice(root.length), files.get(path)]));
+  const global = fingerprint([
+    styles,
+    digest([...shared, ...dependencies(".storybook/preview.ts")]),
+  ]);
+  const modules = new Map();
+  return Object.fromEntries(
+    ids.map((id) => {
+      const entry = entries[id];
+      const path = entry.importPath;
+      if (!modules.has(path)) modules.set(path, digest(dependencies(path)));
+      return [id, fingerprint([global, modules.get(path), entry])];
+    }),
+  );
+}
+
+function complete(snapshot) {
+  return Object.keys(cases).every((layout) => /^[0-9a-f]{64}$/.test(snapshot?.[layout]));
+}
+
+export function needsCapture(previous, chromium, inputs, id) {
+  const snapshot = previous?.snapshots?.[id];
+  return previous?.chromium !== chromium || snapshot?.inputs !== inputs[id] || !complete(snapshot);
 }
 
 async function waitForPaint(page, paired) {
@@ -121,7 +174,7 @@ async function capture(browser, origin, { id, tags }, layout, destination) {
   }
 }
 
-async function render(destination) {
+async function render(files, destination, previous) {
   const tmp = await mkdtemp(join(tmpdir(), "mekugi-story-visuals-"));
   let server;
   let browser;
@@ -129,16 +182,22 @@ async function render(destination) {
     const book = join(tmp, "book");
     const build = Bun.spawn(["bun", "run", "build:storybook", "--output-dir", book], {
       cwd: app,
-      env: { ...process.env, STORYBOOK_DISABLE_TELEMETRY: "1", CI: "true" },
+      env: {
+        ...process.env,
+        MEKUGI_STORY_GRAPH: "1",
+        STORYBOOK_DISABLE_TELEMETRY: "1",
+        CI: "true",
+      },
       stdout: "inherit",
       stderr: "inherit",
     });
     if ((await build.exited) !== 0) throw Error("Could not build Storybook");
     const { entries } = await Bun.file(join(book, "index.json")).json();
     const result = await builtReview(book, entries);
-    if (!destination) return result;
+    const graph = await Bun.file(join(book, "story-graph.json")).json();
+    const inputs = storyInputs(files, graph, entries, result.ids, result.styles);
+    if (!destination) return { ...result, inputs };
     const { chromium } = await import("playwright");
-    const ids = result.ids;
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -154,7 +213,17 @@ async function render(destination) {
     await mkdir(destination, { recursive: true });
     const origin = server.url.origin;
     let next = 0;
-    const snapshots = Object.fromEntries(ids.map((id) => [id, { desktop: "", phone: "" }]));
+    const chromiumVersion = browser.version();
+    const ids = [];
+    const snapshots = {};
+    for (const id of result.ids) {
+      if (needsCapture(previous, chromiumVersion, inputs, id)) {
+        ids.push(id);
+        snapshots[id] = { inputs: inputs[id] };
+      } else {
+        snapshots[id] = previous.snapshots[id];
+      }
+    }
     await Promise.all(
       Array.from({ length: 4 }, async () => {
         while (next < ids.length) {
@@ -166,7 +235,8 @@ async function render(destination) {
         }
       }),
     );
-    return { ...result, chromium: browser.version(), snapshots };
+    console.log(`Captured ${ids.length} of ${result.ids.length} WebUI stories at both viewports.`);
+    return { ...result, chromium: chromiumVersion, snapshots };
   } finally {
     await browser?.close();
     await server?.stop(true);
@@ -180,7 +250,7 @@ async function builtReview(book, entries) {
     .map((entry) => entry.id)
     .toSorted();
   if (!ids.length) throw Error("No WebUI stories found");
-  const storyIndex = createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+  const storyIndex = fingerprint(entries);
   const styles = {};
   const files = await Array.fromAsync(new Bun.Glob("**/*.css").scan({ cwd: book }));
   for (const file of files.toSorted()) {
@@ -192,39 +262,42 @@ async function builtReview(book, entries) {
   return { storyIndex, styles, ids };
 }
 
-const mode = process.argv[2] ?? "check";
-if (!["inputs", "check", "update"].includes(mode)) throw Error("Use inputs, check, or update");
-const source = await inputHash();
-if (mode === "update") {
-  if (!process.argv[3]) throw Error("Pass a directory for screenshots to review before staging.");
-  const output = { source, ...(await render(resolve(process.argv[3]))) };
-  await Bun.write(baseline, JSON.stringify(output, null, 2) + "\n");
-  console.log("Captured " + output.ids.length + " WebUI stories at both viewports.");
-} else {
-  const expected = await Bun.file(baseline).json();
-  if (expected.source !== source)
-    throw Error(
-      "Stale WebUI story inputs. Run just webui-story-visuals update <review-dir>, review the PNGs and stage test/storybook-visuals.json.",
-    );
-  if (mode === "check") {
-    const actual = await render();
-    if (expected.storyIndex !== actual.storyIndex)
-      throw Error("Built Storybook index differs from the reviewed visual record.");
-    if (JSON.stringify(expected.styles) !== JSON.stringify(actual.styles))
-      throw Error("Built Storybook stylesheets differ from the reviewed visual record.");
-    if (
-      JSON.stringify(Object.keys(expected.snapshots)) !== JSON.stringify(actual.ids) ||
-      actual.ids.some((id) =>
-        Object.keys(cases).some(
-          (layout) => !/^[0-9a-f]{64}$/.test(expected.snapshots[id]?.[layout]),
-        ),
+if (import.meta.main) {
+  const mode = process.argv[2] ?? "check";
+  if (!["inputs", "check", "update"].includes(mode)) throw Error("Use inputs, check, or update");
+  const { source, files } = await visualSources();
+  if (mode === "update") {
+    if (!process.argv[3]) throw Error("Pass a directory for screenshots to review before staging.");
+    const record = Bun.file(baseline);
+    const previous = (await record.exists()) ? await record.json() : undefined;
+    const output = { source, ...(await render(files, resolve(process.argv[3]), previous)) };
+    await Bun.write(baseline, JSON.stringify(output, null, 2) + "\n");
+  } else {
+    const expected = await Bun.file(baseline).json();
+    if (expected.source !== source)
+      throw Error(
+        "Stale WebUI story inputs. Run just webui-story-visuals update <review-dir>, review the PNGs and stage test/storybook-visuals.json.",
+      );
+    if (mode === "check") {
+      const actual = await render(files);
+      if (expected.storyIndex !== actual.storyIndex)
+        throw Error("Built Storybook index differs from the reviewed visual record.");
+      if (JSON.stringify(expected.styles) !== JSON.stringify(actual.styles))
+        throw Error("Built Storybook stylesheets differ from the reviewed visual record.");
+      if (
+        JSON.stringify(Object.keys(expected.snapshots)) !== JSON.stringify(actual.ids) ||
+        actual.ids.some(
+          (id) =>
+            !complete(expected.snapshots[id]) ||
+            expected.snapshots[id].inputs !== actual.inputs[id],
+        )
       )
-    )
-      throw Error("Storybook visual review does not cover the current authored stories.");
-    console.log(
-      "Verified the staged Storybook index, styles and review coverage for " +
-        actual.ids.length +
-        " WebUI stories.",
-    );
+        throw Error("Storybook visual review does not cover the current authored stories.");
+      console.log(
+        "Verified the staged Storybook index, styles and review coverage for " +
+          actual.ids.length +
+          " WebUI stories.",
+      );
+    }
   }
 }
