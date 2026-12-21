@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=593a1d8d7442e8d9):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=741e8a49b9c9e4a3
+  tools (4; hash=cdf689bc000ddac3):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=dce856ff5d6b270d
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -30,14 +30,14 @@ Settings:
 
     Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
+    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
     When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
 
-    A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
+    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
 
 01:message/developer[2]:
     [01] <permissions instructions>

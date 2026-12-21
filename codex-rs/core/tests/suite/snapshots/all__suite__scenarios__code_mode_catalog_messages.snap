@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=ea5027a23eae6178):
-    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=55d3c5494a1dbec6
+  tools (5; hash=473f9d07a2a73c0d):
+    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=0d49499e545e02ae
     - function/wait: Catalog wait instructions: resume the yielded cell.; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=67bc0f04da3505b3
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
-    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -31,14 +31,14 @@ Settings:
 
     Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
+    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
     When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
 
-    A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
+    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
 
 01:message/developer[2]:
     [01] <permissions instructions>

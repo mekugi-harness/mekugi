@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4f63e1f7d277901a):
-        - namespace/functions; hash=93c5d1a759fe4452
+00:additional_tools/developer (1; hash=0d900a556720c635):
+        - namespace/functions; hash=8cf468a4c00ce433
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -31,14 +31,14 @@ Settings:
 
     Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
+    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
     When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
 
-    A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
+    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
 
 02:message/developer[2]:
     [01] <permissions instructions>

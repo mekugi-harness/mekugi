@@ -14,11 +14,11 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (5; hash=b254758b25f2bcdc):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=d52124ccd458178e
+  tools (5; hash=882cb9c5477054b7):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=da9ccfc3189a00cc
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
-    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=8586237e354ee5ed
 -- request 1 (turn) --
 00:message/developer:

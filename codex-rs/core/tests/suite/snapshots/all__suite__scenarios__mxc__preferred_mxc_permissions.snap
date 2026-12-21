@@ -15,12 +15,12 @@ Scenario: Resolved local MXC selection preserves workspace-write permissions in 
     - Files from the workspace root to CWD are preloaded in developer context. Check subdirectories outside ...s for an applicable `AGENTS.md` before editing there. [hash=3f480adb0e1b7495]
 
     # Session interaction
-    <OMITTED 12 LINES; ~608 TOKENS; hash=235e82490d744307>
-    - User instructions take precedence over skills and external files.
+    <OMITTED 13 LINES; ~708 TOKENS; hash=d35cb2c8672fbc6a>
     - Explain the exact source of any permission or policy block (such as `AGENTS.md` or an auto-review reje...pe if the skill does not explicitly require approval. [hash=3de3e23596cdbb29]
 
     # Output formatting
 
+    - Use Code Mode’s `figure(spec)` when an inline illustration makes the answer clearer, even without a re... publication-quality plot, deliver a standalone file. [hash=fcc87cb5d221b464]
     - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
     - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
 

@@ -14,12 +14,12 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (6; hash=04109ddc49fd5adb):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=553eca0c1ae0b817
+  tools (6; hash=6d2d9e6e1529f8be):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=1dcd4766956957e7
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
     - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
-    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=8586237e354ee5ed
 -- request 1 (request) --
 00:message/developer:
@@ -62,8 +62,8 @@ Settings:
 
 ## Window 2 (after request 3)
 Settings: relative to window 1
-  tools (6; hash=c70969ecb5e03617):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=32b500ea694623d9
+  tools (6; hash=c277d9527e0bbc72):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=1202a24b4f19c469
 -- request 4 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

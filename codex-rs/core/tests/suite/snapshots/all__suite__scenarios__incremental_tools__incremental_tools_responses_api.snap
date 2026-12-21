@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=d7e672a3e5c18878):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=8fcd9f020ab6a6c0
+  tools (5; hash=6978c64324c25cb1):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=e6dd71499ab3a574
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
-    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -53,8 +53,8 @@ Settings:
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "updated-tools-model"
-  tools (5; hash=37545e2000a45673):
-    ~ custom/exec: Updated execution instructions.  ### `fs` Use global `fs` instead of shell/Python for edits you a...; hash=ed98a64b1b1a37d5
+  tools (5; hash=e915c1967386964a):
+    ~ custom/exec: Updated execution instructions.  ### `fs` Use global `fs` instead of shell/Python for edits you a...; hash=60f56f033f059c95
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

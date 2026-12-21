@@ -15,7 +15,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -72,7 +72,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -123,7 +123,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -184,7 +184,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]

@@ -6,8 +6,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=1fa30449f08c97e2):
-        - namespace/functions; hash=55bcfae74be3bd56
+00:additional_tools/developer (1; hash=66732512e3f04397):
+        - namespace/functions; hash=b60d34a0161f07a9
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -49,8 +49,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=1fa30449f08c97e2):
-        - namespace/functions; hash=55bcfae74be3bd56
+00:additional_tools/developer (1; hash=66732512e3f04397):
+        - namespace/functions; hash=b60d34a0161f07a9
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -97,8 +97,8 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
     <MULTI_AGENT_ROLE>
 18:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-19:additional_tools/developer (1; hash=de1fa381ecb635cf):
-        - namespace/functions; hash=058f9163d88eb3c7
+19:additional_tools/developer (1; hash=b31b106840611467):
+        - namespace/functions; hash=e989e53d37f76429
           - custom/exec
 20:message/developer:
     The following tools are no longer available. Do not call them:

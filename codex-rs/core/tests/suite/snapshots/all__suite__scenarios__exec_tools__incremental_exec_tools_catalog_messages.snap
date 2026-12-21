@@ -6,8 +6,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=07029f31bae361ed):
-        - namespace/functions; hash=04b2edf29fc7d30b
+00:additional_tools/developer (1; hash=862e3c3984d4bc3c):
+        - namespace/functions; hash=a8de39f8b3a24334
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -68,8 +68,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=07029f31bae361ed):
-        - namespace/functions; hash=04b2edf29fc7d30b
+00:additional_tools/developer (1; hash=862e3c3984d4bc3c):
+        - namespace/functions; hash=a8de39f8b3a24334
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -198,8 +198,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=07029f31bae361ed):
-        - namespace/functions; hash=04b2edf29fc7d30b
+00:additional_tools/developer (1; hash=862e3c3984d4bc3c):
+        - namespace/functions; hash=a8de39f8b3a24334
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -338,8 +338,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=07029f31bae361ed):
-        - namespace/functions; hash=04b2edf29fc7d30b
+00:additional_tools/developer (1; hash=862e3c3984d4bc3c):
+        - namespace/functions; hash=a8de39f8b3a24334
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -484,8 +484,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 5 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=b8e62559060cd561):
-        - namespace/functions; hash=12990dd7192bc5e5
+00:additional_tools/developer (1; hash=46553e9a26869b8a):
+        - namespace/functions; hash=2552e82cd372c8a6
           - custom/exec
           - function/wait
           - function/request_user_input_async

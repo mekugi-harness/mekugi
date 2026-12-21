@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=8e9c6b77a96daa87):
-        - namespace/functions; hash=398839d9063f1ca3
+00:additional_tools/developer (1; hash=163fe79b21dd545a):
+        - namespace/functions; hash=bd45d662c34f8cac
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -49,8 +49,8 @@ Settings:
 -- request 2 (turn) --
 08:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-09:additional_tools/developer (1; hash=9a2a88daf16a09dd):
-        - namespace/functions; hash=8dc73cf50eecc42b
+09:additional_tools/developer (1; hash=9d035c8bb69ef79f):
+        - namespace/functions; hash=6cc0ab438340f573
           - custom/exec
 10:message/user:
     Continue after disabling the cwd tool.
@@ -60,8 +60,8 @@ Settings:
 -- request 4 (turn) --
 12:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-13:additional_tools/developer (1; hash=61d04738dfd9cfc2):
-        - namespace/functions; hash=dbcde338ac2814ee
+13:additional_tools/developer (1; hash=1cc1e0cdf599bf4e):
+        - namespace/functions; hash=f1df3034206c19d8
           - custom/exec
 14:message/user:
     Continue after removing the echo service.
@@ -71,8 +71,8 @@ Settings:
 -- request 6 (turn) --
 16:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-17:additional_tools/developer (1; hash=98436ac6a513cdc7):
-        - namespace/functions; hash=ea77ed23a13a5ac3
+17:additional_tools/developer (1; hash=46d60b282f5b4ad9):
+        - namespace/functions; hash=81fc33c53dcd17db
           - custom/exec
 18:message/user:
     Continue with the restored echo service.
@@ -82,24 +82,24 @@ Settings:
 -- request 8 (turn) --
 20:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-21:additional_tools/developer (1; hash=f29ada752a79a81c):
-        - namespace/functions; hash=953a3d876a6bff74
+21:additional_tools/developer (1; hash=f0562e33088395d2):
+        - namespace/functions; hash=ea33294b43e7164c
           - custom/exec
 22:message/user:
     Continue with the echo tools in the functions namespace.
 -- request 9 (turn) --
 23:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-24:additional_tools/developer (1; hash=f9f6dab24e768161):
-        - namespace/functions; hash=ba1524bf24a7ce43
+24:additional_tools/developer (1; hash=0e998d219f32e84f):
+        - namespace/functions; hash=4b26d7a4247c3f1b
           - custom/exec
 25:message/user:
     Continue with updated echo instructions.
 -- request 10 (turn) --
 26:message/developer:
     Catalog update: retain earlier tools unless explicitly removed.
-27:additional_tools/developer (1; hash=7a52f5e95f475355):
-        - namespace/functions; hash=2815d3c582b9b685
+27:additional_tools/developer (1; hash=3a7950310ceb40a3):
+        - namespace/functions; hash=ed1ee7e4c8541bfd
           - custom/exec
 28:message/user:
     Continue after clearing echo instructions.

@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=159e41b1ac0e839e):
-        - namespace/functions; hash=0e2fb207103201cc
+00:additional_tools/developer (1; hash=50c1384188fc8ac1):
+        - namespace/functions; hash=0503b07cd7979a3d
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -87,8 +87,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 01)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=159e41b1ac0e839e):
-        - namespace/functions; hash=0e2fb207103201cc
+00:additional_tools/developer (1; hash=50c1384188fc8ac1):
+        - namespace/functions; hash=0503b07cd7979a3d
           - custom/exec
           - function/wait
           - function/request_user_input_async

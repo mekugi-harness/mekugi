@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=790a86e455eb65ac):
-        - namespace/functions; hash=c8b2a19f82f4ffd4
+00:additional_tools/developer (1; hash=66732512e3f04397):
+        - namespace/functions; hash=b60d34a0161f07a9
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -31,7 +31,7 @@ Settings:
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -124,8 +124,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 14)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=790a86e455eb65ac):
-        - namespace/functions; hash=c8b2a19f82f4ffd4
+00:additional_tools/developer (1; hash=66732512e3f04397):
+        - namespace/functions; hash=b60d34a0161f07a9
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -139,7 +139,7 @@ Settings: same as window 1
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
+    <OMITTED 108 LINES; ~4161 TOKENS; hash=271dfe5836c61f3a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
