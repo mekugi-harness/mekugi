@@ -40,6 +40,12 @@ Recipes suppress command echoes and compact passing Go, WebUI, and Rust
 output by default while streaming full failure diagnostics without RTK filtering.
 Lint keeps native diagnostics and exit status. Set `RTK=` for native tool output.
 
+On failure, compact `just test` prints a focused command for each package
+with recognizable failing tests. It selects the top-level tests, including
+all their subtests, and bypasses the test cache. Keep any required flags
+and environment from the original run. Add `-v` to check which tests ran.
+Build errors and crashes without named failures may have no command.
+
 `just webui` builds the pinned Svelte application for embedding.
 `just build-binaries` and the release workflow include it. Plain `just build`
 builds and checks the Go workspace.

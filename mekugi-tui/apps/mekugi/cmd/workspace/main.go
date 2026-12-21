@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,8 +84,14 @@ func compactTests(command *exec.Cmd) error {
 	reader := bufio.NewReader(output)
 	packagePass := regexp.MustCompile(`^ok  \t` + regexp.QuoteMeta(prefix) +
 		`/[^\t\r\n]+\t([0-9]+\.[0-9]+s|\(cached\))( \[no tests to run\])?\n$`)
+	// Test stdout can resemble Go output. Only use these matches for hints,
+	// and restrict both substitutions to safe package paths and identifiers.
+	testFail := regexp.MustCompile(`^--- FAIL: ((?:Test|Example|Fuzz)[\pL\p{Nd}_]*) \([0-9]+\.[0-9]+s\)\n$`)
+	packageFail := regexp.MustCompile(`^FAIL\t` + regexp.QuoteMeta(prefix) +
+		`/([\w-][\w.-]*(?:/[\w-][\w.-]*)*)\t[0-9]+\.[0-9]+s(?:\t.*)?\n$`)
+	failed := make(map[string]bool)
 	passed, empty := 0, 0
-	var outcomes []string
+	var outcomes, focus []string
 	for {
 		line, err := reader.ReadString('\n')
 		switch {
@@ -96,6 +103,13 @@ func compactTests(command *exec.Cmd) error {
 			outcomes = append(outcomes, line)
 		default:
 			fmt.Fprint(os.Stdout, line)
+			if match := testFail.FindStringSubmatch(line); match != nil {
+				failed[match[1]] = true
+			} else if pkg := packageFail.FindStringSubmatch(line); pkg != nil && len(failed) > 0 {
+				names := strings.Join(slices.Sorted(maps.Keys(failed)), "|")
+				focus = append(focus, fmt.Sprintf("just test ./%s -run '^(%s)$' -count=1", pkg[1], names))
+				clear(failed)
+			}
 		}
 		if err != nil {
 			if err != io.EOF {
@@ -109,6 +123,10 @@ func compactTests(command *exec.Cmd) error {
 		// Failed tests can print text resembling package outcomes. Preserve it.
 		for _, line := range outcomes {
 			fmt.Fprint(os.Stdout, line)
+		}
+		if len(focus) > 0 {
+			fmt.Fprintln(os.Stderr, "Focus failing tests (restore any needed flags and environment)")
+			fmt.Fprintln(os.Stderr, strings.Join(focus, "\n"))
 		}
 		return err
 	}

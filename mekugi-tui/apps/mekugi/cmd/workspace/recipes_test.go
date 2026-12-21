@@ -59,10 +59,19 @@ func TestPassingNoise(t *testing.T) {
 func TestPassingStdout(t *testing.T) {
  for range 11000 { fmt.Println(strings.Repeat("y", 1024)) }
 }
+func TestNestedFailure(t *testing.T) {
+ t.Run("subtest with spaces", func(t *testing.T) { t.Fatal("nested failure") })
+}
 func TestFailure(t *testing.T) {
+ fmt.Print("ok  \tgithub.com/mekugi-harness/mekugi/inner\t0.004s\n")
+ fmt.Print("--- FAIL: TestFake';echo (0.00s)\nFAIL\tgithub.com/mekugi-harness/mekugi/invalid;echo\t0.001s\n")
  fmt.Print("diagnostic start\nok  \tgithub.com/mekugi-harness/mekugi/mekugi-tui/libraries/fixture\tuseful diagnostic\ndiagnostic end\n")
  t.Fatal("actionable failure after noisy passing test")
 }
+`)
+	writeWorkspaceSource(t, "mekugi-tui/libraries/other/other_test.go", `package other
+import "testing"
+func TestOtherFailure(t *testing.T) { t.Fatal("another package") }
 `)
 	bin := t.TempDir()
 	for name, script := range map[string]string{
@@ -83,7 +92,7 @@ func TestFailure(t *testing.T) {
 				args := []string{target}
 				switch target {
 				case "test":
-					args = append(args, "./mekugi-tui/libraries/fixture/...", "-count=1", "-run", "PassingNoise|Failure")
+					args = append(args, "./mekugi-tui/libraries/fixture/...", "./mekugi-tui/libraries/other", "-count=2", "-run", "PassingNoise|Failure")
 				case "test-ui-snapshots", "update-ui-snapshots":
 					args = append(args, "./mekugi-tui/libraries/fixture/...", "PassingNoise|Failure")
 				}
@@ -92,6 +101,22 @@ func TestFailure(t *testing.T) {
 				output, err := command.CombinedOutput()
 				if err == nil {
 					t.Fatalf("recipe succeeded:\n%s", output)
+				}
+				if target == "test" {
+					var hints []string
+					for line := range strings.Lines(string(output)) {
+						if strings.HasPrefix(line, "just test ") {
+							hints = append(hints, line)
+						}
+					}
+					want := "just test ./mekugi-tui/libraries/fixture -run '^(TestFailure|TestNestedFailure)$' -count=1\n" +
+						"just test ./mekugi-tui/libraries/other -run '^(TestOtherFailure)$' -count=1\n"
+					if rtk == "" {
+						want = ""
+					}
+					if strings.Join(hints, "") != want {
+						t.Fatalf("unexpected focused commands for RTK=%q:\n%.10000s", rtk, output)
+					}
 				}
 				want := "fixture.go:3: S1003"
 				if target != "lint" {
