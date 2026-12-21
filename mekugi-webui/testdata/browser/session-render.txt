@@ -57,6 +57,10 @@ Features table
       - rowheader "With preload"
       - cell "2"
       - cell "10"
+    - row "Reload failures 1 5":
+      - rowheader "Reload failures"
+      - cell "1"
+      - cell "5"
     - row "Self completed 2 10":
       - rowheader "Self completed"
       - cell "2"
@@ -72,6 +76,10 @@ Features table
       - rowheader "Total"
       - cell "3"
       - cell "15"
+    - row "Followups 2 10":
+      - rowheader "Followups"
+      - cell "2"
+      - cell "10"
     - row "With preload 2 10":
       - rowheader "With preload"
       - cell "2"
@@ -136,14 +144,92 @@ Features table
       - rowheader "Total"
       - cell "7"
       - cell "35"
-    - row "Assignments 4 20":
-      - rowheader "Assignments"
-      - cell "4"
-      - cell "20"
+    - row "Spawns 3 15":
+      - rowheader "Spawns"
+      - cell "3"
+      - cell "15"
+    - row "Followups 1 5":
+      - rowheader "Followups"
+      - cell "1"
+      - cell "5"
     - row "Messages 3 15":
       - rowheader "Messages"
       - cell "3"
       - cell "15"
+  - rowgroup:
+    - row "Figures":
+      - rowheader "Figures"
+    - row "Help calls 2 10":
+      - rowheader "Help calls"
+      - cell "2"
+      - cell "10"
+    - row "Help index 1 5":
+      - rowheader "Help index"
+      - cell "1"
+      - cell "5"
+    - row "Help by type 1 5":
+      - rowheader "Help by type"
+      - cell "1"
+      - cell "5"
+    - row "Help unknown 0 0":
+      - rowheader "Help unknown"
+      - cell "0"
+      - cell "0"
+    - row "Calls 6 30":
+      - rowheader "Calls"
+      - cell "6"
+      - cell "30"
+    - row "Valid 5 25":
+      - rowheader "Valid"
+      - cell "5"
+      - cell "25"
+    - row "Rejected 1 5":
+      - rowheader "Rejected"
+      - cell "1"
+      - cell "5"
+    - row "Retained 4 20":
+      - rowheader "Retained"
+      - cell "4"
+      - cell "20"
+    - row "Omitted 1 5":
+      - rowheader "Omitted"
+      - cell "1"
+      - cell "5"
+    - row "Receipts omitted 0 0":
+      - rowheader "Receipts omitted"
+      - cell "0"
+      - cell "0"
+    - row "Reports 2 10":
+      - rowheader "Reports"
+      - cell "2"
+      - cell "10"
+  - rowgroup:
+    - row "Async questions":
+      - rowheader "Async questions"
+    - row "Requests 3 15":
+      - rowheader "Requests"
+      - cell "3"
+      - cell "15"
+    - row "Questions 4 20":
+      - rowheader "Questions"
+      - cell "4"
+      - cell "20"
+    - row "Text previews 2 10":
+      - rowheader "Text previews"
+      - cell "2"
+      - cell "10"
+    - row "Figure requests 2 10":
+      - rowheader "Figure requests"
+      - cell "2"
+      - cell "10"
+    - row "Figure previews 3 15":
+      - rowheader "Figure previews"
+      - cell "3"
+      - cell "15"
+    - row "Figure rejected 1 5":
+      - rowheader "Figure rejected"
+      - cell "1"
+      - cell "5"
   - rowgroup:
     - row "Output deduplication":
       - rowheader "Output deduplication"
