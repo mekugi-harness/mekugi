@@ -80,6 +80,36 @@ Use global `fs` instead of shell/Python for edits you author and for removals in
 `await utils.updateJson(path, updater)` reads JSON and writes the callback’s returned value through `fs`.
 Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
 `await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks."#;
+const TASK_DESCRIPTION: &str = r#"### `task`
+Native Main task ledger for multi-step work (skip for quick questions or single-step answers). Survives `new_context` and resume; blocks voluntary stops while `pending` or `active`. Call `text(task.help())` before first use."#;
+
+const TASK_HELP: &str = r#"Main keeps one native task ledger per active task (delegates report to Main).
+
+API:
+- await task.get(): Promise<TaskLedger | null>
+- await task.start({ title, note?, status?: "pending" | "active" | "blocked", constraints?: string[], resume_context?: string, items: TaskItem[] }): Promise<TaskLedger>
+- await task.update({ title?, status?: "pending" | "active" | "blocked", note?: string | null, constraints?: string[] | null, resume_context?: string | null, items?: TaskItem[], upsert_items?: TaskItemPatch[] }): Promise<TaskLedger>
+- await task.complete(input?: { note?: string | null, resume_context?: string | null, upsert_items?: TaskItemPatch[] }): Promise<TaskLedger>
+- await task.clear(input?: { reason?: string }): Promise<null>
+
+Fields:
+- TaskItem: { id, outcome, source?, status?: "pending" | "active" | "done" | "blocked" (default "pending"), evidence? }.
+- note: next action, blocker, or delivered result in one sentence. For a user decision, include the question and recommendation and ask in chat.
+- constraints: still-binding task-wide user requirements, exclusions, and permissions. Quote each once with its scope; scope one-off approvals to their item and retire once used.
+- resume_context (alias: resume): one short optional string, replaced as a whole. Keep only live facts not recoverable from other fields or Git (worktree, job, artifact path); give temporary limits an expiry; drop resolved details, dead handles, command history, and guesses.
+- items: one item per independently verifiable outcome in delivery order (distinct modes, entry points, open tracker outcomes). Keep routine steps and checks on the outcome they serve.
+- source: when citing user, spec, or tracker requirements, quote the binding clause verbatim with current changes, conditions, and exceptions (omit proposals, host conditions, and workarounds).
+
+Rules:
+- Non-empty items, unique stable IDs, at most one "active" item (Main's current focus). Delegated work stays "pending" until integrated and verified.
+- Non-empty evidence is required for every "done" (check and result) and "blocked" (concrete blocker) item. For a cancellation, cite the stop instruction and mark the item "blocked" (resume only on explicit request), or call task.clear({ reason }) if abandoning the task.
+- Update on scope, decision, or status changes; batch related changes. Corrections replace affected wording in place while keeping unaffected requirements verbatim; reopen items and clear invalid evidence if results changed.
+- Latest applicable user instructions govern; reconcile conflicts with original sources and verify mutable facts (such as running jobs).
+- Before stopping: align status and note with items. Mark "blocked" when unable to proceed; call task.complete() only when every item is "done" with evidence; drop resume_context unless handing off live state."#;
+
+pub fn task_help() -> &'static str {
+    TASK_HELP
+}
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   Only pass a JavaScript cell ID.
 - Each wait returns only new output. Reuse the same `cell_id` after another
@@ -326,6 +356,7 @@ pub fn build_exec_tool_description_and_definitions(
     namespace_descriptions: &BTreeMap<String, ToolNamespaceDescription>,
     default_exec_yield_time_ms: u64,
     code_mode_only: bool,
+    include_task_global: bool,
     image_detail_visibility: ImageDetailVisibility,
     deferred_tool_discovery: DeferredToolDiscovery,
     incremental_exec_enabled: bool,
@@ -367,11 +398,20 @@ pub fn build_exec_tool_description_and_definitions(
     let mut entries = Vec::new();
     if code_mode_only {
         sections.push(FS_DESCRIPTION.to_string());
+        if include_task_global {
+            sections.push(TASK_DESCRIPTION.to_string());
+        }
         if incremental_exec_enabled {
             entries.push(ExecDefinition {
                 key: "Global: fs".to_string(),
                 description: FS_DESCRIPTION.to_string(),
             });
+            if include_task_global {
+                entries.push(ExecDefinition {
+                    key: "Global: task".to_string(),
+                    description: TASK_DESCRIPTION.to_string(),
+                });
+            }
         }
     }
     let default_guidance = match deferred_tool_discovery {
@@ -864,6 +904,7 @@ mod tests {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -886,6 +927,7 @@ bar"
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ false,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -954,6 +996,7 @@ bar"
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
@@ -976,15 +1019,37 @@ bar"
                 .collect::<Vec<_>>(),
             vec![
                 "Global: fs",
+                "Global: task",
                 "Namespace instructions: mcp__sample",
                 "Tool: tools.mcp__sample__alpha_tool",
                 "Tool: tools.mcp__sample__beta",
             ]
         );
         assert_eq!(entries[0].description, super::FS_DESCRIPTION);
+        assert_eq!(entries[1].description, super::TASK_DESCRIPTION);
+
+        let (delegate_description, delegate_entries) = build_exec_tool_description_and_definitions(
+            &enabled_tools,
+            &[],
+            &namespace_descriptions,
+            crate::DEFAULT_EXEC_YIELD_TIME_MS,
+            /*code_mode_only*/ true,
+            /*include_task_global*/ false,
+            ImageDetailVisibility::Visible,
+            DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ true,
+            crate::ToolCatalogFormat::Legacy,
+            /*messages*/ None,
+        );
+        assert!(!delegate_description.contains("### `task`"));
+        assert!(
+            !delegate_entries
+                .iter()
+                .any(|entry| entry.key == "Global: task")
+        );
         let catalog_start = description.find("## mcp__sample\n").unwrap();
         assert_eq!(
-            entries[1..]
+            entries[2..]
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()
@@ -1006,6 +1071,7 @@ bar"
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
@@ -1018,7 +1084,7 @@ bar"
                 .iter()
                 .filter(|entry| entry.key.starts_with("Namespace instructions:"))
                 .collect::<Vec<_>>(),
-            vec![&entries[1]],
+            vec![&entries[2]],
         );
     }
 
@@ -1055,6 +1121,7 @@ bar"
             &namespace_descriptions,
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -1172,6 +1239,7 @@ bar"
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -1216,6 +1284,7 @@ bar"
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -1267,6 +1336,7 @@ bar"
                     &BTreeMap::new(),
                     crate::DEFAULT_EXEC_YIELD_TIME_MS,
                     code_mode_only,
+                    code_mode_only,
                     ImageDetailVisibility::Visible,
                     discovery,
                     /*incremental_exec_enabled*/ false,
@@ -1285,6 +1355,7 @@ bar"
                     &[],
                     &BTreeMap::new(),
                     crate::DEFAULT_EXEC_YIELD_TIME_MS,
+                    code_mode_only,
                     code_mode_only,
                     ImageDetailVisibility::Visible,
                     discovery,

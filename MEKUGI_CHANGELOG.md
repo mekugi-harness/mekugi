@@ -78,6 +78,12 @@ git diff rust-v0.173.0 HEAD
   reread any or all selected results.
   PTYs batch output and accept real `write_stdin`
   input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
+- Main sessions expose a native Code Mode `task` ledger (`task.help`, `task.get`,
+  `task.start`, `task.update`, `task.complete`, `task.clear`) persisted in
+  `RolloutItem::TaskState` and compaction resume metadata, with native voluntary
+  stop-gate enforcement in `codex-core` and recovery across `new_context` and
+  cold resume. Non-root delegates, Side, One-off, and replay sessions omit the
+  `task` global description and reject `task.*` calls.
   Large results return a tail and, when logging succeeds, a line count
   and normalized session log path.
   JavaScript shell results keep warnings out of `output`. Callers can check

@@ -23,6 +23,7 @@ pub(crate) struct RolloutReconstruction {
     pub(super) turn_attribution: Option<TurnAttribution>,
     pub(super) world_state_baseline: Option<WorldStateSnapshot>,
     pub(super) pending_questions: context_window_inputs::PendingAsyncQuestions,
+    pub(super) task_ledger: Option<codex_protocol::task_ledger::TaskLedger>,
     pub(super) window_number: u64,
     pub(super) first_window_id: Option<ContextWindowId>,
     pub(super) previous_window_id: Option<ContextWindowId>,
@@ -360,6 +361,7 @@ impl ContextManager {
                 | RolloutItem::TurnContext(_)
                 | RolloutItem::WorldState(_)
                 | RolloutItem::RetainedContext(_)
+                | RolloutItem::TaskState(_)
                 | RolloutItem::SecurityRiskScore(_)
                 | RolloutItem::TokenUsageRecord(_)
                 | RolloutItem::RealtimeItem(_)
@@ -505,7 +507,7 @@ impl ContextManager {
                         .context_replay
                         .push(item);
                 }
-                RolloutItem::WorldState(_) => {
+                RolloutItem::WorldState(_) | RolloutItem::TaskState(_) => {
                     let active_segment =
                         active_segment.get_or_insert_with(ActiveReplaySegment::default);
                     active_segment.context_replay.push(item);
@@ -701,6 +703,7 @@ impl ContextManager {
                 RolloutItem::EventMsg(_)
                 | RolloutItem::TurnContext(_)
                 | RolloutItem::WorldState(_)
+                | RolloutItem::TaskState(_)
                 | RolloutItem::SecurityRiskScore(_)
                 | RolloutItem::TokenUsageRecord(_)
                 | RolloutItem::DynamicToolsUpdated { .. }
@@ -724,6 +727,8 @@ impl ContextManager {
         // patches keep their original meaning.
         context_replay.reverse();
         let mut world_state_baseline: Option<WorldStateSnapshot> = None;
+        let mut task_ledger: Option<codex_protocol::task_ledger::TaskLedger> =
+            resume_metadata.and_then(|m| m.task_state.clone());
         let mut pending_questions: context_window_inputs::PendingAsyncQuestions = resume_metadata
             .into_iter()
             .flat_map(|m| &m.pending_async_questions)
@@ -734,12 +739,16 @@ impl ContextManager {
                 RolloutItem::Compacted(compacted) => {
                     world_state_baseline = None;
                     if let Some(metadata) = &compacted.resume_metadata {
+                        task_ledger = metadata.task_state.clone();
                         pending_questions = metadata
                             .pending_async_questions
                             .iter()
                             .map(|q| (q.id.clone(), (None, q.clone())))
                             .collect();
                     }
+                }
+                RolloutItem::TaskState(task_state) => {
+                    task_ledger = task_state.task.clone();
                 }
                 RolloutItem::ResponseItem(_) | RolloutItem::EventMsg(_) => {
                     context_window_inputs::replay_question_input(&mut pending_questions, item);
@@ -776,6 +785,7 @@ impl ContextManager {
         });
         RolloutReconstruction {
             pending_questions,
+            task_ledger,
             retained_context: history.retained_context().clone(),
             guardian_history: history.guardian_history_checkpoint(),
             last_started_turn_id,

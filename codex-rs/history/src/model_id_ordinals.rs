@@ -59,6 +59,7 @@ pub fn next_model_id_ordinals(records: &[RolloutItem]) -> (u64, u64) {
             | RolloutItem::WorldState(_)
             | RolloutItem::SecurityRiskScore(_)
             | RolloutItem::RetainedContext(_)
+            | RolloutItem::TaskState(_)
             | RolloutItem::EventMsg(_)
             | RolloutItem::RealtimeItem(_) => {}
         }

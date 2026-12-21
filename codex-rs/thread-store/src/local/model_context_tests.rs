@@ -337,6 +337,7 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
             last_started_turn_id: None,
             turn_attribution: None,
             previous_turn_settings: None,
+            task_state: None,
         });
         append_items(
             &child_path,

@@ -1033,6 +1033,9 @@ fn register_code_mode_executors(
     } else {
         codex_code_mode::ToolCatalogFormat::Legacy
     };
+    let include_task_global = !turn_context.session_source.is_non_root_agent()
+        && !turn_context.root_capabilities_restricted
+        && !features.enabled(Feature::OutputTokenReplay);
     let (exec_description, exec_definitions) =
         codex_code_mode::build_exec_tool_description_and_definitions(
             &enabled_tools,
@@ -1040,6 +1043,7 @@ fn register_code_mode_executors(
             &namespace_descriptions,
             turn_context.config.code_mode.default_exec_yield_time_ms,
             /*code_mode_only*/ true,
+            include_task_global,
             image_detail_visibility,
             deferred_tool_discovery,
             incremental_exec_enabled,

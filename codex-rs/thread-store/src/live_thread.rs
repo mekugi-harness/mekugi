@@ -259,6 +259,38 @@ impl LiveThread {
         self.observe_appended_metadata(&items).await
     }
 
+    /// Appends canonical rollout items and keeps derived metadata sync errors non-fatal.
+    ///
+    /// Once `thread_store.append_items` succeeds, the canonical history owns the batch. Any
+    /// failure while projecting derived thread metadata is logged and left pending for retry on
+    /// the next append, flush, or persist so callers do not diverge from canonical history.
+    #[tracing::instrument(
+        level = "trace",
+        skip_all,
+        fields(item_count = raw_items.len())
+    )]
+    pub async fn append_canonical_items(&self, raw_items: &[RolloutItem]) -> ThreadStoreResult<()> {
+        if raw_items.is_empty() {
+            return Ok(());
+        }
+        self.thread_store
+            .append_items(AppendThreadItemsParams {
+                thread_id: self.thread_id,
+                items: raw_items.to_vec(),
+            })
+            .await?;
+        let items = persisted_rollout_items(raw_items, self.history_mode);
+        if !items.is_empty()
+            && let Err(err) = self.observe_appended_metadata(&items).await
+        {
+            tracing::warn!(
+                thread_id = %self.thread_id,
+                "canonical rollout items appended, but derived thread metadata sync failed: {err:#}"
+            );
+        }
+        Ok(())
+    }
+
     pub async fn persist(&self, context: PersistContext) -> ThreadStoreResult<()> {
         if context.allows_background_persistence() {
             let update = self

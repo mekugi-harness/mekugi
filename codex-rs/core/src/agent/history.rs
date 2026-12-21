@@ -98,6 +98,7 @@ fn sanitize_forked_rollout_item(
             if let Some(metadata) = &mut compacted.resume_metadata {
                 metadata.multi_agent_version = Some(version);
                 metadata.turn_attribution = None;
+                metadata.task_state = None;
                 if !preserve_context_baselines {
                     metadata.previous_turn_settings = None;
                 }
@@ -131,6 +132,7 @@ fn sanitize_forked_rollout_item(
             ..
         }) => true,
         RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::SecurityRiskScore(_) => false,
         _ => true,
@@ -295,6 +297,7 @@ fn keep_forked_rollout_item(item: &RolloutItem, preserve_context_baselines: bool
         | RolloutItem::InterAgentCommunication(_)
         | RolloutItem::InterAgentCommunicationMetadata { .. }
         | RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::SecurityRiskScore(_) => false,
         // Full-history forks preserve the cached prompt prefix and can keep diffing
         // from the parent's durable baseline unless legacy compaction requires rebuilding it.

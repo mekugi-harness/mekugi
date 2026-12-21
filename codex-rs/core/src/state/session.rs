@@ -33,6 +33,7 @@ use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TokenUsageInfo;
 use codex_protocol::protocol::TokenUsageRecord;
 use codex_protocol::protocol::TurnContextItem;
+use codex_protocol::task_ledger::TaskLedger;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -130,6 +131,10 @@ pub(crate) struct SessionState {
         codex_hooks::SessionStartSource,
         Arc<codex_hooks::SessionStartProgress>,
     )>,
+    /// Authoritative native task ledger owned by this session.
+    pub(crate) task_ledger: Option<TaskLedger>,
+    /// Inject authoritative native task state on the next eligible turn after cold resume/fork.
+    pub(crate) task_context_injection_pending: bool,
     initial_settings_pending: bool,
 }
 
@@ -180,6 +185,8 @@ impl SessionState {
             current_time_reminder: CurrentTimeReminderState::default(),
             active_connector_selection: HashSet::new(),
             pending_session_start_sources: VecDeque::new(),
+            task_ledger: None,
+            task_context_injection_pending: false,
             initial_settings_pending: true,
         }
     }
