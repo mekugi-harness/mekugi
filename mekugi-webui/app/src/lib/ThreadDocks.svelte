@@ -66,7 +66,7 @@
 </script>
 
 {#if processes.length || processError || queued.length || recoveries.length || error || answer?.exchanges.length}
-  <div class="mx-auto w-full max-w-column px-4 pt-2 max-sm:px-2">
+  <div class="mx-auto w-full max-w-column px-6 pt-2 max-sm:px-4">
     {#if error}
       <Alert class="mb-2">{error}</Alert>
     {/if}
@@ -215,7 +215,7 @@
       </div>
     {/if}
     {#if queued.length}
-      <div class="mx-2 min-w-0 border-t border-rule pt-2">
+      <div class="min-w-0 border-t border-rule pt-2">
         <p class="text-small font-medium text-muted">Queued ({queued.length})</p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
         <div
