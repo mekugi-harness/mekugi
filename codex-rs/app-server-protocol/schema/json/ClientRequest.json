@@ -5651,13 +5651,21 @@
     },
     "ThreadPresetsListParams": {
       "properties": {
+        "cwd": {
+          "description": "Before thread start, resolve presets for this workspace or use machine defaults.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "threadId": {
-          "type": "string"
+          "description": "Read the loaded Main thread's configuration.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "threadId"
-      ],
       "type": "object"
     },
     "ThreadReadParams": {
