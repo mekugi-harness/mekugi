@@ -1061,7 +1061,7 @@ fn dangerous_command_rejection_reason(
 ) -> &'static str {
     match dangerous_command_match {
         DangerousCommandMatch::ForcedRm => {
-            "rm -f style commands are not permitted. Use a safer approach"
+            "rm -f style commands are not permitted. Use fs.rm(path, { recursive: true, force: true }) instead"
         }
         DangerousCommandMatch::Other => "blocked by policy",
     }

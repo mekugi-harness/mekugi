@@ -1356,7 +1356,7 @@ async fn granular_dangerous_command_approval_does_not_authorize_escalation(
             ExecApprovalRequirement::Forbidden {
                 reason: match platform {
                     DangerousCommandPlatform::Posix => {
-                        "rm -f style commands are not permitted. Use a safer approach".to_string()
+                        "rm -f style commands are not permitted. Use fs.rm(path, { recursive: true, force: true }) instead".to_string()
                     }
                     DangerousCommandPlatform::Windows => REJECT_SANDBOX_APPROVAL_REASON.to_string(),
                 },
@@ -1387,7 +1387,7 @@ fn forced_rm_rejected_prompt_reason_does_not_repeat_command() {
             REJECT_SANDBOX_APPROVAL_REASON,
             Some(DangerousCommandMatch::ForcedRm),
         ),
-        "rm -f style commands are not permitted. Use a safer approach"
+        "rm -f style commands are not permitted. Use fs.rm(path, { recursive: true, force: true }) instead"
     );
 }
 
@@ -2094,7 +2094,7 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
     // AskForApproval::Never.
     assert_eq!(
         ExecApprovalRequirement::Forbidden {
-            reason: "`rm -rf /important/data` rejected: rm -f style commands are not permitted. Use a safer approach"
+            reason: "`rm -rf /important/data` rejected: rm -f style commands are not permitted. Use fs.rm(path, { recursive: true, force: true }) instead"
                 .to_string(),
         },
         policy
@@ -2181,7 +2181,7 @@ async fn dangerous_command_forbidden_when_sandbox_is_explicitly_disabled() {
             prefix_rule: None,
         },
         ExecApprovalRequirement::Forbidden {
-            reason: "`rm -rf /tmp/nonexistent` rejected: rm -f style commands are not permitted. Use a safer approach"
+            reason: "`rm -rf /tmp/nonexistent` rejected: rm -f style commands are not permitted. Use fs.rm(path, { recursive: true, force: true }) instead"
                 .to_string(),
         },
     )
