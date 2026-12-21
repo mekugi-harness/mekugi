@@ -14,6 +14,7 @@ import (
 	activityui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
 func testComposerPreview(w, h int, top, bottom color.RGBA) *terminalui.ImagePreview {
@@ -187,4 +188,19 @@ func TestComposerImagePreviewsSuppressedWhenReadOnlyOrTiny(t *testing.T) {
 	if len(tiny.ImageDemands) != 0 || len(tiny.ImagePlacements) != 0 {
 		t.Fatalf("tiny viewport should suppress composer image previews: demands=%+v placements=%+v", tiny.ImageDemands, tiny.ImagePlacements)
 	}
+}
+
+func TestUISnapshotComposerImagePreviewStrip(t *testing.T) {
+	previews := map[terminalui.ImageSource]*terminalui.ImagePreview{
+		{Path: "/tmp/sky.png", Composer: true}:  testComposerPreview(160, 100, color.RGBA{56, 148, 240, 255}, color.RGBA{235, 198, 92, 255}),
+		{Path: "/tmp/leaf.png", Composer: true}: testComposerPreview(120, 120, color.RGBA{46, 180, 120, 255}, color.RGBA{34, 86, 68, 255}),
+		{Path: "/tmp/plum.png", Composer: true}: testComposerPreview(100, 160, color.RGBA{196, 86, 168, 255}, color.RGBA{72, 42, 118, 255}),
+	}
+	tokens := []composer.Token{
+		{Start: 0, End: 9, Path: "/tmp/sky.png"},
+		{Start: 10, End: 19, Path: "/tmp/leaf.png"},
+		{Start: 20, End: 29, Path: "/tmp/plum.png"},
+	}
+	strip := renderComposerImages(tokens, previews, terminalui.NoImages, 0, 0, 2, 48, 6)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/composer-image-preview-strip.txt", strip.rows, 50)
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi/sixel"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
 func TestImagePreviewProtocolsAndClipping(t *testing.T) {
@@ -299,4 +300,23 @@ func TestImageFrameTmuxPassthrough(t *testing.T) {
 	if !strings.Contains(cleared, "\x1bPtmux;\x1b\x1b_G") {
 		t.Fatalf("expected tmux passthrough delete sequence in Clear(): %q", cleared)
 	}
+}
+
+func TestUISnapshotImagePreviewHalfBlocks(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 128, 64))
+	for y := range 64 {
+		for x := range 128 {
+			r := uint8(x * 2)
+			g := uint8(y * 4)
+			b := uint8(255 - x*2)
+			if x >= 40 && x < 88 && y >= 18 && y < 46 {
+				r, g, b = 245, 248, 252
+			}
+			img.Set(x, y, color.RGBA{r, g, b, 255})
+		}
+	}
+	preview := &ImagePreview{Pixels: img}
+	cols, rows := preview.ThumbnailSize(24, 6, NoImages, 0, 0)
+	lines := preview.HalfBlocks(cols, rows)
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/image_preview_halfblocks.txt", lines, cols)
 }
