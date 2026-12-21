@@ -11,7 +11,7 @@ async (page) => {
       { id: "wait", name: "Check migration order", cwd: "/src/data",
         status: { type: "active", activeFlags: ["waitingOnUserInput"] } },
     ],
-    [{ id: "shared", name: "Build Linux packages", cwd: "/src/release", status: { type: "idle" } }],
+    [{ id: "shared", name: "Build Linux packages", updatedAt: Math.floor(Date.now() / 1000) - 60, cwd: "/src/release", status: { type: "idle" } }],
     [],
   ];
   const history = [{
@@ -43,7 +43,9 @@ async (page) => {
   // Native lists Guardian reviewers under subAgentOther; the sidebar must hide them.
   const reviewer = { id: "reviewer", name: "Guardian review", cwd: "/src/design",
     threadSource: "guardian_review", parentThreadId: "shared", status: { type: "idle" } };
-  const listed = (i) => (i === 0 ? [...threads[0], reviewer] : threads[i]);
+  const storedReviewer = { ...reviewer, id: "stored-reviewer", threadSource: null,
+    source: { subAgent: { other: "guardian" } } };
+  const listed = (i) => (i === 0 ? [...threads[0], reviewer, storedReviewer] : threads[i]);
   let offline = true;
   let failList = false;
   let acceptStart = false;
@@ -112,13 +114,16 @@ async (page) => {
   const button = (name, scope = page) =>
     scope.getByRole("button", { name, exact: typeof name === "string" });
   const nav = page.getByRole("navigation", { name: "Threads" });
-  const target = (i) => button(new RegExp("^" + peers[i] + " "), nav);
+  const machineMenu = button(/^Switch machine:/, nav);
+  const target = (name) => page.getByRole("menuitem", { name: new RegExp("^" + name) });
   const title = (name) => page.getByRole("heading", { name, exact: true });
   const workbench = page.getByRole("main");
   const open = async (i) => {
-    await target(i).click();
+    await machineMenu.click();
+    await target(peers[i]).click();
+    await page.clock.runFor(50);
     await title(peers[i]).waitFor();
-    check(await target(i).getAttribute("aria-current") === "location", "Wrong machine selected");
+    check((await machineMenu.getAttribute("aria-label")).includes(peers[i]), "Wrong machine selected");
   };
   const filter = (name) => button(new RegExp("^" + name), workbench);
   const thread = (name) => workbench.getByRole("link", { name: new RegExp(name) });
@@ -146,6 +151,13 @@ async (page) => {
     await button("Connect").click();
     await button(new RegExp(name + ".*" + (i === 2 ? "Offline" : "Connected")), nav).waitFor();
   }
+  await machineMenu.click();
+  await target("All machines 3").click();
+  await page.clock.runFor(50);
+  await title("All machines").waitFor();
+  await thread("Check migration").waitFor();
+  await thread("Build Linux").waitFor();
+  await assertList([...threads[1], ...threads[0]]);
   await open(0);
   await thread("Check migration").waitFor();
   const snapshots = [];
@@ -168,10 +180,12 @@ async (page) => {
     { id: "unloaded", name: "Review draft", cwd: "/src/notes",
       status: { type: "notLoaded" } },
   ];
+  notify[0]("thread/started", { thread: { ...storedReviewer, id: "live-reviewer" } });
   for (const sample of examples) notify[0]("thread/started", { thread: sample });
   const filters = workbench.getByRole("group", { name: "Filter by activity" });
   const rows = workbench.getByRole("list", { name: "Threads on Studio" });
   await thread("Review draft").waitFor();
+  check(await thread("Guardian review").count() === 0, "Live Guardian reviewer appeared");
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     // The viewport can resize before the media-query listener closes the desktop sidebar.
@@ -293,7 +307,15 @@ async (page) => {
   notify[0]("thread/status/changed", {
     threadId: "shared", status: { type: "active", activeFlags: [] },
   });
-  await button(/Studio.*1 working/, nav).waitFor();
+  const trigger = await machineMenu.boundingBox();
+  await machineMenu.press("Enter");
+  await page.clock.runFor(50);
+  await target("Studio").filter({ hasText: "1 working" }).waitFor();
+  const picker = await page.getByRole("menu", { name: "Execution machines" }).boundingBox();
+  check(picker.y + picker.height <= trigger.y, "Machine menu did not open upwards");
+  await page.keyboard.press("Escape");
+  await page.clock.runFor(50);
+  await target("Studio").waitFor({ state: "hidden" });
   await filter("Working 0").waitFor();
   await assertList(threads[1]);
   await button("New thread", nav).click();
@@ -338,6 +360,7 @@ async (page) => {
   await open(0);
   await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
+  check(await nav.getByText("Guardian review").count() === 0, "Guardian reviewer in sidebar");
   await checkTurn("Studio");
   await button("Close details", details).click();
   await page.locator("#composer-text").fill("Studio draft");
@@ -411,7 +434,7 @@ async (page) => {
   await title("No open threads").waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Show sidebar").click();
-  check(await target(2).evaluate((b) => document.activeElement === b), "Drawer missed current machine");
+  check(await machineMenu.evaluate((b) => document.activeElement === b), "Drawer missed current machine");
   const headerFits = await nav.evaluate((element) => {
     const buttons = ["Quick switcher", "Hide sidebar", "New thread"].map((label) =>
       [...element.querySelectorAll("button")].find((button) =>
@@ -428,7 +451,8 @@ async (page) => {
   check(await focused(railShow), "Phone collapse did not return focus");
   await railShow.press("Enter");
   await nav.waitFor();
-  await target(1).press("Enter");
+  await machineMenu.press("Enter");
+  await target("Runner").press("Enter");
   await title("Runner").waitFor();
   await assertList(threads[1]);
   await button("Show sidebar").click();

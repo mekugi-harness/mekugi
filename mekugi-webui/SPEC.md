@@ -38,8 +38,9 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all threads ordered by start time. Opening a thread preserves this
-  scope. New threads require an explicit machine. Workspace filters include
+  to all standalone threads. Both scopes show the latest updates first.
+  Opening a thread preserves the selected scope. New threads require an
+  explicit machine. Workspace filters include
   nested worktrees, which are hidden from new thread suggestions.
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
   inline selection Reference, active-process bar with Stop,

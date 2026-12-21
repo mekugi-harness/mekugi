@@ -8,13 +8,7 @@ Desktop navigation
   - button "All workspaces 2" [pressed]
   - button "design 1"
   - button "data 1"
-  - list "Execution machines":
-    - listitem:
-      - button "Studio Connected 1 thread needs attention"
-    - listitem:
-      - button "Runner Connected"
-    - listitem:
-      - button "Archive Offline · retrying"
+  - 'button "Switch machine: Studio (Connected)"': Studio Connected 1 thread needs attention
   - button "Settings"
   - button "Manage machines"
 
@@ -41,6 +35,9 @@ Studio workbench
 Inline thread statuses
 - list "Threads on Studio":
   - listitem:
+    - link "Review keyboard controls Idle design —":
+      - /url: "#machine=<id>&thread=shared"
+  - listitem:
     - link "Review draft Not loaded notes —":
       - /url: "#machine=<id>&thread=unloaded"
   - listitem:
@@ -52,9 +49,6 @@ Inline thread statuses
   - listitem:
     - link "Compare connector releases Working mekugi —":
       - /url: "#machine=<id>&thread=work"
-  - listitem:
-    - link "Review keyboard controls Idle design —":
-      - /url: "#machine=<id>&thread=shared"
   - listitem:
     - link "Check migration order Waiting for input data —":
       - /url: "#machine=<id>&thread=wait"

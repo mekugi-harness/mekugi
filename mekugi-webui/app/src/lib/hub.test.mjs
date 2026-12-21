@@ -93,27 +93,32 @@ test("the sidebar follows every page of non-archived threads across providers an
   }
 });
 
-test("All machines interleaves threads by start time and keeps duplicate IDs distinct", () => {
+test("All machines interleaves threads by last update and keeps duplicate IDs distinct", () => {
   const owner = restore();
   const a = new Machine("Alpha", "https://alpha.example", "fixture", "a");
   const b = new Machine("Beta", "https://beta.example", "fixture", "b");
   owner.machines = [a, b];
   a.sessions = [
-    { id: "same", started: 30 },
+    { id: "same", started: 30, updated: 32 },
     { id: "old", started: 10, updated: 100 },
   ];
-  b.sessions = [{ id: "same", started: 20 }];
+  b.sessions = [{ id: "same", started: 20, updated: 50 }];
   assert.deepEqual(
     owner.threads.map((row) => owner.threadLink(row)),
     [
-      "#machine=a&thread=same&scope=all",
-      "#machine=b&thread=same&scope=all",
       "#machine=a&thread=old&scope=all",
+      "#machine=b&thread=same&scope=all",
+      "#machine=a&thread=same&scope=all",
     ],
   );
   select("b", "same");
   assert.equal(owner.selected, b);
   assert.equal(owner.threads.length, 3);
+  select("a");
+  assert.deepEqual(
+    owner.threads.map((row) => row.thread.id),
+    ["old", "same"],
+  );
   select("b");
   assert.deepEqual(
     owner.threads.map((row) => owner.threadLink(row)),
@@ -121,6 +126,29 @@ test("All machines interleaves threads by start time and keeps duplicate IDs dis
   );
   select(undefined);
   assert.equal(owner.threads.length, 3);
+});
+
+test("Guardian reviewers are internal regardless of threadSource or title", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  const source = { subAgent: { other: "guardian" } };
+  machine.request = async () => ({
+    data: [
+      { ...thread("stored"), source, threadSource: null },
+      { ...thread("legacy"), source, threadSource: "subagent" },
+      { ...thread("reviewer"), threadSource: "guardian_review" },
+      { ...thread("other"), source: { subAgent: { other: "custom" } } },
+      { ...thread("user", "Guardian review"), source: "cli" },
+    ],
+  });
+  try {
+    await machine.refreshThreads();
+    assert.deepEqual(
+      machine.sessions.map(({ id }) => id),
+      ["other", "user"],
+    );
+  } finally {
+    machine.close();
+  }
 });
 
 function thread(id, name = id) {
@@ -224,6 +252,9 @@ test("live sidebar changes take precedence over an in-flight thread list", async
       ],
     );
 
+    notify("turn/started", { threadId: "first", turn: { startedAt: 340 } });
+    assert.equal(machine.sessions.find((item) => item.id === "first").updated, 340_000);
+    notify("turn/completed", { threadId: "first", turn: { completedAt: 348 } });
     notify("thread/archived", { threadId: "archived" });
     notify("thread/status/changed", { threadId: "archived", status: { type: "idle" } });
     notify("thread/status/changed", { threadId: "first", status: { type: "idle" } });
@@ -232,6 +263,7 @@ test("live sidebar changes take precedence over an in-flight thread list", async
       data: [thread("deleted"), { ...thread("started", "Old title"), updatedAt: 324 }],
     });
     await refresh;
+    assert.equal(machine.sessions.find((item) => item.id === "first").updated, 348_000);
     assert.equal(machine.sessions.find((item) => item.id === "started").updated, 324_000);
     assert.deepEqual(
       machine.sessions.map(({ id, title, status, waiting }) => [id, title, status.text, waiting]),

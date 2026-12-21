@@ -89,7 +89,9 @@ a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
 With multiple machines, **All machines** shows threads from every machine
-by start time, newest first. Opening a thread keeps that list in the sidebar.
+by last update, newest first. The first option in the sidebar’s machine
+menu shows the total number configured. Opening a thread keeps the
+combined list.
 Choose a machine when starting a new thread or use the footer to narrow
 the list to one machine.
 

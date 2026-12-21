@@ -32,7 +32,7 @@ import { compose, select, view } from "./view.svelte";
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
 type ListingChange =
   | Listed
-  | Partial<Pick<Listed, "title" | "description" | "status" | "waiting">>
+  | Partial<Pick<Listed, "title" | "description" | "status" | "waiting" | "updated">>
   | null;
 const storagePrefix = "mekugi.machine.v1:";
 const threadListBaseParams: ThreadListParams = {
@@ -111,8 +111,10 @@ function listedActivity(status: ThreadStatus): Pick<Listed, "status" | "waiting"
 // List pages and live notifications can arrive in either order. A partial
 // update must not erase the last timestamp supplied for this thread.
 function mergeListing(listed: Listed, change: NonNullable<ListingChange>): Listed {
-  if (!("id" in change)) return { ...listed, ...change };
-  return change.updated || !listed.updated ? change : { ...change, updated: listed.updated };
+  const next = "id" in change ? change : { ...listed, ...change };
+  return listed.updated && listed.updated > (next.updated ?? 0)
+    ? { ...next, updated: listed.updated }
+    : next;
 }
 
 const stripTrailingTitlePunct = (s: string) =>
@@ -163,7 +165,12 @@ const internalThreadSources = [
 ];
 
 function standaloneThread(thread: Thread): boolean {
-  return !internalThreadSources.includes(thread.threadSource ?? "");
+  if (internalThreadSources.includes(thread.threadSource ?? "")) return false;
+  // Stored reviewers can arrive with a null or generic threadSource.
+  const source = thread.source;
+  if (!source || typeof source !== "object" || !("subAgent" in source)) return true;
+  const sub = source.subAgent;
+  return typeof sub !== "object" || !("other" in sub) || sub.other !== "guardian";
 }
 
 export class Machine {
@@ -286,7 +293,8 @@ export class Machine {
         for (const listed of this.sessions ?? []) {
           const incoming = all.get(listed.id);
           if (incoming) {
-            incoming.updated ??= listed.updated;
+            if (listed.updated && listed.updated > (incoming.updated ?? 0))
+              incoming.updated = listed.updated;
             continue;
           }
           const change = changes.get(listed.id);
@@ -453,7 +461,8 @@ export class Machine {
         if (removed.has(session.id) && change === undefined) continue;
         existingIds.add(session.id);
         const incoming = upserts.get(session.id);
-        if (incoming) incoming.updated ??= session.updated;
+        if (incoming && session.updated && session.updated > (incoming.updated ?? 0))
+          incoming.updated = session.updated;
         const updated = incoming ?? session;
         next.push(change ? mergeListing(updated, change) : updated);
       }
@@ -566,6 +575,13 @@ export class Machine {
         const listed = threadToListed(notification.params.thread);
         this.#unarchiveReads.get(listed.id)?.abort();
         this.#changeListing(listed.id, listed);
+        break;
+      }
+      case "turn/started":
+      case "turn/completed": {
+        const { threadId, turn } = notification.params;
+        const at = notification.method === "turn/started" ? turn.startedAt : turn.completedAt;
+        if (at && Number.isFinite(at)) this.#changeListing(threadId, { updated: at * 1000 });
         break;
       }
       case "thread/status/changed": {
@@ -711,10 +727,13 @@ class Hub {
   }
 
   threads = $derived.by(() => {
-    const allMachines = this.allMachines;
-    if (!allMachines) return this.selected?.rows ?? [];
-    const rows = this.machines.flatMap((owner) => owner.rows);
-    rows.sort((a, b) => (b.thread.started ?? 0) - (a.thread.started ?? 0));
+    const rows = this.allMachines
+      ? this.machines.flatMap((owner) => owner.rows)
+      : (this.selected?.rows.slice() ?? []);
+    rows.sort(
+      ({ thread: a }, { thread: b }) =>
+        (b.updated ?? b.started ?? 0) - (a.updated ?? a.started ?? 0),
+    );
     return rows;
   });
 

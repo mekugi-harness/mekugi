@@ -56,7 +56,9 @@
       class="inline-flex shrink-0 items-center gap-1 text-small font-medium text-working-ink tabular-nums"
       title="Needs attention"
     >
-      <Icon name="bell" size={13} />{counts.attention}<span class="sr-only"> need attention</span>
+      <Icon name="bell" size={13} />{counts.attention}<span class="sr-only"
+        >{counts.attention === 1 ? " thread needs attention" : " threads need attention"}</span
+      >
     </span>
   {:else if machine.listError && machine.connection === "open"}
     <span class="text-small text-negative">List failed</span>
@@ -71,6 +73,7 @@
           type="button"
           {...props}
           class="navigation-row flex min-h-9 w-full items-center gap-2 rounded-control px-1.5 py-1.5 text-left text-[.8125rem] text-ink transition-colors aria-expanded:bg-active max-sm:min-h-11 pointer-coarse:min-h-11"
+          aria-current={activeMachine || hub.allMachines ? "location" : undefined}
           aria-label="Switch machine: {label} ({health})"
           title={activeMachine?.endpoint ?? label}
         >
@@ -107,8 +110,12 @@
         >
           <Icon name="server" />
           <span class="flex-1">All machines</span>
+          <span class="text-small tabular-nums text-muted">{hub.machines.length}</span>
           {#if hub.allMachines}<Icon name="check" size={14} />{/if}
         </DropdownMenu.Item>
+      </DropdownMenu.Group>
+      <DropdownMenu.Separator />
+      <DropdownMenu.Group>
         {#each hub.machines as machine (machine.id)}
           {@const current = machine === activeMachine}
           <DropdownMenu.Item
