@@ -1406,11 +1406,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		spilledPath := decodeJSONString(fields["spilledPath"])
 		var parts []directUserMessagePart
 		if json.Unmarshal(fields["content"], &parts) == nil {
-			if anchor, unmatched, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
+			if anchor, summary, unmatched, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
 				rec.entry.Text, rec.entry.Spans = unmatched, nil
 				if unmatched == "" {
 					rec.entry.Kind = "question_reply"
 					rec.entry.Question = anchor
+					rec.entry.Text = summary
 				}
 			} else if spilledPath != "" {
 				rec.entry.Text, rec.entry.Spans = projectSpilledUserMessage(spilledPath, parts)

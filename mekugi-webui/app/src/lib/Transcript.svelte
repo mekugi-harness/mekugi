@@ -91,6 +91,8 @@
 
   // A completion must not unmount a focused command link.
   let focusedLive = $state<string>();
+  let flashedId = $state<string>();
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
   const filtered = $derived.by(() => {
     let hiddenHooks = 0;
     const grouped: {
@@ -176,9 +178,15 @@
       if (prior && !user && prior.entry.turnId === row.entry.turnId) prior.continues = true;
       // The rail connects visual neighbors, not results. Keep each item's
       // original row key, disclosure, action and live rendering independent.
-      const work = ["tool", "attachments", "reasoning", "hook", "compaction", "question"].includes(
-        row.entry.kind ?? "",
-      );
+      const work = [
+        "tool",
+        "attachments",
+        "reasoning",
+        "hook",
+        "compaction",
+        "question",
+        "question_reply",
+      ].includes(row.entry.kind ?? "");
       const joined =
         !!prior?.work &&
         !!row.entry.turnId &&
@@ -260,6 +268,22 @@
   function findRow(viewport: HTMLElement, id: string) {
     const row = viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
     return row?.closest<HTMLElement>("details.activity:not([open])") ?? row;
+  }
+
+  function jumpToEntry(target: { turnId?: string; itemId?: string; seq: number }) {
+    if (!scroller) return;
+    const id = JSON.stringify([target.turnId, target.itemId ?? target.seq]);
+    const row =
+      findRow(scroller, id) ??
+      scroller.querySelector<HTMLElement>('[data-entry="' + target.seq + '"]');
+    if (!row) return;
+    pinned = false;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    flashedId = row.dataset.entryId ?? id;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      flashedId = undefined;
+    }, 900);
   }
 
   function restorePosition(viewport: HTMLElement, position: ReadingPosition) {
@@ -455,7 +479,8 @@
     class:joined={row.joined}
     class:answer={!!response}
     class={[
-      "relative",
+      "relative transition-colors duration-300",
+      flashedId === row.id && "rounded-control bg-active/60",
       user
         ? "flex flex-row-reverse items-center"
         : row.work
@@ -502,6 +527,7 @@
       {onchanges}
       {hasSavedChange}
       ondetails={inspect}
+      onjump={jumpToEntry}
     />
     {#if (!row.work && inspect) || response || stamp}
       <div

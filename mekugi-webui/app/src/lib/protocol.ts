@@ -334,6 +334,19 @@ export type QuestionSummary = {
   images?: QuestionAnswerImage[];
 };
 
+export type QuestionReplyAnchorItem = {
+  label: string;
+  answer?: string;
+  skipped?: boolean;
+};
+
+export type QuestionReplyAnchor = {
+  targetTurnId?: string;
+  targetItemId?: string;
+  targetSeq: number;
+  items: QuestionReplyAnchorItem[];
+};
+
 export type QuestionAnswerImage = { itemId: string; index: number };
 
 export type WaitTarget = {
@@ -440,6 +453,7 @@ export type Entry = {
   assignment?: boolean;
   assignmentTo?: string;
   assignmentText?: string;
+  questionReply?: QuestionReplyAnchor;
   values?: Array<Value>;
 };
 

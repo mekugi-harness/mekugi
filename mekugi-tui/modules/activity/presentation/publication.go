@@ -21,7 +21,7 @@ type Entry struct {
 func (e Entry) ActivityFacts() Facts { return e.Facts }
 
 func (e Entry) Hidden() bool {
-	return e.Suppressed || e.Kind == "question_reply" || e.Kind == "tool" && e.Text == "" && len(e.Values) == 0
+	return e.Suppressed || e.Kind == "tool" && e.Text == "" && len(e.Values) == 0
 }
 
 func (e Entry) Standalone() bool {

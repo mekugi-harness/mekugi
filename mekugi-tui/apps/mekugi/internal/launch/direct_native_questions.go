@@ -170,9 +170,10 @@ func projectAsyncQuestion(rec *directItemRecord) {
 
 // Resolve through the same record on both local admission and a native echo.
 // Echoes can arrive before the RPC returns, or be replayed on a fresh connection.
-func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, replies []binding.QuestionAnswer) uint64 {
+func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, replies []binding.QuestionAnswer) (uint64, string) {
 	var anchor uint64
 	var changed map[*directItemRecord]struct{}
+	var parts []string
 	for _, reply := range replies {
 		ref, ok := c.asyncQuestionRefs[directItemKey{thread, reply.ID}]
 		if !ok {
@@ -199,6 +200,7 @@ func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, repli
 		default:
 			q.Answer = []string{reply.Other}
 		}
+		parts = append(parts, formatQuestionReplyAnchorPart(q, reply.Skipped))
 		if changed == nil {
 			changed = make(map[*directItemRecord]struct{})
 		}
@@ -221,32 +223,71 @@ func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, repli
 	if removed {
 		c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return c.requests[id] == nil })
 	}
-	return anchor
+	return anchor, formatQuestionReplyAnchor(parts)
+}
+
+func compactInlineRunes(text string, limit int) string {
+	single := strings.Join(strings.Fields(text), " ")
+	runes := []rune(single)
+	if len(runes) <= limit {
+		return single
+	}
+	return strings.TrimRight(string(runes[:max(1, limit-1)]), " ") + "…"
+}
+
+func formatQuestionReplyAnchorPart(q prompt.QuestionView, skipped bool) string {
+	label := strings.TrimSpace(q.Header)
+	if label == "" {
+		label = q.Text
+	}
+	label = compactInlineRunes(label, 48)
+	answer := "Answered"
+	switch {
+	case skipped:
+		answer = "Skipped"
+	case len(q.Answer) > 0:
+		answer = compactInlineRunes(strings.Join(q.Answer, ": "), 72)
+	}
+	if label == "" {
+		return answer
+	}
+	return label + ": " + answer
+}
+
+func formatQuestionReplyAnchor(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return fmt.Sprintf("%d questions · %s", len(parts), strings.Join(parts, " · "))
 }
 
 // The reply envelope is in the first text part, before image placeholders.
 // Retained native user messages concatenate any selection text.
-func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts []directUserMessagePart) (anchor uint64, unmatched string, recognized bool) {
+func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts []directUserMessagePart) (anchor uint64, summary, unmatched string, recognized bool) {
 	if len(parts) == 0 || parts[0].Type != "text" {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	for _, part := range parts[1:] {
 		if part.Type == "image" || part.Type == "localImage" ||
 			part.Type == "text" && strings.HasPrefix(part.Text, composer.UserSelectionsPrefix) {
 			continue
 		}
-		return 0, "", false
+		return 0, "", "", false
 	}
 	message := parts[0].Text
 	if before, _, ok := strings.Cut(message, binding.QuestionReplyEnd+composer.UserSelectionsPrefix); ok {
 		message = before + binding.QuestionReplyEnd
 	}
 	if replies := binding.QuestionReplies(message); len(replies) > 0 {
-		return c.settleAsyncQuestionsLocked(thread, replies), "", true
+		anchor, summary = c.settleAsyncQuestionsLocked(thread, replies)
+		return anchor, summary, "", true
 	}
 	legacy := parseLegacyQuestionReplies(message)
 	if len(legacy) == 0 {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	replies := make([]binding.QuestionAnswer, 0, len(legacy))
 	var saved []string
@@ -259,7 +300,8 @@ func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts
 			saved = append(saved, reply.answer)
 		}
 	}
-	return c.settleAsyncQuestionsLocked(thread, replies), strings.Join(saved, "\n\n"), true
+	anchor, summary = c.settleAsyncQuestionsLocked(thread, replies)
+	return anchor, summary, strings.Join(saved, "\n\n"), true
 }
 
 func legacyQuestionID(items []*directItemRecord, reply legacyQuestionReply) string {

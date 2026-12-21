@@ -40,6 +40,7 @@
     ondetails,
     onchanges,
     hasSavedChange,
+    onjump,
   }: {
     entry: Entry;
     activeTurn?: boolean;
@@ -54,6 +55,7 @@
     ondetails?: () => unknown;
     onchanges?: (paths: string[]) => void;
     hasSavedChange?: (paths: string[]) => boolean;
+    onjump?: (target: { turnId?: string; itemId?: string; seq: number }) => void;
   } = $props();
 
   const user = $derived(isUser(entry));
@@ -300,6 +302,28 @@
             {/if}
           </Message.Content>
         </Message.Root>
+      {:else if entry.kind === "question_reply" && entry.questionReply}
+        {@const anchor = entry.questionReply}
+        <button
+          type="button"
+          class="group/anchor flex min-h-6 w-full min-w-0 items-baseline gap-1.5 text-left text-small text-muted transition-colors hover:text-ink"
+          onclick={() =>
+            onjump?.({
+              turnId: anchor.targetTurnId,
+              itemId: anchor.targetItemId,
+              seq: anchor.targetSeq,
+            })}
+          title="Jump to original question"
+        >
+          <span aria-hidden="true" class="shrink-0 text-accent">↩</span>
+          <span class="shrink-0 font-medium text-ink">Answered</span>
+          <span class="min-w-0 truncate">{entry.text}</span>
+          <span
+            aria-hidden="true"
+            class="ml-auto shrink-0 text-tiny opacity-60 transition-opacity group-hover/anchor:opacity-100"
+            >↗</span
+          >
+        </button>
       {:else if first?.kind === "compaction"}
         {#if !first.detailsAvailable}
           <span class={compactionRow}><span aria-hidden="true">◉</span>{first.label}</span>

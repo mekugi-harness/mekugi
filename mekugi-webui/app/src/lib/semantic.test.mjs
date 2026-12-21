@@ -1422,8 +1422,97 @@ test("paging resolves an older question from compact replies in newer turns", as
   );
   assert.deepEqual(
     stream.transcriptEntries.map(({ kind }) => kind),
-    ["question", "user", "user", "assistant"],
+    ["question", "user", "question_reply", "question_reply", "question_reply", "user", "assistant"],
   );
+  await stream.close();
+});
+
+test("delayed async question answers emit a compact anchor without repeating the Q&A", async () => {
+  const asked = {
+    id: "ask-batch",
+    type: "agentMessage",
+    delivery: "async",
+    text: "Two quick decisions.",
+    questions: [
+      {
+        id: "q1",
+        header: "Environment",
+        question: "Which environment should we deploy to?",
+        options: [{ label: "Staging" }, { label: "Production", recommended: true }],
+      },
+      {
+        id: "q2",
+        header: "Rollout",
+        question: "Should we notify beta users?",
+        options: [{ label: "Yes" }, { label: "No" }],
+      },
+    ],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("t-delayed", {
+        data: [
+          {
+            id: "turn-1",
+            items: [
+              asked,
+              {
+                id: "reply-immediate",
+                type: "userMessage",
+                content: [
+                  {
+                    type: "text",
+                    text: '<question_answers>[{"id":"q1","choice":2}]</question_answers>',
+                  },
+                ],
+              },
+              {
+                id: "work-mid",
+                type: "agentMessage",
+                text: "Proceeding with Production while waiting on rollout.",
+              },
+              {
+                id: "reply-delayed",
+                type: "userMessage",
+                content: [
+                  {
+                    type: "text",
+                    text: '<question_answers>[{"id":"q2","choice":1,"note":"Friday only"}]</question_answers>',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+  });
+  const stream = new Stream();
+  stream.connect("t-delayed", machine);
+  await stream.refresh();
+  assert.deepEqual(
+    stream.transcriptEntries.map(({ kind, itemId }) => ({ kind, itemId })),
+    [
+      { kind: "question", itemId: "ask-batch" },
+      { kind: "assistant", itemId: "work-mid" },
+      { kind: "question_reply", itemId: "reply-delayed" },
+    ],
+  );
+  const askEntry = stream.transcriptEntries[0];
+  assert.deepEqual(
+    askEntry.values[0].questions.map(({ answer, note }) => ({ answer, note })),
+    [
+      { answer: "Production", note: undefined },
+      { answer: "Yes", note: "Friday only" },
+    ],
+  );
+  const anchorEntry = stream.transcriptEntries[2];
+  assert.equal(anchorEntry.text, "Rollout: Yes: Friday only");
+  assert.deepEqual(anchorEntry.questionReply, {
+    targetTurnId: "turn-1",
+    targetItemId: "ask-batch",
+    targetSeq: askEntry.seq,
+    items: [{ label: "Rollout", answer: "Yes: Friday only" }],
+  });
   await stream.close();
 });
 
@@ -2710,9 +2799,12 @@ test("edit receipts follow visible transcript pages and publish before the final
   assert.equal(await stream.earlier(), true);
   await new Promise(setImmediate);
   assert.equal(
-    stream.transcriptEntries.some(({ itemId }) => itemId === "reply"),
+    stream.transcriptEntries.some(({ itemId, kind }) => itemId === "reply" && kind === "question"),
     false,
   );
+  const resolvedAnchor = stream.transcriptEntries.find(({ itemId }) => itemId === "reply");
+  assert.equal(resolvedAnchor?.kind, "question_reply");
+  assert.equal(resolvedAnchor?.questionReply?.targetItemId, "question");
   assert.deepEqual(paths(paged.id), ["paged.txt"]);
   machine.emitNotification({
     method: "item/completed",

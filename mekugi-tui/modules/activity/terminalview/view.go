@@ -287,6 +287,9 @@ func (v *View) Visible(entry activitypresentation.Entry) bool {
 	if entry.Hidden() {
 		return false
 	}
+	if entry.Kind == "question_reply" {
+		return v.delayedQuestionReply(entry)
+	}
 
 	if v.Expansion == 0 && entry.Kind == "hook" && !slices.ContainsFunc(entry.Values, activitypresentation.Value.FailedOutcome) { // Expanded presentations disclose routine hook runs.
 		return false
@@ -315,6 +318,38 @@ func (v *View) Visible(entry activitypresentation.Entry) bool {
 		return false
 	}
 	return !v.displayingChild() || entry.Agent == v.displayedCaller()
+}
+
+// delayedQuestionReply reports whether a matched question reply should render
+// as a compact timeline anchor because visible items intervened after the
+// original Asked row. Adjacent replies stay folded into the Asked row.
+func (v *View) delayedQuestionReply(entry activitypresentation.Entry) bool {
+	if !v.Conversation || entry.Question == 0 || strings.TrimSpace(entry.Text) == "" {
+		return false
+	}
+	idx := -1
+	for i := len(v.entries) - 1; i >= 0; i-- {
+		if v.entries[i].Seq == entry.Seq {
+			idx = i
+			break
+		}
+	}
+	if idx <= 0 {
+		return false
+	}
+	for i := idx - 1; i >= 0; i-- {
+		prev := v.entries[i]
+		if prev.Seq == entry.Question {
+			return false
+		}
+		if prev.Kind == "question_reply" {
+			continue
+		}
+		if v.Visible(prev) {
+			return true
+		}
+	}
+	return false
 }
 
 // Glyph shows only observed facts: an open provider response, a latest error

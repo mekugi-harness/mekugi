@@ -16,6 +16,8 @@ import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
 import {
   questionOptions,
+  questionReplyAnchorLabel,
+  questionReplyAnchorText,
   questionReplySummary,
   readQuestionReplies,
   type LegacyQuestionReply,
@@ -38,6 +40,7 @@ import type {
   Preview,
   Question,
   QuestionCall,
+  QuestionReplyAnchorItem,
   QuestionSummary,
   ReviewFile,
   ReviewedFile,
@@ -1063,7 +1066,14 @@ export function buildFeed(
   const order: number[] = [];
   const unsettled = new Map<
     string,
-    { question: Question; summary: QuestionSummary; value: Value }
+    {
+      question: Question;
+      summary: QuestionSummary;
+      value: Value;
+      entrySeq: number;
+      turnId: string;
+      itemId: string;
+    }
   >();
   const calls = new Map<string, QuestionCall>();
   let seq = 0;
@@ -1137,6 +1147,8 @@ export function buildFeed(
       if (!entry) continue;
       if (entry.questionReplies) {
         const unmatched: QuestionSummary[] = [];
+        const matched: QuestionReplyAnchorItem[] = [];
+        let anchorTarget: { seq: number; turnId: string; itemId: string } | undefined;
         let imageTarget: { summary: QuestionSummary; value: Value } | undefined;
         for (const reply of entry.questionReplies) {
           const id = "id" in reply ? reply.id : legacyQuestionId(reply, calls, partialHistory);
@@ -1147,16 +1159,31 @@ export function buildFeed(
           }
           const pending = unsettled.get(id);
           if (!pending) continue;
+          const label = questionReplyAnchorLabel(
+            pending.question.question,
+            pending.question.header,
+          );
           if ("choice" in reply) {
             const option = pending.question.options?.[reply.choice - 1];
             if (!option) continue;
             pending.summary.answer = option.label;
             pending.summary.note = reply.note;
+            matched.push({
+              label,
+              answer: reply.note ? option.label + ": " + reply.note : option.label,
+            });
           } else if ("other" in reply) {
             pending.summary.answer = reply.other;
+            matched.push({ label, answer: reply.other });
           } else {
             pending.summary.skipped = true;
+            matched.push({ label, skipped: true });
           }
+          anchorTarget ??= {
+            seq: pending.entrySeq,
+            turnId: pending.turnId,
+            itemId: pending.itemId,
+          };
           imageTarget ??= pending;
           unsettled.delete(id);
         }
@@ -1170,9 +1197,35 @@ export function buildFeed(
             value.questionImages = [...(value.questionImages ?? []), ...images];
           }
         }
-        // A matched answer is rendered only at the original question. An old
-        // answer with no unique source still needs a readable transcript row.
-        if (!unmatched.length) continue;
+        // Keep the full Q&A canonical at the original Asked row. When visible
+        // items intervened before the reply arrived, emit a compact one-line
+        // timeline anchor at the reply point instead of repeating the Q&A.
+        if (!unmatched.length) {
+          if (
+            !anchorTarget ||
+            !matched.length ||
+            !order.some((s) => s > anchorTarget.seq && entries[s]?.kind !== "question_reply")
+          )
+            continue;
+          entries[++seq] = {
+            seq,
+            position: entry.position,
+            itemId: item.id,
+            turnId: turn.id,
+            agent: entry.agent,
+            observed: entry.observed,
+            kind: "question_reply",
+            text: questionReplyAnchorText(matched),
+            questionReply: {
+              targetTurnId: anchorTarget.turnId,
+              targetItemId: anchorTarget.itemId,
+              targetSeq: anchorTarget.seq,
+              items: matched,
+            },
+          };
+          order.push(seq);
+          continue;
+        }
         entries[++seq] = {
           seq,
           position: entry.position,
@@ -1194,6 +1247,7 @@ export function buildFeed(
       ) {
         const value = entry.values![0];
         const summaries = value.questions!;
+        const entrySeq = seq + 1;
         const questions = item.questions.map((q, index) => {
           const question: Question = {
             id: q.id,
@@ -1201,7 +1255,14 @@ export function buildFeed(
             question: q.question,
             options: questionOptions(q.options),
           };
-          unsettled.set(q.id, { question, summary: summaries[index], value });
+          unsettled.set(q.id, {
+            question,
+            summary: summaries[index],
+            value,
+            entrySeq,
+            turnId: turn.id,
+            itemId: item.id,
+          });
           return question;
         });
         calls.set(item.id, {

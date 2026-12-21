@@ -1,5 +1,10 @@
 import { selectionAppendix } from "./attachments";
-import type { QuestionOption, ToolRequestUserInputOption, UserInput } from "./protocol";
+import type {
+  QuestionOption,
+  QuestionReplyAnchorItem,
+  ToolRequestUserInputOption,
+  UserInput,
+} from "./protocol";
 
 export type QuestionReply = { id: string } & (
   | { choice: number; note?: string }
@@ -35,6 +40,31 @@ export function questionReplySummary(answers: StoredQuestionReply[]): string {
     return `${answer.id}: ${"skipped" in answer ? "Skipped" : answer.other}`;
   });
   return `Question answer: ${parts.join("; ")}`;
+}
+
+function compactInline(text: string, maxChars: number): string {
+  const single = text.replace(/\s+/g, " ").trim();
+  if (single.length <= maxChars) return single;
+  return single.slice(0, Math.max(1, maxChars - 1)).trimEnd() + "…";
+}
+
+export function questionReplyAnchorLabel(question: string, header?: string): string {
+  const preferred = header?.trim();
+  if (preferred) return compactInline(preferred, 48);
+  return compactInline(question, 48);
+}
+
+export function questionReplyAnchorText(items: QuestionReplyAnchorItem[]): string {
+  const parts = items.map((item) => {
+    const answer = item.skipped
+      ? "Skipped"
+      : item.answer
+        ? compactInline(item.answer, 72)
+        : "Answered";
+    return item.label ? item.label + ": " + answer : answer;
+  });
+  if (items.length <= 1) return parts[0] ?? "";
+  return items.length + " questions · " + parts.join(" · ");
 }
 
 function isReply(value: unknown): value is QuestionReply {

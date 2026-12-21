@@ -83,10 +83,10 @@ func (v *View) RenderConversation(width int) Feed {
 		}
 		// Codex can report consecutive steers as separate user items even
 		// though they form one uninterrupted input in the transcript.
-		if first := v.entries[i]; (first.Agent == "You" || first.Kind == "user") && first.InputGroup != "" {
+		if first := v.entries[i]; (first.Agent == "You" || first.Kind == "user") && first.Kind != "question_reply" && first.InputGroup != "" {
 			for ; j < len(v.entries); j++ {
 				next := v.entries[j]
-				if !v.Visible(next) || (next.Agent != "You" && next.Kind != "user") || next.InputGroup != first.InputGroup {
+				if !v.Visible(next) || (next.Agent != "You" && next.Kind != "user") || next.Kind == "question_reply" || next.InputGroup != first.InputGroup {
 					break
 				}
 				last = j
@@ -314,7 +314,7 @@ func (v *View) RenderConversation(width int) Feed {
 		owner := it.first
 		for row := range run.Lines {
 			start := head
-			if v.entries[it.first].Agent == "You" || v.entries[it.first].Kind == "user" {
+			if (v.entries[it.first].Agent == "You" || v.entries[it.first].Kind == "user") && v.entries[it.first].Kind != "question_reply" {
 				for owner < it.last && run.EntryRows[v.entries[owner+1].Seq] <= row {
 					owner++
 				}
@@ -643,6 +643,15 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 				}
 			}
 		}
+	case entry.Kind == "question_reply":
+		prefix := p.Theme.Accent() + "↩ " + terminalui.Reset + "\x1b[1mAnswered\x1b[22m "
+		suffix := ""
+		if !entry.Observed.IsZero() {
+			suffix = " " + terminalui.Dim + entry.Observed.Local().Format("15:04:05") + terminalui.Undim
+		}
+		avail := max(1, width-ansi.StringWidth(prefix)-ansi.StringWidth(suffix))
+		body := terminalui.Dim + ansi.Truncate(textsanitize.Safe(entry.Text, true), avail, "…") + terminalui.Undim
+		out.add(entry.Question, ansi.Truncate(prefix+body+suffix, width, "…"))
 	case (entry.Agent == "You" || entry.Kind == "user"):
 		for k := first; k <= last; k++ {
 			next := v.entries[k]
@@ -1008,7 +1017,7 @@ func threadHeading(lead, detail string, entry, previous activitypresentation.Ent
 func (v *View) mainReplyQuotes(index int, question uint64) bool {
 	for _, previous := range slices.Backward(v.entries[:index]) {
 		if previous.Seq == question {
-			return previous.Kind == "question_reply"
+			return previous.Kind == "question_reply" && !v.Visible(previous)
 		}
 		if !v.Visible(previous) || previous.Agent == v.conversationSpeaker() && previous.Kind != "text" && previous.Kind != "final" {
 			continue
