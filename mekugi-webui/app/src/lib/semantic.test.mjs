@@ -4276,3 +4276,120 @@ test("send and steer echo until their own native item arrives, even across RPC r
     streams.current = previous;
   }
 });
+
+test("Stream retries thread/resume after thread/closed when server reports thread is closing", async () => {
+  let resumeAttempts = 0;
+  let readAttempts = 0;
+  const machine = fakeMachine({
+    "thread/resume": () => {
+      resumeAttempts++;
+      if (resumeAttempts === 1) {
+        setTimeout(() => {
+          machine.emitNotification({ method: "thread/closed", params: { threadId: "closing-1" } });
+        }, 0);
+        throw new TransportError(
+          "thread closing-1 is closing; retry thread/resume after the thread is closed",
+          "refused",
+        );
+      }
+      return resumedThread("closing-1");
+    },
+    "thread/read": () => {
+      readAttempts++;
+      return { thread: resumedThread("closing-1").thread };
+    },
+  });
+  const stream = new Stream();
+  stream.connect("closing-1", machine);
+  try {
+    await stream.refresh();
+    assert.equal(resumeAttempts, 2);
+    assert.equal(readAttempts, 0);
+    assert.equal(stream.attached, true);
+  } finally {
+    await stream.close();
+  }
+});
+
+test("sendInput re-resumes an idle thread after thread/closed before calling turn/start", async () => {
+  let loaded = true;
+  let resumes = 0;
+  const machine = fakeMachine({
+    "thread/resume": () => {
+      resumes++;
+      loaded = true;
+      return resumedThread("reopen-1");
+    },
+    "turn/start": () => {
+      if (!loaded) throw new TransportError("thread not found: reopen-1", "refused");
+      return { turn: { id: "t-follow" } };
+    },
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("reopen-1", machine);
+  control.connect("reopen-1", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+    assert.equal(resumes, 1);
+    assert.equal(stream.attached, true);
+
+    loaded = false;
+    machine.emitNotification({ method: "thread/closed", params: { threadId: "reopen-1" } });
+    assert.equal(stream.attached, false);
+
+    const err = await control.sendInput("follow up after quit");
+    assert.equal(err, undefined);
+    assert.equal(resumes, 2);
+    assert.equal(stream.attached, true);
+    assert.deepEqual(
+      machine.requests
+        .filter((r) => r.method === "thread/resume" || r.method === "turn/start")
+        .map((r) => r.method),
+      ["thread/resume", "thread/resume", "turn/start"],
+    );
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
+  }
+});
+
+test("sendInput recovers once if turn/start races with unload and returns thread not found", async () => {
+  let resumes = 0;
+  let starts = 0;
+  const clientIds = [];
+  const machine = fakeMachine({
+    "thread/resume": () => {
+      resumes++;
+      return resumedThread("race-1");
+    },
+    "turn/start": (params) => {
+      starts++;
+      clientIds.push(params.clientUserMessageId);
+      if (starts === 1) throw new TransportError("thread not found: race-1", "refused");
+      return { turn: { id: "t-retry" } };
+    },
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("race-1", machine);
+  control.connect("race-1", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+    const err = await control.sendInput("follow up during unload race");
+    assert.equal(err, undefined);
+    assert.equal(resumes, 2);
+    assert.equal(starts, 2);
+    assert.equal(clientIds[0], clientIds[1]);
+    assert.equal(stream.attached, true);
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
+  }
+});

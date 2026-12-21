@@ -962,6 +962,11 @@ export class ThreadControl {
     activeTurn?: string,
     signal?: AbortSignal,
   ) {
+    const stream =
+      streams.current.machine === machine && streams.current.threadId === threadId
+        ? streams.current
+        : undefined;
+    if (stream) await stream.ensureAttached(signal);
     if (draft.shell !== undefined) {
       await machine.request(
         draft.queued ? "thread/queue/shellCommand" : "thread/shellCommand",
@@ -993,10 +998,20 @@ export class ThreadControl {
             await machine.request("turn/steer", params, { signal });
           } else {
             const params: TurnStartParams = common;
-            const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
-              signal,
-            });
-            return turn;
+            try {
+              const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
+                signal,
+              });
+              return turn;
+            } catch (error) {
+              if (!stream || !isThreadNotFound(error)) throw error;
+              stream.markDetached();
+              await stream.ensureAttached(signal);
+              const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
+                signal,
+              });
+              return turn;
+            }
           }
         } catch (error) {
           rollback();
@@ -1541,3 +1556,11 @@ export class ThreadControl {
 }
 
 export const semantic = new ThreadControl();
+
+function isThreadNotFound(err: unknown): boolean {
+  return (
+    err instanceof TransportError &&
+    err.kind === "refused" &&
+    /\bthread not found\b/i.test(err.message)
+  );
+}

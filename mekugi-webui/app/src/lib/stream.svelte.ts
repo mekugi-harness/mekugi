@@ -1665,6 +1665,7 @@ export class Stream {
     return this.#subscribed;
   }
   #maySubscribe = false;
+  #resumeError?: unknown;
   #hydration?: Promise<void>;
   #resumeRequest?: Promise<ThreadResumeResponse>;
   #predecessor?: Promise<void>;
@@ -1844,6 +1845,31 @@ export class Stream {
     }
   }
 
+  markDetached(): void {
+    this.#subscribed = this.#maySubscribe = false;
+  }
+
+  async ensureAttached(signal?: AbortSignal): Promise<void> {
+    if (this.#subscribed) return;
+    if (!this.#id || this.#machine?.connection !== "open") return;
+    if (signal?.aborted) throw new TransportError("Canceled.", "canceled");
+    if (this.#hydration) {
+      await raceAbort(this.#hydration, signal);
+      if (this.#subscribed) return;
+    }
+    if (!this.#id || this.#machine?.connection !== "open") return;
+    await raceAbort(this.refresh(), signal);
+    if (signal?.aborted) throw new TransportError("Canceled.", "canceled");
+    if (!this.#subscribed) {
+      throw (
+        this.#resumeError ??
+        (this.gone
+          ? new TransportError(this.gone.text, "refused", this.gone.status)
+          : new TransportError("thread not found: " + this.#id, "refused"))
+      );
+    }
+  }
+
   async earlier(): Promise<boolean> {
     const id = this.#id;
     const machine = this.#machine;
@@ -1916,7 +1942,8 @@ export class Stream {
       let permissionProfile: string | null | undefined;
       let turnsBackwardsCursor: string | undefined;
       let initialPage: TurnsPage | null | undefined;
-      try {
+      this.#resumeError = undefined;
+      const sendResume = async (): Promise<ThreadResumeResponse> => {
         this.#maySubscribe = true;
         // Client cancellation cannot undo a sent resume. Let eviction wait for
         // the wire result before unsubscribing or letting this ID reopen.
@@ -1926,9 +1953,28 @@ export class Stream {
           initialTurnsPage: recentTurns,
         });
         this.#resumeRequest = request;
-        const resumed = await request.finally(() => {
+        return request.finally(() => {
           if (this.#resumeRequest === request) this.#resumeRequest = undefined;
         });
+      };
+      try {
+        let closedDuringResume = false;
+        const stopCloseWatch = machine.onNotification((n) => {
+          if (n.method === "thread/closed" && n.params.threadId === id) closedDuringResume = true;
+        });
+        let resumed: ThreadResumeResponse;
+        try {
+          try {
+            resumed = await sendResume();
+          } catch (err) {
+            if (signal.aborted || !isThreadClosingForResume(err)) throw err;
+            if (!closedDuringResume) await waitForThreadClosed(machine, id, signal);
+            if (signal.aborted) return;
+            resumed = await sendResume();
+          }
+        } finally {
+          stopCloseWatch();
+        }
         if (signal.aborted) return;
         this.#subscribed = true;
         thread = resumed.thread;
@@ -1940,6 +1986,8 @@ export class Stream {
         initialPage = resumed.initialTurnsPage;
       } catch (err) {
         if (signal.aborted) return;
+        this.#maySubscribe = false;
+        this.#resumeError = err;
         if (err instanceof TransportError && (err.status === 404 || err.status === 410)) {
           this.gone = { status: err.status, text: err.message };
           return;
@@ -3477,3 +3525,43 @@ export class ThreadStreams {
 }
 
 export const streams = new ThreadStreams();
+
+const resumeCloseWaitMs = 1500;
+
+function isThreadClosingForResume(err: unknown): boolean {
+  return (
+    err instanceof TransportError &&
+    err.kind === "refused" &&
+    /\bis closing;\s*retry thread\/resume\b/i.test(err.message)
+  );
+}
+
+function waitForThreadClosed(machine: Machine, id: string, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const stop = machine.onNotification((n) => {
+      if (n.method === "thread/closed" && n.params.threadId === id) finish();
+    });
+    const timer = setTimeout(finish, resumeCloseWaitMs);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new TransportError("Canceled.", "canceled"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new TransportError("Canceled.", "canceled"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}

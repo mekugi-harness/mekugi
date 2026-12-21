@@ -76,7 +76,7 @@
   } = $props();
 
   const stream = $derived(streams.current);
-  const attached = $derived(
+  const bound = $derived(
     semantic.machine === machine &&
       semantic.threadId === thread &&
       stream.machine === machine &&
@@ -160,7 +160,7 @@
       fileRequest ||
       target !== thread ||
       stream.session?.thread !== target ||
-      !attached ||
+      !bound ||
       semantic.connection !== "open" ||
       semantic.awaitingHookReview ||
       unavailable
@@ -186,7 +186,7 @@
   });
 
   const disabled = $derived(
-    !attached ||
+    !bound ||
       semantic.taking === editor ||
       !!unavailable ||
       sending ||
@@ -309,7 +309,7 @@
     replace = false,
     onStarted?: InitialInput["onstarted"],
   ) {
-    if (controller || fileRequest || tray?.checkingPath() || !attached) return;
+    if (controller || fileRequest || tray?.checkingPath() || !bound) return;
     let bodyText = text;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
