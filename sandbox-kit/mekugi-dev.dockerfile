@@ -20,7 +20,6 @@ ARG BUN_VERSION=1.4.4
 ARG JUST_VERSION=1.51.0
 ARG GOLANGCI_LINT_VERSION=2.14.0
 ARG DEADCODE_VERSION=0.51.0
-ARG SCCACHE_VERSION=0.19.0
 ARG NEXTEST_VERSION=0.9.152
 ARG UV_VERSION=0.13.10
 
@@ -116,7 +115,7 @@ RUN set -eux; \
     rm -rf /tmp/bun /tmp/bun.zip; \
     /usr/local/bin/bun --version | grep -q "${BUN_VERSION}"
 
-# 5. Just, golangci-lint, sccache, cargo-nextest, and uv (pinned multi-arch binaries).
+# 5. Just, golangci-lint, cargo-nextest, and uv (pinned multi-arch binaries).
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) rust_triple="x86_64-unknown-linux-musl"; gnu_triple="x86_64-unknown-linux-gnu"; goarch="amd64" ;; \
@@ -129,9 +128,6 @@ RUN set -eux; \
     curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${goarch}.tar.gz" \
       | tar -xz -C /usr/local/bin --strip-components=1 "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${goarch}/golangci-lint"; \
     /usr/local/bin/golangci-lint version | grep -q "${GOLANGCI_LINT_VERSION}"; \
-    curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${rust_triple}.tar.gz" \
-      | tar -xz -C /usr/local/bin --strip-components=1 "sccache-v${SCCACHE_VERSION}-${rust_triple}/sccache"; \
-    /usr/local/bin/sccache --version | grep -q "${SCCACHE_VERSION}"; \
     curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${gnu_triple}.tar.gz" \
       | tar -xz -C /usr/local/bin cargo-nextest; \
     /usr/local/bin/cargo-nextest --version | grep -q "${NEXTEST_VERSION}"; \
@@ -153,7 +149,6 @@ mkdir -p \
   /home/agent/.local/bin \
   /home/agent/.local/state \
   /home/agent/.config \
-  /home/agent/.cache/sccache \
   /home/agent/.cache/uv \
   /home/agent/.bun/install/cache \
   /home/agent/go/bin \
@@ -193,9 +188,6 @@ ENV HOME=/home/agent \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     RUST_MIN_STACK=8388608 \
-    RUSTC_WRAPPER=sccache \
-    SCCACHE_ALLOW_INCREMENTAL=1 \
-    SCCACHE_DIR=/home/agent/.cache/sccache \
     NO_PROXY="localhost,127.0.0.1,::1,172.17.0.0/16" \
     no_proxy="localhost,127.0.0.1,::1,172.17.0.0/16" \
     BASH_ENV=/etc/sandbox-persistent.sh \
