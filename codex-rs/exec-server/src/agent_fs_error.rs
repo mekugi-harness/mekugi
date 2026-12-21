@@ -108,6 +108,9 @@ impl Failure {
         if let Some(dest) = &call.dest {
             message.push_str(&format!(" -> '{dest}'"));
         }
+        if call.syscall == "rename" && code == "EXDEV" {
+            message.push_str(" (use fs.copyFile + fs.rm across mounts)");
+        }
         let directory = call.syscall == "rm" && self.source.kind() == io::ErrorKind::IsADirectory;
         AgentFsError {
             code: if directory { "ERR_FS_EISDIR" } else { code }.to_owned(),
@@ -226,4 +229,26 @@ fn system_error(error: &io::Error) -> Option<(i32, &'static str, &'static str)> 
         Kind::Unsupported => (-4049, "ENOTSUP", "operation not supported on socket"),
         _ => return None,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::agent_fs_syscall_error;
+
+    #[test]
+    fn exdev_rename_includes_cross_mount_hint() {
+        let err = agent_fs_syscall_error(libc::EXDEV, "rename", Some("a"), Some("/tmp/a"));
+        assert_eq!(err.code, "EXDEV");
+        assert_eq!(err.syscall.as_deref(), Some("rename"));
+        assert_eq!(
+            err.message,
+            "EXDEV: cross-device link not permitted, rename 'a' -> '/tmp/a' (use fs.copyFile + fs.rm across mounts)"
+        );
+
+        let non_rename = agent_fs_syscall_error(libc::EXDEV, "link", Some("a"), Some("/tmp/a"));
+        assert_eq!(
+            non_rename.message,
+            "EXDEV: cross-device link not permitted, link 'a' -> '/tmp/a'"
+        );
+    }
 }
