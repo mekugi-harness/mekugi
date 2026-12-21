@@ -7,7 +7,6 @@
   import { hub } from "./hub.svelte";
   import { projectLabels, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
-  import NewThreadMenu from "./NewThreadMenu.svelte";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
@@ -98,16 +97,15 @@
         />
       </div>
     </div>
-    {#if hub.allMachines}
-      <NewThreadMenu railClass="{row} navigation-row min-h-9 text-body text-ink" {onnavigate} />
-    {:else if machine?.connection === "open"}
+    {#if hub.allMachines || machine?.connection === "open"}
       <button
         type="button"
         class="{row} navigation-row min-h-9 text-body text-(--mk-ink)"
         aria-current={view.newThread ? "page" : undefined}
-        title="New thread on {machine.label}"
+        title={machine ? `New thread on ${machine.label}` : "New thread"}
         onclick={() => {
-          compose(machine.id);
+          if (hub.allMachines) hub.composeFromFleet();
+          else if (machine) compose(machine.id);
           onnavigate();
         }}
       >

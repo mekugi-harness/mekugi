@@ -35,6 +35,9 @@
   let firstInput = $state.raw<{ machine: string; input: InitialInput }>();
 
   const machine = $derived(hub.selected);
+  $effect(() => {
+    if (machine) hub.rememberMachine(machine.id);
+  });
   const thread = $derived(view.session);
   function manage(trigger: HTMLElement, focus?: Machine) {
     openSettings("Machines", focus, trigger);

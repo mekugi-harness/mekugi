@@ -34,6 +34,7 @@ type ListingChange =
   | Listed
   | Partial<Pick<Listed, "title" | "description" | "status" | "waiting" | "updated">>
   | null;
+const lastMachineKey = "mekugi.last-machine.v1";
 const storagePrefix = "mekugi.machine.v1:";
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
@@ -661,11 +662,13 @@ export class Machine {
 class Hub {
   machines = $state.raw<Machine[]>([]);
   storageError = $state<string>();
+  #lastMachine?: string;
   #restoreError?: string;
   #failedWrites = new Set<string>();
 
   constructor() {
     try {
+      this.#lastMachine = localStorage.getItem(lastMachineKey) ?? undefined;
       for (let index = 0; index < localStorage.length; index++) {
         const key = localStorage.key(index);
         if (!key?.startsWith(storagePrefix)) continue;
@@ -716,6 +719,29 @@ class Hub {
 
   get selected(): Machine | undefined {
     return this.machines.find((machine) => machine.id === view.machine);
+  }
+
+  rememberMachine(id: string): void {
+    if (id === this.#lastMachine) return;
+    this.#lastMachine = id;
+    try {
+      localStorage.setItem(lastMachineKey, id);
+    } catch {
+      // Keep the selection for this tab when storage is unavailable.
+    }
+  }
+
+  composeFromFleet(): void {
+    const target =
+      this.selected ??
+      this.machines.find((m) => m.id === this.#lastMachine) ??
+      this.machines.find((m) => m.connection === "open") ??
+      this.machines[0];
+    if (!target) return;
+    const workspace = view.workspace;
+    compose(target.id, true);
+    if (workspace && target.sessions?.some((s) => s.workspace === workspace))
+      view.workspace = workspace;
   }
 
   get allMachines(): boolean {

@@ -4,7 +4,6 @@
   import { hub, type Machine } from "./hub.svelte";
   import { activity, activityCounts, matchesWorkspace, threadName } from "./listings";
   import Path from "./Path.svelte";
-  import NewThreadMenu from "./NewThreadMenu.svelte";
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
@@ -110,7 +109,9 @@
           </p>{/if}
       </div>
       {#if !machine}
-        <NewThreadMenu />
+        <Button variant="primary" icon="plus" size="lg" onclick={() => hub.composeFromFleet()}
+          >New<span class="max-sm:sr-only"> thread</span></Button
+        >
       {:else if machine.connection === "open"}
         <Button
           variant="quiet"

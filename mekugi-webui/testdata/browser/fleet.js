@@ -158,6 +158,17 @@ async (page) => {
   await thread("Check migration").waitFor();
   await thread("Build Linux").waitFor();
   await assertList([...threads[1], ...threads[0]]);
+  await button("New thread", nav).click();
+  await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Archive" }).waitFor();
+  check(await button("Start thread").isDisabled(), "Offline draft allowed submission");
+  await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Archive" }).click();
+  await page.getByRole("option", { name: /^Runner/ }).click();
+  await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Runner" }).waitFor();
+  await machineMenu.click();
+  await target("All machines 3").click();
+  await page.clock.runFor(50);
+  await button("New thread", workbench).click();
+  await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Runner" }).waitFor();
   await open(0);
   await thread("Check migration").waitFor();
   const snapshots = [];

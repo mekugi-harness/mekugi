@@ -111,9 +111,10 @@ to return to its workbench. **Ctrl+K** (**Cmd+K** on Mac) searches machines,
 threads and actions. On a phone, open the sidebar to switch machines.
 If a link names a machine this browser doesn’t have, choose a machine explicitly.
 
-**New thread** starts one from its first message. Check the target above the
-composer before sending. Workspaces, models and attachment paths belong to
-that machine. Unsent drafts stay on their original machine and thread in this
+**New thread** opens a draft on the last selected machine, even if it is
+offline. Change the machine above the composer before sending.
+Workspaces, models and attachment paths belong to that machine.
+Unsent drafts stay on their original machine and thread in this
 tab until you reload or close it.
 Use **+** beside the draft to attach files or host paths, open presets or
 start a shell command. Attachments keep their order, with up to 32 MiB of

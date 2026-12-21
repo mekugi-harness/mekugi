@@ -37,9 +37,18 @@ export const Offline: Story = {
 export const Skills: Story = {
   args: { draft: "$rev" },
   async play({ canvas, userEvent }) {
-    const skill = await canvas.findByRole("option", { name: /review/ });
+    const skill = await canvas.findByRole("option", { name: /^\$review/ });
     await userEvent.click(skill);
     await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue("$review ");
+  },
+};
+export const LongDescription: Story = {
+  args: { draft: "$auth" },
+  async play({ canvas }) {
+    const option = await canvas.findByRole("option", { name: /authoring-skill/ });
+    const [name, description] = [...option.children].map((node) => node.getBoundingClientRect());
+    await expect(name.right <= description.left || name.bottom <= description.top).toBe(true);
+    await expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
   },
 };
 export const Files: Story = {

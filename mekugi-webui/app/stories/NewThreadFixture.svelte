@@ -32,7 +32,18 @@
       if (method === "skills/list" && (params as { cwds: string[] }).cwds[0] === workspace)
         return {
           data: [
-            { skills: [{ name: "review", enabled: true, path: workspace + "/review/SKILL.md" }] },
+            {
+              skills: [
+                { name: "review", enabled: true, path: workspace + "/review/SKILL.md" },
+                {
+                  name: "authoring-skill",
+                  enabled: true,
+                  path: workspace + "/authoring-skill/SKILL.md",
+                  description:
+                    "Author, create, update, review, or rename agent skills from any project, including registration and public projection.",
+                },
+              ],
+            },
           ],
         } as T;
       if (

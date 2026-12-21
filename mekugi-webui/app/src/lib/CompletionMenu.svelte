@@ -396,7 +396,7 @@
           ? "Skills and presets"
           : "Skills"
         : "Slash commands"}
-    class="mb-1.5 max-h-56 overflow-y-auto rounded-card border border-border bg-surface p-1 shadow-sm"
+    class="@container mb-1.5 min-w-0 max-h-56 overflow-y-auto rounded-card border border-border bg-surface p-1 shadow-sm"
   >
     {#each menuMatches as cmd, i (cmd.preset !== undefined ? `preset:${cmd.preset}` : (cmd.skill?.path ?? cmd.name))}
       <button
@@ -404,7 +404,7 @@
         role="option"
         aria-selected={i === menuIndex}
         class={[
-          "flex w-full items-baseline justify-between gap-3 rounded-control px-2.5 py-1.5 text-left text-small",
+          "flex w-full min-w-0 flex-col gap-0.5 @sm:flex-row @sm:items-baseline @sm:gap-3 rounded-control px-2.5 py-1.5 text-left text-small",
           i === menuIndex ? "bg-active text-ink" : "text-ink hover:bg-hover",
         ]}
         onmousedown={(e) => {
@@ -412,10 +412,17 @@
         }}
         onclick={() => pickCompletion(cmd)}
       >
-        <span class="min-w-0 font-mono font-medium"
+        <span
+          class={[
+            "min-w-0 max-w-full font-mono font-medium wrap-anywhere",
+            cmd.description && "@sm:w-2/5 @sm:shrink-0",
+          ]}
           >{#if cmd.path}<Path path={cmd.path} />{:else}{cmd.display ?? cmd.name}{/if}</span
         >
-        <span class="truncate text-muted">{cmd.description}</span>
+        {#if cmd.description}<span
+            class="min-w-0 max-w-full truncate text-muted @sm:flex-1"
+            title={cmd.description}>{cmd.description}</span
+          >{/if}
       </button>
     {/each}
   </div>
