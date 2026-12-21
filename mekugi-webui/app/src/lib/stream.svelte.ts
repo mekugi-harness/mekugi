@@ -479,6 +479,20 @@ export function itemToEntry(
           text: typeof item.output === "string" ? item.output : "",
         };
       }
+      if (
+        item.namespace === "functions" &&
+        item.name === "image" &&
+        item.id.startsWith("code-mode-image:") &&
+        typeof item.output === "string" &&
+        /^[0-9a-f]{64}$/.test(item.output)
+      ) {
+        return {
+          ...base,
+          kind: "tool",
+          images: [item.output],
+          values: [{ kind: "read", verb: "View", label: "Image" }],
+        };
+      }
       // Other function outputs are model context, except the canonical exec diagnostic.
       if (
         item.namespace !== "functions" ||
@@ -3266,6 +3280,21 @@ export class Stream {
       "content",
       { thread: id, body: { thread: id, turnId: ref.turnId, itemId: ref.itemId } },
       { signal: lifetime },
+    );
+  }
+
+  async markdownImage(
+    path: string,
+    itemId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    const machine = this.#machine;
+    const thread = this.#id;
+    if (!machine || !thread) throw new Error("The image's machine is disconnected.");
+    return machine.resource<Blob>(
+      "attachment-image",
+      { thread, body: { path, itemId, markdown: true } },
+      { signal: AbortSignal.any([signal, this.#requests.signal]) },
     );
   }
 

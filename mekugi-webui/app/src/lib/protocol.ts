@@ -209,6 +209,8 @@ export type AttachmentImageResourceRequest = {
     path: string;
     workspace?: string;
     probe?: boolean;
+    markdown?: boolean;
+    itemId?: string;
   };
 };
 

@@ -2,6 +2,7 @@
   import { getContext, mount, unmount } from "svelte";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
+  import MarkdownImage from "./MarkdownImage.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
   import { highlightWithin } from "./highlight";
   import { block, inline as renderInline, userBlock } from "./markdown";
@@ -10,6 +11,8 @@
   // class since no template declares its elements.
   let {
     text,
+    itemId,
+    streaming = false,
     quiet = false,
     inline = false,
     breaks = false,
@@ -19,6 +22,8 @@
     context,
   }: {
     text: string;
+    itemId?: string;
+    streaming?: boolean;
     quiet?: boolean;
     inline?: boolean;
     breaks?: boolean;
@@ -36,6 +41,29 @@
   );
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
   let linkError = $state<string>();
+  let selectedImage = $state<{ path: string; trigger: HTMLElement }>();
+  function closeImage() {
+    selectedImage?.trigger.focus({ preventScroll: true });
+    selectedImage = undefined;
+  }
+  const images =
+    (rendered: string, id: string | undefined, pending: boolean) => (node: HTMLElement) => {
+      if (pending || !rendered.includes("data-markdown-image")) return;
+      const mounted = [...node.querySelectorAll<HTMLElement>("[data-markdown-image]")].map(
+        (target) => {
+          const source = target.dataset.markdownImage!;
+          const label = target.dataset.alt || source;
+          target.replaceChildren();
+          return mount(MarkdownImage, {
+            target,
+            props: { source, label, itemId: id, linked: !!target.closest("a") },
+          });
+        },
+      );
+      return () => {
+        for (const component of mounted) void unmount(component);
+      };
+    };
   // Fenced code names its language as a language-NAME class.
   const language = (code: Element) => /language-(\S+)/.exec(code.className)?.[1];
   const fences = (rendered: string) => (node: HTMLElement) => {
@@ -125,6 +153,11 @@
     if (!value) return;
     event.preventDefault();
     const link = parseDetailLink(value);
+    if (link?.kind === "file" && !link.range && /\.(?:png|jpe?g|gif|webp)$/i.test(link.path)) {
+      linkError = undefined;
+      selectedImage = { path: link.path, trigger: target };
+      return;
+    }
     if (link && openDetails) {
       linkError = undefined;
       openDetails(link);
@@ -145,7 +178,12 @@
 </script>
 
 {#if inline}
-  <span class={["prose-inline", quiet && "text-muted"]} {@attach candidates(html)} {@attach links}>
+  <span
+    class={["prose-inline", quiet && "text-muted"]}
+    {@attach images(html, itemId, streaming)}
+    {@attach candidates(html)}
+    {@attach links}
+  >
     {@html html}
   </span>
   {#if linkError}<span class="ml-2 text-small text-negative" role="alert">{linkError}</span>{/if}
@@ -153,10 +191,22 @@
   <div
     class={["prose", quiet && "text-muted"]}
     {@attach fences(html)}
+    {@attach images(html, itemId, streaming)}
     {@attach candidates(html)}
     {@attach links}
   >
     {@html html}
   </div>
   {#if linkError}<p class="mt-2 text-small text-negative" role="alert">{linkError}</p>{/if}
+{/if}
+
+{#if selectedImage}
+  {#key selectedImage}
+    <MarkdownImage
+      source={encodeURI(selectedImage.path)}
+      label={selectedImage.path}
+      {itemId}
+      onclose={closeImage}
+    />
+  {/key}
 {/if}

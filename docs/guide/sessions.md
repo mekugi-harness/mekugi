@@ -117,6 +117,19 @@ from **Context compacted** in the transcript. See the
 Codex startup still reads a caller-configured `experimental_compact_prompt_file` even though native
 reset ignores it).
 
+## Images in messages
+
+In the browser, Markdown images appear inline. Select a local screenshot
+or a link to a PNG, JPEG, GIF or WebP file to open the image viewer.
+Links to files in the session's `SESSION_TMP` directory work alongside
+workspace links.
+
+When a message arrives, the execution machine can fetch public HTTP(S)
+images and save verified copies with the session. Selecting a remote
+image opens its original URL. Reopening a conversation uses saved copies
+without contacting the image host. An older local image can still open
+if the file exists. A missing remote copy leaves the link available.
+
 ## Figures and reports
 
 Ask for a report when you want a conclusion beside the evidence. For

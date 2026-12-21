@@ -1,12 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { Stream, streams } from "../src/lib/stream.svelte";
+  import Markdown from "../src/lib/Markdown.svelte";
   import UserImage from "../src/lib/UserImage.svelte";
 
   let {
     state: imageState,
+    markdown,
     small = false,
-  }: { state: "ready" | "loading" | "missing" | "invalid"; small?: boolean } = $props();
+  }: {
+    state: "ready" | "loading" | "missing" | "invalid";
+    small?: boolean;
+    markdown?: string;
+  } = $props();
   const stream = new Stream();
   let mounted = $state(false);
   const preview = document.createElement("canvas");
@@ -31,6 +37,10 @@
     if (imageState === "invalid") return new Blob(["invalid image fixture"], { type: "image/png" });
     return png;
   };
+  stream.markdownImage = async (path) => {
+    if (path.endsWith("missing.png")) throw new Error("Unavailable");
+    return png;
+  };
   onMount(() => {
     const previous = streams.current;
     streams.current = stream;
@@ -43,12 +53,16 @@
 
 <div class="p-4">
   {#if mounted}
-    {#key imageState}<UserImage
-        entry={{ itemId: "image-fixture" }}
-        image="synthetic-fixture.png"
-        index={0}
-        label="Attached image preview"
-        {small}
-      />{/key}
+    {#if markdown}
+      <Markdown text={markdown} itemId="screenshot-reply" />
+    {:else}
+      {#key imageState}<UserImage
+          entry={{ itemId: "image-fixture" }}
+          image="synthetic-fixture.png"
+          index={0}
+          label="Attached image preview"
+          {small}
+        />{/key}
+    {/if}
   {/if}
 </div>

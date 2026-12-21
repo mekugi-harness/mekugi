@@ -80,7 +80,8 @@ test("untrusted links and images never execute or fetch automatically", () => {
   );
   assert.doesNotMatch(html, /<script>|<img|href="javascript:|data-file-link="#heading"/);
   assert.match(html, /&lt;script&gt;/);
-  assert.match(html, /Image: Remote<\/a>/);
+  assert.match(html, /data-markdown-image="https:\/\/example.com\/image.png" data-alt="Remote"/);
+  assert.doesNotMatch(html, /src="https:/);
 });
 
 test("reply sections retain original-document reference links", () => {

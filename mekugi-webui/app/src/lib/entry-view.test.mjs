@@ -837,6 +837,20 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     "t1",
   );
   assert.equal(isView(img), true);
+  const receipt = {
+    type: "functionCallOutput",
+    id: "code-mode-image:call-1:0",
+    namespace: "functions",
+    name: "image",
+    output: "ab".repeat(32),
+  };
+  const inlineImage = itemToEntry(receipt, 1, 1, "turn");
+  assert.equal(isView(inlineImage), true);
+  assert.deepEqual(inlineImage.images, [receipt.output]);
+  assert.equal(
+    itemToEntry({ ...receipt, output: "https://example.com/image.png" }, 1, 1, "turn"),
+    undefined,
+  );
   const generated = itemToEntry(
     { id: "gen", type: "imageGeneration", status: "completed", result: "cGl4ZWxz" },
     5,

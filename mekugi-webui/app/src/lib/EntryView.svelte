@@ -369,6 +369,8 @@
           <Message.Content class="document text-base leading-[1.5625]"
             ><Markdown
               text={entry.text ?? ""}
+              itemId={entry.itemId}
+              streaming={entry.running}
               codeHeaders={!activeTurn && !entry.running}
             /></Message.Content
           >

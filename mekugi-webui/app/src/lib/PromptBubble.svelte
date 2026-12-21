@@ -24,7 +24,7 @@
                 {index}
               />{/each}
           </div>{/if}
-        <Markdown text={entry.text ?? ""} spans={entry.spans} userMessage />
+        <Markdown text={entry.text ?? ""} spans={entry.spans} itemId={entry.itemId} userMessage />
       </Bubble.Content>
     </Bubble.Root>
   </Message.Content>

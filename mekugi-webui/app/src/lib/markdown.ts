@@ -128,13 +128,13 @@ function createMarkdown(breaks: boolean) {
   instance.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n';
   instance.renderer.rules.table_close = () => "</table></div>\n";
 
-  // Images become links, so opening a recording never fetches from the hosts it names.
+  // Leave the URL inert. Markdown.svelte requests validated bytes from the
+  // current machine, never directly from a host named by transcript text.
   instance.renderer.rules.image = (tokens, i) => {
     const src = String(tokens[i].attrGet("src") ?? "");
     const alt = instance.utils.escapeHtml(tokens[i].content || src);
-    return web.test(src)
-      ? `<a href="${instance.utils.escapeHtml(src)}" target="_blank" rel="noopener noreferrer">Image: ${alt}</a>`
-      : `<span class="file-link" title="${instance.utils.escapeHtml(src)}">Image: ${alt}</span>`;
+    if (!src || (!local(src) && !/^https?:\/\//i.test(src))) return alt;
+    return `<span data-markdown-image="${instance.utils.escapeHtml(src)}" data-alt="${alt}">${alt}</span>`;
   };
 
   return instance;

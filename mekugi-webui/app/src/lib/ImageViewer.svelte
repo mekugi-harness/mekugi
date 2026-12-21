@@ -1,7 +1,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import * as Dialog from "./ui/dialog";
-  let { url, label, children }: { url: string; label: string; children: Snippet } = $props();
+  let {
+    url,
+    label,
+    children,
+    onclose,
+  }: { url: string; label: string; children?: Snippet; onclose?: () => void } = $props();
+  let open = $state(false);
+  $effect(() => {
+    if (!children) open = true;
+  });
   let scale = $state(1);
   let x = $state(0);
   let y = $state(0);
@@ -115,14 +124,21 @@
   }
 </script>
 
-<Dialog.Root>
-  <Dialog.Trigger
-    class="block max-w-full cursor-zoom-in rounded-control focus-visible:ring-2 focus-visible:ring-ring"
-    aria-label={`Open ${label}`}
-    title={label}
-  >
-    {@render children()}
-  </Dialog.Trigger>
+<Dialog.Root
+  bind:open
+  onOpenChangeComplete={(value) => {
+    if (!value) onclose?.();
+  }}
+>
+  {#if children}
+    <Dialog.Trigger
+      class="block max-w-full cursor-zoom-in rounded-control focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={`Open ${label}`}
+      title={label}
+    >
+      {@render children()}
+    </Dialog.Trigger>
+  {/if}
   <Dialog.Content
     aria-describedby={undefined}
     class="w-fit min-w-[min(16rem,96vw)] max-w-[96vw] bg-surface p-1 pt-11 max-sm:top-1/2 max-sm:bottom-auto max-sm:left-1/2 max-sm:w-fit max-sm:max-w-[96vw] max-sm:-translate-x-1/2 max-sm:-translate-y-1/2 max-sm:rounded-xl max-sm:pb-1"

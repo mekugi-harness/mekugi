@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import CoverageImageFixture from "./CoverageImageFixture.svelte";
 
 const meta = {
@@ -48,5 +48,51 @@ export const ImageCannotDecode: Story = {
   args: { state: "invalid" },
   async play({ canvas }) {
     await expect(await canvas.findByText("Image could not be decoded.")).toBeVisible();
+  },
+};
+
+const scratch = "/tmp/mekugi-session-example";
+export const TranscriptScreenshots: Story = {
+  args: {
+    markdown: [
+      "### HiDPIVsLegacy",
+      `![HiDPI versus legacy](${scratch}/hidpi-vs-legacy.png)`,
+      "### NativeHiDPI",
+      `![Native HiDPI preview](${scratch}/native-hidpi.png)`,
+      "### ComposerNativeThumbnails",
+      `![Composer thumbnails](${scratch}/composer-thumbnails.png)`,
+      `[Open screenshot](${scratch}/native-hidpi.png)`,
+      "![Original](https://example.com/picture.png?a=1&b=2)",
+      "![Expired](missing.png)",
+    ].join("\n\n"),
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    for (const name of [
+      "HiDPI versus legacy",
+      "Native HiDPI preview",
+      "Composer thumbnails",
+      "Original",
+    ]) {
+      const image = await canvas.findByRole("img", { name });
+      await (image as HTMLImageElement).decode();
+      await expect(image).toBeVisible();
+      await expect(image.getAttribute("src")).toMatch(/^blob:/);
+    }
+    await expect(canvas.getByRole("link", { name: "Original" })).toHaveAttribute(
+      "href",
+      "https://example.com/picture.png?a=1&b=2",
+    );
+    await expect(await canvas.findByText("Image unavailable · Expired")).toBeVisible();
+    const page = within(canvasElement.ownerDocument.body);
+    for (const trigger of [
+      canvas.getByRole("button", { name: "Open Native HiDPI preview" }),
+      canvas.getByRole("link", { name: "Open screenshot" }),
+    ]) {
+      await userEvent.click(trigger);
+      await expect(await page.findByRole("dialog")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(page.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(trigger).toHaveFocus());
+    }
   },
 };
