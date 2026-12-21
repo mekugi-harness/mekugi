@@ -472,7 +472,7 @@ func TestJustSchemaRecipeDenoise(t *testing.T) {
 	}
 	bin := t.TempDir()
 	cargo := filepath.Join(bin, "cargo")
-	writeWorkspaceSource(t, cargo, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n")
+	writeWorkspaceSource(t, cargo, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
 	if err := os.Chmod(cargo, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -492,8 +492,10 @@ func TestJustSchemaRecipeDenoise(t *testing.T) {
 				if err != nil {
 					t.Fatalf("just %s failed: %v\n%s", recipe, err, output)
 				}
-				hasQuiet := bytes.Contains(output, []byte("run -q -p "))
-				if hasQuiet != tc.wantFlag {
+				if !bytes.HasPrefix(output, []byte("run\n")) || !bytes.Contains(output, []byte("\n--profile\ndev-small\n")) {
+					t.Fatalf("just %s: expected cargo run with dev-small, got %q", recipe, output)
+				}
+				if bytes.Contains(output, []byte("\n-q\n")) != tc.wantFlag {
 					t.Fatalf("just %s (RTK=%q): got %q, want -q=%v", recipe, tc.rtk, output, tc.wantFlag)
 				}
 			})

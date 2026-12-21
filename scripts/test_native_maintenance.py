@@ -38,10 +38,13 @@ class NativeMaintenanceTests(unittest.TestCase):
                     module.main()
                     run.assert_called_once()
                     command = run.call_args.args[0]
+                    self.assertEqual(command[:2], ["cargo", "test"])
+                    flags = command[2 : command.index("--")]
+                    self.assertEqual(flags[flags.index("--profile") + 1], "dev-small")
                     self.assertEqual(
-                        command[:5],
-                        ["cargo", "test", "-p", "codex-app-server-protocol", "--lib"],
+                        flags[flags.index("-p") + 1], "codex-app-server-protocol"
                     )
+                    self.assertIn("--lib", flags)
                     self.assertEqual(run.call_args.kwargs["env"]["OPENSSL_STATIC"], "1")
 
     def test_schema_generation_compacts_passing_output_and_preserves_failures(self):
