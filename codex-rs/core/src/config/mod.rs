@@ -266,7 +266,7 @@ pub(crate) const DEFAULT_AGENT_MAX_DEPTH: i32 = 1;
 const LOCAL_DEV_BUILD_VERSION: &str = "0.0.0";
 
 pub const CONFIG_TOML_FILE: &str = "config.toml";
-const CONFIG_PROFILE_V2_SUFFIX: &str = ".config.toml";
+pub const CONFIG_PROFILE_V2_SUFFIX: &str = ".config.toml";
 
 fn resolve_sqlite_home_env(resolved_cwd: &Path) -> Option<AbsolutePathBuf> {
     let raw = std::env::var(codex_state::SQLITE_HOME_ENV).ok()?;

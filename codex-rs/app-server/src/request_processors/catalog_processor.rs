@@ -179,31 +179,50 @@ impl CatalogRequestProcessor {
         &self,
         params: ModelListParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let (active_config, active_models_manager) = if let Some(id) = &params.thread_id {
-            let thread = lookup_loaded_thread(&self.thread_manager, id).await?;
-            (thread.config().await, thread.models_manager())
-        } else {
-            self.model_catalog
-                .current()
+        if params.profile.is_some()
+            && (params.thread_id.is_some() || params.model_provider.is_some())
+        {
+            return Err(invalid_request(
+                "profile cannot be combined with threadId or modelProvider",
+            ));
+        }
+        let (config, manager) = if let Some(profile) = &params.profile {
+            let config = self
+                .config_manager
+                .load_profile_config(profile)
                 .await
-                .map_err(|err| config_load_error(&err))?
-        };
-        let (config, models_manager) = match params.model_provider.as_deref() {
-            None => (active_config, active_models_manager),
-            Some(provider_id) => {
-                if provider_id == active_config.model_provider_id {
-                    (active_config, active_models_manager)
-                } else {
-                    let config = config_for_provider(&active_config, provider_id)?;
-                    // Temporary catalogs must not replace the active provider's disk cache.
-                    let manager = self.thread_manager.temporary_models_manager_for_config(
-                        &config,
-                        &codex_models_manager::manager::ModelCatalogSettings::default(),
-                    );
-                    (config, manager)
+                .map_err(|err| config_load_error(&err))?;
+            if let Some(family) = &config.family {
+                family
+                    .initialize_credentials(&config)
+                    .await
+                    .map_err(|err| config_load_error(&err))?;
+            }
+            (Arc::new(config), None)
+        } else {
+            let (config, manager) = if let Some(id) = &params.thread_id {
+                let thread = lookup_loaded_thread(&self.thread_manager, id).await?;
+                (thread.config().await, thread.models_manager())
+            } else {
+                self.model_catalog
+                    .current()
+                    .await
+                    .map_err(|err| config_load_error(&err))?
+            };
+            match params.model_provider.as_deref() {
+                Some(id) if id != config.model_provider_id => {
+                    (config_for_provider(&config, id)?, None)
                 }
+                _ => (config, Some(manager)),
             }
         };
+        // Temporary catalogs must not replace the active provider's disk cache.
+        let models_manager = manager.unwrap_or_else(|| {
+            self.thread_manager.temporary_models_manager_for_config(
+                &config,
+                &codex_models_manager::manager::ModelCatalogSettings::default(),
+            )
+        });
         // Gate the same provider used by the catalog, including when its model cache is warm.
         // Resolving credentials may refresh them, but explicit host policy prevents browser login.
         if let Some(gateway) = codex_model_provider::create_model_provider(
@@ -219,7 +238,7 @@ impl CatalogRequestProcessor {
                 .await
                 .map_err(|err| config_load_error(&err))?;
             if let Err(error) = gateway.resolve_access_token().await {
-                if params.thread_id.is_some() {
+                if params.thread_id.is_some() || params.profile.is_some() {
                     return Err(invalid_request(error.to_string()));
                 }
                 let current = self
@@ -261,6 +280,18 @@ impl CatalogRequestProcessor {
         self.permission_profile_list_response(params)
             .await
             .map(|response| Some(response.into()))
+    }
+
+    pub(crate) async fn profile_list(
+        &self,
+        _params: ProfileListParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let data = self
+            .config_manager
+            .list_profiles()
+            .await
+            .map_err(|err| config_load_error(&err))?;
+        Ok(Some(ProfileListResponse { data }.into()))
     }
 
     pub(crate) async fn mock_experimental_method(
@@ -307,9 +338,11 @@ impl CatalogRequestProcessor {
             limit,
             cursor,
             include_hidden,
+            profile,
             model_provider: _,
             thread_id: _,
         } = params;
+        let configured_profile_model = profile.as_ref().and_then(|_| config.model.clone());
         let presets = self
             .model_catalog
             .list_models_from_snapshot(
@@ -319,7 +352,13 @@ impl CatalogRequestProcessor {
             )
             .await
             .map_err(|err| config_load_error(&err))?;
-        let models = supported_models(presets, include_hidden.unwrap_or(false));
+        let mut models = supported_models(presets, include_hidden.unwrap_or(false));
+        // An unlisted custom model must survive startup via the profile's own default.
+        if let Some(profile_model) = configured_profile_model.as_deref() {
+            for item in &mut models {
+                item.is_default = item.id == profile_model || item.model == profile_model;
+            }
+        }
         let total = models.len();
 
         if total == 0 {

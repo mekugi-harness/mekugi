@@ -1,0 +1,266 @@
+use std::time::Duration;
+
+use anyhow::Result;
+use app_test_support::TestAppServer;
+use codex_app_server_protocol::JSONRPCResponse;
+use codex_app_server_protocol::ModelListParams;
+use codex_app_server_protocol::ModelListResponse;
+use codex_app_server_protocol::ProfileListParams;
+use codex_app_server_protocol::ProfileListResponse;
+use codex_app_server_protocol::ProfileSummary;
+use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::ThreadStartResponse;
+use pretty_assertions::assert_eq;
+use serde_json::json;
+use tempfile::TempDir;
+use tokio::time::timeout;
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[tokio::test]
+async fn profile_list_falls_back_to_openai_and_skips_invalid_files() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    std::fs::write(
+        codex_home.path().join("config.toml"),
+        "model = \"sprout-standard\"\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("birch.config.toml"),
+        "model_provider = \"birch\"\n\n[model_providers.birch]\nname = \"Birch Labs\"\nbase_url = \"https://birch.example/v1\"\nwire_api = \"responses\"\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("juniper.config.toml"),
+        "model = \"sprout-standard\"\nmodel_provider = \"juniper\"\n\n[model_providers.juniper]\nname = \"juniper\"\nbase_url = \"https://juniper.example/v1\"\nwire_api = \"responses\"\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("a-juniper.config.toml"),
+        "model = \"sprout-quick\"\nmodel_provider = \"juniper\"\n\n[model_providers.juniper]\nname = \"juniper\"\nbase_url = \"https://juniper.example/v1\"\nwire_api = \"responses\"\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("broken.config.toml"),
+        "not valid toml = [",
+    )?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    let request_id = mcp.send_profile_list_request(ProfileListParams {}).await?;
+    let resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(request_id)),
+    )
+    .await??;
+    let result: ProfileListResponse = serde_json::from_value(resp.result)?;
+    assert_eq!(
+        result,
+        ProfileListResponse {
+            data: vec![
+                ProfileSummary {
+                    id: None,
+                    provider_id: "openai".to_owned(),
+                    base_url: None,
+                    is_default: true,
+                },
+                ProfileSummary {
+                    id: Some("a-juniper".to_owned()),
+                    provider_id: "juniper".to_owned(),
+                    base_url: Some("https://juniper.example/v1".to_owned()),
+                    is_default: false,
+                },
+                ProfileSummary {
+                    id: Some("birch".to_owned()),
+                    provider_id: "birch".to_owned(),
+                    base_url: Some("https://birch.example/v1".to_owned()),
+                    is_default: false,
+                },
+                ProfileSummary {
+                    id: Some("juniper".to_owned()),
+                    provider_id: "juniper".to_owned(),
+                    base_url: Some("https://juniper.example/v1".to_owned()),
+                    is_default: false,
+                },
+            ],
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_list_matches_config_toml_provider_as_default() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let juniper_toml = "model_provider = \"juniper\"\n\n[model_providers.juniper]\nname = \"juniper\"\nbase_url = \"https://juniper.example/v1\"\nwire_api = \"responses\"\n";
+    std::fs::write(codex_home.path().join("config.toml"), juniper_toml)?;
+    std::fs::write(
+        codex_home.path().join("a-juniper.config.toml"),
+        "model = \"inherited-provider\"\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("alternate.config.toml"),
+        "model_provider = \"openai\"\nopenai_base_url = \"https://alternate.example/v1\"\n",
+    )?;
+    std::fs::write(codex_home.path().join("juniper.config.toml"), juniper_toml)?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    let request_id = mcp.send_profile_list_request(ProfileListParams {}).await?;
+    let resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(request_id)),
+    )
+    .await??;
+    let result: ProfileListResponse = serde_json::from_value(resp.result)?;
+    assert_eq!(
+        result,
+        ProfileListResponse {
+            data: vec![
+                ProfileSummary {
+                    id: Some("a-juniper".to_owned()),
+                    provider_id: "juniper".to_owned(),
+                    base_url: Some("https://juniper.example/v1".to_owned()),
+                    is_default: false,
+                },
+                ProfileSummary {
+                    id: Some("alternate".to_owned()),
+                    provider_id: "openai".to_owned(),
+                    base_url: Some("https://alternate.example/v1".to_owned()),
+                    is_default: false,
+                },
+                ProfileSummary {
+                    id: Some("juniper".to_owned()),
+                    provider_id: "juniper".to_owned(),
+                    base_url: Some("https://juniper.example/v1".to_owned()),
+                    is_default: true,
+                },
+            ],
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_list_and_thread_start_scope_to_profile() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    let catalog_path = codex_home.path().join("custom_models.json");
+    let config = codex_core::config::ConfigBuilder::default()
+        .codex_home(codex_home.path().to_path_buf())
+        .loader_overrides(codex_config::LoaderOverrides::without_managed_config_for_tests())
+        .build()
+        .await?;
+    let mut alpha = codex_core::test_support::construct_model_info_offline("alpha-model", &config);
+    alpha.visibility = codex_protocol::openai_models::ModelVisibility::List;
+    alpha.supported_in_api = true;
+    alpha.priority = 0;
+    let mut beta = alpha.clone();
+    beta.slug = "beta-model".into();
+    beta.priority += 1;
+    std::fs::write(
+        &catalog_path,
+        serde_json::to_vec(&json!({"models": [alpha, beta]}))?,
+    )?;
+    let catalog_path = serde_json::to_string(&catalog_path)?;
+    std::fs::write(
+        codex_home.path().join("custom.config.toml"),
+        format!(
+            "model = \"beta-model\"\nmodel_provider = \"custom\"\nmodel_catalog_json = {catalog_path}\n\n[model_providers.custom]\nname = \"Custom Provider\"\nbase_url = \"https://custom.example/v1\"\nwire_api = \"responses\"\n"
+        ),
+    )?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    for (method, params) in [
+        (
+            "model/list",
+            json!({"profile": "custom", "threadId": "other"}),
+        ),
+        (
+            "model/list",
+            json!({"profile": "custom", "modelProvider": "other"}),
+        ),
+        (
+            "thread/start",
+            json!({"profile": "custom", "family": {"environment": {}}}),
+        ),
+        ("thread/start", json!({"profile": "../custom"})),
+        ("model/list", json!({"profile": "missing"})),
+    ] {
+        let id = mcp.send_request(method, Some(params)).await?;
+        let response = timeout(
+            DEFAULT_TIMEOUT,
+            mcp.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(response.error.code, -32600);
+    }
+
+    let list_id = mcp
+        .send_list_models_request(ModelListParams {
+            profile: Some("custom".to_owned()),
+            include_hidden: Some(false),
+            ..Default::default()
+        })
+        .await?;
+    let list_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(list_id)),
+    )
+    .await??;
+    let models: ModelListResponse = serde_json::from_value(list_resp.result)?;
+    assert_eq!(
+        models
+            .data
+            .iter()
+            .map(|model| (model.model.as_str(), model.is_default))
+            .collect::<Vec<_>>(),
+        vec![("alpha-model", false), ("beta-model", true)]
+    );
+
+    let start_id = mcp
+        .send_thread_start_request(ThreadStartParams {
+            profile: Some("custom".to_owned()),
+            cwd: Some(workspace.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let start_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(start_id)),
+    )
+    .await??;
+    let started: ThreadStartResponse = serde_json::from_value(start_resp.result)?;
+    assert_eq!(started.model_provider, "custom");
+    assert_eq!(started.model, "beta-model");
+
+    // An automatic selection must not override a custom model absent from the catalog.
+    std::fs::write(
+        codex_home.path().join("unlisted.config.toml"),
+        format!("model = \"vendor-only\"\nmodel_catalog_json = {catalog_path}\n"),
+    )?;
+    let id = mcp
+        .send_list_models_request(ModelListParams {
+            profile: Some("unlisted".to_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let response = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(id)),
+    )
+    .await??;
+    let models: ModelListResponse = serde_json::from_value(response.result)?;
+    assert_eq!(models.data.len(), 2);
+    assert!(models.data.iter().all(|model| !model.is_default));
+    Ok(())
+}

@@ -38,6 +38,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 - **Browser (`mekugi-webui/`)**: Svelte renderer, native protocol types imported from
   `codex-rs/app-server-protocol/schema/typescript`, and
   assets-only Go host. In `app/src/lib/`, `hub.svelte.ts` owns machine connections and lists,
+  `NewThread.svelte` selects profiles from the native `profile/list` catalog,
   `view.svelte.ts` owns target navigation and `Workbench.svelte` renders the selected machine.
   `mekugi-webui/DESIGN.md` owns visual and interaction rules.
 

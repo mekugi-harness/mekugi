@@ -1915,6 +1915,9 @@ impl MessageProcessor {
                     self.catalog_processor.permission_profile_list(params).await
                 }
             }
+            ClientRequest::ProfileList { params, .. } => {
+                self.catalog_processor.profile_list(params).await
+            }
             ClientRequest::MockExperimentalMethod { params, .. } => {
                 self.catalog_processor
                     .mock_experimental_method(params)
@@ -2235,6 +2238,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "hooks/list"
             | "hooks/trust"
             | "permissionProfile/list"
+            | "profile/list"
             | "review/start"
             | "turn/start"
             | "turn/steer"
@@ -2386,6 +2390,7 @@ mod remote_human_authority_tests {
             "initialize",
             "model/list",
             "permissionProfile/list",
+            "profile/list",
             "hooks/list",
             "hooks/trust",
             "thread/start",

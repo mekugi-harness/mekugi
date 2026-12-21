@@ -151,9 +151,18 @@ Send `{"providerId": "my_gateway"}`. The response uses the same `ConfigWriteResp
 An effective selection refreshes the catalog on its next read. Editing the active provider through
 `modelProvider/config/write` also refreshes that snapshot.
 
-`model/list` uses the current default when `modelProvider` is omitted. Pass a provider ID to list
-models for a chat that retained its provider after a default change. An unknown selector returns JSON-RPC error
-`-32600` with `data.type = "modelProviderNotConfigured"` and the requested `modelProvider`.
+Call `profile/list` to discover profiles in `$CODEX_HOME/*.config.toml`.
+Each entry includes `id`, `providerId`, `baseUrl` and `isDefault`. A null
+`id` selects the base configuration. Pass the selected ID as `profile` to
+both `model/list` and `thread/start` to use the same profile for both calls.
+`model/list` rejects a profile combined with `threadId` or `modelProvider`.
+`thread/start` rejects a profile combined with `family.profile`.
+
+Without a selector, `model/list` uses the current default. Pass a
+`modelProvider` ID to list models for a chat that retained its provider
+after a default change. An unknown provider ID returns JSON-RPC error
+`-32600` with `data.type = "modelProviderNotConfigured"` and the requested
+`modelProvider`.
 
 `model/list` checks its selected provider, and periodic model catalog refreshes check the
 current default provider, against current managed provider requirements. If that provider no longer

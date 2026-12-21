@@ -103,6 +103,10 @@ pub struct RetainedThreadSettingsParams {
 pub struct ThreadStartParams {
     #[ts(optional = nullable)]
     pub family: Option<ThreadFamilyParams>,
+    /// Optional server-side `$CODEX_HOME/<profile>.config.toml` selector.
+    /// Cannot be combined with `family`.
+    #[ts(optional = nullable)]
+    pub profile: Option<String>,
     #[ts(optional = nullable)]
     pub model: Option<String>,
     #[ts(optional = nullable)]

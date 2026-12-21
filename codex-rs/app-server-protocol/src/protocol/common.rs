@@ -1366,6 +1366,11 @@ client_request_definitions! {
         serialization: global_shared_read("config"),
         response: v2::PermissionProfileListResponse,
     },
+    ProfileList => "profile/list" {
+        params: v2::ProfileListParams,
+        serialization: global_shared_read("config"),
+        response: v2::ProfileListResponse,
+    },
     ExperimentalFeatureEnablementSet => "experimentalFeature/enablement/set" {
         params: v2::ExperimentalFeatureEnablementSetParams,
         serialization: global("config"),
@@ -3863,6 +3868,7 @@ mod tests {
                     "limit": null,
                     "cursor": null,
                     "includeHidden": null,
+                    "profile": null,
                     "modelProvider": null,
                     "threadId": null
                 }

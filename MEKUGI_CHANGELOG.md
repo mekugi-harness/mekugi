@@ -485,6 +485,11 @@ git diff rust-v0.173.0 HEAD
   compactions, or `MAX_USER_INPUT_TEXT_CHARS`.
 - `permissionProfile/list` can use a loaded thread's workspace. Remote
   callers cannot choose a different catalog directory.
+- `profile/list` lists `$CODEX_HOME/*.config.toml` profiles (with a base
+  `config.toml` / `openai` fallback when unmatched) and is admitted on
+  remote-human connections; `model/list` and `thread/start` accept an
+  optional `profile` field to scope model discovery and new thread
+  configuration to that profile.
 - Background-terminal listings include the command's turn ID. Callers can
   resolve retained output in that turn and pass the turn and item IDs to stop
   so a stale action cannot terminate a replacement using the same process ID.

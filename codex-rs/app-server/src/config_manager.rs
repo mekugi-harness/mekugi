@@ -1,8 +1,10 @@
 use codex_app_server_protocol::ModelProviderError;
+use codex_app_server_protocol::ProfileSummary;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::ConfigLayerStack;
 use codex_config::LoaderOverrides;
+use codex_config::ProfileV2Name;
 use codex_config::ThreadConfigLoader;
 use codex_config::apply_default_gcp_auth;
 use codex_config::loader::load_config_layers_state;
@@ -188,6 +190,127 @@ impl ConfigManager {
         &self.loader_overrides
     }
 
+    #[instrument(level = "trace", skip_all)]
+    async fn read_profile(
+        codex_home: &Path,
+        profile: &ProfileV2Name,
+    ) -> std::io::Result<toml::Table> {
+        use std::io::{Error, ErrorKind};
+        let invalid = |message| Error::new(ErrorKind::InvalidInput, message);
+        let path = codex_core::config::resolve_profile_v2_config_path(codex_home, profile);
+        if !tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+        {
+            return Err(invalid("cannot read regular Codex profile file"));
+        }
+        let text = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|_| invalid("cannot read Codex profile file"))?;
+        let values: toml::Table = text
+            .parse()
+            .map_err(|_| invalid("invalid Codex profile TOML"))?;
+        if values.keys().any(|key| key.contains('.')) {
+            return Err(invalid(
+                "Codex profile has an unrepresentable top-level dotted key",
+            ));
+        }
+        Ok(values)
+    }
+
+    /// Admit a server-side $CODEX_HOME/<profile>.config.toml family for clients
+    /// (such as WebUI) that do not supply a caller environment or home path.
+    #[instrument(level = "trace", skip_all)]
+    pub(crate) async fn admit_server_profile(
+        &self,
+        profile_name: &str,
+        request: Option<&HashMap<String, serde_json::Value>>,
+    ) -> std::io::Result<Arc<codex_core::config::ThreadFamily>> {
+        let profile = profile_name.parse().map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid profile name")
+        })?;
+        let environment = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .collect();
+        self.resolve_family(
+            Some(self.codex_home().to_path_buf()),
+            Some(profile),
+            environment,
+            /*require_custom_provider*/ false,
+            request,
+        )
+        .await
+    }
+
+    /// Resolve the same profile for discovery and model listing without starting credentials.
+    #[instrument(level = "trace", skip_all)]
+    pub(crate) async fn load_profile_config(&self, profile: &str) -> std::io::Result<Config> {
+        let family = self.admit_server_profile(profile, None).await?;
+        self.load_with_overrides(
+            None,
+            ConfigOverrides {
+                family: Some(family),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Discover $CODEX_HOME/*.config.toml profiles and identify the default entry
+    /// matching config.toml's effective provider (falling back to openai).
+    #[instrument(level = "trace", skip_all)]
+    pub(crate) async fn list_profiles(&self) -> std::io::Result<Vec<ProfileSummary>> {
+        let base_config = self
+            .load_startup_config(/*fallback_cwd*/ None)
+            .await?
+            .config;
+        let base_provider_id = base_config.model_provider_id.as_str();
+        let mut items = Vec::new();
+        let mut entries = tokio::fs::read_dir(self.codex_home()).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let Some(profile) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(codex_core::config::CONFIG_PROFILE_V2_SUFFIX))
+                .and_then(|stem| stem.parse::<ProfileV2Name>().ok())
+            else {
+                continue;
+            };
+            let Ok(config) = Box::pin(self.load_profile_config(profile.as_str())).await else {
+                // Config errors can contain private TOML values.
+                warn!(%profile, "skipping invalid profile");
+                continue;
+            };
+            items.push(ProfileSummary {
+                id: Some(profile.to_string()),
+                provider_id: config.model_provider_id,
+                base_url: config.model_provider.base_url.clone(),
+                is_default: false,
+            });
+        }
+
+        items.sort_by(|a, b| a.id.cmp(&b.id));
+        if let Some(default) = items
+            .iter_mut()
+            .filter(|item| item.provider_id == base_provider_id)
+            .min_by_key(|item| item.id.as_deref() != Some(base_provider_id))
+        {
+            default.is_default = true;
+        } else {
+            items.insert(
+                0,
+                ProfileSummary {
+                    id: None,
+                    provider_id: base_provider_id.to_owned(),
+                    base_url: base_config.model_provider.base_url.clone(),
+                    is_default: true,
+                },
+            );
+        }
+
+        Ok(items)
+    }
+
     /// Resolve private invocation inputs only for a new runtime, never on a live attach.
     #[instrument(level = "trace", skip_all)]
     pub(crate) async fn admit_family(
@@ -212,30 +335,36 @@ impl ConfigManager {
             return Err(invalid("invalid family environment entry"));
         }
         let (home, profile) = Self::family_selector(&params, cwd)?;
+        self.resolve_family(
+            home,
+            profile,
+            params.environment,
+            params.require_custom_provider,
+            request,
+        )
+        .await
+    }
+
+    #[instrument(level = "trace", skip_all)]
+    async fn resolve_family(
+        &self,
+        home: Option<PathBuf>,
+        profile: Option<ProfileV2Name>,
+        environment: HashMap<String, String>,
+        require_custom_provider: bool,
+        request: Option<&HashMap<String, serde_json::Value>>,
+    ) -> std::io::Result<Arc<codex_core::config::ThreadFamily>> {
         let mut flags = if let Some(profile) = &profile {
-            let path = codex_core::config::resolve_profile_v2_config_path(
-                home.as_deref()
-                    .ok_or_else(|| invalid("family profile requires a caller home"))?,
-                profile,
-            );
-            if !tokio::fs::metadata(&path)
-                .await
-                .is_ok_and(|meta| meta.is_file())
-            {
-                return Err(invalid("cannot read regular Codex profile file"));
-            }
-            let text = tokio::fs::read_to_string(path)
-                .await
-                .map_err(|_| invalid("cannot read Codex profile file"))?;
-            let values: toml::Table = text
-                .parse()
-                .map_err(|_| invalid("invalid Codex profile TOML"))?;
-            if values.keys().any(|key| key.contains('.')) {
-                return Err(invalid(
-                    "Codex profile has an unrepresentable top-level dotted key",
-                ));
-            }
-            values.into_iter().collect::<Vec<_>>()
+            let caller_home = home.as_deref().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "family profile requires a caller home",
+                )
+            })?;
+            Self::read_profile(caller_home, profile)
+                .await?
+                .into_iter()
+                .collect()
         } else {
             Vec::new()
         };
@@ -247,11 +376,11 @@ impl ConfigManager {
                 .map(|(key, value)| (key.clone(), json_to_toml(value.clone()))),
         );
         Ok(Arc::new(codex_core::config::ThreadFamily::new(
-            codex_protocol::config_types::CallerEnvironment::new(params.environment),
+            codex_protocol::config_types::CallerEnvironment::new(environment),
             profile,
             home,
             flags,
-            params.require_custom_provider,
+            require_custom_provider,
         )))
     }
 

@@ -1586,6 +1586,7 @@ impl ThreadRequestProcessor {
     ) -> Result<(), JSONRPCErrorError> {
         let ThreadStartParams {
             family,
+            profile,
             model,
             model_provider,
             allow_provider_model_fallback,
@@ -1629,6 +1630,9 @@ impl ThreadRequestProcessor {
                 "`permissions` cannot be combined with `sandbox`",
             ));
         }
+        if profile.is_some() && family.is_some() {
+            return Err(invalid_request("profile cannot be combined with family"));
+        }
         if let Some(project_id) = project_id.as_ref() {
             if project_id.is_empty() {
                 return Err(invalid_request("projectId must not be empty"));
@@ -1670,6 +1674,13 @@ impl ThreadRequestProcessor {
             typesafe_overrides.family = Some(
                 self.config_manager
                     .admit_family(family, typesafe_overrides.cwd.as_deref(), config.as_ref())
+                    .await
+                    .map_err(|err| config_load_error(&err))?,
+            );
+        } else if let Some(profile_name) = profile {
+            typesafe_overrides.family = Some(
+                self.config_manager
+                    .admit_server_profile(&profile_name, config.as_ref())
                     .await
                     .map_err(|err| config_load_error(&err))?,
             );
