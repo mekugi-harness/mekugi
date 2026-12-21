@@ -19,11 +19,11 @@ func runBrowserFixture(t *testing.T, name string) []byte {
 	if os.Getenv("MEKUGI_TEST_WEBUI_BROWSER") != "1" {
 		t.Skip("set MEKUGI_TEST_WEBUI_BROWSER=1 after just webui")
 	}
-	playwright, err := exec.LookPath("playwright-cli")
+	playwright, err := filepath.Abs("app/node_modules/.bin/playwright")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(Handler())
+	server := httptest.NewServer(NewHandler(Options{}))
 	t.Cleanup(server.Close)
 	workspace := t.TempDir()
 	session := "-s=mekugi-" + name + "-" + server.Listener.Addr().String()
@@ -33,7 +33,7 @@ func runBrowserFixture(t *testing.T, name string) []byte {
 	defer cancel()
 	run := func(ctx context.Context, args ...string) []byte {
 		t.Helper()
-		command := exec.CommandContext(ctx, playwright, append([]string{session}, args...)...)
+		command := exec.CommandContext(ctx, playwright, append([]string{"cli", session}, args...)...)
 		command.Dir = workspace
 		output, err := command.CombinedOutput()
 		if err != nil || strings.Contains(string(output), "### Error") {
@@ -44,7 +44,7 @@ func runBrowserFixture(t *testing.T, name string) []byte {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		command := exec.CommandContext(ctx, playwright, session, "close")
+		command := exec.CommandContext(ctx, playwright, "cli", session, "close")
 		command.Dir = workspace
 		_ = command.Run()
 	})

@@ -52,12 +52,12 @@ checks. To run one file, use `bun test ./src/lib/theme.test.mjs` from
 `just webui-fmt` formats the browser sources with `bun fmt`, using the existing
 `.oxfmtrc.json` configuration. The assets host returns 503 until assets are built.
 
-Story tests (`just webui-story-check`) and browser acceptance share Playwright’s
-pinned Chromium. Install it before running either:
+Story tests (`just webui-story-check`) and browser acceptance both use
+the Playwright package pinned in `mekugi-webui/app`. Run `just webui` first.
+If its Chromium is missing, run the following from the repository root.
 
 ```bash
-bun install --global @playwright/cli@0.1.26
-playwright-cli install-browser chromium --no-shell
+mekugi-webui/app/node_modules/.bin/playwright install chromium --no-shell
 ```
 
 In `mekugi-webui/app/`, run `bun run storybook` after `bun install --frozen-lockfile`.

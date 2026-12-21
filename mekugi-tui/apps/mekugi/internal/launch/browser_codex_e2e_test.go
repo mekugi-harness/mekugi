@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,17 +34,17 @@ func requireNativeBrowser(t *testing.T) {
 
 func openNativeBrowser(t *testing.T) nativeBrowser {
 	t.Helper()
-	playwright, err := exec.LookPath("playwright-cli")
+	playwright, err := filepath.Abs("../../../../../mekugi-webui/app/node_modules/.bin/playwright")
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := httptest.NewServer(webui.Handler())
+	page := httptest.NewServer(webui.NewHandler(webui.Options{}))
 	t.Cleanup(page.Close)
 	workspace := t.TempDir()
 	port := strings.TrimPrefix(page.Listener.Addr().String(), "127.0.0.1:")
 	session := "-s=mekugi-native-" + port
 	command := func(ctx context.Context, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, playwright, append([]string{session}, args...)...)
+		cmd := exec.CommandContext(ctx, playwright, append([]string{"cli", session}, args...)...)
 		cmd.Dir = workspace
 		return cmd
 	}

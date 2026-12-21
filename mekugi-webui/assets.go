@@ -12,11 +12,6 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// Handler serves the page, bundled assets, and in-memory machine storage.
-func Handler() http.Handler {
-	return NewHandler(Options{})
-}
-
 // NewHandler serves the page, bundled assets, and server-side machine storage.
 func NewHandler(opts Options) http.Handler {
 	assets, _ := fs.Sub(dist, "dist/app") // The literal path is always valid.
