@@ -4433,6 +4433,30 @@
             },
             "method": {
               "enum": [
+                "profile/list"
+              ],
+              "title": "Profile/listRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ProfileListParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Profile/listRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "experimentalFeature/enablement/set"
               ],
               "title": "ExperimentalFeature/enablement/setRequestMethod",
@@ -13776,6 +13800,13 @@
             "null"
           ]
         },
+        "profile": {
+          "description": "Scope model discovery to `$CODEX_HOME/<profile>.config.toml`. Cannot be combined with `threadId` or `modelProvider`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "threadId": {
           "description": "Use the loaded thread's catalog and credentials instead of app-server defaults.",
           "type": [
@@ -16140,6 +16171,58 @@
       "required": [
         "cols",
         "rows"
+      ],
+      "type": "object"
+    },
+    "ProfileListParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "ProfileListParams",
+      "type": "object"
+    },
+    "ProfileListResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/ProfileSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "title": "ProfileListResponse",
+      "type": "object"
+    },
+    "ProfileSummary": {
+      "properties": {
+        "baseUrl": {
+          "description": "Provider base URL when configured or defined by the provider.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Plain profile name matching `$CODEX_HOME/<id>.config.toml`, or null for the base `config.toml` / default OpenAI fallback entry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isDefault": {
+          "description": "True for the entry matching `config.toml`'s provider (or fallback).",
+          "type": "boolean"
+        },
+        "providerId": {
+          "description": "Effective `model_provider` key for this profile (defaults to `openai`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "isDefault",
+        "providerId"
       ],
       "type": "object"
     },
@@ -26929,6 +27012,13 @@
             }
           ],
           "description": "@deprecated `friendly` and `pragmatic` no longer select a style."
+        },
+        "profile": {
+          "description": "Optional server-side `$CODEX_HOME/<profile>.config.toml` selector. Cannot be combined with `family`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sandbox": {
           "anyOf": [

@@ -10,7 +10,11 @@ import type { ThreadFamilyParams } from "./ThreadFamilyParams";
 import type { ThreadSource } from "./ThreadSource";
 import type { ThreadStartSource } from "./ThreadStartSource";
 
-export type ThreadStartParams = {family?: ThreadFamilyParams | null, model?: string | null, modelProvider?: string | null, serviceTier?: string | null | null, cwd?: string | null, approvalPolicy?: AskForApproval | null, /**
+export type ThreadStartParams = {family?: ThreadFamilyParams | null, /**
+ * Optional server-side `$CODEX_HOME/<profile>.config.toml` selector.
+ * Cannot be combined with `family`.
+ */
+profile?: string | null, model?: string | null, modelProvider?: string | null, serviceTier?: string | null | null, cwd?: string | null, approvalPolicy?: AskForApproval | null, /**
  * Override where approval requests are routed for review on this thread
  * and subsequent turns.
  */

@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ProfileSummary": {
+      "properties": {
+        "baseUrl": {
+          "description": "Provider base URL when configured or defined by the provider.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Plain profile name matching `$CODEX_HOME/<id>.config.toml`, or null for the base `config.toml` / default OpenAI fallback entry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isDefault": {
+          "description": "True for the entry matching `config.toml`'s provider (or fallback).",
+          "type": "boolean"
+        },
+        "providerId": {
+          "description": "Effective `model_provider` key for this profile (defaults to `openai`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "isDefault",
+        "providerId"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "data": {
+      "items": {
+        "$ref": "#/definitions/ProfileSummary"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "data"
+  ],
+  "title": "ProfileListResponse",
+  "type": "object"
+}

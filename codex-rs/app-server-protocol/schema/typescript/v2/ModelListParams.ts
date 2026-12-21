@@ -8,6 +8,11 @@ export type ModelListParams = {
  */
 threadId?: string | null,
 /**
+ * Scope model discovery to `$CODEX_HOME/<profile>.config.toml`.
+ * Cannot be combined with `threadId` or `modelProvider`.
+ */
+profile?: string | null,
+/**
  * List models for this configured provider instead of the app-server default.
  */
 modelProvider?: string | null,

@@ -2582,6 +2582,13 @@
             "null"
           ]
         },
+        "profile": {
+          "description": "Scope model discovery to `$CODEX_HOME/<profile>.config.toml`. Cannot be combined with `threadId` or `modelProvider`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "threadId": {
           "description": "Use the loaded thread's catalog and credentials instead of app-server defaults.",
           "type": [
@@ -3044,6 +3051,9 @@
         "cols",
         "rows"
       ],
+      "type": "object"
+    },
+    "ProfileListParams": {
       "type": "object"
     },
     "ProjectRoot": {
@@ -6333,6 +6343,13 @@
           ],
           "description": "@deprecated `friendly` and `pragmatic` no longer select a style."
         },
+        "profile": {
+          "description": "Optional server-side `$CODEX_HOME/<profile>.config.toml` selector. Cannot be combined with `family`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sandbox": {
           "anyOf": [
             {
@@ -9128,6 +9145,30 @@
         "params"
       ],
       "title": "PermissionProfile/listRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "profile/list"
+          ],
+          "title": "Profile/listRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ProfileListParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Profile/listRequest",
       "type": "object"
     },
     {

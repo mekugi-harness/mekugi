@@ -31,6 +31,13 @@
         "null"
       ]
     },
+    "profile": {
+      "description": "Scope model discovery to `$CODEX_HOME/<profile>.config.toml`. Cannot be combined with `threadId` or `modelProvider`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "threadId": {
       "description": "Use the loaded thread's catalog and credentials instead of app-server defaults.",
       "type": [

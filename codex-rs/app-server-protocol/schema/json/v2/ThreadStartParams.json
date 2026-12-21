@@ -412,6 +412,13 @@
       ],
       "description": "@deprecated `friendly` and `pragmatic` no longer select a style."
     },
+    "profile": {
+      "description": "Optional server-side `$CODEX_HOME/<profile>.config.toml` selector. Cannot be combined with `family`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "sandbox": {
       "anyOf": [
         {
