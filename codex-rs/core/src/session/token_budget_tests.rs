@@ -166,6 +166,12 @@ fn reminder_renderer_preserves_remaining_token_template_and_usage_notice() {
         TokenBudgetReminder::context_usage(60, 600, 1000).render(),
         codex_protocol::models::input_text("Mekugi context usage: 60% (600/1000 tokens).")
     );
+    assert_eq!(
+        TokenBudgetReminder::context_usage(75, 750, 1000).render(),
+        codex_protocol::models::input_text(
+            "Mekugi context usage: 75% (750/1000 tokens). At the next phase or task boundary, save durable state and call new_context instead of carrying stale context to 90%."
+        )
+    );
     assert!(
         !serde_json::to_string(&notice.render())
             .unwrap()

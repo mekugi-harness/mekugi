@@ -244,6 +244,8 @@ impl TokenBudgetReminder {
                 " {} Update durable state and call new_context with needed reload.sources at a safe checkpoint now.",
                 reminder.message
             )
+        } else if percent >= 70 {
+            " At the next phase or task boundary, save durable state and call new_context instead of carrying stale context to 90%.".to_string()
         } else {
             String::new()
         };

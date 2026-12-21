@@ -10,7 +10,7 @@ pub(crate) const NEW_CONTEXT_WINDOW_TOOL_NAME: &str = "new_context";
 pub fn create_new_context_window_tool(messages: Option<&ToolMessage>) -> ToolSpec {
     let tool = ResponsesApiTool {
         name: NEW_CONTEXT_WINDOW_TOOL_NAME.to_string(),
-        description: "Start a summary-free context window and continue unfinished work. Update durable state and reset context at a safe checkpoint when discarding obsolete context materially reduces what remaining work must carry; a small completed step or waiting alone is not a reason to reset. Batch state updates (such as the task record or handoff) ahead of this call in the same checkpoint rather than deferring them. Pass reload.sources with the active task record or handoff, immediately needed guidance, and targeted file line ranges for the next step (omitted reload reuses the retained selection; sources:[] clears it). Sources are read before inference after this and later manual or automatic resets. Environment state is unchanged.".to_string(),
+        description: "Start a summary-free context window to continue unfinished work or switch to a new task cleanly. Update durable state and reset at clean boundaries (phase changes such as discovery to implementation or verification, after dead-end debugging, or when switching tasks) whenever dropping stale context helps, not only near the window limit. Batch state updates (task record or handoff) ahead of this call in the same checkpoint. Pass reload.sources with the active task record or handoff, immediately needed guidance, and targeted file line ranges for the next step (omitted reload reuses the retained selection; sources:[] clears it for a clean task switch). Sources are read before inference after this and later manual or automatic resets. Environment state is unchanged.".to_string(),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::object(
@@ -40,6 +40,11 @@ mod tests {
             panic!("expected function tool");
         };
         assert!(tool.description.contains("targeted file line ranges"));
+        assert!(tool.description.contains("when switching tasks"));
+        assert!(
+            tool.description
+                .contains("sources:[] clears it for a clean task switch")
+        );
         let reload = tool
             .parameters
             .properties
