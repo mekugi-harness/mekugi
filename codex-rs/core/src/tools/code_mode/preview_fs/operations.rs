@@ -1,4 +1,6 @@
 use super::*;
+use base64::Engine as _;
+use codex_file_system::AgentFsEncoding;
 use codex_file_system::AgentFsWriteFlag;
 use std::collections::BTreeSet;
 
@@ -10,7 +12,7 @@ impl Overlay {
         decoding: TextDecoding,
     ) -> Result<Option<String>, Stop> {
         match op {
-            AgentFsOp::ReadFile { path } => {
+            AgentFsOp::ReadFile { path, encoding } => {
                 let (path, node) = self.resolve(path, true).await?;
                 match node.facts.kind {
                     Kind::Missing => return Err(Stop::Missing),
@@ -22,6 +24,11 @@ impl Overlay {
                         }
                         let node = self.endpoint(&path, node).await?;
                         let bytes = node.facts.bytes.ok_or(Stop::Unavailable)?;
+                        if *encoding == Some(AgentFsEncoding::Base64) {
+                            return Ok(Some(
+                                base64::engine::general_purpose::STANDARD.encode(&bytes),
+                            ));
+                        }
                         return match (std::str::from_utf8(&bytes), decoding) {
                             (Ok(text), _) => Ok(Some(text.to_owned())),
                             (Err(_), TextDecoding::Strict) => Err(Stop::InvalidUtf8),
@@ -37,17 +44,29 @@ impl Overlay {
                 data,
                 flag,
                 mode,
+                encoding,
             } => {
                 let exclusive = *flag == AgentFsWriteFlag::Wx;
                 let (target, node) = self.resolve(path, !exclusive).await?;
                 if exclusive && node.facts.kind != Kind::Missing {
                     return Err(Stop::Exists);
                 }
-                if data.len() > MAX_BYTES {
+                let bytes: std::borrow::Cow<'_, [u8]> = match encoding {
+                    Some(AgentFsEncoding::Base64) => {
+                        let decoded = base64::engine::general_purpose::STANDARD
+                            .decode(data.as_bytes())
+                            .map_err(|_| Stop::Unavailable)?;
+                        std::borrow::Cow::Owned(decoded)
+                    }
+                    Some(AgentFsEncoding::Utf8) | None => {
+                        std::borrow::Cow::Borrowed(data.as_bytes())
+                    }
+                };
+                if bytes.len() > MAX_BYTES {
                     return Err(Stop::Unavailable);
                 }
                 let before = self
-                    .replace_file(&target, node, data.as_bytes().into(), *mode)
+                    .replace_file(&target, node, bytes.as_ref().into(), *mode)
                     .await?;
                 if partial {
                     self.last_write = Some((target, before));

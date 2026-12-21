@@ -128,6 +128,7 @@ fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
             data: "initial".to_string(),
             flag: AgentFsWriteFlag::W,
             mode: Some(0o600),
+            encoding: None,
         },
     )
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
@@ -142,6 +143,7 @@ fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
             data: "updated".to_string(),
             flag: AgentFsWriteFlag::W,
             mode: Some(0o640),
+            encoding: None,
         },
     )
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
@@ -156,6 +158,7 @@ fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
             data: "preserved".to_string(),
             flag: AgentFsWriteFlag::W,
             mode: None,
+            encoding: None,
         },
     )
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
@@ -171,6 +174,7 @@ fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
             data: "only-new".to_string(),
             flag: AgentFsWriteFlag::Wx,
             mode: Some(0o600),
+            encoding: None,
         },
     )
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
@@ -179,5 +183,40 @@ fn write_file_applies_mode_on_create_and_overwrite() -> anyhow::Result<()> {
         fs::metadata(&exclusive)?.permissions().mode() & 0o777,
         0o600
     );
+    Ok(())
+}
+
+#[test]
+fn write_file_decodes_base64_and_rejects_invalid_base64() -> anyhow::Result<()> {
+    let temp = tempdir()?;
+    let target = temp.path().join("bin.dat");
+    let raw = [0u8, 1, 2, 254, 255];
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, raw);
+    execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "bin.dat".to_string(),
+            data: encoded,
+            flag: AgentFsWriteFlag::W,
+            mode: None,
+            encoding: Some(codex_file_system::AgentFsEncoding::Base64),
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(fs::read(&target)?, raw);
+
+    let err = execute(
+        temp.path(),
+        &AgentFsOp::WriteFile {
+            path: "bad.dat".to_string(),
+            data: "!!!not-base64!!!".to_string(),
+            flag: AgentFsWriteFlag::W,
+            mode: None,
+            encoding: Some(codex_file_system::AgentFsEncoding::Base64),
+        },
+    )
+    .expect_err("invalid base64 must fail");
+    let msg = format!("{err:?}");
+    assert!(msg.contains("invalid base64"), "{msg}");
     Ok(())
 }

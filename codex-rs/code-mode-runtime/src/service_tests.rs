@@ -1849,6 +1849,56 @@ impl CodeModeSessionDelegate for RecordingFsDelegate {
 }
 
 #[tokio::test]
+async fn fs_supports_uint8_array_and_base64_encoding() {
+    let delegate = Arc::new(RecordingFsDelegate::default());
+    let response = InProcessCodeModeSession::new()
+        .execute(
+            ExecuteRequest {
+                source: r#"
+await fs.writeFile("raw.bin", new Uint8Array([0, 1, 2, 254, 255]));
+await fs.writeFile("sub.bin", new Uint8Array([99, 72, 105, 88]).subarray(1, 3));
+await fs.writeFile("b64.bin", "AP/+", { encoding: "base64" });
+await fs.writeFile("b64str.bin", "aGVsbG8=", "BASE64");
+await fs.readFile("raw.bin", "base64");
+await fs.readFile("b64.bin", { encoding: "BASE64" });
+"#
+                .to_string(),
+                yield_time_ms: Some(5_000),
+                ..execute_request("")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap()
+        .initial_response()
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            response,
+            RuntimeResponse::Result {
+                error_text: None,
+                ..
+            }
+        ),
+        "unexpected response: {response:?}"
+    );
+    let calls = delegate.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec![
+            serde_json::json!({ "op": "writeFile", "path": "raw.bin", "flag": "w", "data": "AAEC/v8=", "encoding": "base64" }),
+            serde_json::json!({ "op": "writeFile", "path": "sub.bin", "flag": "w", "data": "SGk=", "encoding": "base64" }),
+            serde_json::json!({ "op": "writeFile", "path": "b64.bin", "flag": "w", "data": "AP/+", "encoding": "base64" }),
+            serde_json::json!({ "op": "writeFile", "path": "b64str.bin", "flag": "w", "data": "aGVsbG8=", "encoding": "base64" }),
+            serde_json::json!({ "op": "readFile", "path": "raw.bin", "encoding": "base64" }),
+            serde_json::json!({ "op": "readFile", "path": "b64.bin", "encoding": "base64" }),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn fs_utf8_encoding_and_null_options_forward_valid_calls() {
     let delegate = Arc::new(RecordingFsDelegate::default());
     let response = InProcessCodeModeSession::new()

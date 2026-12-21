@@ -32,10 +32,12 @@
     return value;
   }
 
-  function isUtf8Encoding(value) {
-    if (typeof value !== "string") return false;
+  function normalizeEncoding(value) {
+    if (typeof value !== "string") return undefined;
     const normalized = value.toLowerCase();
-    return normalized === "utf8" || normalized === "utf-8";
+    if (normalized === "utf8" || normalized === "utf-8") return "utf8";
+    if (normalized === "base64") return "base64";
+    return undefined;
   }
 
   function boolean(value, name) {
@@ -109,17 +111,22 @@
 
   globalThis.fs = {
     async readFile(file, opts) {
+      let encoding;
       if (typeof opts === "string") {
-        if (!isUtf8Encoding(opts)) invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+        encoding = normalizeEncoding(opts);
+        if (!encoding) invalid("encoding", '"utf8", "utf-8", or "base64"', "ERR_INVALID_ARG_VALUE");
       } else if (opts === undefined || opts === null) {
-        invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+        invalid("encoding", '"utf8", "utf-8", or "base64"', "ERR_INVALID_ARG_VALUE");
       } else if (typeof opts === "object" && !Array.isArray(opts)) {
-        const { encoding } = options(opts, ["encoding"]);
-        if (!isUtf8Encoding(encoding)) invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+        const { encoding: raw } = options(opts, ["encoding"]);
+        encoding = normalizeEncoding(raw);
+        if (!encoding) invalid("encoding", '"utf8", "utf-8", or "base64"', "ERR_INVALID_ARG_VALUE");
       } else {
         invalid("options", "an encoding string or object");
       }
-      return call("readFile", { path: path(file) });
+      const payload = { path: path(file) };
+      if (encoding === "base64") payload.encoding = "base64";
+      return call("readFile", payload);
     },
     async writeFile(file, data, opts) {
       let encoding;
@@ -131,12 +138,29 @@
         ({ encoding, flag = "w", mode } = options(opts, ["encoding", "flag", "mode"], true));
         if (mode !== undefined) mode = fileMode(mode);
       }
-      if (encoding !== undefined && encoding !== null && !isUtf8Encoding(encoding)) {
-        invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+      let normalizedEncoding;
+      if (encoding !== undefined && encoding !== null) {
+        normalizedEncoding = normalizeEncoding(encoding);
+        if (!normalizedEncoding) {
+          invalid("encoding", '"utf8", "utf-8", or "base64"', "ERR_INVALID_ARG_VALUE");
+        }
       }
       if (flag !== "w" && flag !== "wx") invalid("flag", '"w" or "wx"', "ERR_INVALID_ARG_VALUE");
-      data = string(data, "data");
-      const payload = { path: path(file), data, flag };
+      const payload = { path: path(file), flag };
+      if (ArrayBuffer.isView(data)) {
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        payload.data = bytes.toBase64();
+        payload.encoding = "base64";
+      } else if (typeof data === "string") {
+        if (normalizedEncoding === "base64") {
+          payload.data = data;
+          payload.encoding = "base64";
+        } else {
+          payload.data = data.toWellFormed();
+        }
+      } else {
+        invalid("data", "a string or ArrayBufferView");
+      }
       if (mode !== undefined) payload.mode = mode;
       return call("writeFile", payload);
     },

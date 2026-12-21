@@ -51,6 +51,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
             data: data.clone(),
             flag,
             mode: None,
+            encoding: None,
         })
     };
     match context
@@ -71,6 +72,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
         .file_system
         .agent_fs(request(AgentFsOp::ReadFile {
             path: "data".into(),
+            encoding: None,
         }))
         .await?
     {
@@ -83,6 +85,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
         .file_system
         .agent_fs(request(AgentFsOp::ReadFile {
             path: "malformed".into(),
+            encoding: None,
         }))
         .await?
     {
@@ -99,6 +102,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
                 data,
                 flag: AgentFsWriteFlag::W,
                 mode: None,
+                encoding: None,
             }))
             .await?;
         assert!(matches!(result, AgentFsResult::Error(error) if error.code == "ENOSPC"));
@@ -142,6 +146,7 @@ async fn restricted_read_helper_removes_local_tree_without_reading_executor_home
         .file_system
         .agent_fs(request(AgentFsOp::ReadFile {
             path: "../outside".into(),
+            encoding: None,
         }))
         .await?;
     assert!(matches!(
@@ -256,6 +261,7 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
     let request = AgentFsRequest {
         op: AgentFsOp::ReadFile {
             path: "pipe".into(),
+            encoding: None,
         },
         sandbox: FileSystemSandboxContext::from_permission_profile(
             PermissionProfile::Disabled,
@@ -333,6 +339,7 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
             data: contents.into(),
             flag: AgentFsWriteFlag::W,
             mode: None,
+            encoding: None,
         },
         capture_store: Some(store_dir.clone()),
         session_id,
@@ -518,6 +525,7 @@ async fn remote_journal_only_restores_its_own_observed_mutations() -> Result<()>
             data: "after".into(),
             flag: AgentFsWriteFlag::W,
             mode: None,
+            encoding: None,
         },
         sandbox: FileSystemSandboxContext::from_permission_profile(
             PermissionProfile::Disabled,
@@ -564,6 +572,7 @@ async fn captured_fifo_write_can_be_cancelled_without_a_peer(
             data: "waiting".into(),
             flag: AgentFsWriteFlag::W,
             mode: None,
+            encoding: None,
         },
         sandbox: FileSystemSandboxContext::from_permission_profile(
             PermissionProfile::Disabled,

@@ -347,7 +347,7 @@ fn reply(error: Stop, op: &AgentFsOp) -> Option<Value> {
     let errno = match error {
         Stop::Unavailable => return None,
         Stop::InvalidUtf8 => {
-            let AgentFsOp::ReadFile { path } = op else {
+            let AgentFsOp::ReadFile { path, .. } = op else {
                 return None;
             };
             return Some(json!({ "error": invalid_utf8_error(path) }));
@@ -360,7 +360,7 @@ fn reply(error: Stop, op: &AgentFsOp) -> Option<Value> {
     };
     let (syscall, path, dest) = match op {
         AgentFsOp::ReadFile { .. } if matches!(error, Stop::IsDirectory) => ("read", None, None),
-        AgentFsOp::ReadFile { path } | AgentFsOp::WriteFile { path, .. } => {
+        AgentFsOp::ReadFile { path, .. } | AgentFsOp::WriteFile { path, .. } => {
             ("open", Some(path), None)
         }
         AgentFsOp::CopyFile { src, dest } => ("copyfile", Some(src), Some(dest)),

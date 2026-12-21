@@ -23,7 +23,14 @@ pub(super) async fn execute(
 ) -> io::Result<AgentFsResult> {
     let handle_id = Uuid::new_v4().simple().to_string();
     let receipt = crate::agent_fs_receipt::Receipt::for_request(&request).await;
-    let contents = take_write_body(&mut request.op);
+    let read_base64 = matches!(
+        request.op,
+        codex_file_system::AgentFsOp::ReadFile {
+            encoding: Some(codex_file_system::AgentFsEncoding::Base64),
+            ..
+        }
+    );
+    let contents = take_write_body(&mut request.op)?;
     let stream_write = contents.is_some();
     // Start acknowledges helper admission, not completion of the FS call.
     // Even a stopped FIFO peer cannot prevent this acknowledgement. If the
@@ -56,7 +63,7 @@ pub(super) async fn execute(
     })
     .await
     .map_err(io::Error::other)??;
-    consume(registration, contents, receipt).await
+    consume(registration, contents, receipt, read_base64).await
 }
 
 #[tracing::instrument(skip_all)]

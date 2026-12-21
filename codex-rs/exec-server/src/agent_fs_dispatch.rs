@@ -3,6 +3,8 @@
 
 use std::io;
 
+use base64::Engine as _;
+use codex_file_system::AgentFsEncoding;
 use codex_file_system::AgentFsOp;
 use codex_file_system::AgentFsRequest;
 use codex_file_system::AgentFsResult;
@@ -87,13 +89,18 @@ async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall 
 
 /// Move large writes into bounded frames without changing the original
 /// destination or open flags.
-pub(crate) fn take_write_body(op: &mut AgentFsOp) -> Option<String> {
-    if let AgentFsOp::WriteFile { data, .. } = op
+pub(crate) fn take_write_body(op: &mut AgentFsOp) -> io::Result<Option<Vec<u8>>> {
+    if let AgentFsOp::WriteFile { data, encoding, .. } = op
         && data.len() > codex_file_system::FILE_WRITE_CHUNK_SIZE
     {
-        Some(std::mem::take(data))
+        let raw = std::mem::take(data);
+        let bytes = match encoding {
+            Some(AgentFsEncoding::Base64) => crate::agent_fs_ops::decode_base64(&raw)?,
+            Some(AgentFsEncoding::Utf8) | None => raw.into_bytes(),
+        };
+        Ok(Some(bytes))
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -109,9 +116,16 @@ pub(crate) async fn execute(
         )
     })?;
     let receipt = Receipt::for_request(&request).await;
-    let contents = take_write_body(&mut request.op);
+    let read_base64 = matches!(
+        request.op,
+        AgentFsOp::ReadFile {
+            encoding: Some(AgentFsEncoding::Base64),
+            ..
+        }
+    );
+    let contents = take_write_body(&mut request.op)?;
     let session = AgentPipe::start(local, request, contents.is_some()).await?;
-    consume(session, contents, receipt).await
+    consume(session, contents, receipt, read_base64).await
 }
 
 fn final_result(response: FsAgentResponse) -> io::Result<AgentFsResult> {
@@ -267,7 +281,7 @@ async fn stream_helper(
 
     let cwd = call.cwd.to_abs_path()?;
     match call.op {
-        AgentFsOp::ReadFile { path } if !call.stream_write => {
+        AgentFsOp::ReadFile { path, .. } if !call.stream_write => {
             let mut file =
                 tokio::fs::File::open(crate::agent_fs_ops::resolve(cwd.as_path(), &path))
                     .await
@@ -301,6 +315,7 @@ async fn stream_helper(
             data,
             flag,
             mode,
+            ..
         } if call.stream_write && data.is_empty() => {
             let file = tokio::task::spawn_blocking(move || {
                 crate::agent_fs_ops::open_write(cwd.as_path(), &path, flag, mode)
@@ -368,17 +383,19 @@ pub(crate) trait AgentExchange: Send + 'static {
 
 pub(crate) fn consume(
     session: impl AgentExchange,
-    contents: Option<String>,
+    contents: Option<Vec<u8>>,
     receipt: Option<Receipt>,
+    read_base64: bool,
 ) -> codex_file_system::ExecutorFileSystemFuture<'static, AgentFsResult> {
-    Box::pin(consume_response(session, contents, receipt))
+    Box::pin(consume_response(session, contents, receipt, read_base64))
 }
 
 #[tracing::instrument(skip_all)]
 async fn consume_response(
     mut session: impl AgentExchange,
-    contents: Option<String>,
+    contents: Option<Vec<u8>>,
     mut receipt: Option<Receipt>,
+    read_base64: bool,
 ) -> io::Result<AgentFsResult> {
     async fn advance(
         session: &mut impl AgentExchange,
@@ -405,14 +422,11 @@ async fn consume_response(
     let mut response = advance(&mut session, FsAgentCommand::Next, &mut receipt).await?;
     match response {
         FsAgentResponse::Interruptible => Ok(AgentFsResult::Interruptible {
-            pending: consume(session, contents, receipt),
+            pending: consume(session, contents, receipt, read_base64),
         }),
         FsAgentResponse::Ready => {
             let data = contents.ok_or_else(|| io::Error::other("unexpected fs write stream"))?;
-            for bytes in data
-                .as_bytes()
-                .chunks(codex_file_system::FILE_WRITE_CHUNK_SIZE)
-            {
+            for bytes in data.chunks(codex_file_system::FILE_WRITE_CHUNK_SIZE) {
                 response = advance(
                     &mut session,
                     FsAgentCommand::WriteChunk {
@@ -446,6 +460,11 @@ async fn consume_response(
                 }
                 bytes.extend_from_slice(chunk.as_ref());
                 if eof {
+                    if read_base64 {
+                        return Ok(AgentFsResult::Done {
+                            value: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+                        });
+                    }
                     return Ok(match String::from_utf8(bytes) {
                         Ok(value) => AgentFsResult::Done { value: Some(value) },
                         Err(err) => AgentFsResult::MalformedText {

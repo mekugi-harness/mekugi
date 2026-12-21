@@ -7,6 +7,7 @@ mod metadata_batch;
 mod nfs;
 mod preview;
 
+pub use agent_fs::AgentFsEncoding;
 pub use agent_fs::AgentFsError;
 pub use agent_fs::AgentFsOp;
 pub use agent_fs::AgentFsPending;

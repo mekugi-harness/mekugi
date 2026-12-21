@@ -8,6 +8,8 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::agent_fs_error::Failure;
+use base64::Engine as _;
+use codex_file_system::AgentFsEncoding;
 use codex_file_system::AgentFsOp;
 use codex_file_system::AgentFsWriteFlag;
 
@@ -61,9 +63,16 @@ pub(crate) fn execute(cwd: &Path, op: &AgentFsOp) -> Result<Option<String>, Fail
             data,
             flag,
             mode,
+            encoding,
         } => {
+            let bytes: std::borrow::Cow<'_, [u8]> = match encoding {
+                Some(AgentFsEncoding::Base64) => std::borrow::Cow::Owned(
+                    decode_base64(data).map_err(|e| Failure::at(e, "write", Some(path), None))?,
+                ),
+                Some(AgentFsEncoding::Utf8) | None => std::borrow::Cow::Borrowed(data.as_bytes()),
+            };
             let mut file = open_write(cwd, path, *flag, *mode)?;
-            file.write_all(data.as_bytes())
+            file.write_all(&bytes)
                 .map_err(|e| Failure::at(e, "write", None, None))?;
             #[cfg(unix)]
             close_file(file).map_err(|e| Failure::at(e, "close", None, None))?;
@@ -235,3 +244,14 @@ fn copy_file(src: &Path, dest: &Path) -> io::Result<()> {
 #[cfg(test)]
 #[path = "agent_fs_ops_tests.rs"]
 mod tests;
+
+pub(crate) fn decode_base64(data: &str) -> io::Result<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid base64 data: {err}"),
+            )
+        })
+}

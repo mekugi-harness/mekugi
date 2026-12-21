@@ -67,7 +67,7 @@ pub(super) async fn execute(
     let op: codex_file_system::AgentFsOp =
         serde_json::from_value(input).map_err(|err| format!("invalid fs call: {err}"))?;
     let read_path = match &op {
-        codex_file_system::AgentFsOp::ReadFile { path } => Some(path.clone()),
+        codex_file_system::AgentFsOp::ReadFile { path, .. } => Some(path.clone()),
         _ => None,
     };
     let is_write = matches!(op, codex_file_system::AgentFsOp::WriteFile { .. });

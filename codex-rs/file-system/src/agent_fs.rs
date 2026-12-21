@@ -7,11 +7,21 @@ use crate::FileSystemSandboxContext;
 
 /// An authored operation. Preserve operand spelling until the selected executor
 /// applies its native filesystem semantics relative to the turn cwd.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentFsEncoding {
+    #[default]
+    Utf8,
+    Base64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentFsOp {
     ReadFile {
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        encoding: Option<AgentFsEncoding>,
     },
     WriteFile {
         path: String,
@@ -19,6 +29,8 @@ pub enum AgentFsOp {
         flag: AgentFsWriteFlag,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        encoding: Option<AgentFsEncoding>,
     },
     Rename {
         old_path: String,
