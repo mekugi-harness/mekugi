@@ -68,6 +68,19 @@ export const Commands: Story = {
     await expect(field).toHaveValue("/away");
   },
 };
+export const BulletIndentation: Story = {
+  args: { draft: "- Remove border\n - Add icon" },
+  async play({ canvas, userEvent }) {
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    await userEvent.click(field);
+    await userEvent.keyboard("{Control>}{End}{/Control}{Shift>}{Enter}{/Shift}");
+    const bullets = [...field.querySelectorAll('[data-marker="bullet"]')];
+    await expect(bullets).toHaveLength(3);
+    const positions = bullets.map((bullet) => bullet.getBoundingClientRect().right);
+    await expect(new Set(positions).size).toBe(1);
+    await expect(field.textContent).toBe("- Remove border\n - Add icon\n - ");
+  },
+};
 export const FormattedDraft: Story = {
   args: { draft: "- Review\n- Test\n\n> Check this\n\n1. Open" },
   async play({ canvas, userEvent }) {

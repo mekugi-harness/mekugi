@@ -575,8 +575,9 @@
         {#if inspection}
           <details class="group/disclosure">
             <summary
-              class="flex min-h-8 cursor-pointer list-none items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+              class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted hover:text-ink focus-visible:bg-active focus-visible:text-ink focus-visible:outline-none pointer-coarse:min-h-11 max-sm:min-h-11"
             >
+              <Icon name="search" size={14} />
               {inspection}
               <span class="-rotate-90 transition-transform group-open/disclosure:rotate-0">
                 <Icon name="chevron" size={14} />

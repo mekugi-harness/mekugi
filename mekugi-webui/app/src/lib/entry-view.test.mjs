@@ -1961,7 +1961,7 @@ test("only a complete successful inspection batch folds, with all steps and outp
     exitCode: 0,
     aggregatedOutput: "the combined output",
   });
-  const summary = /<details[^>]*>\s*<summary[^>]*>\s*1 read step · 1 search step/;
+  const summary = /<details[^>]*>\s*<summary[^>]*>[^]*?1 read step · 1 search step/;
   const folded = view(values);
   assert.match(folded, summary);
   assert.match(text(folded), /Read.*a.*Search.*token/s);

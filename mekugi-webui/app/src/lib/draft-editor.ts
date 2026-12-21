@@ -72,7 +72,8 @@ export function readDraft(host: HTMLElement) {
   return { text: chunks.join(""), offset, point };
 }
 
-const markerPattern = /^([ \t]*)([-+*>]|\d{1,9}[.)])([ \t]+)/gm;
+// Keep a single leading space inside the marker column. Preserve the raw Markdown.
+const markerPattern = /^([ \t]{2,}|\t?)( ?(?:[-+*>]|\d{1,9}[.)]))[ \t]+/gm;
 
 export function hasFormatting(text: string) {
   return text.search(markerPattern) >= 0;
@@ -129,7 +130,8 @@ export function renderDraft(host: HTMLElement, text: string, items: PendingAttac
     const label = text.slice(range.start, range.end);
     const token = document.createElement("span");
     if (!range.item) {
-      token.dataset.marker = label === ">" ? "quote" : label.length === 1 ? "bullet" : "number";
+      const marker = label.trimStart();
+      token.dataset.marker = marker === ">" ? "quote" : marker.length === 1 ? "bullet" : "number";
       token.textContent = label;
       parts.append(token);
       end = range.end;

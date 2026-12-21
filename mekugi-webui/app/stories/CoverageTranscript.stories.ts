@@ -87,6 +87,29 @@ export const PublicReasoning: Story = {
     await expect(canvas.getByText(/Check how the thread list/)).toBeVisible();
   },
 };
+export const FoldedInspection: Story = {
+  args: {
+    entries: [
+      prompt,
+      thought,
+      {
+        ...command,
+        outcome: undefined,
+        values: [
+          { kind: "op", verb: "Read", label: "notes.md" },
+          { kind: "op", verb: "Search", label: "thread" },
+          { kind: "op", verb: "Ran", batchExit: true, exitCode: 0, duration: 37 },
+        ],
+      },
+      reply,
+    ],
+  },
+  async play({ canvas, userEvent }) {
+    const summary = canvas.getByText(/1 read step · 1 search step/);
+    await userEvent.click(summary);
+    await expect(summary.closest("details")).toHaveAttribute("open");
+  },
+};
 export const FailedActivity: Story = {
   args: { entries: [prompt, command, reply] },
   async play({ canvas }) {
