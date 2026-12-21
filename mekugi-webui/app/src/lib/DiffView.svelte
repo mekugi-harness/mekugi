@@ -62,40 +62,38 @@
   {#each notes as note, i (i)}<p class="mb-1 text-small text-muted">{note}</p>{/each}
   {#if rows.length}
     <div
-      class={[
-        "rounded-card border border-rule bg-composer font-mono text-code",
-        !wrap && "overflow-x-auto overscroll-x-contain",
-      ]}
+      class={["rounded-card border border-rule bg-composer font-mono text-code", !wrap && "px-1.5"]}
     >
-      <div class={["py-1", !wrap && "min-w-max"]}>
-        {#each rows as row, i (i)}
-          {#if row.kind === "hunk"}
-            <!-- Line numbers place each hunk; a rule marks the lines between. -->
-            <div class="my-1 border-t border-dashed border-rule first:hidden"></div>
-          {:else if row.kind === "note"}
-            <div class={["px-2.5 text-muted italic", wrap && "wrap-anywhere"]}>{row.text}</div>
-          {:else}
-            <div class="flex {tints[row.kind] ?? ''}" data-diff-row={row.kind}>
-              <span class={number} style:width="{digits + 2}ch">{row.old ?? ""}</span>
-              <span class="{number} border-r border-rule/80" style:width="{digits + 2}ch"
-                >{row.new ?? ""}</span
-              >
-              <span class="w-[2ch] flex-none text-center select-none {signs[row.kind] ?? ''}"
-                >{row.kind === "add" ? "+" : row.kind === "remove" ? "−" : ""}</span
-              >
-              <span
-                class={[
-                  "pr-3",
-                  wrap ? "min-w-0 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
-                ]}
-                >{#each diffTokens(row.text, syntax.get(i), words.get(i)) as token, j (j)}<span
-                    style={token.style}
-                    class:diff-word={token.changed}>{token.text}</span
-                  >{/each}</span
-              >
-            </div>
-          {/if}
-        {/each}
+      <div class={[!wrap && "overflow-x-auto overscroll-x-contain"]}>
+        <div class={["py-1", !wrap && "min-w-max"]}>
+          {#each rows as row, i (i)}
+            {#if row.kind === "hunk"}
+              <!-- Line numbers place each hunk; a rule marks the lines between. -->
+              <div class="my-1 border-t border-dashed border-rule first:hidden"></div>
+            {:else if row.kind === "note"}
+              <div class={["px-2.5 text-muted italic", wrap && "wrap-anywhere"]}>{row.text}</div>
+            {:else}
+              <div class="flex {tints[row.kind] ?? ''}" data-diff-row={row.kind}>
+                <span class={number} style:width="{digits + 2}ch">{row.old ?? ""}</span>
+                <span class="{number} border-r border-rule/80" style:width="{digits + 2}ch"
+                  >{row.new ?? ""}</span
+                >
+                <span class="w-[2ch] flex-none text-center select-none {signs[row.kind] ?? ''}"
+                  >{row.kind === "add" ? "+" : row.kind === "remove" ? "−" : ""}</span
+                >
+                <span
+                  class={[
+                    wrap ? "min-w-0 pr-3 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
+                  ]}
+                  >{#each diffTokens(row.text, syntax.get(i), words.get(i)) as token, j (j)}<span
+                      style={token.style}
+                      class:diff-word={token.changed}>{token.text}</span
+                    >{/each}</span
+                >
+              </div>
+            {/if}
+          {/each}
+        </div>
       </div>
     </div>
   {/if}

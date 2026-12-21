@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ImageViewer from "./ImageViewer.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { FunctionCallOutputBody } from "@codex-protocol/FunctionCallOutputBody";
   import type { SourceAcquisitionResult } from "@codex-protocol/SourceAcquisitionResult";
@@ -93,13 +94,15 @@
       {:else if failedImages.has(source)}
         <p class="text-muted">Image unavailable.</p>
       {:else if detail.image}
-        <img
-          src={detail.image}
-          alt={source.reference}
-          loading="lazy"
-          class="max-h-96 max-w-full object-contain"
-          onerror={() => failedImages.add(source)}
-        />
+        <ImageViewer url={detail.image} label={source.reference}>
+          <img
+            src={detail.image}
+            alt={source.reference}
+            loading="lazy"
+            class="max-h-96 max-w-full object-contain"
+            onerror={() => failedImages.add(source)}
+          /></ImageViewer
+        >
       {/if}
     </li>
   {:else}

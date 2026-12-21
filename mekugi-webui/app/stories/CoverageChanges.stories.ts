@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import DiffPanel from "../src/lib/DiffPanel.svelte";
 import { preferences } from "../src/lib/preferences.svelte";
 import type { SavedReview } from "../src/lib/protocol";
@@ -62,20 +62,54 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const MultipleFiles: Story = {
-  async play({ canvas }) {
-    await expect(canvas.getByRole("heading", { name: "Changes" }).parentElement).toHaveTextContent(
-      /Saved Diff\s*·\s*2 files/,
-    );
+  async play({ canvas, userEvent }) {
+    await expect(canvas.getByText(/Saved Diff/)).toHaveTextContent(/Saved Diff\s*·\s*2 files/);
     await expect(canvas.getByText("reconnect.md", { exact: false })).toBeVisible();
     await expect(canvas.getByText("connector.png", { exact: false })).toBeVisible();
+    const collapse = canvas.getByRole("button", { name: "Collapse all" });
+    const heading = canvas.getByRole("heading", { name: "Changes" }).getBoundingClientRect();
+    await expect(collapse.getBoundingClientRect().top).toBeLessThan(heading.bottom);
+    await userEvent.click(collapse);
+    await expect(canvas.queryByText("Binary content changed.")).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Expand all" }));
+    await expect(canvas.getByText("Binary content changed.")).toBeVisible();
+  },
+};
+export const CallerMenu: Story = {
+  args: {
+    review: {
+      ...review,
+      fileCount: 22,
+      counts: {
+        Callers: { "/root": { Added: 700, Removed: 480 } },
+        Net: { Added: 700, Removed: 480 },
+      },
+    },
+    callers: [{ caller: "/root", count: 22, counts: { Added: 700, Removed: 480 } }],
+    callerLabel: () => "main",
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    await userEvent.click(canvas.getByRole("combobox", { name: "Caller" }));
+    const menu = within(canvasElement.ownerDocument.body);
+    const all = await menu.findByRole("option", { name: /All callers/ });
+    await expect(all).toHaveTextContent(/\+700\s*−480\s*·\s*22 files/);
+    const added = within(all).getByText("+700");
+    const removed = within(all).getByText("−480");
+    await expect(getComputedStyle(added).fontFamily).toMatch(/mono/i);
+    await expect(getComputedStyle(added).color).not.toEqual(getComputedStyle(removed).color);
   },
 };
 export const FocusedFile: Story = {
   args: { focusPath: "docs/reconnect.md" },
   async play({ canvasElement }) {
-    await expect(
-      canvasElement.querySelector('[data-file="reconnect"] [data-diff-row="add"]'),
-    ).toHaveTextContent("Keep the last known threads visible.");
+    const file = canvasElement.querySelector('[data-file="reconnect"]')!;
+    await expect(file.querySelector('[data-diff-row="add"]')).toHaveTextContent(
+      "Keep the last known threads visible.",
+    );
+    const frame = file.getBoundingClientRect();
+    const viewport = file.querySelector(".overflow-x-auto")!.getBoundingClientRect();
+    await expect(viewport.left - frame.left).toBeGreaterThan(1);
+    await expect(frame.right - viewport.right).toBeCloseTo(viewport.left - frame.left, 0);
   },
 };
 export const FilteredCaller: Story = {
@@ -105,9 +139,7 @@ export const RetainedOnError: Story = {
   async play({ canvas }) {
     await expect(canvas.getByRole("alert")).toHaveTextContent("last successful read");
     await expect(canvas.getByRole("button", { name: "Retry" })).toBeVisible();
-    await expect(canvas.getByRole("heading", { name: "Changes" }).parentElement).toHaveTextContent(
-      /Saved Diff\s*·\s*2 files/,
-    );
+    await expect(canvas.getByText(/Saved Diff/)).toHaveTextContent(/Saved Diff\s*·\s*2 files/);
   },
 };
 export const LiveDiffDisabled: Story = {
@@ -116,8 +148,6 @@ export const LiveDiffDisabled: Story = {
   },
   async play({ canvas }) {
     await expect(canvas.queryByText("Live Diff", { exact: true })).not.toBeInTheDocument();
-    await expect(canvas.getByRole("heading", { name: "Changes" }).parentElement).toHaveTextContent(
-      /Saved Diff\s*·\s*2 files/,
-    );
+    await expect(canvas.getByText(/Saved Diff/)).toHaveTextContent(/Saved Diff\s*·\s*2 files/);
   },
 };

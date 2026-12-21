@@ -253,7 +253,7 @@ export function userBlock(text: string, spans?: import("./protocol").Entry["span
     const key = `${prefix}${markers.length}]`;
     markers.push({
       key,
-      html: `<span class="font-semibold whitespace-nowrap ${colour}">${md.utils.escapeHtml(decoder.decode(bytes.slice(span.Start, span.End)))}</span>`,
+      html: `<span class="font-semibold wrap-anywhere ${colour}">${md.utils.escapeHtml(decoder.decode(bytes.slice(span.Start, span.End)))}</span>`,
     });
     source += decoder.decode(bytes.slice(at, span.Start)) + key;
     at = span.End;

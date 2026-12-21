@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import CoverageComposerFixture from "./CoverageComposerFixture.svelte";
 
 const meta = {
@@ -78,5 +78,35 @@ export const AwaitingHookReview: Story = {
   async play({ canvas }) {
     await expect(canvas.getByRole("textbox")).toHaveValue("Keep the reconnect list visible.");
     await expect(canvas.getByRole("button", { name: "Send message" })).toBeDisabled();
+  },
+};
+
+export const EditQueuedMessage: Story = {
+  args: { mode: "working", draft: "", waiting: true },
+  async play({ canvas, userEvent }) {
+    const edit = await canvas.findByRole("button", { name: "Edit queued message 2" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await userEvent.click(edit);
+    const field = canvas.getByRole("textbox");
+    await waitFor(() => expect(field).toHaveValue("Second follow-up"));
+    await expect(field).toHaveFocus();
+    await expect(canvas.getByText("First follow-up")).toBeVisible();
+  },
+};
+
+export const OverwriteDraft: Story = {
+  args: { mode: "working", draft: "Unsent", waiting: true },
+  async play({ canvas, canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const edit = await canvas.findByRole("button", { name: "Edit queued message 2" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    await userEvent.click(edit);
+    await userEvent.click(await page.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveValue("Unsent"));
+    await expect(canvas.getByText("Second follow-up")).toBeVisible();
+    await userEvent.click(edit);
+    await userEvent.click(await page.findByRole("button", { name: "Replace draft" }));
+    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveValue("Second follow-up"));
+    await expect(canvas.getByText("First follow-up")).toBeVisible();
   },
 };

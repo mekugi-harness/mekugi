@@ -30,16 +30,14 @@ Resolved transcript and replay
       - text: Which release channel? Stable
       - paragraph: Keep the rollout quiet.
       - figure:
-        - link "Open Answer image 1":
-          - /url: blob:<image>
+        - button "Open Answer image 1":
           - img "Answer image 1"
     - listitem: Who should be notified? Support and QA
     - listitem: Do you have a follow-up? Skipped
     - listitem:
       - text: Can you share a screenshot? [Image 1]
       - figure:
-        - link "Open Answer image 1":
-          - /url: blob:<image>
+        - button "Open Answer image 1":
           - img "Answer image 1"
 
 Rewind points

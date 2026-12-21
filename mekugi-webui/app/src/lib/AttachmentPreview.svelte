@@ -1,16 +1,17 @@
 <script lang="ts">
+  import ImageViewer from "./ImageViewer.svelte";
   import type { AttachmentPathTarget } from "./attachments";
   let { file, path, target }: { file?: File; path?: string; target?: AttachmentPathTarget } =
     $props();
   let url = $state<string>();
   let failed = $state(false);
-  let unsupported = $state(false);
+
   $effect(() => {
     const controller = new AbortController();
     let preview: string | undefined;
     url = undefined;
     failed = false;
-    unsupported = false;
+
     if (file) {
       url = preview = URL.createObjectURL(file);
     } else if (path && target) {
@@ -37,23 +38,27 @@
 </script>
 
 {#if failed}
-  <span class="my-1 flex size-16 shrink-0 items-center text-center text-small" role="status"
-    >Preview unavailable</span
+  <span
+    class="flex size-16 shrink-0 items-center justify-center text-center text-small leading-tight"
+    role="status">Preview unavailable</span
   >
-{:else if url && !unsupported}
-  <img
-    src={url}
-    alt={`Preview of ${file?.name ?? path}`}
-    width="64"
-    height="64"
-    class="my-1 size-16 shrink-0 rounded-chip object-contain"
-    onerror={() => {
-      unsupported = !!file && !file.type;
-      failed = !unsupported;
-    }}
-  />
-{:else if !unsupported && (file || (target && path))}
-  <span class="my-1 flex size-16 shrink-0 items-center text-center text-small" role="status"
-    >Loading preview…</span
-  >
+{:else if url}
+  <ImageViewer {url} label={file?.name ?? path ?? "Image"}>
+    <img
+      src={url}
+      alt={`Preview of ${file?.name ?? path}`}
+      width="64"
+      height="64"
+      class="size-16 rounded-control object-cover"
+      onerror={() => {
+        failed = true;
+      }}
+    />
+  </ImageViewer>
+{:else if file || (target && path)}
+  <span
+    class="flex size-16 shrink-0 items-center justify-center text-center text-small leading-tight"
+    role="status"
+    aria-label="Loading preview"
+  ></span>
 {/if}

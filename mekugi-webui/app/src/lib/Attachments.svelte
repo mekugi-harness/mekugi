@@ -158,25 +158,37 @@
     {#if visible.length}
       <ul class="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="Attachments">
         {#each visible as item (item.id)}
+          {@const tile =
+            "file" in item
+              ? item.reference === undefined && imageAttachment(item)
+              : !item.fileReference && !item.deferred && !!previewTarget}
           <li
-            class="inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-control bg-raised pr-0.5 pl-2 text-small text-muted max-sm:min-h-9"
+            class={[
+              "relative inline-flex max-w-full items-center rounded-control bg-raised text-small text-muted",
+              tile ? "size-16" : "min-h-8 gap-1.5 pr-1 pl-2.5 max-sm:min-h-10",
+            ]}
+            title={name(item)}
           >
-            {#if "file" in item && item.reference === undefined && imageAttachment(item)}
-              <AttachmentPreview file={item.file} />
-            {:else}
-              {#if "path" in item && !item.fileReference && !item.deferred && previewTarget}
+            {#if tile}
+              {#if "file" in item}
+                <AttachmentPreview file={item.file} />
+              {:else}
                 <AttachmentPreview path={item.path} target={previewTarget} />
               {/if}
+            {:else}
               <Icon name={"file" in item ? "attach" : "folder"} size={14} />
+              <span class={["min-w-0 max-w-56 truncate text-ink", "path" in item && "font-mono"]}
+                ><Path path={name(item)} /></span
+              >
+              {#if "file" in item}<span class="shrink-0 tabular-nums">{bytes(item.file.size)}</span
+                >{/if}
             {/if}
-            <span
-              class={["min-w-0 truncate text-ink", "path" in item && "font-mono"]}
-              title={name(item)}><Path path={name(item)} /></span
-            >
-            {#if "file" in item}<span class="tabular-nums">{bytes(item.file.size)}</span>{/if}
             <button
               type="button"
-              class="inline-flex size-6 shrink-0 items-center justify-center rounded-chip text-muted hover:enabled:bg-active hover:enabled:text-ink max-sm:size-8"
+              class={[
+                "inline-flex size-6 shrink-0 items-center justify-center rounded-full hover:enabled:bg-active hover:enabled:text-ink max-sm:size-8",
+                tile && "absolute -top-1 -right-1 bg-surface text-ink shadow-sm ring-1 ring-border",
+              ]}
               {disabled}
               aria-label={`Remove ${name(item)}`}
               onclick={() => remove(item)}><Icon name="close" size={14} /></button

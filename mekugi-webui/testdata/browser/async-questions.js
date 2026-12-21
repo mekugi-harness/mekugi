@@ -286,8 +286,7 @@ async (page) => {
   const userRows = page.locator('[data-kind="user"]');
   equal(await userRows.count(), 1);
   await userRows.getByText("Plan the release.", { exact: true }).waitFor();
-  const resolvedSnapshot = async () =>
-    (await row.ariaSnapshot()).replace(/\/url: blob:[^\n]+/g, "/url: blob:<image>");
+  const resolvedSnapshot = () => row.ariaSnapshot();
   const resolved = await resolvedSnapshot();
   const imageReadCount = imageReads.length;
   await page.reload();

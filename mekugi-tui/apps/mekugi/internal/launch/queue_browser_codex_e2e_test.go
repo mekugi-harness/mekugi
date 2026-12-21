@@ -157,13 +157,16 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 				steps.fill("#composer-text", original)
 				steps.press("Tab")
 				steps.waitText(original)
-				steps.clickRole("button", "Edit queued messages")
-				steps.waitVisible(`[aria-label="Draft recovery"] textarea`)
-				steps.fill(`[aria-label="Draft recovery"] textarea`, edited)
-				steps.clickRole("button", "Save to queue")
+				steps.clickRole("button", "Edit queued message 1")
+				steps.waitFor(`document.activeElement?.id === 'composer-text' &&
+					document.activeElement.value === ` + strconv.Quote(original) + ` &&
+					!document.querySelector('[aria-label="Queued messages"]')`)
+				steps.fill("#composer-text", edited)
+				steps.press("Tab")
 				steps.waitText(edited)
-				steps.clickRole("button", "Steer queued messages")
-				steps.waitFor(`!document.querySelector('[aria-label="Queued messages"]')`)
+				steps.clickRole("button", "Steer queued message 1")
+				steps.waitFor(`!document.querySelector('[aria-label="Queued messages"]') &&
+					[...document.querySelectorAll('[data-entry]')].some(row => row.textContent.includes(` + strconv.Quote(edited) + `))`)
 				steps.fill("#composer-text", "/compact")
 				steps.press("Tab")
 				steps.waitFor(`document.querySelector('#composer-text').value.trim()==='/compact'`)

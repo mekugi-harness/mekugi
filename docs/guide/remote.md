@@ -122,7 +122,14 @@ are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
-Open **Details** on an attachment row to see the saved text or image, even
+On a new thread, type `@` and a filename to search a listed workspace.
+For a new workspace, enter the path after `@` and select **Attach path**.
+Mekugi checks the path when the thread starts. Type `- `, `1. ` or `> `
+to format a list or quote. Shift+Enter continues it. A blank item ends it.
+
+Select an event row to inspect it. Select an image to open it on the page.
+Press Escape or click outside the image to close it.
+Select an attachment row to see the saved text or image, even
 after reopening the thread. Agent messages and context resets can include
 shorter previews. Unavailable attachments stay labeled with their source.
 
@@ -147,6 +154,10 @@ reasoning effort and a separate draft. Switch between **Main** and **One-off**
 without submitting either draft. Closing One-off stops only that fork;
 starting another asks before replacing it.
 Both forks use Main's conversation as reference without continuing its work.
+
+Use **Edit** on a queued message to move it into the composer. If the
+composer already has a draft, confirm before replacing it. **Steer**
+sends just that message into the current turn.
 
 Rejected submissions offer **Retry intact**, **Edit**, and **Discard**.
 Retry reuses the original attachment snapshots. Recovery belongs to the

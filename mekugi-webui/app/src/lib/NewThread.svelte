@@ -1,4 +1,7 @@
 <script lang="ts">
+  import PromptBubble from "./PromptBubble.svelte";
+  import CompletionMenu from "./CompletionMenu.svelte";
+  import { skillsAfterEdit } from "./semantic.svelte";
   import Alert from "./ui/Alert.svelte";
   import { onDestroy, untrack } from "svelte";
   import Attachments from "./Attachments.svelte";
@@ -59,6 +62,16 @@
   let model = $state(savedDraft.model ?? "");
   let effort = $state(savedDraft.effort ?? "");
   let text = $state(savedDraft.text);
+  let menu = $state<ReturnType<typeof CompletionMenu>>();
+  let field = $state<ReturnType<typeof DraftField>>();
+  let caret = $state<number>();
+  let fileRequest = $state<AbortController>();
+  let skillText = savedDraft.text;
+  let skills = savedDraft.skills ?? [];
+  $effect(() => {
+    skills = skillsAfterEdit(skillText, text, skills);
+    skillText = text;
+  });
   const shell = $derived(text.startsWith("!"));
   const emptyShell = $derived(shell && !text.slice(1).trim());
   let items = $state<PendingAttachment[]>(savedDraft.items);
@@ -73,6 +86,7 @@
   const modelId = (m: Model) => m.id || m.model;
   const connected = $derived(machine.connection === "open");
   const busy = $derived(!!controller);
+  const sendingMessage = $derived(busy && !shell && !text.startsWith("/"));
   const activeItems = $derived(activeAttachments(text, items));
   onDestroy(() => {
     disposed = true;
@@ -81,6 +95,7 @@
         ? { text: "", items: [] }
         : {
             text,
+            skills,
             items,
             workspace: workspace || undefined,
             model: models ? model : savedDraft.model,
@@ -110,7 +125,15 @@
   }
 
   async function start() {
-    if (controller || !connected || !workspace.trim() || tray?.checkingPath() || emptyShell) return;
+    if (
+      controller ||
+      fileRequest ||
+      !connected ||
+      !workspace.trim() ||
+      tray?.checkingPath() ||
+      emptyShell
+    )
+      return;
     const pending = new AbortController();
     controller = pending;
     error = undefined;
@@ -130,7 +153,11 @@
         started: InitialInput["started"],
         draft: Omit<InitialInput, "started">,
       ) => {
-        onopened(target.id, { started, ...draft });
+        onopened(target.id, {
+          started,
+          ...draft,
+          skills: skillsAfterEdit(skillText, draft.text, skills),
+        });
         opened = true;
         select(target.id, started.thread.id);
       };
@@ -222,13 +249,8 @@
     }
   }
   function onkeydown(event: KeyboardEvent) {
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.isComposing &&
-      event.keyCode !== 229 &&
-      !touch
-    ) {
+    if (event.isComposing || event.keyCode === 229 || menu?.handleKey(event)) return;
+    if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
       void start();
     }
@@ -236,6 +258,7 @@
   const ready = $derived(
     connected &&
       !busy &&
+      !fileRequest &&
       !tray?.checkingPath() &&
       !!models &&
       !!workspace.trim() &&
@@ -260,9 +283,6 @@
       >
         What should main work on?
       </h1>
-      <p class="text-[0.95rem] text-muted max-sm:max-w-64">
-        Start a new thread in a workspace on your machine.
-      </p>
     </div>
     <div class="min-w-0 max-sm:px-4">
       <div class="mb-1 flex min-w-0 items-center justify-between gap-2 text-muted">
@@ -311,6 +331,29 @@
           />
         {/if}
       </div>
+      {#if sendingMessage}
+        <div class="mb-4 ml-auto max-h-[40dvh] max-w-[85%] overflow-auto">
+          <PromptBubble entry={{ text: text || "Attachments", seq: 0, position: 0 }} />
+        </div>
+      {/if}
+      <CompletionMenu
+        bind:this={menu}
+        {machine}
+        {field}
+        bind:text
+        bind:items
+        bind:caret
+        bind:fileRequest
+        bind:error
+        {workspace}
+        {models}
+        {effort}
+        disabled={busy || !connected}
+        onskill={(replacement, skill) => {
+          skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
+          skillText = replacement;
+        }}
+      />
       <ComposerCard
         {shell}
         accepts={!busy && !shell}
@@ -329,10 +372,12 @@
         <div class="relative min-w-0">
           <DraftField
             id="new-text"
+            bind:this={field}
+            onselection={(start) => (caret = start)}
             {shell}
             label={shell ? "Shell command" : "First message"}
             class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
-            bind:value={text}
+            bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
             {items}
             {onkeydown}
             onpaste={(event) => {

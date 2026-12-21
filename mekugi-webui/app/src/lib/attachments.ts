@@ -1,5 +1,5 @@
 import type { Machine } from "./hub.svelte";
-import type { Attachment, ThreadStartResponse } from "./protocol";
+import type { Attachment, ThreadStartResponse, UserInput } from "./protocol";
 import type { SelectedSkill } from "./semantic.svelte";
 
 export type AttachmentPathTarget = {
@@ -74,7 +74,7 @@ export async function resolveDeferredPathAttachments(
   return { ok: true, text: nextText, items: nextItems };
 }
 
-export type PendingAttachment = { id: string; placeholder?: string } & (
+export type PendingAttachment = { id: string; placeholder?: string; retained?: UserInput } & (
   | { file: File; reference?: string; image?: true }
   | { path: string; fileReference?: boolean; deferred?: boolean }
 );
@@ -408,6 +408,12 @@ export async function prepareAttachments(
   for (const item of items) {
     signal.throwIfAborted();
     const placeholder = attachmentPlaceholder(item);
+    if (item.retained) {
+      result.push({ source: "retained", input: item.retained, placeholder });
+      read += "file" in item ? item.file.size : 0;
+      progress(read, total);
+      continue;
+    }
     if ("path" in item) {
       result.push({
         source: "path",

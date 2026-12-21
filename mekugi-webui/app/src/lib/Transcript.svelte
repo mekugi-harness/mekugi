@@ -25,6 +25,25 @@
   import { emptyBox, rowAction } from "./ui/styles";
   import { segmentWorkdirRows, workdirGroups } from "./workdir";
 
+  // The real button owns keyboard activation. Delegate pointer clicks from the
+  // row so selecting text and using nested links and disclosures still work.
+  function inspectRow(node: HTMLElement) {
+    function click(event: MouseEvent) {
+      if (
+        event.defaultPrevented ||
+        !(event.target instanceof Element) ||
+        event.target.closest(
+          "a,button,summary,input,textarea,select,audio,video,[role=button],[role=link]",
+        ) ||
+        document.getSelection()?.isCollapsed === false
+      )
+        return;
+      node.querySelector<HTMLButtonElement>(":scope > .inspect")?.click();
+    }
+    node.addEventListener("click", click);
+    return () => node.removeEventListener("click", click);
+  }
+
   let {
     entries,
     transcript,
@@ -79,6 +98,7 @@
       edits?: Entry[];
     }[] = [];
     for (const entry of entries) {
+      if (entry.kind === "reasoning" && !currentEntry(entry).values?.length) continue;
       // A code-mode edit appears once its receipt names the files, as in the terminal.
       if (entry.retainedFileChange && !currentEntry(entry).values?.length) continue;
       if (isHiddenHook(entry)) {
@@ -138,7 +158,7 @@
       if (prior && !user && prior.entry.turnId === row.entry.turnId) prior.continues = true;
       // The rail connects visual neighbors, not results. Keep each item's
       // original row key, disclosure, action and live rendering independent.
-      const work = ["tool", "attachments", "reasoning", "hook", "compaction"].includes(
+      const work = ["tool", "attachments", "reasoning", "hook", "compaction", "question"].includes(
         row.entry.kind ?? "",
       );
       const joined =
@@ -377,6 +397,7 @@
       : undefined}
   {@const label = openChanges ? "View changes" : "Details"}
   <div
+    {@attach row.work && inspect ? inspectRow : undefined}
     class:prompt={user}
     class:work={row.work}
     class:joined={row.joined}
@@ -394,21 +415,17 @@
     data-entry-id={row.id}
   >
     {#if row.work}
-      <div class="marker">
-        {#if inspect}
-          <button
-            type="button"
-            class="{rowAction} text-muted"
-            aria-label={label}
-            title={label}
-            onclick={inspect}
-          >
-            <Icon name={openChanges ? "diff" : "info"} size={15} />
-          </button>
-        {:else}
-          <span class="size-1.5 rounded-full bg-control"></span>
-        {/if}
+      <div class="marker" aria-hidden="true">
+        <span class="size-1.5 rounded-full bg-control"></span>
       </div>
+      {#if inspect}
+        <button
+          type="button"
+          class="inspect pointer-events-none absolute inset-0 rounded-control focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={label}
+          onclick={inspect}
+        ></button>
+      {/if}
     {/if}
     <!-- Resuming an active turn restores its ID but not its live item IDs. -->
     <EntryView
@@ -543,17 +560,22 @@
     border-top-right-radius: 6px;
   }
 
-  /* Only consecutive work in the same segment can share a stem. The marker
-     is also the existing item inspection action, not another toggle. */
+  .work:has(> .inspect) {
+    cursor: pointer;
+  }
+  .work:has(> .inspect):hover {
+    background: var(--mk-hover);
+    border-radius: var(--radius-control);
+  }
   .work {
     --center: 18px;
-    --hit: 28px;
+    --hit: 16px;
     --glyph-center: var(--center);
   }
   @media (pointer: coarse), (width < 40rem) {
     .work {
       --center: 24px;
-      --hit: 44px;
+      --hit: 16px;
     }
   }
   /* Compact one-line thoughts and failed tools start at the same first-line
@@ -573,7 +595,6 @@
     --glyph-center: 15px;
   }
   .marker {
-    --button-center: max(var(--glyph-center), calc(var(--hit) / 2));
     position: relative;
     display: flex;
     justify-content: center;
@@ -588,12 +609,6 @@
     top: var(--glyph-center);
     transform: translateY(-50%);
   }
-  .marker > button:first-child {
-    top: var(--button-center);
-  }
-  .marker > button > :global(svg) {
-    translate: 0 calc(var(--glyph-center) - var(--button-center));
-  }
   .work + .work.joined .marker::before,
   .work:has(+ .work.joined) .marker::after {
     content: "";
@@ -604,10 +619,10 @@
   }
   .marker::before {
     top: 0;
-    height: calc(var(--glyph-center) - 10px);
+    height: calc(var(--glyph-center) - 6px);
   }
   .marker::after {
-    top: calc(var(--glyph-center) + 10px);
+    top: calc(var(--glyph-center) + 6px);
     bottom: 0;
   }
   .work + .answer {

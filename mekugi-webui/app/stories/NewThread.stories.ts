@@ -33,3 +33,40 @@ export const CatalogFailed: Story = { args: { state: "failed" } };
 export const Offline: Story = {
   args: { state: "offline", draft: "Resume when the machine reconnects." },
 };
+
+export const Skills: Story = {
+  args: { draft: "$rev" },
+  async play({ canvas, userEvent }) {
+    const skill = await canvas.findByRole("option", { name: /review/ });
+    await userEvent.click(skill);
+    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue("$review ");
+  },
+};
+export const Files: Story = {
+  args: { draft: "@src" },
+  async play({ canvas, userEvent }) {
+    const path = await canvas.findByRole("option", { name: /index.ts/ });
+    await userEvent.click(path);
+    await expect(await canvas.findByText(/@'src\/index.ts'/)).toBeVisible();
+  },
+};
+export const Commands: Story = {
+  args: { draft: "/aw" },
+  async play({ canvas, userEvent }) {
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    await userEvent.click(field);
+    await userEvent.keyboard("{Tab}");
+    await expect(field).toHaveValue("/away");
+  },
+};
+export const FormattedDraft: Story = {
+  args: { draft: "- Review\n- Test\n\n> Check this\n\n1. Open" },
+  async play({ canvas, userEvent }) {
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    await userEvent.click(field);
+    await userEvent.keyboard("{Control>}{End}{/Control}{Shift>}{Enter}{/Shift}");
+    await expect(field).toHaveTextContent("2.");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(field).not.toHaveTextContent("2.");
+  },
+};

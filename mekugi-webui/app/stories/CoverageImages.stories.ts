@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import CoverageImageFixture from "./CoverageImageFixture.svelte";
 
 const meta = {
@@ -12,10 +12,15 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ImageReady: Story = {
-  async play({ canvas }) {
+  async play({ canvas, canvasElement, userEvent }) {
     canvas.getByRole("figure").scrollIntoView({ block: "nearest" });
     await expect(await canvas.findByRole("img", { name: "Attached image preview" })).toBeVisible();
-    await expect(canvas.getByRole("link", { name: "Open Attached image preview" })).toBeVisible();
+    const open = canvas.getByRole("button", { name: "Open Attached image preview" });
+    await userEvent.click(open);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByRole("dialog")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect(open).toHaveFocus();
   },
 };
 export const ThumbnailReady: Story = {

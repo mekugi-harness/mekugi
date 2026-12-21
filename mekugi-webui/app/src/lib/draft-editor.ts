@@ -72,12 +72,54 @@ export function readDraft(host: HTMLElement) {
   return { text: chunks.join(""), offset, point };
 }
 
+const markerPattern = /^([ \t]*)([-+*>]|\d{1,9}[.)])([ \t]+)/gm;
+
+export function hasFormatting(text: string) {
+  return text.search(markerPattern) >= 0;
+}
+
+// Preserve native editing and undo when the existing decorations still match.
+export function markersChanged(host: HTMLElement, draft: ReturnType<typeof readDraft>) {
+  const tokens = host.querySelectorAll<HTMLElement>("[data-marker]");
+  let i = 0;
+  for (const match of draft.text.matchAll(markerPattern)) {
+    const token = tokens[i++];
+    if (
+      !token ||
+      token.textContent !== match[2] ||
+      draft.offset(token, 0) !== match.index + match[1].length
+    )
+      return true;
+  }
+  return i !== tokens.length;
+}
+
+export function continueLine(text: string, at: number) {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const line = text.slice(start, at);
+  const match = line.match(/^([ \t]*)([-+*>]|\d{1,9}[.)])([ \t]+|$)/);
+  if (!match || !at) return;
+  const [, indent, marker, space] = match;
+  const after = text.slice(at);
+  if (space && !line.slice(match[0].length).trim() && !after.split("\n", 1)[0].trim())
+    return { value: text.slice(0, start) + after, caret: start };
+  const next = marker.replace(/^\d+/, (n) => String(Number(n) + 1));
+  const prefix = text.slice(0, at) + "\n" + indent + next + " ";
+  return { value: prefix + after, caret: prefix.length };
+}
+
 export function renderDraft(host: HTMLElement, text: string, items: PendingAttachment[]) {
-  const ranges = items.flatMap((item) => {
-    const label = attachmentPlaceholder(item);
-    const start = label ? text.indexOf(label) : -1;
-    return start < 0 || !label ? [] : [{ item, start, end: start + label.length }];
-  });
+  const ranges: { item?: PendingAttachment; start: number; end: number }[] = items.flatMap(
+    (item) => {
+      const label = attachmentPlaceholder(item);
+      const start = label ? text.indexOf(label) : -1;
+      return start < 0 || !label ? [] : [{ item, start, end: start + label.length }];
+    },
+  );
+  for (const match of text.matchAll(markerPattern)) {
+    const start = match.index + match[1].length;
+    ranges.push({ start, end: start + match[2].length });
+  }
   ranges.sort((a, b) => a.start - b.start);
   let end = 0;
   const parts = document.createDocumentFragment();
@@ -86,6 +128,13 @@ export function renderDraft(host: HTMLElement, text: string, items: PendingAttac
     if (end < range.start) parts.append(text.slice(end, range.start));
     const label = text.slice(range.start, range.end);
     const token = document.createElement("span");
+    if (!range.item) {
+      token.dataset.marker = label === ">" ? "quote" : label.length === 1 ? "bullet" : "number";
+      token.textContent = label;
+      parts.append(token);
+      end = range.end;
+      continue;
+    }
     token.dataset.draftAttachment = range.item.id;
     token.contentEditable = "false";
     token.className = `inline-block max-w-full truncate align-bottom font-semibold whitespace-nowrap ${placeholderColour(range.item, label)}`;

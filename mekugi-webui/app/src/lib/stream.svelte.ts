@@ -1470,10 +1470,42 @@ export class Stream {
   activeTurnId = $state<string | undefined>();
   latestCompletedTurnId = $state<string | undefined>();
 
+  #echoes = $state.raw<Entry[]>([]);
+  #nextEcho = -1;
+
+  // RPC acceptance and publication are separate. Only the matching native
+  // userMessage can replace this row, including when two prompts are identical.
+  echoMessage(machine: Machine, thread: string, clientId: string, content: UserInput[]) {
+    const remove = () => {
+      this.#echoes = this.#echoes.filter((entry) => entry.itemId !== clientId);
+    };
+    if (this.#machine === machine && this.#id === thread) {
+      const entry = itemToEntry(
+        { type: "userMessage", id: clientId, clientId, content, spilledPath: null },
+        this.#nextEcho--,
+        this.#turns.length + Number(!this.activeTurnId) || 1,
+        this.activeTurnId ?? clientId,
+      );
+      if (entry?.kind === "user") {
+        this.#echoes = [
+          ...this.#echoes,
+          {
+            ...entry,
+            rowKey: "pending:" + clientId,
+            content: undefined,
+            images: undefined,
+          },
+        ];
+      }
+    }
+    return remove;
+  }
+
   // Stable row seeds for grouping; each mounted row reads its current entry separately.
   transcriptEntries = $derived.by(() => {
     const { order, entries } = this.main;
-    return order.slice(this.#hiddenEntries).map((seq) => entries[seq]);
+    const rows = order.slice(this.#hiddenEntries).map((seq) => entries[seq]);
+    return this.#echoes.length ? rows.concat(this.#echoes) : rows;
   });
   hasEarlier = $derived.by(() => this.#hiddenEntries > 0 || !!this.#turnsBackwardsCursor);
   loadingEarlier = $state(false);
@@ -2963,15 +2995,21 @@ export class Stream {
       this.#turnsBackwardsCursor = undefined;
     }
     this.#deltaTargets.clear();
+    const published = new Set<string>();
     const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
       partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
       indexItem: (turn, index, entry) => {
+        const item = turn.items[index];
+        if (this.#echoes.length && item.type === "userMessage" && item.clientId)
+          published.add(item.clientId);
         let items = this.#deltaTargets.get(turn.id);
         if (!items) this.#deltaTargets.set(turn.id, (items = new Map()));
         items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
       },
     });
     this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
+    if (published.size)
+      this.#echoes = this.#echoes.filter((e) => !e.itemId || !published.has(e.itemId));
     this.main = main;
     this.#syncLatestCompletedTurn();
   }

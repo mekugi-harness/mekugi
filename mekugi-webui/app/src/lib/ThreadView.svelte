@@ -85,6 +85,22 @@
   const displayed = $derived(selectedSide?.main === id ? selectedSide.thread : id);
   const showingSide = $derived(displayed !== id);
   const stream = $derived(streams.current);
+  const firstInput = $derived(showingSide ? oneOff?.initial : initial);
+  const transcriptEntries = $derived.by(() => {
+    const first = firstInput;
+    if (
+      !first ||
+      first.started.thread.id !== displayed ||
+      first.draftError ||
+      first.text.startsWith("!") ||
+      first.text.startsWith("/")
+    )
+      return stream.transcriptEntries;
+    return [
+      ...stream.transcriptEntries,
+      { seq: -1, position: -1, turn: 1, kind: "user", text: first.text || "Attachments" },
+    ];
+  });
 
   $effect(() => {
     const timer = setInterval(() => (wall = Date.now()), 1000);
@@ -832,7 +848,7 @@
           <div class="flex min-h-0 min-w-0 flex-1 flex-col @min-[40rem]/thread-panes:flex-row">
             <div class="flex min-h-0 min-w-0 flex-1 flex-col">
               <Transcript
-                entries={stream.transcriptEntries}
+                entries={transcriptEntries}
                 transcript={stream}
                 owner={view.agent ?? "/root"}
                 workspace={session?.workspace}
@@ -859,7 +875,7 @@
           </div>
         </div>
         {#key machine.id + ":" + displayed}
-          <ThreadDocks />
+          <ThreadDocks onedit={(source, id) => composer?.editMessage(source, id)} />
         {/key}
         {#if hasPrompts}
           <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
@@ -905,7 +921,7 @@
           input={stream.input}
           agent={view.agent ?? "/root"}
           role={root?.role}
-          initial={showingSide ? oneOff?.initial : initial}
+          initial={firstInput}
           oninitial={() => {
             if (showingSide && oneOff)
               oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });

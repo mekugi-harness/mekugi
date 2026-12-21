@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
+  import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import FileCode from "@lucide/svelte/icons/file-code";
   import { preferences } from "./preferences.svelte";
   import type { Attachment } from "svelte/attachments";
@@ -11,7 +13,7 @@
   import type { CallerReview, Counts, ReviewedFile, SavedReview } from "./protocol";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
-  import Picker from "./ui/Picker.svelte";
+  import * as Select from "./ui/select";
   import { Skeleton } from "./ui/skeleton";
   import { caret, emptyBox } from "./ui/styles";
 
@@ -52,16 +54,6 @@
     const match = matchReviewedFile(files, focusPath, review?.workspace ?? "");
     return match ? files.indexOf(match) : -1;
   });
-  function formatSummary(count: number, counts?: Counts | null): string {
-    if (!count) return "No saved changes";
-    return [
-      counts && `+${counts.Added} −${counts.Removed}`,
-      `${count} ${count === 1 ? "file" : "files"}`,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-
   const selectedCaller = $derived(
     caller ? callers.find((choice) => choice.caller === caller) : undefined,
   );
@@ -71,15 +63,14 @@
     {
       value: "all",
       label: "All callers",
-      detail: formatSummary(
-        overview?.fileCount ?? review?.fileCount ?? 0,
-        overview?.counts.Net ?? review?.counts.Net,
-      ),
+      count: overview?.fileCount ?? review?.fileCount ?? 0,
+      counts: overview?.counts.Net ?? review?.counts.Net,
     },
     ...callers.map((choice) => ({
       value: choice.caller,
       label: callerLabel(choice.caller),
-      detail: formatSummary(choice.count, choice.counts),
+      count: choice.count,
+      counts: choice.counts,
     })),
   ]);
   // Every file starts expanded by default; an IntersectionObserver preloads
@@ -202,45 +193,77 @@
   });
 </script>
 
+{#snippet diffStat(counts: Counts)}
+  <span class="inline-flex shrink-0 gap-1 whitespace-nowrap font-mono tabular-nums">
+    <span class={counts.Added ? "text-positive" : "text-muted"}>+{counts.Added}</span>
+    <span class={counts.Removed ? "text-negative" : "text-muted"}>−{counts.Removed}</span>
+  </span>
+{/snippet}
+
 <div class="flex h-full min-h-0 flex-col" aria-busy={loading}>
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-4 pb-1 text-small">
-    <div class="mr-auto">
-      <h2 class="text-base font-[560]">Changes</h2>
-      <span class="text-muted tabular-nums"
+  <div class="px-4 pt-3 pb-1 text-small">
+    <div class="flex items-center gap-2">
+      <h2 class="mr-auto text-base font-[560]">Changes</h2>
+      {#if preferences.liveDiff}
+        <span class="inline-flex shrink-0 items-center gap-1.5 text-muted"
+          ><span class="size-1.5 rounded-full bg-live"></span>Live Diff</span
+        >
+      {/if}
+      {#if callers.length}
+        <Select.Root
+          type="single"
+          items={callerChoices}
+          value={caller || "all"}
+          allowDeselect={false}
+          loop
+          onValueChange={(choice) => oncaller(choice === "all" ? "" : choice)}
+        >
+          <Select.Trigger title="Caller">
+            <span class="sr-only">Caller:</span>
+            <span class="truncate text-ink">{caller ? callerLabel(caller) : "All callers"}</span>
+          </Select.Trigger>
+          <Select.Content sideOffset={6} collisionPadding={8} aria-label="Caller">
+            {#each callerChoices as choice (choice.value)}
+              <Select.Item value={choice.value} label={choice.label}>
+                <span class="block truncate">{choice.label}</span>
+                <span class="flex items-center gap-1.5 text-small text-muted">
+                  {#if choice.count}
+                    {#if choice.counts}{@render diffStat(choice.counts)} ·
+                    {/if}
+                    {choice.count}
+                    {choice.count === 1 ? "file" : "files"}
+                  {:else}
+                    No saved changes
+                  {/if}
+                </span>
+              </Select.Item>
+            {/each}
+          </Select.Content>
+        </Select.Root>
+      {/if}
+      {#if files.length > 1}
+        <Button
+          variant="quiet"
+          shape="icon"
+          size="sm"
+          tooltip
+          label={anyOpen ? "Collapse all" : "Expand all"}
+          onclick={() => setAllOpen(!anyOpen)}
+        >
+          {#if anyOpen}<ChevronsDownUp aria-hidden="true" />{:else}<ChevronsUpDown
+              aria-hidden="true"
+            />{/if}
+        </Button>
+      {/if}
+    </div>
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted tabular-nums">
+      <span
         >Saved Diff{#if headerCount}
           · {headerCount} {headerCount === 1 ? "file" : "files"}{/if}</span
       >
+      {#if net}{@render diffStat(net)}{/if}
+      {#if review?.coverage}<span>{review.coverage}</span>{/if}
     </div>
-    {#if preferences.liveDiff}
-      <span class="inline-flex items-center gap-1.5 text-muted"
-        ><span class="size-1.5 rounded-full bg-live"></span>Live Diff</span
-      >
-    {/if}
-    {#if callers.length > 0}
-      <Picker
-        label="Caller"
-        value={caller || "all"}
-        groups={[{ choices: callerChoices }]}
-        onchange={(choice) => oncaller(choice === "all" ? "" : choice)}
-      />
-    {/if}
-    {#if net}
-      <span class="font-mono tabular-nums">
-        <span class="text-positive">+{net.Added}</span>
-        <span class="text-negative">−{net.Removed}</span>
-      </span>
-    {/if}
-    {#if review?.coverage}<span class="text-muted">{review.coverage}</span>{/if}
-    {#if files.length > 1}
-      <Button
-        variant="quiet"
-        size="sm"
-        class="ml-auto text-muted"
-        onclick={() => setAllOpen(!anyOpen)}
-      >
-        {anyOpen ? "Collapse all" : "Expand all"}
-      </Button>
-    {/if}
   </div>
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
     {#if files.length}
@@ -279,19 +302,12 @@
                 <span class="min-w-0 flex-1 truncate text-body"
                   ><Path path={workspacePath(file.path, review?.workspace ?? "")} /></span
                 >
-                <span class="flex-none font-mono tabular-nums">
-                  <span class={file.counts.Added ? "text-positive" : "text-muted"}
-                    >+{file.counts.Added}</span
-                  >
-                  <span class={file.counts.Removed ? "text-negative" : "text-muted"}
-                    >−{file.counts.Removed}</span
-                  >
-                </span>
+                {@render diffStat(file.counts)}
               </summary>
               {#if isOpen}
-                <div class="pb-1">
+                <div class="px-2.5 pb-2.5">
                   {#if file.origins.length}
-                    <ul class="flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-1.5 text-small text-muted">
+                    <ul class="flex flex-wrap gap-x-3 gap-y-1 pt-1.5 text-small text-muted">
                       {#each file.origins as origin (origin.Change)}
                         <li class="flex items-center gap-1.5">
                           {#if origin.Caller}<AgentName

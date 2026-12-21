@@ -26,7 +26,7 @@ import {
   type RequestOptions,
   type ResourceKind,
 } from "./transport";
-import type { PendingAttachment } from "./attachments";
+import type { InitialInput, PendingAttachment } from "./attachments";
 import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
@@ -184,6 +184,7 @@ export class Machine {
   draft = $state<{
     text: string;
     items: PendingAttachment[];
+    skills?: InitialInput["skills"];
     workspace?: string;
     model?: string;
     effort?: string;

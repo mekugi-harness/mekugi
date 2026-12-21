@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ImageViewer from "./ImageViewer.svelte";
   import type { Entry } from "./protocol";
   import { streams } from "./stream.svelte";
   import Button from "./ui/Button.svelte";
@@ -62,7 +63,7 @@
 
 <figure class="{size} min-w-0 max-w-full" bind:this={element}>
   {#if url}
-    <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${label}`}>
+    <ImageViewer {url} {label}>
       <img
         src={url}
         alt={label}
@@ -74,7 +75,7 @@
           url = undefined;
         }}
       />
-    </a>
+    </ImageViewer>
   {:else}
     <div
       class="grid {small

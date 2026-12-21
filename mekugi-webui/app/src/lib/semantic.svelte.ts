@@ -1,3 +1,4 @@
+import { restoreInput } from "./restored-input";
 import type { HooksListResponse } from "@codex-protocol/v2/HooksListResponse";
 import type { HooksTrustParams } from "@codex-protocol/v2/HooksTrustParams";
 import type { Machine } from "./hub.svelte";
@@ -12,7 +13,6 @@ import {
   formatPathMention,
   prepareAttachments,
   selectionAppendix,
-  textUploadFrames,
   textUploadSnapshot,
   uploadBytes,
   uploadLimit,
@@ -59,8 +59,7 @@ type Editor = {
   text: string;
   items: PendingAttachment[];
   skills: SelectedSkill[];
-  revision: number;
-  submission?: AbortController;
+  restored?: ReturnType<typeof restoreInput>["restored"];
 };
 
 export type SelectedSkill = { start: number; name: string; path: string };
@@ -100,42 +99,9 @@ export type RecoveryDraft = {
   input: UserInput[];
   shell?: string;
   queued: boolean;
-  editing: boolean;
   error?: string;
   responsesapiClientMetadata?: QueuedSubmission["responsesapiClientMetadata"];
 };
-
-export function editableRecoveryPart(
-  part: UserInput,
-): part is Extract<UserInput, { type: "text" }> {
-  return (
-    part.type === "text" &&
-    !part.text.startsWith(selectionAppendix) &&
-    !textUploadFrames(part.text).length
-  );
-}
-
-function reviseRecoveryInput(input: UserInput[], edits: string[]): UserInput[] {
-  let index = 0;
-  return input.map((part) => {
-    if (!editableRecoveryPart(part)) return part;
-    const text = edits[index++] ?? part.text;
-    if (text === part.text) return part;
-    return {
-      ...part,
-      text,
-      text_elements: part.text_elements?.flatMap(({ placeholder }) => {
-        if (!placeholder) return [];
-        const position = text.indexOf(placeholder);
-        if (position < 0 || text.indexOf(placeholder, position + 1) >= 0) return [];
-        const start = encoder.encode(text.slice(0, position)).length;
-        return [
-          { placeholder, byteRange: { start, end: start + encoder.encode(placeholder).length } },
-        ];
-      }),
-    };
-  });
-}
 
 // Keep an explicit skill selection only while its original token survives
 // the edit. Manually typed skill names use the native resolver instead.
@@ -289,6 +255,7 @@ export function toNativeUserInput(
   text: string,
   attachments: Attachment[] = [],
   skills: SelectedSkill[] = [],
+  retainedLabels: string[] = [],
 ): UserInput[] {
   const items: UserInput[] = [];
   const selections: string[] = [];
@@ -306,13 +273,23 @@ export function toNativeUserInput(
       const end = start + encoder.encode(placeholder).length;
       return [{ byteRange: { start, end }, placeholder }];
     });
+    for (const placeholder of retainedLabels) {
+      const [at, duplicate] = attachmentOffsets(text, placeholder);
+      if (at === undefined || duplicate !== undefined) continue;
+      const start = encoder.encode(text.slice(0, at)).length;
+      elements.push({
+        placeholder,
+        byteRange: { start, end: start + encoder.encode(placeholder).length },
+      });
+    }
     // ES2022 has no toSorted; elements is owned by this projection.
     // oxlint-disable-next-line unicorn/no-array-sort
     elements.sort((a, b) => a.byteRange.start - b.byteRange.start);
     items.push({ type: "text", text, text_elements: elements });
   }
   for (const att of attachments) {
-    if (att.source === "path") {
+    if (att.source === "retained") items.push(att.input);
+    else if (att.source === "path") {
       if (att.fileReference) {
         const mention = formatPathMention(att.path);
         if (att.placeholder !== mention || !attachmentOffsets(text, mention).length) {
@@ -491,6 +468,8 @@ export class ThreadControl {
   #queueRead = 0;
   #awayState = $state.raw<ThreadAwayModeState>();
   #editors = new WeakMap<Machine, Map<string, Editor>>();
+  #editorRevision = $state(0);
+  taking = $state.raw<Editor>();
   #nextPromptView = 0;
   #promptLifetimes = new WeakMap<ServerRequest, PromptLifetime>();
   #visiblePrompts = new Map<string, PromptLifetime>();
@@ -647,14 +626,22 @@ export class ThreadControl {
   }
 
   editor(machine: Machine, thread: string): Editor {
+    void this.#editorRevision;
     let editors = this.#editors.get(machine);
     if (!editors) this.#editors.set(machine, (editors = new Map()));
     let entry = editors.get(thread);
     if (!entry) {
-      entry = { text: "", items: [], skills: [], revision: 0 };
+      entry = { text: "", items: [], skills: [] };
       editors.set(thread, entry);
     }
     return entry;
+  }
+
+  #restore(machine: Machine, thread: string, draft: RecoveryDraft) {
+    let editors = this.#editors.get(machine);
+    if (!editors) this.#editors.set(machine, (editors = new Map()));
+    editors.set(thread, restoreInput(draft));
+    this.#editorRevision++;
   }
 
   prompt(id: string): PromptState {
@@ -895,9 +882,11 @@ export class ThreadControl {
     attachments: Attachment[] | DraftAttachments = [],
     options: {
       queue?: boolean;
+      restored?: Editor["restored"];
       signal?: AbortSignal;
       skills?: SelectedSkill[];
       slashActions?: SlashActions;
+      onSubmit?: () => void;
       onRecovery?: () => void;
       onStarted?: (turnId: string) => void;
     } = {},
@@ -929,20 +918,27 @@ export class ThreadControl {
         );
         if (slash.handled) return slash.error;
       }
-      input = toNativeUserInput(text, await draftAttachments.read(), options.skills);
+      input = toNativeUserInput(
+        text,
+        await draftAttachments.read(),
+        options.skills,
+        options.restored?.labels,
+      );
       if (!input.length) return "Write a message or attach something.";
     }
     const draft: RecoveryDraft = {
       id: newClientMessageId(),
+      clientUserMessageId: options.restored?.clientUserMessageId,
+      responsesapiClientMetadata: options.restored?.responsesapiClientMetadata,
       input,
       shell,
       queued: !!options.queue,
-      editing: false,
     };
     const activeTurn = stream.activeTurnId;
     this.pending++;
     this.error = undefined;
     try {
+      if (!draft.queued && !shell) options.onSubmit?.();
       const turn = await this.#submitDraft(machine, id, draft, activeTurn, options.signal);
       if (this.#machine === machine && this.#id === id) this.#clearPrediction();
       if (turn) options.onStarted?.(turn.id);
@@ -984,13 +980,28 @@ export class ThreadControl {
       if (draft.queued) {
         const params: ThreadQueueAddParams = common;
         await machine.request("thread/queue/add", params, { signal });
-      } else if (activeTurn) {
-        const params: TurnSteerParams = { ...common, expectedTurnId: activeTurn };
-        await machine.request("turn/steer", params, { signal });
       } else {
-        const params: TurnStartParams = common;
-        const { turn } = await machine.request<TurnStartResponse>("turn/start", params, { signal });
-        return turn;
+        const rollback = streams.current.echoMessage(
+          machine,
+          threadId,
+          common.clientUserMessageId,
+          draft.input,
+        );
+        try {
+          if (activeTurn) {
+            const params: TurnSteerParams = { ...common, expectedTurnId: activeTurn };
+            await machine.request("turn/steer", params, { signal });
+          } else {
+            const params: TurnStartParams = common;
+            const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
+              signal,
+            });
+            return turn;
+          }
+        } catch (error) {
+          rollback();
+          throw error;
+        }
       }
     }
     if (draft.queued && this.#machine === machine && this.#id === threadId)
@@ -1013,61 +1024,48 @@ export class ThreadControl {
     if (this.#machine === machine && this.#id === id) this.recoveries = entries;
   }
 
-  async editWaiting(): Promise<void> {
+  async editWaiting(id: string): Promise<void> {
     const machine = this.#machine;
     const threadId = this.#id;
-    const queuedSubmissionIds = this.queued
-      .filter((item) => item.kind === "message")
-      .map(({ id }) => id);
-    if (!machine || !threadId || !queuedSubmissionIds.length || this.pending) return;
+    if (
+      !machine ||
+      !threadId ||
+      this.pending ||
+      this.awaitingHookReview ||
+      !this.queued.some((item) => item.kind === "message" && item.id === id)
+    )
+      return;
+    this.taking = this.editor(machine, threadId);
     this.error = undefined;
     this.pending++;
     try {
       const { data } = await machine.request<{ data: QueuedSubmission[] }>("thread/queue/take", {
         threadId,
-        queuedSubmissionIds,
+        queuedSubmissionIds: [id],
       });
-      this.#updateRecoveries(machine, threadId, (list) => [
-        ...list,
-        ...data.map((item): RecoveryDraft => ({
-          id: item.id,
-          clientUserMessageId: item.clientUserMessageId,
-          input: item.input,
-          queued: true,
-          editing: true,
-          responsesapiClientMetadata: item.responsesapiClientMetadata,
-        })),
-      ]);
+      const item = data.find((row) => row.id === id);
+      if (!item) throw new Error("This message has already left the queue.");
+      // A thread switch while take is pending must not redirect the removed message.
+      this.#restore(machine, threadId, { ...item, queued: true });
     } catch (err) {
       if (this.#id === threadId && this.#machine === machine) this.error = errorText(err, true);
     } finally {
+      this.taking = undefined;
       this.pending--;
       if (this.#id === threadId && this.#machine === machine) void this.#refreshQueue();
     }
   }
 
-  async steerWaiting(expectedTurnId: string): Promise<void> {
+  async steerWaiting(id: string, expectedTurnId: string): Promise<void> {
     const machine = this.#machine;
     const threadId = this.#id;
-    if (!machine || !threadId || this.pending || this.awaitingHookReview) return;
-    const queued = this.queued.filter((item) => item.kind === "message");
+    const item = this.queued.find((row) => row.kind === "message" && row.id === id);
+    if (!machine || !threadId || !item || this.pending || this.awaitingHookReview) return;
     this.error = undefined;
     this.pending++;
     try {
-      for (const item of queued) {
-        const params: TurnSteerParams = {
-          threadId,
-          expectedTurnId,
-          input: item.input,
-          clientUserMessageId: item.clientUserMessageId,
-          responsesapiClientMetadata: item.responsesapiClientMetadata,
-        };
-        await machine.request("turn/steer", params);
-        await machine.request("thread/queue/delete", {
-          threadId,
-          queuedSubmissionId: item.id,
-        });
-      }
+      await this.#submitDraft(machine, threadId, { ...item, queued: false }, expectedTurnId);
+      await machine.request("thread/queue/delete", { threadId, queuedSubmissionId: id });
     } catch (err) {
       if (this.#id === threadId && this.#machine === machine) this.error = errorText(err, true);
     } finally {
@@ -1076,7 +1074,7 @@ export class ThreadControl {
     }
   }
 
-  async recover(id: string, action: "edit" | "discard" | "retry", edits?: string[]): Promise<void> {
+  async recover(id: string, action: "edit" | "discard" | "retry"): Promise<void> {
     const machine = this.#machine;
     const threadId = this.#id;
     const draft = this.recoveries.find((entry) => entry.id === id);
@@ -1086,31 +1084,17 @@ export class ThreadControl {
         list.flatMap((entry) => (entry.id === id ? (next ? [next] : []) : [entry])),
       );
     if (action === "discard") return replace();
-    if (action === "edit") return replace({ ...draft, editing: true });
     if (this.awaitingHookReview) return;
-    const edited = edits
-      ? {
-          ...draft,
-          input: reviseRecoveryInput(draft.input, edits),
-          shell:
-            draft.shell === undefined
-              ? undefined
-              : (edits[0] ?? draft.shell).replace(/^!/, "").trim(),
-        }
-      : draft;
-    if (
-      edited.shell === "" ||
-      (edited.shell === undefined &&
-        !edited.input.some((part) => (part.type === "text" ? part.text.trim() : true)))
-    ) {
-      return replace({ ...edited, error: "Write a message or attach something." });
+    if (action === "edit") {
+      this.#restore(machine, threadId, draft);
+      return replace();
     }
     this.pending++;
     try {
-      await this.#submitDraft(machine, threadId, edited, streams.current.activeTurnId);
+      await this.#submitDraft(machine, threadId, draft, streams.current.activeTurnId);
       replace();
     } catch (err) {
-      replace({ ...edited, error: errorText(err, true) });
+      replace({ ...draft, error: errorText(err, true) });
     } finally {
       this.pending--;
     }
@@ -1539,7 +1523,6 @@ export class ThreadControl {
             id: newClientMessageId(),
             input,
             queued: false,
-            editing: false,
           },
           stream.activeTurnId,
           signal,

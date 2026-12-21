@@ -6,16 +6,16 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import type { BackgroundTerminal, QueuedSubmission } from "./protocol";
-  import RecoveryEditor from "./RecoveryEditor.svelte";
+  import { editableRecoveryPart } from "./restored-input";
   import ResponseCopy from "./ResponseCopy.svelte";
-  import { editableRecoveryPart, semantic } from "./semantic.svelte";
+  import { semantic } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
 
   const queued = $derived(semantic.queued);
   const error = $derived(semantic.error);
   const recoveries = $derived(semantic.recoveries);
   const answer = $derived(semantic.sideAnswer);
-  const hasWaiting = $derived(queued.some((item) => item.kind === "message"));
+  let { onedit }: { onedit: (source: "queue" | "recovery", id: string) => void } = $props();
   const disabled = $derived(
     semantic.connection !== "open" || semantic.pending > 0 || semantic.awaitingHookReview,
   );
@@ -44,11 +44,10 @@
 
   const preview = (item: QueuedSubmission) =>
     item.input
-      .map((part) =>
-        part.type === "text" ? part.text : part.type === "localImage" ? part.path : part.type,
-      )
+      .filter(editableRecoveryPart)
+      .map((part) => part.text)
       .join(" ")
-      .trim() || item.id;
+      .trim() || "Attachments";
 
   const processKey = ({ threadId, processId, turnId, itemId }: BackgroundTerminal) =>
     JSON.stringify([threadId, processId, turnId, itemId]);
@@ -142,8 +141,10 @@
                 class="max-sm:min-h-11"
                 disabled={semantic.connection !== "open" || stopping.has(processKey(process))}
                 label={`Stop ${process.command}`}
-                onclick={() => void stopProcess(process)}>Stop</Button
-              >
+                icon="stop"
+                tooltip
+                onclick={() => void stopProcess(process)}
+              />
             </li>
           {/each}
         </ul>
@@ -161,85 +162,61 @@
             aria-label="Unsent submission"
           >
             <h2 class="font-medium text-muted">
-              {draft.shell !== undefined
-                ? "Unsent shell command"
-                : draft.error
-                  ? "Unsent submission"
-                  : "Edit queued message"}
+              {draft.shell !== undefined ? "Unsent shell command" : "Unsent submission"}
             </h2>
             {#if draft.error}<Alert class="my-1">{draft.error}</Alert>{/if}
-            {#if draft.editing}
-              <RecoveryEditor {draft} {disabled} />
-            {:else}
-              <p
-                class={[
-                  "whitespace-pre-wrap wrap-anywhere",
-                  draft.shell !== undefined && "font-mono",
-                ]}
-              >
-                {draft.shell ??
-                  (draft.input
-                    .filter(editableRecoveryPart)
-                    .map((part) => part.text)
-                    .join("\n") ||
-                    "Attachments")}
-              </p>
-              <div class="mt-1 flex flex-wrap gap-1">
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  class="max-sm:min-h-11"
-                  {disabled}
-                  onclick={() => semantic.recover(draft.id, "edit")}>Edit</Button
-                >
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  class="max-sm:min-h-11"
-                  {disabled}
-                  onclick={() => semantic.recover(draft.id, "retry")}>Retry intact</Button
-                >
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  class="max-sm:min-h-11"
-                  disabled={semantic.pending > 0}
-                  onclick={() => semantic.recover(draft.id, "discard")}>Discard</Button
-                >
-              </div>
-            {/if}
+            <p
+              class={[
+                "whitespace-pre-wrap wrap-anywhere",
+                draft.shell !== undefined && "font-mono",
+              ]}
+            >
+              {draft.shell ??
+                (draft.input
+                  .filter(editableRecoveryPart)
+                  .map((part) => part.text)
+                  .join("\n") ||
+                  "Attachments")}
+            </p>
+            <div class="mt-1 flex flex-wrap gap-1">
+              <Button
+                size="sm"
+                variant="quiet"
+                class="max-sm:min-h-11"
+                {disabled}
+                icon="compose"
+                label="Edit"
+                tooltip
+                onclick={() => onedit("recovery", draft.id)}
+              />
+              <Button
+                size="sm"
+                variant="quiet"
+                class="max-sm:min-h-11"
+                {disabled}
+                icon="restart"
+                label="Retry intact"
+                tooltip
+                onclick={() => semantic.recover(draft.id, "retry")}
+              />
+              <Button
+                size="sm"
+                variant="quiet"
+                class="max-sm:min-h-11"
+                disabled={semantic.pending > 0}
+                icon="close"
+                label="Discard"
+                tooltip
+                onclick={() => semantic.recover(draft.id, "discard")}
+              />
+            </div>
           </section>
         {/each}
       </div>
     {/if}
     {#if queued.length}
       <div class="rounded-float bg-raised px-3.5 py-2.5 text-small shadow-xs">
-        <div class="flex items-center justify-between gap-2">
-          <p class="font-medium text-muted">Queued ({queued.length})</p>
-          {#if hasWaiting}
-            <div class="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant="quiet"
-                class="max-sm:min-h-11"
-                {disabled}
-                label="Edit queued messages"
-                onclick={() => semantic.editWaiting()}>Edit</Button
-              >
-              <Button
-                size="sm"
-                variant="quiet"
-                class="max-sm:min-h-11"
-                disabled={disabled || !streams.current.activeTurnId}
-                label="Steer queued messages"
-                onclick={() => {
-                  if (streams.current.activeTurnId)
-                    void semantic.steerWaiting(streams.current.activeTurnId);
-                }}>Steer</Button
-              >
-            </div>
-          {/if}
-        </div>
+        <p class="font-medium text-muted">Queued ({queued.length})</p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
         <div
           bind:this={queueScroller}
@@ -249,8 +226,37 @@
           class="mt-1 max-h-36 overflow-y-auto"
         >
           <ul class="grid gap-1">
-            {#each queued as item (item.id)}
-              <li class="truncate text-ink">{preview(item)}</li>
+            {#each queued as item, i (item.id)}
+              <li class="flex min-w-0 items-center gap-1 text-ink">
+                <span class="min-w-0 flex-1 truncate">{preview(item)}</span>
+                {#if item.kind === "message"}
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    class="max-sm:size-11"
+                    icon="compose"
+                    tooltip
+                    label={`Edit queued message ${i + 1}`}
+                    title="Edit"
+                    {disabled}
+                    onclick={() => onedit("queue", item.id)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    class="max-sm:size-11"
+                    icon="send"
+                    tooltip
+                    label={`Steer queued message ${i + 1}`}
+                    title="Steer"
+                    disabled={disabled || !streams.current.activeTurnId}
+                    onclick={() => {
+                      const turn = streams.current.activeTurnId;
+                      if (turn) void semantic.steerWaiting(item.id, turn);
+                    }}
+                  />
+                {/if}
+              </li>
             {/each}
           </ul>
         </div>

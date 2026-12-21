@@ -378,7 +378,7 @@ async (page) => {
     };
     const box = details.getBoundingClientRect();
     return {
-      offset: Math.abs(midpoint(semantic) - midpoint(details.querySelector("svg"))),
+      offset: Math.abs(midpoint(semantic) - midpoint(element.querySelector(".marker > span"))),
       target: Math.min(box.width, box.height),
       contained: box.top >= element.getBoundingClientRect().top,
     };
@@ -596,7 +596,7 @@ async (page) => {
       await details.waitFor({ state: "hidden" });
 
       const attached = page.locator("[data-entry]").filter({ hasText: "@delivery.txt" });
-      await attached.getByRole("button", { name: "Details" }).click();
+      await attached.getByText("@delivery.txt", {exact:true}).click();
       await details.getByRole("img", { name: "Image 2" }).evaluate((img) => img.decode());
       const sources = await details.getByRole("list").evaluate((list) => {
         const box = list.getBoundingClientRect();

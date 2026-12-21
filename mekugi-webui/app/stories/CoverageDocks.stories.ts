@@ -38,13 +38,13 @@ const queue: QueuedSubmission[] = [
 const recovery: RecoveryDraft = {
   id: "draft",
   input: [text],
-  editing: false,
   queued: false,
   error: "Connection lost before sending.",
 };
 const meta = {
   title: "Coverage/Thread docks",
   component: ThreadDocks,
+  args: { onedit: () => {} },
   beforeEach() {
     const machine = new Machine(
       "Studio laptop",
@@ -78,7 +78,7 @@ export const MixedQueue: Story = {
     await expect(queued).toHaveTextContent("Keep the reconnect list visible");
     await expect(queued).toHaveTextContent("git status --short");
     await expect(queued).toHaveTextContent("Reset context");
-    await expect(canvas.getByRole("button", { name: "Steer queued messages" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Steer queued message 1" })).toBeDisabled();
   },
 };
 export const ShellOnlyQueue: Story = {
@@ -88,7 +88,7 @@ export const ShellOnlyQueue: Story = {
   async play({ canvas }) {
     await expect(canvas.getByText("git status --short", { exact: true })).toBeVisible();
     await expect(
-      canvas.queryByRole("button", { name: "Steer queued messages" }),
+      canvas.queryByRole("button", { name: "Steer queued message 1" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -108,14 +108,6 @@ export const UnsentShellCommand: Story = {
   },
   async play({ canvas }) {
     await expect(canvas.getByRole("heading", { name: "Unsent shell command" })).toBeVisible();
-  },
-};
-export const EditingQueuedDraft: Story = {
-  beforeEach() {
-    semantic.recoveries = [{ ...recovery, editing: true, queued: true, error: undefined }];
-  },
-  async play({ canvas }) {
-    await expect(canvas.getByRole("textbox")).toHaveValue("Keep the reconnect list visible.");
   },
 };
 export const BackgroundProcesses: Story = {
@@ -192,7 +184,7 @@ export const ReadyToSteerQueue: Story = {
     streams.current.activeTurnId = "running-turn";
   },
   async play({ canvas }) {
-    await expect(canvas.getByRole("button", { name: "Steer queued messages" })).toBeEnabled();
-    await expect(canvas.getByRole("button", { name: "Edit queued messages" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Steer queued message 1" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Edit queued message 1" })).toBeEnabled();
   },
 };

@@ -1,0 +1,114 @@
+import { selectionAppendix, textUploadFrames, type PendingAttachment } from "./attachments";
+import type { UserInput } from "./protocol";
+import type { RecoveryDraft, SelectedSkill } from "./semantic.svelte";
+
+export function editableRecoveryPart(
+  part: UserInput,
+): part is Extract<UserInput, { type: "text" }> {
+  return (
+    part.type === "text" &&
+    !part.text.startsWith(selectionAppendix) &&
+    !textUploadFrames(part.text).length
+  );
+}
+
+// Native input can carry file IDs, image detail and other fields a browser upload
+// cannot reproduce. Keep the original part on the removable attachment.
+function imagePreview(input: Extract<UserInput, { type: "image" }>, name: string) {
+  if ("url" in input) {
+    const match = /^data:(image\/[^;,]+);base64,/i.exec(input.url);
+    if (match) {
+      try {
+        const bytes = Uint8Array.from(atob(input.url.slice(match[0].length)), (c) =>
+          c.charCodeAt(0),
+        );
+        return new File([bytes], name, { type: match[1] });
+      } catch {
+        // An undecodable image still has its original native representation.
+      }
+    }
+  }
+  return new File([], name);
+}
+
+export function restoreInput(draft: RecoveryDraft) {
+  const bodies = draft.input.filter(editableRecoveryPart);
+  const text =
+    draft.shell !== undefined ? "!" + draft.shell : bodies.map((part) => part.text).join("\n");
+  const labels = bodies.flatMap(
+    (part) => part.text_elements?.flatMap((e) => (e.placeholder ? [e.placeholder] : [])) ?? [],
+  );
+  const images = labels.filter((label) => label.startsWith("[Image "));
+  const files = labels.filter((label) => label.startsWith("[File "));
+  const items: PendingAttachment[] = [];
+  const skills: SelectedSkill[] = [];
+  const nextId = () => draft.id + "-" + items.length;
+  for (const part of draft.input) {
+    switch (part.type) {
+      case "skill": {
+        const token = "$" + part.name;
+        const start = text.indexOf(token);
+        if (start >= 0) {
+          skills.push({ name: part.name, path: part.path, start });
+          break;
+        }
+        items.push({ id: nextId(), file: new File([], token), retained: part });
+        break;
+      }
+      case "image": {
+        const placeholder = images.shift();
+        const name = placeholder?.slice(7, -1) || "Image";
+        items.push({ id: nextId(), file: imagePreview(part, name), placeholder, retained: part });
+        break;
+      }
+      case "localImage":
+        items.push({ id: nextId(), path: part.path, placeholder: images.shift(), retained: part });
+        break;
+      case "mention":
+      case "audio":
+      case "localAudio": {
+        const name =
+          part.type === "mention" ? part.name : part.type === "audio" ? "Audio" : part.path;
+        items.push({ id: nextId(), file: new File([], name), retained: part });
+        break;
+      }
+      case "text": {
+        if (part.text.startsWith(selectionAppendix)) {
+          const sections = part.text.slice(selectionAppendix.length).split(/\n(?=- )/);
+          for (const section of sections) {
+            const label = labels.find(
+              (l) => l.startsWith("[Selected ") && section.startsWith("- " + l.slice(10, -1)),
+            );
+            const retained = { ...part, text: selectionAppendix + section };
+            items.push({
+              id: nextId(),
+              file: new File([section], "Selected text"),
+              placeholder: label,
+              reference: label ? "" : undefined,
+              retained,
+            });
+          }
+        } else if (textUploadFrames(part.text).length) {
+          const placeholder = files.length === 1 ? files[0] : undefined;
+          items.push({
+            id: nextId(),
+            file: new File([part.text], placeholder?.slice(6, -1) || "Text attachments"),
+            placeholder,
+            retained: part,
+          });
+        }
+        break;
+      }
+    }
+  }
+  return {
+    text,
+    items,
+    skills,
+    restored: {
+      clientUserMessageId: draft.clientUserMessageId ?? draft.id,
+      responsesapiClientMetadata: draft.responsesapiClientMetadata,
+      labels: labels.filter((l) => !items.some((item) => item.placeholder === l)),
+    },
+  };
+}

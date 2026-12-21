@@ -6,6 +6,7 @@
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import QuestionIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import Code from "./Code.svelte";
@@ -314,6 +315,8 @@
           <Spinner class="size-3.5 text-working-ink" aria-label="Running" />
         {:else if verbFamily === "fail"}
           <CircleAlertIcon />
+        {:else if value.questions?.length}
+          <QuestionIcon />
         {:else if verbLower === "search"}
           <SearchIcon />
         {:else if verbLower === "delete" || verbLower === "deleted"}
@@ -615,9 +618,9 @@
         </div>
       {/if}
     {/snippet}
-    <div class={extra}>
+    <div class={value.questions?.length ? "col-span-full min-w-0" : extra}>
       {#if value.questions?.length}
-        <ul class="mt-1 text-code leading-5">
+        <ul class="mt-1 grid gap-3 text-base leading-[1.5625]">
           {#each value.questions as q, i (i)}
             {@const questionText = q.text ?? q.question}
             {@const questionContext = referenceContext(questionText)}
@@ -629,19 +632,12 @@
                 <Markdown text={questionText} breaks />
               {:else}
                 <Markdown text={questionText} inline />
-              {/if}{#if answer}{#if blockAnswer}
-                  <div class="mt-1 text-muted">
-                    <Markdown text={answer} context={questionContext} breaks />
-                  </div>
-                {:else if blockQuestion}
-                  <div class="mt-1 text-muted">
-                    <Markdown text={answer} context={questionContext} inline />
-                  </div>
-                {:else}
-                  <span class="ml-2 text-muted"
-                    ><Markdown text={answer} context={questionContext} inline /></span
-                  >
-                {/if}{/if}
+              {/if}
+              {#if answer}
+                <div class="mt-1 text-muted">
+                  <Markdown text={answer} context={questionContext} inline={!blockAnswer} breaks />
+                </div>
+              {/if}
               {#if q.note}<div class="mt-1 text-muted">
                   <Markdown text={q.note} context={questionContext} breaks />
                 </div>{/if}

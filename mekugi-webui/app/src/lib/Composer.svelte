@@ -7,8 +7,6 @@
   import {
     activeAttachments,
     attachmentRanges,
-    hostPathAttachment,
-    labelAttachment,
     prepareAttachments,
     referenceLabel,
     resolveDeferredPathAttachments,
@@ -19,19 +17,17 @@
   import ComposerPresets from "./ComposerPresets.svelte";
   import DraftField from "./DraftField.svelte";
   import type { Machine } from "./hub.svelte";
-  import Path from "./Path.svelte";
+  import CompletionMenu from "./CompletionMenu.svelte";
   import type {
     Attachment,
     ComposerPreset,
     Input,
     Model,
-    SkillsListResponse,
-    ThreadFileSearchResponse,
     ThreadPresetsListResponse,
   } from "./protocol";
-  import { PERSISTENT_EFFORT, persistentModels } from "./persistent";
+
   import Rewind from "./Rewind.svelte";
-  import { semantic, skillsAfterEdit, SLASH_COMMANDS } from "./semantic.svelte";
+  import { semantic, skillsAfterEdit } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText, newIdentity } from "./transport";
   import ThreadSettings from "./ThreadSettings.svelte";
@@ -87,6 +83,8 @@
   let items = $state<PendingAttachment[]>([]);
   let pathing = $state(false);
   let sending = $state(false);
+  let submitted = $state<ReturnType<typeof semantic.editor>>();
+  let overwrite = $state<{ source: "queue" | "recovery"; id: string }>();
   let progress = $state("");
   let error = $state<string>();
   let settingsError = $state<string>();
@@ -125,6 +123,7 @@
     untrack(() => {
       text = current.text;
       items = current.items;
+      overwrite = undefined;
       archiveTarget = undefined;
       replacing = false;
       persistentPicker = undefined;
@@ -144,6 +143,7 @@
     editor.skills = skillsAfterEdit(editor.text, text, editor.skills);
     editor.text = text;
     editor.items = items;
+    if (!text && !items.length) editor.restored = undefined;
   });
 
   // Deliver the first message once the new stream and input target are ready.
@@ -183,6 +183,7 @@
 
   const disabled = $derived(
     !attached ||
+      semantic.taking === editor ||
       !!unavailable ||
       sending ||
       semantic.connection !== "open" ||
@@ -219,103 +220,11 @@
       (shell ? !!command.trim() : !!text.trim() || !!activeItems.length),
   );
 
-  type CompletionChoice = {
-    name: string;
-    description: string;
-    insert: string;
-    start: number;
-    end: number;
-    path?: string;
-    skill?: { name: string; path: string };
-    preset?: string;
-    display?: string;
-  };
-
-  let skillCatalog = $state.raw<
-    { name: string; path: string; display: string; description: string }[]
-  >([]);
-  let skillRevision = $state(0);
-  let menuDismissed = $state(false);
-  let menuIndex = $state(0);
+  let menu = $state<ReturnType<typeof CompletionMenu>>();
   let caret = $state<number>();
-  let fileChoices = $state.raw<{ thread: string; query: string; paths: string[] }>();
+  let wantsSkills = $state(false);
 
-  const completionTarget = $derived.by(() => {
-    if (shell) return;
-    if (text.startsWith("/") && !/\s/.test(text) && text.indexOf("/", 1) < 0) {
-      return { kind: "/" as const, query: text.slice(1).toLowerCase(), start: 0, end: text.length };
-    }
-    const at = Math.min(caret ?? text.length, text.length);
-    const match = /(?:^|\s)([@$][^\s]*)$/.exec(text.slice(0, at));
-    if (match) {
-      const token = match[1];
-      const kind = token.startsWith("@") ? "@" : "$";
-      const query = token.slice(1);
-      const start = at - token.length;
-      const end = at + (text.slice(at).match(/^\S*/)?.[0].length ?? 0);
-      if (attachmentRanges(text, items).some((range) => range.start < end && range.end > start))
-        return;
-      return {
-        kind,
-        query: kind === "@" ? query : query.toLowerCase(),
-        start,
-        end,
-      };
-    }
-    return undefined;
-  });
-
-  $effect(() =>
-    machine.onNotification(({ method }) => {
-      if (method === "skills/changed") skillRevision++;
-    }),
-  );
-
-  const skillThread = $derived(stream.session?.thread);
-  const skillWorkspace = $derived(stream.session?.workspace);
-  const wantsSkills = $derived(completionTarget?.kind === "$");
-  $effect(() => {
-    void skillRevision;
-    skillCatalog = [];
-    if (
-      !wantsSkills ||
-      machine.connection !== "open" ||
-      stream.machine !== machine ||
-      skillThread !== thread
-    )
-      return;
-    const cwd = skillWorkspace;
-    const params = cwd ? { cwds: [cwd] } : {};
-    const catalogRequest = new AbortController();
-    void machine
-      .request<SkillsListResponse>("skills/list", params, { signal: catalogRequest.signal })
-      .then((res) => {
-        if (catalogRequest.signal.aborted) return;
-        const seen = new Set<string>();
-        const loaded: typeof skillCatalog = [];
-        for (const bucket of res.data ?? []) {
-          for (const skill of bucket.skills ?? []) {
-            if (!skill.enabled || !skill.name || !skill.path || seen.has(skill.path)) continue;
-            seen.add(skill.path);
-            loaded.push({
-              name: skill.name,
-              path: skill.path,
-              display: skill.interface?.displayName || `$${skill.name}`,
-              description:
-                skill.interface?.shortDescription ||
-                skill.shortDescription ||
-                skill.description ||
-                "",
-            });
-          }
-        }
-        skillCatalog = loaded;
-      })
-      .catch(() => {});
-    return () => catalogRequest.abort();
-  });
-
-  const wantsPresets = $derived(presetOpen || completionTarget?.kind === "$");
+  const wantsPresets = $derived(presetOpen || wantsSkills);
   $effect(() => {
     const owner = machine;
     const threadId = thread;
@@ -356,168 +265,6 @@
     if (preset) slots[slot] = preset;
     else delete slots[slot];
     presetCatalog = { machine, thread, slots };
-  }
-
-  $effect(() => {
-    const target = completionTarget;
-    if (target?.kind !== "@" || !target.query || machine.connection !== "open") {
-      fileChoices = undefined;
-      return;
-    }
-    const { query } = target;
-    const threadId = thread;
-    const request = new AbortController();
-    const timer = setTimeout(() => {
-      void machine
-        .request<ThreadFileSearchResponse>(
-          "thread/files/search",
-          { threadId, query },
-          { signal: request.signal },
-        )
-        .then(({ paths }) => {
-          if (!request.signal.aborted) fileChoices = { thread: threadId, query, paths };
-        })
-        .catch(() => {});
-    }, 120);
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  });
-
-  const menuMatches = $derived.by((): CompletionChoice[] => {
-    const target = completionTarget;
-    if (!target || menuDismissed) return [];
-    if (target.kind === "@") {
-      if (thread !== fileChoices?.thread || target.query !== fileChoices.query) return [];
-      return fileChoices.paths.map((path) => ({
-        name: path,
-        description: "",
-        insert: "",
-        start: target.start,
-        end: target.end,
-        path,
-      }));
-    }
-    const pool: Omit<CompletionChoice, "start" | "end">[] =
-      target.kind === "/"
-        ? SLASH_COMMANDS.flatMap<Omit<CompletionChoice, "start" | "end">>((c) => {
-            if (c.name === "/persistent") {
-              const active = stream.session?.effort === PERSISTENT_EFFORT;
-              if (!active && modelsLoaded && !persistentModels(threadModels).length) return [];
-              return [
-                {
-                  name: c.name,
-                  description: active ? "Disable persistent mode" : c.description,
-                  insert: c.name,
-                },
-              ];
-            }
-            return [
-              {
-                name: c.name,
-                description: c.description,
-                insert: c.name + ("argument" in c ? " " : ""),
-              },
-            ];
-          })
-        : skillCatalog.map((s) => ({
-            name: "$" + s.name,
-            display: s.display,
-            description: s.description,
-            insert: "$" + s.name + " ",
-            skill: { name: s.name, path: s.path },
-          }));
-    const q = target.query;
-    const matched = !q
-      ? pool
-      : [
-          ...pool.filter((c) => c.name.slice(1).toLowerCase().startsWith(q)),
-          ...pool.filter(
-            (c) =>
-              !c.name.slice(1).toLowerCase().startsWith(q) &&
-              (c.name.slice(1).toLowerCase().includes(q) ||
-                c.display?.toLowerCase().includes(q) ||
-                c.description.toLowerCase().includes(q)),
-          ),
-        ];
-    if (target.kind === "$" && presetsAvailable && presetSlots) {
-      for (const [slot, preset] of Object.entries(presetSlots)) {
-        if (!preset) continue;
-        const label = preset.label.trim().split("\n", 1)[0];
-        if (label && label.toLowerCase().includes(q)) {
-          matched.push({
-            name: label,
-            description: `Preset ${slot}: ${preset.input.trim().split("\n", 1)[0]}`,
-            insert: preset.input,
-            preset: slot,
-          });
-        }
-      }
-    }
-    return matched.map((c) => ({ ...c, start: target.start, end: target.end }));
-  });
-
-  $effect(() => {
-    void completionTarget?.kind;
-    void completionTarget?.query;
-    menuDismissed = false;
-    menuIndex = 0;
-  });
-
-  async function pickCompletion(choice: CompletionChoice) {
-    if (choice.preset !== undefined && (!presetsAvailable || disabled)) return;
-    const draft = text;
-    const position = caret;
-    const before = text.slice(0, choice.start);
-    const after = text.slice(choice.end);
-    let insert = choice.insert;
-    if (choice.path) {
-      if (disabled) return;
-      fileRequest?.abort();
-      const pending = new AbortController();
-      const target = { machine, thread };
-      fileRequest = pending;
-      error = undefined;
-      let item: PendingAttachment;
-      try {
-        item = await hostPathAttachment(target, choice.path, newIdentity(), pending.signal);
-      } catch (failure) {
-        if (!pending.signal.aborted)
-          error = failure instanceof Error ? failure.message : "Could not check that path.";
-        return;
-      } finally {
-        if (fileRequest === pending) fileRequest = undefined;
-      }
-      if (
-        pending.signal.aborted ||
-        target.machine !== machine ||
-        target.thread !== thread ||
-        draft !== text ||
-        position !== caret
-      )
-        return;
-      const placeholder = labelAttachment(item, before + after);
-      insert = placeholder + (/^[ \t]/.test(after) ? "" : " ");
-      items = [...items, { ...item, placeholder }];
-    }
-    const replacement = before + insert + after;
-    if (choice.skill) {
-      editor.skills = [
-        ...skillsAfterEdit(editor.text, replacement, editor.skills),
-        { ...choice.skill, start: choice.start },
-      ];
-      editor.text = replacement;
-    }
-    text = replacement;
-    const nextCaret = choice.start + insert.length;
-    caret = nextCaret;
-    menuDismissed = true;
-    void tick().then(() => {
-      if (!field) return;
-      field.focus();
-      field.setSelectionRange(nextCaret, nextCaret);
-    });
   }
 
   export function addReference(value: string, description: string, source: string) {
@@ -581,6 +328,7 @@
       origin.text = "";
       origin.items = [];
       origin.skills = [];
+      origin.restored = undefined;
       if (editor === origin) {
         text = "";
         items = [];
@@ -632,6 +380,7 @@
         { count: itemCount, read: readAttachments },
         {
           queue,
+          restored: origin.restored,
           signal: pending.signal,
           skills: skillsAfterEdit(origin.text, bodyText, origin.skills),
           slashActions: {
@@ -671,6 +420,9 @@
             },
           },
           onStarted,
+          onSubmit: () => {
+            submitted = origin;
+          },
           onRecovery: () => {
             recovered = true;
             clear();
@@ -691,6 +443,7 @@
       }
     } finally {
       sending = false;
+      submitted = undefined;
       controller = undefined;
       progress = "";
     }
@@ -698,6 +451,27 @@
 
   async function stop() {
     error = await semantic.interrupt();
+  }
+
+  export function editMessage(source: "queue" | "recovery", id: string) {
+    if (disabled || fileRequest || tray?.checkingPath()) return;
+    if (text.length || activeItems.length) overwrite = { source, id };
+    else void restoreMessage(source, id);
+  }
+
+  async function restoreMessage(source: "queue" | "recovery", id: string) {
+    overwrite = undefined;
+    const origin = editor;
+    const owner = machine;
+    const target = thread;
+    if (source === "queue") await semantic.editWaiting(id);
+    else await semantic.recover(id, "edit");
+    await tick();
+    if (machine !== owner || thread !== target || editor === origin) return;
+    error = undefined;
+    caret = text.length;
+    field?.focus();
+    field?.setSelectionRange(text.length, text.length);
   }
 
   export function focus() {
@@ -741,43 +515,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return;
-    if (fileRequest && event.key === "Escape") {
-      fileRequest.abort();
-      fileRequest = undefined;
-    }
-    if (menuMatches.length) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        menuIndex = (menuIndex + 1) % menuMatches.length;
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        menuIndex = (menuIndex - 1 + menuMatches.length) % menuMatches.length;
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        menuDismissed = true;
-        return;
-      }
-      if (event.key === "Tab") {
-        event.preventDefault();
-        pickCompletion(menuMatches[menuIndex] ?? menuMatches[0]);
-        return;
-      }
-      if (event.key === "Enter" && !event.shiftKey && !touch) {
-        const chosen = menuMatches[menuIndex] ?? menuMatches[0];
-        if (
-          chosen &&
-          (completionTarget?.kind !== "/" || text.trim().toLowerCase() !== chosen.name)
-        ) {
-          event.preventDefault();
-          pickCompletion(chosen);
-          return;
-        }
-      }
-    }
+    if (menu?.handleKey(event)) return;
     if (
       prediction &&
       (event.key === "Tab" || event.key === "ArrowRight") &&
@@ -802,40 +540,28 @@
 
 <div class="@container mx-auto w-full max-w-column px-6 pt-2 pb-4 max-sm:px-4 max-sm:pb-safe-2">
   {#if error}<Alert class="mb-2">{error}</Alert>{/if}
-  {#if menuMatches.length}
-    <div
-      role="listbox"
-      aria-label={completionTarget?.kind === "@"
-        ? "Files"
-        : completionTarget?.kind === "$"
-          ? presetsAvailable
-            ? "Skills and presets"
-            : "Skills"
-          : "Slash commands"}
-      class="mb-1.5 max-h-56 overflow-y-auto rounded-card border border-border bg-surface p-1 shadow-sm"
-    >
-      {#each menuMatches as cmd, i (cmd.preset !== undefined ? `preset:${cmd.preset}` : (cmd.skill?.path ?? cmd.name))}
-        <button
-          type="button"
-          role="option"
-          aria-selected={i === menuIndex}
-          class={[
-            "flex w-full items-baseline justify-between gap-3 rounded-control px-2.5 py-1.5 text-left text-small",
-            i === menuIndex ? "bg-active text-ink" : "text-ink hover:bg-hover",
-          ]}
-          onmousedown={(e) => {
-            e.preventDefault();
-          }}
-          onclick={() => pickCompletion(cmd)}
-        >
-          <span class="min-w-0 font-mono font-medium"
-            >{#if cmd.path}<Path path={cmd.path} />{:else}{cmd.display ?? cmd.name}{/if}</span
-          >
-          <span class="truncate text-muted">{cmd.description}</span>
-        </button>
-      {/each}
-    </div>
-  {/if}
+  <CompletionMenu
+    bind:this={menu}
+    {machine}
+    {field}
+    bind:text
+    bind:items
+    bind:caret
+    bind:fileRequest
+    bind:error
+    {thread}
+    {disabled}
+    bind:wantsSkills
+    {presetsAvailable}
+    {presetSlots}
+    workspace={stream.session?.workspace}
+    effort={stream.session?.effort}
+    models={modelsLoaded ? threadModels : undefined}
+    onskill={(replacement, skill) => {
+      editor.skills = [...skillsAfterEdit(editor.text, replacement, editor.skills), skill];
+      editor.text = replacement;
+    }}
+  />
   <p
     class="mb-1.5 truncate px-1 text-small text-muted"
     class:sr-only={!semantic.away && !progress}
@@ -881,7 +607,7 @@
               style="caret-color: var(--text)"
               describedby={prediction ? "composer-prediction" : undefined}
               keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
-              bind:value={text}
+              bind:value={() => (submitted === editor ? "" : text), (value) => (text = value)}
               bind:composing
               {items}
               onselection={recordSelection}
@@ -1042,6 +768,21 @@
   </p>
 </div>
 
+{#if overwrite}
+  {@const target = overwrite}
+  <Dialog title="Replace current draft?" onclose={() => (overwrite = undefined)}>
+    <p>Your current text and attachments will be replaced.</p>
+    <div class="mt-4 flex justify-end gap-2">
+      <Button variant="quiet" data-initial-focus onclick={() => (overwrite = undefined)}
+        >Cancel</Button
+      >
+      <Button variant="danger" {disabled} onclick={() => restoreMessage(target.source, target.id)}
+        >Replace draft</Button
+      >
+    </div>
+  </Dialog>
+{/if}
+
 {#if rewindThread === thread}
   <Rewind {machine} {thread} busy={stoppable} onclose={() => (rewindThread = undefined)} />
 {/if}
@@ -1062,6 +803,7 @@
       presetDialog = undefined;
       items = [];
       editor.skills = [];
+      editor.restored = undefined;
       void rewrite(draft);
     }}
   />

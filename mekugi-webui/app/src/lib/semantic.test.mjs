@@ -32,7 +32,8 @@ const {
   supportsPersistent,
 } = await import("./persistent.ts");
 const { Stream, ThreadStreams, itemToEntry, streams } = await import("./stream.svelte.ts");
-const { formatPathReference } = await import("./attachments.ts");
+const { formatPathReference, prepareAttachments, submissionAttachments, textUploadSnapshot } =
+  await import("./attachments.ts");
 const { SideAnswer } = await import("./side-answer.svelte.ts");
 const { TransportError } = await import("./transport.ts");
 
@@ -862,21 +863,22 @@ test("editing waiting browser messages uses the native originals and leaves shel
     responsesapiClientMetadata: { client_type: "web" },
   };
   const shell = { id: "shell-id", kind: "shellCommand", input: [{ type: "text", text: "!pwd" }] };
-  let waiting = [original, shell];
+  const other = { ...original, id: "other", clientUserMessageId: "other-id" };
+  let waiting = [original, shell, other];
   const machine = fakeMachine({
     "thread/queue/list": () => ({ data: waiting, nextCursor: null }),
     "turn/steer": () => {
       throw new Error("The active turn changed.");
     },
     "thread/queue/take": () => {
-      waiting = [shell];
+      waiting = [shell, other];
       return { data: [original] };
     },
   });
   const control = new ThreadControl();
   control.connect("t1", machine);
   await control.reviewHooks(true);
-  await control.steerWaiting("active-turn");
+  await control.steerWaiting(original.id, "active-turn");
   assert.deepEqual(
     machine.requests.filter((r) => ["turn/steer", "thread/queue/delete"].includes(r.method)),
     [
@@ -892,16 +894,26 @@ test("editing waiting browser messages uses the native originals and leaves shel
       },
     ],
   );
-  await control.editWaiting();
+  await control.editWaiting(original.id);
   assert.deepEqual(machine.requests.find((r) => r.method === "thread/queue/take").params, {
     threadId: "t1",
     queuedSubmissionIds: [original.id],
   });
-  assert.deepEqual(
-    control.recoveries.map(({ input, queued, editing }) => ({ input, queued, editing })),
-    [{ input: original.input, queued: true, editing: true }],
+  const editor = control.editor(machine, "t1");
+  assert.equal(editor.text, "[Image map.png]");
+  assert.equal(editor.items[0].file.name, "map.png");
+  assert.equal(editor.items[0].file.size, 1);
+  assert.deepEqual(control.recoveries, []);
+  const text = "💡 [Image map.png]";
+  const attachments = await prepareAttachments(
+    submissionAttachments(text, editor.items),
+    new AbortController().signal,
+    () => {},
   );
-  await control.recover(original.id, "retry", ["💡 [Image map.png]"]);
+  assert.equal(
+    await control.sendInput(text, attachments, { queue: true, restored: editor.restored }),
+    undefined,
+  );
   assert.deepEqual(machine.requests.find((r) => r.method === "thread/queue/add").params, {
     threadId: "t1",
     clientUserMessageId: original.clientUserMessageId,
@@ -916,7 +928,105 @@ test("editing waiting browser messages uses the native originals and leaves shel
     ],
   });
   assert.deepEqual(control.recoveries, []);
-  assert.deepEqual(control.queued, [shell]);
+  assert.deepEqual(control.queued, [shell, other]);
+  control.release();
+});
+
+test("take keeps selected references, skills and files on the original thread across navigation", async () => {
+  const text = "$check [Selected reply] [File hello.txt]";
+  const part = {
+    type: "text",
+    text,
+    text_elements: [
+      { placeholder: "[Selected reply]", byteRange: { start: 7, end: 23 } },
+      { placeholder: "[File hello.txt]", byteRange: { start: 24, end: 40 } },
+    ],
+  };
+  const selection = {
+    type: "text",
+    text: "\n\n---\nUser selections:\n- reply (main):\n  ```\n  hi\n  ```",
+    text_elements: [],
+  };
+  const file = {
+    type: "text",
+    text: textUploadSnapshot(
+      [{ source: "textUpload", name: "hello.txt", data: "text" }],
+      "saved-file",
+    ),
+    text_elements: [],
+  };
+  const skill = { type: "skill", name: "check", path: "/project/SKILL.md" };
+  const item = {
+    id: "taken",
+    kind: "message",
+    input: [part, selection, file, skill],
+    clientUserMessageId: "client",
+    responsesapiClientMetadata: null,
+  };
+  const { promise, resolve } = Promise.withResolvers();
+  const machine = fakeMachine({
+    "thread/queue/list": () => ({ data: [item] }),
+    "thread/queue/take": () => promise,
+  });
+  const control = new ThreadControl();
+  control.connect("original", machine);
+  await control.reviewHooks(true);
+  const take = control.editWaiting(item.id);
+  control.connect("other", machine);
+  control.editor(machine, "other").text = "Preserve this";
+  resolve({ data: [item] });
+  await take;
+  assert.equal(control.editor(machine, "other").text, "Preserve this");
+  const editor = control.editor(machine, "original");
+  assert.equal(editor.text, text);
+  assert.deepEqual(editor.skills, [{ name: "check", path: skill.path, start: 0 }]);
+  const attachments = await prepareAttachments(
+    submissionAttachments(text, editor.items),
+    new AbortController().signal,
+    () => {},
+  );
+  assert.deepEqual(
+    toNativeUserInput(text, attachments, editor.skills, editor.restored.labels),
+    item.input,
+  );
+  control.release();
+});
+
+test("steer and remove only the selected message, including when another row is also waiting", async () => {
+  const first = {
+    id: "q1",
+    kind: "message",
+    input: [{ type: "text", text: "one", text_elements: [] }],
+    clientUserMessageId: "client1",
+  };
+  const second = {
+    ...first,
+    id: "q2",
+    input: [{ type: "text", text: "two", text_elements: [] }],
+    clientUserMessageId: "client2",
+  };
+  const machine = fakeMachine({ "thread/queue/list": () => ({ data: [first, second] }) });
+  const control = new ThreadControl();
+  control.connect("t1", machine);
+  await control.reviewHooks(true);
+  await control.steerWaiting(second.id, "active");
+  assert.deepEqual(
+    machine.requests.filter(
+      ({ method }) => method === "turn/steer" || method === "thread/queue/delete",
+    ),
+    [
+      {
+        method: "turn/steer",
+        params: {
+          threadId: "t1",
+          input: second.input,
+          clientUserMessageId: "client2",
+          expectedTurnId: "active",
+        },
+      },
+      { method: "thread/queue/delete", params: { threadId: "t1", queuedSubmissionId: "q2" } },
+    ],
+  );
   control.release();
 });
 
@@ -4014,5 +4124,63 @@ test("/persistent discards stale catalog responses after switching threads on th
     );
   } finally {
     streams.current.session = previousSession;
+  }
+});
+
+test("send and steer echo until their own native item arrives, even across RPC replies", async () => {
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("echo"),
+    "turn/start": () => ({ turn: { id: "one" } }),
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("echo", machine);
+  control.connect("echo", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+    await control.sendInput("same");
+    assert.deepEqual(
+      stream.transcriptEntries.map((e) => e.text),
+      ["same"],
+    );
+    stream.activeTurnId = "one";
+    await control.sendInput("same");
+    const requests = machine.requests.filter((r) =>
+      ["turn/start", "turn/steer"].includes(r.method),
+    );
+    assert.deepEqual(
+      requests.map((r) => r.method),
+      ["turn/start", "turn/steer"],
+    );
+    assert.deepEqual(
+      stream.transcriptEntries.map((e) => e.text),
+      ["same", "same"],
+    );
+    for (const { params } of requests) {
+      machine.emitNotification({
+        method: "item/completed",
+        params: {
+          threadId: "echo",
+          turnId: "one",
+          item: {
+            type: "userMessage",
+            id: "native-" + params.clientUserMessageId,
+            clientId: params.clientUserMessageId,
+            content: params.input,
+          },
+        },
+      });
+      assert.deepEqual(
+        stream.transcriptEntries.map((e) => e.text),
+        ["same", "same"],
+      );
+    }
+    assert.ok(stream.transcriptEntries.every((e) => e.itemId.startsWith("native-")));
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
   }
 });

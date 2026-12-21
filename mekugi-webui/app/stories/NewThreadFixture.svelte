@@ -25,6 +25,24 @@
       : [];
     machine.draft = { text: draft, items: [] };
     machine.connection = state === "offline" ? "lost" : "open";
+    machine.request = async <T>(
+      method: Parameters<typeof machine.request>[0],
+      params?: unknown,
+    ) => {
+      if (method === "skills/list" && (params as { cwds: string[] }).cwds[0] === workspace)
+        return {
+          data: [
+            { skills: [{ name: "review", enabled: true, path: workspace + "/review/SKILL.md" }] },
+          ],
+        } as T;
+      if (
+        method === "thread/files/search" &&
+        (params as { threadId: string }).threadId === "recent"
+      )
+        return { paths: ["src/index.ts"] } as T;
+      throw new Error("Unexpected request");
+    };
+    machine.resource = async <T>() => ({ mime: null }) as T;
     return machine;
   });
 

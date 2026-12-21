@@ -620,6 +620,7 @@ export type Start = {
 };
 
 export type Attachment = { placeholder?: string } & (
+  | { source: "retained"; input: UserInput }
   | { source: "path"; path: string; fileReference?: boolean }
   | { source: "upload"; name: string; data: string; mime?: string }
   | { source: "textUpload"; name: string; data: string }
