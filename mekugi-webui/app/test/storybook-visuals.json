@@ -1,6 +1,6 @@
 {
-  "source": "96404e0bc4247830476a04e805e3a2aca7015b164c89499760237126104fbb96",
-  "storyIndex": "e49bf37fa9b1e3319c119247094864ebd0bf7cd6873453ec9b1cd28f45dde7f8",
+  "source": "900562c925fc8265d990ceeb517ab7d8675d1ccb1d33eade48db842243458972",
+  "storyIndex": "e3382c576a9b4dc7c12ca4b773103c48314246577888090f9774f085a3503ee3",
   "styles": {
     "assets/CoverageChanges-CXlSgbaL.css": "0ba103b4e5b640abc00408c1387038193f3d17f3bb60074029b298ea2da07207",
     "assets/CoverageComposer-DNolykg_.css": "8fb3e0dfc43107047b5d2d7ca024c7e55760b7e7eedea1fa445c11beaca14b40",
@@ -266,6 +266,8 @@
     "workspace-new-thread--long-description",
     "workspace-new-thread--no-workspace",
     "workspace-new-thread--offline",
+    "workspace-new-thread--preset-without-workspace",
+    "workspace-new-thread--presets",
     "workspace-new-thread--ready",
     "workspace-new-thread--shell",
     "workspace-new-thread--skills",
@@ -1288,6 +1290,14 @@
       "desktop": "ca95d14b69a0aaba2d28309a2e52a3bdb42f7ec1d050f014a295182728289bf7",
       "phone": "bf1c3d2d24315b6fc9ae28785af7126c763a5a908cbac8fa741dc6e3fc1ff4d2"
     },
+    "workspace-new-thread--preset-without-workspace": {
+      "desktop": "c6b4ddc30da97ed89c4bdc7ab33777181ae030726e56687d161cadfd4a171cf2",
+      "phone": "1d42718a6d39e0ffa0f06fa9ef5679f4ceba2943172d4e5e78f8533886fa16ea"
+    },
+    "workspace-new-thread--presets": {
+      "desktop": "ee58b830a7ff404faab7d5046396c0329e33bc5461180d27860285bd7ac77718",
+      "phone": "6d752bcca24a62471a1ed3f7625f26135895ec3185a4a38c15067f850845ca69"
+    },
     "workspace-new-thread--ready": {
       "desktop": "5869f264e8b7ba401d578a2a490a489d8c470de0679f991b6d01800b6aec538b",
       "phone": "7b197f636a58ccd89ca443763675537ec23f1568bf6271248d64b2e40c17e12b"
@@ -1297,8 +1307,8 @@
       "phone": "c94f344ee999eeab4a101e730c2012ad8f3efc302629d202d92f5c3ae1d77f74"
     },
     "workspace-new-thread--skills": {
-      "desktop": "08a6fa3f5a833522a5d07787abce1b33f739d567aa4b9a1fdaa0d63406f9f675",
-      "phone": "df98c2ad663784cc7dfa510928ce5c53ebd39ea94cb64eb4a5f8e24bab78b81a"
+      "desktop": "3230cbe2387de4b15206b3deafce547834c9333a270d1de3c829b6b43ac92edf",
+      "phone": "f8b08af5a7712d70b5b92bf8ca6d03320fc2d5991e1bcb17fa8a131b549d5b46"
     },
     "workspace-roster--context-window": {
       "desktop": "05c0f577d93004532479b1872a9cddcf4e385e2db89e8bd3d815584ea9810db2",

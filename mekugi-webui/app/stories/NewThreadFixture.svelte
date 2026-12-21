@@ -29,7 +29,15 @@
       method: Parameters<typeof machine.request>[0],
       params?: unknown,
     ) => {
-      if (method === "skills/list" && (params as { cwds: string[] }).cwds[0] === workspace)
+      if (
+        method === "thread/presets/list" &&
+        (params as { cwd?: string }).cwd === (workspace || undefined)
+      )
+        return { presets: { 2: { label: "Review changes", input: "Review the changes." } } } as T;
+      if (
+        method === "skills/list" &&
+        (params as { cwds?: string[] }).cwds?.[0] === (workspace || undefined)
+      )
         return {
           data: [
             {

@@ -42,6 +42,27 @@ export const Skills: Story = {
     await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue("$review ");
   },
 };
+export const Presets: Story = {
+  args: { draft: "$" },
+  async play({ canvas }) {
+    await expect(await canvas.findByRole("option", { name: /^\$review/ })).toBeVisible();
+    await expect(
+      await canvas.findByRole("option", { name: /Review changes.*Preset 2/ }),
+    ).toBeVisible();
+  },
+};
+export const PresetWithoutWorkspace: Story = {
+  args: { draft: "$changes", workspace: "" },
+  async play({ canvas, userEvent }) {
+    const preset = await canvas.findByRole("option", {
+      name: /Review changes.*Preset 2/,
+    });
+    await userEvent.click(preset);
+    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue(
+      "Review the changes.",
+    );
+  },
+};
 export const LongDescription: Story = {
   args: { draft: "$auth" },
   async play({ canvas }) {

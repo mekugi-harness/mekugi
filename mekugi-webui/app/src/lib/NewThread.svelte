@@ -20,7 +20,7 @@
   import { hub, type Machine } from "./hub.svelte";
   import { parseWorktree } from "./listings";
   import ModelControl from "./ModelControl.svelte";
-  import type { Model, Start } from "./protocol";
+  import type { Model, Start, ThreadPresetsListResponse } from "./protocol";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
   import * as InputGroup from "./ui/input-group";
@@ -66,6 +66,9 @@
   let field = $state<ReturnType<typeof DraftField>>();
   let caret = $state<number>();
   let fileRequest = $state<AbortController>();
+  let wantsSkills = $state(false);
+  let presetSlots = $state.raw<ThreadPresetsListResponse["presets"]>();
+  let presetError = $state<string>();
   let skillText = savedDraft.text;
   let skills = savedDraft.skills ?? [];
   $effect(() => {
@@ -102,6 +105,26 @@
             effort,
           };
     controller?.abort();
+  });
+
+  $effect(() => {
+    presetSlots = undefined;
+    presetError = undefined;
+    if (!wantsSkills || !connected) return;
+    const request = new AbortController();
+    void machine
+      .request<ThreadPresetsListResponse>(
+        "thread/presets/list",
+        workspace ? { cwd: workspace } : {},
+        { signal: request.signal },
+      )
+      .then(({ presets }) => {
+        if (!request.signal.aborted) presetSlots = presets;
+      })
+      .catch(() => {
+        if (!request.signal.aborted) presetError = "Could not read presets.";
+      });
+    return () => request.abort();
   });
 
   // A new listing must not move an in-progress draft to another workspace.
@@ -345,6 +368,9 @@
         bind:caret
         bind:fileRequest
         bind:error
+        bind:wantsSkills
+        presetsAvailable
+        {presetSlots}
         {workspace}
         {models}
         {effort}
@@ -455,7 +481,7 @@
         </InputGroup.Addon>
       </ComposerCard>
       <div class="px-1 text-small has-[>*]:pt-2.5" aria-live="polite">
-        {#if error}<Alert>{error}</Alert>
+        {#if error || presetError}<Alert>{error ?? presetError}</Alert>
         {:else if progress}<p class="text-muted">{progress}</p>
         {:else if !connected}<p
             class={machine.state.tone === "alert" ? "text-negative" : "text-muted"}
