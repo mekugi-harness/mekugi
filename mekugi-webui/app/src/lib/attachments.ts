@@ -25,7 +25,7 @@ export async function hostPathAttachment(
   try {
     const { mime } = await machine.resource<{ mime: string | null }>(
       "attachment-image",
-      { thread, body: { path, workspace, probe: true } },
+      { thread, body: { path, workspace: thread ? undefined : workspace, probe: true } },
       { signal: AbortSignal.any([signal, deadline]) },
     );
     return { id, path, ...(!mime ? { fileReference: true } : {}) };
