@@ -11,20 +11,24 @@ use pretty_assertions::assert_eq;
 async fn mcp_resource_read_forwards_rpc_trace_context() -> Result<()> {
     let responses = responses::start_mock_server().await;
     let (url, calls, server) = start_resource_apps_mcp_server().await?;
-    let (_home, mut mcp) = start_resource_test_app_server_with_extra_config(
-        &url,
-        &responses.uri(),
-        "[otel]\ntrace_exporter = \"none\"",
-        ResourceTestEnvironment::Auto,
-    )
-    .await?;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&responses.uri())
+        .with_extra_config(&format!(
+            "[mcp_servers.resource_server]\nurl = \"{url}/api/codex/ps/mcp\""
+        ))
+        .write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
     let traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let tracestate = "vendor=origin";
     let id = RequestId::String("traced-read".to_string());
     mcp.send_jsonrpc_message(JSONRPCMessage::Request(JSONRPCRequest {
         id: id.clone(),
         method: "mcpServer/resource/read".to_string(),
-        params: Some(json!({"server": "codex_apps", "uri": TEST_RESOURCE_URI})),
+        params: Some(json!({"server": "resource_server", "uri": TEST_RESOURCE_URI})),
         trace: Some(W3cTraceContext {
             traceparent: Some(traceparent.to_string()),
             tracestate: Some(tracestate.to_string()),
