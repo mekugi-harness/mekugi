@@ -271,7 +271,8 @@ just test-native --lib-test codex-change-history \
 The runner stages the binaries first (reusing `bin/native` when its
 `.staged-identity` stamp already matches the checkout and profile), then runs
 each target selector group in the same profile and target directory using
-`cargo-nextest` when installed (with the `local` profile outside CI) or
+`cargo-nextest` when installed (six workers and up to four app-server
+integration tests in the `local` profile outside CI) or
 `cargo test` otherwise. Filters are literal test-name substrings. Repeat a
 target to match any of its filters; omit its filter to run the whole harness.
 Cargo starts each native harness with its package's test environment.
@@ -305,7 +306,9 @@ wrapper, set `SCCACHE_ALLOW_INCREMENTAL=1` so incremental builds bypass the
 cache.
 
 When staging the runtime for integration tests, `test-native` builds the runtime
-binaries and selected suites together. By default it does not build the broader
+binaries and default suites together. Explicit batches enable `tokio/test-util`
+when staging so core and app-server tests reuse the same dependencies.
+By default the runner does not build the broader
 app-server integration suite. The default subprocess harness does not link the
 app-server library, so an app-server-only source edit does not rebuild it.
 Both commands use the pinned V8 environment; tests inherit the fork's 8 MiB test

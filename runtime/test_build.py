@@ -387,6 +387,7 @@ class NativeRunnerTests(unittest.TestCase):
         )
         self.assertEqual(copies, 3)
         stage, *tests = (call.args[0] for call in calls)
+        self.assertEqual(stage[stage.index("--features") + 1], "tokio/test-util")
         self.assertNotIn("--test", stage)
         self.assertNotIn("exec-server", stage)
         self.assertEqual([
@@ -526,6 +527,8 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(copies, 3)
         # 1 build + 2 groups * (binaries-only list compile + metadata-reusing nextest run)
         self.assertEqual(len(calls), 5)
+        stage = calls[0].args[0]
+        self.assertEqual(stage[stage.index("--features") + 1], "tokio/test-util")
         self.assertEqual(calls[1].args[0][:7], [
             "cargo", "nextest", "list", "--list-type", "binaries-only", "--message-format", "json",
         ])

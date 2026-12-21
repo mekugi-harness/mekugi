@@ -634,6 +634,10 @@ def main():
             cargo.extend(["--bin", "exec-server"])
         if needs_test_stdio_server:
             cargo.extend(["-p", "codex-rmcp-client", "--bin", "test_stdio_server"])
+        if batches:
+            # Match the test graph without building unrelated harnesses via --tests.
+            # The default suites already enable this through dev-dependencies.
+            cargo.extend(["--features", "tokio/test-util"])
         # Resolve the selected test dependencies alongside the staged runtime.
         cargo.extend(suite_targets)
         run(cargo, env, extra_configs=release_configs)
