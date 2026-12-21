@@ -44,9 +44,9 @@
       (target ?? panel.querySelector<HTMLElement>("[data-add]"))?.focus();
     });
   }
-  function reconnect(event: SubmitEvent, machine: Machine) {
+  async function reconnect(event: SubmitEvent, machine: Machine) {
     event.preventDefault();
-    error = hub.authorize(machine.id, token);
+    error = await hub.authorize(machine.id, token);
     if (!error) edit(undefined);
   }
   // What sits under a machine's row, in line with its name.
@@ -150,7 +150,7 @@
           {:else if editing?.kind === "remove" && editing.id === machine.id}
             <div class={well} role="group" aria-label="Remove {machine.label}">
               <p>
-                Remove {machine.label} and its saved token from this browser? Its threads keep running
+                Remove {machine.label} and its saved token from this server? Its threads keep running
                 on the machine, and you can add it again with its token.
               </p>
               <div class="flex flex-wrap justify-end gap-2">
@@ -158,7 +158,7 @@
                 <Button
                   variant="danger"
                   onclick={() => {
-                    hub.remove(machine.id);
+                    void hub.remove(machine.id);
                     edit(hub.machines.length ? undefined : { kind: "add" });
                   }}>Remove</Button
                 >

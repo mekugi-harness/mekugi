@@ -77,11 +77,12 @@ There is no default connection.
 Configure the connector's allowed origin to match the page's exact origin, for
 example `mekugi connector --origin http://127.0.0.1:7777` for local use. For remote
 use, serve the page over HTTPS and the connector through a WSS reverse proxy.
-Machines and access tokens are saved in this browser for the page's origin, so
+Machines and access tokens are saved on the `mekugi web` server (in
+`$XDG_STATE_HOME/mekugi/web/machines.json` by default, or `--machines-file PATH`), so
 reload reconnects them and restores the thread selected in the page address. Use
-a trusted browser. Removing a machine under **Manage machines** deletes its saved token;
-clearing this site's browser data forgets all machines. Browser storage failures
-show a warning while connections remain usable for the current page.
+a trusted host and browser. Removing a machine under **Manage machines** deletes its saved token
+from the server. Storage failures show a warning while connections remain usable for the current
+page.
 
 Install Mekugi using your browser's **Install app**, **Add to Dock** or
 **Add to Home Screen** action, where supported. Installation requires HTTPS or

@@ -6,6 +6,26 @@ import Frame from "./Frame.svelte";
 import { themes } from "../src/lib/theme.svelte";
 import { palettes } from "../src/lib/preferences.svelte";
 
+if (typeof globalThis.fetch === "function") {
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === "/api/machines" || url.startsWith("/api/machines/")) {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ machines: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    return nativeFetch(input, init);
+  };
+}
+
 export default {
   parameters: {
     layout: "fullscreen",

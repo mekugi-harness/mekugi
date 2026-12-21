@@ -5,7 +5,7 @@
   import Field from "./ui/Field.svelte";
   import { input } from "./ui/styles";
 
-  // Connects a machine and saves its credential in this browser.
+  // Connects a machine and saves its credential on the UI server.
   let { onadded, oncancel }: { onadded?: () => void; oncancel?: () => void } = $props();
   let label = $state("");
   let endpoint = $state("");
@@ -55,8 +55,8 @@
     On that machine, run <code class="text-ink wrap-anywhere"
       >mekugi connector --origin {location.origin}</code
     >. It listens on port 7778 and prints where its token file is. Beyond localhost, reach it over
-    HTTPS. Machines and tokens are saved in this browser and reconnect after reload. Use a trusted
-    browser; removing a machine deletes its saved token.
+    HTTPS. Machines and tokens are saved on this server and reconnect after reload. Removing a
+    machine deletes its saved token.
   </p>
   {#if error}<Alert>{error}</Alert>{/if}
   <div class="flex justify-end gap-2">

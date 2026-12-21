@@ -216,7 +216,7 @@
               Choose a machine
             </h1>
             {#if view.machine}<Notice role="alert"
-                >This link’s machine isn’t configured in this browser. Select a machine to view its
+                >This link’s machine isn’t configured on this server. Select a machine to view its
                 own threads.</Notice
               >{/if}
             <MachineList details onnavigate={hide} />
@@ -226,6 +226,10 @@
               onclick={(event) => manage(event.currentTarget)}>Manage machines</Button
             >
           </main>
+        {:else if !hub.loaded}
+          <div class="flex flex-1 items-center justify-center text-small text-muted" role="status">
+            Loading machines…
+          </div>
         {:else}
           <section
             class="grid min-h-0 flex-1 items-start justify-items-center overflow-y-auto px-4 pt-[11dvh] pb-8"
@@ -248,7 +252,7 @@
                 </p>
               </header>
               {#if view.machine}<Notice role="alert"
-                  >This link’s machine isn’t configured in this browser.</Notice
+                  >This link’s machine isn’t configured on this server.</Notice
                 >{/if}
               <MachineForm />
             </div>

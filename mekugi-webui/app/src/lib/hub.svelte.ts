@@ -35,7 +35,7 @@ type ListingChange =
   | Partial<Pick<Listed, "title" | "description" | "status" | "waiting" | "updated">>
   | null;
 const lastMachineKey = "mekugi.last-machine.v1";
-const storagePrefix = "mekugi.machine.v1:";
+const machinesEndpoint = "/api/machines";
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
   archived: false,
@@ -661,7 +661,9 @@ export class Machine {
 
 class Hub {
   machines = $state.raw<Machine[]>([]);
+  loaded = $state(false);
   storageError = $state<string>();
+  ready: Promise<void>;
   #lastMachine?: string;
   #restoreError?: string;
   #failedWrites = new Set<string>();
@@ -669,47 +671,84 @@ class Hub {
   constructor() {
     try {
       this.#lastMachine = localStorage.getItem(lastMachineKey) ?? undefined;
-      for (let index = 0; index < localStorage.length; index++) {
-        const key = localStorage.key(index);
-        if (!key?.startsWith(storagePrefix)) continue;
+    } catch {
+      // Keep the selection for this tab when browser storage is unavailable.
+    }
+    this.ready = this.#load();
+  }
+
+  async #load(): Promise<void> {
+    if (
+      typeof fetch !== "function" ||
+      typeof location !== "object" ||
+      !/^https?:$/.test(location.protocol ?? "")
+    ) {
+      this.loaded = true;
+      return;
+    }
+    let restoreError: string | undefined;
+    try {
+      const response = await fetch(machinesEndpoint, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = (await response.json()) as { machines?: unknown };
+      if (!payload || !Array.isArray(payload.machines)) throw new Error("Invalid machines payload");
+      const restored: Machine[] = [];
+      const existing = new Set(this.machines.map((machine) => machine.id));
+      for (const record of payload.machines) {
         try {
-          const saved = localStorage.getItem(key);
-          if (saved === null) continue;
-          const record = JSON.parse(saved);
           if (
             !record ||
-            typeof record.id !== "string" ||
-            !record.id.trim() ||
-            key !== storagePrefix + record.id ||
-            typeof record.label !== "string" ||
-            typeof record.endpoint !== "string" ||
-            typeof record.token !== "string"
+            typeof record !== "object" ||
+            typeof (record as SavedMachine).id !== "string" ||
+            !(record as SavedMachine).id.trim() ||
+            typeof (record as SavedMachine).label !== "string" ||
+            typeof (record as SavedMachine).endpoint !== "string" ||
+            typeof (record as SavedMachine).token !== "string"
           )
             throw new Error("Invalid saved machine");
-          this.machines.push(new Machine(record.label, record.endpoint, record.token, record.id));
+          const saved = record as SavedMachine;
+          if (existing.has(saved.id)) continue;
+          restored.push(new Machine(saved.label, saved.endpoint, saved.token, saved.id));
         } catch {
-          this.storageError =
+          restoreError =
             "Some saved machines could not be restored. Add them again under Machines.";
         }
       }
+      if (restored.length) {
+        this.machines = [...restored, ...this.machines];
+        for (const machine of restored) machine.start();
+      }
     } catch {
-      this.storageError =
-        "Saved machines could not be read. Check this site's browser storage settings.";
+      restoreError = "Saved machines could not be read from the server.";
     }
-    this.#restoreError = this.storageError;
-    for (const machine of this.machines) machine.start();
+    this.#restoreError = restoreError;
+    if (!this.#failedWrites.size) this.storageError = restoreError;
+    this.loaded = true;
   }
 
-  #save(id: string, machine?: Machine): void {
+  async #save(id: string, machine?: Machine): Promise<void> {
+    if (
+      typeof fetch !== "function" ||
+      typeof location !== "object" ||
+      !/^https?:$/.test(location.protocol ?? "")
+    )
+      return;
+    const url = `${machinesEndpoint}/${encodeURIComponent(id)}`;
     try {
-      if (machine) localStorage.setItem(storagePrefix + id, JSON.stringify(machine.saved()));
-      else localStorage.removeItem(storagePrefix + id);
+      const response = machine
+        ? await fetch(url, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(machine.saved()),
+          })
+        : await fetch(url, { method: "DELETE" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       this.#failedWrites.delete(id);
     } catch {
       this.#failedWrites.add(id);
     }
     this.storageError = this.#failedWrites.size
-      ? "Machine changes could not be saved. Reloading may restore older machines or tokens. Check this site's browser storage settings."
+      ? "Machine changes could not be saved to the server. Reloading may restore older machines or tokens."
       : this.#restoreError;
   }
 
@@ -771,29 +810,29 @@ class Hub {
     try {
       const machine = new Machine(label, endpoint, token);
       this.machines = [...this.machines, machine];
-      this.#save(machine.id, machine);
       machine.start();
       if (this.machines.length === 1) compose(machine.id);
       else if (!view.session) select(machine.id);
+      await this.#save(machine.id, machine);
       return undefined;
     } catch (error) {
       return error instanceof Error ? error.message : "Could not add this machine.";
     }
   }
 
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     this.machines.find((machine) => machine.id === id)?.close();
     this.machines = this.machines.filter((machine) => machine.id !== id);
-    this.#save(id);
     if (view.machine === id) select(undefined);
+    await this.#save(id);
   }
 
-  authorize(id: string, token: string): string | undefined {
+  async authorize(id: string, token: string): Promise<string | undefined> {
     const machine = this.machines.find((candidate) => candidate.id === id);
     if (!machine) return "This machine connection was removed.";
     try {
       machine.authorize(token);
-      this.#save(id, machine);
+      await this.#save(id, machine);
       return undefined;
     } catch (error) {
       return error instanceof Error

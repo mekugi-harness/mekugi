@@ -12,14 +12,21 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// Handler serves only the page and bundled assets. Machine connections belong to
-// the browser and never pass through this host.
+// Handler serves the page, bundled assets, and in-memory machine storage.
 func Handler() http.Handler {
-	assets, _ := fs.Sub(dist, "dist/app") // The literal path is always valid.
-	return assetHandler{assets: assets}
+	return NewHandler(Options{})
 }
 
-type assetHandler struct{ assets fs.FS }
+// NewHandler serves the page, bundled assets, and server-side machine storage.
+func NewHandler(opts Options) http.Handler {
+	assets, _ := fs.Sub(dist, "dist/app") // The literal path is always valid.
+	return assetHandler{assets: assets, machines: newMachineStore(opts.MachinesFile)}
+}
+
+type assetHandler struct {
+	assets   fs.FS
+	machines *machineStore
+}
 
 // Explicit machines may use any HTTP(S)/WebSocket origin. Other resources stay
 // bundled, so recorded Markdown cannot make requests to the hosts it names.
@@ -30,6 +37,10 @@ func (h assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.URL.Path == "/api/machines" || strings.HasPrefix(r.URL.Path, "/api/machines/") {
+		h.serveMachines(w, r)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-cache")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

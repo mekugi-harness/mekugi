@@ -27,13 +27,15 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
 ## Current approach (replaceable)
 
 - `mekugi web` serves embedded Svelte assets built with `just webui` (503 if
-  unbuilt). It holds no machine credentials, runtimes, or proxy routes.
+  unbuilt) and stores configured machines server-side via `/api/machines`. It
+  holds no runtimes or proxy routes.
   Browser connections go directly to each machine's
   [Connector](../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
   over the [Web UI contract](CONTRACT.md).
-- **Machines & PWA**: machine names, connector URLs, and bearer tokens store in origin-scoped
-  browser storage (never URLs/cookies); installable as an online standalone PWA over HTTPS or
-  localhost.
+- **Machines & PWA**: machine names, connector URLs, and bearer tokens store on the `mekugi web`
+  server in a private JSON file (`--machines-file`, defaulting to
+  `$XDG_STATE_HOME/mekugi/web/machines.json`, never URLs/cookies); installable as an online
+  standalone PWA over HTTPS or localhost.
 - **Machine workbench**: the sidebar shows connection state and activity across configured
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.

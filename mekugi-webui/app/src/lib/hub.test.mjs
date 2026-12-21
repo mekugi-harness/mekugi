@@ -1,32 +1,58 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 
-const prefix = "mekugi.machine.v1:";
-const values = new Map();
+const serverRecords = new Map();
+let rawServerPayload;
 let blockedRead = false;
 let blockedWrite = false;
+const storageValues = new Map();
 globalThis.localStorage = {
   get length() {
-    if (blockedRead) throw new Error("Storage unavailable");
-    return values.size;
+    return storageValues.size;
   },
   key(index) {
-    return [...values.keys()][index] ?? null;
+    return [...storageValues.keys()][index] ?? null;
   },
   getItem(name) {
-    if (blockedRead) throw new Error("Storage unavailable");
-    return values.get(name) ?? null;
+    return storageValues.get(name) ?? null;
   },
   setItem(name, value) {
-    if (blockedWrite) throw new Error("Storage full");
-    values.set(name, value);
+    storageValues.set(name, value);
   },
   removeItem(name) {
-    if (blockedWrite) throw new Error("Storage unavailable");
-    values.delete(name);
+    storageValues.delete(name);
   },
 };
-globalThis.location = { hash: "", pathname: "/", search: "" };
+globalThis.fetch = async (url, init = {}) => {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (url === "/api/machines" && method === "GET") {
+    if (blockedRead) return new Response(JSON.stringify({ error: "read failed" }), { status: 500 });
+    const body =
+      rawServerPayload !== undefined
+        ? rawServerPayload
+        : JSON.stringify({ machines: [...serverRecords.values()] });
+    return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (typeof url === "string" && url.startsWith("/api/machines/")) {
+    if (blockedWrite)
+      return new Response(JSON.stringify({ error: "write failed" }), { status: 500 });
+    const id = decodeURIComponent(url.slice("/api/machines/".length));
+    if (method === "PUT") {
+      const record = JSON.parse(init.body);
+      serverRecords.set(id, record);
+      return new Response(JSON.stringify(record), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (method === "DELETE") {
+      serverRecords.delete(id);
+      return new Response(null, { status: 204 });
+    }
+  }
+  return new Response("Not found", { status: 404 });
+};
+globalThis.location = { hash: "", pathname: "/", search: "", protocol: "http:" };
 globalThis.history = { pushState: (_state, _title, url) => (location.hash = url) };
 globalThis.addEventListener = () => {};
 const { hub, Machine } = await import("./hub.svelte.ts");
@@ -40,13 +66,16 @@ const startMachine = Machine.prototype.start;
 Machine.prototype.start = function () {
   started.push(this.id);
 };
-function restore() {
+async function restore() {
   const owner = new Hub();
   owners.push(owner);
+  await owner.ready;
   return owner;
 }
 beforeEach(() => {
-  values.clear();
+  serverRecords.clear();
+  storageValues.clear();
+  rawServerPayload = undefined;
   blockedRead = blockedWrite = false;
   started.length = 0;
   Object.assign(view, {
@@ -93,8 +122,8 @@ test("the sidebar follows every page of non-archived threads across providers an
   }
 });
 
-test("All machines interleaves threads by last update and keeps duplicate IDs distinct", () => {
-  const owner = restore();
+test("All machines interleaves threads by last update and keeps duplicate IDs distinct", async () => {
+  const owner = await restore();
   const a = new Machine("Alpha", "https://alpha.example", "fixture", "a");
   const b = new Machine("Beta", "https://beta.example", "fixture", "b");
   owner.machines = [a, b];
@@ -311,18 +340,18 @@ test("a replaced or closed sidebar refresh cannot publish or request its next pa
 });
 
 test("machines, identities, replacements and removals survive fresh hubs", async () => {
-  const owner = restore();
+  const owner = await restore();
   assert.equal(await owner.add(" Alpha ", "https://alpha.example/", " alpha-token "), undefined);
   assert.equal(await owner.add("Beta", "https://beta.example", "beta-token"), undefined);
   const [alpha, beta] = owner.machines;
-  assert.equal(values.size, 2, "added machines must be persisted");
-  const records = [...values.values()].map((value) => JSON.parse(value));
+  assert.equal(serverRecords.size, 2, "added machines must be persisted on the server");
+  const records = [...serverRecords.values()];
   assert.deepEqual(records, [
     { id: alpha.id, label: "Alpha", endpoint: "https://alpha.example", token: "alpha-token" },
     { id: beta.id, label: "Beta", endpoint: "https://beta.example", token: "beta-token" },
   ]);
   const address = location.hash;
-  const reloaded = restore();
+  const reloaded = await restore();
   assert.equal(reloaded.selected.id, beta.id);
   assert.equal(location.hash, address);
   assert.deepEqual(
@@ -331,31 +360,31 @@ test("machines, identities, replacements and removals survive fresh hubs", async
   );
   assert.deepEqual(started, [alpha.id, beta.id, alpha.id, beta.id]);
 
-  assert.equal(reloaded.authorize(alpha.id, " replacement-token "), undefined);
-  const rotated = restore();
+  assert.equal(await reloaded.authorize(alpha.id, " replacement-token "), undefined);
+  const rotated = await restore();
   assert.equal(rotated.machines[0].saved().token, "replacement-token");
-  rotated.remove(alpha.id);
+  await rotated.remove(alpha.id);
   assert.equal(rotated.selected.id, beta.id);
   assert.deepEqual(
-    restore().machines.map((machine) => machine.saved()),
+    (await restore()).machines.map((machine) => machine.saved()),
     [records[1]],
   );
-  rotated.remove(beta.id);
+  await rotated.remove(beta.id);
   assert.equal(view.machine, undefined);
-  assert.deepEqual(restore().machines, []);
+  assert.deepEqual((await restore()).machines, []);
 });
 
 test("storage failures warn without blocking current-page connection changes", async () => {
   blockedRead = blockedWrite = true;
-  const owner = restore();
+  const owner = await restore();
   assert.match(owner.storageError, /could not be read/);
   assert.equal(await owner.add("Alpha", "https://alpha.example", "alpha-token"), undefined);
   const [alpha] = owner.machines;
   assert.deepEqual(started, [alpha.id]);
   assert.match(owner.storageError, /could not be saved/);
-  assert.equal(owner.authorize(alpha.id, "replacement-token"), undefined);
+  assert.equal(await owner.authorize(alpha.id, "replacement-token"), undefined);
   assert.equal(alpha.saved().token, "replacement-token");
-  owner.remove(alpha.id);
+  await owner.remove(alpha.id);
   assert.deepEqual(owner.machines, []);
   assert.match(owner.storageError, /older machines or tokens/);
   blockedRead = blockedWrite = false;
@@ -365,54 +394,51 @@ test("storage failures warn without blocking current-page connection changes", a
     /could not be saved/,
     "another machine's save cannot hide a failure",
   );
-  assert.equal(restore().machines[0].label, "Beta");
+  assert.equal((await restore()).machines[0].label, "Beta");
 });
 
-test("invalid storage is reported while valid machine records still reconnect", () => {
+test("invalid storage is reported while valid machine records still reconnect", async () => {
   const valid = { id: "alpha", label: "Alpha", endpoint: "https://alpha.example", token: "token" };
-  values.set("theme", "dark");
-  values.set(prefix + "json", "{");
-  values.set(prefix + "null", "null");
-  values.set(prefix + "empty", "{}");
-  for (const record of [
-    { ...valid, id: "bad-url", endpoint: "javascript:invalid" },
-    { ...valid, id: "bad-token", token: "" },
-    { ...valid, id: 42 },
-    valid,
-  ])
-    values.set(prefix + record.id, JSON.stringify(record));
-  values.set(prefix + "mismatched", JSON.stringify(valid));
-  const saved = [...values];
-  const owner = restore();
+  rawServerPayload = JSON.stringify({
+    machines: [
+      null,
+      {},
+      { ...valid, id: "bad-url", endpoint: "javascript:invalid" },
+      { ...valid, id: "bad-token", token: "" },
+      { ...valid, id: 42 },
+      valid,
+    ],
+  });
+  const owner = await restore();
   assert.deepEqual(
     owner.machines.map((machine) => machine.saved()),
     [valid],
   );
   assert.deepEqual(started, [valid.id]);
   assert.match(owner.storageError, /could not be restored/);
-  assert.deepEqual([...values], saved, "restoration does not rewrite saved data");
+  assert.equal(serverRecords.size, 0, "restoration does not rewrite saved data");
 });
 
 test("refused additions and token replacements leave saved machines unchanged", async () => {
-  const owner = restore();
+  const owner = await restore();
   await owner.add("Alpha", "https://alpha.example", "alpha-token");
-  const saved = [...values];
+  const saved = [...serverRecords.entries()];
   assert.match(await owner.add("", "https://beta.example", "beta-token"), /label/);
-  assert.match(owner.authorize(owner.machines[0].id, "invalid token"), /token/);
-  assert.deepEqual([...values], saved);
+  assert.match(await owner.authorize(owner.machines[0].id, "invalid token"), /token/);
+  assert.deepEqual([...serverRecords.entries()], saved);
   assert.equal(owner.machines[0].saved().token, "alpha-token");
 });
 
 test("stale pages cannot overwrite unrelated removals or token replacements", async () => {
-  const first = restore();
+  const first = await restore();
   await first.add("Alpha", "https://alpha.example", "alpha-token");
   await first.add("Beta", "https://beta.example", "beta-token");
   const [alpha, beta] = first.machines;
-  const second = restore();
-  first.remove(alpha.id);
-  first.authorize(beta.id, "replacement-token");
+  const second = await restore();
+  await first.remove(alpha.id);
+  await first.authorize(beta.id, "replacement-token");
   await second.add("Gamma", "https://gamma.example", "gamma-token");
-  const fresh = restore();
+  const fresh = await restore();
   assert.equal(
     fresh.machines.find((machine) => machine.id === alpha.id),
     undefined,
@@ -618,10 +644,10 @@ test("only current list failures mark a machine stale until a successful retry",
 });
 
 test("removing a selected machine never redirects to another saved machine", async () => {
-  const owner = restore();
+  const owner = await restore();
   await owner.add("Alpha", "https://alpha.example", "fixture");
   await owner.add("Beta", "https://beta.example", "fixture");
-  owner.remove(owner.selected.id);
+  await owner.remove(owner.selected.id);
   assert.equal(owner.machines.length, 1);
   assert.equal(owner.selected, undefined);
   assert.equal(view.machine, undefined);

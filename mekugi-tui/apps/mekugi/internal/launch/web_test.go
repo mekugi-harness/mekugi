@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +34,12 @@ func TestRunWebArguments(t *testing.T) {
 func TestRunWebLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	machinesFile := filepath.Join(t.TempDir(), "machines.json")
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	defer writer.Close()
 	done := make(chan int, 1)
-	go func() { done <- RunWeb(ctx, []string{"--listen", "127.0.0.1:0"}, writer) }()
+	go func() { done <- RunWeb(ctx, []string{"--listen", "127.0.0.1:0", "--machines-file", machinesFile}, writer) }()
 	ready := make(chan string, 1)
 	go func() {
 		scanner := bufio.NewScanner(reader)
@@ -64,6 +66,27 @@ func TestRunWebLifecycle(t *testing.T) {
 	response.Body.Close()
 	if err != nil || (response.StatusCode != http.StatusOK && (response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "just webui"))) {
 		t.Fatalf("page = %d %q, %v", response.StatusCode, body, err)
+	}
+	putReq, err := http.NewRequestWithContext(t.Context(), http.MethodPut, address+"/api/machines/demo", strings.NewReader(`{"label":"Demo","endpoint":"https://demo.example","token":"tok"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	putResp, err := client.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/machines/demo = %d", putResp.StatusCode)
+	}
+	listResp, err := client.Get(address + "/api/machines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listBody, err := io.ReadAll(listResp.Body)
+	listResp.Body.Close()
+	if err != nil || listResp.StatusCode != http.StatusOK || !strings.Contains(string(listBody), "Demo") {
+		t.Fatalf("GET /api/machines = %d %q, %v", listResp.StatusCode, listBody, err)
 	}
 	cancel()
 	select {
