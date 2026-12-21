@@ -123,6 +123,17 @@ async (page) => {
         content: [],
       },
       {
+        id: "wrapped-command", type: "commandExecution",
+        command: "git log -n 15 --grep=" + "delivery".repeat(14),
+        cwd: workspace, status: "completed", exitCode: 0,
+      },
+      {
+        id: "first-check", type: "reasoning", summary: ["Review the log."], content: [],
+      },
+      {
+        id: "second-check", type: "reasoning", summary: ["Verify the release."], content: [],
+      },
+      {
         id: "failed-command", type: "commandExecution",
         command: "bun test", cwd: "/work/mekugi", status: "failed", exitCode: 1,
         aggregatedOutput: "Expected visible thread list.",
@@ -375,18 +386,25 @@ async (page) => {
   const copy = progress.getByRole("button", { name: "Copy response" });
   const inspection = page.locator("summary").filter({ hasText: "2 read steps" });
   const thought = page.locator("[data-entry]").filter({ hasText: /Check how the thread list/ });
+  const wrapped = page.locator("[data-entry]").filter({ hasText: "git log" });
+  const grouped = page.locator("[data-entry]").filter({ hasText: "2 thoughts" });
   const failedCommand = page.locator("[data-entry]").filter({ hasText: /Expected visible thread list/ });
   const activityGeometry = (row) => row.evaluate(async (element) => {
     await document.fonts.ready;
     const semantic = element.querySelector('[data-slot="trace-line"] [data-slot="trace-icon"] svg');
     const details = element.querySelector('button[aria-label="Details"]');
     const midpoint = (node) => {
-      const { top, height } = node.getBoundingClientRect();
+      const { top, height } = node.getClientRects()[0];
       return top + height / 2;
     };
+    const line = semantic.closest('[data-slot="trace-line"]');
+    const centers = [semantic, element.querySelector(".marker > span"), line.lastElementChild];
+    if (line.closest('[data-ai-element="tool"]') && matchMedia("(width >= 40rem)").matches)
+      centers.push(line.nextElementSibling.querySelector("code"));
+    const positions = centers.map(midpoint);
     const box = details.getBoundingClientRect();
     return {
-      offset: Math.abs(midpoint(semantic) - midpoint(element.querySelector(".marker > span"))),
+      offset: Math.max(...positions) - Math.min(...positions),
       target: Math.min(box.width, box.height),
       contained: box.top >= element.getBoundingClientRect().top,
     };
@@ -421,9 +439,11 @@ async (page) => {
         };
       });
       const rhythm = await spacing();
-      for (const row of [thought, failedCommand]) {
+      const offsets = [];
+      for (const row of [thought, wrapped, grouped, failedCommand]) {
         await row.scrollIntoViewIfNeeded();
         const geometry = await activityGeometry(row);
+        offsets.push(geometry.offset);
         if (geometry.offset > 1 || !geometry.contained || (device === "Phone" && geometry.target < 44))
           throw new Error("The activity Details marker is off its heading or loses its touch target: " +
             JSON.stringify(geometry));
@@ -591,6 +611,7 @@ async (page) => {
         `  Sidebar: ${await sidebar.isVisible() ? "docked" : "closed drawer"}\n` +
         `  Transcript: ${transcript.proseWidth}px, ${transcript.proseLines} prose lines; code scrolls locally\n` +
         `  Prompts: ${rhythm.promptGap}px apart; progress to inspection: ${rhythm.readGap}px\n` +
+        `  Activity offsets (thought, wrapped command, group, failure): ${offsets.join(" / ")}px\n` +
         `  Popover: ${layout.panelWidth}px; long paths elided; footer reachable\n` +
         `  Features columns: ${layout.columns.join(" / ")}px\n` +
         `  Popover background / ink: ${layout.background} / ${layout.ink}\n`,

@@ -294,7 +294,7 @@
   bind:open={outputOpen}
   data-ai-element="tool"
   class={[
-    "col-span-full grid grid-cols-subgrid items-baseline py-[5px]",
+    "col-span-full grid grid-cols-subgrid items-start py-[5px]",
     value.subsumed && "opacity-70",
     value.effect && "ml-3 border-l border-rule pl-3",
   ]}
@@ -307,7 +307,7 @@
         : value.pending
           ? "pending"
           : undefined}
-    class="gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
+    class="min-h-5 gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
   >
     {#if value.skipped || verb}
       <Trace.Icon class={["size-3.5", verbInk[verbFamily] ?? "text-muted"]}>
@@ -500,7 +500,7 @@
       >{/if}
   </div>
   {#if status}<span
-      class="flex items-center justify-end gap-2 font-mono text-small whitespace-nowrap tabular-nums"
+      class="flex min-h-5 items-center justify-end gap-2 font-mono text-small whitespace-nowrap tabular-nums"
     >
       {#if fold}<button
           type="button"

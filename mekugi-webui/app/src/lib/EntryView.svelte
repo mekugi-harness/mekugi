@@ -266,9 +266,9 @@
 {#snippet agentProgress(value: Value)}
   <p
     data-ai-element="agent-progress"
-    class="col-span-full flex min-h-[26px] items-start gap-2 py-[3px] text-small text-muted"
+    class="col-span-full flex items-start gap-2 py-[5px] text-small leading-5 text-muted"
   >
-    <span class={["flex h-4 flex-none items-center", value.live && "animate-blink"]}
+    <span class={["flex h-5 flex-none items-center", value.live && "animate-blink"]}
       ><Icon name="agents" size={13} /></span
     >
     <span class="min-w-0">{@render wait(value)}</span>
@@ -279,11 +279,11 @@
   {@const group = edits.via.get(index)!}
   <div
     class={[
-      "col-span-full grid grid-cols-subgrid items-baseline py-[5px]",
+      "col-span-full grid grid-cols-subgrid items-start py-[5px]",
       group.effect && "ml-3 border-l border-rule pl-3",
     ]}
   >
-    <span class="text-small font-medium text-muted max-sm:col-span-full">Via</span>
+    <span class="text-small leading-5 font-medium text-muted max-sm:col-span-full">Via</span>
     <span class="col-[2/-1] flex flex-wrap items-baseline gap-1.5 max-sm:col-span-full">
       {#each group.sources as source (source)}<Tag mono>{source}</Tag>{/each}
       <span class="ml-1 text-small text-muted">for all {group.files} files</span>
@@ -432,9 +432,9 @@
               {hasSavedChange}
             />
           {:else}
-            <div class="col-span-full grid grid-cols-subgrid items-baseline py-[5px]">
+            <div class="col-span-full grid grid-cols-subgrid items-start py-[5px]">
               <Trace.Line
-                class="gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
+                class="min-h-5 gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
               >
                 <Trace.Icon class="size-3.5 text-kind-read"><ImageIcon /></Trace.Icon>
                 <Trace.Title class="text-muted">{first?.verb}</Trace.Title>

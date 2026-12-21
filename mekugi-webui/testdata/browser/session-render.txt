@@ -180,6 +180,7 @@ Desktop, light, 1280×900
   Sidebar: docked
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 8px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
@@ -188,6 +189,7 @@ Desktop, dark, 1280×900
   Sidebar: docked
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 8px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
@@ -196,6 +198,7 @@ Tablet, light, 820×900
   Sidebar: closed drawer
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 8px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
@@ -204,6 +207,7 @@ Tablet, dark, 820×900
   Sidebar: closed drawer
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 8px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
@@ -212,6 +216,7 @@ Phone, light, 390×844
   Sidebar: closed drawer
   Transcript: 358px, 7 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 12px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
@@ -220,6 +225,7 @@ Phone, dark, 390×844
   Sidebar: closed drawer
   Transcript: 358px, 7 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 12px
+  Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)

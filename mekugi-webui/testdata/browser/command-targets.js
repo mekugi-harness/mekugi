@@ -296,9 +296,15 @@ async (page) => {
     throw new Error(`expected separate lines for multi-file reads, got y1=${y1} y2=${y2}`);
   }
 
+  const fileBorder = () =>
+    page.locator("#activity-details > div:last-child > :first-child").evaluate((node) =>
+      getComputedStyle(node).borderWidth,
+    );
+
   // 2. Selecting range 1:2 and then range 5:6 on the same file highlights each range cleanly.
   await firstReadBtn.click();
   await page.locator("#activity-details mark").waitFor({ timeout: 5000 });
+  equal(await fileBorder(), "0px", "file range border");
   equal(
     (await page.locator("#activity-details mark").innerText()).trim(),
     "line 1\nline 2",
@@ -365,6 +371,8 @@ async (page) => {
     undefined,
     { timeout: 5000 },
   );
+
+  equal(await fileBorder(), "0px", "whole file border");
 
   // 4. Relative path under different effectiveCwd resolves against /workspace/pkg/sub.
   const relBtn = page.locator(

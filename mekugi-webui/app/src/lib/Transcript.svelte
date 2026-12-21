@@ -570,7 +570,9 @@
   .work {
     --center: 18px;
     --hit: 16px;
-    --glyph-center: var(--center);
+    /* Match the first line, independent of wrapping and the touch target. */
+    --heading-height: calc(10px + var(--text-code--line-height));
+    --glyph-center: calc(0.125rem + var(--heading-height) / 2);
   }
   @media (pointer: coarse), (width < 40rem) {
     .work {
@@ -578,21 +580,24 @@
       --hit: 16px;
     }
   }
-  /* Compact one-line thoughts and failed tools start at the same first-line
-     center. Keep the larger touch target inside the row, not over its neighbor. */
   .work:has(
-    > :global(
-      article[data-kind="reasoning"] [data-ai-element="reasoning"] > [data-slot="trace-line"]
-    )
-  ),
-  .work:has(
-    > :global(
-      article[data-kind="tool"]
-        [data-ai-element="tool"]
-        > [data-slot="trace-line"][data-status="error"]
-    )
+    > :global(article:is([data-kind="reasoning"], [data-kind="hook"], [data-kind="compaction"]))
   ) {
-    --glyph-center: 15px;
+    --heading-height: 26px;
+  }
+  .work:has(> :global(article[data-kind="tool"] > div > details > summary)) {
+    --heading-height: 2rem;
+  }
+  @media (pointer: coarse) {
+    .work:has(> :global(article[data-kind="reasoning"] [data-slot="trace-collapsible-trigger"])) {
+      --heading-height: 2.25rem;
+    }
+  }
+  @media (pointer: coarse), (width < 40rem) {
+    .work:has(> :global(article[data-kind="tool"] > div > details > summary)),
+    .work:has(> :global(article[data-kind="compaction"] :is(button, summary))) {
+      --heading-height: 2.75rem;
+    }
   }
   .marker {
     position: relative;

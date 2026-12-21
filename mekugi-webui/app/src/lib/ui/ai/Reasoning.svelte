@@ -47,7 +47,7 @@
   {:else if children}
     <Trace.Collapsible bind:open>
       <Trace.CollapsibleTrigger
-        class="min-h-[26px] rounded-control py-0.5 pr-1.5 transition-colors hover:text-ink pointer-coarse:min-h-9"
+        class="min-h-[26px] rounded-control pr-1.5 transition-colors hover:text-ink pointer-coarse:min-h-9"
       >
         {@render line()}
       </Trace.CollapsibleTrigger>

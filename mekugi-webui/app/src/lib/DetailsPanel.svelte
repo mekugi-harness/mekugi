@@ -145,12 +145,13 @@
 </script>
 
 {#snippet source(code: string, lang?: string, range?: LineRange, command = false)}
+  {@const surface = link?.kind === "file" ? "overflow-auto bg-composer text-code" : codeBlock}
   {@const excerpt = range && detailRange(code, range, command)}
   {#if range && !excerpt}
     <Alert class="mb-2">The referenced {command ? "output" : "file"} lines are unavailable.</Alert>
   {/if}
   {#if excerpt}
-    <pre class={codeBlock}><code class="block w-max min-w-full"
+    <pre class={surface}><code class="block w-max min-w-full"
         >{#if excerpt.before}<span class="block min-h-lh px-2"
           ><Code code={excerpt.before.replace(/\r?\n$/, "")} {lang} /></span
         >{/if}<mark
@@ -163,7 +164,7 @@
         >{/if}</code
       ></pre>
   {:else if code}
-    <div class={codeBlock}><Code {code} {lang} /></div>
+    <div class={surface}><Code {code} {lang} /></div>
   {/if}
 {/snippet}
 
