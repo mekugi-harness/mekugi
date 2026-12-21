@@ -97,6 +97,7 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InternalSessionSource;
+use codex_protocol::protocol::LiveActivityEvent;
 use codex_protocol::protocol::ReasoningContentDeltaEvent;
 use codex_protocol::protocol::ReasoningRawContentDeltaEvent;
 use codex_protocol::protocol::SafetyBufferingEvent;
@@ -2198,6 +2199,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::PatchApplyBegin(_)
         | EventMsg::PatchApplyUpdated(_)
         | EventMsg::CodeModeInputDelta(_)
+        | EventMsg::LiveActivity(_)
         | EventMsg::PatchApplyEnd(_)
         | EventMsg::ImageGenerationBegin(_)
         | EventMsg::ImageGenerationEnd(_)
@@ -2465,6 +2467,15 @@ async fn try_run_sampling_request(
         Arc::clone(&step_context),
         sess.services.code_mode_service.session_provider(),
     );
+    // Successful cells need not produce an item. End the draft at the
+    // stream boundary, before dispatching any nested operations.
+    let finish_draft = async |call_id: String| {
+        sess.send_event(
+            &turn_context,
+            EventMsg::LiveActivity(LiveActivityEvent::DraftFinished { call_id }),
+        )
+        .await;
+    };
     let mut active_tool_argument_diff_consumer: Option<(
         Option<codex_protocol::ResponseItemId>,
         String,
@@ -2703,7 +2714,9 @@ async fn try_run_sampling_request(
                 fs_preview
                     .finish(&sess, &item, tool_cancellation, &preempt)
                     .await;
-                active_tool_argument_diff_consumer = None;
+                if let Some((_, call_id, _)) = active_tool_argument_diff_consumer.take() {
+                    finish_draft(call_id).await;
+                }
                 let previously_active_item = active_item.take();
                 let previously_streamed_item = if active_item_is_streaming_to_client {
                     previously_active_item
@@ -3222,6 +3235,9 @@ async fn try_run_sampling_request(
         }
     };
     fs_preview.retire(&sess).await;
+    if let Some((_, call_id, _)) = active_tool_argument_diff_consumer {
+        finish_draft(call_id).await;
+    }
     if interrupt_at_boundary {
         SamplingInterrupt::unregister(&sess, &turn_context).await;
     }

@@ -2,7 +2,6 @@
 //! clients to child requests, replay history, or keep a child loaded.
 use crate::live_items::LiveItems;
 use crate::outgoing_message::OutgoingMessageSender;
-use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::CommandDisplay;
 use codex_app_server_protocol::CommandStepDetail;
 use codex_app_server_protocol::CommandStepKind;
@@ -11,23 +10,41 @@ use codex_app_server_protocol::ThreadActivityUpdatedNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::LiveActivityEvent;
+use codex_protocol::protocol::LiveActivityKind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
 const MAX_LABEL_BYTES: usize = 160;
+const MAX_CODE_MODE_SCAN_BYTES: usize = 16 * 1024;
 
-struct DisplayedWait {
-    turn_id: String,
+struct ActiveLiveActivity {
+    id: String,
+    kind: LiveActivityKind,
+}
+
+#[derive(Default)]
+struct DraftActivity {
     item_id: String,
+    source: String,
+    scan_from: usize,
+    call_label: Option<&'static str>,
+    preview: bool,
+}
+
+#[derive(Default)]
+struct ActivityState {
+    live_activities: Vec<ActiveLiveActivity>,
+    draft: Option<DraftActivity>,
 }
 
 #[derive(Clone)]
 pub(crate) struct FamilyActivity {
     thread: Weak<CodexThread>,
     thread_id: ThreadId,
-    // Only the identity behind the displayed label. LiveItems owns pending calls.
-    displayed_wait: Arc<Mutex<Option<DisplayedWait>>>,
+    // Tracks non-item live activities and streamed tool-call drafts. LiveItems owns open items.
+    state: Arc<Mutex<ActivityState>>,
 }
 
 impl FamilyActivity {
@@ -35,7 +52,7 @@ impl FamilyActivity {
         Self {
             thread,
             thread_id,
-            displayed_wait: Default::default(),
+            state: Default::default(),
         }
     }
 
@@ -45,64 +62,134 @@ impl FamilyActivity {
         live_items: Option<&LiveItems>,
         outgoing: &OutgoingMessageSender,
     ) {
-        let mut wait = None;
-        let action = match notification {
-            ServerNotification::ItemStarted(n) => {
-                let Some(action) = action(&n.item.payload, &self.thread) else {
-                    return;
-                };
-                if is_wait(&n.item.payload) {
-                    wait = Some(DisplayedWait {
-                        turn_id: n.turn_id.clone(),
-                        item_id: n.item.id().to_owned(),
+        let next = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match notification {
+                ServerNotification::ItemStarted(n) => {
+                    let Some(started_action) = action(&n.item.payload, &self.thread) else {
+                        return;
+                    };
+                    self.resolve_activity(&state, live_items)
+                        .or(Some(started_action))
+                }
+                ServerNotification::ItemCompleted(n) => {
+                    if state
+                        .draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.item_id == n.item.id())
+                    {
+                        state.draft = None;
+                    }
+                    self.resolve_activity(&state, live_items)
+                }
+                ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => {
+                    state.live_activities.clear();
+                    state.draft = None;
+                    None
+                }
+                ServerNotification::FileChangePatchUpdated(n) => {
+                    // Preview frames interleave with input deltas for the same call.
+                    // Keep the source so the next delta can complete a split call.
+                    if let Some(draft) = state.draft.as_mut().filter(|d| d.item_id == n.item_id) {
+                        draft.preview = !n.changes.is_empty();
+                    } else if !n.changes.is_empty() {
+                        state.draft = Some(DraftActivity {
+                            item_id: n.item_id.clone(),
+                            preview: true,
+                            ..Default::default()
+                        });
+                    } else {
+                        return;
+                    }
+                    self.resolve_activity(&state, live_items)
+                }
+                ServerNotification::CodeModeInputDelta(n) => {
+                    if n.offset == 0 {
+                        state.draft = None;
+                    }
+                    let draft = state.draft.get_or_insert_with(|| DraftActivity {
+                        item_id: n.call_id.clone(),
+                        ..Default::default()
+                    });
+                    if draft.item_id != n.call_id || draft.source.len() != n.offset as usize {
+                        return;
+                    }
+                    let remaining = MAX_CODE_MODE_SCAN_BYTES - draft.source.len();
+                    let delta = &n.delta[..n.delta.floor_char_boundary(remaining)];
+                    if !draft.append(delta) && n.offset != 0 {
+                        return;
+                    }
+                    self.resolve_activity(&state, live_items)
+                }
+                _ => return,
+            }
+        };
+        self.emit(next, outgoing).await;
+    }
+
+    pub(crate) async fn publish_live_activity(
+        &self,
+        event: &LiveActivityEvent,
+        live_items: Option<&LiveItems>,
+        outgoing: &OutgoingMessageSender,
+    ) {
+        let next = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match event {
+                LiveActivityEvent::Started { activity_id, kind } => {
+                    state.live_activities.push(ActiveLiveActivity {
+                        id: activity_id.clone(),
+                        kind: *kind,
                     });
                 }
-                Some(action)
-            }
-            ServerNotification::ItemCompleted(n) if is_wait(&n.item.payload) => {
-                if !self
-                    .displayed_wait
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                    .is_some_and(|wait| wait.turn_id == n.turn_id && wait.item_id == n.item.id())
-                {
-                    return;
+                LiveActivityEvent::Completed { activity_id } => {
+                    state.live_activities.retain(|item| item.id != *activity_id);
                 }
-                live_items
-                    .and_then(LiveItems::latest_wait)
-                    .and_then(|item| {
-                        wait = Some(DisplayedWait {
-                            turn_id: n.turn_id.clone(),
-                            item_id: item.id().to_owned(),
-                        });
-                        action(&item, &self.thread)
-                    })
+                LiveActivityEvent::DraftFinished { call_id } => {
+                    if state
+                        .draft
+                        .as_ref()
+                        .is_none_or(|draft| draft.item_id != *call_id)
+                    {
+                        return;
+                    }
+                    state.draft = None;
+                }
             }
-            ServerNotification::ItemCompleted(n) => {
-                let Some(action) = action(&n.item.payload, &self.thread) else {
-                    return;
-                };
-                Some(action)
-            }
-            ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => None,
-            ServerNotification::FileChangePatchUpdated(n) if !n.changes.is_empty() => {
-                Some("Preparing edits".to_owned())
-            }
-            ServerNotification::CodeModeInputDelta(n) if n.offset == 0 => {
-                Some("Preparing a tool call".to_owned())
-            }
-            _ => return,
+            self.resolve_activity(&state, live_items)
         };
+        self.emit(next, outgoing).await;
+    }
+
+    fn resolve_activity(
+        &self,
+        state: &ActivityState,
+        live_items: Option<&LiveItems>,
+    ) -> Option<String> {
+        if let Some(active) = state.live_activities.last() {
+            return Some(live_activity_action(active.kind).to_owned());
+        }
+        if let Some(draft) = &state.draft {
+            let label = if draft.preview {
+                "Preparing edits"
+            } else {
+                draft.call_label.unwrap_or("Preparing a tool call")
+            };
+            return Some(label.to_owned());
+        }
+        live_items.and_then(|items| items.latest_action(&self.thread))
+    }
+
+    async fn emit(&self, action: Option<String>, outgoing: &OutgoingMessageSender) {
         let Some(thread) = self.thread.upgrade() else {
             return;
         };
-        // Distinct waits can render the same text. Transfer ownership even if
-        // the notification itself is deduplicated below.
-        *self
-            .displayed_wait
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = wait;
         let root = thread.agent_root_id();
         let update = ThreadActivityUpdatedNotification {
             root_thread_id: root.to_string(),
@@ -123,19 +210,195 @@ impl FamilyActivity {
     }
 }
 
-pub(crate) fn is_wait(item: &ThreadItemPayload) -> bool {
-    matches!(
-        item,
-        ThreadItemPayload::CollabAgentToolCall {
-            tool: CollabAgentTool::Wait,
-            ..
+fn live_activity_action(kind: LiveActivityKind) -> &'static str {
+    match kind {
+        LiveActivityKind::CommandWait => "Waiting for a command",
+        LiveActivityKind::FsRead => "Reading files",
+        LiveActivityKind::FsEdit => "Editing files",
+    }
+}
+
+impl DraftActivity {
+    // Only an opening parenthesis can introduce a call. Resume after the
+    // last one outside comments and strings, retaining split members.
+    fn append(&mut self, delta: &str) -> bool {
+        self.source.push_str(delta);
+        if !delta.contains('(') {
+            return false;
         }
-    )
+        let source = self.source.as_str();
+        let bytes = source.as_bytes();
+        let len = bytes.len();
+        let mut i = self.scan_from;
+        let mut changed = false;
+        while i < len {
+            match bytes[i] {
+                b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                    i += 2;
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                    i += 2;
+                    while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(len);
+                }
+                b'\'' | b'"' | b'`' => {
+                    let quote = bytes[i];
+                    i += 1;
+                    while i < len {
+                        if bytes[i] == b'\\' {
+                            i = (i + 2).min(len);
+                        } else if bytes[i] == quote {
+                            i += 1;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                b if is_ident_start(b) => {
+                    let start = i;
+                    i += 1;
+                    while i < len && is_ident_continue(bytes[i]) {
+                        i += 1;
+                    }
+                    let root = &source[start..i];
+                    if matches!(root, "tools" | "fs" | "utils")
+                        && (start == 0 || bytes[start - 1] != b'.')
+                        && let Some((method, after_call)) = parse_member_call(source, i)
+                    {
+                        self.call_label = code_mode_call_action(root, method);
+                        self.preview = false;
+                        changed = true;
+                        i = after_call;
+                        self.scan_from = i;
+                    }
+                }
+                b'(' => {
+                    i += 1;
+                    self.scan_from = i;
+                }
+                _ => i += 1,
+            }
+        }
+        changed
+    }
+}
+
+fn parse_member_call(source: &str, mut i: usize) -> Option<(&str, usize)> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    i = skip_ws(bytes, i);
+    let method = if i < len && bytes[i] == b'.' {
+        i = skip_ws(bytes, i + 1);
+        if i >= len || !is_ident_start(bytes[i]) {
+            return None;
+        }
+        let start = i;
+        i += 1;
+        while i < len && is_ident_continue(bytes[i]) {
+            i += 1;
+        }
+        &source[start..i]
+    } else if i < len && bytes[i] == b'[' {
+        i = skip_ws(bytes, i + 1);
+        if i >= len || !matches!(bytes[i], b'\'' | b'"') {
+            return None;
+        }
+        let quote = bytes[i];
+        i += 1;
+        let start = i;
+        while i < len && bytes[i] != quote {
+            if bytes[i] == b'\\' {
+                return None;
+            }
+            i += 1;
+        }
+        if i >= len {
+            return None;
+        }
+        let method = &source[start..i];
+        i = skip_ws(bytes, i + 1);
+        if i >= len || bytes[i] != b']' {
+            return None;
+        }
+        i += 1;
+        method
+    } else {
+        return None;
+    };
+    i = skip_ws(bytes, i);
+    (i < len && bytes[i] == b'(').then_some((method, i + 1))
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
+}
+
+fn is_ident_continue(b: u8) -> bool {
+    is_ident_start(b) || b.is_ascii_digit()
+}
+
+fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
+    let method = if root == "tools" {
+        method.strip_prefix("collaboration__").unwrap_or(method)
+    } else {
+        method
+    };
+    match (root, method) {
+        ("fs", "readFile") => Some("Reading files"),
+        ("fs", "writeFile" | "rm" | "rename" | "copyFile" | "mkdir" | "chmod") => {
+            Some("Preparing edits")
+        }
+        ("utils", "replaceFile" | "updateJson") => Some("Preparing edits"),
+        ("tools", "wait_command") => Some("Waiting for a command"),
+        ("tools", "exec_command") => Some("Preparing a command"),
+        ("tools", "write_stdin") => Some("Sending input"),
+        ("tools", "spawn_agent") => Some("Spawning an agent"),
+        ("tools", "wait_agent") => Some("Waiting for agents"),
+        ("tools", "send_message") => Some("Messaging an agent"),
+        ("tools", "followup_task") => Some("Assigning follow-up"),
+        ("tools", "interrupt_agent") => Some("Interrupting an agent"),
+        ("tools", "close_agent") => Some("Closing an agent"),
+        ("tools", "resume_agent") => Some("Resuming an agent"),
+        ("tools", "list_agents") => Some("Listing agents"),
+        ("tools", "inspect_agent") => Some("Inspecting an agent"),
+        ("tools", "web__run" | "web_search") => Some("Searching the web"),
+        ("tools", "view_image") => Some("Viewing an image"),
+        ("tools", "image_gen__imagegen" | "imagegen") => Some("Generating an image"),
+        ("tools", "tool_search") => Some("Searching tools"),
+        ("tools", "request_user_input_async") => Some("Asking a question"),
+        ("tools", "send_message_to_user_async") => Some("Messaging user"),
+        ("tools", "new_context") => Some("Resetting context"),
+        ("tools", "get_context_remaining") => Some("Checking context"),
+        ("tools", "wait_for_environment") => Some("Waiting for environment"),
+        ("tools", "request_permissions") => Some("Requesting permissions"),
+        ("tools", "list_mcp_resources" | "list_mcp_resource_templates" | "read_mcp_resource") => {
+            Some("Reading MCP resources")
+        }
+        ("tools", "list_available_plugins_to_install" | "request_plugin_install") => {
+            Some("Checking plugins")
+        }
+        ("tools", "clock__curr_time" | "curr_time") => Some("Checking time"),
+        ("tools", name) if name.starts_with("mcp__") => Some("Calling an MCP tool"),
+        _ => None,
+    }
 }
 
 // Only agent-to-agent activity takes a subject. All other details stay in the
 // transcript, including streamed text and tool inputs and outputs.
-fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String> {
+pub(crate) fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String> {
     use ThreadItemPayload as Item;
     let label = match item {
         Item::UserMessage { .. } | Item::HookPrompt { .. } | Item::HookRun { .. } => return None,

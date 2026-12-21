@@ -6,8 +6,10 @@ use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnItemsView;
+use codex_core::CodexThread;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Weak;
 
 #[derive(Clone)]
 pub(crate) struct LiveItems(Arc<Mutex<Pending>>);
@@ -32,16 +34,14 @@ impl LiveItems {
             .observe(notification);
     }
 
-    pub(crate) fn latest_wait(&self) -> Option<ThreadItemPayload> {
+    pub(crate) fn latest_action(&self, thread: &Weak<CodexThread>) -> Option<String> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .items
             .iter()
             .rev()
-            .map(|start| &start.item.payload)
-            .find(|item| crate::thread_activity::is_wait(item))
-            .cloned()
+            .find_map(|start| crate::thread_activity::action(&start.item.payload, thread))
     }
 
     pub(crate) fn snapshot(&self) -> Vec<ItemStartedNotification> {

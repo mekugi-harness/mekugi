@@ -1839,6 +1839,9 @@ pub enum EventMsg {
     /// Provisional JavaScript input for a tool call.
     CodeModeInputDelta(CodeModeInputDeltaEvent),
 
+    /// Ephemeral live activity signal for operations without a dedicated TurnItem.
+    LiveActivity(LiveActivityEvent),
+
     /// Notification that a patch application has finished.
     PatchApplyEnd(PatchApplyEndEvent),
 
@@ -4451,6 +4454,29 @@ pub struct CodeModeInputDeltaEvent {
     pub call_id: String,
     pub offset: u32,
     pub delta: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveActivityKind {
+    CommandWait,
+    FsRead,
+    FsEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveActivityEvent {
+    Started {
+        activity_id: String,
+        kind: LiveActivityKind,
+    },
+    Completed {
+        activity_id: String,
+    },
+    DraftFinished {
+        call_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]

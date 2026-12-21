@@ -1278,6 +1278,9 @@ pub(crate) async fn apply_bespoke_event_handling(
         EventMsg::BackgroundTerminalRegistered => {
             notify_background_terminals_changed(&outgoing, conversation_id).await;
         }
+        EventMsg::LiveActivity(event) => {
+            outgoing.publish_live_activity(&event).await;
+        }
         EventMsg::ItemStarted(event) => {
             let should_emit = match &event.item {
                 // Approval and guardian flows can emit the command start notification before core

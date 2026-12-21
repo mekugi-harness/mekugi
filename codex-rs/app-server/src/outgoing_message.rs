@@ -301,6 +301,17 @@ impl ThreadScopedOutgoingMessageSender {
             .await;
     }
 
+    pub(crate) async fn publish_live_activity(
+        &self,
+        event: &codex_protocol::protocol::LiveActivityEvent,
+    ) {
+        if let Some(activity) = &self.family_activity {
+            activity
+                .publish_live_activity(event, self.live_items.as_ref(), &self.outgoing)
+                .await;
+        }
+    }
+
     pub(crate) async fn send_global_server_notification(&self, notification: ServerNotification) {
         self.outgoing.send_server_notification(notification).await;
     }

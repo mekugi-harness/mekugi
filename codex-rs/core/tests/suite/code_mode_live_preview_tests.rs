@@ -373,10 +373,29 @@ async fn edit_helpers_stream_live_diff_and_settle_on_dispatch(
     let settled = next_frame(&test, CALL).await;
     assert!(settled.complete);
     assert_eq!(settled.changes, changes);
+    use codex_protocol::protocol::LiveActivityEvent::*;
+    use codex_protocol::protocol::LiveActivityKind::*;
+    let mut activities = Vec::new();
     wait_for_event(&test.codex, |event| {
+        if let EventMsg::LiveActivity(activity) = event {
+            activities.push(activity.clone());
+        }
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    assert!(
+        matches!(
+            activities.as_slice(),
+            [
+                DraftFinished { call_id },
+                Started { activity_id: read, kind: FsRead },
+                Completed { activity_id: read_end },
+                Started { activity_id: write, kind: FsEdit },
+                Completed { activity_id: write_end },
+            ] if call_id == CALL && read == read_end && write == write_end
+        ),
+        "{activities:?}"
+    );
     assert_eq!(fs::read_to_string(&file)?, expected);
     test.codex.shutdown_and_wait().await?;
     Ok(())

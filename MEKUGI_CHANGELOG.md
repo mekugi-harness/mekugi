@@ -430,8 +430,12 @@ git diff rust-v0.173.0 HEAD
   details. Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
-  When a displayed agent wait ends, its action clears or shows the
-  latest outstanding wait. A newer action stays visible.
+  When an item finishes, the roster shows the remaining activity or
+  clears the action. Command waits show `Waiting for a command`. Code
+  Mode reports reads and edits from `fs.*`, `utils.replaceFile` and
+  `utils.updateJson`. While input streams, the roster names recognized
+  tool actions and uses `Preparing a tool call` for unknown calls.
+  These signals use the existing notification and stay out of history.
   Memory-only V2 children publish activity without a transcript subscriber
   and remain available for follow-up across the idle-unload deadline.
   V2 delivery during startup uses the worker's existing residency reservation.

@@ -259,6 +259,7 @@ fn persisted_event_msg(
         | EventMsg::PatchApplyBegin(_)
         | EventMsg::PatchApplyUpdated(_)
         | EventMsg::CodeModeInputDelta(_)
+        | EventMsg::LiveActivity(_)
         | EventMsg::TurnDiff(_)
         | EventMsg::ChangesUpdated(_)
         | EventMsg::RealtimeConversationListVoicesResponse(_)

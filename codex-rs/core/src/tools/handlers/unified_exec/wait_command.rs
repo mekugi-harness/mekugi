@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::LiveActivityEvent;
+use codex_protocol::protocol::LiveActivityKind;
 use codex_tools::JsonToolOutput;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
@@ -58,16 +61,41 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                 ));
             }
             let manager = &invocation.session.services.unified_exec_manager;
-            let completed = tokio::select! {
+            invocation
+                .session
+                .send_event(
+                    invocation.step_context.turn.as_ref(),
+                    EventMsg::LiveActivity(LiveActivityEvent::Started {
+                        activity_id: invocation.call_id.clone(),
+                        kind: LiveActivityKind::CommandWait,
+                    }),
+                )
+                .await;
+            let wait_result = tokio::select! {
                 biased;
                 _ = invocation.cancellation_token.cancelled() => {
+                    None
+                }
+                result = manager.wait_commands(&args.session_ids, args.wait_mode, args.max_output_tokens) => {
+                    Some(result.map_err(|err| FunctionCallError::RespondToModel(err.to_string())))
+                }
+            };
+            invocation
+                .session
+                .send_event(
+                    invocation.step_context.turn.as_ref(),
+                    EventMsg::LiveActivity(LiveActivityEvent::Completed {
+                        activity_id: invocation.call_id.clone(),
+                    }),
+                )
+                .await;
+            let completed = match wait_result {
+                None => {
                     return Ok(boxed_tool_output(AbortedToolOutput {
                         message: "Shell wait interrupted.".into(),
                     }));
                 }
-                result = manager.wait_commands(&args.session_ids, args.wait_mode, args.max_output_tokens) => {
-                    result.map_err(|err| FunctionCallError::RespondToModel(err.to_string()))?
-                }
+                Some(result) => result?,
             };
             let mut results = Vec::with_capacity(completed.len());
             for (terminal, mut result) in completed {

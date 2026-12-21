@@ -981,8 +981,30 @@ throw new Error("after wait: " + result.results[0].output);
         ),
     )
     .await;
-    test.submit_turn("Edit a file and wait for the result.")
+    test.start_text_turn("Edit a file and wait for the result.")
         .await?;
+    use codex_protocol::protocol::LiveActivityEvent::*;
+    use codex_protocol::protocol::LiveActivityKind::*;
+    let mut activities = Vec::new();
+    wait_for_event(&test.codex, |event| {
+        if let EventMsg::LiveActivity(activity) = event {
+            activities.push(activity.clone());
+        }
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert!(
+        matches!(
+            activities.as_slice(),
+            [
+                Started { activity_id: edit, kind: FsEdit },
+                Completed { activity_id: edit_end },
+                Started { activity_id: wait, kind: CommandWait },
+                Completed { activity_id: wait_end },
+            ] if edit == edit_end && wait == wait_end
+        ),
+        "{activities:?}"
+    );
     let items = custom_tool_output_items(&failed.single_request(), "observe");
     assert_eq!(text_item(&items, 1), "Filesystem edits rolled back.");
     assert!(

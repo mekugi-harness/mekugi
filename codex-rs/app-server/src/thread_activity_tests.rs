@@ -1,4 +1,5 @@
 use super::*;
+use codex_app_server_protocol::CollabAgentTool;
 use codex_app_server_protocol::command_display;
 use pretty_assertions::assert_eq;
 
@@ -35,7 +36,8 @@ fn recipient_labels_keep_leaf_names_but_not_thread_ids() {
 }
 
 #[tokio::test]
-async fn family_wait_activity_follows_open_items_until_the_last_wait_ends() -> anyhow::Result<()> {
+async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
+-> anyhow::Result<()> {
     use crate::outgoing_message::ConnectionId;
     use crate::outgoing_message::OutgoingEnvelope;
     use crate::outgoing_message::OutgoingMessage;
@@ -44,6 +46,12 @@ async fn family_wait_activity_follows_open_items_until_the_last_wait_ends() -> a
     use codex_app_server_protocol::CollabAgentToolCallStatus::*;
     use codex_app_server_protocol::ItemCompletedNotification;
     use codex_app_server_protocol::ItemStartedNotification;
+
+    use codex_app_server_protocol::CodeModeInputDeltaNotification;
+    use codex_app_server_protocol::CommandExecutionStatus;
+    use codex_app_server_protocol::FileChangePatchUpdatedNotification;
+    use codex_app_server_protocol::FileUpdateChange;
+    use codex_app_server_protocol::PatchChangeKind;
 
     let home = tempfile::TempDir::new()?;
     let config = core_test_support::load_default_config_for_test(&home).await;
@@ -122,22 +130,71 @@ async fn family_wait_activity_follows_open_items_until_the_last_wait_ends() -> a
     });
     let named = Some("Waiting for worker");
     let generic = Some("Waiting for agents");
+    let complete = |payload| {
+        ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+            thread_id.to_string(),
+            "turn".into(),
+            payload,
+            Some(1),
+            2,
+        ))
+    };
+    let command = |id: &str, status: CommandExecutionStatus| ThreadItemPayload::CommandExecution {
+        sandbox_type: None,
+        model_context: None,
+        id: id.to_owned(),
+        plugin_id: None,
+        script_path: None,
+        command: "make build".to_owned(),
+        cwd: codex_utils_absolute_path::AbsolutePathBuf::try_from(home.path())
+            .expect("temp dir is absolute")
+            .into(),
+        process_id: None,
+        source: Default::default(),
+        status,
+        command_actions: vec![],
+        display: None,
+        aggregated_output: None,
+        exit_code: None,
+        duration_ms: None,
+    };
+    let reasoning = |id: &str| ThreadItemPayload::Reasoning {
+        id: id.to_owned(),
+        summary: vec![],
+        content: vec![],
+    };
+    let code_delta = |call_id: &str, offset: u32, delta: &str| {
+        ServerNotification::CodeModeInputDelta(CodeModeInputDeltaNotification {
+            thread_id: thread_id.to_string(),
+            turn_id: "turn".into(),
+            call_id: call_id.to_owned(),
+            offset,
+            delta: delta.to_owned(),
+        })
+    };
+    let live = |id: &str, kind| LiveActivityEvent::Started {
+        activity_id: id.into(),
+        kind,
+    };
+    let done = |id: &str| LiveActivityEvent::Completed {
+        activity_id: id.into(),
+    };
+    let finish = |id: &str| LiveActivityEvent::DraftFinished { call_id: id.into() };
+    let patch = |id: &str| {
+        ServerNotification::FileChangePatchUpdated(FileChangePatchUpdatedNotification {
+            thread_id: thread_id.to_string(),
+            turn_id: "turn".into(),
+            item_id: id.into(),
+            changes: vec![FileUpdateChange {
+                path: "a.rs".into(),
+                kind: PatchChangeKind::Update { move_path: None },
+                diff: String::new(),
+            }],
+            complete: false,
+        })
+    };
     let mut previous = None;
-    for (event, expected) in [
-        (wait("first", InProgress), generic),
-        (wait("named", InProgress), named),
-        (wait("named", Failed), generic),
-        (wait("first", Completed), None),
-        (wait("named-2", InProgress), named),
-        (wait("named-3", InProgress), named),
-        (wait("named-2", Completed), named),
-        (wait("named-3", Interrupted), None),
-        (wait("last", InProgress), generic),
-        (thinking, Some("Thinking")),
-        (wait("last", Completed), Some("Thinking")),
-        (wait("named", Completed), Some("Thinking")),
-    ] {
-        sender.clone().send_server_notification(event).await;
+    let mut check = async |expected: Option<&'static str>| -> anyhow::Result<()> {
         if expected != previous {
             let OutgoingEnvelope::ToConnection {
                 connection_id,
@@ -173,7 +230,195 @@ async fn family_wait_activity_follows_open_items_until_the_last_wait_ends() -> a
                 .as_deref(),
             expected
         );
+
+        Ok(())
+    };
+    for (event, expected) in [
+        (wait("first", InProgress), generic),
+        (wait("named", InProgress), named),
+        (wait("named", Failed), generic),
+        (wait("first", Completed), None),
+        (wait("named-2", InProgress), named),
+        (wait("named-3", InProgress), named),
+        (wait("named-2", Completed), named),
+        (wait("named-3", Interrupted), None),
+        (wait("last", InProgress), generic),
+        (thinking, Some("Thinking")),
+        (wait("last", Completed), Some("Thinking")),
+        (wait("named", Completed), Some("Thinking")),
+        (complete(reasoning("reason")), None),
+    ] {
+        sender.send_server_notification(event).await;
+        check(expected).await?;
     }
+    use CommandExecutionStatus::Completed as Exited;
+    use CommandExecutionStatus::InProgress as Running;
+    use LiveActivityKind::*;
+
+    sender
+        .send_server_notification(start(command("cmd-1", Running)))
+        .await;
+    check(Some("Running a command")).await?;
+    sender
+        .send_server_notification(complete(command("cmd-1", Exited)))
+        .await;
+    check(None).await?;
+
+    sender
+        .send_server_notification(start(reasoning("r-1")))
+        .await;
+    check(Some("Thinking")).await?;
+    sender
+        .send_server_notification(start(command("cmd-2", Running)))
+        .await;
+    check(Some("Running a command")).await?;
+    sender
+        .publish_live_activity(&live("wait-1", CommandWait))
+        .await;
+    check(Some("Waiting for a command")).await?;
+    sender.publish_live_activity(&done("wait-1")).await;
+    check(Some("Running a command")).await?;
+    sender
+        .send_server_notification(complete(command("cmd-2", Exited)))
+        .await;
+    check(Some("Thinking")).await?;
+    sender
+        .send_server_notification(complete(reasoning("r-1")))
+        .await;
+    check(None).await?;
+
+    // A background command may finish while another call is still streaming.
+    for (event, expected) in [
+        (start(command("old", Running)), Some("Running a command")),
+        (
+            code_delta("cm-1", 0, "await tools."),
+            Some("Preparing a tool call"),
+        ),
+        (
+            code_delta("cm-1", 12, "wait_command({"),
+            Some("Waiting for a command"),
+        ),
+        (
+            complete(command("old", Exited)),
+            Some("Waiting for a command"),
+        ),
+        (
+            code_delta("cm-1", 26, "}); await utils.replaceFile("),
+            Some("Preparing edits"),
+        ),
+    ] {
+        sender.send_server_notification(event).await;
+        check(expected).await?;
+    }
+    for (event, expected) in [
+        (finish("cm-1"), None),
+        (live("fs-1", FsRead), Some("Reading files")),
+        (live("fs-2", FsEdit), Some("Editing files")),
+        (done("fs-2"), Some("Reading files")),
+        (done("fs-1"), None),
+    ] {
+        sender.publish_live_activity(&event).await;
+        check(expected).await?;
+    }
+    for (event, expected) in [
+        (
+            code_delta("cm-2", 0, "tools.mystery(); tools."),
+            Some("Preparing a tool call"),
+        ),
+        (patch("cm-2"), Some("Preparing edits")),
+        (
+            code_delta("cm-2", 23, "exec_command("),
+            Some("Preparing a command"),
+        ),
+    ] {
+        sender.send_server_notification(event).await;
+        check(expected).await?;
+    }
+    sender.publish_live_activity(&finish("cm-2")).await;
+    check(None).await?;
     thread.shutdown_and_wait().await?;
     Ok(())
+}
+
+#[test]
+fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
+    for (source, expected) in [
+        (
+            "await tools.wait_command({ session_id: 1 })",
+            Some("Waiting for a command"),
+        ),
+        (
+            "await tools.exec_command({ cmd: 'ls' })",
+            Some("Preparing a command"),
+        ),
+        (
+            "await tools.write_stdin({ session_id: 1 })",
+            Some("Sending input"),
+        ),
+        ("await fs.readFile('a.rs')", Some("Reading files")),
+        ("await fs.writeFile('a.rs', 'ok')", Some("Preparing edits")),
+        ("await fs.rm('a.rs')", Some("Preparing edits")),
+        (
+            "await utils.replaceFile('a.rs', 'a', 'b')",
+            Some("Preparing edits"),
+        ),
+        (
+            "await utils.updateJson('a.json', x => x)",
+            Some("Preparing edits"),
+        ),
+        (
+            "await tools.spawn_agent({ prompt: 'hi' })",
+            Some("Spawning an agent"),
+        ),
+        (
+            "await tools.mcp__devbox__exec({ code: '' })",
+            Some("Calling an MCP tool"),
+        ),
+        (
+            "await tools['wait_command']({ session_id: 1 })",
+            Some("Waiting for a command"),
+        ),
+        ("await fs[\"readFile\"]('a.rs')", Some("Reading files")),
+        (
+            "await fs.readFile('a.rs'); await utils.replaceFile('a.rs', 'x', 'y');",
+            Some("Preparing edits"),
+        ),
+        (
+            "// tools.wait_command()\n/* utils.replaceFile() */\nconst s = 'fs.writeFile()';",
+            None,
+        ),
+        ("await obj.tools.exec_command()", None),
+        ("await tools.wait_command", None),
+        ("tools.web__run({})", Some("Searching the web")),
+        (
+            "tools.collaboration__wait_agent({})",
+            Some("Waiting for agents"),
+        ),
+        ("tools.exec_command({}); tools.unknown_helper(", None),
+        ("await tools.unknown_helper({ a: 1 })", None),
+    ] {
+        let mut draft = DraftActivity::default();
+        for ch in source.chars() {
+            draft.append(ch.encode_utf8(&mut [0; 4]));
+        }
+        assert_eq!(draft.call_label, expected, "source: {source}");
+    }
+}
+
+#[test]
+fn streamed_calls_advance_past_earlier_arguments() {
+    let mut draft = DraftActivity::default();
+    let mut scanned = 0;
+    for _ in 0..256 {
+        for delta in ["await fs.readFile(", "'tools.wait_command("] {
+            let start = draft.scan_from;
+            draft.append(delta);
+            scanned += draft.source.len() - start;
+            assert_eq!(draft.call_label, Some("Reading files"));
+        }
+        draft.append(")', 'utf8'); ");
+    }
+    // Each argument can be scanned twice when a quoted parenthesis
+    // arrives before the closing quote. Earlier calls should stay retired.
+    assert!(scanned <= 2 * draft.source.len());
 }
