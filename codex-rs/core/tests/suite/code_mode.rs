@@ -19,6 +19,9 @@ mod live_preview;
 #[path = "code_mode_host_recovery_tests.rs"]
 mod host_recovery;
 
+#[path = "code_mode_task_tests.rs"]
+mod task;
+
 use super::image_rollout::RecordingFileAttachmentStore;
 use anyhow::Context;
 use anyhow::Result;

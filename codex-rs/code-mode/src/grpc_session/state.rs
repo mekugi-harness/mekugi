@@ -252,7 +252,10 @@ impl SessionState {
         };
         let tool_name =
             ToolName::new(name.namespace.clone(), name.name.clone()).with_default_namespace();
-        if !call.is_fs_call() && execution.enabled_tools.get(&tool_name) != Some(&call.tool_kind) {
+        if !call.is_fs_call()
+            && !call.is_task_call()
+            && execution.enabled_tools.get(&tool_name) != Some(&call.tool_kind)
+        {
             return Ok(CallbackAdmission::Rejected(format!(
                 "code-mode tool {tool_name} is not enabled for this execution"
             )));

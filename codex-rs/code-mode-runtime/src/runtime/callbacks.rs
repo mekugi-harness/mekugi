@@ -15,7 +15,34 @@ use super::value::v8_value_to_json;
 pub(super) fn tool_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
+    retval: v8::ReturnValue<v8::Value>,
+) {
+    invoke_tool_callback(scope, args, retval, "__mekugi_fs");
+}
+
+pub(super) fn task_tool_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    retval: v8::ReturnValue<v8::Value>,
+) {
+    invoke_tool_callback(scope, args, retval, "__mekugi_task");
+}
+
+pub(super) fn task_help_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    _args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
+) {
+    if let Some(value) = v8::String::new(scope, codex_code_mode_protocol::task_help()) {
+        retval.set(value.into());
+    }
+}
+
+fn invoke_tool_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Value>,
+    private_namespace: &str,
 ) {
     let input = if args.length() == 0 {
         Ok(None)
@@ -49,7 +76,7 @@ pub(super) fn tool_callback(
             (tool.tool_name.clone(), tool.kind, tool.pauses_cell_deadline)
         } else {
             (
-                codex_protocol::ToolName::namespaced("__mekugi_fs", "call"),
+                codex_protocol::ToolName::namespaced(private_namespace, "call"),
                 codex_code_mode_protocol::CodeModeToolKind::Function,
                 true,
             )

@@ -1713,6 +1713,7 @@ async fn global_scope_contains_only_allowed_items() {
         "parseInt",
         "setTimeout",
         "store",
+        "task",
         "stream_settled",
         "text",
         "tools",
@@ -3279,5 +3280,106 @@ async fn wait_reports_missing_cell_separately_from_runtime_results() {
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec cell missing not found".to_string()),
         })
+    );
+}
+
+#[tokio::test]
+async fn task_global_forwards_get_start_update_complete_and_validates_inputs() {
+    #[derive(Default)]
+    struct RecordingTaskDelegate(std::sync::Mutex<Vec<JsonValue>>);
+
+    impl CodeModeSessionDelegate for RecordingTaskDelegate {
+        fn invoke_tool<'a>(
+            &'a self,
+            invocation: CodeModeNestedToolCall,
+            _cancellation_token: CancellationToken,
+        ) -> ToolInvocationFuture<'a> {
+            assert_eq!(
+                invocation.tool_name,
+                ToolName::namespaced("__mekugi_task", "call")
+            );
+            let input = invocation.input.expect("task invocation input");
+            self.0.lock().unwrap().push(input.clone());
+            Box::pin(async move {
+                let res = match input.get("op").and_then(JsonValue::as_str) {
+                    Some("get") => JsonValue::Null,
+                    op => serde_json::json!({ "op_echo": op, "ok": true }),
+                };
+                Ok(CodeModeToolResult::from(res))
+            })
+        }
+        fn notify<'a>(
+            &'a self,
+            _: String,
+            _: CellId,
+            _: String,
+            _: CancellationToken,
+        ) -> NotificationFuture<'a> {
+            Box::pin(async { Ok(()) })
+        }
+        fn cell_closed(&self, _: &CellId) {}
+    }
+
+    let delegate = Arc::new(RecordingTaskDelegate::default());
+    let response = InProcessCodeModeSession::new()
+        .execute(
+            ExecuteRequest {
+                source: r#"
+if (!Object.isFrozen(globalThis.task)) throw new Error("globalThis.task must be frozen");
+const helpText = task.help();
+if (typeof helpText !== "string" || !helpText.includes("task.clear")) throw new Error("expected task.help() text");
+if ((await task.get()) !== null) throw new Error("expected null from task.get()");
+await task.start({ title: "Ship task ledger", note: "Starting work", items: [{ id: "1", outcome: "Implement", source: "user", status: "active" }] });
+await task.update({ note: "Progressing" });
+await task.complete();
+await task.complete({ note: "Done" });
+await task.clear();
+await task.clear({ reason: "Canceled" });
+const rejected = [];
+for (const [label, fn] of [["help-arg", () => task.help("x")], ["start-non-object", () => task.start("bad")], ["update-null", () => task.update(null)], ["complete-number", () => task.complete(123)], ["clear-number", () => task.clear(42)]]) {
+  try { await fn(); throw new Error(label + " should have failed"); } catch (err) { rejected.push([label, err.name]); }
+}
+text(JSON.stringify(rejected));
+"#
+                .to_string(),
+                yield_time_ms: Some(5_000),
+                ..execute_request("")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap()
+        .initial_response()
+        .await
+        .unwrap();
+
+    let RuntimeResponse::Result {
+        error_text,
+        content_items,
+        ..
+    } = response
+    else {
+        panic!("unexpected runtime response: {response:?}");
+    };
+    assert_eq!(error_text, None);
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: r#"[["help-arg","TypeError"],["start-non-object","TypeError"],["update-null","TypeError"],["complete-number","TypeError"],["clear-number","TypeError"]]"#.to_string(),
+        }]
+    );
+
+    assert_eq!(
+        *delegate.0.lock().unwrap(),
+        vec![
+            serde_json::json!({ "op": "get" }),
+            serde_json::json!({ "op": "start", "input": { "title": "Ship task ledger", "note": "Starting work", "items": [{ "id": "1", "outcome": "Implement", "source": "user", "status": "active" }] } }),
+            serde_json::json!({ "op": "update", "input": { "note": "Progressing" } }),
+            serde_json::json!({ "op": "complete" }),
+            serde_json::json!({ "op": "complete", "input": { "note": "Done" } }),
+            serde_json::json!({ "op": "clear" }),
+            serde_json::json!({ "op": "clear", "input": { "reason": "Canceled" } }),
+        ]
     );
 }

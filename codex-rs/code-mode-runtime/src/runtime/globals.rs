@@ -12,6 +12,8 @@ use super::callbacks::notify_callback;
 use super::callbacks::replace_text_error_callback;
 use super::callbacks::set_timeout_callback;
 use super::callbacks::store_callback;
+use super::callbacks::task_help_callback;
+use super::callbacks::task_tool_callback;
 use super::callbacks::text_callback;
 use super::callbacks::tool_callback;
 use super::callbacks::yield_control_callback;
@@ -71,6 +73,12 @@ pub(super) fn install_globals(
     let fs = v8::Function::new(scope, tool_callback)
         .ok_or_else(|| "failed to create fs callback".to_string())?;
     set_global(scope, global, "fs", fs.into())?;
+    // task.js replaces this callback with the frozen task API before any cell code runs.
+    let task = v8::Function::new(scope, task_tool_callback)
+        .ok_or_else(|| "failed to create task callback".to_string())?;
+    let task_help = helper_function(scope, "help", task_help_callback)?;
+    set_global(scope, task.into(), "help", task_help.into())?;
+    set_global(scope, global, "task", task.into())?;
     // utils.js captures this error callback before publishing the helper namespace.
     let replace_text_error = v8::Function::new(scope, replace_text_error_callback)
         .ok_or_else(|| "failed to create replaceText error callback".to_string())?;
@@ -79,6 +87,8 @@ pub(super) fn install_globals(
         include_str!("settled.js"),
         "\n",
         include_str!("content.js"),
+        "\n",
+        include_str!("task.js"),
         "\n{ const fsInternal = ",
         include_str!("fs.js"),
         "\n",

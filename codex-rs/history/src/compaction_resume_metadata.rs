@@ -4,6 +4,7 @@ use crate::RolloutItem;
 use codex_protocol::ThreadId;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_protocol::task_ledger::TaskLedger;
 use codex_protocol::turn_input::CyberAccessProgram;
 use codex_protocol::turn_input::TurnAttribution;
 use schemars::JsonSchema;
@@ -44,6 +45,9 @@ pub struct CompactionResumeMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_attribution: Option<TurnAttribution>,
     pub previous_turn_settings: Option<PreviousTurnSettings>,
+    /// Authoritative native task ledger at this compaction checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_state: Option<TaskLedger>,
 }
 
 /// A thread's dynamic-tool catalog, including an empty catalog after a clear.
@@ -80,6 +84,7 @@ pub fn resume_multi_agent_version(item: &RolloutItem) -> Option<MultiAgentVersio
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::WorldState(_)
         | RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::RealtimeItem(_)
         | RolloutItem::EventMsg(_) => None,

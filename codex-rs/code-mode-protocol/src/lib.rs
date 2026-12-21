@@ -29,6 +29,7 @@ pub use description::normalize_code_mode_identifier;
 pub use description::parse_exec_source;
 pub use description::render_code_mode_sample;
 pub use description::render_code_mode_signature;
+pub use description::task_help;
 pub use figure::BarFigure;
 pub use figure::BarItem;
 pub use figure::FIGURE_SCHEMA_VERSION;

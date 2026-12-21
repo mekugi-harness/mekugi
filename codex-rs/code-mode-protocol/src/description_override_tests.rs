@@ -7,6 +7,7 @@ use super::FS_DESCRIPTION;
 use super::ImageDetailVisibility;
 use super::LEGACY_IMAGE_HELPER_DESCRIPTION;
 use super::MCP_TYPESCRIPT_PREAMBLE;
+use super::TASK_DESCRIPTION;
 use super::TOOL_SEARCH_GUIDANCE;
 use super::ToolDefinition;
 use super::UNIFIED_IMAGE_HELPER_DESCRIPTION;
@@ -36,6 +37,7 @@ fn exec_override_renders_only_known_literal_placeholders() {
             &BTreeMap::new(),
             /*default_exec_yield_time_ms*/ 4567,
             /*code_mode_only*/ false,
+            /*include_task_global*/ false,
             image_detail_visibility,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -68,6 +70,7 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
                 &BTreeMap::new(),
                 crate::DEFAULT_EXEC_YIELD_TIME_MS,
                 /*code_mode_only*/ true,
+                /*include_task_global*/ true,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
                 /*incremental_exec_enabled*/ false,
@@ -88,6 +91,7 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
             [
                 description_override,
                 FS_DESCRIPTION,
+                TASK_DESCRIPTION,
                 "No deferred tools; omit this.",
                 "Shared MCP Types:\n```ts\nNo MCP tools; omit this.\n```",
             ]
@@ -136,20 +140,22 @@ fn exec_override_preserves_runtime_sections() {
             true,
             Some(""),
             Some(""),
-            format!("{FS_DESCRIPTION}\n\n{declaration}"),
+            format!("{FS_DESCRIPTION}\n\n{TASK_DESCRIPTION}\n\n{declaration}"),
         ),
         (
             true,
             None,
             Some(""),
-            format!("{FS_DESCRIPTION}\n\n{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\n{declaration}"),
+            format!(
+                "{FS_DESCRIPTION}\n\n{TASK_DESCRIPTION}\n\n{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\n{declaration}"
+            ),
         ),
         (
             true,
             Some(""),
             None,
             format!(
-                "{FS_DESCRIPTION}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{declaration}"
+                "{FS_DESCRIPTION}\n\n{TASK_DESCRIPTION}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{declaration}"
             ),
         ),
         (
@@ -157,7 +163,7 @@ fn exec_override_preserves_runtime_sections() {
             Some("  {{ image_helper }}\n"),
             Some("  {{ default_exec_yield_time_ms }}\n"),
             format!(
-                "{FS_DESCRIPTION}\n\n  {{{{ image_helper }}}}\n\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{declaration}"
+                "{FS_DESCRIPTION}\n\n{TASK_DESCRIPTION}\n\n  {{{{ image_helper }}}}\n\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{declaration}"
             ),
         ),
         (
@@ -173,6 +179,7 @@ fn exec_override_preserves_runtime_sections() {
                 &deferred_tools,
                 &BTreeMap::new(),
                 crate::DEFAULT_EXEC_YIELD_TIME_MS,
+                code_mode_only,
                 code_mode_only,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
@@ -226,6 +233,7 @@ fn ranked_search_guidance_honors_overrides() {
                 &BTreeMap::new(),
                 crate::DEFAULT_EXEC_YIELD_TIME_MS,
                 code_mode_only,
+                code_mode_only,
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::RankedSearch,
                 /*incremental_exec_enabled*/ false,
@@ -242,6 +250,7 @@ fn ranked_search_guidance_honors_overrides() {
             );
             let expected = [
                 if code_mode_only { FS_DESCRIPTION } else { "" },
+                if code_mode_only { TASK_DESCRIPTION } else { "" },
                 expected.as_str(),
             ]
             .into_iter()
@@ -273,6 +282,7 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ true,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -321,6 +331,7 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             code_mode_only,
+            code_mode_only,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -344,11 +355,15 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             (Some(""), ""),
         ] {
             let prompt = render(&[], code_mode_only, guidance);
-            let expected = [if code_mode_only { FS_DESCRIPTION } else { "" }, expected]
-                .into_iter()
-                .filter(|section| !section.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            let expected = [
+                if code_mode_only { FS_DESCRIPTION } else { "" },
+                if code_mode_only { TASK_DESCRIPTION } else { "" },
+                expected,
+            ]
+            .into_iter()
+            .filter(|section| !section.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
             assert_eq!(prompt, expected);
             assert_eq!(prompt, render(&deferred_tools, code_mode_only, guidance));
         }
@@ -365,6 +380,7 @@ fn exec_catalog_guidance_matches_the_selected_format() {
             &BTreeMap::new(),
             crate::DEFAULT_EXEC_YIELD_TIME_MS,
             /*code_mode_only*/ false,
+            /*include_task_global*/ true,
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
@@ -396,6 +412,7 @@ fn structured_catalog_guidance_accompanies_custom_exec_descriptions() {
         &BTreeMap::new(),
         crate::DEFAULT_EXEC_YIELD_TIME_MS,
         /*code_mode_only*/ false,
+        /*include_task_global*/ true,
         ImageDetailVisibility::Visible,
         DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,

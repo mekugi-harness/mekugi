@@ -54,6 +54,7 @@ pub fn persisted_rollout_item(
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::WorldState(_)
         | RolloutItem::RetainedContext(_)
+        | RolloutItem::TaskState(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::DynamicToolsUpdated { .. }
         | RolloutItem::SessionMeta(_) => Some(Cow::Borrowed(item)),
