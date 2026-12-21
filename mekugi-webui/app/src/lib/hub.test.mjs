@@ -104,7 +104,7 @@ test("All machines interleaves threads by start time and keeps duplicate IDs dis
   ];
   b.sessions = [{ id: "same", started: 20 }];
   assert.deepEqual(
-    owner.threads.map((t) => t.href),
+    owner.threads.map((row) => owner.threadLink(row)),
     [
       "#machine=a&thread=same&scope=all",
       "#machine=b&thread=same&scope=all",
@@ -116,7 +116,7 @@ test("All machines interleaves threads by start time and keeps duplicate IDs dis
   assert.equal(owner.threads.length, 3);
   select("b");
   assert.deepEqual(
-    owner.threads.map((t) => t.href),
+    owner.threads.map((row) => owner.threadLink(row)),
     ["#machine=b&thread=same"],
   );
   select(undefined);

@@ -93,12 +93,15 @@ by start time, newest first. Opening a thread keeps that list in the sidebar.
 Choose a machine when starting a new thread or use the footer to narrow
 the list to one machine.
 
-Select a workspace to include its worktrees, or expand it to filter by one
-worktree. The new thread picker hides worktree suggestions. You can still
-enter a path directly. Search for a title or path, or use **Working** and
-**Needs attention** to find active
-work, pending approvals, questions and errors. The last known list stays visible
-if a connection drops. **Retry now** reconnects without replaying requests.
+Select a workspace to include worktrees under `.worktrees/`,
+`.claude/worktrees/`, `.codex/worktrees/`, and `.git/worktrees/`. Expand
+the workspace to filter by one worktree. The new thread picker hides these
+worktrees from suggestions. You can still enter a path directly.
+
+Search for a title or path, or use **Working** and **Needs attention** to
+find active work, pending approvals, questions and errors. The last known
+list stays visible if a connection drops. **Retry now** reconnects without
+replaying requests.
 If the connector rejects a token, select **Replace token**.
 
 Open a thread to continue it. Select the machine name above the conversation

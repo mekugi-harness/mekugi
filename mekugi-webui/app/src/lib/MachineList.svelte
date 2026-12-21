@@ -177,8 +177,6 @@
             <span class="min-w-0 truncate text-small text-muted">
               {health}
             </span>
-          {:else if current && hub.machines.length > 1}
-            <Icon name="check" size={14} />
           {/if}
           {#if counts?.attention}
             <span

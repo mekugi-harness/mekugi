@@ -35,10 +35,10 @@
   const threads = $derived(hub.threads);
   const scoped = $derived(
     view.workspace
-      ? threads.filter((s) => matchesWorkspace(s.workspace, view.workspace!))
+      ? threads.filter(({ thread }) => matchesWorkspace(thread.workspace, view.workspace!))
       : threads,
   );
-  const counts = $derived(activityCounts(scoped));
+  const counts = $derived(activityCounts(scoped.map((row) => row.thread)));
   const filters = $derived([
     { id: "all", icon: "grid", label: "All threads", count: scoped.length },
     { id: "working", icon: "activity", label: "Working", count: counts.working },
@@ -47,12 +47,12 @@
   const results = $derived.by(() => {
     const term = query.trim().toLowerCase();
     return scoped.filter(
-      (s) =>
+      ({ thread: s, owner }) =>
         (filter === "all" || filter === activity(s)) &&
         (!term ||
           [
             threadName(s),
-            machine ? undefined : s.owner.label,
+            machine ? undefined : owner.label,
             s.description,
             s.workspace,
             s.id,
@@ -250,7 +250,8 @@
         >
       </div>
       <ul aria-label="Threads on {label}" aria-busy={refreshing}>
-        {#each results.slice(0, shown) as thread (thread.href)}
+        {#each results.slice(0, shown) as row (row.key)}
+          {@const { owner, thread } = row}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
@@ -264,7 +265,7 @@
           <li>
             <a
               class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
-              href={thread.owner.connection === "open" ? thread.href : undefined}
+              href={owner.connection === "open" ? hub.threadLink(row) : undefined}
               title={[name, thread.workspace, statusLabel].filter(Boolean).join("\n")}
             >
               <span
@@ -298,9 +299,9 @@
                 </span>
                 {#if !machine}
                   <span class="col-start-2 truncate text-small text-muted"
-                    >{thread.owner.label}{#if hub.ambiguous(thread.owner)}
-                      · {thread.owner.endpoint}{/if}{#if thread.owner.connection !== "open"}
-                      · {thread.owner.state.text}{/if}</span
+                    >{owner.label}{#if hub.ambiguous(owner)}
+                      · {owner.endpoint}{/if}{#if owner.connection !== "open"}
+                      · {owner.state.text}{/if}</span
                   >
                 {/if}
                 {#if thread.workspace}

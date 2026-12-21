@@ -171,6 +171,13 @@ export class Machine {
   readonly label: string;
   readonly endpoint: string;
   sessions = $state.raw<Listed[] | undefined>();
+  rows = $derived(
+    (this.sessions ?? []).map((thread) => ({
+      thread,
+      owner: this,
+      key: `${this.id.length}:${this.id}${thread.id}`,
+    })),
+  );
   refreshing = $state(false);
   listError = $state(false);
   // Unsent first messages, including machine paths, stay on their original target.
@@ -704,17 +711,15 @@ class Hub {
 
   threads = $derived.by(() => {
     const allMachines = this.allMachines;
-    const sources = allMachines ? this.machines : this.selected ? [this.selected] : [];
-    const rows = sources.flatMap((owner) =>
-      (owner.sessions ?? []).map((thread) => ({
-        ...thread,
-        owner,
-        href: selectionHash({ machine: owner.id, session: thread.id, allMachines }),
-      })),
-    );
-    if (sources.length > 1) rows.sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
+    if (!allMachines) return this.selected?.rows ?? [];
+    const rows = this.machines.flatMap((owner) => owner.rows);
+    rows.sort((a, b) => (b.thread.started ?? 0) - (a.thread.started ?? 0));
     return rows;
   });
+
+  threadLink({ thread, owner }: { thread: Listed; owner: Machine }) {
+    return selectionHash({ machine: owner.id, session: thread.id, allMachines: this.allMachines });
+  }
 
   async add(label: string, endpoint: string, token: string): Promise<string | undefined> {
     try {

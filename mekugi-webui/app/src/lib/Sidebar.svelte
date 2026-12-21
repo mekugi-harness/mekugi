@@ -43,9 +43,9 @@
   });
   const threads = $derived(hub.threads);
   const projects = $derived(
-    projectLabels(threads.flatMap(({ workspace }) => (workspace ? [workspace] : []))),
+    projectLabels(threads.flatMap(({ thread: { workspace } }) => (workspace ? [workspace] : []))),
   );
-  const workspaces = $derived(workspaceGroups(threads));
+  const workspaces = $derived(workspaceGroups(threads.map((row) => row.thread)));
   const workspaceLabels = $derived(projectLabels(workspaces.map((group) => group.path)));
   const expandedWorkspaces = new SvelteSet<string>();
   function toggleWorkspace(path: string) {
@@ -151,8 +151,8 @@
           {/if}
         {/if}
         <ul class="grid gap-1">
-          {#each threads as thread (thread.href)}
-            {@const owner = thread.owner}
+          {#each threads as row (row.key)}
+            {@const { owner, thread } = row}
             <li class="min-w-0">
               <ThreadCard
                 {thread}
@@ -161,7 +161,7 @@
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
                 current={machine === owner && view.session === thread.id}
-                href={owner.connection === "open" ? thread.href : undefined}
+                href={owner.connection === "open" ? hub.threadLink(row) : undefined}
               />
             </li>
           {/each}
