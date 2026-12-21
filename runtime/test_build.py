@@ -289,12 +289,12 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual((output / name).stat().st_mode & 0o777, 0o555)
 
 
-    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, nextest=False):
+    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, nextest=False, package="runner-test"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rust = root / "codex-rs"
             rust.mkdir()
-            (rust / "Cargo.toml").write_text('[package]\nname = "runner-test"\nversion = "0.1.0"\nedition = "2021"\n')
+            (rust / "Cargo.toml").write_text(f'[package]\nname = "{package}"\nversion = "0.1.0"\nedition = "2021"\n')
             (rust / "src").mkdir()
             (rust / "src/lib.rs").touch()
             (rust / "src/main.rs").touch()
@@ -397,6 +397,23 @@ class NativeRunnerTests(unittest.TestCase):
             (["-p", "runner-test", "--bin", "runner-test"], {"runner-test": [""]}),
             (["-p", "runner-test", "--test", "scenario"], {"runner-test": ["integration"]}),
         ])
+
+    def test_staged_runtime_tests_get_helpers_and_isolated_home(self):
+        for package, selectors in [
+            ("codex-app-server", ["--integration-test", "codex-app-server:scenario=example"]),
+            ("codex-core", ["--lib-test", "codex-core=example"]),
+        ]:
+            with self.subTest(package=package):
+                calls, _, _ = self.run_action("test", *selectors, nextest=True, package=package)
+                build_command, compile_env = calls[0].args
+                self.assertIn("test_stdio_server", build_command)
+                self.assertIn("exec-server", build_command)
+                _, suite_env = calls[-1].args
+                for binary in ("exec-server", "test_stdio_server"):
+                    key = f"CARGO_BIN_EXE_{binary}"
+                    self.assertNotIn(key, compile_env)
+                    self.assertEqual(Path(suite_env[key]).name, binary)
+                self.assertEqual(Path(suite_env["HOME"]).name, "test-home")
 
     def test_check_uses_metadata_only_command_without_packaging(self):
         for args, selectors in [

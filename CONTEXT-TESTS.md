@@ -28,8 +28,11 @@ just test ./mekugi-tui/backends/codex/appserver \
   for fast path-scoped local verification against `origin/main` plus working-tree
   edits: it skips Cargo when `codex-rs/` is untouched, runs `just webui-check`
   only when `mekugi-webui/` changes, scopes `just test` to touched Go packages,
-  and runs `just test-rust --locked` scoped to touched Rust crates (falling back
-  to `just test-native` for workspace-level Rust manifest/lockfile changes).
+  and runs fail-fast package tests for ordinary Rust crates. Core, app-server and its subprocess
+  suite use the fork's maintained `just test-native` lane for production, shared or workspace
+  changes. Directly changed integration targets and individual `tests/suite/` modules run through
+  the same native runner with staged helpers, as do changed library modules containing tests. This is a fast fork regression check, not a claim
+  that every retained upstream test passes.
 - Prefer `just test` inside an active Mekugi shell. It clears session
   variables and removes shell-guard directories from `PATH` so tests can
   reuse cached results. Raw `go test` needs at least `env -u BASH_ENV`.

@@ -127,61 +127,74 @@ class AffectedPlanTests(unittest.TestCase):
                 self.assertEqual(plan.commands(), [["just", "test", "./..."]])
 
     def test_rust_single_and_multiple_crates(self):
-        single = AFFECTED.plan_affected(["codex-rs/protocol/src/lib.rs"], self.repo)
+        ordinary = [
+            "just",
+            "test-rust",
+            "--locked",
+            "--fail-fast",
+            "-p",
+            "codex-protocol",
+        ]
+        for paths, expected in [
+            (["codex-rs/protocol/src/lib.rs"], [ordinary]),
+            (["codex-rs/core/src/lib.rs"], [["just", "test-native"]]),
+            (
+                ["codex-rs/protocol/src/lib.rs", "codex-rs/core/src/lib.rs"],
+                [["just", "test-native"], ordinary],
+            ),
+        ]:
+            with self.subTest(paths=paths):
+                self.assertEqual(
+                    AFFECTED.plan_affected(paths, self.repo).commands(), expected
+                )
+
+    def test_changed_runtime_targets_use_native_staging_and_real_module_names(self):
+        paths = [
+            "codex-rs/core/tests/suite/scenarios_turn_input_agent_message.rs",
+            "codex-rs/core/tests/snapshots/first_request_guidance__first_request_guidance.snap",
+            "codex-rs/app-server/tests/suite/v2/mod.rs",
+            "codex-rs/app-server/tests/suite/v2/profile_list.rs",
+            "codex-rs/app-server/tests/suite/v2/mcp_resource/caller_metadata.rs",
+            "codex-rs/app-server-subprocess-tests/tests/suite/strict_config.rs",
+        ]
         self.assertEqual(
-            single.commands(),
+            AFFECTED.plan_affected(paths, ROOT).commands(),
             [
+                ["just", "test-native"],
                 [
                     "just",
-                    "test-rust",
-                    "--locked",
-                    "-p",
-                    "codex-protocol",
-                    "-E",
-                    "package(codex-protocol)",
-                ]
+                    "test-native",
+                    "--integration-test",
+                    "codex-app-server-subprocess-tests:subprocess=suite::strict_config::",
+                    "--integration-test",
+                    "codex-app-server:all=suite::v2::mcp_resource::caller_metadata::",
+                    "--integration-test",
+                    "codex-app-server:all=suite::v2::profile_list::",
+                    "--integration-test",
+                    "codex-core:all=suite::scenarios::turn_input_agent_message::",
+                    "--integration-test",
+                    "codex-core:first_request_guidance",
+                ],
             ],
         )
 
-        core_only = AFFECTED.plan_affected(["codex-rs/core/src/lib.rs"], self.repo)
+    def test_changed_runtime_library_test_is_not_replaced_by_default_lane(self):
+        plan = AFFECTED.plan_affected(
+            ["codex-rs/core/src/config/config_tests.rs"], ROOT
+        )
         self.assertEqual(
-            core_only.commands(),
+            plan.commands(),
             [
-                [
-                    "just",
-                    "test-rust",
-                    "--locked",
-                    "-p",
-                    "codex-code-mode-host",
-                    "-p",
-                    "codex-core",
-                    "-E",
-                    "package(codex-core)",
-                ]
+                ["just", "test-native"],
+                ["just", "test-native", "--lib-test", "codex-core=config::tests::"],
             ],
         )
 
-        multi = AFFECTED.plan_affected(
-            ["codex-rs/protocol/src/lib.rs", "codex-rs/core/src/lib.rs"],
-            self.repo,
-        )
-        self.assertEqual(
-            multi.commands(),
-            [
-                [
-                    "just",
-                    "test-rust",
-                    "--locked",
-                    "-p",
-                    "codex-code-mode-host",
-                    "-p",
-                    "codex-core",
-                    "-p",
-                    "codex-protocol",
-                    "-E",
-                    "package(codex-core) | package(codex-protocol)",
-                ]
-            ],
+    def test_insta_library_snapshot_uses_its_actual_source_not_legacy_namespace(self):
+        path = "codex-rs/core/src/session/snapshots/codex_core__codex_tests__fork_startup_context_then_first_turn_diff.snap"
+        self.assertIn(
+            ["just", "test-native", "--lib-test", "codex-core=session::tests::"],
+            AFFECTED.plan_affected([path], ROOT).commands(),
         )
 
     def test_rust_workspace_level_or_excluded_falls_back_safely(self):
@@ -210,10 +223,9 @@ class AffectedPlanTests(unittest.TestCase):
                     "just",
                     "test-rust",
                     "--locked",
+                    "--fail-fast",
                     "-p",
                     "codex-protocol",
-                    "-E",
-                    "package(codex-protocol)",
                 ],
             ],
         )
@@ -232,17 +244,7 @@ class AffectedPlanTests(unittest.TestCase):
             [
                 ["just", "webui-check"],
                 ["just", "test", "./mekugi-tui/modules/usage"],
-                [
-                    "just",
-                    "test-rust",
-                    "--locked",
-                    "-p",
-                    "codex-code-mode-host",
-                    "-p",
-                    "codex-core",
-                    "-E",
-                    "package(codex-core)",
-                ],
+                ["just", "test-native"],
             ],
         )
 
@@ -271,12 +273,11 @@ class AffectedPlanTests(unittest.TestCase):
                     "just",
                     "test-rust",
                     "--locked",
+                    "--fail-fast",
                     "-p",
                     "codex-change-history",
                     "-p",
                     "codex-shell-guard",
-                    "-E",
-                    "package(codex-change-history) | package(codex-shell-guard)",
                 ],
             ],
         )
@@ -366,19 +367,7 @@ class AffectedPlanTests(unittest.TestCase):
             plan.commands(),
             [
                 ["just", "test", "./mekugi-tui/modules/usage/presentation"],
-                [
-                    "just",
-                    "test-rust",
-                    "--locked",
-                    "-p",
-                    "codex-app-server",
-                    "-p",
-                    "codex-code-mode-host",
-                    "-p",
-                    "codex-core",
-                    "-E",
-                    "package(codex-app-server) | package(codex-core)",
-                ],
+                ["just", "test-native"],
             ],
         )
 
@@ -398,10 +387,9 @@ class AffectedPlanTests(unittest.TestCase):
                         "just",
                         "test-rust",
                         "--locked",
+                        "--fail-fast",
                         "-p",
                         "codex-protocol",
-                        "-E",
-                        "package(codex-protocol)",
                     ]
                 ],
             )

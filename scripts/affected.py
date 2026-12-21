@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 import re
 import shlex
@@ -19,11 +20,12 @@ except ModuleNotFoundError:  # Python 3.10 fallback
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Crates whose integration tests spawn companion workspace binaries via cargo_bin().
-RUST_COMPANION_PACKAGES: dict[str, tuple[str, ...]] = {
-    "codex-core": ("codex-code-mode-host",),
-    "codex-app-server": ("codex-code-mode-host",),
-    "codex-app-server-subprocess-tests": ("codex-app-server", "codex-code-mode-host"),
+# These runtime packages include retained upstream suites for executables the fork
+# does not ship. Production changes use the maintained native regression lane.
+NATIVE_RUNTIME_PACKAGES = {
+    "codex-core",
+    "codex-app-server",
+    "codex-app-server-subprocess-tests",
 }
 
 
@@ -35,6 +37,7 @@ class VerificationPlan:
     go_packages: tuple[str, ...] = ()
     rust_packages: tuple[str, ...] = ()
     rust_fallback: bool = False
+    native_tests: tuple[tuple[str, str], ...] = ()
 
     def commands(self, just_bin: str = "just") -> list[list[str]]:
         commands: list[list[str]] = []
@@ -46,14 +49,13 @@ class VerificationPlan:
             commands.append([just_bin, "test", *self.go_packages])
         if self.rust_fallback:
             commands.append([just_bin, "test-native"])
+        if self.native_tests:
+            flags = [arg for spec in self.native_tests for arg in spec]
+            commands.append([just_bin, "test-native", *flags])
         if self.rust_packages:
-            build_packages = set(self.rust_packages)
-            for pkg in self.rust_packages:
-                build_packages.update(RUST_COMPANION_PACKAGES.get(pkg, ()))
-            pkg_flags = [arg for pkg in sorted(build_packages) for arg in ("-p", pkg)]
-            filter_expr = " | ".join(f"package({pkg})" for pkg in self.rust_packages)
+            pkg_flags = [arg for pkg in self.rust_packages for arg in ("-p", pkg)]
             commands.append(
-                [just_bin, "test-rust", "--locked", *pkg_flags, "-E", filter_expr]
+                [just_bin, "test-rust", "--locked", "--fail-fast", *pkg_flags]
             )
         return commands
 
@@ -222,10 +224,110 @@ def resolve_rust_package(
     return None
 
 
+# The retained Rust suites use ordinary out-of-line modules and #[path] aliases.
+_MODULE = re.compile(
+    r'^(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))? )?mod (\w+);', re.M
+)
+
+
+@cache
+def _native_modules(directory: Path, library: bool) -> dict[Path, tuple[str, ...]]:
+    """Index test harness declarations, not test names inferred from filenames."""
+    owners: dict[Path, tuple[str, ...]] = {}
+    roots = [directory / "lib.rs"] if library else directory.glob("*.rs")
+    pending = [(file, (file.stem,)) for file in roots if file.is_file()]
+    while pending:
+        source, names = pending.pop()
+        if source in owners:
+            continue
+        owners[source] = names
+        children = (
+            source.parent
+            if len(names) == 1 or source.name == "mod.rs"
+            else source.with_suffix("")
+        )
+        for path, module in _MODULE.findall(source.read_text()):
+            candidates = (
+                (source.parent / path,)
+                if path
+                else (
+                    children / f"{module}.rs",
+                    children / module / "mod.rs",
+                )
+            )
+            for child in candidates:
+                child = child.resolve()
+                if child.is_relative_to(directory) and child.is_file():
+                    pending.append((child, (*names, module)))
+                    break
+    return owners
+
+
+def _native_test(rel_path: str, root: Path, package: str) -> tuple[str, str] | None:
+    path = root / rel_path
+    crate = root.joinpath(*Path(rel_path).parts[:2])
+    tests = crate / "tests"
+    if not path.is_file():
+        return None
+    if path.is_relative_to(crate / "src") and path.suffix == ".snap":
+        # Library snapshots can retain older module names. Insta records the
+        # actual owning Rust source in the header, relative to the workspace.
+        with path.open() as snapshot:
+            if snapshot.readline().rstrip() != "---":
+                return None
+            for line in snapshot:
+                if line.rstrip() == "---":
+                    break
+                if line.startswith("source: "):
+                    owner = (
+                        root / "codex-rs" / line.removeprefix("source: ").strip()
+                    ).resolve()
+                    if owner.is_relative_to(crate / "src") and owner.is_file():
+                        path = owner
+                    break
+    if path.is_relative_to(crate / "src") and path.suffix == ".rs":
+        # Keep changed in-library tests: the fork regression lane alone would
+        # miss a new module of unit tests. No guessed non-existent filters.
+        if re.search(
+            r"^\s*#\[(?:(?:\w+::)*test(?:\(|\])|(?:\w+::)*test_case\()",
+            path.read_text(),
+            re.M,
+        ):
+            names = _native_modules(crate / "src", True).get(path, ())
+            if names:
+                spec = (
+                    package
+                    if len(names) == 1
+                    else f"{package}={'::'.join(names[1:])}::"
+                )
+                return ("--lib-test", spec)
+    if not path.is_relative_to(tests):
+        return None
+    if path.suffix == ".snap":
+        # Insta names encode target, module path and then the snapshot name.
+        names = tuple(path.stem.split("__")[:-1])
+        if not names or names not in _native_modules(tests, False).values():
+            return None
+    else:
+        if path.suffix != ".rs" or path.name == "mod.rs":
+            return None
+        names = _native_modules(tests, False).get(path, ())
+    # Aggregate harness and registration changes use the maintained lane.
+    if not names or names in {("all",), ("subprocess",)}:
+        return None
+    target, *module = names
+    selection = f"{package}:{target}"
+    return (
+        "--integration-test",
+        f"{selection}={'::'.join(module)}::" if module else selection,
+    )
+
+
 def plan_affected(
     changed_files: Iterable[str], repo_root: Path = REPO_ROOT
 ) -> VerificationPlan:
     """Map changed repository-relative file paths to affected verification targets."""
+    repo_root = repo_root.resolve()
     normalized = tuple(sorted({_normalize_rel_path(p) for p in changed_files if p}))
     formal = False
     webui = False
@@ -233,6 +335,7 @@ def plan_affected(
     go_packages: set[str] = set()
     rust_packages: set[str] = set()
     rust_fallback = False
+    native_tests: set[tuple[str, str]] = set()
     excluded_rust_dirs: frozenset[str] | None = None
 
     for rel_path in normalized:
@@ -270,6 +373,12 @@ def plan_affected(
             pkg = resolve_rust_package(rel_path, repo_root, excluded_rust_dirs)
             if pkg is None:
                 rust_fallback = True
+            elif pkg in NATIVE_RUNTIME_PACKAGES:
+                target = _native_test(rel_path, repo_root, pkg)
+                if target:
+                    native_tests.add(target)
+                if not target or target[0] == "--lib-test":
+                    rust_fallback = True
             else:
                 rust_packages.add(pkg)
             if (
@@ -291,6 +400,7 @@ def plan_affected(
         go_packages=resolved_go,
         rust_packages=resolved_rust,
         rust_fallback=rust_fallback,
+        native_tests=tuple(sorted(native_tests)),
     )
 
 

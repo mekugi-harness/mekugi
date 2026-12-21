@@ -599,14 +599,13 @@ def main():
             suite_targets.extend(["--test", "all"])
     selection = ["--locked", "--profile", profile, *packages]
     profile_dir = "debug" if profile == "dev" else profile
-    batch_needs_exec_server = any(
-        kind == "test" and (subprocess_test_package in packages or "codex-core" in packages)
-        for (kind, _), packages in batches.items()
-    )
+    integration_packages = {
+        package for (kind, _), filters in batches.items() if kind == "test" for package in filters
+    }
+    selected_packages = {package for filters in batches.values() for package in filters}
+    batch_needs_test_stdio_server = not selected_packages.isdisjoint({"codex-core", "codex-app-server"})
+    batch_needs_exec_server = batch_needs_test_stdio_server or subprocess_test_package in integration_packages
     needs_exec_server = args.action == "test" and (not batches or batch_needs_exec_server)
-    batch_needs_test_stdio_server = any(
-        kind == "test" and "codex-core" in packages for (kind, _), packages in batches.items()
-    )
     needs_test_stdio_server = args.action == "test" and (not batches or batch_needs_test_stdio_server)
     stamp_path = output / STAGED_IDENTITY_FILE
     expected_identity = None
