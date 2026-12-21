@@ -7,7 +7,7 @@ workspace := 'go run -trimpath ./mekugi-tui/apps/mekugi/cmd/workspace'
 go_commands := './mekugi-tui/apps/mekugi/cmd/mekugi'
 launch := './mekugi-tui/apps/mekugi/internal/launch'
 native_files := 'mekugi-app-server codex-code-mode-host'
-go_bin := 'dir=$(go env GOBIN); if [ -z "$dir" ]; then dir=$(go env GOPATH); dir=${dir%%:*}/bin; fi'
+install_bin := 'dir="${HOME:?HOME must be set}/.local/bin"'
 rtk := env('RTK', shell('command -v rtk >/dev/null && printf rtk || :'))
 compact := if env('RTK', '1') == '' { '' } else { '1' }
 tool_output := if rtk == '' { '' } else { rtk + ' err' }
@@ -32,33 +32,33 @@ build-binaries: webui build
 [script('bash')]
 _install-files: workspace-check webui build-native
     set -eu
-    go install -trimpath -ldflags='-s -w' {{ go_commands }}
-    {{ go_bin }}
+    {{ install_bin }}
+    mkdir -p "$dir"
     stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
+    go build -trimpath -ldflags='-s -w' -o "$stage/" {{ go_commands }}
     for file in {{ native_files }}; do
         install -m 755 "bin/native/$file" "$stage/$file"
     done
     install -m 644 bin/native/mekugi-models.json "$stage/"
-    for file in {{ native_files }} mekugi-models.json; do
+    for file in mekugi {{ native_files }} mekugi-models.json; do
         mv -f "$stage/$file" "$dir/$file"
     done
 
 install: _install-files
-    {{ go_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
+    {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
 
 install-restart: _install-files
-    {{ go_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
+    {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
 uninstall:
-    go clean -i {{ go_commands }}
-    {{ go_bin }}; for file in {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
+    {{ install_bin }}; for file in mekugi {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
 
 # Freeze the installed runtime for Harbor without rebuilding or starting inference.
 [script('bash')]
 harbor-bundle *args:
     set -eu
-    {{ go_bin }}
+    {{ install_bin }}
     "$HOME/.cache/mekugi-harbor/venv/bin/mekugi-harbor" bundle --runtime-dir "$dir" --output "$HOME/.cache/mekugi-harbor/runtime.tar.gz" "$@"
 
 # Check the Harbor adapter and bundle on Linux without Docker or a login.

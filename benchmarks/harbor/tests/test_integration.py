@@ -144,7 +144,7 @@ printf '%s\n' "$request" > request.json
 
 
 def test_linux_bundle(tmp_path):
-    runtime = tmp_path / "go root" / "bin"
+    runtime = tmp_path / ".local" / "bin"
     runtime.mkdir(parents=True)
     binaries = ["mekugi", "mekugi-app-server", "codex-code-mode-host"]
     for binary in binaries:
@@ -157,7 +157,7 @@ def test_linux_bundle(tmp_path):
     cache = tmp_path / ".cache/mekugi-harbor"
     (cache / "venv/bin").mkdir(parents=True)
     (cache / "venv/bin/mekugi-harbor").symlink_to(Path(sys.executable).with_name("mekugi-harbor"))
-    env = dict(os.environ, HOME=str(tmp_path), GOBIN=str(runtime))
+    env = dict(os.environ, HOME=str(tmp_path))
     command = ["just", "harbor-bundle", "--source-revision", "fixture"]
     subprocess.run(command, env=env, check=True)
     bundle = cache / "runtime.tar.gz"
@@ -176,9 +176,6 @@ def test_linux_bundle(tmp_path):
         assert loader == f"{rpath}/{Path(loader).name}"
         assert f"lib/{Path(loader).name}" in manifest["files"]
 
-    # With GOBIN unset, the wrapper must find the same directory via the first GOPATH.
-    env.pop("GOBIN")
-    env["GOPATH"] = f"{runtime.parent}:{tmp_path}/other"
     (runtime / "codex-code-mode-host").unlink()
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     assert result.returncode != 0

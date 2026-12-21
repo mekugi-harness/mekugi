@@ -26,7 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="mekugi-harbor")
     sub = parser.add_subparsers(dest="command", required=True)
     bundle = sub.add_parser("bundle")
-    bundle.add_argument("--runtime-dir", type=Path, default=Path.home() / "go/bin")
+    bundle.add_argument("--runtime-dir", type=Path, default=Path.home() / ".local/bin")
     bundle.add_argument("--output", type=Path, required=True)
     bundle.add_argument("--source-revision", help="Only supply a verified build revision.")
     run = sub.add_parser("run")

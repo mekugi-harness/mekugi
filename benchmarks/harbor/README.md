@@ -62,13 +62,13 @@ just harbor-bundle
 ```
 
 Run `just harbor-bundle` after each `just install` whose runtime you want to
-benchmark. The recipe uses the same Go installation directory as
-`just install` (`GOBIN`, or the first `GOPATH` entry's `bin`).
+benchmark. The recipe uses the same installation directory as
+`just install` (`~/.local/bin`).
 It does not build, install or start inference. Do not refresh the bundle
 during an active benchmark job.
 
-For an installed release outside the Go installation directory, pass
-`just harbor-bundle --runtime-dir "$HOME/.local/bin"`. The recipe forwards
+For an installed runtime outside `~/.local/bin`, pass
+`just harbor-bundle --runtime-dir /path/to/bin`. The recipe forwards
 additional bundler options, including `--output` and `--source-revision`.
 The binaries and model catalog must all be from the same runtime.
 

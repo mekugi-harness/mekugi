@@ -145,7 +145,7 @@ cd mekugi
 just install
 ```
 
-Add `$GOBIN` (or `$(go env GOPATH)/bin`) to your `PATH`. Use `just uninstall`
+Add `~/.local/bin` to your `PATH` if needed. Use `just uninstall`
 to remove the executables and bundled model catalog. Start a new
 session after updating.
 
