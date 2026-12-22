@@ -14,6 +14,7 @@
   import DisplayPopover from "./DisplayPopover.svelte";
   import { basename, statusText } from "./format";
   import MachineTarget from "./MachineTarget.svelte";
+  import { prewarmHighlighter } from "./highlight";
   import { hub, type Machine } from "./hub.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
@@ -114,6 +115,7 @@
   });
 
   $effect(() => {
+    prewarmHighlighter();
     const timer = setInterval(() => (wall = Date.now()), 1000);
     return () => clearInterval(timer);
   });

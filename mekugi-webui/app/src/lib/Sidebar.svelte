@@ -86,11 +86,49 @@
     others.sort(byUpdate);
     return pinned.concat(others);
   });
+  const SIDEBAR_PAGE_SIZE = 50;
+  let visibleLimit = $state(SIDEBAR_PAGE_SIZE);
+  $effect(() => {
+    void machine?.id;
+    void hub.allMachines;
+    visibleLimit = SIDEBAR_PAGE_SIZE;
+  });
+
+  const visibleThreads = $derived.by((): UnifiedRow[] => {
+    if (threads.length <= visibleLimit) return threads;
+    const slice = threads.slice(0, visibleLimit);
+    const active = threads.find((item) =>
+      item.acp
+        ? machine === item.owner &&
+          view.acpAgent === item.acp.agentId &&
+          view.acpSession === item.acp.sessionId
+        : machine === item.owner && view.session === item.thread.id && !view.acpAgent,
+    );
+    if (active && !slice.includes(active)) slice.push(active);
+    return slice;
+  });
+  const hasMoreThreads = $derived(visibleThreads.length < threads.length);
+  function onSidebarScroll(event: Event & { currentTarget: HTMLElement }) {
+    if (!inThreadView || !hasMoreThreads) return;
+    const el = event.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+      visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE);
+    }
+  }
+
   const projects = $derived(
-    projectLabels(threads.flatMap(({ thread: { workspace } }) => (workspace ? [workspace] : []))),
+    projectLabels(
+      (inThreadView ? visibleThreads : threads).flatMap(({ thread: { workspace } }) =>
+        workspace ? [workspace] : [],
+      ),
+    ),
   );
-  const workspaces = $derived(workspaceGroups(threads.map((row) => row.thread)));
-  const workspaceLabels = $derived(projectLabels(workspaces.map((group) => group.path)));
+  const workspaces = $derived(
+    inThreadView ? [] : workspaceGroups(threads.map((row) => row.thread)),
+  );
+  const workspaceLabels = $derived(
+    inThreadView ? new Map<string, string>() : projectLabels(workspaces.map((group) => group.path)),
+  );
   const expandedWorkspaces = new SvelteSet<string>();
   let actionError = $state<string>();
   let pendingDelete = $state<{
@@ -181,7 +219,10 @@
       </button>
     {/if}
   </div>
-  <div class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+  <div
+    class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
+    onscroll={onSidebarScroll}
+  >
     {#if machine || hub.allMachines}
       {#if machine && inThreadView}
         {@const scope = hub.allMachines ? "all machines" : machine.label}
@@ -216,7 +257,7 @@
           {/if}
         {/if}
         <ul class="grid gap-1">
-          {#each threads as row (row.key)}
+          {#each visibleThreads as row (row.key)}
             {@const { owner, thread, stateId, backend, acp: acpRow } = row}
             {@const current = acpRow
               ? machine === owner &&
@@ -265,6 +306,16 @@
             </li>
           {/each}
         </ul>
+        {#if hasMoreThreads}
+          <button
+            type="button"
+            class="{row} mt-1 min-h-8 justify-center text-small text-muted hover:bg-active/55 hover:text-ink"
+            onclick={() =>
+              (visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE))}
+          >
+            Show more ({threads.length - visibleThreads.length} remaining)
+          </button>
+        {/if}
       {:else if workspaces.length}
         <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button

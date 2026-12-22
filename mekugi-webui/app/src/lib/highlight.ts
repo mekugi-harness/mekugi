@@ -157,19 +157,6 @@ export function observeVisible(element: Element, onVisible: () => void): () => v
     onVisible();
     return () => {};
   }
-  const rect = element.getBoundingClientRect();
-  const vh = typeof window !== "undefined" ? window.innerHeight || 900 : 900;
-  const vw = typeof window !== "undefined" ? window.innerWidth || 1440 : 1440;
-  if (
-    (rect.width > 0 || rect.height > 0) &&
-    rect.bottom >= -300 &&
-    rect.top <= vh + 300 &&
-    rect.right >= -300 &&
-    rect.left <= vw + 300
-  ) {
-    onVisible();
-    return () => {};
-  }
   let cbs = visibilityCallbacks.get(element);
   if (!cbs) {
     cbs = new Set();
@@ -272,6 +259,17 @@ async function grammarHighlighter(id: string) {
   }
   await grammar;
   return h;
+}
+
+// Prewarms Shiki core and common transcript grammars in parallel with network
+// loading so visible code blocks highlight immediately on first paint.
+export function prewarmHighlighter(langs: readonly string[] = ["shellscript", "javascript"]) {
+  if (typeof window === "undefined") return;
+  void highlighter().catch(() => {});
+  for (const lang of langs) {
+    const id = language(lang);
+    if (id) void grammarHighlighter(id).catch(() => {});
+  }
 }
 
 // Change statistics as `git diff --numstat` and `mchanges` print them: an

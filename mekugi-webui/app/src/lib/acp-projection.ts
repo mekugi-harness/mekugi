@@ -645,6 +645,314 @@ export function finalizeAcpStreaming(state: AcpProjectionState): AcpProjectionSt
   return { ...state, items };
 }
 
+type ReplayItemDraft =
+  | { kind: "user"; id: string; textParts: string[]; images?: AcpUserImage[] }
+  | { kind: "assistant"; id: string; textParts: string[] }
+  | { kind: "thought"; id: string; textParts: string[] }
+  | {
+      kind: "tool_call";
+      id: string;
+      toolCallId: string;
+      title: string;
+      toolKind?: string;
+      status: AcpToolStatus;
+      rawInput?: unknown;
+      rawOutput?: unknown;
+      extractedText?: string;
+      outputText?: string;
+      diffs: AcpDiffBlock[];
+      locations: AcpToolLocation[];
+    }
+  | { kind: "plan"; id: string; entries: AcpPlanEntry[] };
+
+/**
+ * Mutable O(N) builder used during `session/load` replay so thousands of
+ * streaming `session/update` notifications do not clone `items`, scan linearly
+ * for tool calls, or re-parse figures/Code Mode on every intermediate chunk.
+ */
+export class AcpReplayBuilder {
+  #items: ReplayItemDraft[] = [];
+  #toolIndex = new Map<string, number>();
+  #seq: number;
+  #title?: string;
+  #modes?: AcpModeState;
+  #models?: AcpModelState;
+  #configOptions: AcpConfigOption[];
+  #availableCommands: AcpAvailableCommand[];
+  #pendingPermissions: AcpPendingPermission[];
+  #usage?: { used: number; size: number };
+
+  constructor(base: AcpProjectionState) {
+    this.#seq = base.seq;
+    this.#title = base.title;
+    this.#modes = base.modes;
+    this.#models = base.models;
+    this.#configOptions = base.configOptions.slice();
+    this.#availableCommands = base.availableCommands.slice();
+    this.#pendingPermissions = base.pendingPermissions.slice();
+    this.#usage = base.usage;
+    for (const item of base.items) {
+      if (item.kind === "user") {
+        this.#items.push({
+          kind: "user",
+          id: item.id,
+          textParts: item.text ? [item.text] : [],
+          images: item.images?.slice(),
+        });
+      } else if (item.kind === "assistant") {
+        this.#items.push({
+          kind: "assistant",
+          id: item.id,
+          textParts: item.text ? [item.text] : [],
+        });
+      } else if (item.kind === "thought") {
+        this.#items.push({
+          kind: "thought",
+          id: item.id,
+          textParts: item.text ? [item.text] : [],
+        });
+      } else if (item.kind === "tool_call") {
+        this.#toolIndex.set(item.toolCallId, this.#items.length);
+        this.#items.push({
+          kind: "tool_call",
+          id: item.id,
+          toolCallId: item.toolCallId,
+          title: item.title,
+          toolKind: item.toolKind,
+          status: item.status,
+          rawInput: item.rawInput,
+          rawOutput: item.rawOutput,
+          outputText: item.outputText,
+          diffs: item.diffs,
+          locations: item.locations,
+        });
+      } else if (item.kind === "plan") {
+        this.#items.push({ kind: "plan", id: item.id, entries: item.entries });
+      }
+    }
+  }
+
+  get itemCount(): number {
+    return this.#items.length;
+  }
+
+  apply(update: AcpSessionUpdate): void {
+    if (!update || typeof update !== "object") return;
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk": {
+        const chunk = contentBlockText(update.content);
+        if (!chunk) return;
+        const last = this.#items.at(-1);
+        if (last && last.kind === "assistant") {
+          last.textParts.push(chunk);
+          return;
+        }
+        const seq = ++this.#seq;
+        this.#items.push({ kind: "assistant", id: `assistant-${seq}`, textParts: [chunk] });
+        return;
+      }
+      case "user_message_chunk": {
+        const chunk = contentBlockText(update.content);
+        const image = contentBlockImage(update.content);
+        if (!chunk && !image) return;
+        const last = this.#items.at(-1);
+        if (last && last.kind === "user") {
+          if (chunk) last.textParts.push(chunk);
+          if (image) {
+            if (!last.images) last.images = [];
+            last.images.push(image);
+          }
+          return;
+        }
+        const seq = ++this.#seq;
+        this.#items.push({
+          kind: "user",
+          id: `user-${seq}`,
+          textParts: chunk ? [chunk] : [],
+          ...(image ? { images: [image] } : {}),
+        });
+        return;
+      }
+      case "agent_thought_chunk": {
+        const chunk = contentBlockText(update.content);
+        if (!chunk) return;
+        const last = this.#items.at(-1);
+        if (last && last.kind === "thought") {
+          last.textParts.push(chunk);
+          return;
+        }
+        const seq = ++this.#seq;
+        this.#items.push({ kind: "thought", id: `thought-${seq}`, textParts: [chunk] });
+        return;
+      }
+      case "tool_call":
+      case "tool_call_update": {
+        const toolCallId = update.toolCallId ?? `tool-${this.#seq + 1}`;
+        const existingIdx = this.#toolIndex.get(toolCallId);
+        const existing =
+          existingIdx !== undefined
+            ? (this.#items[existingIdx] as Extract<ReplayItemDraft, { kind: "tool_call" }>)
+            : undefined;
+        const title = update.title ?? existing?.title ?? "Tool call";
+        const toolKind = update.kind ?? existing?.toolKind;
+        const status = normalizeToolStatus(update.status, existing?.status ?? "in_progress");
+        const rawInput =
+          update.rawInput !== undefined
+            ? update.rawInput
+            : (update as Record<string, unknown>).args !== undefined
+              ? (update as Record<string, unknown>).args
+              : existing?.rawInput;
+        const rawOutput = update.rawOutput !== undefined ? update.rawOutput : existing?.rawOutput;
+        const contentArray = Array.isArray(update.content) ? update.content : undefined;
+        const extracted = contentArray ? extractToolContent(contentArray) : { diffs: [] };
+        const extractedText = extracted.text ?? existing?.extractedText;
+        const rawText = rawOutput !== undefined ? extractOutputFromRaw(rawOutput).text : undefined;
+        const outputText = extracted.text ?? rawText ?? existing?.outputText;
+        const diffs = extracted.diffs.length ? extracted.diffs : (existing?.diffs ?? []);
+        const locations = Array.isArray(update.locations)
+          ? update.locations
+          : (existing?.locations ?? []);
+        if (existing) {
+          existing.title = title;
+          existing.toolKind = toolKind;
+          existing.status = status;
+          existing.rawInput = rawInput;
+          existing.rawOutput = rawOutput;
+          existing.extractedText = extractedText;
+          existing.outputText = outputText;
+          existing.diffs = diffs;
+          existing.locations = locations;
+          return;
+        }
+        const seq = ++this.#seq;
+        this.#toolIndex.set(toolCallId, this.#items.length);
+        this.#items.push({
+          kind: "tool_call",
+          id: `tool-${toolCallId}-${seq}`,
+          toolCallId,
+          title,
+          toolKind,
+          status,
+          rawInput,
+          rawOutput,
+          extractedText,
+          outputText,
+          diffs,
+          locations,
+        });
+        return;
+      }
+      case "plan": {
+        const entries = Array.isArray(update.entries) ? update.entries : [];
+        const last = this.#items.at(-1);
+        if (last && last.kind === "plan") {
+          last.entries = entries;
+          return;
+        }
+        const seq = ++this.#seq;
+        this.#items.push({ kind: "plan", id: `plan-${seq}`, entries });
+        return;
+      }
+      case "available_commands_update":
+        this.#availableCommands = Array.isArray(update.availableCommands)
+          ? update.availableCommands
+          : [];
+        return;
+      case "current_mode_update":
+        if (typeof update.currentModeId === "string") {
+          this.#modes = { ...this.#modes, currentModeId: update.currentModeId };
+        }
+        return;
+      case "config_option_update":
+        this.#configOptions = Array.isArray(update.configOptions) ? update.configOptions : [];
+        return;
+      case "session_info_update":
+        if (typeof update.title === "string" && update.title.trim()) {
+          this.#title = update.title.trim();
+        }
+        return;
+      case "usage_update": {
+        const rec = update as Record<string, unknown>;
+        const used = typeof rec.used === "number" ? rec.used : undefined;
+        const size = typeof rec.size === "number" ? rec.size : undefined;
+        if (used !== undefined && size !== undefined && size > 0) {
+          this.#usage = { used, size };
+        }
+        return;
+      }
+    }
+  }
+
+  build(): AcpProjectionState {
+    const items: AcpProjectedItem[] = this.#items.map((draft) => {
+      switch (draft.kind) {
+        case "user":
+          return {
+            kind: "user",
+            id: draft.id,
+            text: draft.textParts.join(""),
+            ...(draft.images?.length ? { images: draft.images } : {}),
+          };
+        case "assistant": {
+          const text = draft.textParts.join("");
+          return {
+            kind: "assistant",
+            id: draft.id,
+            text,
+            segments: parseAcpFigureSegments(text),
+            streaming: false,
+          };
+        }
+        case "thought":
+          return {
+            kind: "thought",
+            id: draft.id,
+            text: draft.textParts.join(""),
+            streaming: false,
+          };
+        case "tool_call": {
+          const codeMode = detectCodeModeCell(
+            draft.title,
+            draft.toolKind,
+            draft.rawInput,
+            draft.rawOutput,
+            draft.extractedText ?? draft.outputText,
+          );
+          const mcp = codeMode ? undefined : detectMcpMeta(draft.title, draft.rawInput);
+          return {
+            kind: "tool_call",
+            id: draft.id,
+            toolCallId: draft.toolCallId,
+            title: draft.title,
+            toolKind: draft.toolKind,
+            status: draft.status,
+            rawInput: draft.rawInput,
+            rawOutput: draft.rawOutput,
+            outputText: draft.outputText,
+            diffs: draft.diffs,
+            locations: draft.locations,
+            codeMode,
+            mcp,
+          };
+        }
+        case "plan":
+          return { kind: "plan", id: draft.id, entries: draft.entries };
+      }
+    });
+    return {
+      items,
+      title: this.#title,
+      modes: this.#modes,
+      models: this.#models,
+      configOptions: this.#configOptions,
+      availableCommands: this.#availableCommands,
+      pendingPermissions: this.#pendingPermissions,
+      usage: this.#usage,
+      seq: this.#seq,
+    };
+  }
+}
+
 export function appendAcpUserMessage(
   state: AcpProjectionState,
   text: string,
@@ -1076,6 +1384,7 @@ function clampLabel(raw: string): string {
 export interface AcpProjectedTranscript {
   entries: Entry[];
   questions: QuestionCall[];
+  hasEarlier: boolean;
 }
 
 function parseAsyncQuestionOutput(
@@ -1148,9 +1457,15 @@ export function projectAcpTranscript(
   figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
   activeTurnId?: string,
   threadId?: string,
+  visibleTail?: number,
 ): AcpProjectedTranscript {
   const lookupFigure = (id: string): AcpFigureLookup | undefined =>
     figures instanceof Map ? figures.get(id) : (figures as Record<string, AcpFigureLookup>)[id];
+
+  const startIdx =
+    visibleTail !== undefined && visibleTail > 0 && projection.items.length > visibleTail
+      ? projection.items.length - visibleTail
+      : 0;
 
   const entries: Entry[] = [];
   const calls = new Map<string, QuestionCall>();
@@ -1170,7 +1485,8 @@ export function projectAcpTranscript(
   let currentTurnId: string | undefined;
 
   const embeddedFigureIds = new Set<string>();
-  for (const item of projection.items) {
+  for (let idx = startIdx; idx < projection.items.length; idx++) {
+    const item = projection.items[idx];
     if (item.kind === "assistant") {
       for (const seg of item.segments) {
         if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
@@ -1225,7 +1541,10 @@ export function projectAcpTranscript(
     }
   };
 
-  for (const item of projection.items) {
+  for (let itemIdx = 0; itemIdx < projection.items.length; itemIdx++) {
+    const item = projection.items[itemIdx];
+    const hidden = itemIdx < startIdx;
+
     if (item.kind === "user") {
       turnNum += 1;
       currentTurnId = item.id;
@@ -1278,6 +1597,7 @@ export function projectAcpTranscript(
             skipped: "skipped" in reply ? true : undefined,
           });
         }
+        if (hidden) continue;
         if (matched.length && anchorTarget) {
           entries.push({
             seq: seq++,
@@ -1309,6 +1629,7 @@ export function projectAcpTranscript(
           continue;
         }
       }
+      if (hidden) continue;
       entries.push({
         seq: seq++,
         position: seq - 1,
@@ -1325,6 +1646,60 @@ export function projectAcpTranscript(
     }
 
     const turnId = currentTurnId ?? activeTurnId ?? "acp-turn-0";
+
+    // Hidden non-user items only need lightweight async-question registration
+    // (skipping AST parsing, Markdown splitting, and DOM entry creation).
+    if (hidden) {
+      if (
+        item.kind === "tool_call" &&
+        item.status !== "failed" &&
+        item.mcp?.tool === "request_user_input_async"
+      ) {
+        const rawQuestions = item.mcp.args?.questions;
+        if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
+          const parsedOut = parseAsyncQuestionOutput(item.outputText);
+          const questions: Question[] = [];
+          for (let qi = 0; qi < rawQuestions.length; qi++) {
+            const qObj = asJsonRecord(rawQuestions[qi]);
+            if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
+            const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
+            const numMatch = /^q(\d+)$/.exec(qId);
+            if (numMatch) {
+              fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
+            }
+            const header = typeof qObj.header === "string" ? qObj.header : undefined;
+            const summary: QuestionSummary = { header, question: qObj.question };
+            const question: Question = {
+              id: qId,
+              header,
+              question: qObj.question,
+              options: normalizeAcpQuestionOptions(
+                qObj.options,
+                qId,
+                parsedOut?.previewFigures ?? {},
+              ),
+            };
+            questions.push(question);
+            unsettled.set(qId, {
+              question,
+              summary,
+              entrySeq: 0,
+              turnId,
+              itemId: item.toolCallId,
+            });
+          }
+          if (questions.length > 0) {
+            calls.set(item.toolCallId, {
+              id: `async:${item.toolCallId}`,
+              threadId: threadId ?? "acp",
+              blocking: false,
+              questions,
+            });
+          }
+        }
+      }
+      continue;
+    }
 
     if (item.kind === "thought") {
       const label = extractThoughtFirstLine(item.text);
@@ -1616,5 +1991,5 @@ export function projectAcpTranscript(
     const remaining = call.questions.filter((q) => unsettled.has(q.id));
     return remaining.length ? [{ ...call, questions: remaining }] : [];
   });
-  return { entries, questions };
+  return { entries, questions, hasEarlier: startIdx > 0 };
 }

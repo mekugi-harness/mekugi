@@ -19,6 +19,7 @@ import {
   type AcpTurnUsage,
 } from "./acp-transport";
 import {
+  AcpReplayBuilder,
   appendAcpUserMessage,
   applyAcpPermissionRequest,
   applyAcpPermissionResolved,
@@ -160,6 +161,7 @@ export class AcpSessionState {
   error = $state<string | undefined>();
   stopReason = $state<string | undefined>();
   turnUsage = $state.raw<AcpTurnUsage | undefined>();
+  visibleTail = $state(40);
   draftText = $state("");
   draftImages = $state.raw<AcpDraftImage[]>([]);
 
@@ -198,7 +200,7 @@ export class AcpMachineState {
   #attachInFlight = new Map<string, Promise<AcpSessionState>>();
   #attachRefs = new Map<string, number>();
   #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
-  #loadingSessions = new Map<string, AcpProjectionState>();
+  #loadingSessions = new Map<string, AcpReplayBuilder>();
   #lastListSync = 0;
 
   constructor(machine: Machine) {
@@ -521,9 +523,9 @@ export class AcpMachineState {
         const { agentId, sessionId, update } = notification.params ?? {};
         if (!agentId || !sessionId || !update) return;
         const key = acpSessionKey(agentId, sessionId);
-        const loadingProj = this.#loadingSessions.get(key);
-        if (loadingProj) {
-          this.#loadingSessions.set(key, applyAcpSessionUpdate(loadingProj, update));
+        const loadingBuilder = this.#loadingSessions.get(key);
+        if (loadingBuilder) {
+          loadingBuilder.apply(update);
           return;
         }
         const session = this.getOrCreateSession(agentId, sessionId);
@@ -639,7 +641,8 @@ export class AcpMachineState {
           session.projection = proj;
           session.loaded = true;
         } else if (agent?.agentCapabilities?.loadSession) {
-          this.#loadingSessions.set(loadKey, session.projection);
+          const replayBuilder = new AcpReplayBuilder(session.projection);
+          this.#loadingSessions.set(loadKey, replayBuilder);
           let loadSucceeded = false;
           try {
             const loaded = await this.#connector.request<AcpSessionLoadResult>("session/load", {
@@ -648,8 +651,8 @@ export class AcpMachineState {
               cwd,
               mcpServers: [],
             });
-            const replayed = this.#loadingSessions.get(loadKey) ?? session.projection;
             this.#loadingSessions.delete(loadKey);
+            const replayed = replayBuilder.build();
             const finalized = finalizeAcpStreaming({
               ...replayed,
               ...(loaded?.modes ? { modes: loaded.modes } : {}),
@@ -668,17 +671,16 @@ export class AcpMachineState {
             });
             loadSucceeded = true;
           } catch (loadErr) {
-            const partial = this.#loadingSessions.get(loadKey);
             this.#loadingSessions.delete(loadKey);
-            if (partial && partial.items.length) {
-              session.projection = finalizeAcpStreaming(partial);
+            if (replayBuilder.itemCount > 0) {
+              session.projection = finalizeAcpStreaming(replayBuilder.build());
               loadSucceeded = true;
             } else if (!session.projection.items.length && attach?.bufferedUpdates?.length) {
-              let proj = session.projection;
+              const fallbackBuilder = new AcpReplayBuilder(session.projection);
               for (const upd of attach.bufferedUpdates) {
-                proj = applyAcpSessionUpdate(proj, upd);
+                fallbackBuilder.apply(upd);
               }
-              session.projection = finalizeAcpStreaming(proj);
+              session.projection = finalizeAcpStreaming(fallbackBuilder.build());
               loadSucceeded = true;
             } else {
               session.error = errorText(loadErr);
