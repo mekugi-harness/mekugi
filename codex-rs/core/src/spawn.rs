@@ -6,7 +6,7 @@ use tokio::process::Child;
 use tokio::process::Command;
 use tracing::trace;
 
-use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
+use codex_protocol::shell_environment::is_non_inheritable_env_var;
 
 /// Optional marker inherited from an external network-isolation environment.
 pub const CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR: &str = "CODEX_SANDBOX_NETWORK_DISABLED";
@@ -32,7 +32,7 @@ pub(crate) fn spawn_child(request: SpawnChildRequest<'_>) -> std::io::Result<Chi
         mut env,
     } = request;
 
-    env.retain(|name, _| !is_non_inheritable_tool_env_var(name));
+    env.retain(|name, _| !is_non_inheritable_env_var(name));
 
     // Both command arguments and environment variables can contain credentials.
     trace!(

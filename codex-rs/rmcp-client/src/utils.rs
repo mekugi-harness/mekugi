@@ -1,7 +1,7 @@
 use anyhow::Result;
 use anyhow::anyhow;
 use codex_config::types::McpServerEnvVar;
-use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
+use codex_protocol::shell_environment::is_non_inheritable_env_var;
 
 pub const CUSTOM_CA_ENV_KEYS: [&str; 11] = [
     "CODEX_CA_CERTIFICATE",
@@ -79,7 +79,7 @@ pub(crate) fn create_env_for_caller(
     }
     env.retain(|name, _| {
         name.to_str()
-            .is_none_or(|name| !is_non_inheritable_tool_env_var(name))
+            .is_none_or(|name| !is_non_inheritable_env_var(name))
     });
     Ok(env)
 }
@@ -99,7 +99,7 @@ pub(crate) fn create_env_overlay_for_remote_mcp_server(
         .collect();
     env.retain(|name, _| {
         name.to_str()
-            .is_none_or(|name| !is_non_inheritable_tool_env_var(name))
+            .is_none_or(|name| !is_non_inheritable_env_var(name))
     });
     env
 }
@@ -108,7 +108,7 @@ pub(crate) fn remote_mcp_env_var_names(env_vars: &[McpServerEnvVar]) -> Vec<Stri
     env_vars
         .iter()
         .filter(|var| var.is_remote_source())
-        .filter(|var| !is_non_inheritable_tool_env_var(var.name()))
+        .filter(|var| !is_non_inheritable_env_var(var.name()))
         .map(|var| var.name().to_string())
         .collect()
 }
@@ -123,7 +123,7 @@ fn local_stdio_env_var_names(env_vars: &[McpServerEnvVar]) -> Result<impl Iterat
     Ok(env_vars
         .iter()
         .map(McpServerEnvVar::name)
-        .filter(|name| !is_non_inheritable_tool_env_var(name)))
+        .filter(|name| !is_non_inheritable_env_var(name)))
 }
 
 pub(crate) fn build_default_headers(

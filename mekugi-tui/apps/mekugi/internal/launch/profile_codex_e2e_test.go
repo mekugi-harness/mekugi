@@ -320,7 +320,7 @@ func TestProfileLaunchInstalledCodex(t *testing.T) {
 			// Provider capabilities and native headers may come from the ordinary
 			// user layer while only the provider ID and endpoint are imported.
 			if auth == "websocket" || auth == "env" {
-				base := "[model_providers.custom]\nsupports_websockets=" + strconv.FormatBool(auth == "websocket") + "\nstream_idle_timeout_ms=900000\nwebsocket_connect_timeout_ms=20000\nenv_http_headers={\"X-Inherited\"=\"PROFILE_HEADER\"}\n"
+				base := "[features]\nauto_title = false\n\n[model_providers.custom]\nsupports_websockets=" + strconv.FormatBool(auth == "websocket") + "\nstream_idle_timeout_ms=900000\nwebsocket_connect_timeout_ms=20000\nenv_http_headers={\"X-Inherited\"=\"PROFILE_HEADER\"}\n"
 				if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(base), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -333,7 +333,7 @@ func TestProfileLaunchInstalledCodex(t *testing.T) {
 			configName := "work.config.toml"
 			if auth == "openai" {
 				configName = "config.toml"
-				profile = fmt.Sprintf("openai_base_url=%q\nmodel_reasoning_effort=%q\nmodel_catalog_json=%q\n", upstream.URL+"/v1", expectedEffort, catalogPath)
+				profile = fmt.Sprintf("openai_base_url=%q\nmodel_reasoning_effort=%q\nmodel_catalog_json=%q\n\n[features]\nauto_title = false\n", upstream.URL+"/v1", expectedEffort, catalogPath)
 				environment = append(environment, "MEKUGI_PROFILE_OPENAI=1")
 			}
 			if err := os.WriteFile(filepath.Join(home, configName), []byte(profile), 0600); err != nil {

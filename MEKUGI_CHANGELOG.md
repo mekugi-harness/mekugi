@@ -296,7 +296,7 @@ git diff rust-v0.173.0 HEAD
 - A thread-scoped `account/rateLimits/read` uses the thread's Codex account
   and returns no quota on custom or overridden routes. Live Codex quota
   updates include the source thread ID and are not emitted for those routes.
-- When session naming is enabled, new persistent Main threads can receive a
+- When `features.auto_title` is enabled (default), new persistent Main threads can receive a
   native title from a one-shot, untooled request carrying `thread_title` turn
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget
   accounting under ChatGPT auth; selected model on custom providers). An

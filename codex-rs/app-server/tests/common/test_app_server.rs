@@ -165,12 +165,15 @@ pub struct TestAppServer {
 
 pub const DEFAULT_CLIENT_NAME: &str = "codex-app-server-tests";
 const DISABLE_PLUGIN_STARTUP_TASKS_ARG: &str = "--disable-plugin-startup-tasks-for-tests";
-pub const DEFAULT_APP_SERVER_TEST_ARGS: [&str; 5] = [
+const DISABLE_AUTO_TITLE_ARG: &str = "features.auto_title=false";
+pub const DEFAULT_APP_SERVER_TEST_ARGS: [&str; 7] = [
     DISABLE_PLUGIN_STARTUP_TASKS_ARG,
     "-c",
     "features.tool_suggest=false",
     "-c",
     "features.recommended_plugins=false",
+    "-c",
+    DISABLE_AUTO_TITLE_ARG,
 ];
 const DISABLE_MANAGED_CONFIG_ENV_VAR: &str = "CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG";
 #[cfg(windows)]
@@ -311,8 +314,6 @@ impl TestAppServer {
             "CODEX_APP_SERVER_MANAGED_CONFIG_PATH",
             codex_home.join("managed_config.toml"),
         );
-        // Keep unrelated mock-server tests hermetic unless they opt back into default-on auto-title.
-        cmd.env("MEKUGI_AUTO_TITLE", "0");
         cmd.env_remove(CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR);
         cmd.args(args);
 
@@ -1935,6 +1936,18 @@ impl TestAppServerBuilder {
     pub fn with_plugin_startup_tasks(mut self) -> Self {
         self.args
             .retain(|argument| argument != DISABLE_PLUGIN_STARTUP_TASKS_ARG);
+        self
+    }
+
+    /// Removes the default test opt-out so `features.auto_title` uses its built-in default.
+    pub fn with_default_auto_title(mut self) -> Self {
+        if let Some(pos) = self
+            .args
+            .windows(2)
+            .position(|pair| pair[0] == "-c" && pair[1] == DISABLE_AUTO_TITLE_ARG)
+        {
+            self.args.drain(pos..pos + 2);
+        }
         self
     }
 

@@ -215,11 +215,12 @@ func runHeadlessSession(ctx context.Context, cfg headlessSessionConfig) (code in
 	if summary, ok := options.ChildReplySummaryOverride(settings.Features); ok {
 		cmd.Args = appendServerOptions(cmd.Args, "-c", "features.child_reply_summary="+strconv.FormatBool(summary))
 	}
-	// Headless automation cannot answer interactive approvals or secret prompts.
-	// Append after user CLI overrides so headless runs are always unguarded.
-	cmd.Args = appendServerOptions(cmd.Args, "-c", "features.shell_guard=false")
+	// Headless automation cannot answer interactive approvals or secret prompts
+	// and does not generate automatic thread titles. Append after user CLI
+	// overrides so headless runs are always unguarded and untitled.
+	cmd.Args = appendServerOptions(cmd.Args, "-c", "features.shell_guard=false", "-c", "features.auto_title=false")
 	cmd.Dir = workspace
-	cmd.Env = codexEnvironmentCapability(environment)
+	cmd.Env = slices.Clone(environment)
 	if debug != nil {
 		cmd.Env = append(cmd.Env, axReadOutputEnvironment+"="+debug.ReadLogPath())
 	}

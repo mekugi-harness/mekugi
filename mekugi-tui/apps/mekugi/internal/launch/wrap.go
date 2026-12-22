@@ -134,7 +134,7 @@ func serverEnvironment(environment []string) []string {
 		if key == "TERM" {
 			terminal = value
 		}
-		if slices.Contains([]string{"MEKUGI_BASE_URL", "MEKUGI_RUNTIME_DIR", "TMUX", "TMUX_PANE", "TERM"}, key) {
+		if slices.Contains([]string{"TMUX", "TMUX_PANE", "TERM"}, key) {
 			continue
 		}
 		result = append(result, entry)

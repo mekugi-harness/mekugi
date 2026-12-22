@@ -267,7 +267,7 @@ pub(crate) fn spawn_command(
     let cwd = request.cwd.to_abs_path().map_err(io_error)?;
     command.current_dir(cwd.as_path());
     let mut env = request.env;
-    env.retain(|name, _| !codex_protocol::shell_environment::is_non_inheritable_tool_env_var(name));
+    env.retain(|name, _| !codex_protocol::shell_environment::is_non_inheritable_env_var(name));
     command.envs(env);
     command.stdin(stdin);
     // A helper is a known executable: native launch errors must not retry through fork.

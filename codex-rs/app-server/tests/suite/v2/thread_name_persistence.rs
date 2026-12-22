@@ -90,15 +90,17 @@ async fn start_title_aware_mock_server(
 
 async fn start_title_app(
     server: &MockServer,
-    auto_title: Option<&str>,
+    auto_title: Option<bool>,
 ) -> Result<(TempDir, TestAppServer, String)> {
     let home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri()).write(home.path())?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .with_env_overrides(&[("MEKUGI_AUTO_TITLE", auto_title)])
-        .build_initialized()
-        .await?;
+    let mut builder = TestAppServer::builder().with_codex_home(home.path());
+    builder = match auto_title {
+        None => builder.with_default_auto_title(),
+        Some(true) => builder.with_args(&["-c", "features.auto_title=true"]),
+        Some(false) => builder.with_args(&["-c", "features.auto_title=false"]),
+    };
+    let mut app = builder.build_initialized().await?;
     let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
     Ok((home, app, thread.id))
 }
@@ -231,7 +233,7 @@ async fn automatic_title_default_on_persists_structured_name_and_description() -
         Some(r#"{"title":"Repair Search Index","description":"Rebuild corrupted search index entries"}"#),
     )
     .await;
-    // Explicitly unset MEKUGI_AUTO_TITLE to verify default-on behavior.
+    // Omit features.auto_title override to verify default-on behavior.
     let (home, mut app, thread_id) = start_title_app(&server, None).await?;
     run_user_turn(&mut app, &thread_id, "Repair the search index").await?;
 
@@ -295,7 +297,7 @@ async fn automatic_title_opt_out_skips_title_request() -> Result<()> {
         Some(r#"{"title":"Should Not Run","description":"Unused"}"#),
     )
     .await;
-    let (_home, mut app, thread_id) = start_title_app(&server, Some("0")).await?;
+    let (_home, mut app, thread_id) = start_title_app(&server, Some(false)).await?;
     run_user_turn(&mut app, &thread_id, "Run headless check").await?;
 
     let title_count = recorded_bodies(&server)
@@ -351,7 +353,7 @@ async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Re
         Some(r#"{"title":"Worker Pool Memory Leak","description":"Debug memory growth in worker pool"}"#),
     )
     .await;
-    let (_home, mut app, thread_id) = start_title_app(&server, Some("0")).await?;
+    let (_home, mut app, thread_id) = start_title_app(&server, Some(false)).await?;
 
     let set_name_id = app
         .send_thread_set_name_request(ThreadSetNameParams {

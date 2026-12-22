@@ -213,11 +213,14 @@ func fixtureTextResponse(id, answer string) *http.Response {
 func routerFaultCodexEnvironment(t *testing.T) []string {
 	t.Helper()
 	configRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configRoot, "config.toml"), []byte("[features]\nauto_title = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	environment := make([]string, 0, len(os.Environ())+4)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "HOME", "ZDOTDIR", "CODEX_HOME", "XDG_CONFIG_HOME", "BASH_ENV", "TMPDIR", "CODEX_ARG0_PATH_DIR", "MEKUGI_AUTO_TITLE":
+		case "HOME", "ZDOTDIR", "CODEX_HOME", "XDG_CONFIG_HOME", "BASH_ENV", "TMPDIR", "CODEX_ARG0_PATH_DIR":
 			continue
 		case "PATH":
 			entry = "PATH=" + hostFixtureShellPath()
@@ -225,5 +228,5 @@ func routerFaultCodexEnvironment(t *testing.T) []string {
 		environment = append(environment, entry)
 	}
 	// Release builds stage helper executables only outside their temp root.
-	return append(environment, "HOME="+configRoot, "CODEX_HOME="+configRoot, "XDG_CONFIG_HOME="+configRoot, "TMPDIR="+t.TempDir(), "MEKUGI_AUTO_TITLE=0")
+	return append(environment, "HOME="+configRoot, "CODEX_HOME="+configRoot, "XDG_CONFIG_HOME="+configRoot, "TMPDIR="+t.TempDir())
 }

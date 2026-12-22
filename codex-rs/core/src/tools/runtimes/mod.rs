@@ -15,7 +15,7 @@ use crate::shell::Shell;
 use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
 #[cfg(unix)]
 use codex_install_context::InstallContext;
-use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
+use codex_protocol::shell_environment::is_non_inheritable_env_var;
 use codex_utils_absolute_path::AbsolutePathBuf;
 #[cfg(unix)]
 use codex_utils_path_uri::PathUri;
@@ -332,7 +332,7 @@ fn build_override_exports(
         .keys()
         .map(String::as_str)
         .chain(restore_even_when_absent.iter().copied())
-        .filter(|key| !is_non_inheritable_tool_env_var(key))
+        .filter(|key| !is_non_inheritable_env_var(key))
         .filter(|key| is_valid_shell_variable_name(key))
         .collect::<Vec<_>>();
     keys.sort_unstable();

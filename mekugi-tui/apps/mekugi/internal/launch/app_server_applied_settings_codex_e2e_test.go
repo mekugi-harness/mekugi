@@ -106,7 +106,7 @@ func testAppServerAppliedSettingsFreshProcessNativeCodex(t *testing.T, commandRe
 			if first.Reasoning.Effort == conflictingEffort {
 				conflictingEffort = "high"
 			}
-			config := fmt.Sprintf("model = %q\nmodel_reasoning_effort = %q\nservice_tier = %q\n", "gpt-6-astra", conflictingEffort, "flex")
+			config := fmt.Sprintf("model = %q\nmodel_reasoning_effort = %q\nservice_tier = %q\n\n[features]\nauto_title = false\n", "gpt-6-astra", conflictingEffort, "flex")
 			if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}

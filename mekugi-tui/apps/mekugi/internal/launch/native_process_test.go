@@ -28,8 +28,7 @@ import (
 type nativeServerFixture struct {
 	PID        int
 	Terminal   bool
-	ThreadEnv  bool
-	RuntimeEnv bool
+	ThreadEnv bool
 }
 
 func TestNativeSocketPathMatchesConnector(t *testing.T) {
@@ -120,8 +119,7 @@ func runNativeServerFixture() {
 	receipt := nativeServerFixture{
 		PID:        os.Getpid(),
 		Terminal:   term.IsTerminal(int(os.Stdin.Fd())) || term.IsTerminal(int(os.Stdout.Fd())),
-		ThreadEnv:  os.Getenv("CODEX_THREAD_ID") != "",
-		RuntimeEnv: os.Getenv("MEKUGI_RUNTIME_DIR") != "",
+		ThreadEnv: os.Getenv("CODEX_THREAD_ID") != "",
 	}
 	data, err := json.Marshal(receipt)
 	if err != nil {
@@ -188,7 +186,6 @@ func TestNativeServerProcessStartupRaceAndIndependentLifetime(t *testing.T) {
 	t.Setenv("PATH", installNativeAppServerFixtureWrapper(t))
 	t.Setenv("MEKUGI_NATIVE_SERVER_FIXTURE", receipts)
 	t.Setenv("CODEX_THREAD_ID", "borrowed-parent")
-	t.Setenv("MEKUGI_RUNTIME_DIR", filepath.Join(directory, "parent-only"))
 	readReceipts := func() []nativeServerFixture {
 		t.Helper()
 		data, err := os.ReadFile(receipts)
@@ -242,7 +239,7 @@ func TestNativeServerProcessStartupRaceAndIndependentLifetime(t *testing.T) {
 	}
 	cancel()
 	started := readReceipts()
-	if len(started) != 1 || started[0].Terminal || started[0].ThreadEnv || started[0].RuntimeEnv {
+	if len(started) != 1 || started[0].Terminal || started[0].ThreadEnv {
 		t.Fatalf("detached startup ownership: %+v", started)
 	}
 	ready, err := probeNativeAppServer(t.Context(), socket)

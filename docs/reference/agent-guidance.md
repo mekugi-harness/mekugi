@@ -27,8 +27,7 @@
 - Native `ENVIRONMENT_CONTEXT` includes platform/OS version, kernel, user home, a snapshot-reuse
   hint, and a read-only Git snapshot (branch/HEAD, default branch, `core.hooksPath`, bounded
   status, 5 recent commits, unpushed count; excludes account identity/URLs). Reused across
-  continuations and refreshed on reset or workspace change. `MEKUGI_ENVIRONMENT_FACTS=1` signals
-  availability to app-server hooks (stripped from tool shells).
+  continuations and refreshed on reset or workspace change.
 - Usage notices appear at 50/60/70/80/90% of the model window. At 90%, the
   notice asks the agent to checkpoint. Milestones reset after compaction.
 - Before automatic rollover, reaching 95% of either the scoped token limit

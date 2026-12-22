@@ -369,7 +369,8 @@ async fn disconnected_v2_child_lifecycle(
             json!({"id": 2, "method": "thread/start", "params": {
                 "ephemeral": ephemeral,
                 "cwd": home.path(),
-                "family": {"environment": {"CODEX_HOME": home.path(), "MEKUGI_AUTO_TITLE": "0"}}
+                "config": {"features.auto_title": false},
+                "family": {"environment": {"CODEX_HOME": home.path()}}
             }}),
         )
         .await;
@@ -814,7 +815,8 @@ decision = "prompt-user"
             // The gated mock serves parent and child turns, not background title requests.
             json!({"id": 2, "method": "thread/start", "params": {
                 "cwd": home.path(),
-                "family": {"environment": {"CODEX_HOME": home.path(), "MEKUGI_AUTO_TITLE": "0"}}
+                "config": {"features.auto_title": false},
+                "family": {"environment": {"CODEX_HOME": home.path()}}
             }}),
         )
         .await;

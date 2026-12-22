@@ -127,10 +127,6 @@ func TestHeadlessAdmittedOutputFailureAndCancellation(t *testing.T) {
 			if scenario == "output" && !errors.Is(err, failure) || scenario == "cancel" && !errors.Is(err, context.Canceled) {
 				t.Fatalf("lost failure: %v", err)
 			}
-			entries, readErr := os.ReadDir(os.Getenv("MEKUGI_RUNTIME_DIR"))
-			if readErr != nil || len(entries) != 0 {
-				t.Fatalf("runtime resources survived: %v, %v", entries, readErr)
-			}
 			if _, err := os.Stat(filepath.Join(dir, "rpc.joined")); err != nil {
 				t.Fatalf("host cleanup not joined: %v", err)
 			}
@@ -204,7 +200,6 @@ func installHeadlessFixture(t *testing.T) (string, string) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("MEKUGI_RUNTIME_DIR", t.TempDir())
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "' -test.run=^TestAutoWrapProcess$ -- codex \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "mekugi-app-server"), []byte(script), 0700); err != nil {

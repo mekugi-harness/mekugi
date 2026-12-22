@@ -169,7 +169,6 @@ Captures exclude prompts, patches, and credentials.
 - **Frontend commands:** native `mekugi-app-server` (`codex-arg0`) helpers run through stock
   execution. JavaScript plugin loading has been removed; existing plugin files
   are left untouched.
-- **Environment:** router/executor must share paths/runtime directory; `MEKUGI_RUNTIME_DIR`
-  overrides the temporary-directory default. Startup errors print before Codex;
+- **Environment:** Startup errors print before Codex;
   session failures show commentary/stderr. Finish sessions before replacing older
   installations; preserve unrelated settings/authentication.
