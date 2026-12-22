@@ -8243,6 +8243,33 @@
       ],
       "type": "object"
     },
+    "TurnDeliveryStatus": {
+      "enum": [
+        "delivered",
+        "read"
+      ],
+      "type": "string"
+    },
+    "TurnDeliveryUpdatedNotification": {
+      "description": "Ephemeral notification reporting upstream delivery progress for a turn.",
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/TurnDeliveryStatus"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "threadId",
+        "turnId"
+      ],
+      "type": "object"
+    },
     "TurnDiffUpdatedNotification": {
       "description": "Notification that the turn-level unified diff has changed. Contains the latest aggregated diff across all file changes in the turn.",
       "properties": {
@@ -9349,6 +9376,26 @@
         "params"
       ],
       "title": "Hook/completedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "turn/delivery/updated"
+          ],
+          "title": "Turn/delivery/updatedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/TurnDeliveryUpdatedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Turn/delivery/updatedNotification",
       "type": "object"
     },
     {

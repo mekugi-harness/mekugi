@@ -5671,6 +5671,26 @@
           "properties": {
             "method": {
               "enum": [
+                "turn/delivery/updated"
+              ],
+              "title": "Turn/delivery/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/TurnDeliveryUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Turn/delivery/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "turn/diff/updated"
               ],
               "title": "Turn/diff/updatedNotificationMethod",
@@ -30726,6 +30746,35 @@
           "turn"
         ],
         "title": "TurnCompletedNotification",
+        "type": "object"
+      },
+      "TurnDeliveryStatus": {
+        "enum": [
+          "delivered",
+          "read"
+        ],
+        "type": "string"
+      },
+      "TurnDeliveryUpdatedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "Ephemeral notification reporting upstream delivery progress for a turn.",
+        "properties": {
+          "status": {
+            "$ref": "#/definitions/v2/TurnDeliveryStatus"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "threadId",
+          "turnId"
+        ],
+        "title": "TurnDeliveryUpdatedNotification",
         "type": "object"
       },
       "TurnDiffUpdatedNotification": {
