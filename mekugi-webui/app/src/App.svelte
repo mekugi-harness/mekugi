@@ -29,6 +29,24 @@
     return () => media.removeEventListener("change", change);
   });
 
+  // Catch threads created or updated outside this daemon (such as headless runs)
+  // when returning to the tab or periodically while visible.
+  function syncVisibleThreads() {
+    if (document.visibilityState === "visible") void hub.syncThreads(5_000);
+  }
+  $effect(() => {
+    document.addEventListener("visibilitychange", syncVisibleThreads);
+    window.addEventListener("focus", syncVisibleThreads);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void hub.syncThreads(15_000);
+    }, 15_000);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibleThreads);
+      window.removeEventListener("focus", syncVisibleThreads);
+      clearInterval(timer);
+    };
+  });
+
   let settings = $state<{ page?: SettingsPage; focus?: Machine }>();
   let settingsTrigger: HTMLElement | null;
   let switcher = $state(false);

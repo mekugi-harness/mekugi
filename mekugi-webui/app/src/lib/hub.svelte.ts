@@ -252,6 +252,7 @@ export class Machine {
   #unarchiveReads = new Map<string, AbortController>();
   #hasFullList = false;
   #lastUpdatedAt?: number;
+  #lastSyncedAt = 0;
   #openListeners = new Set<(info: InitializeResponse) => void>();
 
   constructor(label: string, endpoint: string, token: string, id = newIdentity()) {
@@ -300,12 +301,12 @@ export class Machine {
     this.#connector.respondError(id, code, message);
   }
 
-  async refreshThreads(): Promise<void> {
+  async refreshThreads(silent = false): Promise<void> {
     this.#threadRefresh?.controller.abort();
     const controller = new AbortController();
     const changes = new Map<string, ListingChange>();
     this.#threadRefresh = { controller, changes };
-    this.refreshing = true;
+    if (!silent) this.refreshing = true;
     try {
       const all = new Map<string, Listed>();
       let cursor: string | undefined;
@@ -355,6 +356,7 @@ export class Machine {
         }
       } while (cursor);
       this.#hasFullList = true;
+      this.#lastSyncedAt = Date.now();
       this.listError = false;
       if (maxUpdatedAt !== undefined) {
         this.#lastUpdatedAt =
@@ -363,7 +365,7 @@ export class Machine {
             : Math.max(this.#lastUpdatedAt, maxUpdatedAt);
       }
     } catch {
-      if (!controller.signal.aborted) this.listError = true;
+      if (!controller.signal.aborted && !silent) this.listError = true;
     } finally {
       this.#finishRefresh(controller);
     }
@@ -384,6 +386,22 @@ export class Machine {
     }
   }
 
+  syncThreads(minIntervalMs = 0): Promise<void> {
+    if (this.connection !== "open" || this.#threadRefresh) return Promise.resolve();
+    if (minIntervalMs > 0 && Date.now() - this.#lastSyncedAt < minIntervalMs) {
+      return Promise.resolve();
+    }
+    if (
+      this.listError ||
+      !this.#hasFullList ||
+      this.#lastUpdatedAt === undefined ||
+      !this.sessions?.length
+    ) {
+      return this.refreshThreads(true);
+    }
+    return this.#syncThreadsIncremental(true);
+  }
+
   #syncThreadsOnOpen(): Promise<void> {
     if (
       this.listError ||
@@ -396,12 +414,12 @@ export class Machine {
     return this.#syncThreadsIncremental();
   }
 
-  async #syncThreadsIncremental(): Promise<void> {
+  async #syncThreadsIncremental(silent = false): Promise<void> {
     this.#threadRefresh?.controller.abort();
     const controller = new AbortController();
     const changes = new Map<string, ListingChange>();
     this.#threadRefresh = { controller, changes };
-    this.refreshing = true;
+    if (!silent) this.refreshing = true;
     const watermark = this.#lastUpdatedAt!;
     const activeIds = (this.sessions ?? [])
       .filter((session) => session.status.running || session.waiting)
@@ -519,12 +537,13 @@ export class Machine {
         next = insertListingInOrder(next, entry);
       }
       this.sessions = next;
+      this.#lastSyncedAt = Date.now();
       this.#lastUpdatedAt =
         this.#lastUpdatedAt === undefined
           ? nextUpdatedAt
           : Math.max(this.#lastUpdatedAt, nextUpdatedAt);
     } catch {
-      if (!controller.signal.aborted) this.listError = true;
+      if (!controller.signal.aborted && !silent) this.listError = true;
     } finally {
       this.#finishRefresh(controller);
     }
@@ -715,6 +734,7 @@ export class Machine {
     this.#unarchiveReads.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
+    this.#lastSyncedAt = 0;
     this.#token = token.trim();
     this.connection = "connecting";
     this.error = undefined;
@@ -726,6 +746,7 @@ export class Machine {
     this.#unarchiveReads.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
+    this.#lastSyncedAt = 0;
     this.#stop?.();
     this.#stopNotifications?.();
     this.#openListeners.clear();
@@ -1147,6 +1168,10 @@ class Hub {
 
   get connectedCount(): number {
     return this.machines.filter((machine) => machine.connection === "open").length;
+  }
+
+  async syncThreads(minIntervalMs = 0): Promise<void> {
+    await Promise.all(this.machines.map((machine) => machine.syncThreads(minIntervalMs)));
   }
 
   threads = $derived.by(() => {

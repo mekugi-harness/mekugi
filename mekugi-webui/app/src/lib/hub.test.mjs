@@ -919,3 +919,62 @@ test("New thread lists profiles, scopes model/list, and createSession forwards p
     machine.close();
   }
 });
+
+test("background syncThreads discovers out-of-band threads silently and respects cooldown", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  try {
+    let rows = [
+      { ...thread("t-2", "Second"), updatedAt: 200 },
+      { ...thread("t-1", "First"), updatedAt: 100 },
+    ];
+    const requests = [];
+    machine.connection = "open";
+    machine.request = async (method, params) => {
+      requests.push({ method, params });
+      if (params?.archived) return { data: [] };
+      return { data: rows };
+    };
+
+    await machine.refreshThreads();
+    assert.deepEqual(
+      machine.sessions.map(({ id }) => id),
+      ["t-2", "t-1"],
+    );
+
+    // Within cooldown window, syncThreads does nothing.
+    const afterInitial = requests.length;
+    await machine.syncThreads(60_000);
+    assert.equal(requests.length, afterInitial);
+
+    // An external process (e.g. headless) writes a newer thread into storage.
+    rows = [{ ...thread("t-3", "Plane fork adoption"), updatedAt: 300 }, ...rows];
+    const syncPromise = machine.syncThreads(0);
+    assert.equal(machine.refreshing, false);
+    await syncPromise;
+    assert.deepEqual(
+      machine.sessions.map(({ id }) => id),
+      ["t-3", "t-2", "t-1"],
+    );
+    assert.equal(machine.listError, false);
+
+    // Transient errors during silent background sync do not mark the list failed.
+    machine.request = async () => {
+      throw new Error("transient poll error");
+    };
+    await machine.syncThreads(0);
+    assert.equal(machine.listError, false);
+    assert.equal(machine.refreshing, false);
+
+    // Skips when disconnected.
+    let called = false;
+    machine.connection = "lost";
+    machine.request = async () => {
+      called = true;
+      return { data: [] };
+    };
+    await machine.syncThreads(0);
+    assert.equal(called, false);
+  } finally {
+    machine.close();
+  }
+});
