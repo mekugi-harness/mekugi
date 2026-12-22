@@ -263,7 +263,7 @@
         aria-label="Favorite models"
         title="Favorites"
         class={[
-          "relative flex size-9 items-center justify-center rounded-control transition-colors",
+          "relative flex size-9 items-center justify-center rounded-control transition-colors max-sm:size-11",
           activeRail === "favorites"
             ? "bg-ui-muted text-ink"
             : "text-muted hover:bg-ui-muted/60 hover:text-ink",
@@ -292,7 +292,7 @@
           aria-label={group.label}
           title={group.label}
           class={[
-            "relative flex size-9 items-center justify-center rounded-control transition-colors",
+            "relative flex size-9 items-center justify-center rounded-control transition-colors max-sm:size-11",
             active ? "bg-ui-muted text-ink" : "text-muted hover:bg-ui-muted/60 hover:text-ink",
           ]}
           onclick={() => selectRail(group.id)}
@@ -338,38 +338,39 @@
               (row.id === current?.id || row.id === current?.model || row.id === model)}
             {@const isFav = favorites.includes(row.favKey)}
             <div
-              role="radio"
-              aria-checked={isSelected}
-              tabindex={disabled ? -1 : 0}
               class={[
-                "group flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-body transition-colors max-sm:min-h-10",
+                "group flex w-full items-center gap-1 rounded-control transition-colors",
                 isSelected
                   ? "bg-ui-muted/80 font-medium text-ink"
                   : "text-ink/90 hover:bg-ui-muted/60",
                 disabled && "pointer-events-none opacity-50",
               ]}
-              onclick={() => pickRow(row)}
-              onkeydown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  pickRow(row);
-                }
-              }}
             >
-              <span class="shrink-0 text-muted">{@render providerIcon(row.kind, 15)}</span>
-              <span class="min-w-0 flex-1 truncate" title={row.label}>{row.label}</span>
-              {#if isSelected}
-                <Check class="size-3.5 shrink-0 text-ink" aria-hidden="true" />
-              {/if}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                {disabled}
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-body max-sm:min-h-11"
+                onclick={() => pickRow(row)}
+              >
+                <span class="shrink-0 text-muted" aria-hidden="true"
+                  >{@render providerIcon(row.kind, 15)}</span
+                >
+                <span class="min-w-0 flex-1 truncate" title={row.label}>{row.label}</span>
+                {#if isSelected}
+                  <Check class="size-3.5 shrink-0 text-ink" aria-hidden="true" />
+                {/if}
+              </button>
               <button
                 type="button"
                 aria-label={isFav ? "Remove " + row.label + " from favorites" : "Star " + row.label}
                 title={isFav ? "Unstar" : "Star"}
                 class={[
-                  "flex size-6 shrink-0 items-center justify-center rounded text-muted transition-opacity hover:text-ink",
+                  "flex size-6 shrink-0 items-center justify-center rounded text-muted transition-opacity hover:text-ink max-sm:size-11",
                   isFav
                     ? "opacity-100 text-warning-ink"
-                    : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                    : "opacity-0 group-hover:opacity-100 focus:opacity-100 max-sm:opacity-100",
                 ]}
                 onclick={(e) => toggleFavorite(row.favKey, e)}
               >
@@ -377,7 +378,7 @@
               </button>
               {#if idx < 9 && !mobile.current}
                 <kbd
-                  class="hidden shrink-0 rounded border border-(--mk-edge) bg-raised px-1 py-0.5 font-mono text-[10px] leading-none text-muted sm:inline-block"
+                  class="mr-2 hidden shrink-0 rounded border border-(--mk-edge) bg-raised px-1 py-0.5 font-mono text-[10px] leading-none text-muted sm:inline-block"
                   >⌘{idx + 1}</kbd
                 >
               {/if}
@@ -387,7 +388,7 @@
           {#if !search.trim() && railRows.length > DEFAULT_VISIBLE_MODELS}
             <button
               type="button"
-              class="mt-0.5 w-full rounded-control px-2.5 py-1.5 text-left text-small text-muted hover:bg-ui-muted/60 hover:text-ink"
+              class="mt-0.5 w-full rounded-control px-2.5 py-1.5 text-left text-small text-muted hover:bg-ui-muted/60 hover:text-ink max-sm:min-h-11"
               onclick={() => (showAll = !showAll)}
             >
               {showAll
@@ -418,7 +419,7 @@
               aria-checked={isSelected}
               {disabled}
               class={[
-                "flex w-full items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-body transition-colors max-sm:min-h-10",
+                "flex w-full items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-body transition-colors max-sm:min-h-11",
                 isSelected
                   ? "bg-ui-muted/80 font-medium text-ink"
                   : "text-ink/90 hover:bg-ui-muted/60",
