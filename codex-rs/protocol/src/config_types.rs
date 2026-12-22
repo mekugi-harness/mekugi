@@ -335,6 +335,27 @@ pub enum Personality {
     Pragmatic,
 }
 
+/// Controls whether models receive full instructions or a stripped, descriptive
+/// runtime prompt.
+/// - `auto` (default): frontier OpenAI models (such as `gpt-6.3-astra`) use the
+///   stripped prompt; less capable OpenAI models and non-OpenAI models keep
+///   their full prompt.
+/// - `stripped`: always use the stripped runtime prompt (useful for frontier
+///   non-OpenAI models or any OpenAI model).
+/// - `full`: always use the full prompt (`instructions_template` for OpenAI,
+///   `prompt.md` for non-OpenAI).
+#[derive(
+    Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Display, JsonSchema, TS, Default,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum InstructionsMode {
+    #[default]
+    Auto,
+    Stripped,
+    Full,
+}
+
 /// Controls the effective multi-agent delegation instructions for a turn. `custom` means the
 /// configured mode hint defines the policy instead of a built-in policy.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Display, JsonSchema, TS, Default)]

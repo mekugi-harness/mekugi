@@ -111,6 +111,7 @@ use codex_protocol::MemoryVersion;
 use codex_protocol::config_types::AltScreenMode;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ForcedLoginMethod;
+use codex_protocol::config_types::InstructionsMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -685,6 +686,9 @@ pub struct Config {
 
     /// Origin of the configured base instructions when supplied by another session or lockfile.
     pub base_instructions_provenance: Option<BaseInstructionsProvenance>,
+
+    /// Controls whether models use full or stripped base instructions.
+    pub instructions_mode: InstructionsMode,
 
     /// Developer instructions override injected as a separate message.
     pub developer_instructions: Option<String>,
@@ -1812,6 +1816,7 @@ impl Config {
                     Some(BaseInstructionsProvenance::Model { .. })
                 )
             }),
+            instructions_mode: self.instructions_mode,
             personality: self.personality,
             model_catalog: self.model_catalog.clone(),
         }
@@ -4617,6 +4622,7 @@ impl Config {
             notify: cfg.notify,
             base_instructions,
             base_instructions_provenance,
+            instructions_mode: cfg.instructions_mode.unwrap_or_default(),
             personality,
             developer_instructions,
             compact_prompt,

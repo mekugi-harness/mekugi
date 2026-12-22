@@ -263,3 +263,75 @@ fn non_gpt_fallback_model_advertises_send_message_to_user_async_without_commenta
         );
     }
 }
+
+#[test]
+fn instructions_mode_strips_frontier_openai_by_default_and_allows_non_openai_choice() {
+    use codex_protocol::config_types::InstructionsMode;
+    use codex_protocol::openai_models::ModelsResponse;
+
+    let response: ModelsResponse =
+        serde_json::from_str(include_str!("../models.json")).expect("bundled models.json");
+    let astra = response
+        .models
+        .iter()
+        .find(|model| model.slug == "gpt-6.3-astra")
+        .expect("gpt-6.3-astra in bundled models.json")
+        .clone();
+    let sol = response
+        .models
+        .iter()
+        .find(|model| model.slug == "gpt-6.2-sol")
+        .expect("gpt-6.2-sol in bundled models.json")
+        .clone();
+    let non_openai = model_info_from_slug("gemini-4-neon-task");
+
+    // Auto strips frontier OpenAI (gpt-6.3-astra) but keeps full for lower-tier & non-OpenAI.
+    let auto_cfg = ModelsManagerConfig::default();
+    assert_eq!(
+        render_model_instructions(&with_config_overrides(astra.clone(), &auto_cfg)),
+        STRIPPED_BASE_INSTRUCTIONS
+    );
+    assert_ne!(
+        render_model_instructions(&with_config_overrides(sol.clone(), &auto_cfg)),
+        STRIPPED_BASE_INSTRUCTIONS
+    );
+    assert_eq!(
+        render_model_instructions(&with_config_overrides(non_openai.clone(), &auto_cfg)),
+        BASE_INSTRUCTIONS
+    );
+
+    // Explicit Full restores full catalog instructions for gpt-6.3-astra.
+    let full_cfg = ModelsManagerConfig {
+        instructions_mode: InstructionsMode::Full,
+        ..Default::default()
+    };
+    assert_ne!(
+        render_model_instructions(&with_config_overrides(astra.clone(), &full_cfg)),
+        STRIPPED_BASE_INSTRUCTIONS
+    );
+
+    // Explicit Stripped gives non-OpenAI and lower-tier OpenAI models the stripped prompt.
+    let stripped_cfg = ModelsManagerConfig {
+        instructions_mode: InstructionsMode::Stripped,
+        ..Default::default()
+    };
+    assert_eq!(
+        render_model_instructions(&with_config_overrides(non_openai, &stripped_cfg)),
+        STRIPPED_BASE_INSTRUCTIONS
+    );
+    assert_eq!(
+        render_model_instructions(&with_config_overrides(sol, &stripped_cfg)),
+        STRIPPED_BASE_INSTRUCTIONS
+    );
+
+    // Explicit base_instructions always takes precedence over instructions_mode.
+    let custom_cfg = ModelsManagerConfig {
+        base_instructions: Some("Custom literal prompt.".to_string()),
+        instructions_mode: InstructionsMode::Stripped,
+        ..Default::default()
+    };
+    assert_eq!(
+        render_model_instructions(&with_config_overrides(astra, &custom_cfg)),
+        "Custom literal prompt."
+    );
+}

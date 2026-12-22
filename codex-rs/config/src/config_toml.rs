@@ -41,6 +41,7 @@ use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ForcedLoginMethod;
+use codex_protocol::config_types::InstructionsMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SandboxMode;
@@ -276,6 +277,8 @@ pub struct ConfigToml {
     /// DISCOURAGED from using this field, as deviating from the instructions
     /// sanctioned by Codex will likely degrade model performance.
     pub model_instructions_file: Option<AbsolutePathBuf>,
+    /// Controls whether models use full or stripped base instructions (`auto`, `stripped`, `full`).
+    pub instructions_mode: Option<InstructionsMode>,
 
     /// Compact prompt used for history compaction.
     pub compact_prompt: Option<String>,

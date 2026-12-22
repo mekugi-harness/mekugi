@@ -1,3 +1,4 @@
+use codex_protocol::config_types::InstructionsMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::openai_models::ModelsResponse;
 
@@ -7,6 +8,7 @@ pub struct ModelsManagerConfig {
     pub model_auto_compact_token_limit: Option<i64>,
     pub tool_output_token_limit: Option<usize>,
     pub base_instructions: Option<String>,
+    pub instructions_mode: InstructionsMode,
     /// Accepted for compatibility; does not alter model instructions.
     pub personality: Option<Personality>,
     pub model_catalog: Option<ModelsResponse>,

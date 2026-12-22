@@ -1,3 +1,4 @@
+use codex_protocol::config_types::InstructionsMode;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ModelInfo;
@@ -12,6 +13,12 @@ use crate::config::ModelsManagerConfig;
 use codex_utils_output_truncation::approx_bytes_for_tokens;
 
 pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
+pub const STRIPPED_BASE_INSTRUCTIONS: &str = include_str!("../prompt_stripped.md");
+
+/// Frontier models that default to stripped runtime instructions under `InstructionsMode::Auto`.
+pub fn is_frontier_stripped_default(slug: &str) -> bool {
+    slug.starts_with("gpt-6") && slug.contains("astra")
+}
 
 pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
     if let Some(context_window) = config.model_context_window {
@@ -43,6 +50,16 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
     if let Some(base_instructions) = &config.base_instructions {
         let model_messages = model.model_messages.get_or_insert_default();
         model_messages.instructions_template = Some(base_instructions.clone());
+    } else {
+        let use_stripped = match config.instructions_mode {
+            InstructionsMode::Stripped => true,
+            InstructionsMode::Full => false,
+            InstructionsMode::Auto => is_frontier_stripped_default(&model.slug),
+        };
+        if use_stripped {
+            let model_messages = model.model_messages.get_or_insert_default();
+            model_messages.instructions_template = Some(STRIPPED_BASE_INSTRUCTIONS.to_string());
+        }
     }
 
     model

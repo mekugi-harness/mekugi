@@ -9,6 +9,7 @@ use codex_models_manager::ModelsManagerConfig;
 use codex_models_manager::manager::ModelsManager;
 use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ApprovalsReviewer;
+use codex_protocol::config_types::InstructionsMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -172,6 +173,7 @@ pub(crate) struct ModelInfoOverrides {
     pub(crate) auto_compact_token_limit: Option<i64>,
     pub(crate) tool_output_token_limit: Option<usize>,
     pub(crate) base_instructions: Option<String>,
+    pub(crate) instructions_mode: InstructionsMode,
 }
 
 impl From<ModelsManagerConfig> for ModelInfoOverrides {
@@ -181,6 +183,7 @@ impl From<ModelsManagerConfig> for ModelInfoOverrides {
             auto_compact_token_limit: config.model_auto_compact_token_limit,
             tool_output_token_limit: config.tool_output_token_limit,
             base_instructions: config.base_instructions,
+            instructions_mode: config.instructions_mode,
         }
     }
 }
@@ -195,6 +198,7 @@ impl ModelInfoOverrides {
             model_auto_compact_token_limit: self.auto_compact_token_limit,
             tool_output_token_limit: self.tool_output_token_limit,
             base_instructions: self.base_instructions.clone(),
+            instructions_mode: self.instructions_mode,
             personality,
             // The models manager already owns its catalog.
             model_catalog: None,
