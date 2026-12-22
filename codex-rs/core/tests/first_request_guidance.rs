@@ -448,3 +448,62 @@ async fn non_openai_first_request_on_request_auto_review_snapshot() -> Result<()
     insta::assert_snapshot!("non_openai_first_request_on_request_auto_review", snapshot);
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gpt_6_3_astra_first_request_uses_stripped_instructions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(&server, vec![sse_completed("first-response")]).await;
+    let model_catalog = bundled_models_response()?;
+    let test = test_codex()
+        .with_model("gpt-6.3-astra")
+        .with_config(move |config| {
+            config.model_catalog = Some(model_catalog);
+        })
+        .build(&server)
+        .await?;
+    test.submit_turn("Inspect the available tools.").await?;
+
+    let instructions = mock.single_request().instructions_text();
+    assert_eq!(
+        instructions,
+        codex_models_manager::model_info::STRIPPED_BASE_INSTRUCTIONS
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_openai_first_request_stripped_mode_uses_stripped_instructions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(&server, vec![sse_completed("first-response")]).await;
+    let mut provider = built_in_model_providers(/*openai_base_url*/ None)["openai"].clone();
+    provider.name = "custom-3p".to_string();
+    provider.base_url = Some(format!("{}/v1", server.uri()));
+    provider.requires_openai_auth = false;
+    provider.supports_websockets = false;
+    let test = test_codex()
+        .with_model("gemini-4-neon-task")
+        .with_config(move |config| {
+            config.model_provider_id = provider.name.clone();
+            config.model_provider = provider;
+            config.model_catalog = None;
+            config.instructions_mode = codex_protocol::config_types::InstructionsMode::Stripped;
+        })
+        .build(&server)
+        .await?;
+    test.submit_text_turn("Inspect the available tools.")
+        .await?;
+
+    let body = mock.single_request().body_json();
+    let rendered = serde_json::to_string(&body)?;
+    assert!(
+        rendered.contains("# Workspace and `AGENTS.md`"),
+        "stripped non-OpenAI request should include stripped base instructions"
+    );
+    assert!(
+        !rendered.contains("materially different designs"),
+        "stripped non-OpenAI request should omit full prompt.md prose"
+    );
+    Ok(())
+}

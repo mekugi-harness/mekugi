@@ -23,58 +23,29 @@ expression: snapshot
 
 ## tools[0]: custom/exec
 Run JavaScript code to orchestrate/compose tool calls
-- Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
-  runs as an async module in a fresh V8 isolate without Node, network access
-  or console. Unawaited promises are discarded on completion.
-- No `process` global; use `String.raw` for scripts and argv/stdin for data.
-- Call nested tools by their normalized names on `tools`, e.g.
-  `await tools.exec_command(...)`. Their declarations give argument and result
-  types.
-- Locate relevant symbols before reading bodies; read the ranges needed for
-  the next decision. Batch those reads, not every file a search matched.
-  Group related edits, then run the full check. Repeat it only for changes
-  it can catch.
-- Batch short independent shell commands in one shell call with `;` or newlines.
-  Chain shell prerequisites with `&&` up to the next decision.
-- Use `await Promise.allSettled(...)` for independent short operations needing
-  separate nested tool calls, including non-shell tools or shell calls with
-  different execution settings or lifecycles.
-- Give each test or long-running job its own shell call, cell and continuation
-  waits so it can be cancelled independently.
-- You may optionally start the tool input with a first-line pragma like
-  `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}`.
-  These limit the cell wait (default 30000 ms) and
-  direct output (default 10000 tokens), not the nested tools.
-- Shell waits pause the cell timer. Large commands return a tail,
-  `total_lines` and `log_path` for `rg` and `mcat`. Keep stdout and stderr
-  attached so the runtime can capture them.
-- In JS, select needed fields, lines, or diff hunks before printing large
-  results; print each shell result once with its exit code or running session
-  ID, and fit total output within the cell budget. Keep short commands inline;
-  edit and run substantial reusable scripts in `SESSION_TMP` in one call.
-- Summarize or interpret visible command output without copying it into the
-  reply unless the user asks for it there.
-- To cite a run, print its `ret.event_call_id` with the tool result and link to
-  `[output](mekugi:run/<id>)`, optionally adding `#L12` or `#L12-L18`.
-  Cite lines only when you know their positions in the full run output.
+- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
+- Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
+- Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
+- Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
+- Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: 30000 ms cell wait, 10000 output tokens; shell waits pause the cell timer).
+- Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
+- Cite a run via `ret.event_call_id` as `[output](mekugi:run/<id>)` (optional `#L12` or `#L12-L18` when full-output line numbers are known).
 
 - Global helpers:
-- `exit()`: Immediately ends the current script successfully (like an early return from the top level).
-- `text(value: string | number | boolean | undefined | null)`: Appends a text item. Non-string values are stringified with `JSON.stringify(...)` when possible.
-- `image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Appends an image item. `image_url` should be a base64-encoded `data:` URL. To forward an MCP tool image, pass an individual `ImageContent` block from `result.content`, for example `image(result.content[0])`. MCP image blocks may request detail with `_meta: { "codex/imageDetail": "original" }`. When provided, the second `detail` argument overrides any detail embedded in the first argument.
-- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Appends an audio item. `audio_url` should be a base64-encoded `data:` URL. To forward an MCP tool audio block, pass an individual `AudioContent` block from `result.content`, for example `audio(result.content[0])`.
-- `generatedImage(result: { image_url: string; output_hint?: string })`: Appends an image-generation result and its optional output hint. HTTP(S) URLs are not supported.
+- `exit()`: End the script immediately.
+- `text(value)`: Append a text item (non-strings use `JSON.stringify`).
+- `image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`).
+- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
+- `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
 - `figure(spec)`: diagrams, charts, timelines, tables, cards, status, PRs, reports. Prefer over Mermaid/ASCII/Markdown for visuals, comparisons, plans; call `text(figure.help())` first.
-- `store(key: string, value: any)`: stores a serializable value under a string key for later `exec` calls in the same session.
-- `load(key: string)`: returns the stored value for a string key, or `undefined` if it is missing.
-- `notify(value: string | number | boolean | undefined | null)`: immediately injects an extra `custom_tool_call_output` for the current `exec` call. Values are stringified like `text(...)`.
-- `setTimeout(callback: () => void, delayMs?: number)`: schedules a callback to run later and returns a timeout id. Pending timeouts do not keep `exec` alive by themselves; await an explicit promise if you need to wait for one.
-- `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
+- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
+- `notify(value)`: Inject an extra output item mid-call.
+- `setTimeout(callback: () => void, delayMs?: number)` / `clearTimeout(timeoutId?: number)`: Schedule or cancel a timer (await a promise to keep `exec` alive).
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
-- `yield_control()`: yields the accumulated output to the model immediately while the script keeps running.
+- `yield_control()`: Yield accumulated output immediately while the script continues.
 
 ### `fs`
-Use global `fs` instead of shell/Python for edits you author and for removals instead of shell `rm -f`/`rm -rf` (Node.js `fs/promises` semantics, relative to turn cwd):
+Use global `fs` instead of shell/Python for edits you author and for removals instead of shell `rm -f`/`rm -rf` (Node.js `fs/promises` semantics, relative to turn cwd). `fs.readFile` is for loading content to edit/write, not for general file reading (use `mfinspect`/`mcat`/`rg`):
 `readFile(path, "utf8" | "base64" | { encoding: "utf8" | "base64" })`, `writeFile(path, data: string | Uint8Array, "utf8" | "base64" | { encoding?, flag?: "w" | "wx", mode? }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive?, mode? }?)`, `chmod(path, mode)`.
 `await utils.updateJson(path, updater)` reads JSON and writes the callback’s returned value through `fs`.
 Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
@@ -90,30 +61,12 @@ Runs to exit or hands off once. Background completion includes output or a tail 
 
 ### Session shell helpers
 
-These are shell commands on PATH. Use ordinary pipes. Options apply only to
-commands whose usage lists them. When tool or command output is truncated, the
-omitted portion is saved to `$SESSION_TMP/truncated_output/{id}` using the ID
-shown in the truncation notice (read with `mcat`).
-
-#### `mfinspect`
-
-Outline source structure as START-END KIND NAME. Use `mfinspect [--json] PATH ...` before reading specific ranges. Output and errors are per file.
-
-#### `mcat`
-
-Read UTF-8 files or inclusive line ranges. Use `mcat [--number] PATH [START:END ...] ...`, e.g. `mcat src/main.rs 100:150`. Batch up to 16 reads. `-n N` limits rows per read; `--tail` selects the last N (default 10).
-
-#### `msymbol`
-
-Resolve definitions and references with `msymbol [--workspace ROOT] (def|refs) PATH [LINE] SYMBOL [N] ...`. Supply LINE for locals or ambiguous names; N chooses a token occurrence. Batch independent lookups. Rust analysis is offline and can report incomplete coverage.
-
-#### `mrun`
-
-Keep a bounded window from one foreground command: `mrun (-n N|--max-tokens N) [--head|--tail] [--] COMMAND [ARG...]`. The default is the tail. Data outside the window is discarded, not recoverable. Use native waits for background or interactive commands.
-
-#### `mchanges`
-
-Review retained edits, not Git. Tracked shell edits can have IDs after the command exits. Use `mchanges --list` to find your IDs or `mchanges ID[..ID] ... [PATH ...]` for a composed diff. Handoffs need explicit IDs or same-agent ranges and scope. `--summary` shows file statuses; `--history` shows individual attempts. `mchanges revert|apply ID ...` preserves unrelated edits and reports conflicts.
+Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cmd> --help` for usage). Truncated output is saved to `$SESSION_TMP/truncated_output/{id}` (read with `mcat`).
+- `mfinspect [--json] PATH ...`: outline source as `START-END KIND NAME` before reading ranges (per-file output/errors).
+- `mcat [--number] [-n N] [--tail] PATH [START:END ...] ...`: read UTF-8 files or inclusive line ranges (e.g. `mcat src/main.rs 100:150`; batch up to 16; `-n N` caps rows; `--tail` reads last N, default 10).
+- `msymbol [--workspace ROOT] (def|refs) PATH [LINE] SYMBOL [N] ...`: resolve defs/refs (`LINE` for locals/ambiguous, `N` for occurrence; batchable; Rust analysis is offline and may be incomplete).
+- `mrun (-n N|--max-tokens N) [--head|--tail] [--] CMD [ARG...]`: keep a bounded foreground window (default tail; discarded output is unrecoverable; use native waits for background/interactive).
+- `mchanges` (retained edits, not Git; tracked shell edits get IDs on exit): `--list`, `ID[..ID] ... [PATH ...]` (composed diff; `--summary` statuses, `--history` attempts; handoffs need explicit IDs/same-agent ranges), `revert|apply ID ...` (preserves unrelated edits, reports conflicts).
 
 ### Source references
 
@@ -145,30 +98,23 @@ declare const tools: { exec_command(args: {
   // Working directory for the command. Defaults to the turn cwd.
   workdir?: string;
 }): Promise<{
-  // Chunk identifier included when the response reports one.
   chunk_id?: string;
-  // Stable command run ID.
+  // Run ID for mekugi:run/<id>.
   event_call_id?: string;
-  // Exit code of a completed command.
   exit_code?: number;
   handoff_reason?: "requested" | "foreground_wait_elapsed";
   log_error?: string;
-  // Full normalized command log for rg and mcat.
+  // Full log for rg/mcat.
   log_path?: string;
-  // Approximate token count before output truncation.
   original_token_count: number;
-  // Command output or its bounded tail.
   output: string;
-  // Approximate tokens in output.
   returned_token_count: number;
-  // Shell session ID for wait_command or write_stdin.
+  // Session ID for wait_command/write_stdin.
   session_id?: number;
   status: "completed" | "backgrounded" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
-  // True if the output limit cut the stream.
   truncated: boolean;
-  // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
 ```
@@ -213,29 +159,22 @@ declare const tools: { wait_command(args: {
   // Default any.
   wait_mode?: "any" | "all";
 }): Promise<{ results: Array<{
-  // Chunk identifier included when the response reports one.
   chunk_id?: string;
-  // Stable command run ID.
+  // Run ID for mekugi:run/<id>.
   event_call_id?: string;
-  // Exit code of a completed command.
   exit_code?: number;
   log_error?: string;
-  // Full normalized command log for rg and mcat.
+  // Full log for rg/mcat.
   log_path?: string;
-  // Approximate token count before output truncation.
   original_token_count: number;
-  // Command output or its bounded tail.
   output: string;
-  // Approximate tokens in output.
   returned_token_count: number;
-  // Shell session ID for wait_command or write_stdin.
+  // Session ID for wait_command/write_stdin.
   session_id?: number;
   status: "completed";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
-  // True if the output limit cut the stream.
   truncated: boolean;
-  // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; }>; };
 ```
@@ -253,29 +192,22 @@ declare const tools: { write_stdin(args: {
   // Identifier of the running unified exec session.
   session_id: number;
 }): Promise<{
-  // Chunk identifier included when the response reports one.
   chunk_id?: string;
-  // Stable command run ID.
+  // Run ID for mekugi:run/<id>.
   event_call_id?: string;
-  // Exit code of a completed command.
   exit_code?: number;
   log_error?: string;
-  // Full normalized command log for rg and mcat.
+  // Full log for rg/mcat.
   log_path?: string;
-  // Approximate token count before output truncation.
   original_token_count: number;
-  // Command output or its bounded tail.
   output: string;
-  // Approximate tokens in output.
   returned_token_count: number;
-  // Shell session ID for wait_command or write_stdin.
+  // Session ID for wait_command/write_stdin.
   session_id?: number;
   status: "completed" | "interactive";
   termination_reason?: "timeout" | "cancelled" | "failed";
   total_lines?: number;
-  // True if the output limit cut the stream.
   truncated: boolean;
-  // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
 ```
@@ -346,7 +278,7 @@ Ask the user questions without waiting or ending the turn. Returns runtime IDs. 
               "type": "string"
             },
             "options": {
-              "description": "Suggested choices in original order. The UI adds Other; omit options for free text only.",
+              "description": "Choices in order (UI adds Other); omit for free text.",
               "items": {
                 "additionalProperties": false,
                 "properties": {
@@ -359,17 +291,17 @@ Ask the user questions without waiting or ending the turn. Returns runtime IDs. 
                     "type": "string"
                   },
                   "preview": {
-                    "description": "Inline plain text or Markdown preview shown in the picker; no HTML. Use for appearance or interaction choices to show the same concrete example under each option. Mutually exclusive with preview_figure.",
+                    "description": "Plain text or Markdown picker preview (no HTML) for appearance or interaction choices, showing the same concrete example under each option. Exclusive with preview_figure.",
                     "type": "string"
                   },
                   "preview_figure": {
                     "additionalProperties": true,
-                    "description": "Structured figure object shown in the picker (same schema as Code Mode figure(...); call text(figure.help()) first). Leaf figures only (no report); mutually exclusive with preview.",
+                    "description": "Leaf Code Mode figure object (no report; call text(figure.help()) first). Exclusive with preview.",
                     "properties": {},
                     "type": "object"
                   },
                   "recommended": {
-                    "description": "Mark at most one option recommended. Preserve option order; do not alter labels.",
+                    "description": "At most one per question; preserves option order.",
                     "type": "boolean"
                   }
                 },
@@ -537,37 +469,9 @@ Current context window id: <UUID 1>
 ## input[3]: message role=developer
 
 ### content[0] (input_text)
-<multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-At the start of your turn, you are the active agent. Your final answer goes to the user.
-All agents in the team have access to the same set of tools.
-
-You can use `spawn_agent` to create a new agent (`fork_turns="none"` by default starts fresh; `"all"` inherits parent history), `followup_task` to give an existing agent a new task and trigger a turn, and `send_message` to pass a message to a running agent without triggering a turn.
-Child agents can also spawn their own sub-agents.
-
-Incoming agent messages arrive in the form:
-```
-Message Type: MESSAGE | FINAL_ANSWER
-Task name: <recipient>
-Sender: <author>
-Payload:
-<payload text>
-```
-
-Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept overrides. Only set `model` or `reasoning_effort` when explicitly requested by the user, applicable `AGENTS.md` instructions, or skill instructions; leave `fork_turns` omitted or `"none"` when doing so.</multi_agent_role>
-
-## input[4]: message role=developer
-
-### content[0] (input_text)
 <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>
 
-## input[5]: message role=user
+## input[4]: message role=user
 
 ### content[0] (input_text)
 # AGENTS.md instructions for <CWD>
@@ -586,7 +490,7 @@ Fixture project instructions.
   <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><file_system type="unrestricted" /></permission_profile></filesystem>
 </environment_context>
 
-## input[6]: message role=user
+## input[5]: message role=user
 
 ### content[0] (input_text)
 Inspect the available tools.
