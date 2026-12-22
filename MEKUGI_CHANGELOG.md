@@ -489,7 +489,9 @@ git diff rust-v0.173.0 HEAD
   `config.toml` / `openai` fallback when unmatched) and is admitted on
   remote-human connections; `model/list` and `thread/start` accept an
   optional `profile` field to scope model discovery and new thread
-  configuration to that profile.
+  configuration to that profile, and cold `thread/resume` without an explicit
+  `family` resolves a matching `$CODEX_HOME/<profile>.config.toml` when the
+  thread's persisted provider is not in base `config.toml`.
 - Background-terminal listings include the command's turn ID. Callers can
   resolve retained output in that turn and pass the turn and item IDs to stop
   so a stale action cannot terminate a replacement using the same process ID.

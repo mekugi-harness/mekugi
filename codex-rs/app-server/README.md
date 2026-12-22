@@ -155,6 +155,9 @@ Call `profile/list` to discover profiles in `$CODEX_HOME/*.config.toml`.
 Each entry includes `id`, `providerId`, `baseUrl` and `isDefault`. A null
 `id` selects the base configuration. Pass the selected ID as `profile` to
 both `model/list` and `thread/start` to use the same profile for both calls.
+Cold `thread/resume` without `family` automatically resolves a matching
+`$CODEX_HOME/<profile>.config.toml` when the thread's saved provider is only
+defined in a profile.
 `model/list` rejects a profile combined with `threadId` or `modelProvider`.
 `thread/start` rejects a profile combined with `family.profile`.
 

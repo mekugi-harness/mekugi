@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use app_test_support::TestAppServer;
+use app_test_support::create_final_assistant_message_sse_response;
+use app_test_support::create_mock_responses_server_sequence_unchecked;
 use codex_app_server_protocol::JSONRPCResponse;
 use codex_app_server_protocol::ModelListParams;
 use codex_app_server_protocol::ModelListResponse;
@@ -9,8 +11,16 @@ use codex_app_server_protocol::ProfileListParams;
 use codex_app_server_protocol::ProfileListResponse;
 use codex_app_server_protocol::ProfileSummary;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ThreadResumeParams;
+use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::ThreadUnsubscribeParams;
+use codex_app_server_protocol::ThreadUnsubscribeResponse;
+use codex_app_server_protocol::ThreadUnsubscribeStatus;
+use codex_app_server_protocol::TurnStartParams;
+use codex_app_server_protocol::TurnStartResponse;
+use codex_app_server_protocol::UserInput as V2UserInput;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
@@ -262,5 +272,200 @@ async fn model_list_and_thread_start_scope_to_profile() -> Result<()> {
     let models: ModelListResponse = serde_json::from_value(response.result)?;
     assert_eq!(models.data.len(), 2);
     assert!(models.data.iter().all(|model| !model.is_default));
+    Ok(())
+}
+
+async fn unsubscribe_and_wait_closed(mcp: &mut TestAppServer, thread_id: &str) -> Result<()> {
+    let unsub_id = mcp
+        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+            thread_id: thread_id.to_owned(),
+        })
+        .await?;
+    let unsub_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(unsub_id)),
+    )
+    .await??;
+    let unsub: ThreadUnsubscribeResponse = serde_json::from_value(unsub_resp.result)?;
+    assert_eq!(unsub.status, ThreadUnsubscribeStatus::Unsubscribed);
+    timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_notification_message("thread/closed"),
+    )
+    .await??;
+    Ok(())
+}
+
+async fn run_completed_turn(mcp: &mut TestAppServer, thread_id: &str) -> Result<()> {
+    let turn_id = mcp
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread_id.to_owned(),
+            input: vec![V2UserInput::Text {
+                text: "hello".to_owned(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    let turn_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
+    )
+    .await??;
+    let TurnStartResponse { turn } = serde_json::from_value(turn_resp.result)?;
+    assert!(!turn.id.is_empty());
+    timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cold_resume_resolves_server_profile_for_unconfigured_provider() -> Result<()> {
+    let server = create_mock_responses_server_sequence_unchecked(vec![
+        create_final_assistant_message_sse_response("first")?,
+        create_final_assistant_message_sse_response("second")?,
+        create_final_assistant_message_sse_response("third")?,
+    ])
+    .await;
+    let server_uri = server.uri();
+    let codex_home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    std::fs::write(
+        codex_home.path().join("config.toml"),
+        "thread_unload_delay_secs = 0\n",
+    )?;
+    std::fs::write(
+        codex_home.path().join("custom.config.toml"),
+        format!(
+            r#"model = "profile-default"
+model_provider = "custom"
+
+[model_providers.custom]
+name = "Custom Provider"
+base_url = "{server_uri}"
+wire_api = "responses"
+requires_openai_auth = false
+"#
+        ),
+    )?;
+    std::fs::write(
+        codex_home.path().join("alias-profile.config.toml"),
+        format!(
+            r#"model = "alias-default"
+model_provider = "aliased"
+
+[model_providers.aliased]
+name = "Aliased Provider"
+base_url = "{server_uri}"
+wire_api = "responses"
+requires_openai_auth = false
+"#
+        ),
+    )?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    // 1. Exact <provider>.config.toml match survives unload + cold resume without family,
+    //    preserving an explicit model override over the profile default and allowing follow-up turns.
+    let start_id = mcp
+        .send_thread_start_request(ThreadStartParams {
+            profile: Some("custom".to_owned()),
+            model: Some("custom-override".to_owned()),
+            cwd: Some(workspace.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let start_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(start_id)),
+    )
+    .await??;
+    let started: ThreadStartResponse = serde_json::from_value(start_resp.result)?;
+    assert_eq!(started.model_provider, "custom");
+    assert_eq!(started.model, "custom-override");
+    run_completed_turn(&mut mcp, &started.thread.id).await?;
+
+    unsubscribe_and_wait_closed(&mut mcp, &started.thread.id).await?;
+
+    let resume_id = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: started.thread.id.clone(),
+            ..Default::default()
+        })
+        .await?;
+    let resume_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(resume_id)),
+    )
+    .await??;
+    let resumed: ThreadResumeResponse = serde_json::from_value(resume_resp.result)?;
+    assert_eq!(resumed.model_provider, "custom");
+    assert_eq!(resumed.model, "custom-override");
+    run_completed_turn(&mut mcp, &started.thread.id).await?;
+
+    // 2. Profile whose filename differs from its model_provider also cold-resumes.
+    let alias_start_id = mcp
+        .send_thread_start_request(ThreadStartParams {
+            profile: Some("alias-profile".to_owned()),
+            cwd: Some(workspace.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let alias_start_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(alias_start_id)),
+    )
+    .await??;
+    let alias_started: ThreadStartResponse = serde_json::from_value(alias_start_resp.result)?;
+    assert_eq!(alias_started.model_provider, "aliased");
+    run_completed_turn(&mut mcp, &alias_started.thread.id).await?;
+
+    unsubscribe_and_wait_closed(&mut mcp, &alias_started.thread.id).await?;
+
+    let alias_resume_id = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: alias_started.thread.id.clone(),
+            ..Default::default()
+        })
+        .await?;
+    let alias_resume_resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(alias_resume_id)),
+    )
+    .await??;
+    let alias_resumed: ThreadResumeResponse = serde_json::from_value(alias_resume_resp.result)?;
+    assert_eq!(alias_resumed.model_provider, "aliased");
+    assert_eq!(alias_resumed.model, "alias-default");
+
+    // 3. Deleting the profile file causes cold resume to report modelProviderNotConfigured.
+    unsubscribe_and_wait_closed(&mut mcp, &started.thread.id).await?;
+
+    std::fs::remove_file(codex_home.path().join("custom.config.toml"))?;
+    let missing_resume_id = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: started.thread.id,
+            ..Default::default()
+        })
+        .await?;
+    let err = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(missing_resume_id)),
+    )
+    .await??;
+    assert_eq!(err.error.code, -32600);
+    assert_eq!(
+        err.error.data,
+        Some(json!({
+            "type": "modelProviderNotConfigured",
+            "modelProvider": "custom",
+        }))
+    );
     Ok(())
 }

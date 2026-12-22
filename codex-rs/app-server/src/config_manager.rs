@@ -242,6 +242,59 @@ impl ConfigManager {
         .await
     }
 
+    /// Resolve a `$CODEX_HOME/<profile>.config.toml` defining `provider_id`,
+    /// preferring an exact `<provider_id>.config.toml` match, then sorted profile names.
+    #[instrument(level = "trace", skip_all)]
+    async fn admit_server_profile_for_provider(
+        &self,
+        provider_id: &str,
+        request: Option<&HashMap<String, serde_json::Value>>,
+    ) -> std::io::Result<Option<Arc<codex_core::config::ThreadFamily>>> {
+        if provider_id.parse::<ProfileV2Name>().is_ok()
+            && let Ok(config) = Box::pin(self.load_profile_config(provider_id)).await
+            && config.model_provider_id == provider_id
+        {
+            return self
+                .admit_server_profile(provider_id, request)
+                .await
+                .map(Some);
+        }
+
+        let mut candidates = Vec::new();
+        let mut entries = match tokio::fs::read_dir(self.codex_home()).await {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            let Some(profile) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(codex_core::config::CONFIG_PROFILE_V2_SUFFIX))
+                .and_then(|stem| stem.parse::<ProfileV2Name>().ok())
+            else {
+                continue;
+            };
+            if profile.as_str() != provider_id {
+                candidates.push(profile);
+            }
+        }
+        candidates.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        for profile in candidates {
+            let Ok(config) = Box::pin(self.load_profile_config(profile.as_str())).await else {
+                warn!(%profile, "skipping invalid profile");
+                continue;
+            };
+            if config.model_provider_id == provider_id {
+                return self
+                    .admit_server_profile(profile.as_str(), request)
+                    .await
+                    .map(Some);
+            }
+        }
+        Ok(None)
+    }
+
     /// Resolve the same profile for discovery and model listing without starting credentials.
     #[instrument(level = "trace", skip_all)]
     pub(crate) async fn load_profile_config(&self, profile: &str) -> std::io::Result<Config> {
@@ -818,62 +871,94 @@ impl ConfigManager {
         if let Some(saved) = saved_provider {
             typesafe_overrides.model_provider = Some(saved.to_owned());
         }
+        let validate = |config: &codex_config::config_toml::ConfigToml,
+                        _overrides: &ConfigOverrides,
+                        layers: &ConfigLayerStack| {
+            let requested_provider = requested_provider
+                .as_deref()
+                .or(saved_provider)
+                .or(config.model_provider.as_deref())
+                .unwrap_or("openai");
+            // Validate the saved route even when a client sends a provider override.
+            for provider in [
+                saved_provider.unwrap_or(requested_provider),
+                requested_provider,
+            ] {
+                if let Some(required) = layers.required_model_provider()
+                    && required != provider
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        ModelProviderError::ModelProviderPolicyConflict {
+                            model_provider: provider.to_owned(),
+                            required_model_provider: required.to_owned(),
+                        },
+                    ));
+                }
+                if !config.model_providers.contains_key(provider)
+                    && !built_in_model_providers(config.openai_base_url.clone())
+                        .contains_key(provider)
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        ModelProviderError::ModelProviderNotConfigured {
+                            model_provider: provider.to_owned(),
+                        },
+                    ));
+                }
+            }
+            if let Some(saved) = saved_provider
+                && saved != requested_provider
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "Cannot change this thread's model provider from `{saved}` to `{requested_provider}` on resume."
+                    ),
+                ));
+            }
+            Ok(())
+        };
         let cli_overrides = typesafe_overrides.family.as_ref().map_or_else(
             || self.current_cli_overrides(),
             |family| family.flags.clone(),
         );
-        self.load_with_validation(
-            &cli_overrides,
-            request_overrides,
-            typesafe_overrides,
-            cwd,
-            |config, _overrides, layers| {
-                let requested_provider = requested_provider
-                    .as_deref()
-                    .or(saved_provider)
-                    .or(config.model_provider.as_deref())
-                    .unwrap_or("openai");
-                // Validate the saved route even when a client sends a provider override.
-                for provider in [
-                    saved_provider.unwrap_or(requested_provider),
-                    requested_provider,
-                ] {
-                    if let Some(required) = layers.required_model_provider()
-                        && required != provider
-                    {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::PermissionDenied,
-                            ModelProviderError::ModelProviderPolicyConflict {
-                                model_provider: provider.to_owned(),
-                                required_model_provider: required.to_owned(),
-                            },
-                        ));
-                    }
-                    if !config.model_providers.contains_key(provider)
-                        && !built_in_model_providers(config.openai_base_url.clone())
-                            .contains_key(provider)
-                    {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            ModelProviderError::ModelProviderNotConfigured {
-                                model_provider: provider.to_owned(),
-                            },
-                        ));
-                    }
-                }
-                if let Some(saved) = saved_provider
-                    && saved != requested_provider
+        let result = self
+            .load_with_validation(
+                &cli_overrides,
+                request_overrides.clone(),
+                typesafe_overrides.clone(),
+                cwd.clone(),
+                &validate,
+            )
+            .await;
+        let result = match result {
+            Err(err)
+                if typesafe_overrides.family.is_none()
+                    && let Some(saved) = saved_provider
+                    && is_unconfigured_provider(&err, saved) =>
+            {
+                if let Some(family) = self
+                    .admit_server_profile_for_provider(saved, request_overrides.as_ref())
+                    .await?
                 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("Cannot change this thread's model provider from `{saved}` to `{requested_provider}` on resume."),
-                    ));
+                    let cli_overrides = family.flags.clone();
+                    typesafe_overrides.family = Some(family);
+                    self.load_with_validation(
+                        &cli_overrides,
+                        request_overrides,
+                        typesafe_overrides,
+                        cwd,
+                        &validate,
+                    )
+                    .await
+                } else {
+                    Err(err)
                 }
-                Ok(())
-            },
-        )
-        .await
-        .and_then(|config| {
+            }
+            other => other,
+        };
+        result.and_then(|config| {
             config.validate_windows_mxc_requirement()?;
             Ok(config)
         })
@@ -1181,4 +1266,18 @@ pub(crate) fn apply_runtime_feature_enablement(
             );
         }
     }
+}
+
+fn is_unconfigured_provider(err: &std::io::Error, expected: &str) -> bool {
+    err.kind() == std::io::ErrorKind::NotFound
+        && err
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<ModelProviderError>())
+            .is_some_and(|provider_err| {
+                matches!(
+                    provider_err,
+                    ModelProviderError::ModelProviderNotConfigured { model_provider }
+                        if model_provider == expected
+                )
+            })
 }
