@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -42,7 +42,7 @@ Settings:
 
 02:message/developer[2]:
     [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
     [02] <tools>
@@ -76,7 +76,7 @@ Settings:
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -98,8 +98,8 @@ Settings:
     The Notes tool is not installed yet.
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=086b7ce86e10c380):
-        - namespace/functions; hash=2d7525ec730f636e
+12:additional_tools/developer (1; hash=40ba54038d3abc4f):
+        - namespace/functions; hash=258e2bed39ab9e19
           - custom/exec
 13:message/developer[2]:
     [01] <skills_instructions>

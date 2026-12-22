@@ -257,7 +257,7 @@ declare const tools: { exec_command(args: {
   max_output_tokens?: number;
   // Reusable approval prefix for `cmd`, only with `sandbox_permissions: "require_escalated"`; for example ["git", "pull"].
   prefix_rule?: Array<string>;
-  // Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.
+  // Approval override. Defaults to `use_default`; use `require_escalated` only to explicitly request approval.
   sandbox_permissions?: "use_default" | "require_escalated";
   // Shell binary to launch. Defaults to the user's default shell.
   shell?: string;

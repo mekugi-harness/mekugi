@@ -6,8 +6,8 @@ Scenario: Astra loads the explicitly selected env-04 skill, reads Cloud instruct
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=3171ab08f025a2b1):
-        - namespace/functions; hash=8206867a90a16bfd
+00:additional_tools/developer (1; hash=7f10e27eb82b2e6e):
+        - namespace/functions; hash=066e0d8e4b1b55ea
           - custom/exec
           - function/wait
           - function/request_user_input_async
