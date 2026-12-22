@@ -2512,7 +2512,7 @@ await utils.replaceFile("settings", "mode=off", "mode=ma"#;
             .iter()
             .find(|file| file.path == path)
             .expect("captured file");
-        assert_eq!(file.change_ids, [origin.change_id.clone()]);
+        assert_eq!(file.change_ids, std::slice::from_ref(&origin.change_id));
         if path == "settings" {
             assert!(file.unified_diff.contains("-mode=off\n+mode=manual\n"));
         }

@@ -202,7 +202,7 @@ fn project_item(turn_id: &str, item: ThreadItem) -> ThreadListItem {
                 generation_id,
             }
         }
-        _ => return ThreadListItem::Item(item),
+        _ => return ThreadListItem::Item(Box::new(item)),
     };
     ThreadListItem::Deferred {
         item: ThreadItem {

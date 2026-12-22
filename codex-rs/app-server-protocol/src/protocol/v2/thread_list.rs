@@ -55,7 +55,7 @@ pub enum DeferredImageInput {
 #[serde(untagged)]
 #[ts(untagged, export_to = "v2/")]
 pub enum ThreadListItem {
-    Item(ThreadItem),
+    Item(Box<ThreadItem>),
     Deferred {
         #[serde(flatten)]
         item: ThreadItem<DeferredImagePayload>,

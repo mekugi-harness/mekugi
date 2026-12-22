@@ -62,6 +62,10 @@ pub struct CodeModeFigureUsage {
     pub reports: u64,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde passes a reference to skip_serializing_if predicates"
+)]
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }

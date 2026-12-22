@@ -32,10 +32,12 @@ use super::attachment_unavailable_response;
 use super::raster_image_response;
 use super::read_workspace_image_file;
 
+type PendingCaptures = HashMap<(ThreadId, [u8; 32]), watch::Receiver<()>>;
+
 /// Register pending captures before announcing an item. A live preview waits
 /// for publication, but a replay never starts an outbound request.
 pub(crate) struct Captures {
-    pending: Mutex<HashMap<(ThreadId, [u8; 32]), watch::Receiver<()>>>,
+    pending: Mutex<PendingCaptures>,
     slots: Semaphore,
 }
 
