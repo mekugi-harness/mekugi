@@ -106,16 +106,16 @@
       {#if group.label}<Select.GroupHeading>{group.label}</Select.GroupHeading>{/if}
       {#each group.choices as choice (choice.value)}
         <Select.Item value={choice.value} label={choice.label} disabled={choice.disabled}>
-          <span class="flex min-w-0 items-center gap-2">
+          <span class="flex min-w-0 items-center gap-2 leading-snug">
             {#if choice.tone}<Dot tone={choice.tone} size={6} />{/if}
-            <span class="block min-w-0"
+            <span class="block min-w-0 font-medium"
               >{#if path}<Path
                   path={choice.label}
                   title={choice.detail ?? choice.value}
                 />{:else}<span class="block truncate">{choice.label}</span>{/if}</span
             >
           </span>
-          {#if choice.detail}<span class="block truncate text-small text-muted"
+          {#if choice.detail}<span class="mt-0.5 block truncate text-xs leading-snug text-muted/85"
               >{#if path}<Path path={choice.detail} />{:else}{choice.detail}{/if}</span
             >{/if}
         </Select.Item>
@@ -136,7 +136,7 @@
   <Popover.Root bind:open onOpenChange={opened}>
     <Popover.Trigger class={cn(selectTrigger, extra)} data-size="default" {title} {disabled}>
       {@render triggerLabel()}
-      <ChevronDownIcon class="text-muted-foreground size-4 pointer-events-none" />
+      <ChevronDownIcon class="text-muted-foreground size-3.5 opacity-70 pointer-events-none" />
     </Popover.Trigger>
     <Popover.Content
       sideOffset={6}
@@ -145,7 +145,7 @@
       aria-label={label}
       class={cn(
         selectContent,
-        "flex min-w-[min(var(--bits-popover-anchor-width),360px,calc(100vw-16px))] max-h-[min(440px,var(--bits-popover-content-available-height))] origin-(--bits-popover-content-transform-origin) flex-col border-0 p-0",
+        "flex min-w-[min(var(--bits-popover-anchor-width),360px,calc(100vw-16px))] max-h-[min(440px,var(--bits-popover-content-available-height))] origin-(--bits-popover-content-transform-origin) flex-col p-0",
       )}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
@@ -191,7 +191,7 @@
           preventScroll={false}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          <Combobox.Viewport class="min-h-0 overflow-y-auto">
+          <Combobox.Viewport class="min-h-0 overflow-y-auto p-1">
             {@render choices()}
           </Combobox.Viewport>
         </Combobox.ContentStatic>

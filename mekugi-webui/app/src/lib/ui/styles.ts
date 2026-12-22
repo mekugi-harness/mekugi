@@ -6,6 +6,7 @@
 export type Variant =
   | "default"
   | "primary"
+  | "elevated"
   | "warning"
   | "danger"
   | "safe"
@@ -19,6 +20,7 @@ export type Size = "sm" | "md" | "lg";
 export const buttonVariant = {
   default: "outline",
   primary: "default",
+  elevated: "elevated",
   warning: "warning",
   danger: "destructive",
   safe: "safe",
@@ -27,11 +29,10 @@ export const buttonVariant = {
 } as const;
 
 export const input =
-  "min-h-9 w-full min-w-0 rounded-control border border-control bg-surface px-2.5 py-[7px] text-ink transition-colors aria-invalid:border-negative max-sm:min-h-11 max-sm:text-base";
+  "min-h-9 w-full min-w-0 rounded-control border border-control/85 bg-surface px-2.5 py-[7px] text-ink shadow-xs transition-[border-color,box-shadow,background-color] dark:bg-raised/60 dark:border-foreground/12 aria-invalid:border-negative max-sm:min-h-11 max-sm:text-base";
 
 // What floats over the page: menus, popovers, suggestions and toasts.
-export const floating =
-  "rounded-float border border-composer-edge bg-popover text-ink shadow-float";
+export const floating = "surface-popup rounded-xl text-ink";
 
 // A toolbar picker's pill. It shows what is chosen; its popover changes it.
 export const chip =

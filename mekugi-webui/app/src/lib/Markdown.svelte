@@ -189,7 +189,7 @@
   {#if linkError}<span class="ml-2 text-small text-negative" role="alert">{linkError}</span>{/if}
 {:else}
   <div
-    class={["prose", quiet && "text-muted"]}
+    class={["prose", quiet && "text-sm text-muted"]}
     {@attach fences(html)}
     {@attach images(html, itemId, streaming)}
     {@attach candidates(html)}

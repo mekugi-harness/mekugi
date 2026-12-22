@@ -197,7 +197,7 @@
               </button>
               {#if preset}
                 <Button
-                  variant="quiet"
+                  variant="elevated"
                   icon="compose"
                   label={`Edit preset ${index}`}
                   tooltip
@@ -206,7 +206,7 @@
                   onclick={() => edit({ index, preset })}
                 />
                 <Button
-                  variant="quiet"
+                  variant="elevated"
                   shape="icon"
                   label={`Delete preset ${index}`}
                   tooltip

@@ -23,7 +23,7 @@
     {sideOffset}
     {align}
     class={cn(
-      "z-50 w-max min-w-50 max-w-[min(320px,calc(100vw-16px))] max-h-[min(420px,var(--bits-dropdown-menu-content-available-height))] overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none",
+      "surface-popup data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 duration-100 z-50 w-max min-w-44 max-w-[min(320px,calc(100vw-16px))] max-h-[min(420px,var(--bits-dropdown-menu-content-available-height))] overflow-y-auto rounded-xl p-1 text-popover-foreground outline-none",
       className,
     )}
     {...restProps}

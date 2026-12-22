@@ -11,11 +11,9 @@
     sideOffset = 0,
     side = "top",
     children,
-    arrowClasses,
     portalProps,
     ...restProps
   }: TooltipPrimitive.ContentProps & {
-    arrowClasses?: string;
     portalProps?: WithoutChildrenOrChild<ComponentProps<typeof TooltipPortal>>;
   } = $props();
 </script>
@@ -27,25 +25,11 @@
     {sideOffset}
     {side}
     class={cn(
-      "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs z-50 w-fit max-w-xs origin-(--bits-tooltip-content-transform-origin) bg-foreground text-background",
+      "surface-popup data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs leading-snug text-popover-foreground z-50 w-fit max-w-xs origin-(--bits-tooltip-content-transform-origin)",
       className,
     )}
     {...restProps}
   >
     {@render children?.()}
-    <TooltipPrimitive.Arrow>
-      {#snippet child({ props })}
-        <!-- Like Radix: the wrapper takes the popper transforms, only the inner square rotates. -->
-        <div {...props}>
-          <div
-            class={cn(
-              "size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] z-50 translate-y-[calc(-50%_-_2px)] bg-foreground fill-foreground",
-              arrowClasses,
-            )}
-            data-side={props["data-side"]}
-          ></div>
-        </div>
-      {/snippet}
-    </TooltipPrimitive.Arrow>
   </TooltipPrimitive.Content>
 </TooltipPortal>

@@ -136,9 +136,9 @@
                 </span>
               {/if}
               <Button
-                variant="quiet"
+                variant="elevated"
+                shape="round"
                 size="sm"
-                class="max-sm:min-h-11"
                 disabled={semantic.connection !== "open" || stopping.has(processKey(process))}
                 label={`Stop ${process.command}`}
                 icon="stop"
@@ -178,11 +178,11 @@
                   .join("\n") ||
                   "Attachments")}
             </p>
-            <div class="mt-1 flex flex-wrap gap-1">
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
               <Button
                 size="sm"
-                variant="quiet"
-                class="max-sm:min-h-11"
+                variant="elevated"
+                shape="round"
                 {disabled}
                 icon="compose"
                 label="Edit"
@@ -191,8 +191,8 @@
               />
               <Button
                 size="sm"
-                variant="quiet"
-                class="max-sm:min-h-11"
+                variant="elevated"
+                shape="round"
                 {disabled}
                 icon="restart"
                 label="Retry intact"
@@ -201,8 +201,8 @@
               />
               <Button
                 size="sm"
-                variant="quiet"
-                class="max-sm:min-h-11"
+                variant="elevated"
+                shape="round"
                 disabled={semantic.pending > 0}
                 icon="close"
                 label="Discard"
@@ -235,8 +235,8 @@
                 {#if item.kind === "message"}
                   <Button
                     size="sm"
-                    variant="quiet"
-                    class="max-sm:size-11"
+                    variant="elevated"
+                    shape="round"
                     icon="compose"
                     tooltip
                     label={`Edit queued message ${i + 1}`}
@@ -246,8 +246,8 @@
                   />
                   <Button
                     size="sm"
-                    variant="quiet"
-                    class="max-sm:size-11"
+                    variant="elevated"
+                    shape="round"
                     icon="send"
                     tooltip
                     label={`Steer queued message ${i + 1}`}

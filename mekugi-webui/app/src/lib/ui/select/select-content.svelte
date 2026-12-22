@@ -35,7 +35,7 @@
     {...restProps}
   >
     <SelectScrollUpButton />
-    <SelectPrimitive.Viewport class="w-full min-w-0 scroll-my-1">
+    <SelectPrimitive.Viewport class="w-full min-w-0 scroll-my-1 p-1">
       {@render children?.()}
     </SelectPrimitive.Viewport>
     <SelectScrollDownButton />

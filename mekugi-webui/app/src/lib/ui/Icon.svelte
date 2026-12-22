@@ -20,7 +20,7 @@
     down: "M12 5v14M6 13l6 6 6-6",
     left: "M15 6l-6 6 6 6",
     send: "M12 19V5M6 11l6-6 6 6",
-    stop: "M7 7h10v10H7z",
+    stop: "M5 5h14v14H5z",
     sidebar: "M4 5h16v14H4zM9 5v14",
     inspector: "M4 5h16v14H4zM15 5v14",
     close: "M6 6l12 12M18 6L6 18",
@@ -50,14 +50,14 @@
 </script>
 
 <script lang="ts">
-  let { name, size = 16 }: { name: IconName; size?: number } = $props();
+  let { name, size }: { name: IconName; size?: number } = $props();
 </script>
 
 <svg
-  width={size}
-  height={size}
-  style:width={`${size / 16}rem`}
-  style:height={`${size / 16}rem`}
+  width={size ?? 16}
+  height={size ?? 16}
+  style:width={size !== undefined ? `${size / 16}rem` : undefined}
+  style:height={size !== undefined ? `${size / 16}rem` : undefined}
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
