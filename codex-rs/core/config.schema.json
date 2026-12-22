@@ -1405,6 +1405,14 @@
         "include_permissions_instructions": {
           "type": "boolean"
         },
+        "instructions_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/InstructionsMode"
+            }
+          ],
+          "description": "Controls whether models use full or stripped base instructions (`auto`, `stripped`, `full`)."
+        },
         "model": {
           "type": "string"
         },
@@ -2625,6 +2633,15 @@
         }
       },
       "type": "object"
+    },
+    "InstructionsMode": {
+      "description": "Controls whether models receive full instructions or a stripped, descriptive runtime prompt. - `auto` (default): frontier OpenAI models (such as `gpt-6.3-astra`) use the stripped prompt; less capable OpenAI models and non-OpenAI models keep their full prompt. - `stripped`: always use the stripped runtime prompt (useful for frontier non-OpenAI models or any OpenAI model). - `full`: always use the full prompt (`instructions_template` for OpenAI, `prompt.md` for non-OpenAI).",
+      "enum": [
+        "auto",
+        "stripped",
+        "full"
+      ],
+      "type": "string"
     },
     "KeybindingsSpec": {
       "anyOf": [
@@ -8174,6 +8191,14 @@
     "instructions": {
       "description": "System instructions.",
       "type": "string"
+    },
+    "instructions_mode": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/InstructionsMode"
+        }
+      ],
+      "description": "Controls whether models use full or stripped base instructions (`auto`, `stripped`, `full`)."
     },
     "log_dir": {
       "allOf": [

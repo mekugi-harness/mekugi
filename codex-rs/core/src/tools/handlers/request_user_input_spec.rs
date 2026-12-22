@@ -104,7 +104,7 @@ pub(crate) fn question_parameters() -> JsonSchema {
             (
                 "preview".into(),
                 JsonSchema::string(Some(
-                    "Plain text or Markdown preview (no HTML). Exclusive with preview_figure."
+                    "Plain text or Markdown picker preview (no HTML) for appearance or interaction choices, showing the same concrete example under each option. Exclusive with preview_figure."
                         .into(),
                 )),
             ),

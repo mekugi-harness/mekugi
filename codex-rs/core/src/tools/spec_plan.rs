@@ -1214,7 +1214,7 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
         && context.tool_policy.expose_additional_permissions;
     let include_environment_id = matches!(environment_mode, ToolEnvironmentMode::Multiple);
     let include_approval_parameters = !matches!(
-        turn_context.approval_policy.value(),
+        turn_context.approval_policy(),
         codex_protocol::protocol::AskForApproval::Never
     );
     let options = ExecCommandHandlerOptions {
