@@ -1,5 +1,5 @@
 {
-  "source": "cb30cfd403b2b7696a60c3cfc0eadd28c24c29804dc99b2fc496bc7a6c0f2d3a",
+  "source": "d3e38321ba826f872585adbeef6fbbac685777f9fe6e9d63f2c3d12eedc2bf16",
   "storyIndex": "f1278aa72c6a63da8d5fbe41b281116e495983f7e00b3d386dda9acc283f28f2",
   "styles": {
     "assets/Composer-DNolykg_.css": "8fb3e0dfc43107047b5d2d7ca024c7e55760b7e7eedea1fa445c11beaca14b40",
@@ -463,14 +463,14 @@
       "phone": "98588ab5d99c39b5b70372d52547945b5d3a03e602dcfe7a72e44191b8a7f985"
     },
     "conversation-acpthread--active-with-pending-permission": {
-      "inputs": "646aeb9ee2fd5eef59d5ce305d21d1f1de9e9aae7e876a7a67df7c7635752720",
-      "desktop": "01c55e75a230933adbcb41d40960a0e24f04b5a0f056a2d158c87d00fa45bcac",
+      "inputs": "ca8b0df15dbf39e46871b279160d215ed0f37f1e204056e9943b0a9d41ad2077",
+      "desktop": "4e8ce5778a5038955ef52714acbd33198e261801f646c74c17dd2a18a036529a",
       "phone": "b36b3117cfef9daecd2c368ec71e7e87e547db7d642923c9a7eb18a4c093e805"
     },
     "conversation-acpthread--idle-with-code-mode-and-figure": {
-      "inputs": "3cbbf5052f6b29cea82392e425677ecbb6ea0061490622c8086519c321a45b1d",
-      "desktop": "6db45dff491ab89cca6759239549032e8e1a40ece8748e9c0530fff847aef71e",
-      "phone": "28d9b3ce034d57ec04851f9566ad80f9edb18cca9994199d37826cee9c7dc0a9"
+      "inputs": "89237520dda8d733023a71f65052a03ae242a415b9125738699cd01c2871de3d",
+      "desktop": "86aa9570fc1782ba41cb2d2696007366611f13753f3fe3613e097f250c4ffb23",
+      "phone": "4583c66fd74aa6f0d97eaebb9aedeeca913f550331774957c39e50c19b3268e8"
     },
     "conversation-model-settings--closed": {
       "inputs": "728cb7cea816a74ddbc606806ad27d90a52dc3416bed5b93da54fad770dd2ef0",

@@ -1,6 +1,7 @@
 import { untrack } from "svelte";
 import {
   acp,
+  acpSessionKey,
   acpThreadStateId,
   type AcpDraftImage,
   type AcpMachineState,
@@ -66,7 +67,7 @@ export class AcpStreamAdapter {
 
   get liveSession(): AcpSessionState | undefined {
     if (this.#fixture) return undefined;
-    return this.machineState?.sessions.get(this.agentId + ":" + this.threadId);
+    return this.machineState?.sessions.get(acpSessionKey(this.agentId, this.threadId));
   }
 
   get agentInfo() {

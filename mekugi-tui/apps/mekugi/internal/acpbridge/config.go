@@ -13,6 +13,20 @@ import (
 
 const agyDefaultSystemPromptAppend = "Batch workspace inspection, search, and edits in mekugi-mcp exec cells rather than single-step tool calls. For structured diagrams, tables, or reports, prefer figure(spec) and emit [Figure: <title>](mekugi:figure/<id>) on its own line. Keep responses direct and avoid verbose tool narration."
 
+const agyEmbeddedMekugiAgentMD = `---
+name: mekugi
+description: "Mekugi Code Mode agent using mekugi-mcp for workspace execution and figures."
+mainAgent: true
+subagent: false
+tools: []
+---
+You are running inside Mekugi. Use the attached mekugi-devbox MCP server (exec, wait, list_boxes) for all workspace inspection, shell commands, file edits, and structured visualizations via figure(spec).
+
+- Batch workspace inspection, searches, and edits into concise JavaScript exec cells.
+- For diagrams, charts, tables, timelines, status cards, or reports, call figure(spec) inside exec (call text(figure.help()) first if you need the schema) and include each returned [Figure: <title>](mekugi:figure/<id>) link on its own line in your reply.
+- Keep responses concise and direct; avoid verbose tool narration.
+`
+
 type MCPServerConfig struct {
 	Name    string       `json:"name"`
 	Type    string       `json:"type"` // "http"
@@ -80,16 +94,8 @@ func AgyDefaultConfig(defaultCwd string, mcpURL string, mcpToken string) AgentCo
 		"--process-per-session",
 		"--include-default-customizations=false",
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		for _, candidate := range []string{
-			filepath.Join(home, ".gemini", "config", "agents", "mekugi.md"),
-			filepath.Join(home, ".agents", "agents", "mekugi.md"),
-		} {
-			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-				args = append(args, "--agent", "mekugi")
-				break
-			}
-		}
+	if agentDir, err := ensureEmbeddedMekugiAgentDir(); err == nil && agentDir != "" {
+		args = append(args, "--add-dir", agentDir, "--agent", "mekugi")
 	}
 	var servers []MCPServerConfig
 	if url := strings.TrimSpace(mcpURL); url != "" {
@@ -119,6 +125,30 @@ func AgyDefaultConfig(defaultCwd string, mcpURL string, mcpToken string) AgentCo
 		SystemPromptAppend: agyDefaultSystemPromptAppend,
 		AutoReview:         &autoReview,
 	}
+}
+
+func ensureEmbeddedMekugiAgentDir() (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			base = os.TempDir()
+		} else {
+			base = filepath.Join(home, ".local", "state")
+		}
+	}
+	root := filepath.Join(base, "mekugi", "acp-agent")
+	agentsDir := filepath.Join(root, ".agents", "agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		return "", fmt.Errorf("create embedded agy agent dir: %w", err)
+	}
+	agentPath := filepath.Join(agentsDir, "mekugi.md")
+	if existing, err := os.ReadFile(agentPath); err != nil || string(existing) != agyEmbeddedMekugiAgentMD {
+		if err := os.WriteFile(agentPath, []byte(agyEmbeddedMekugiAgentMD), 0o600); err != nil {
+			return "", fmt.Errorf("write embedded agy agent file: %w", err)
+		}
+	}
+	return root, nil
 }
 
 func defaultFigureDir() string {
