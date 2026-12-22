@@ -26,7 +26,8 @@ use serde_json::Value;
 use serde_json::json;
 use test_case::test_case;
 
-const NO_SPAWN_TEXT: &str = "Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.";
+const INITIAL_NO_SPAWN_TEXT: &str = "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.";
+const REVOKE_NO_SPAWN_TEXT: &str = "Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.";
 const PROACTIVE_TEXT: &str = "Proactive multi-agent delegation is active.";
 const CUSTOM_MODE_HINT_TEXT: &str = "Use the configured delegation policy.";
 const CATALOG_MODE_HINT_TEXT: &str = "Use the model catalog delegation policy.";
@@ -155,7 +156,7 @@ async fn ultra_reasoning_uses_highest_non_ultra_and_proactive_mode() -> Result<(
     let texts = developer_texts(&input);
     assert_eq!(
         (
-            count_containing(&texts, NO_SPAWN_TEXT),
+            count_containing(&texts, INITIAL_NO_SPAWN_TEXT),
             count_containing(&texts, PROACTIVE_TEXT),
         ),
         (0, 1)
@@ -229,7 +230,7 @@ async fn mode_hints_override_reasoning_effort(
         assert_eq!(
             (
                 count_containing(texts, expected_hint),
-                count_containing(texts, NO_SPAWN_TEXT),
+                count_containing(texts, INITIAL_NO_SPAWN_TEXT),
                 count_containing(texts, PROACTIVE_TEXT),
                 count_containing(texts, "using multi-agent tools"),
                 count_containing(texts, "using collaboration tools"),
@@ -368,7 +369,7 @@ async fn model_switch_refreshes_catalog_role_and_mode(
             (
                 count_containing(&texts, expected_hints[0]),
                 count_containing(&texts, expected_hints[1]),
-                count_containing(&texts, NO_SPAWN_TEXT),
+                count_containing(&texts, INITIAL_NO_SPAWN_TEXT),
                 count_containing(&texts, PROACTIVE_TEXT),
             ),
             (1, usize::from(index == 1), 0, 0)
@@ -443,7 +444,7 @@ async fn empty_configured_mode_hint_emits_no_mode_message(effort: ReasoningEffor
     assert_eq!(
         (
             count_containing(&texts, MULTI_AGENT_MODE_OPEN_TAG),
-            count_containing(&texts, NO_SPAWN_TEXT),
+            count_containing(&texts, INITIAL_NO_SPAWN_TEXT),
             count_containing(&texts, PROACTIVE_TEXT),
         ),
         (0, 0, 0)
@@ -555,7 +556,7 @@ async fn live_mode_change_appends_mode_without_reappending_usage_hint() -> Resul
         (
             count_containing(&second_texts, ROOT_USAGE_HINT_TEXT),
             count_containing(&second_texts, PROACTIVE_TEXT),
-            count_containing(&second_texts, NO_SPAWN_TEXT),
+            count_containing(&second_texts, REVOKE_NO_SPAWN_TEXT),
         ),
         (1, 1, 1),
     );
@@ -631,7 +632,7 @@ async fn leaving_ultra_after_cold_resume_emits_explicit_mode() -> Result<()> {
     assert_eq!(
         (
             count_containing(&texts, MULTI_AGENT_MODE_OPEN_TAG),
-            count_containing(&texts, NO_SPAWN_TEXT),
+            count_containing(&texts, REVOKE_NO_SPAWN_TEXT),
             count_containing(&texts, PROACTIVE_TEXT),
         ),
         (2, 1, 1)
@@ -701,7 +702,12 @@ async fn disabling_hosted_multi_agent_after_cold_resume_resets_proactive_mode() 
             .expect("retained mode")
             .contains(PROACTIVE_TEXT)
     );
-    assert!(modes.next().expect("reset mode").contains(NO_SPAWN_TEXT));
+    assert!(
+        modes
+            .next()
+            .expect("reset mode")
+            .contains(REVOKE_NO_SPAWN_TEXT)
+    );
     assert_eq!(modes.next(), None);
 
     Ok(())

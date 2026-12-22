@@ -5,6 +5,7 @@ use super::WorldStateSection;
 use super::WorldStateUpdate;
 use super::multi_agent_usage_hint::MultiAgentUsageHintState;
 use crate::context::ContextualUserFragment;
+use crate::context::multi_agent_mode_instructions::ExplicitMultiAgentModeFraming;
 use crate::context::multi_agent_mode_instructions::MultiAgentModeInstructions;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::models::ContentItemMetadata;
@@ -72,6 +73,20 @@ impl WorldStateSection for MultiAgentModeState {
         &self,
         previous: PreviousSectionState<'_, Self::Snapshot>,
     ) -> SectionTransition<Self::Snapshot> {
+        let explicit_framing = match &previous {
+            PreviousSectionState::Absent => ExplicitMultiAgentModeFraming::Initial,
+            PreviousSectionState::Unknown => ExplicitMultiAgentModeFraming::RevokePriorProactive,
+            PreviousSectionState::Known(previous)
+                if previous.mode.as_ref().is_some_and(|mode| match mode {
+                    MultiAgentMode::Proactive => true,
+                    MultiAgentMode::Custom(hint) => !hint.is_empty(),
+                    MultiAgentMode::ExplicitRequestOnly => false,
+                }) =>
+            {
+                ExplicitMultiAgentModeFraming::RevokePriorProactive
+            }
+            PreviousSectionState::Known(_) => ExplicitMultiAgentModeFraming::Initial,
+        };
         let mode = match (&self.mode, previous) {
             (Some(mode), PreviousSectionState::Known(previous))
                 if previous.mode.as_ref() == Some(mode)
@@ -96,10 +111,12 @@ impl WorldStateSection for MultiAgentModeState {
             }
         };
 
-        let fragment = MultiAgentModeInstructions::from_mode(mode).map(|instructions| {
-            Box::new(instructions.with_metadata(ContentItemMetadata::tool(self.namespace.clone())))
-                as super::WorldStateFragment
-        });
+        let fragment =
+            MultiAgentModeInstructions::from_mode(mode, explicit_framing).map(|instructions| {
+                Box::new(
+                    instructions.with_metadata(ContentItemMetadata::tool(self.namespace.clone())),
+                ) as super::WorldStateFragment
+            });
         (
             Some(self.clone()),
             WorldStateUpdate::optional_boxed_fragment(fragment),

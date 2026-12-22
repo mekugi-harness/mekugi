@@ -45,8 +45,11 @@ fn snapshots() {
 fn persisted_mode_is_restored_only_when_missing_from_history() {
     let state = state(Some(MultiAgentMode::ExplicitRequestOnly));
     let retained: ResponseItem = ContextualUserFragment::into(
-        MultiAgentModeInstructions::from_mode(MultiAgentMode::ExplicitRequestOnly)
-            .expect("explicit mode should render"),
+        MultiAgentModeInstructions::from_mode(
+            MultiAgentMode::ExplicitRequestOnly,
+            ExplicitMultiAgentModeFraming::Initial,
+        )
+        .expect("explicit mode should render"),
     );
     let mut world_state = WorldState::default();
     world_state.add_section(state);
@@ -91,10 +94,13 @@ fn unchanged_mode_is_reemitted_after_usage_hint_migration() {
 
     assert_eq!(
         instructions.render().expect_text(),
-        MultiAgentModeInstructions::from_mode(MultiAgentMode::Proactive)
-            .expect("proactive mode should render")
-            .render()
-            .expect_text()
+        MultiAgentModeInstructions::from_mode(
+            MultiAgentMode::Proactive,
+            ExplicitMultiAgentModeFraming::Initial,
+        )
+        .expect("proactive mode should render")
+        .render()
+        .expect_text()
     );
 }
 
@@ -131,8 +137,11 @@ fn catalog_role_updates_remain_separate_from_active_mode() {
             .render_history_diff(Some(&previous_snapshot), &history)
             .1,
     );
-    let expected_mode = MultiAgentModeInstructions::from_mode(MultiAgentMode::Proactive)
-        .expect("proactive mode should render");
+    let expected_mode = MultiAgentModeInstructions::from_mode(
+        MultiAgentMode::Proactive,
+        ExplicitMultiAgentModeFraming::Initial,
+    )
+    .expect("proactive mode should render");
     assert_eq!(
         updates,
         vec![
