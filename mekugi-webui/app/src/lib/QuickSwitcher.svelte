@@ -1,15 +1,18 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import AgyMark from "./AgyMark.svelte";
+  import { acp } from "./acp.svelte";
   import { basename, statusText } from "./format";
   import { hub } from "./hub.svelte";
   import { threadName } from "./listings";
+  import Mark from "./Mark.svelte";
   import { useSettings } from "./Settings.svelte";
   import { appearance, themes } from "./theme.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";
   import { floating, kbd } from "./ui/styles";
   import Tag from "./ui/Tag.svelte";
-  import { compose, select, view } from "./view.svelte";
+  import { compose, composeAcp, select, selectAcp, view } from "./view.svelte";
 
   // Keyboard-first thread and action switcher (Cmd/Ctrl+K), inspired by
   // Codex Desktop and T3 Code for jumping across machines and threads.
@@ -37,6 +40,7 @@
     subtitle?: string;
     machine?: string;
     icon?: IconName;
+    backend?: "mekugi" | "agy" | "acp";
     tone?: "running" | "alert" | "none";
     waiting?: number;
     current?: boolean;
@@ -86,9 +90,10 @@
           title,
           subtitle: workspace,
           machine: label,
+          backend: "mekugi",
           tone: s.status.alert ? "alert" : s.status.running ? "running" : "none",
           waiting: s.waiting,
-          current: view.machine === machine.id && view.session === s.id,
+          current: view.machine === machine.id && view.session === s.id && !view.acpAgent,
           run: () => {
             select(machine.id, s.id);
             hub.focusThread(machine.id, s.id, s);
@@ -96,10 +101,49 @@
           },
         });
       }
+      if (acp.isOpen(machine.id)) {
+        for (const row of acp.forMachine(machine.id)?.rows ?? []) {
+          const s = row.thread;
+          const title = threadName(s);
+          const workspace = s.workspace ? basename(s.workspace) : undefined;
+          const haystack = [
+            title,
+            row.agentLabel,
+            row.agentId,
+            s.workspace ?? "",
+            machine.label,
+            row.sessionId,
+            statusText(s.status),
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (q && !haystack.includes(q)) continue;
+          threads.push({
+            id: `acp:${machine.id}:${row.agentId}:${row.sessionId}`,
+            group: "Threads",
+            title,
+            subtitle: workspace ? `${row.agentLabel} · ${workspace}` : row.agentLabel,
+            machine: label,
+            backend: row.agentKind,
+            tone: s.status.alert ? "alert" : s.status.running ? "running" : "none",
+            waiting: s.waiting,
+            current:
+              view.machine === machine.id &&
+              view.acpAgent === row.agentId &&
+              view.acpSession === row.sessionId,
+            run: () => {
+              selectAcp(machine.id, row.agentId, row.sessionId);
+              acp.focusSession(machine.id, row.agentId, row.sessionId, s);
+              onclose();
+            },
+          });
+        }
+      }
     }
 
     const nextTheme = themes[(themes.indexOf(appearance.choice) + 1) % themes.length];
     const target = hub.selected;
+    const readyAcpAgents = target ? acp.readyAgents(target.id) : [];
     const allActions: Entry[] = [
       ...(target?.connection === "open"
         ? [
@@ -114,6 +158,17 @@
                 onclose();
               },
             },
+            ...readyAcpAgents.map((agent) => ({
+              id: `action:new-acp:${agent.id}`,
+              group: "Actions" as const,
+              title: `New ${agent.label} session on ${target.label}`,
+              subtitle: agent.defaultCwd || target.endpoint,
+              backend: agent.kind,
+              run: () => {
+                composeAcp(target.id, agent.id);
+                onclose();
+              },
+            })),
           ]
         : []),
       {
@@ -263,6 +318,24 @@
           >
             {#if item.icon}
               <span class="flex flex-none text-muted"><Icon name={item.icon} size={15} /></span>
+            {:else if item.backend === "mekugi"}
+              <span class="relative flex w-4 flex-none items-center justify-center">
+                <Mark size={15} />
+                {#if item.tone && item.tone !== "none"}
+                  <span class="absolute -right-0.5 -bottom-0.5">
+                    <Dot tone={item.tone} size={6} />
+                  </span>
+                {/if}
+              </span>
+            {:else if item.backend}
+              <span class="relative flex w-4 flex-none items-center justify-center text-muted">
+                <AgyMark size={15} kind={item.backend} />
+                {#if item.tone && item.tone !== "none"}
+                  <span class="absolute -right-0.5 -bottom-0.5">
+                    <Dot tone={item.tone} size={6} />
+                  </span>
+                {/if}
+              </span>
             {:else}
               <span class="flex w-4 flex-none items-center justify-center">
                 <Dot tone={item.tone ?? "none"} />

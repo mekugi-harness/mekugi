@@ -1,6 +1,8 @@
 <script lang="ts">
   import KeyboardFocus from "./lib/ui/KeyboardFocus.svelte";
   import { tick } from "svelte";
+  import AcpThreadView from "./lib/AcpThreadView.svelte";
+  import { acp } from "./lib/acp.svelte";
   import type { InitialInput } from "./lib/attachments";
   import { hub, type Machine } from "./lib/hub.svelte";
   import MachineForm from "./lib/MachineForm.svelte";
@@ -32,13 +34,22 @@
   // Catch threads created or updated outside this daemon (such as headless runs)
   // when returning to the tab or periodically while visible.
   function syncVisibleThreads() {
-    if (document.visibilityState === "visible") void hub.syncThreads(5_000);
+    if (document.visibilityState === "visible") {
+      void hub.syncThreads(5_000);
+      void acp.syncSessions();
+    }
   }
+  $effect(() => {
+    acp.syncMachines(hub.machines);
+  });
   $effect(() => {
     document.addEventListener("visibilitychange", syncVisibleThreads);
     window.addEventListener("focus", syncVisibleThreads);
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void hub.syncThreads(15_000);
+      if (document.visibilityState === "visible") {
+        void hub.syncThreads(15_000);
+        void acp.syncSessions();
+      }
     }, 15_000);
     return () => {
       document.removeEventListener("visibilitychange", syncVisibleThreads);
@@ -180,7 +191,17 @@
       {#if hub.storageError && !settings}<Notice role="alert" class="m-3 flex-none"
           >{hub.storageError}</Notice
         >{/if}
-      {#if machine && thread}
+      {#if machine && view.acpAgent && view.acpSession}
+        {#key `${machine.id}:${view.acpAgent}:${view.acpSession}`}
+          <AcpThreadView
+            {machine}
+            agentId={view.acpAgent}
+            sessionId={view.acpSession}
+            {sidebar}
+            onsidebar={openSidebar}
+          />
+        {/key}
+      {:else if machine && thread}
         {#key machine.id}
           <ThreadView
             {machine}
@@ -194,7 +215,7 @@
             oninitial={() => (firstInput = undefined)}
           />
         {/key}
-      {:else if (machine || hub.allMachines) && !view.newThread}
+      {:else if (machine || hub.allMachines) && !view.newThread && !view.newAcp}
         {#key machine}
           <Workbench {machine} {sidebar} onsidebar={openSidebar} onmachines={manage} />
         {/key}

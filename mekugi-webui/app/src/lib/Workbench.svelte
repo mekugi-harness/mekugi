@@ -1,9 +1,13 @@
 <script lang="ts">
+  import AgyMark from "./AgyMark.svelte";
   import AutoPage from "./AutoPage.svelte";
+  import { acp, type AcpListedRow } from "./acp.svelte";
   import { basename, date, statusText } from "./format";
   import { hub, type Machine } from "./hub.svelte";
   import { activity, activityCounts, matchesWorkspace, threadName } from "./listings";
+  import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
+  import type { Listed } from "./protocol";
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
@@ -31,7 +35,38 @@
   const label = $derived(machine?.label ?? "All machines");
   const targets = $derived(machine ? [machine] : hub.machines);
   const refreshing = $derived(targets.some((target) => target.refreshing));
-  const threads = $derived(hub.threads);
+  type WorkbenchRow = {
+    key: string;
+    owner: Machine;
+    thread: Listed;
+    acp?: AcpListedRow;
+  };
+  const threads = $derived.by((): WorkbenchRow[] => {
+    const nativeRows: WorkbenchRow[] = hub.threads.map((row) => ({
+      key: row.key,
+      owner: row.owner,
+      thread: row.thread,
+    }));
+    const acpRows: WorkbenchRow[] = acp.listedRows(targets).map((row) => ({
+      key: row.key,
+      owner: row.owner,
+      thread: row.thread,
+      acp: row,
+    }));
+    if (!acpRows.length) return nativeRows;
+    const all = nativeRows.concat(acpRows);
+    const pinned: WorkbenchRow[] = [];
+    const others: WorkbenchRow[] = [];
+    for (const item of all) {
+      const stateId = item.acp ? item.acp.stateId : item.thread.id;
+      (hub.isPinned(item.owner.id, stateId) ? pinned : others).push(item);
+    }
+    const byUpdate = (a: WorkbenchRow, b: WorkbenchRow) =>
+      (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
+    pinned.sort(byUpdate);
+    others.sort(byUpdate);
+    return pinned.concat(others);
+  });
   const scoped = $derived(
     view.workspace
       ? threads.filter(({ thread }) => matchesWorkspace(thread.workspace, view.workspace!))
@@ -252,7 +287,7 @@
       </div>
       <ul aria-label="Threads on {label}" aria-busy={refreshing}>
         {#each results.slice(0, shown) as row (row.key)}
-          {@const { owner, thread } = row}
+          {@const { owner, thread, acp: acpRow } = row}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
@@ -263,21 +298,26 @@
               : null}
           {@const statusLabel =
             badge ?? (status || (state === "working" ? "Working" : "Needs attention"))}
+          {@const href = acpRow
+            ? acp.isOpen(owner.id)
+              ? acp.sessionLink(owner.id, acpRow.agentId, acpRow.sessionId)
+              : undefined
+            : owner.connection === "open"
+              ? hub.threadLink(row)
+              : undefined}
           <li>
             <a
               class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
-              href={owner.connection === "open" ? hub.threadLink(row) : undefined}
+              {href}
               onclick={(event) => {
-                if (
-                  owner.connection === "open" &&
-                  !event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                )
-                  hub.focusThread(owner.id, thread.id, thread);
+                if (href && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                  if (acpRow) acp.focusSession(owner.id, acpRow.agentId, acpRow.sessionId, thread);
+                  else hub.focusThread(owner.id, thread.id, thread);
+                }
               }}
-              title={[name, thread.workspace, statusLabel].filter(Boolean).join("\n")}
+              title={[name, acpRow?.agentLabel, thread.workspace, statusLabel]
+                .filter(Boolean)
+                .join("\n")}
             >
               <span
                 class="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1"
@@ -292,8 +332,10 @@
                     >
                   {:else if state === "working"}
                     <span class="text-accent-ink"><Icon name="activity" size={15} /></span>
+                  {:else if acpRow}
+                    <AgyMark size={15} kind={acpRow.agentKind} class="text-muted" />
                   {:else}
-                    <Dot tone="idle" />
+                    <Mark size={15} />
                   {/if}
                 </span>
                 <span class="flex min-w-0 items-center gap-2">
@@ -328,7 +370,9 @@
                   ><Path path={basename(thread.workspace)} title={thread.workspace} />{:else}—{/if}
               </span>
               <span class="text-right text-small text-muted tabular-nums max-sm:hidden"
-                >{thread.started ? date(thread.started) : "—"}</span
+                >{thread.started || thread.updated
+                  ? date((thread.started ?? thread.updated)!)
+                  : "—"}</span
               >
             </a>
           </li>

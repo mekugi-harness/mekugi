@@ -1,9 +1,8 @@
 <script lang="ts">
-  import PromptBubble from "./PromptBubble.svelte";
-  import CompletionMenu from "./CompletionMenu.svelte";
-  import { skillsAfterEdit } from "./semantic.svelte";
-  import Alert from "./ui/Alert.svelte";
   import { onDestroy, untrack } from "svelte";
+  import AgyMark from "./AgyMark.svelte";
+  import { acp, readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
+  import type { AcpConfigOption } from "./acp-transport";
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,
@@ -15,20 +14,26 @@
     type InitialInput,
     type PendingAttachment,
   } from "./attachments";
+  import CompletionMenu from "./CompletionMenu.svelte";
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
   import { parseWorktree } from "./listings";
+  import Mark from "./Mark.svelte";
   import ModelControl from "./ModelControl.svelte";
+  import PromptBubble from "./PromptBubble.svelte";
   import type { Model, ProfileSummary, Start, ThreadPresetsListResponse } from "./protocol";
+  import { skillsAfterEdit } from "./semantic.svelte";
+  import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
+  import Icon from "./ui/Icon.svelte";
   import * as InputGroup from "./ui/input-group";
   import Menu from "./ui/Menu.svelte";
   import MenuItem from "./ui/MenuItem.svelte";
-  import Picker from "./ui/Picker.svelte";
+  import Picker, { type ChoiceGroup } from "./ui/Picker.svelte";
   import { chip, composerText, composerTools } from "./ui/styles";
-  import { compose, select, view } from "./view.svelte";
+  import { compose, composeAcp, select, view } from "./view.svelte";
 
   // A new thread starts from its first message. The toolbar picks where it
   // runs and with which model.
@@ -44,8 +49,39 @@
   let models = $state.raw<Model[]>();
   let loadError = $state<string>();
   let modelController = $state.raw<AbortController>();
+  const acpState = $derived(acp.forMachine(machine.id));
+  const acpAgents = $derived(acpState?.readyAgents ?? []);
+  let selectedBackend = $state<string>(
+    untrack(() => (view.newAcp && view.acpAgent ? view.acpAgent : "mekugi")),
+  );
+  $effect(() => {
+    if (view.newAcp && view.acpAgent) {
+      selectedBackend = view.acpAgent;
+    } else if (view.newThread) {
+      selectedBackend = "mekugi";
+    }
+  });
+  const activeAcpAgent = $derived(
+    selectedBackend !== "mekugi"
+      ? acpAgents.find((agent) => agent.id === selectedBackend)
+      : undefined,
+  );
+  const acpHints = $derived(
+    activeAcpAgent ? acpState?.agentConfigHints.get(activeAcpAgent.id) : undefined,
+  );
+  let acpMode = $state("");
+  let acpConfigs = $state<Record<string, string>>({});
+  let acpImages = $state<AcpDraftImage[]>([]);
+  let acpFileInput = $state<HTMLInputElement>();
+  const acpSupportsImage = $derived(!!activeAcpAgent?.agentCapabilities?.promptCapabilities?.image);
+
   const workspaces = $derived.by(() => {
     const paths = new Set<string>();
+    if (activeAcpAgent?.defaultCwd) paths.add(activeAcpAgent.defaultCwd);
+    for (const row of acpState?.rows ?? []) {
+      if (row.thread.workspace && !parseWorktree(row.thread.workspace))
+        paths.add(row.thread.workspace);
+    }
     for (const session of machine.sessions ?? []) {
       if (session.workspace && !parseWorktree(session.workspace)) paths.add(session.workspace);
       if (paths.size === 20) break;
@@ -55,7 +91,9 @@
   const owner = untrack(() => machine);
   const savedDraft = owner.draft;
   let selectedWorkspace = $state(savedDraft.workspace ?? untrack(() => view.workspace));
-  const workspace = $derived(selectedWorkspace ?? workspaces[0] ?? "");
+  const workspace = $derived(
+    selectedWorkspace ?? activeAcpAgent?.defaultCwd ?? workspaces[0] ?? "",
+  );
   const workspaceAdmitted = $derived(workspaces.includes(workspace));
   let profile = $state(savedDraft.profile ?? "");
   let model = $state(savedDraft.model ?? "");
@@ -74,7 +112,7 @@
     skills = skillsAfterEdit(skillText, text, skills);
     skillText = text;
   });
-  const shell = $derived(text.startsWith("!"));
+  const shell = $derived(!activeAcpAgent && text.startsWith("!"));
   const emptyShell = $derived(shell && !text.slice(1).trim());
   let items = $state<PendingAttachment[]>(savedDraft.items);
   let pathing = $state(false);
@@ -86,7 +124,9 @@
   let opened = false;
   const touch = matchMedia("(pointer: coarse)").matches;
   const modelId = (m: Model) => m.id || m.model;
-  const connected = $derived(machine.connection === "open");
+  const connected = $derived(
+    activeAcpAgent ? acpState?.connection === "open" : machine.connection === "open",
+  );
   const busy = $derived(!!controller);
   const sendingMessage = $derived(busy && !shell && !text.startsWith("/"));
   const activeItems = $derived(activeAttachments(text, items));
@@ -185,7 +225,87 @@
     effort = "";
   }
 
+  function selectBackend(id: string) {
+    selectedBackend = id;
+    error = undefined;
+    if (id === "mekugi") compose(machine.id);
+    else composeAcp(machine.id, id);
+  }
+
+  function acpConfigGroups(option: AcpConfigOption): ChoiceGroup[] {
+    const raw = option.options ?? [];
+    const grouped: ChoiceGroup[] = [];
+    const flat: ChoiceGroup["choices"] = [];
+    for (const item of raw) {
+      if ("options" in item && Array.isArray(item.options)) {
+        grouped.push({
+          label: item.name,
+          choices: item.options.map((c) => ({
+            value: c.value,
+            label: c.name,
+            detail: c.description,
+          })),
+        });
+      } else if ("value" in item) {
+        flat.push({ value: item.value, label: item.name, detail: item.description });
+      }
+    }
+    if (flat.length) grouped.unshift({ choices: flat });
+    return grouped;
+  }
+
+  async function addAcpImages(files: FileList | File[]) {
+    if (!acpSupportsImage) return;
+    error = undefined;
+    const next = [...acpImages];
+    for (const file of Array.from(files)) {
+      try {
+        next.push(await readImageFileAsAcpDraft(file));
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Could not attach image.";
+      }
+    }
+    acpImages = next;
+  }
+
+  async function startAcp() {
+    if (!activeAcpAgent || !acpState || controller || !connected || !workspace.trim()) return;
+    if (!text.trim() && !acpImages.length) {
+      error = "Write a first message or attach an image.";
+      return;
+    }
+    const pending = new AbortController();
+    controller = pending;
+    error = undefined;
+    progress = `Starting ${activeAcpAgent.label} session…`;
+    try {
+      const result = await acpState.createAndSend(
+        activeAcpAgent.id,
+        workspace.trim(),
+        text,
+        acpImages,
+        {
+          modeId: acpMode || undefined,
+          configSelections: Object.keys(acpConfigs).length ? acpConfigs : undefined,
+        },
+      );
+      if (disposed) return;
+      if ("error" in result) {
+        error = result.error;
+        return;
+      }
+      opened = true;
+    } finally {
+      controller = undefined;
+      progress = "";
+    }
+  }
+
   async function start() {
+    if (activeAcpAgent) {
+      await startAcp();
+      return;
+    }
     if (
       controller ||
       modelController ||
@@ -319,15 +439,17 @@
     }
   }
   const ready = $derived(
-    connected &&
-      !busy &&
-      !modelController &&
-      !fileRequest &&
-      !tray?.checkingPath() &&
-      !!models &&
-      !!workspace.trim() &&
-      !emptyShell &&
-      (!!text.trim() || !!activeItems.length),
+    activeAcpAgent
+      ? connected && !busy && !!workspace.trim() && (!!text.trim() || !!acpImages.length)
+      : connected &&
+          !busy &&
+          !modelController &&
+          !fileRequest &&
+          !tray?.checkingPath() &&
+          !!models &&
+          !!workspace.trim() &&
+          !emptyShell &&
+          (!!text.trim() || !!activeItems.length),
   );
 </script>
 
@@ -339,39 +461,98 @@
     <div
       class="mb-7 grid justify-items-center gap-2 text-center max-sm:mb-0 max-sm:max-w-80 max-sm:place-self-center max-sm:py-6"
     >
-      <img src="/icon-64.png" alt="" class="mb-1 size-9 rounded-card" />
+      {#if activeAcpAgent}
+        <span class="mb-1 flex size-9 items-center justify-center rounded-card bg-raised text-ink">
+          <AgyMark size={24} kind={activeAcpAgent.kind} />
+        </span>
+      {:else}
+        <img src="/icon-64.png" alt="" class="mb-1 size-9 rounded-card" />
+      {/if}
       <h1
         id="new-heading"
         class="text-[2.38rem] leading-[1.16] font-[515] tracking-[-0.053em] text-ink focus:outline-none max-sm:text-[1.95rem]"
         tabindex="-1"
       >
-        What should main work on?
+        {activeAcpAgent
+          ? `What should ${activeAcpAgent.label} work on?`
+          : "What should main work on?"}
       </h1>
     </div>
     <div class="min-w-0 max-sm:px-4">
-      <div class="mb-1 flex min-w-0 items-center justify-between gap-2 text-muted">
-        <Picker
-          class="min-w-0 shrink"
-          label="Machine"
-          title="Execution machine"
-          icon="monitor"
-          value={machine.id}
-          groups={[
-            {
-              choices: hub.machines.map((candidate) => ({
-                value: candidate.id,
-                label: candidate.label,
-                detail: candidate.endpoint,
-                disabled: candidate.connection !== "open",
-                tone: candidate.state.tone || "idle",
-              })),
-            },
-          ]}
-          disabled={busy}
-          confirmed
-          onchange={compose}
-        />
-        {#if models}
+      <div class="mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 text-muted">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Picker
+            class="min-w-0 shrink"
+            label="Machine"
+            title="Execution machine"
+            icon="monitor"
+            value={machine.id}
+            groups={[
+              {
+                choices: hub.machines.map((candidate) => ({
+                  value: candidate.id,
+                  label: candidate.label,
+                  detail: candidate.endpoint,
+                  disabled: candidate.connection !== "open",
+                  tone: candidate.state.tone || "idle",
+                })),
+              },
+            ]}
+            disabled={busy}
+            confirmed
+            onchange={(nextMachine) => {
+              if (
+                activeAcpAgent &&
+                acp.readyAgents(nextMachine).some((a) => a.id === activeAcpAgent.id)
+              ) {
+                composeAcp(nextMachine, activeAcpAgent.id);
+              } else {
+                compose(nextMachine);
+              }
+            }}
+          />
+          {#if acpAgents.length}
+            <div
+              role="radiogroup"
+              aria-label="Agent backend"
+              class="inline-flex items-center gap-0.5 rounded-control bg-raised p-0.5 text-small"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!activeAcpAgent}
+                disabled={busy}
+                class={[
+                  "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 font-medium transition-colors max-sm:min-h-9",
+                  !activeAcpAgent ? "bg-composer text-ink shadow-xs" : "text-muted hover:text-ink",
+                ]}
+                onclick={() => selectBackend("mekugi")}
+              >
+                <Mark size={13} />
+                <span>Mekugi</span>
+              </button>
+              {#each acpAgents as agent (agent.id)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={activeAcpAgent?.id === agent.id}
+                  disabled={busy}
+                  class={[
+                    "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 font-medium transition-colors max-sm:min-h-9",
+                    activeAcpAgent?.id === agent.id
+                      ? "bg-composer text-ink shadow-xs"
+                      : "text-muted hover:text-ink",
+                  ]}
+                  onclick={() => selectBackend(agent.id)}
+                >
+                  <AgyMark size={13} kind={agent.kind} />
+                  <span>{agent.label}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+        {#if models || activeAcpAgent}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
             class="min-w-0 shrink"
@@ -400,42 +581,69 @@
           <PromptBubble entry={{ text: text || "Attachments", seq: 0, position: 0 }} />
         </div>
       {/if}
-      <CompletionMenu
-        bind:this={menu}
-        {machine}
-        {field}
-        bind:text
-        bind:items
-        bind:caret
-        bind:fileRequest
-        bind:error
-        bind:wantsSkills
-        presetsAvailable
-        {presetSlots}
-        {workspace}
-        {models}
-        {effort}
-        disabled={busy || !connected}
-        onskill={(replacement, skill) => {
-          skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
-          skillText = replacement;
-        }}
-      />
+      {#if !activeAcpAgent}
+        <CompletionMenu
+          bind:this={menu}
+          {machine}
+          {field}
+          bind:text
+          bind:items
+          bind:caret
+          bind:fileRequest
+          bind:error
+          bind:wantsSkills
+          presetsAvailable
+          {presetSlots}
+          {workspace}
+          {models}
+          {effort}
+          disabled={busy || !connected}
+          onskill={(replacement, skill) => {
+            skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
+            skillText = replacement;
+          }}
+        />
+      {/if}
       <ComposerCard
         {shell}
-        accepts={!busy && !shell}
-        onfiles={(files) => tray?.add(files)}
+        accepts={activeAcpAgent ? !busy && acpSupportsImage : !busy && !shell}
+        onfiles={(files) => {
+          if (activeAcpAgent) void addAcpImages(files);
+          else tray?.add(files);
+        }}
         onsubmit={() => void start()}
       >
-        <Attachments
-          bind:this={tray}
-          bind:items
-          bind:text
-          bind:pathing
-          machine={machine.label}
-          previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
-          disabled={busy || shell}
-        />
+        {#if activeAcpAgent}
+          {#if acpImages.length}
+            <div class="flex flex-wrap gap-2 px-3.5 pt-3">
+              {#each acpImages as img (img.id)}
+                <div
+                  class="group relative overflow-hidden rounded-control border border-rule bg-raised"
+                >
+                  <img src={img.previewUrl} alt={img.name} class="size-14 object-cover" />
+                  <button
+                    type="button"
+                    class="absolute top-0.5 right-0.5 flex size-5 items-center justify-center rounded-full bg-popover/90 text-ink shadow-xs hover:bg-active"
+                    aria-label={`Remove ${img.name}`}
+                    onclick={() => (acpImages = acpImages.filter((item) => item.id !== img.id))}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {:else}
+          <Attachments
+            bind:this={tray}
+            bind:items
+            bind:text
+            bind:pathing
+            machine={machine.label}
+            previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
+            disabled={busy || shell}
+          />
+        {/if}
         <div class="relative min-w-0">
           <DraftField
             id="new-text"
@@ -445,23 +653,95 @@
             label={shell ? "Shell command" : "First message"}
             class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
             bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
-            {items}
+            items={activeAcpAgent ? [] : items}
             {onkeydown}
             onpaste={(event) => {
               const files = event.clipboardData?.files;
               if (!files?.length || busy || shell) return;
+              if (activeAcpAgent) {
+                if (!acpSupportsImage) return;
+                const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
+                if (!imgs.length) return;
+                if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
+                void addAcpImages(imgs);
+                return;
+              }
               if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
               tray?.add(files);
             }}
             disabled={busy}
-            placeholder={shell ? `Shell command on ${machine.label}` : "Message main…"}
+            placeholder={shell
+              ? `Shell command on ${machine.label}`
+              : activeAcpAgent
+                ? `Message ${activeAcpAgent.label}…`
+                : "Message main…"}
           />
         </div>
         <InputGroup.Addon
           align="block-end"
           class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
         >
-          {#if shell}
+          {#if activeAcpAgent}
+            {#if acpSupportsImage}
+              <input
+                bind:this={acpFileInput}
+                type="file"
+                accept="image/*"
+                multiple
+                class="sr-only"
+                onchange={(event) => {
+                  if (event.currentTarget.files?.length) {
+                    void addAcpImages(event.currentTarget.files);
+                    event.currentTarget.value = "";
+                  }
+                }}
+              />
+              <Button
+                variant="quiet"
+                icon="attach"
+                label="Attach image"
+                tooltip
+                disabled={busy}
+                onclick={() => acpFileInput?.click()}
+              />
+            {/if}
+            <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+              {#each acpHints?.configOptions ?? [] as opt (opt.id)}
+                {#if opt.options?.length}
+                  <Picker
+                    class="min-w-0 max-w-44 shrink"
+                    label={opt.name}
+                    title={opt.description || opt.name}
+                    value={acpConfigs[opt.id] ?? opt.currentValue}
+                    groups={acpConfigGroups(opt)}
+                    disabled={busy}
+                    confirmed
+                    onchange={(val) => (acpConfigs = { ...acpConfigs, [opt.id]: val })}
+                  />
+                {/if}
+              {/each}
+              {#if !acpHints?.configOptions?.some((o) => o.category === "mode") && acpHints?.modes?.availableModes?.length}
+                <Picker
+                  class="min-w-0 max-w-36 shrink"
+                  label="Mode"
+                  title="Session mode"
+                  value={acpMode || acpHints.modes.currentModeId || ""}
+                  groups={[
+                    {
+                      choices: acpHints.modes.availableModes.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        detail: m.description,
+                      })),
+                    },
+                  ]}
+                  disabled={busy}
+                  confirmed
+                  onchange={(val) => (acpMode = val)}
+                />
+              {/if}
+            </div>
+          {:else if shell}
             <Button
               variant="quiet"
               icon="close"
@@ -490,7 +770,7 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if profiles?.length || models}
+          {#if !activeAcpAgent && (profiles?.length || models)}
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
               {#if profiles?.length}
                 <Picker
@@ -519,17 +799,21 @@
                 />
               {/if}
             </div>
-          {:else if connected && !loadError}
+          {:else if !activeAcpAgent && connected && !loadError}
             <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
           {/if}
-          {#if !models}<span class="flex-1 max-sm:hidden"></span>{/if}
+          {#if !activeAcpAgent && !models}<span class="flex-1 max-sm:hidden"></span>{/if}
           {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
           <Button
             type="submit"
             variant="primary"
             shape="round"
             icon="send"
-            label={shell ? "Start thread and run shell command" : "Start thread"}
+            label={shell
+              ? "Start thread and run shell command"
+              : activeAcpAgent
+                ? `Start ${activeAcpAgent.label} session`
+                : "Start thread"}
             size="lg"
             disabled={!ready}
           />
