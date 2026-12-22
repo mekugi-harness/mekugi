@@ -618,6 +618,10 @@ pub fn execute_to_writers(
     stdout_writer: &mut impl Write,
     stderr_writer: &mut impl Write,
 ) -> i32 {
+    if args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
+        let _ = writeln!(stdout_writer, "usage: {READ_BUNDLE_USAGE}");
+        return 0;
+    }
     let (specs, options) = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(err) => {

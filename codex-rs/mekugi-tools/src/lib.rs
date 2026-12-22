@@ -139,4 +139,19 @@ mod cli_arg_tests {
             .expect_err("non-UTF-8 argument must be rejected");
         assert!(err.contains("not valid UTF-8"));
     }
+
+    #[test]
+    fn helpers_support_help_flag() {
+        let help = vec!["--help".to_string()];
+        for out in [
+            super::mcat::execute(&help),
+            super::mfinspect::execute(&help),
+            super::msymbol::execute_standalone(&help),
+            super::mrun::execute(&help),
+            super::mchanges::execute(&help),
+        ] {
+            assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+            assert!(!out.stdout.is_empty());
+        }
+    }
 }

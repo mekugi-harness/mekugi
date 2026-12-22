@@ -87,24 +87,41 @@ pub(crate) struct NormalizedQuestionInput {
 pub(crate) fn question_parameters() -> JsonSchema {
     let mut preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
     preview_figure.description = Some(
-        "Structured figure object shown in the picker (same schema as Code Mode figure(...); call text(figure.help()) first). Leaf figures only (no report); mutually exclusive with preview."
+        "Leaf Code Mode figure object (no report; call text(figure.help()) first). Exclusive with preview."
             .into(),
     );
 
     let option = JsonSchema::object(
         BTreeMap::from([
-            ("label".into(), JsonSchema::string(Some("Short user-facing label.".into()))),
-            ("description".into(), JsonSchema::string(Some("Impact or tradeoff of this choice.".into()))),
-            ("preview".into(), JsonSchema::string(Some("Inline plain text or Markdown preview shown in the picker; no HTML. Use for appearance or interaction choices to show the same concrete example under each option. Mutually exclusive with preview_figure.".into()))),
+            (
+                "label".into(),
+                JsonSchema::string(Some("Short user-facing label.".into())),
+            ),
+            (
+                "description".into(),
+                JsonSchema::string(Some("Impact or tradeoff of this choice.".into())),
+            ),
+            (
+                "preview".into(),
+                JsonSchema::string(Some(
+                    "Plain text or Markdown preview (no HTML). Exclusive with preview_figure."
+                        .into(),
+                )),
+            ),
             ("preview_figure".into(), preview_figure),
-            ("recommended".into(), JsonSchema::boolean(Some("Mark at most one option recommended. Preserve option order; do not alter labels.".into()))),
+            (
+                "recommended".into(),
+                JsonSchema::boolean(Some(
+                    "At most one per question; preserves option order.".into(),
+                )),
+            ),
         ]),
         Some(vec!["label".into()]),
         Some(false.into()),
     );
     let mut options = JsonSchema::array(
         option,
-        Some("Suggested choices in original order. The UI adds Other; omit options for free text only.".into()),
+        Some("Choices in order (UI adds Other); omit for free text.".into()),
     );
     options.min_items = Some(1);
     let question = JsonSchema::object(

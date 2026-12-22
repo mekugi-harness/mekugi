@@ -7,40 +7,23 @@ use std::path::Path;
 const HELPERS: &[(&str, &str)] = &[
     (
         "mfinspect",
-        "Outline source structure as START-END KIND NAME. Use `mfinspect \
-         [--json] PATH ...` before reading specific ranges. Output and errors \
-         are per file.",
+        "`mfinspect [--json] PATH ...`: outline source as `START-END KIND NAME` before reading ranges (per-file output/errors).",
     ),
     (
         "mcat",
-        "Read UTF-8 files or inclusive line ranges. Use `mcat [--number] \
-         PATH [START:END ...] ...`, e.g. `mcat src/main.rs 100:150`. Batch up \
-         to 16 reads. `-n N` limits rows per read; `--tail` \
-         selects the last N (default 10).",
+        "`mcat [--number] [-n N] [--tail] PATH [START:END ...] ...`: read UTF-8 files or inclusive line ranges (e.g. `mcat src/main.rs 100:150`; batch up to 16; `-n N` caps rows; `--tail` reads last N, default 10).",
     ),
     (
         "msymbol",
-        "Resolve definitions and references with `msymbol [--workspace ROOT] \
-         (def|refs) PATH [LINE] SYMBOL [N] ...`. Supply LINE for locals or \
-         ambiguous names; N chooses a token occurrence. Batch independent \
-         lookups. Rust analysis is offline and can report incomplete coverage.",
+        "`msymbol [--workspace ROOT] (def|refs) PATH [LINE] SYMBOL [N] ...`: resolve defs/refs (`LINE` for locals/ambiguous, `N` for occurrence; batchable; Rust analysis is offline and may be incomplete).",
     ),
     (
         "mrun",
-        "Keep a bounded window from one foreground command: `mrun (-n N|\
-         --max-tokens N) [--head|--tail] [--] COMMAND [ARG...]`. The default \
-         is the tail. Data outside the window is discarded, not recoverable. \
-         Use native waits for background or interactive commands.",
+        "`mrun (-n N|--max-tokens N) [--head|--tail] [--] CMD [ARG...]`: keep a bounded foreground window (default tail; discarded output is unrecoverable; use native waits for background/interactive).",
     ),
     (
         "mchanges",
-        "Review retained edits, not Git. Tracked shell edits can have IDs \
-         after the command exits. Use `mchanges \
-         --list` to find your IDs or `mchanges ID[..ID] ... [PATH ...]` for a \
-         composed diff. Handoffs need explicit IDs or same-agent ranges and scope. \
-         `--summary` shows file statuses; `--history` shows individual attempts. \
-         `mchanges revert|apply ID ...` preserves unrelated edits and reports \
-         conflicts.",
+        "`mchanges` (retained edits, not Git; tracked shell edits get IDs on exit): `--list`, `ID[..ID] ... [PATH ...]` (composed diff; `--summary` statuses, `--history` attempts; handoffs need explicit IDs/same-agent ranges), `revert|apply ID ...` (preserves unrelated edits, reports conflicts).",
     ),
 ];
 
@@ -58,31 +41,37 @@ pub(crate) fn shell_guidance(path: &OsStr) -> String {
     let directories: Vec<_> = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .collect();
-    let mut helpers = HELPERS
+    let available: Vec<_> = HELPERS
         .iter()
         .filter(|(name, _)| {
             directories
                 .iter()
                 .any(|directory| executable(&directory.join(name)))
         })
-        .peekable();
-    if helpers.peek().is_none() {
+        .collect();
+    if available.is_empty() {
         return String::new();
     }
 
-    let mut description = String::from("\n\n### Session shell helpers\n\n");
-    description.push_str(include_str!("shell_helpers.md").trim_end());
+    let mut description = String::from(
+        "\n\n### Session shell helpers\n\nShell commands on `PATH` (ordinary pipes work; options are per-command; run `<cmd> --help` for usage). Truncated output is saved to `$SESSION_TMP/truncated_output/{id}` (read with `mcat`).",
+    );
+    for (_, summary) in available {
+        let _ = write!(description, "\n- {summary}");
+    }
     if cfg!(target_os = "macos") {
         description.push_str(
-            "\n- On macOS, set `shell` to `bash` unless the task requires another shell.",
+            "
+- On macOS, set `shell` to `bash` unless the task requires another shell.",
         );
-    }
-    for (name, help) in helpers {
-        let _ = write!(description, "\n\n#### `{name}`\n\n{help}");
     }
     let _ = write!(
         description,
-        "\n\n### Source references\n\n{SOURCE_REFERENCE_SYNTAX}"
+        "
+
+### Source references
+
+{SOURCE_REFERENCE_SYNTAX}"
     );
     description
 }

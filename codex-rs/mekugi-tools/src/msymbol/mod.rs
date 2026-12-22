@@ -448,6 +448,16 @@ struct RefRow {
 }
 
 pub fn execute(args: &[String], dedicated_process: bool) -> ToolOutput {
+    if args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
+        return ToolOutput {
+            stdout: format!(
+                "usage: {SYMBOL_USAGE}
+"
+            ),
+            stderr: String::new(),
+            exit_code: 0,
+        };
+    }
     execute_with_path(args, dedicated_process, None)
 }
 

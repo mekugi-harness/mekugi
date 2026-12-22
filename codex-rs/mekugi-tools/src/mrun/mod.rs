@@ -513,6 +513,16 @@ mod tty_handoff {
 }
 
 pub fn execute(args: &[String]) -> ToolOutput {
+    if args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
+        return ToolOutput {
+            stdout: format!(
+                "{RUN_USAGE_ERROR}
+"
+            ),
+            stderr: String::new(),
+            exit_code: 0,
+        };
+    }
     let (options, argv) = match parse_options(args) {
         Ok(parsed) => parsed,
         Err(err) => {

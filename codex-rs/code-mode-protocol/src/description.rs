@@ -19,63 +19,34 @@ To find one, filter `ALL_TOOLS` by `name` and `description`.
 
 Tool availability can change between calls."#;
 pub const TOOL_SEARCH_GUIDANCE: &str = r#"Use `await tools.tool_search({query: "...", limit: 8})` for BM25-ranked discovery of deferred tools (up to `limit` matches; 8 by default). It returns `{tools: [{name, description}]}` with callable names and full TypeScript declarations. Print results with `text()` and inspect unfamiliar declarations before calling `tools[result.name](arguments)` in a later execution."#;
-const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Appends an image item. `image_url` should be a base64-encoded `data:` URL. To forward an MCP tool image, pass an individual `ImageContent` block from `result.content`, for example `image(result.content[0])`. MCP image blocks may request detail with `_meta: { "codex/imageDetail": "original" }`. When provided, the second `detail` argument overrides any detail embedded in the first argument."#;
-const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Appends an image item. `image_url` should be a base64-encoded `data:` URL. To forward an MCP tool image, pass an individual `ImageContent` block from `result.content`, for example `image(result.content[0])`."#;
+const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string; detail?: "auto" | "low" | "high" | "original" | null } | ImageContent, detail?: "auto" | "low" | "high" | "original" | null)`: Append a base64 `data:` image URL or MCP `ImageContent` block (`detail` overrides `_meta["codex/imageDetail"]`)."#;
+const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Append a base64 `data:` image URL or MCP `ImageContent` block."#;
 const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
-- Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
-  runs as an async module in a fresh V8 isolate without Node, network access
-  or console. Unawaited promises are discarded on completion.
-- No `process` global; use `String.raw` for scripts and argv/stdin for data.
-- Call nested tools by their normalized names on `tools`, e.g.
-  `await tools.exec_command(...)`. Their declarations give argument and result
-  types.
-- Locate relevant symbols before reading bodies; read the ranges needed for
-  the next decision. Batch those reads, not every file a search matched.
-  Group related edits, then run the full check. Repeat it only for changes
-  it can catch.
-- Batch short independent shell commands in one shell call with `;` or newlines.
-  Chain shell prerequisites with `&&` up to the next decision.
-- Use `await Promise.allSettled(...)` for independent short operations needing
-  separate nested tool calls, including non-shell tools or shell calls with
-  different execution settings or lifecycles.
-- Give each test or long-running job its own shell call, cell and continuation
-  waits so it can be cancelled independently.
-- You may optionally start the tool input with a first-line pragma like
-  `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}`.
-  These limit the cell wait (default {{ default_exec_yield_time_ms }} ms) and
-  direct output (default 10000 tokens), not the nested tools.
-- Shell waits pause the cell timer. Large commands return a tail,
-  `total_lines` and `log_path` for `rg` and `mcat`. Keep stdout and stderr
-  attached so the runtime can capture them.
-- In JS, select needed fields, lines, or diff hunks before printing large
-  results; print each shell result once with its exit code or running session
-  ID, and fit total output within the cell budget. Keep short commands inline;
-  edit and run substantial reusable scripts in `SESSION_TMP` in one call.
-- Summarize or interpret visible command output without copying it into the
-  reply unless the user asks for it there.
-- To cite a run, print its `ret.event_call_id` with the tool result and link to
-  `[output](mekugi:run/<id>)`, optionally adding `#L12` or `#L12-L18`.
-  Cite lines only when you know their positions in the full run output.
+- Submit raw JavaScript (no JSON, quoted source, or fences; async module in a fresh V8 isolate; no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
+- Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
+- Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
+- Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
+- Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer).
+- Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
+- Cite a run via `ret.event_call_id` as `[output](mekugi:run/<id>)` (optional `#L12` or `#L12-L18` when full-output line numbers are known).
 
 - Global helpers:
-- `exit()`: Immediately ends the current script successfully (like an early return from the top level).
-- `text(value: string | number | boolean | undefined | null)`: Appends a text item. Non-string values are stringified with `JSON.stringify(...)` when possible.
+- `exit()`: End the script immediately.
+- `text(value)`: Append a text item (non-strings use `JSON.stringify`).
 - {{ image_helper }}
-- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Appends an audio item. `audio_url` should be a base64-encoded `data:` URL. To forward an MCP tool audio block, pass an individual `AudioContent` block from `result.content`, for example `audio(result.content[0])`.
-- `generatedImage(result: { image_url: string; output_hint?: string })`: Appends an image-generation result and its optional output hint. HTTP(S) URLs are not supported.
+- `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
+- `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
 - `figure(spec)`: diagrams, charts, timelines, tables, cards, status, PRs, reports. Prefer over Mermaid/ASCII/Markdown for visuals, comparisons, plans; call `text(figure.help())` first.
-- `store(key: string, value: any)`: stores a serializable value under a string key for later `exec` calls in the same session.
-- `load(key: string)`: returns the stored value for a string key, or `undefined` if it is missing.
-- `notify(value: string | number | boolean | undefined | null)`: immediately injects an extra `custom_tool_call_output` for the current `exec` call. Values are stringified like `text(...)`.
-- `setTimeout(callback: () => void, delayMs?: number)`: schedules a callback to run later and returns a timeout id. Pending timeouts do not keep `exec` alive by themselves; await an explicit promise if you need to wait for one.
-- `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
+- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
+- `notify(value)`: Inject an extra output item mid-call.
+- `setTimeout(callback: () => void, delayMs?: number)` / `clearTimeout(timeoutId?: number)`: Schedule or cancel a timer (await a promise to keep `exec` alive).
 {{ all_tools }}
-- `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
+- `yield_control()`: Yield accumulated output immediately while the script continues."#;
 const LEGACY_ALL_TOOLS: &str =
     "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.";
 const SIGNATURE_ALL_TOOLS: &str = "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.";
 const FS_DESCRIPTION: &str = r#"### `fs`
-Use global `fs` instead of shell/Python for edits you author and for removals instead of shell `rm -f`/`rm -rf` (Node.js `fs/promises` semantics, relative to turn cwd):
+Use global `fs` instead of shell/Python for edits you author and for removals instead of shell `rm -f`/`rm -rf` (Node.js `fs/promises` semantics, relative to turn cwd). `fs.readFile` is for loading content to edit/write, not for general file reading (use `mfinspect`/`mcat`/`rg`):
 `readFile(path, "utf8" | "base64" | { encoding: "utf8" | "base64" })`, `writeFile(path, data: string | Uint8Array, "utf8" | "base64" | { encoding?, flag?: "w" | "wx", mode? }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive?, mode? }?)`, `chmod(path, mode)`.
 `await utils.updateJson(path, updater)` reads JSON and writes the callback’s returned value through `fs`.
 Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.

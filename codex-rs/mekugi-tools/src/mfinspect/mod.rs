@@ -284,6 +284,16 @@ fn json_envelope(data: InspectionData) -> String {
 }
 
 pub fn execute(args: &[String]) -> ToolOutput {
+    if args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
+        return ToolOutput {
+            stdout: "usage: mfinspect [--json] PATH ...
+Outline source structure as START-END KIND NAME.
+"
+            .to_string(),
+            stderr: String::new(),
+            exit_code: 0,
+        };
+    }
     let mut as_json = false;
     for arg in args {
         if arg == "--" {

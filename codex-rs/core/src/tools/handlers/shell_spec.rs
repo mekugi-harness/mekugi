@@ -200,44 +200,17 @@ fn unified_exec_output_schema(statuses: &[&str]) -> Value {
             "status": {"type": "string", "enum": statuses},
             "total_lines": {"type": "number"},
             "log_error": {"type": "string"},
-            "log_path": {"type": "string", "description": "Full normalized command log for rg and mcat."},
+            "log_path": {"type": "string", "description": "Full log for rg/mcat."},
             "termination_reason": {"type": "string", "enum": ["timeout", "cancelled", "failed"]},
-            "chunk_id": {
-                "type": "string",
-                "description": "Chunk identifier included when the response reports one."
-            },
-            "event_call_id": {
-                "type": "string",
-                "description": "Stable command run ID."
-            },
-            "wall_time_seconds": {
-                "type": "number",
-                "description": "Elapsed command runtime in seconds."
-            },
-            "exit_code": {
-                "type": "number",
-                "description": "Exit code of a completed command."
-            },
-            "session_id": {
-                "type": "number",
-                "description": "Shell session ID for wait_command or write_stdin."
-            },
-            "original_token_count": {
-                "type": "number",
-                "description": "Approximate token count before output truncation."
-            },
-            "output": {
-                "type": "string",
-                "description": "Command output or its bounded tail."
-            },
-            "returned_token_count": {
-                "type": "number",
-                "description": "Approximate tokens in output."
-            },
-            "truncated": {
-                "type": "boolean",
-                "description": "True if the output limit cut the stream."
-            }
+            "chunk_id": {"type": "string"},
+            "event_call_id": {"type": "string", "description": "Run ID for mekugi:run/<id>."},
+            "wall_time_seconds": {"type": "number"},
+            "exit_code": {"type": "number"},
+            "session_id": {"type": "number", "description": "Session ID for wait_command/write_stdin."},
+            "original_token_count": {"type": "number"},
+            "output": {"type": "string"},
+            "returned_token_count": {"type": "number"},
+            "truncated": {"type": "boolean"}
         },
         "required": [
             "status", "wall_time_seconds", "output", "truncated",

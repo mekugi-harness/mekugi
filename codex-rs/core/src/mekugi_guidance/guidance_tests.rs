@@ -37,11 +37,10 @@ fn available_helpers_use_the_native_command_entry() -> anyhow::Result<()> {
     assert!(entry.starts_with("Runs a shell command.\n\n### Session shell helpers"));
     assert!(entry.contains("$SESSION_TMP/truncated_output/{id}"));
     assert!(!entry.contains("write_stdin"));
-    assert!(entry.contains("#### `mfinspect`\n\nOutline source structure"));
-    assert!(entry.contains("#### `mcat`\n\nRead UTF-8 files or inclusive line ranges."));
-    assert!(!entry.contains("#### `mread`"));
+    assert!(entry.contains("- `mfinspect [--json] PATH ...`"));
+    assert!(entry.contains("- `mcat [--number] [-n N] [--tail] PATH [START:END ...] ...`"));
     assert!(!entry.contains("mread"));
-    assert!(!entry.contains("#### `mrun`"));
+    assert!(!entry.contains("- `mrun"));
     assert!(entry.contains("### Source references\n\nSource references"));
     assert!(entry.contains("@path#Lstart-Lend,Lstart2-Lend2"));
     assert!(entry.contains("exec_command(args: {cmd: string}): Promise<string>"));
