@@ -95,3 +95,13 @@ js_repl_reset = "JsReplResetHandler"
 send_input = "SendInputHandler"
 resume_agent = "ResumeAgentHandler"
 close_agent = "CloseAgentHandler"
+
+# Retired phrases forbidden in active Mekugi user guides (README.md, docs/product.md, docs/guide/).
+[docs]
+retired_phrases = [
+    "read-only or workspace-write profile",
+    "MEKUGI_RUNTIME_DIR",
+    "by this migration",
+    "until the first release from this repository",
+    "yield_time_ms",
+]

@@ -254,7 +254,10 @@ Local links read current UTF-8 files up to 8 MiB; relative paths use the workspa
 ## Image previews
 
 Viewed and generated images appear in the transcript on Kitty- or Sixel-capable
-terminals. Expand activity with Ctrl-E to show viewed images; generated images
-accompany their saved paths. Unsupported terminals, unavailable files and terminal
-multiplexers retain readable text entries. The [browser UI](remote.md#browser-ui)
-also previews attached, viewed and generated images.
+terminals. On startup, Mekugi probes cell pixel dimensions (CSI `16t`) and
+Kitty graphics support for native HiDPI inline rendering, wrapping sequences in
+tmux DCS passthrough when running inside `tmux`. Expand activity with Ctrl-E
+to show viewed images; generated images accompany their saved paths. Unsupported
+terminals and unavailable files retain readable text entries. The
+[browser UI](remote.md#browser-ui) also previews attached, viewed and generated
+images.

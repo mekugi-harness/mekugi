@@ -41,8 +41,8 @@ capture, Mekugi reports an incomplete rollback. Check Saved Diff and the
 working files before retrying.
 
 `fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
-Ordinary filesystem calls use the executor's host permissions. A
-read-only or workspace-write profile does not restrict these calls. A
+Ordinary filesystem calls use the executor's host permissions (OS-level
+sandboxing has been removed). A
 write through a symlink changes its target. Recursive removal does not
 follow links in the tree and can fail after removing some entries. See the
 [removal rules](../contracts/change-evidence.md#recursive-removal-authorization)

@@ -36,7 +36,6 @@ documented by their code and tests rather than standalone specs.
 
 - [Launch](../mekugi-tui/apps/mekugi/internal/launch/SPEC.md): CLI invocation, profiles, server lifecycle,
   and host wiring.
-  and recovery delivery.
 - [Headless client](../mekugi-tui/apps/mekugi/internal/headless/SPEC.md): noninteractive automation and JSONL
   output.
 - [Session API](../mekugi-tui/apps/mekugi/internal/sessionapi/SPEC.md) and

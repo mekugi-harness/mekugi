@@ -1,0 +1,34 @@
+{
+  "shots": {
+    "tui-agents": {
+      "file": "tui-agents.webp",
+      "source": "e434f7f2eac25c91eeb7d3b0c7dd4a9bcf8da0b765fb70d0474457bca2857d28",
+      "webp": "e5af946bee2be793c5b34dfe48f33cd6dd6cbdf9595ee725d8f8894c88943fe6"
+    },
+    "tui-hidpi-images": {
+      "file": "tui-hidpi-images.webp",
+      "source": "330ef4839c901c5234e3754afad8c6dad358057bcf57eb6afedb5d3f6523c80d",
+      "webp": "7532d8d23ec0e890fecc6b9ab866ab506d4efda78e8b196709e3706db07bed9a"
+    },
+    "webui-machines": {
+      "file": "webui-machines.webp",
+      "source": "08b75e4c9ad2cd88e1633a151c2be6cf9503af82411b3125ac8867839fe98d1a",
+      "webp": "84f4594bfdbfd906beea5ccd6bdf06b8eff25acd3b83b9fc6edafd6ce64e4631"
+    },
+    "webui-profiles": {
+      "file": "webui-profiles.webp",
+      "source": "40d4d7bb4530168cdd5ee7c89d5f7597f62f9bfefecc887e112155dc4a8cf2e8",
+      "webp": "c711de85bd08fdd12e91b4dada63651c572d116e63f4c1caaaaa2c37bd7401fe"
+    },
+    "webui-figures": {
+      "file": "webui-figures.webp",
+      "source": "0aba10cdb6d17a3ff04a65fbd0d2e09ca5ac13751adf2614c460eecdf0e42574",
+      "webp": "93502c942f5265455002b589eaef57c1a4974eeb8df5a477937afceebe2161ed"
+    },
+    "webui-changes": {
+      "file": "webui-changes.webp",
+      "source": "1ea9ecdb2ea719d7f0c2a7d717ef3454abe82c3849b7bfc5a7069f4cf280d8cb",
+      "webp": "afc31889d995573d2baa7cb091656fc586fefc818a75b5a9ef534a12d3acfcdb"
+    }
+  }
+}

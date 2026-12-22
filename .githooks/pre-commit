@@ -43,6 +43,10 @@ if staged_changes mekugi-tui go.work go.work.sum justfile .githooks/pre-commit \
     mekugi-webui/app/stories/terminal; then
     terminal_story_changed=1
 fi
+readme_gallery_changed=0
+if staged_changes docs/assets/gallery mekugi-webui/app/scripts/readme-gallery.mjs; then
+    readme_gallery_changed=1
+fi
 web_story_changed=0
 if staged_changes justfile .githooks/pre-commit \
     mekugi-webui/app/.storybook mekugi-webui/app/src mekugi-webui/app/public \
@@ -130,6 +134,14 @@ if [ "$web_story_changed" -eq 1 ]; then
     printf 'Checking staged Storybook index and styles against the visual review...\n'
     if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals; then
         printf '%s\n' 'Commit blocked: rebuild and review WebUI Storybook visual baselines.' >&2
+        exit 1
+    fi
+fi
+
+if [ -f mekugi-webui/app/scripts/readme-gallery.mjs ] && { [ "$web_story_changed" -eq 1 ] || [ "$terminal_story_changed" -eq 1 ] || [ "$readme_gallery_changed" -eq 1 ]; }; then
+    printf 'Checking README gallery screenshots in the staged tree...\n'
+    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery check; then
+        printf '%s\n' 'Commit blocked: run `just readme-gallery update` and stage docs/assets/gallery/.' >&2
         exit 1
     fi
 fi

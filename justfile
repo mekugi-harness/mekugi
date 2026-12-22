@@ -75,9 +75,34 @@ harbor-test:
 workspace-check:
     {{ workspace }} check
 
-# Check Markdown links and heading anchors across repository docs.
+# Check Markdown links, heading anchors, and Mekugi doc guards across repository docs.
 docs-check:
     {{ workspace }} docs-check
+
+# Report user-facing feat commits since the last README.md and docs/guide/ updates.
+docs-drift *args:
+    python3 scripts/docs_drift.py "$@"
+
+# Check or regenerate README gallery screenshots against reviewed Storybook sources.
+[script('sh')]
+[working-directory('mekugi-webui/app')]
+readme-gallery mode='check':
+    set -eu
+    mode={{ quote(mode) }}
+    case "$mode" in
+        check)
+            bun run scripts/readme-gallery.mjs check
+            ;;
+        update)
+            bun install --frozen-lockfile --offline --no-progress --no-summary
+            bun -e 'import { existsSync } from "node:fs"; import { chromium } from "playwright"; const p = chromium.executablePath(); if (!existsSync(p)) { console.error("Missing Playwright Chromium at " + p + ". Run `bunx playwright install chromium` first."); process.exit(1); }'
+            bun run scripts/readme-gallery.mjs update
+            ;;
+        *)
+            printf 'Usage: just readme-gallery [check|update]\n' >&2
+            exit 2
+            ;;
+    esac
 
 # Forward integration options and check argv as supplied.
 integrate +args:

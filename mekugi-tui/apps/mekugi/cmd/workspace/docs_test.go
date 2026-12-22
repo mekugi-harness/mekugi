@@ -143,3 +143,85 @@ func TestDocumentationGitWorktreeDeletion(t *testing.T) {
 		t.Fatalf("untracked document's dangling link: %v", err)
 	}
 }
+
+func TestMekugiDocQualityGuards(t *testing.T) {
+	policy := "[docs]\nretired_phrases = [\n    \"MEKUGI_RUNTIME_DIR\",\n]\n"
+	for _, test := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "rejects em dash in Mekugi prose",
+			files: map[string]string{"README.md": "Fast \u2014 lean.\n"},
+			want:  "em dash",
+		},
+		{
+			name:  "allows em dash inside fenced code block",
+			files: map[string]string{"README.md": "~~~text\nFast \u2014 lean.\n~~~\n"},
+			want:  "",
+		},
+		{
+			name:  "ignores em dash in upstream sdk readme",
+			files: map[string]string{"sdk/typescript/README.md": "Upstream \u2014 text.\n"},
+			want:  "",
+		},
+		{
+			name:  "rejects personal host path",
+			files: map[string]string{"docs/guide/run.md": "Run /home/yusing/projects/mekugi.\n"},
+			want:  "host-specific personal path",
+		},
+		{
+			name:  "allows placeholder host path",
+			files: map[string]string{"docs/guide/run.md": "Run /home/dev/project.\n"},
+			want:  "",
+		},
+		{
+			name:  "rejects missing backticked repo path",
+			files: map[string]string{"docs/guide/run.md": "See \x60modules/sessionhistory\x60.\n"},
+			want:  "missing repository path",
+		},
+		{
+			name:  "accepts existing backticked repo path",
+			files: map[string]string{"docs/guide/run.md": "See \x60docs/guide/run.md#top\x60.\n"},
+			want:  "",
+		},
+		{
+			name: "rejects retired phrase in active guide",
+			files: map[string]string{
+				"scripts/pruned-surfaces.toml": policy,
+				"docs/guide/config.md":         "Set MEKUGI_RUNTIME_DIR to override.\n",
+			},
+			want: "retired phrase",
+		},
+		{
+			name: "allows retired phrase in historical verification report",
+			files: map[string]string{
+				"scripts/pruned-surfaces.toml":          policy,
+				"docs/verification/legacy-invariant.md": "Historical note about MEKUGI_RUNTIME_DIR.\n",
+			},
+			want: "",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, body := range test.files {
+				path := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := checkDocs(root)
+			if test.want == "" {
+				if err != nil {
+					t.Fatalf("checkDocs() = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("checkDocs() = %v, want %q", err, test.want)
+			}
+		})
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -20,8 +22,30 @@ import (
 )
 
 type markdownDocument struct {
-	anchors map[string]bool
-	links   []string
+	anchors   map[string]bool
+	links     []string
+	codeSpans []string
+	hasEmDash bool
+}
+
+var personalHostPathPattern = regexp.MustCompile(`/(?:home|Users)/([A-Za-z0-9._-]+)/`)
+
+var placeholderHostUsers = map[string]bool{
+	"alice":   true,
+	"bob":     true,
+	"dev":     true,
+	"example": true,
+	"user":    true,
+}
+
+var checkedRepoPathPrefixes = []string{
+	"mekugi-tui/",
+	"mekugi-webui/",
+	"codex-rs/",
+	"docs/",
+	"formal/",
+	"scripts/",
+	"modules/",
 }
 
 func checkDocs(root string) error {
@@ -29,24 +53,30 @@ func checkDocs(root string) error {
 	if err != nil {
 		return err
 	}
+	retiredPhrases, err := loadRetiredDocPhrases(root)
+	if err != nil {
+		return err
+	}
 
 	cache := make(map[string]markdownDocument)
-	read := func(path string) (markdownDocument, error) {
+	rawCache := make(map[string][]byte)
+	read := func(path string) (markdownDocument, []byte, error) {
 		path = filepath.Clean(path)
 		if document, ok := cache[path]; ok {
-			return document, nil
+			return document, rawCache[path], nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return markdownDocument{}, err
+			return markdownDocument{}, nil, err
 		}
 		document := parseMarkdown(data)
 		cache[path] = document
-		return document, nil
+		rawCache[path] = data
+		return document, data, nil
 	}
 	var failures []error
 	for _, path := range paths {
-		document, err := read(path)
+		document, data, err := read(path)
 		if err != nil {
 			return err
 		}
@@ -74,7 +104,7 @@ func checkDocs(root string) error {
 			if link.Fragment == "" || (filepath.Ext(target) != ".md" && filepath.Ext(target) != ".mdx") {
 				continue
 			}
-			targetDocument, err := read(target)
+			targetDocument, _, err := read(target)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: link %q: %w", path, destination, err))
 				continue
@@ -83,12 +113,176 @@ func checkDocs(root string) error {
 				failures = append(failures, fmt.Errorf("%s: missing heading anchor %q", path, destination))
 			}
 		}
+
+		rel, relErr := filepath.Rel(root, path)
+		if relErr == nil {
+			rel = filepath.ToSlash(rel)
+			if isMekugiOwnedDoc(rel) {
+				failures = append(failures, checkMekugiDocQuality(root, rel, path, data, document, retiredPhrases)...)
+			}
+		}
 	}
 	if err := errors.Join(failures...); err != nil {
 		return err
 	}
-	fmt.Printf("Checked local links and heading anchors in %d documents.\n", len(paths))
+	fmt.Printf("Checked local links, heading anchors, and doc guards in %d documents.\n", len(paths))
 	return nil
+}
+
+func isMekugiOwnedDoc(rel string) bool {
+	if filepath.Ext(rel) != ".md" && filepath.Ext(rel) != ".mdx" {
+		return false
+	}
+	switch rel {
+	case "README.md", "CONTRIBUTING.md", "MEKUGI_CHANGELOG.md":
+		return true
+	}
+	return strings.HasPrefix(rel, "docs/")
+}
+
+func isActiveUserGuide(rel string) bool {
+	return rel == "README.md" || rel == "docs/product.md" || strings.HasPrefix(rel, "docs/guide/")
+}
+
+func isHistoricalDoc(rel string) bool {
+	return strings.HasPrefix(rel, "docs/testing/") ||
+		strings.HasPrefix(rel, "docs/verification/") ||
+		strings.HasPrefix(rel, "docs/adr/") ||
+		rel == "docs/codex-router-e2e.md"
+}
+
+func checkMekugiDocQuality(
+	root, rel, path string,
+	data []byte,
+	document markdownDocument,
+	retiredPhrases []string,
+) []error {
+	var failures []error
+	if document.hasEmDash {
+		failures = append(failures, fmt.Errorf("%s: em dash (\u2014) is disallowed in Mekugi documentation", path))
+	}
+	for _, match := range personalHostPathPattern.FindAllSubmatch(data, -1) {
+		if len(match) < 2 || placeholderHostUsers[strings.ToLower(string(match[1]))] {
+			continue
+		}
+		failures = append(failures, fmt.Errorf("%s: host-specific personal path %q is disallowed", path, string(match[0])))
+		break
+	}
+	if !isHistoricalDoc(rel) {
+		for _, span := range document.codeSpans {
+			target, ok := checkedRepoPathFromCodeSpan(span)
+			if !ok {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(target))); err != nil {
+				failures = append(failures, fmt.Errorf("%s: missing repository path in code span %q", path, span))
+			}
+		}
+	}
+	if isActiveUserGuide(rel) && len(retiredPhrases) > 0 {
+		lower := strings.ToLower(string(data))
+		for _, phrase := range retiredPhrases {
+			if strings.Contains(lower, strings.ToLower(phrase)) {
+				failures = append(failures, fmt.Errorf("%s: retired phrase %q is disallowed in active guides", path, phrase))
+			}
+		}
+	}
+	return failures
+}
+
+func checkedRepoPathFromCodeSpan(span string) (string, bool) {
+	span = strings.TrimSpace(span)
+	if span == "" || strings.ContainsAny(span, " \t\n*?{}<>$,;=()[]\"'") || strings.Contains(span, "...") || strings.Contains(span, "::") {
+		return "", false
+	}
+	matched := false
+	for _, prefix := range checkedRepoPathPrefixes {
+		if strings.HasPrefix(span, prefix) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return "", false
+	}
+	cleaned := span
+	if before, _, found := strings.Cut(cleaned, "#"); found {
+		cleaned = before
+	}
+	if idx := strings.LastIndex(cleaned, ":"); idx > 0 {
+		suffix := cleaned[idx+1:]
+		if suffix != "" && strings.Trim(suffix, "0123456789-") == "" {
+			cleaned = cleaned[:idx]
+		}
+	}
+	cleaned = strings.TrimSuffix(cleaned, "/")
+	if cleaned == "" {
+		return "", false
+	}
+	for segment := range strings.SplitSeq(cleaned, "/") {
+		switch segment {
+		case "node_modules", "dist", "target", "__pycache__", ".worktrees":
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
+func loadRetiredDocPhrases(root string) ([]string, error) {
+	policyPath := filepath.Join(root, "scripts", "pruned-surfaces.toml")
+	data, err := os.ReadFile(policyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", policyPath, err)
+	}
+	var phrases []string
+	inDocs := false
+	inArray := false
+	for line := range strings.SplitSeq(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") && !inArray {
+			inDocs = trimmed == "[docs]"
+			continue
+		}
+		if !inDocs {
+			continue
+		}
+		if !inArray {
+			if rest, ok := strings.CutPrefix(trimmed, "retired_phrases"); ok {
+				rest = strings.TrimSpace(rest)
+				if rest, ok = strings.CutPrefix(rest, "="); ok {
+					trimmed = strings.TrimSpace(rest)
+					if rest, ok = strings.CutPrefix(trimmed, "["); ok {
+						inArray = true
+						trimmed = rest
+					}
+				}
+			} else {
+				continue
+			}
+		}
+		if inArray {
+			if before, _, closed := strings.Cut(trimmed, "]"); closed {
+				trimmed = before
+				inArray = false
+			}
+			for part := range strings.SplitSeq(trimmed, ",") {
+				item := strings.TrimSpace(part)
+				if item == "" || strings.HasPrefix(item, "#") {
+					continue
+				}
+				if unquoted, err := strconv.Unquote(item); err == nil && unquoted != "" {
+					phrases = append(phrases, unquoted)
+				}
+			}
+		}
+	}
+	return phrases, nil
 }
 
 func documentationPaths(root string) ([]string, error) {
@@ -168,6 +362,15 @@ func parseMarkdown(source []byte) markdownDocument {
 			return ast.WalkContinue, nil
 		}
 		switch node := node.(type) {
+		case *ast.CodeBlock:
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			if strings.ContainsRune(node.Value.Value(source), '\u2014') {
+				document.hasEmDash = true
+			}
+		case *ast.CodeSpan:
+			value := node.Value.Value(source)
+			document.codeSpans = append(document.codeSpans, value)
 		case *ast.Link:
 			recordLink(node.Destination)
 		case *ast.Image:

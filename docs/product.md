@@ -31,8 +31,8 @@ Rank tradeoffs within a change, while preserving correctness:
 ### Explicit scope constraints
 
 - **Codex remains the root execution authority.** Keep command execution
-  (`exec_command` via JavaScript `exec`), sandbox, permissions, process control,
-  and batch/parallel semantics. Mekugi does not ship the stock patch tool or
+  (`exec_command` via JavaScript `exec`), approvals, permissions, process control,
+  and batch/parallel semantics. OS-level sandboxing has been removed. Mekugi does not ship the stock patch tool or
   CLI. Do not introduce custom editing languages or transports.
 - **One interactive UI and one stock JavaScript execution interface.** Internal identifiers do not
   introduce extra user-facing modes. Direct execution mode is unsupported.
@@ -78,7 +78,7 @@ The current product implements these requirements through:
   (`new_context`), source/skill acquisition, OS/Git environment facts, context-usage notices,
   model-input output deduplication, provider routing, retained edit history and
   `mchanges`, and native helper commands (`mcat`, `mrun`, `msymbol`, `mfinspect`).
-- **Go server and clients (`mekugi-tui/apps/mekugi`, `modules/`)** owning client
+- **Go server and clients (`mekugi-tui/apps/mekugi`, `mekugi-tui/modules/`)** owning client
   attachments, terminal and Svelte browser UIs, live edit presentation, and
   shell guards.
 - **Single-generation model structure**: compaction selections and child reply summaries ride
@@ -93,7 +93,7 @@ User operation is documented in the [guides](../README.md#guides); contributor w
 ## Non-goals
 
 **Binding exclusions** (from scope constraints above):
-- Replacing Codex's sandbox, permission flow, root agent runtime, or stock
+- Replacing Codex's approval/permission flow, root agent runtime, or stock
   execution tools other than the removed patch tool and CLI.
 - Direct execution mode or cross-product session resume with stock Codex.
 
