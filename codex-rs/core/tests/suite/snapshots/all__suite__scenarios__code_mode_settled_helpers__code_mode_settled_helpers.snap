@@ -6,8 +6,8 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async

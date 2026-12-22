@@ -38,7 +38,7 @@ use tempfile::TempDir;
 use test_case::test_case;
 
 const REQUEST_TOOL_BODY: &str = "The built-in `request_permissions` tool is available in this session. Invoke it when you need to request additional `network` or `file_system` permissions before later shell-like commands need them. Request only the specific permissions required for the task.";
-const AUTO_REVIEW_BODY: &str = "`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for compliance with the policy. If a rejection happens, you should proceed only with a materially safer alternative, or inform the user of the risk and send a final message to ask for approval.";
+const AUTO_REVIEW_BODY: &str = "`approvals_reviewer` is `auto_review`: Commands and actions requiring approval will be reviewed automatically for compliance with the policy. If a rejection happens, proceed with a safer alternative or complete unaffected work; if an action remains blocked, explain why auto-review rejected it, inform the user of the risk, and ask for approval.";
 
 fn permissions_texts(request: &ResponsesRequest) -> Vec<String> {
     request
@@ -160,7 +160,7 @@ async fn catalog_approval_message_is_sent_in_initial_permissions() -> Result<()>
     let permissions = permissions_texts(&request);
     assert_eq!(permissions.len(), 1);
     assert!(permissions[0].contains("catalog user approval instructions"));
-    assert!(permissions[0].contains("Filesystem sandboxing defines"));
+    assert!(permissions[0].contains("Commands run on the host without an OS sandbox"));
     assert!(!permissions[0].contains("How to request escalation"));
     Ok(())
 }
@@ -519,7 +519,7 @@ async fn empty_catalog_permission_message_preserves_approval_instructions() -> R
     let permissions = permissions_texts(&req.single_request());
     assert_eq!(permissions.len(), 1);
     assert!(permissions[0].contains("Approval policy is currently never"));
-    assert!(!permissions[0].contains("Filesystem sandboxing defines"));
+    assert!(!permissions[0].contains("Commands run on the host without an OS sandbox"));
     assert!(!permissions[0].contains("`sandbox_mode`"));
     Ok(())
 }
@@ -909,7 +909,7 @@ async fn resume_and_fork_append_permissions_messages() -> Result<()> {
 
 const WORKSPACE_PERMISSIONS_PREFIX: &str = concat!(
     "<permissions instructions>\n",
-    "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted.\n",
+    "Commands run on the host without an OS sandbox (`sandbox_mode` is `workspace-write`). Edits outside `cwd` and `writable_roots` may require approval. Network access is restricted.\n",
     "Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n",
 );
 

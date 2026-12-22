@@ -6,8 +6,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -33,21 +33,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 02:message/developer[3]:
     [01] Use plain language.
     [02] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
-        # Escalation Requests
-
-        Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
-
-        - Pipes: |
-        - Logical operators: &&, ||
-        <OMITTED 44 LINES; ~790 TOKENS; hash=3a8900343e968d61>
-        NEVER provide a prefix_rule if your command uses a heredoc or herestring.
-
-        ### Examples
-        Good examples of prefixes:
-        - ["npm", "run", "dev"]
-        - ["gh", "pr", "check"]
-        - ["cargo", "test"]
+        Commands run on the host without an OS sandbox (`sandbox_mode` is `read-only`). Mutating commands may require approval. Network access is restricted.
+        Approval policy is `on-request`: commands run directly on the host without an OS sandbox and may require... executing unless covered by an approved prefix rule. [hash=f0f7c0c5d0146574]
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -80,7 +67,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -94,8 +81,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
 ## Window 2 (after request 1: settings changed (prompt_cache_key))
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -121,21 +108,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 02:message/developer[3]:
     [01] Use plain language.
     [02] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
-        # Escalation Requests
-
-        Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
-
-        - Pipes: |
-        - Logical operators: &&, ||
-        <OMITTED 44 LINES; ~790 TOKENS; hash=3a8900343e968d61>
-        NEVER provide a prefix_rule if your command uses a heredoc or herestring.
-
-        ### Examples
-        Good examples of prefixes:
-        - ["npm", "run", "dev"]
-        - ["gh", "pr", "check"]
-        - ["cargo", "test"]
+        Commands run on the host without an OS sandbox (`sandbox_mode` is `read-only`). Mutating commands may require approval. Network access is restricted.
+        Approval policy is `on-request`: commands run directly on the host without an OS sandbox and may require... executing unless covered by an approved prefix rule. [hash=f0f7c0c5d0146574]
         </permissions instructions>
     [03] <tools>
         Deferred tool namespaces:
@@ -168,7 +142,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 06:message/user:
     <environment_context>
       <cwd><CWD></cwd>

@@ -7,13 +7,23 @@ use codex_protocol::models::input_text;
 use codex_protocol::protocol::MULTI_AGENT_MODE_CLOSE_TAG;
 use codex_protocol::protocol::MULTI_AGENT_MODE_OPEN_TAG;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExplicitMultiAgentModeFraming {
+    Initial,
+    RevokePriorProactive,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MultiAgentModeInstructions {
     multi_agent_mode: MultiAgentMode,
+    explicit_framing: ExplicitMultiAgentModeFraming,
 }
 
 impl MultiAgentModeInstructions {
-    pub(super) fn from_mode(multi_agent_mode: MultiAgentMode) -> Option<Self> {
+    pub(super) fn from_mode(
+        multi_agent_mode: MultiAgentMode,
+        explicit_framing: ExplicitMultiAgentModeFraming,
+    ) -> Option<Self> {
         if matches!(
             &multi_agent_mode,
             MultiAgentMode::Custom(hint_text) if hint_text.is_empty()
@@ -21,7 +31,10 @@ impl MultiAgentModeInstructions {
             return None;
         }
 
-        Some(Self { multi_agent_mode })
+        Some(Self {
+            multi_agent_mode,
+            explicit_framing,
+        })
     }
 }
 
@@ -49,7 +62,12 @@ impl ContextualUserFragment for MultiAgentModeInstructions {
         input_text(
             match &self.multi_agent_mode {
                 MultiAgentMode::Custom(hint_text) => hint_text.as_str(),
-                MultiAgentMode::ExplicitRequestOnly => bundled.explicit.text(),
+                MultiAgentMode::ExplicitRequestOnly => match self.explicit_framing {
+                    ExplicitMultiAgentModeFraming::Initial => bundled.explicit.text(),
+                    ExplicitMultiAgentModeFraming::RevokePriorProactive => {
+                        bundled.explicit_revoke.text()
+                    }
+                },
                 MultiAgentMode::Proactive => bundled.proactive.text(),
             }
             .to_owned(),

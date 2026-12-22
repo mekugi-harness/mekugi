@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn; Initial policy A) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -44,7 +44,7 @@ Settings:
     <scenario_instructions>scenario_prefix: A</scenario_instructions>
 03:message/developer[2]:
     [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
     [02] <tools>
@@ -78,7 +78,7 @@ Settings:
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 06:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 07:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -105,8 +105,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: unavailable (items only)
 -- request 4 (items; Stored replacement before next turn) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -133,7 +133,7 @@ Settings: unavailable (items only)
     <scenario_instructions>scenario_prefix: C</scenario_instructions>
 03:message/developer[2]:
     [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
     [02] <tools>
@@ -168,7 +168,7 @@ Settings: unavailable (items only)
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 06:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 07:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -194,8 +194,8 @@ Settings: unavailable (items only)
 ## Window 3 (after request 4)
 Settings: same as window 1
 -- request 5 (turn; Unchanged policy C after compaction) --
-00:additional_tools/developer (1; hash=ba7537ca43a36614):
-        - namespace/functions; hash=bfa309c5e61e1a86
+00:additional_tools/developer (1; hash=d87ffb851eecc973):
+        - namespace/functions; hash=061689dfad302061
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -222,7 +222,7 @@ Settings: same as window 1
     <scenario_instructions>scenario_prefix: C</scenario_instructions>
 03:message/developer[2]:
     [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
     [02] <tools>
@@ -257,7 +257,7 @@ Settings: same as window 1
 
     Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 06:message/developer:
-    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+    <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
 07:message/user:
     <environment_context>
       <cwd><CWD></cwd>

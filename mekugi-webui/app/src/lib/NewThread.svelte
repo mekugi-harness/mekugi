@@ -733,7 +733,7 @@
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
               {#if !activeAcpAgent && profiles?.length}
                 <Picker
-                  class="min-w-0 shrink"
+                  class="min-w-0 shrink text-body"
                   label="Profile"
                   title="Model profile"
                   value={profile}

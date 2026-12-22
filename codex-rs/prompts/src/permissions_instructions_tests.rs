@@ -169,7 +169,7 @@ fn renders_sandbox_mode_text() {
             NetworkAccess::Restricted,
             ResolvedPermissionMessages::new(/*messages*/ None),
         ),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted."
+        "Commands run on the host without an OS sandbox (`sandbox_mode` is `workspace-write`). Edits outside `cwd` and `writable_roots` may require approval. Network access is restricted."
     );
 
     assert_eq!(
@@ -178,7 +178,7 @@ fn renders_sandbox_mode_text() {
             NetworkAccess::Restricted,
             ResolvedPermissionMessages::new(/*messages*/ None),
         ),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted."
+        "Commands run on the host without an OS sandbox (`sandbox_mode` is `read-only`). Mutating commands may require approval. Network access is restricted."
     );
 
     assert_eq!(
@@ -187,7 +187,7 @@ fn renders_sandbox_mode_text() {
             NetworkAccess::Enabled,
             ResolvedPermissionMessages::new(/*messages*/ None),
         ),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`: No filesystem sandboxing - all commands are permitted. Network access is enabled."
+        "Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled."
     );
 }
 
@@ -338,7 +338,7 @@ fn empty_catalog_permission_message_preserves_non_sandbox_sections() {
     .body()
     .expect_text();
 
-    assert!(!text.contains("Filesystem sandboxing defines"));
+    assert!(!text.contains("Commands run on the host without an OS sandbox"));
     assert!(text.contains("Approval policy is currently never"));
     assert!(text.contains(&writable_root));
 }
@@ -356,7 +356,6 @@ fn includes_request_rule_instructions_for_on_request() {
     .body()
     .expect_text();
 
-    assert!(text.contains("prefix_rule"));
     assert!(text.contains("Approved command prefixes"));
     assert!(text.contains(r#"["git", "pull"]"#));
     assert!(
@@ -364,9 +363,11 @@ fn includes_request_rule_instructions_for_on_request() {
         "expected network access to be enabled in message"
     );
     assert!(
-        text.contains("How to request escalation"),
+        text.contains("Approval policy is `on-request`"),
         "expected approval guidance to be included"
     );
+    assert!(!text.contains("How to request escalation"));
+    assert!(!text.contains("prefix_rule"));
 }
 
 #[test]
@@ -507,7 +508,7 @@ fn empty_catalog_approval_message_suppresses_legacy_approval_section() {
     assert!(text.contains("`sandbox_mode` is `workspace-write`"));
     assert!(text.contains("Network access is restricted."));
     assert!(text.contains(&writable_root));
-    assert!(!text.contains("How to request escalation"));
+    assert!(!text.contains("Approval policy is `on-request`"));
     assert!(!text.contains("request_permissions Tool"));
     assert!(!text.contains("Approved command prefixes"));
 }
@@ -557,7 +558,8 @@ fn missing_catalog_key_uses_legacy_approval_text() {
             /*exec_permission_approvals_enabled*/ false,
             /*request_permissions_tool_enabled*/ false,
         );
-        assert!(on_request.contains("How to request escalation"));
+        assert!(on_request.contains("Approval policy is `on-request`"));
+        assert!(!on_request.contains("How to request escalation"));
         assert_eq!(
             on_request.contains(AUTO_REVIEW_SUFFIX),
             reviewer == ApprovalsReviewer::AutoReview
@@ -615,7 +617,7 @@ fn auto_review_approvals_append_auto_review_specific_guidance() {
 
     assert!(text.contains("`approvals_reviewer` is `auto_review`"));
     assert!(!text.contains("`approvals_reviewer` is `guardian_subagent`"));
-    assert!(text.contains("materially safer alternative"));
+    assert!(text.contains("proceed with a safer alternative"));
 }
 
 #[test]
