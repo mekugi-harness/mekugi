@@ -250,7 +250,8 @@ git diff rust-v0.173.0 HEAD
   multi-agent role prompts match Mekugi's `fork_turns="none"` default.
   Bundled permission, approval, `auto_review`, and `exec_command`
   `sandbox_permissions` wording reflects host-only execution without
-  OS-sandbox escalation prose.
+  OS-sandbox escalation prose, and bundled multi-agent role templates omit
+  Harmony channel and `to=/root` wording.
 - Unified exec returns rejection reasons verbatim instead of wrapping them
   as process-creation failures.
 - Exec guidance notes that V8 has no `process` global and recommends
