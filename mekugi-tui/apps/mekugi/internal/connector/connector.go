@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/acpbridge"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/persistence"
 )
@@ -62,6 +63,8 @@ type Options struct {
 	InitializeTimeout time.Duration
 	// EnsureServer restores this connector's configured daemon after an upstream loss.
 	EnsureServer func(context.Context) error
+	// ACPBridge enables /api/acp and /api/acp/figures/* when non-nil.
+	ACPBridge *acpbridge.Bridge
 }
 
 // Connector owns authentication and its upstream connections, never sessions.
@@ -77,6 +80,7 @@ type Connector struct {
 	transport         *http.Transport
 	initializeTimeout time.Duration
 	ensureServer      func(context.Context) error
+	acp               *acpbridge.Bridge
 	recoverUntil      time.Time
 	connections       int
 	unauthenticated   int
@@ -107,6 +111,7 @@ func New(options Options) (*Connector, error) {
 	c.generation, c.cancel = context.WithCancel(context.Background())
 	c.transport = sessionapi.ControlTransport(options.SocketPath)
 	c.ensureServer = options.EnsureServer
+	c.acp = options.ACPBridge
 	return c, nil
 }
 
@@ -233,7 +238,11 @@ func (c *Connector) Close() error {
 	// added after this wait begins. Only our connections, never sessions, end.
 	c.relays.Wait()
 	c.transport.CloseIdleConnections()
-	c.closeErr = c.releaseTokenLock()
+	var acpErr error
+	if c.acp != nil {
+		acpErr = c.acp.Close()
+	}
+	c.closeErr = errors.Join(acpErr, c.releaseTokenLock())
 	close(c.closeDone)
 	return c.closeErr
 }
@@ -256,91 +265,41 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.resource(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, sessionapi.ACPFiguresPath) {
+		if c.acp == nil {
+			http.NotFound(w, r)
+			return
+		}
+		c.acpFigure(w, r)
+		return
+	}
+	if r.URL.Path == sessionapi.ACPPath {
+		if c.acp == nil {
+			http.NotFound(w, r)
+			return
+		}
+		c.acpWS(w, r)
+		return
+	}
 	if r.Method != http.MethodGet || r.URL.Path != sessionapi.RPCPath {
 		http.NotFound(w, r)
 		return
 	}
-	var protocols []string
-	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for protocol := range strings.SplitSeq(line, ",") {
-			protocols = append(protocols, strings.TrimSpace(protocol))
-		}
-	}
-	if !slices.Contains(protocols, sessionapi.RPCSubprotocol) {
+	if !hasSubprotocol(r, sessionapi.RPCSubprotocol) {
 		http.Error(w, "The control WebSocket subprotocol is required.", http.StatusUpgradeRequired)
 		return
 	}
-	c.mu.Lock()
-	if c.closed || c.connections >= connectionLimit || c.unauthenticated >= unauthenticatedLimit {
-		c.mu.Unlock()
-		http.Error(w, "The connector cannot accept another connection now.", http.StatusServiceUnavailable)
+	ws, ok := c.admitWebSocket(w, r, sessionapi.RPCSubprotocol)
+	if !ok {
 		return
 	}
-	ctx, cancel := context.WithCancel(c.generation)
-	c.connections++
-	c.unauthenticated++
-	c.relays.Add(1)
-	c.mu.Unlock()
-	authenticated := false
-	defer func() {
-		cancel()
-		c.mu.Lock()
-		c.connections--
-		if !authenticated {
-			c.unauthenticated--
-		}
-		c.mu.Unlock()
-		c.relays.Done()
-	}()
-	stop := context.AfterFunc(r.Context(), cancel)
-	defer stop()
+	defer ws.close()
 
-	// Exact origin admission above deliberately replaces the library's host
-	// patterns, which also allow same-host origins without configuration.
-	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols: []string{sessionapi.RPCSubprotocol}, InsecureSkipVerify: true,
-		CompressionMode: websocket.CompressionNoContextTakeover,
-	})
-	if err != nil {
-		return
-	}
-	defer downstream.CloseNow()
-	downstream.SetReadLimit(initializeLimit)
-	initializeCtx, stopInitialize := context.WithTimeout(ctx, c.initializeTimeout)
-	defer stopInitialize()
-	typ, data, err := downstream.Read(initializeCtx)
-	if err != nil || typ != websocket.MessageText {
-		return
-	}
-	var request sessionapi.RPCMessage
-	var params map[string]jsontext.Value
-	if json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil || request.JSONRPC != "2.0" || request.Method != "initialize" ||
-		len(request.ID) == 0 || (request.ID.Kind() != '"' && request.ID.Kind() != '0') ||
-		(request.ID.Kind() == '0' && strings.ContainsAny(string(request.ID), ".eE")) ||
-		len(request.Result) != 0 || request.Error != nil || request.Params.Kind() != '{' ||
-		json.Unmarshal(request.Params, &params) != nil {
-		return
-	}
-	var token string
-	if rawToken, ok := params["token"]; ok {
-		if json.Unmarshal(rawToken, &token) != nil {
-			return
-		}
-	}
-	c.mu.Lock()
-	valid := ctx.Err() == nil && subtle.ConstantTimeCompare([]byte(token), []byte(c.token)) == 1
-	if valid {
-		authenticated = true
-		c.unauthenticated--
-	}
-	c.mu.Unlock()
-	if !valid {
-		refuse(initializeCtx, downstream, request, http.StatusUnauthorized, "A valid connector token is required.")
-		return
-	}
+	ctx, cancel, initializeCtx, stopInitialize, downstream, request, params := ws.ctx, ws.cancel, ws.initializeCtx, ws.stopInitialize, ws.conn, ws.request, ws.params
+
 	delete(params, "token")
 	request.Params, _ = json.Marshal(params)
-	data, _ = json.Marshal(&request)
+	data, _ := json.Marshal(&request)
 	// Build the upstream handshake from owned facts only. Caller credentials,
 	// Origin and authority headers never reach the private socket.
 	dialOptions := &websocket.DialOptions{
@@ -410,6 +369,167 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	<-done
 	<-done
+}
+
+func hasSubprotocol(r *http.Request, target string) bool {
+	var protocols []string
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for protocol := range strings.SplitSeq(line, ",") {
+			protocols = append(protocols, strings.TrimSpace(protocol))
+		}
+	}
+	return slices.Contains(protocols, target)
+}
+
+type admittedWS struct {
+	ctx            context.Context
+	cancel         context.CancelFunc
+	initializeCtx  context.Context
+	stopInitialize context.CancelFunc
+	conn           *websocket.Conn
+	request        sessionapi.RPCMessage
+	params         map[string]jsontext.Value
+	release        func()
+}
+
+func (a *admittedWS) close() {
+	a.stopInitialize()
+	_ = a.conn.CloseNow()
+	a.release()
+}
+
+func (c *Connector) admitWebSocket(w http.ResponseWriter, r *http.Request, subprotocol string) (*admittedWS, bool) {
+	c.mu.Lock()
+	if c.closed || c.connections >= connectionLimit || c.unauthenticated >= unauthenticatedLimit {
+		c.mu.Unlock()
+		http.Error(w, "The connector cannot accept another connection now.", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	ctx, cancel := context.WithCancel(c.generation)
+	c.connections++
+	c.unauthenticated++
+	c.relays.Add(1)
+	c.mu.Unlock()
+	authenticated := false
+	stopReq := context.AfterFunc(r.Context(), cancel)
+	release := func() {
+		stopReq()
+		cancel()
+		c.mu.Lock()
+		c.connections--
+		if !authenticated {
+			c.unauthenticated--
+		}
+		c.mu.Unlock()
+		c.relays.Done()
+	}
+
+	// Exact origin admission above deliberately replaces the library's host
+	// patterns, which also allow same-host origins without configuration.
+	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols: []string{subprotocol}, InsecureSkipVerify: true,
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	if err != nil {
+		release()
+		return nil, false
+	}
+	downstream.SetReadLimit(initializeLimit)
+	initializeCtx, stopInitialize := context.WithTimeout(ctx, c.initializeTimeout)
+	typ, data, err := downstream.Read(initializeCtx)
+	if err != nil || typ != websocket.MessageText {
+		stopInitialize()
+		_ = downstream.CloseNow()
+		release()
+		return nil, false
+	}
+	var request sessionapi.RPCMessage
+	var params map[string]jsontext.Value
+	if json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil || request.JSONRPC != "2.0" || request.Method != "initialize" ||
+		len(request.ID) == 0 || (request.ID.Kind() != '"' && request.ID.Kind() != '0') ||
+		(request.ID.Kind() == '0' && strings.ContainsAny(string(request.ID), ".eE")) ||
+		len(request.Result) != 0 || request.Error != nil || request.Params.Kind() != '{' ||
+		json.Unmarshal(request.Params, &params) != nil {
+		stopInitialize()
+		_ = downstream.CloseNow()
+		release()
+		return nil, false
+	}
+	var token string
+	if rawToken, hasToken := params["token"]; hasToken {
+		if json.Unmarshal(rawToken, &token) != nil {
+			stopInitialize()
+			_ = downstream.CloseNow()
+			release()
+			return nil, false
+		}
+	}
+	c.mu.Lock()
+	valid := ctx.Err() == nil && subtle.ConstantTimeCompare([]byte(token), []byte(c.token)) == 1
+	if valid {
+		authenticated = true
+		c.unauthenticated--
+	}
+	c.mu.Unlock()
+	if !valid {
+		refuse(initializeCtx, downstream, request, http.StatusUnauthorized, "A valid connector token is required.")
+		stopInitialize()
+		_ = downstream.CloseNow()
+		release()
+		return nil, false
+	}
+	return &admittedWS{
+		ctx:            ctx,
+		cancel:         cancel,
+		initializeCtx:  initializeCtx,
+		stopInitialize: stopInitialize,
+		conn:           downstream,
+		request:        request,
+		params:         params,
+		release:        release,
+	}, true
+}
+
+func (c *Connector) acpWS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasSubprotocol(r, sessionapi.ACPSubprotocol) {
+		http.Error(w, "The ACP WebSocket subprotocol is required.", http.StatusUpgradeRequired)
+		return
+	}
+	ws, ok := c.admitWebSocket(w, r, sessionapi.ACPSubprotocol)
+	if !ok {
+		return
+	}
+	defer ws.close()
+
+	type acpInitResult struct {
+		ProtocolVersion string                `json:"protocolVersion"`
+		Agents          []acpbridge.AgentInfo `json:"agents"`
+	}
+	resultBytes, err := json.Marshal(&acpInitResult{
+		ProtocolVersion: "1",
+		Agents:          c.acp.ListAgents(),
+	})
+	if err != nil {
+		return
+	}
+	replyBytes, err := json.Marshal(&sessionapi.RPCMessage{
+		JSONRPC: "2.0",
+		ID:      ws.request.ID,
+		Result:  resultBytes,
+	})
+	if err != nil {
+		return
+	}
+	if err := ws.conn.Write(ws.initializeCtx, websocket.MessageText, replyBytes); err != nil {
+		return
+	}
+	ws.stopInitialize()
+	ws.conn.SetReadLimit(sessionapi.RPCMessageLimit)
+	c.acp.ServeWS(ws.ctx, ws.conn)
 }
 
 func refuse(ctx context.Context, conn *websocket.Conn, request sessionapi.RPCMessage, status int, message string) {

@@ -11,9 +11,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/acpbridge"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
 )
 
@@ -24,6 +27,11 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	listen := flags.String("listen", "127.0.0.1:7778", "HTTP listen address; terminate HTTPS at a reverse proxy")
 	socket := flags.String("socket", "", "private app-server control socket")
 	tokenFile := flags.String("token-file", "", "private persistent bearer token file")
+	acpConfigPath := flags.String("acp-config", "", "JSON configuration file for ACP bridge agents")
+	acpAgy := flags.Bool("acp-agy", false, "enable default Antigravity (agy acp --process-per-session) agent")
+	acpMCPURL := flags.String("acp-mcp-url", "", "HTTP URL for mekugi-mcp injected into agy sessions")
+	acpMCPTokenFile := flags.String("acp-mcp-token-file", "", "optional bearer token file for mekugi-mcp")
+	acpFigureDir := flags.String("acp-figure-dir", "", "override local figures directory for /api/acp/figures/")
 	var origins []string
 	flags.Func("origin", "allowed UI origin (repeatable)", func(value string) error {
 		origins = append(origins, value)
@@ -50,10 +58,24 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	if *tokenFile == "" {
 		*tokenFile = filepath.Join(filepath.Dir(*socket), "connector", "token")
 	}
-	c, err := connector.New(connector.Options{SocketPath: *socket, TokenFile: *tokenFile, Origins: origins,
+
+	acpBridge, err := buildACPBridge(*acpConfigPath, *acpAgy, *acpMCPURL, *acpMCPTokenFile, *acpFigureDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "mekugi connector:", err)
+		return 1
+	}
+
+	c, err := connector.New(connector.Options{
+		SocketPath:   *socket,
+		TokenFile:    *tokenFile,
+		Origins:      origins,
 		EnsureServer: func(ctx context.Context) error { return ensureNativeServerForReconnect(ctx, *socket) },
+		ACPBridge:    acpBridge,
 	})
 	if err != nil {
+		if acpBridge != nil {
+			_ = acpBridge.Close()
+		}
 		fmt.Fprintln(stderr, "mekugi connector:", err)
 		return 1
 	}
@@ -90,4 +112,40 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 			return 1
 		}
 	}
+}
+
+func buildACPBridge(configPath string, enableAgy bool, mcpURL, mcpTokenFile, figureDir string) (*acpbridge.Bridge, error) {
+	if configPath == "" && !enableAgy {
+		return nil, nil
+	}
+	var cfg acpbridge.Config
+	if configPath != "" {
+		var err error
+		cfg, err = acpbridge.LoadConfig(configPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var mcpToken string
+	if mcpTokenFile != "" {
+		data, err := os.ReadFile(mcpTokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("read acp mcp token file: %w", err)
+		}
+		mcpToken = strings.TrimSpace(string(data))
+	}
+	if enableAgy {
+		if !slices.ContainsFunc(cfg.Agents, func(a acpbridge.AgentConfig) bool { return a.ID == "agy" }) {
+			cwd, _ := os.Getwd()
+			cfg.Agents = append(cfg.Agents, acpbridge.AgyDefaultConfig(cwd, mcpURL, mcpToken))
+		}
+		if strings.TrimSpace(mcpURL) != "" && cfg.FigureUpstreamURL == "" {
+			cfg.FigureUpstreamURL = strings.TrimSpace(mcpURL)
+			cfg.FigureUpstreamToken = mcpToken
+		}
+	}
+	if figureDir != "" {
+		cfg.FigureDir = figureDir
+	}
+	return acpbridge.New(cfg)
 }

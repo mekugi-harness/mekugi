@@ -12,6 +12,42 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 )
 
+func (c *Connector) admitBearer(w http.ResponseWriter, r *http.Request) (context.Context, func(), bool) {
+	c.mu.Lock()
+	credentials := r.Header.Values("Authorization")
+	valid := len(credentials) == 1 && strings.HasPrefix(credentials[0], "Bearer ") && subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(credentials[0], "Bearer ")), []byte(c.token)) == 1
+	if !valid {
+		c.mu.Unlock()
+		http.Error(w, "A valid connector token is required.", http.StatusUnauthorized)
+		return nil, nil, false
+	}
+	if c.closed || c.connections >= connectionLimit {
+		c.mu.Unlock()
+		http.Error(w, "The connector cannot accept another request now.", http.StatusServiceUnavailable)
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(c.generation)
+	c.connections++
+	c.relays.Add(1)
+	c.mu.Unlock()
+	stopReq := context.AfterFunc(r.Context(), cancel)
+	stopWrite := context.AfterFunc(ctx, func() {
+		controller := http.NewResponseController(w)
+		_ = controller.SetReadDeadline(time.Now())
+		_ = controller.SetWriteDeadline(time.Now())
+	})
+	release := func() {
+		stopWrite()
+		stopReq()
+		cancel()
+		c.mu.Lock()
+		c.connections--
+		c.mu.Unlock()
+		c.relays.Done()
+	}
+	return ctx, release, true
+}
+
 func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 	if origin := r.Header.Get("Origin"); origin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -26,32 +62,11 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	c.mu.Lock()
-	credentials := r.Header.Values("Authorization")
-	valid := len(credentials) == 1 && strings.HasPrefix(credentials[0], "Bearer ") && subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(credentials[0], "Bearer ")), []byte(c.token)) == 1
-	if !valid {
-		c.mu.Unlock()
-		http.Error(w, "A valid connector token is required.", http.StatusUnauthorized)
+	ctx, release, ok := c.admitBearer(w, r)
+	if !ok {
 		return
 	}
-	if c.closed || c.connections >= connectionLimit {
-		c.mu.Unlock()
-		http.Error(w, "The connector cannot accept another request now.", http.StatusServiceUnavailable)
-		return
-	}
-	ctx, cancel := context.WithCancel(c.generation)
-	c.connections++
-	c.relays.Add(1)
-	c.mu.Unlock()
-	defer func() { cancel(); c.mu.Lock(); c.connections--; c.mu.Unlock(); c.relays.Done() }()
-	stop := context.AfterFunc(r.Context(), cancel)
-	defer stop()
-	stopWrite := context.AfterFunc(ctx, func() {
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Now())
-		_ = controller.SetWriteDeadline(time.Now())
-	})
-	defer stopWrite()
+	defer release()
 	// Construct the request from owned facts. Credentials and authority headers
 	// never reach the private socket, and redirects never forward this request.
 	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://session"+r.URL.Path, http.MaxBytesReader(w, r.Body, 128<<10))
@@ -80,4 +95,27 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, response.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (c *Connector) acpFigure(w http.ResponseWriter, r *http.Request) {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+	}
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Methods", "GET")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, release, ok := c.admitBearer(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	figureID := strings.TrimPrefix(r.URL.Path, sessionapi.ACPFiguresPath)
+	c.acp.ServeFigure(w, r.WithContext(ctx), figureID)
 }
