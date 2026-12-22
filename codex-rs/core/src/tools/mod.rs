@@ -1,6 +1,7 @@
 mod approvals;
 pub(crate) mod call_trace;
 pub(crate) mod code_mode;
+pub mod code_mode_mcp_contract;
 pub(crate) mod context;
 pub(crate) mod events;
 mod executed_tool_calls;

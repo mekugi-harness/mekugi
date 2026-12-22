@@ -43,6 +43,8 @@ export interface AcpAgentInfo {
   ready: boolean;
   error?: string;
   defaultCwd?: string;
+  contextWindow?: number;
+  contextWindowPercent?: number;
   agentInfo?: { name: string; version?: string };
   agentCapabilities?: AcpAgentCapabilities;
   authMethods?: unknown[];

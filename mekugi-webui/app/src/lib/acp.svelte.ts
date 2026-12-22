@@ -195,6 +195,10 @@ export class AcpMachineState {
   #stopNotifications?: () => void;
   #figureInFlight = new Map<string, Promise<void>>();
   #catalogInFlight = new Map<string, Promise<void>>();
+  #attachInFlight = new Map<string, Promise<AcpSessionState>>();
+  #attachRefs = new Map<string, number>();
+  #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
+  #loadingSessions = new Map<string, AcpProjectionState>();
   #lastListSync = 0;
 
   constructor(machine: Machine) {
@@ -516,6 +520,12 @@ export class AcpMachineState {
       case "session/update": {
         const { agentId, sessionId, update } = notification.params ?? {};
         if (!agentId || !sessionId || !update) return;
+        const key = acpSessionKey(agentId, sessionId);
+        const loadingProj = this.#loadingSessions.get(key);
+        if (loadingProj) {
+          this.#loadingSessions.set(key, applyAcpSessionUpdate(loadingProj, update));
+          return;
+        }
         const session = this.getOrCreateSession(agentId, sessionId);
         const nextProjection = applyAcpSessionUpdate(session.projection, update);
         session.projection = nextProjection;
@@ -578,6 +588,32 @@ export class AcpMachineState {
     const session = this.getOrCreateSession(agentId, sessionId);
     if (this.connection !== "open") return session;
 
+    const loadKey = acpSessionKey(agentId, sessionId);
+    const pendingDetach = this.#pendingDetach.get(loadKey);
+    if (pendingDetach) {
+      clearTimeout(pendingDetach);
+      this.#pendingDetach.delete(loadKey);
+    }
+    this.#attachRefs.set(loadKey, (this.#attachRefs.get(loadKey) ?? 0) + 1);
+
+    const inFlight = this.#attachInFlight.get(loadKey);
+    if (inFlight) return inFlight;
+
+    const promise = this.#runAttachSession(agentId, sessionId, loadKey, session).finally(() => {
+      if (this.#attachInFlight.get(loadKey) === promise) {
+        this.#attachInFlight.delete(loadKey);
+      }
+    });
+    this.#attachInFlight.set(loadKey, promise);
+    return promise;
+  }
+
+  async #runAttachSession(
+    agentId: string,
+    sessionId: string,
+    loadKey: string,
+    session: AcpSessionState,
+  ): Promise<AcpSessionState> {
     session.loading = true;
     session.error = undefined;
     try {
@@ -603,6 +639,8 @@ export class AcpMachineState {
           session.projection = proj;
           session.loaded = true;
         } else if (agent?.agentCapabilities?.loadSession) {
+          this.#loadingSessions.set(loadKey, session.projection);
+          let loadSucceeded = false;
           try {
             const loaded = await this.#connector.request<AcpSessionLoadResult>("session/load", {
               agentId,
@@ -610,29 +648,50 @@ export class AcpMachineState {
               cwd,
               mcpServers: [],
             });
-            session.projection = finalizeAcpStreaming({
-              ...session.projection,
+            const replayed = this.#loadingSessions.get(loadKey) ?? session.projection;
+            this.#loadingSessions.delete(loadKey);
+            const finalized = finalizeAcpStreaming({
+              ...replayed,
               ...(loaded?.modes ? { modes: loaded.modes } : {}),
               ...(loaded?.models ? { models: loaded.models } : {}),
               ...(loaded?.configOptions ? { configOptions: loaded.configOptions } : {}),
             });
-            this.#recordConfigHints(agentId, loaded ?? {});
-          } catch {
-            // Fall back to any buffered updates if session/load is unavailable or already active.
-            if (!session.projection.items.length && attach?.bufferedUpdates?.length) {
+            session.projection = finalized;
+            if (finalized.title && finalized.title !== session.title) {
+              session.title = finalized.title;
+              this.upsertListing(agentId, sessionId, { title: finalized.title });
+            }
+            this.#recordConfigHints(agentId, {
+              ...loaded,
+              ...(finalized.configOptions.length ? { configOptions: finalized.configOptions } : {}),
+              ...(finalized.modes ? { modes: finalized.modes } : {}),
+            });
+            loadSucceeded = true;
+          } catch (loadErr) {
+            const partial = this.#loadingSessions.get(loadKey);
+            this.#loadingSessions.delete(loadKey);
+            if (partial && partial.items.length) {
+              session.projection = finalizeAcpStreaming(partial);
+              loadSucceeded = true;
+            } else if (!session.projection.items.length && attach?.bufferedUpdates?.length) {
               let proj = session.projection;
               for (const upd of attach.bufferedUpdates) {
                 proj = applyAcpSessionUpdate(proj, upd);
               }
               session.projection = finalizeAcpStreaming(proj);
+              loadSucceeded = true;
+            } else {
+              session.error = errorText(loadErr);
             }
+          } finally {
+            this.#loadingSessions.delete(loadKey);
           }
           let proj = session.projection;
           for (const perm of attach?.pendingPermissions ?? []) {
             proj = applyAcpPermissionRequest(proj, perm);
           }
           session.projection = proj;
-          session.loaded = true;
+          if (loadSucceeded) session.loaded = true;
         } else if (agent?.agentCapabilities?.sessionCapabilities?.resume) {
           try {
             const resumed = await this.#connector.request<AcpSessionLoadResult>("session/resume", {
@@ -693,10 +752,26 @@ export class AcpMachineState {
   }
 
   detachSession(agentId: string, sessionId: string): void {
-    const session = this.sessions.get(acpSessionKey(agentId, sessionId));
-    if (session) session.attached = false;
-    if (this.connection !== "open") return;
-    void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
+    const key = acpSessionKey(agentId, sessionId);
+    const nextRefs = Math.max(0, (this.#attachRefs.get(key) ?? 0) - 1);
+    if (nextRefs > 0) {
+      this.#attachRefs.set(key, nextRefs);
+      return;
+    }
+    this.#attachRefs.delete(key);
+    const prev = this.#pendingDetach.get(key);
+    if (prev) clearTimeout(prev);
+    // Defer detach briefly so Svelte effect re-runs or {#key} remounts for the
+    // same session do not send a spurious detach while session/load is in flight.
+    const timer = setTimeout(() => {
+      this.#pendingDetach.delete(key);
+      if ((this.#attachRefs.get(key) ?? 0) > 0) return;
+      const session = this.sessions.get(key);
+      if (session) session.attached = false;
+      if (this.connection !== "open") return;
+      void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
+    }, 25);
+    this.#pendingDetach.set(key, timer);
   }
 
   async sendPrompt(
@@ -710,13 +785,20 @@ export class AcpMachineState {
     const trimmed = text.trim();
     if (!trimmed && !images.length && !textAttachments.length) return;
 
-    const blocks: AcpContentBlock[] = [];
-    if (trimmed) blocks.push({ type: "text", text: trimmed });
+    const textParts: string[] = [];
+    if (trimmed) textParts.push(trimmed);
     for (const att of textAttachments) {
-      const header = att.source
-        ? `Selected excerpt (${att.name} from ${att.source}):`
-        : `Attached file (${att.name}):`;
-      blocks.push({ type: "text", text: `${header}\n${att.text}` });
+      const header =
+        att.source !== undefined
+          ? att.source
+            ? `Selected excerpt (${att.name} from ${att.source}):`
+            : `Selected excerpt (${att.name}):`
+          : `Attached file (${att.name}):`;
+      textParts.push(`${header}\n${att.text}`);
+    }
+    const blocks: AcpContentBlock[] = [];
+    if (textParts.length) {
+      blocks.push({ type: "text", text: textParts.join("\n\n") });
     }
     const userImages: AcpUserImage[] = [];
     for (const img of images) {

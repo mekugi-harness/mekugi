@@ -12,23 +12,32 @@ approvals, and one quiet flat UI without competing modes.
 
 ## Decision
 
-### Replace builtin execution tools with `mekugi-mcp`
+### Replace builtin execution tools with Mekugi's built-in Code Mode MCP
 
-Configure `agy` under `acpbridge` to run in a Mekugi-aligned profile:
+Configure `agy` under `acpbridge` to run in a Mekugi-aligned profile with zero
+external service dependencies:
 
 - **Minimal builtin tool surface**: launch `agy acp` with
-  `--process-per-session`, `--include-default-customizations=false`, and a
-  dedicated `--agent mekugi` custom agent profile (or equivalent tool filter)
-  that disables overlapping builtin shell, file-read/edit, grep/find, and swarm
-  tools so the model executes through `mekugi-mcp` Code Mode.
-- **Attach `mekugi-mcp` via ACP `mcpServers`**: `agy acp` advertises
-  `mcpCapabilities.http = true`. On `session/new` and `session/load`,
-  `acpbridge` injects the configured `mekugi-mcp` HTTP server definition
-  (URL + optional bearer header) so `agy` gets `exec`, `wait`,
-  `list_boxes`, `sbx.*`, and `figure(spec)`.
+  `--process-per-session`, `--include-default-customizations=false`, and an
+  embedded `--agent mekugi` custom agent profile that disables overlapping
+  builtin shell, file-read/edit, grep/find, and swarm tools so the model
+  executes through Mekugi Code Mode.
+- **Built-in localhost Code Mode MCP (`mekugi-app-server --code-mode-mcp`)**:
+  by default (when `--acp-mcp-url` is not explicitly overridden), `mekugi
+  connector --acp-agy` spawns its sibling `mekugi-app-server --code-mode-mcp`
+  bound to `127.0.0.1:0` with a random per-process bearer token and stdin-EOF
+  parent-death cleanup. That helper runs Mekugi's own sibling
+  `codex-code-mode-host`, serves Streamable HTTP MCP (`exec`, `wait`,
+  `request_user_input_async`, `send_message_to_user_async`) with
+  native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
+  `figure(spec)`, and writes emitted figures directly into `acpbridge`'s figure
+  directory. `acpbridge` attaches the server via ACP `mcpServers` (passing
+  per-session `X-Mekugi-Workdir` from the session `cwd`) so `agy` works out of
+  the box without deploying or running an external `mekugi-mcp` service.
+  `--acp-mcp-url` remains an optional override for external clusters.
 - **Disable client `fs` / `terminal` capabilities**: `acpbridge`
   advertises `clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }`
-  so all workspace execution routes through `mekugi-mcp` rather than ad-hoc
+  so all workspace execution routes through Code Mode rather than ad-hoc
   ACP client callbacks.
 
 ### Align prompts, review, and telemetry with Mekugi

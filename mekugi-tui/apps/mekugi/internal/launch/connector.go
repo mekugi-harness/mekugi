@@ -29,8 +29,8 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	tokenFile := flags.String("token-file", "", "private persistent bearer token file")
 	acpConfigPath := flags.String("acp-config", "", "JSON configuration file for ACP bridge agents")
 	acpAgy := flags.Bool("acp-agy", false, "enable default Antigravity (agy acp --process-per-session) agent")
-	acpMCPURL := flags.String("acp-mcp-url", "", "HTTP URL for mekugi-mcp injected into agy sessions")
-	acpMCPTokenFile := flags.String("acp-mcp-token-file", "", "optional bearer token file for mekugi-mcp")
+	acpMCPURL := flags.String("acp-mcp-url", "", "optional override HTTP URL for an external mekugi-mcp server (defaults to built-in mekugi-app-server Code Mode MCP)")
+	acpMCPTokenFile := flags.String("acp-mcp-token-file", "", "optional bearer token file for --acp-mcp-url")
 	acpFigureDir := flags.String("acp-figure-dir", "", "override local figures directory for /api/acp/figures/")
 	var origins []string
 	flags.Func("origin", "allowed UI origin (repeatable)", func(value string) error {
@@ -134,9 +134,35 @@ func buildACPBridge(configPath string, enableAgy bool, mcpURL, mcpTokenFile, fig
 		}
 		mcpToken = strings.TrimSpace(string(data))
 	}
+	if figureDir != "" {
+		cfg.FigureDir = figureDir
+	}
 	if enableAgy {
-		if !slices.ContainsFunc(cfg.Agents, func(a acpbridge.AgentConfig) bool { return a.ID == "agy" }) {
-			cwd, _ := os.Getwd()
+		hasConfiguredAgy := slices.ContainsFunc(cfg.Agents, func(a acpbridge.AgentConfig) bool { return a.ID == "agy" })
+		cwd, _ := os.Getwd()
+		if !hasConfiguredAgy && strings.TrimSpace(mcpURL) == "" {
+			effectiveFigureDir := cfg.FigureDir
+			if effectiveFigureDir == "" {
+				effectiveFigureDir = acpbridge.DefaultFigureDir()
+			}
+			url, token, closeFn, err := startBuiltinCodeModeMCP(effectiveFigureDir, cwd)
+			if err != nil {
+				return nil, err
+			}
+			mcpURL = url
+			mcpToken = token
+			prevOnClose := cfg.OnClose
+			cfg.OnClose = func() error {
+				err1 := closeFn()
+				if prevOnClose != nil {
+					if err2 := prevOnClose(); err1 == nil {
+						return err2
+					}
+				}
+				return err1
+			}
+		}
+		if !hasConfiguredAgy {
 			cfg.Agents = append(cfg.Agents, acpbridge.AgyDefaultConfig(cwd, mcpURL, mcpToken))
 		}
 		if strings.TrimSpace(mcpURL) != "" && cfg.FigureUpstreamURL == "" {
@@ -144,8 +170,12 @@ func buildACPBridge(configPath string, enableAgy bool, mcpURL, mcpTokenFile, fig
 			cfg.FigureUpstreamToken = mcpToken
 		}
 	}
-	if figureDir != "" {
-		cfg.FigureDir = figureDir
+	bridge, err := acpbridge.New(cfg)
+	if err != nil {
+		if cfg.OnClose != nil {
+			_ = cfg.OnClose()
+		}
+		return nil, err
 	}
-	return acpbridge.New(cfg)
+	return bridge, nil
 }

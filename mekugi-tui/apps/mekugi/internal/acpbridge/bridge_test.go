@@ -488,12 +488,16 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 	if def.AutoAuthMethod != "oauth-personal" || def.AutoReview == nil || !*def.AutoReview {
 		t.Fatalf("unexpected AgyDefaultConfig auth/review: %+v", def)
 	}
-	if len(def.MCPServers) != 1 || def.MCPServers[0].Name != "mekugi-devbox" || def.MCPServers[0].URL != "https://mcp.example/mcp" ||
+	if len(def.MCPServers) != 1 || def.MCPServers[0].Name != "mekugi-code-mode" || def.MCPServers[0].URL != "https://mcp.example/mcp" ||
 		len(def.MCPServers[0].Headers) != 1 || def.MCPServers[0].Headers[0].Value != "Bearer tok-123" {
 		t.Fatalf("unexpected AgyDefaultConfig mcpServers: %+v", def.MCPServers)
 	}
-	if !strings.Contains(def.SystemPromptAppend, "figure(spec)") || !strings.Contains(def.SystemPromptAppend, "mekugi:figure/") {
-		t.Fatalf("unexpected AgyDefaultConfig systemPromptAppend: %q", def.SystemPromptAppend)
+	if !slices.Contains(def.Args, "--agent") {
+		if !strings.Contains(def.SystemPromptAppend, "figure(spec)") || !strings.Contains(def.SystemPromptAppend, "mekugi:figure/") {
+			t.Fatalf("unexpected fallback AgyDefaultConfig systemPromptAppend: %q", def.SystemPromptAppend)
+		}
+	} else if def.SystemPromptAppend != "" {
+		t.Fatalf("expected empty SystemPromptAppend when embedded --agent mekugi is active, got %q", def.SystemPromptAppend)
 	}
 }
 

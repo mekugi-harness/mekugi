@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -128,8 +129,10 @@ func (a *agentProcess) snapshot() AgentInfo {
 		Kind:              a.cfg.Kind,
 		Ready:             a.ready,
 		Error:             a.lastErr,
-		DefaultCwd:        a.cfg.DefaultCwd,
-		AgentInfo:         bytes.Clone(a.agentInfo),
+		DefaultCwd:           a.cfg.DefaultCwd,
+		ContextWindow:        a.cfg.ContextWindow,
+		ContextWindowPercent: a.cfg.ContextWindowPercent,
+		AgentInfo:            bytes.Clone(a.agentInfo),
 		AgentCapabilities: bytes.Clone(a.agentCaps),
 		AuthMethods:       bytes.Clone(a.authMethods),
 		Catalog:           bytes.Clone(a.catalog),
@@ -226,6 +229,22 @@ func (a *agentProcess) ensureProcess(ctx context.Context, retryAfterInitFailure 
 func (a *agentProcess) spawnAndInit() (*runningProc, error) {
 	procCtx, procCancel := context.WithCancel(a.bridge.ctx)
 	cmd := exec.CommandContext(procCtx, a.cfg.Command, a.cfg.Args...)
+	if a.cfg.Kind == "agy" && (a.cfg.ContextWindow > 0 || a.cfg.ContextWindowPercent > 0) {
+		var overrideVal string
+		if a.cfg.ContextWindow > 0 {
+			overrideVal = strconv.FormatInt(a.cfg.ContextWindow, 10)
+		} else {
+			overrideVal = strconv.FormatFloat(a.cfg.ContextWindowPercent, 'f', -1, 64) + "%"
+		}
+		prefix := agyAutoCompactOverrideEnv + "="
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, prefix) {
+				env = append(env, kv)
+			}
+		}
+		cmd.Env = append(env, prefix+overrideVal)
+	}
 	if a.cfg.DefaultCwd != "" {
 		cmd.Dir = a.cfg.DefaultCwd
 	}

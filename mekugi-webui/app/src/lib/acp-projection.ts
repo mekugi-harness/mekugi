@@ -13,8 +13,11 @@ import type {
 } from "./acp-transport";
 import {
   asJsonRecord,
+  classifyShellSegment,
   extractMcpEnvelope,
+  formatCommandTail,
   parseCodeModeOutput,
+  parseShellSegments,
   projectCodeModeValues,
   projectMcpToolValue,
   type AcpCodeModeCell,
@@ -22,7 +25,22 @@ import {
   type AcpMcpMeta,
 } from "./acp-code-mode";
 import { parseFigure } from "./figure";
-import type { Entry, Model, ReasoningEffort, Value } from "./protocol";
+import {
+  questionReplyAnchorLabel,
+  questionReplyAnchorText,
+  readQuestionReplies,
+} from "./questions";
+import type {
+  Entry,
+  Model,
+  Question,
+  QuestionCall,
+  QuestionOption,
+  QuestionReplyAnchorItem,
+  QuestionSummary,
+  ReasoningEffort,
+  Value,
+} from "./protocol";
 
 export type { AcpCodeModeCell, AcpEmittedFigure, AcpMcpMeta };
 
@@ -1055,24 +1073,117 @@ function clampLabel(raw: string): string {
   return first.length > 120 ? first.slice(0, 117) + "…" : first;
 }
 
+export interface AcpProjectedTranscript {
+  entries: Entry[];
+  questions: QuestionCall[];
+}
+
+function parseAsyncQuestionOutput(
+  outputText?: string,
+): { ids: string[]; previewFigures: Record<string, string> } | undefined {
+  if (!outputText) return undefined;
+  const trimmed = outputText.trim();
+  if (!trimmed.startsWith("{")) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!Array.isArray(parsed.ids) || !parsed.ids.every((id) => typeof id === "string")) {
+      return undefined;
+    }
+    const previewFigures: Record<string, string> = {};
+    const rawFigures = asJsonRecord(parsed.preview_figures);
+    if (rawFigures) {
+      for (const [k, v] of Object.entries(rawFigures)) {
+        if (typeof v === "string") previewFigures[k] = v;
+      }
+    }
+    return { ids: parsed.ids, previewFigures };
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeAcpQuestionOptions(
+  rawOptions: unknown,
+  questionId: string,
+  previewFigures: Record<string, string>,
+): QuestionOption[] | undefined {
+  if (!Array.isArray(rawOptions) || !rawOptions.length) return undefined;
+  const out: QuestionOption[] = [];
+  for (let idx = 0; idx < rawOptions.length; idx++) {
+    const opt = asJsonRecord(rawOptions[idx]);
+    if (!opt || typeof opt.label !== "string" || !opt.label.trim()) continue;
+    const frozenFigure = previewFigures[`${questionId}:${idx}`];
+    let preview: QuestionOption["preview"];
+    if (frozenFigure) {
+      preview = { kind: "figure", figure: frozenFigure };
+    } else if (opt.preview_figure && typeof opt.preview_figure === "object") {
+      const figObj = opt.preview_figure as Record<string, unknown>;
+      const raw = JSON.stringify(
+        typeof figObj.version === "number" ? figObj : { version: 1, ...figObj },
+      );
+      if (parseFigure(raw)) preview = { kind: "figure", figure: raw };
+    } else if (typeof opt.preview === "string" && opt.preview.length > 0) {
+      preview = { kind: "text", text: opt.preview };
+    }
+    out.push({
+      label: opt.label,
+      description: typeof opt.description === "string" ? opt.description : undefined,
+      preview,
+      recommended: opt.recommended === true,
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 export function projectAcpToEntries(
   projection: AcpProjectionState,
   figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
   activeTurnId?: string,
 ): Entry[] {
+  return projectAcpTranscript(projection, figures, activeTurnId).entries;
+}
+
+export function projectAcpTranscript(
+  projection: AcpProjectionState,
+  figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
+  activeTurnId?: string,
+  threadId?: string,
+): AcpProjectedTranscript {
   const lookupFigure = (id: string): AcpFigureLookup | undefined =>
     figures instanceof Map ? figures.get(id) : (figures as Record<string, AcpFigureLookup>)[id];
 
   const entries: Entry[] = [];
+  const calls = new Map<string, QuestionCall>();
+  const unsettled = new Map<
+    string,
+    {
+      question: Question;
+      summary: QuestionSummary;
+      entrySeq: number;
+      turnId: string;
+      itemId: string;
+    }
+  >();
+  let fallbackQuestionNum = 1;
   let seq = 1;
   let turnNum = 0;
   let currentTurnId: string | undefined;
 
   const embeddedFigureIds = new Set<string>();
   for (const item of projection.items) {
-    if (item.kind !== "assistant") continue;
-    for (const seg of item.segments) {
-      if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+    if (item.kind === "assistant") {
+      for (const seg of item.segments) {
+        if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+      }
+    } else if (
+      item.kind === "tool_call" &&
+      item.status !== "failed" &&
+      item.mcp?.tool === "send_message_to_user_async" &&
+      typeof item.mcp.args?.message === "string"
+    ) {
+      for (const seg of parseAcpFigureSegments(item.mcp.args.message)) {
+        if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+      }
     }
   }
 
@@ -1119,6 +1230,85 @@ export function projectAcpToEntries(
       turnNum += 1;
       currentTurnId = item.id;
       const images = item.images ?? [];
+      const replies = readQuestionReplies([{ type: "text", text: item.text, text_elements: [] }]);
+      if (replies?.length) {
+        const matched: QuestionReplyAnchorItem[] = [];
+        let anchorTarget: { turnId: string; itemId: string; seq: number } | undefined;
+        const unmatched: QuestionSummary[] = [];
+        for (const reply of replies) {
+          const targetId = "id" in reply ? reply.id : undefined;
+          const pending = targetId ? unsettled.get(targetId) : undefined;
+          if (!pending) {
+            const answerText =
+              "choice" in reply
+                ? `Option ${reply.choice}${reply.note ? `: ${reply.note}` : ""}`
+                : "skipped" in reply
+                  ? undefined
+                  : reply.other;
+            unmatched.push({
+              question: "id" in reply ? reply.id : (reply.question ?? "Question"),
+              answer: answerText,
+              skipped: "skipped" in reply ? true : undefined,
+            });
+            continue;
+          }
+          const optionLabel =
+            "choice" in reply
+              ? pending.question.options?.[reply.choice - 1]?.label || `Option ${reply.choice}`
+              : undefined;
+          const answerText =
+            "choice" in reply
+              ? reply.note
+                ? `${optionLabel}: ${reply.note}`
+                : optionLabel
+              : "skipped" in reply
+                ? undefined
+                : reply.other;
+          pending.summary.answer = answerText;
+          pending.summary.skipped = "skipped" in reply ? true : undefined;
+          unsettled.delete(targetId!);
+          anchorTarget ??= {
+            turnId: pending.turnId,
+            itemId: pending.itemId,
+            seq: pending.entrySeq,
+          };
+          matched.push({
+            label: questionReplyAnchorLabel(pending.question.question, pending.question.header),
+            answer: answerText,
+            skipped: "skipped" in reply ? true : undefined,
+          });
+        }
+        if (matched.length && anchorTarget) {
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turn: turnNum,
+            turnId: currentTurnId,
+            itemId: item.id,
+            kind: "question_reply",
+            text: questionReplyAnchorText(matched),
+            questionReply: {
+              targetTurnId: anchorTarget.turnId,
+              targetItemId: anchorTarget.itemId,
+              targetSeq: anchorTarget.seq,
+              items: matched,
+            },
+          });
+          continue;
+        }
+        if (unmatched.length) {
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turn: turnNum,
+            turnId: currentTurnId,
+            itemId: item.id,
+            kind: "question",
+            values: [{ kind: "question", verb: "Answer", questions: unmatched }],
+          });
+          continue;
+        }
+      }
       entries.push({
         seq: seq++,
         position: seq - 1,
@@ -1134,7 +1324,7 @@ export function projectAcpToEntries(
       continue;
     }
 
-    const turnId = activeTurnId && item === projection.items.at(-1) ? activeTurnId : currentTurnId;
+    const turnId = currentTurnId ?? activeTurnId ?? "acp-turn-0";
 
     if (item.kind === "thought") {
       const label = extractThoughtFirstLine(item.text);
@@ -1194,6 +1384,105 @@ export function projectAcpToEntries(
       const running = item.status === "pending" || item.status === "in_progress";
       const failed = item.status === "failed";
 
+      // Project native Mekugi async user communication tools from mekugi-code-mode.
+      if (!failed && item.mcp?.tool === "send_message_to_user_async") {
+        const message =
+          typeof item.mcp.args?.message === "string" ? item.mcp.args.message.trim() : "";
+        if (message) {
+          const segs = parseAcpFigureSegments(message);
+          for (let i = 0; i < segs.length; i++) {
+            const seg = segs[i];
+            if (seg.kind === "markdown") {
+              if (!seg.text) continue;
+              entries.push({
+                seq: seq++,
+                position: seq - 1,
+                turnId,
+                itemId: `${item.toolCallId}:msg:${i}`,
+                kind: "final",
+                text: seg.text,
+                running,
+              });
+            } else if (seg.kind === "figure") {
+              if (seg.raw) {
+                entries.push({
+                  seq: seq++,
+                  position: seq - 1,
+                  turnId,
+                  itemId: `${item.toolCallId}:fig:${i}`,
+                  kind: "figure",
+                  text: seg.raw,
+                });
+              } else {
+                pushFigureById(`${item.toolCallId}:fig:${seg.id ?? i}`, turnId, seg.id, seg.label);
+              }
+            }
+          }
+          continue;
+        }
+      }
+
+      if (!failed && item.mcp?.tool === "request_user_input_async") {
+        const rawQuestions = item.mcp.args?.questions;
+        if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
+          const parsedOut = parseAsyncQuestionOutput(item.outputText);
+          const summaries: QuestionSummary[] = [];
+          const questions: Question[] = [];
+          const entrySeq = seq;
+          for (let qi = 0; qi < rawQuestions.length; qi++) {
+            const qObj = asJsonRecord(rawQuestions[qi]);
+            if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
+            const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
+            const numMatch = /^q(\d+)$/.exec(qId);
+            if (numMatch) {
+              fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
+            }
+            const header = typeof qObj.header === "string" ? qObj.header : undefined;
+            const summary: QuestionSummary = {
+              header,
+              question: qObj.question,
+            };
+            const question: Question = {
+              id: qId,
+              header,
+              question: qObj.question,
+              options: normalizeAcpQuestionOptions(
+                qObj.options,
+                qId,
+                parsedOut?.previewFigures ?? {},
+              ),
+            };
+            summaries.push(summary);
+            questions.push(question);
+            unsettled.set(qId, {
+              question,
+              summary,
+              entrySeq,
+              turnId,
+              itemId: item.toolCallId,
+            });
+          }
+          if (questions.length > 0) {
+            calls.set(item.toolCallId, {
+              id: `async:${item.toolCallId}`,
+              threadId: threadId ?? "acp",
+              blocking: false,
+              questions,
+            });
+            entries.push({
+              seq: seq++,
+              position: seq - 1,
+              turnId,
+              itemId: item.toolCallId,
+              kind: "question",
+              running,
+              values: [{ kind: "question", verb: "Ask", questions: summaries }],
+            });
+            continue;
+          }
+        }
+      }
+
       if (item.codeMode) {
         const projected = projectCodeModeValues(item.codeMode, running, failed, item.diffs);
         const isError = projected.entryKind === "error" || failed;
@@ -1233,15 +1522,81 @@ export function projectAcpToEntries(
         }
       } else {
         const outText = item.outputText ?? "";
-        values.push({
-          kind: "op",
-          verb: item.toolKind || "tool",
-          label: clampLabel(item.title),
-          body: outText || undefined,
-          tail: outText ? outText.split(/\r?\n/).slice(-8) : undefined,
-          running,
-          failed,
-        });
+        const kindLower = (item.toolKind ?? "").toLowerCase();
+        const titleTrim = item.title.trim();
+
+        if (kindLower === "read") {
+          const readPath = titleTrim.replace(/^File\s+/i, "").trim();
+          values.push({
+            kind: "reads",
+            verb: "Read",
+            reads: readPath ? [{ path: readPath }] : undefined,
+            label: readPath ? undefined : clampLabel(titleTrim),
+            running,
+            failed,
+            exitCode: running || failed ? undefined : 0,
+            ...(failed && outText ? formatCommandTail(outText) : {}),
+          });
+        } else if (kindLower === "search") {
+          values.push({
+            kind: "op",
+            verb: "Search",
+            search: titleTrim ? { query: titleTrim, targets: [] } : undefined,
+            running,
+            failed,
+            exitCode: running || failed ? undefined : 0,
+            ...(failed && outText ? formatCommandTail(outText) : {}),
+          });
+        } else if (kindLower === "execute" || kindLower === "exec") {
+          const segs = parseShellSegments(titleTrim);
+          if (segs.length === 1) {
+            const v = classifyShellSegment(segs[0], running);
+            const tailFields =
+              failed || (v.verb === "Ran" && outText) ? formatCommandTail(outText) : {};
+            values.push({
+              ...v,
+              failed,
+              exitCode: running || failed ? undefined : 0,
+              ...tailFields,
+            });
+          } else if (segs.length > 1) {
+            for (const seg of segs) {
+              values.push(classifyShellSegment(seg, running));
+            }
+            const tailFields = outText ? formatCommandTail(outText) : {};
+            values.push({
+              kind: "op",
+              verb: running ? "Running" : "Ran",
+              batchExit: true,
+              running,
+              failed,
+              exitCode: running || failed ? undefined : 0,
+              ...tailFields,
+            });
+          } else {
+            values.push({
+              kind: "op",
+              verb: running ? "Running" : "Ran",
+              code: titleTrim || undefined,
+              lang: titleTrim ? "bash" : undefined,
+              running,
+              failed,
+              exitCode: running || failed ? undefined : 0,
+              ...(outText ? formatCommandTail(outText) : {}),
+            });
+          }
+        } else {
+          values.push({
+            kind: "op",
+            verb: item.toolKind || "Call",
+            label: clampLabel(item.title),
+            body: outText || undefined,
+            running,
+            failed,
+            exitCode: running || failed ? undefined : 0,
+            ...(outText ? formatCommandTail(outText) : {}),
+          });
+        }
       }
 
       entries.push({
@@ -1257,5 +1612,9 @@ export function projectAcpToEntries(
     }
   }
 
-  return entries;
+  const questions = [...calls.values()].flatMap((call) => {
+    const remaining = call.questions.filter((q) => unsettled.has(q.id));
+    return remaining.length ? [{ ...call, questions: remaining }] : [];
+  });
+  return { entries, questions };
 }

@@ -102,6 +102,7 @@ type Bridge struct {
 	figureDir           string
 	figureUpstreamURL   string
 	figureUpstreamToken string
+	onClose             func() error
 	httpClient          *http.Client
 
 	mu           sync.Mutex
@@ -128,6 +129,7 @@ func New(cfg Config) (*Bridge, error) {
 		figureDir:           figureDir,
 		figureUpstreamURL:   strings.TrimRight(strings.TrimSpace(cfg.FigureUpstreamURL), "/"),
 		figureUpstreamToken: strings.TrimSpace(cfg.FigureUpstreamToken),
+		onClose:             cfg.OnClose,
 		httpClient:          &http.Client{Timeout: figureUpstreamTimeout},
 		clients:             make(map[*wsClient]struct{}),
 		sessions:            make(map[sessionKey]*sessionState),
@@ -149,6 +151,9 @@ func New(cfg Config) (*Bridge, error) {
 		if _, dup := b.agents[ac.ID]; dup {
 			cancel()
 			return nil, fmt.Errorf("duplicate acp agent id %q", ac.ID)
+		}
+		if ac.ContextWindow <= 0 && ac.ContextWindowPercent <= 0 {
+			ac.ContextWindow, ac.ContextWindowPercent = ResolveContextWindow()
 		}
 		if ac.Label == "" {
 			ac.Label = ac.ID
@@ -191,6 +196,9 @@ func (b *Bridge) Close() error {
 		b.agents[id].close()
 	}
 	b.turnWG.Wait()
+	if b.onClose != nil {
+		return b.onClose()
+	}
 	return nil
 }
 
@@ -671,6 +679,12 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		return
 	}
 
+	// Subscribe before calling session/load or session/resume so streamed
+	// replay session/update notifications are never dropped by a concurrent detach.
+	if (msg.Method == "session/load" || msg.Method == "session/resume") && sessionID != "" {
+		b.subscribeClient(client, agentID, sessionID)
+	}
+
 	reply, err := proc.call(client.ctx, msg.Method, forwardParams)
 	if err != nil {
 		if client.ctx.Err() == nil {
@@ -1066,11 +1080,34 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 				seen[named.Name] = true
 			}
 		}
+		var sessionCwd string
+		if rawCwd, ok := params["cwd"]; ok && len(rawCwd) > 0 && string(rawCwd) != "null" {
+			_ = json.Unmarshal(rawCwd, &sessionCwd)
+		}
+		if sessionCwd == "" {
+			sessionCwd = cfg.DefaultCwd
+		}
 		for _, srv := range cfg.MCPServers {
 			if seen[srv.Name] {
 				continue
 			}
-			encoded, err := json.Marshal(&srv)
+			injected := srv
+			if sessionCwd != "" && srv.Name == "mekugi-code-mode" {
+				hasWorkdir := false
+				for _, h := range srv.Headers {
+					if strings.EqualFold(h.Name, "X-Mekugi-Workdir") {
+						hasWorkdir = true
+						break
+					}
+				}
+				if !hasWorkdir {
+					headers := make([]HTTPHeader, len(srv.Headers), len(srv.Headers)+1)
+					copy(headers, srv.Headers)
+					headers = append(headers, HTTPHeader{Name: "X-Mekugi-Workdir", Value: sessionCwd})
+					injected.Headers = headers
+				}
+			}
+			encoded, err := json.Marshal(&injected)
 			if err != nil {
 				return err
 			}

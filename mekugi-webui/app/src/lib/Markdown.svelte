@@ -68,8 +68,8 @@
   const language = (code: Element) => /language-(\S+)/.exec(code.className)?.[1];
   const fences = (rendered: string) => (node: HTMLElement) => {
     if (!rendered.includes("<pre>")) return;
-    highlightWithin(node, "pre > code", language);
-    if (!codeHeaders) return;
+    const stopHighlight = highlightWithin(node, "pre > code", language);
+    if (!codeHeaders) return stopHighlight;
 
     // Keep controls outside the scrolling pre and copy the original text before highlighting.
     const headers = Array.from(node.querySelectorAll("pre > code"), (code) => {
@@ -86,7 +86,10 @@
         bar.remove();
       };
     });
-    return () => headers.forEach((remove) => remove());
+    return () => {
+      stopHighlight();
+      headers.forEach((remove) => remove());
+    };
   };
   // File-shaped spans become links once the workspace confirms a regular
   // file. Keep each registration while a message streams in the same workspace.

@@ -48,6 +48,9 @@ const FIGURE_SAVED_RE =
   /^Figure saved\.\s+Embed it in your reply on its own line as\s+\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)\.?\s*$/;
 const FIGURE_PLACEHOLDER_RE = /^\[figure:\s*[a-z0-9_-]+\]\s*$/i;
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
 export function asJsonRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -196,36 +199,95 @@ function headLines(text: string | undefined, maxLines = 8): string[] | undefined
   return cleanLines(text)?.slice(0, maxLines);
 }
 
-function tailLines(text: string | undefined, maxLines = 8): string[] | undefined {
+function tailLines(text: string | undefined, maxLines = 5): string[] | undefined {
   return cleanLines(text)?.slice(-maxLines);
 }
 
-interface ExtractedCommand {
-  index: number;
-  cmd: string;
-  workdir?: string;
+// Mirrors Codex's commandTail in command.ts: last 5 nonblank lines clipped to 512 UTF-8 bytes
+// each, with tailOmitted counting earlier lines so ValueRow folds behind "Output last 5 of N lines".
+export function formatCommandTail(
+  output: string | undefined,
+): Pick<Value, "tail" | "tailOmitted" | "tailClipped"> {
+  if (!output) return {};
+  const tail: string[] = [];
+  let tailClipped = false;
+  let end = output.length;
+  while (end > 0 && tail.length < 5) {
+    const start = output.lastIndexOf("\n", end - 1) + 1;
+    const line = output.slice(start, end).replace(/\r$/, "").split("\r").at(-1)!.trimEnd();
+    end = start - 1;
+    if (!line.trim()) continue;
+    const bytes = encoder.encode(line.slice(0, 513));
+    if (bytes.length > 512) {
+      tailClipped = true;
+      let cut = 512;
+      while ((bytes[cut] & 0xc0) === 0x80) cut--;
+      tail.unshift(decoder.decode(bytes.subarray(0, cut)) + "…");
+    } else {
+      tail.unshift(line);
+    }
+  }
+  let tailOmitted = 0;
+  for (let i = 0; i <= end; i++) if (output[i] === "\n") tailOmitted++;
+  return {
+    tail: tail.length ? tail : undefined,
+    tailOmitted: tailOmitted || undefined,
+    tailClipped: tailClipped || undefined,
+  };
 }
 
-interface ExtractedPatchFile {
-  verb: "Create" | "Edit" | "Delete" | "Move";
-  path: string;
-  diff: string;
-  added: number;
-  removed: number;
+// Single-line JSON blobs or long single-line dumps from JS `text(JSON.stringify(...))`
+// would otherwise force ValueRow to render an open inline code block under an unrelated row.
+function shouldShowInlineTail(
+  formatted: Pick<Value, "tail" | "tailOmitted" | "tailClipped">,
+  forceQuietSingleLine: boolean,
+): boolean {
+  if (!formatted.tail?.length) return false;
+  if (formatted.tail.length > 1 || (formatted.tailOmitted ?? 0) > 0) return true;
+  if (forceQuietSingleLine) return false;
+  const line = formatted.tail[0].trim();
+  if (formatted.tailClipped || line.length > 120) return false;
+  if ((line.startsWith("{") && line.includes(":")) || (line.startsWith("[") && line.length > 60)) {
+    return false;
+  }
+  return true;
 }
+
+type ExtractedAction =
+  | { index: number; kind: "command"; cmd: string; workdir?: string }
+  | {
+      index: number;
+      kind: "patch";
+      verb: "Create" | "Edit" | "Delete" | "Move";
+      path: string;
+      diff: string;
+      added: number;
+      removed: number;
+    }
+  | {
+      index: number;
+      kind: "fs";
+      verb: "Read" | "Edit" | "Delete" | "Move";
+      path: string;
+    };
 
 interface AnalyzedScript {
-  commands: ExtractedCommand[];
-  patches: ExtractedPatchFile[];
+  actions: ExtractedAction[];
   hasDynamicExec: boolean;
   hasFigureHelp: boolean;
   hasFigureCall: boolean;
+  hasTextSummary: boolean;
 }
 
-function extractPatchFiles(patch: string): ExtractedPatchFile[] {
-  const files: ExtractedPatchFile[] = [];
+function extractPatchFiles(
+  patch: string,
+  index: number,
+): Extract<ExtractedAction, { kind: "patch" }>[] {
+  const files: Extract<ExtractedAction, { kind: "patch" }>[] = [];
   const lines = patch.replace(/\r\n/g, "\n").split("\n");
-  let current: { verb: ExtractedPatchFile["verb"]; path: string; body: string[] } | undefined;
+  let current:
+    | { verb: "Create" | "Edit" | "Delete" | "Move"; path: string; body: string[] }
+    | undefined;
 
   const flush = () => {
     if (!current) return;
@@ -236,6 +298,8 @@ function extractPatchFiles(patch: string): ExtractedPatchFile[] {
       else if (line.startsWith("-") && !line.startsWith("---")) removed++;
     }
     files.push({
+      index,
+      kind: "patch",
       verb: current.verb,
       path: current.path,
       diff: current.body.join("\n").trim(),
@@ -374,11 +438,11 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
     });
   } catch {
     return {
-      commands: [],
-      patches: [],
+      actions: [],
       hasDynamicExec: false,
       hasFigureHelp: false,
       hasFigureCall: false,
+      hasTextSummary: false,
     };
   }
 
@@ -386,14 +450,14 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
   const wrapperNames = new Set<string>();
   const wrapperNodes = new Set<AstNode>();
 
-  // Pass 1: collect static string bindings and exec_command helper wrappers.
+  // Pass 1: collect top-level static string bindings and exec_command helper wrappers.
   walk(program as never, {
     enter(node) {
       const n = node as unknown as AstNode;
       if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) {
         const init = n.init as AstNode;
         const val = evalStaticString(init, bindings);
-        if (val !== undefined) {
+        if (val !== undefined && !bindings.has(n.id.name)) {
           bindings.set(n.id.name, val);
           return;
         }
@@ -419,13 +483,13 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
     },
   });
 
-  const commands: ExtractedCommand[] = [];
-  const patches: ExtractedPatchFile[] = [];
+  const actions: ExtractedAction[] = [];
   let hasDynamicExec = false;
   let hasFigureHelp = false;
   let hasFigureCall = false;
+  let hasTextSummary = false;
 
-  // Pass 2: walk CallExpressions in AST order (skipping wrapper bodies).
+  // Pass 2: walk CallExpressions in AST source order (skipping wrapper bodies).
   walk(program as never, {
     enter(node) {
       const n = node as unknown as AstNode;
@@ -437,6 +501,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
 
       const callee = unwrapChain(n.callee as AstNode);
       if (!callee) return;
+      const index = n.start ?? actions.length;
 
       if (isMemberCall(callee, "figure", "help")) {
         hasFigureHelp = true;
@@ -444,6 +509,10 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
       }
       if (callee.type === "Identifier" && callee.name === "figure") {
         hasFigureCall = true;
+        return;
+      }
+      if (callee.type === "Identifier" && callee.name === "text") {
+        hasTextSummary = true;
         return;
       }
 
@@ -454,7 +523,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
           const cmdProp = objectProperty(arg0, "cmd");
           const cmd = evalStaticString(cmdProp, bindings);
           if (cmd !== undefined) {
-            commands.push({ index: n.start ?? commands.length, cmd, workdir });
+            actions.push({ index, kind: "command", cmd, workdir });
             return;
           }
           const argvProp = objectProperty(arg0, "argv");
@@ -470,11 +539,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
               parts.push(s);
             }
             if (ok && parts.length) {
-              commands.push({
-                index: n.start ?? commands.length,
-                cmd: quoteShell(parts),
-                workdir,
-              });
+              actions.push({ index, kind: "command", cmd: quoteShell(parts), workdir });
               return;
             }
           }
@@ -487,7 +552,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
         const arg0 = n.arguments[0] as AstNode | undefined;
         const cmd = evalStaticString(arg0, bindings);
         if (cmd !== undefined) {
-          commands.push({ index: n.start ?? commands.length, cmd });
+          actions.push({ index, kind: "command", cmd });
         } else {
           hasDynamicExec = true;
         }
@@ -502,24 +567,75 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
             ? evalStaticString(objectProperty(arg0, "patch"), bindings)
             : undefined);
         if (patchStr !== undefined) {
-          patches.push(...extractPatchFiles(patchStr));
+          actions.push(...extractPatchFiles(patchStr, index));
+        }
+        return;
+      }
+
+      // Extract native `fs.*` and `utils.*` file operations so mixed JS cells show
+      // their actual file reads/edits instead of hiding them behind shell calls.
+      if (isMemberCall(callee, "fs", "readFile")) {
+        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        if (path) actions.push({ index, kind: "fs", verb: "Read", path });
+        return;
+      }
+      if (
+        isMemberCall(callee, "fs", "writeFile") ||
+        isMemberCall(callee, "utils", "replaceFile") ||
+        isMemberCall(callee, "utils", "updateJson")
+      ) {
+        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        if (path) actions.push({ index, kind: "fs", verb: "Edit", path });
+        return;
+      }
+      if (isMemberCall(callee, "fs", "copyFile")) {
+        const dest = evalStaticString(n.arguments[1] as AstNode | undefined, bindings);
+        if (dest) actions.push({ index, kind: "fs", verb: "Edit", path: dest });
+        return;
+      }
+      if (isMemberCall(callee, "fs", "rm")) {
+        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        if (path) actions.push({ index, kind: "fs", verb: "Delete", path });
+        return;
+      }
+      if (isMemberCall(callee, "fs", "rename")) {
+        const oldPath = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        const newPath = evalStaticString(n.arguments[1] as AstNode | undefined, bindings);
+        if (oldPath && newPath) {
+          actions.push({ index, kind: "fs", verb: "Move", path: `${oldPath} => ${newPath}` });
         }
       }
     },
   });
 
-  commands.sort((a, b) => a.index - b.index);
-  return { commands, patches, hasDynamicExec, hasFigureHelp, hasFigureCall };
+  actions.sort((a, b) => a.index - b.index);
+  return { actions, hasDynamicExec, hasFigureHelp, hasFigureCall, hasTextSummary };
 }
 
-interface ParsedShellSegment {
+export interface ParsedShellSegment {
   display: string;
-  tokens: string[];
-  hasPipeOrRedirect: boolean;
+  primaryTokens: string[];
+  hasWriteOrComplexOp: boolean;
 }
 
 const SHELL_CONTROL_WORDS = new Set(["for", "while", "until", "if", "case", "select", "function"]);
-const PIPE_OR_REDIRECT_OPS = new Set(["|", "||", ">", ">>", "<", ">&", "<&", "<>", "&", ">|"]);
+const WRITE_REDIRECT_OPS = new Set([">", ">>", ">|", "<>", "<", "<&"]);
+const READ_ONLY_PIPE_FILTERS = new Set([
+  "head",
+  "tail",
+  "sed",
+  "cut",
+  "sort",
+  "uniq",
+  "tr",
+  "wc",
+  "grep",
+  "rg",
+  "awk",
+  "column",
+  "cat",
+  "nl",
+]);
 
 function formatShellEntry(entry: ParseEntry): string | undefined {
   if (typeof entry === "string") {
@@ -532,7 +648,63 @@ function formatShellEntry(entry: ParseEntry): string | undefined {
   return undefined;
 }
 
-function parseShellSegments(cmd: string): ParsedShellSegment[] {
+function isVisualEchoSeparator(tokens: readonly string[]): boolean {
+  if (tokens[0] !== "echo" && tokens[0] !== "printf") return false;
+  if (tokens.length < 2) return true;
+  const body = tokens.slice(1).join(" ").trim();
+  return /^[-=─━*#\s]+(?:[A-Za-z0-9 _:/-]+[-=─━*#\s]+)?$/.test(body) && body.includes("--");
+}
+
+// Strip benign stderr redirects (e.g. `2>/dev/null`, `2>&1`) and check whether
+// any remaining redirect writes to a real file.
+function stripBenignRedirects(entries: readonly ParseEntry[]): {
+  tokens: string[];
+  hasWriteOrComplexOp: boolean;
+} {
+  const tokens: string[] = [];
+  let hasWriteOrComplexOp = false;
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (typeof entry === "object" && "comment" in entry) continue;
+
+    // Detect `2>/dev/null` or `2>&1` (shell-quote parses `2`, {op: ">"}, `/dev/null`
+    // or `2`, {op: ">&"}, `1`).
+    const nextEntry = entries[i + 1];
+    if (entry === "2" && typeof nextEntry === "object" && nextEntry && "op" in nextEntry) {
+      const op = nextEntry.op;
+      const target = entries[i + 2];
+      if ((op === ">&" && target === "1") || (op === ">" && target === "/dev/null")) {
+        i += 2;
+        continue;
+      }
+      if (op === ">" && target === "&" && entries[i + 3] === "1") {
+        i += 3;
+        continue;
+      }
+    }
+
+    if (typeof entry === "string") {
+      tokens.push(entry);
+    } else if ("op" in entry) {
+      if (entry.op === "glob") {
+        tokens.push(entry.pattern);
+      } else if (
+        WRITE_REDIRECT_OPS.has(entry.op) ||
+        entry.op === ">&" ||
+        entry.op === "&" ||
+        entry.op === "(" ||
+        entry.op === ")"
+      ) {
+        hasWriteOrComplexOp = true;
+      }
+    }
+  }
+
+  return { tokens, hasWriteOrComplexOp };
+}
+
+export function parseShellSegments(cmd: string): ParsedShellSegment[] {
   const trimmed = cmd.trim();
   if (!trimmed) return [];
 
@@ -541,7 +713,7 @@ function parseShellSegments(cmd: string): ParsedShellSegment[] {
   // Keep multiline scripts or control-flow blocks intact as a single Ran segment.
   const hasControlWord = entries.some((e) => typeof e === "string" && SHELL_CONTROL_WORDS.has(e));
   if (trimmed.includes("\n") || hasControlWord) {
-    return [{ display: trimmed, tokens: [], hasPipeOrRedirect: true }];
+    return [{ display: trimmed, primaryTokens: [], hasWriteOrComplexOp: true }];
   }
 
   const groups: ParseEntry[][] = [];
@@ -573,42 +745,83 @@ function parseShellSegments(cmd: string): ParsedShellSegment[] {
   }
   if (current.length) groups.push(current);
 
-  return groups.map((group) => {
-    const tokens: string[] = [];
-    let hasPipeOrRedirect = false;
+  const parsed = groups.map((group) => {
     const displayParts: string[] = [];
-
     for (const entry of group) {
-      if (typeof entry === "string") {
-        tokens.push(entry);
-      } else if ("op" in entry) {
-        if (entry.op === "glob") {
-          tokens.push(entry.pattern);
-        } else if (PIPE_OR_REDIRECT_OPS.has(entry.op) || entry.op === "(" || entry.op === ")") {
-          hasPipeOrRedirect = true;
-        }
-      }
       const formatted = formatShellEntry(entry);
       if (formatted) displayParts.push(formatted);
     }
 
+    // Drop trailing `|| echo ...` or `|| true` fallback when classifying primary stage,
+    // unless the fallback itself performs redirects or writes.
+    const orIdx = group.findIndex((e) => typeof e === "object" && "op" in e && e.op === "||");
+    let mainGroup = group;
+    let complexOr = false;
+    if (orIdx >= 0) {
+      const fallback = group.slice(orIdx + 1);
+      const fbFirst = typeof fallback[0] === "string" ? fallback[0] : "";
+      const fbRedirects = stripBenignRedirects(fallback);
+      if (
+        !fbRedirects.hasWriteOrComplexOp &&
+        (fbFirst === "echo" || fbFirst === "printf" || fbFirst === "true" || fbFirst === ":")
+      ) {
+        mainGroup = group.slice(0, orIdx);
+      } else {
+        complexOr = true;
+      }
+    }
+
+    // Split pipeline stages at `|`.
+    const stages: ParseEntry[][] = [];
+    let stage: ParseEntry[] = [];
+    for (const entry of mainGroup) {
+      if (typeof entry === "object" && "op" in entry && entry.op === "|") {
+        stages.push(stage);
+        stage = [];
+      } else {
+        stage.push(entry);
+      }
+    }
+    if (stage.length) stages.push(stage);
+
+    const primary = stripBenignRedirects(stages[0] ?? []);
+    let hasWriteOrComplexOp = primary.hasWriteOrComplexOp || complexOr;
+    for (let s = 1; s < stages.length; s++) {
+      const pipeStage = stripBenignRedirects(stages[s]);
+      const stageBin = pipeStage.tokens[0]?.split("/").at(-1) ?? "";
+      if (pipeStage.hasWriteOrComplexOp || !READ_ONLY_PIPE_FILTERS.has(stageBin)) {
+        hasWriteOrComplexOp = true;
+        break;
+      }
+    }
+
     return {
       display: groups.length === 1 ? trimmed : displayParts.join(" "),
-      tokens,
-      hasPipeOrRedirect,
+      primaryTokens: primary.tokens,
+      hasWriteOrComplexOp,
     };
   });
+
+  // Drop pure delimiter `echo ---` rows when accompanied by real commands so
+  // consecutive inspection commands group cleanly like Codex.
+  if (parsed.length > 1) {
+    const filtered = parsed.filter(
+      (seg) => seg.hasWriteOrComplexOp || !isVisualEchoSeparator(seg.primaryTokens),
+    );
+    if (filtered.length) return filtered;
+  }
+  return parsed;
 }
 
-function classifyShellSegment(
+export function classifyShellSegment(
   segment: ParsedShellSegment,
   running: boolean,
   workdir?: string,
 ): Value {
-  const { display, tokens, hasPipeOrRedirect } = segment;
+  const { display, primaryTokens: tokens, hasWriteOrComplexOp } = segment;
   const bin = tokens[0]?.split("/").at(-1) ?? "";
 
-  if (!hasPipeOrRedirect) {
+  if (!hasWriteOrComplexOp) {
     if (
       bin === "cat" ||
       bin === "mcat" ||
@@ -726,7 +939,11 @@ function classifyShellSegment(
       }
     }
 
-    if (["wc", "stat", "file", "du", "df", "pwd", "uname", "which"].includes(bin)) {
+    if (
+      ["wc", "stat", "file", "du", "df", "pwd", "uname", "which", "strings", "ps", "ss"].includes(
+        bin,
+      )
+    ) {
       return { kind: "op", verb: "Inspect", code: display, lang: "bash", workdir, running };
     }
   } else if (bin === "git") {
@@ -751,16 +968,52 @@ function classifyShellSegment(
   };
 }
 
+const INSPECTION_OR_EDIT_VERBS = new Set([
+  "Read",
+  "Search",
+  "List",
+  "Inspect",
+  "Edit",
+  "Create",
+  "Delete",
+  "Move",
+]);
+
+interface CachedProjection {
+  running: boolean;
+  failed: boolean;
+  diffs: readonly AcpDiffLike[];
+  result: { entryKind: "tool" | "error"; values: Value[] };
+}
+
+const codeModeProjectionCache = new WeakMap<AcpCodeModeCell, CachedProjection>();
+
 export function projectCodeModeValues(
   cell: AcpCodeModeCell,
   running: boolean,
   failed: boolean,
   diffs: readonly AcpDiffLike[],
 ): { entryKind: "tool" | "error"; values: Value[] } {
+  const cached = codeModeProjectionCache.get(cell);
+  if (cached && cached.running === running && cached.failed === failed && cached.diffs === diffs) {
+    return cached.result;
+  }
+  const result = computeCodeModeValues(cell, running, failed, diffs);
+  codeModeProjectionCache.set(cell, { running, failed, diffs, result });
+  return result;
+}
+
+function computeCodeModeValues(
+  cell: AcpCodeModeCell,
+  running: boolean,
+  failed: boolean,
+  diffs: readonly AcpDiffLike[],
+): { entryKind: "tool" | "error"; values: Value[] } {
   const combinedOut = [cell.stdout, cell.stderr].filter(Boolean).join("\n") || undefined;
-  const outputTail = tailLines(combinedOut);
+  const formattedTail = formatCommandTail(combinedOut);
 
   if (cell.mode === "wait") {
+    const tailFields = shouldShowInlineTail(formattedTail, false) ? formattedTail : {};
     return {
       entryKind: "tool",
       values: [
@@ -773,7 +1026,7 @@ export function projectCodeModeValues(
           running,
           failed,
           exitCode: running || failed ? undefined : 0,
-          tail: outputTail,
+          ...tailFields,
         },
       ],
     };
@@ -803,25 +1056,18 @@ export function projectCodeModeValues(
   }
 
   const code = cell.code ?? "";
-  const { commands, patches, hasDynamicExec, hasFigureHelp, hasFigureCall } = code
+  const { actions, hasDynamicExec, hasFigureHelp, hasFigureCall, hasTextSummary } = code
     ? analyzeCodeModeScript(code)
     : {
-        commands: [],
-        patches: [],
+        actions: [],
         hasDynamicExec: false,
         hasFigureHelp: false,
         hasFigureCall: false,
+        hasTextSummary: false,
       };
 
   // Pure figure.help() capability check matches Codex's "Checked visualization capabilities".
-  if (
-    hasFigureHelp &&
-    !commands.length &&
-    !patches.length &&
-    !hasDynamicExec &&
-    !hasFigureCall &&
-    !diffs.length
-  ) {
+  if (hasFigureHelp && !actions.length && !hasDynamicExec && !hasFigureCall && !diffs.length) {
     return {
       entryKind: "tool",
       values: [
@@ -840,32 +1086,64 @@ export function projectCodeModeValues(
   }
 
   const opValues: Value[] = [];
-  const patchedPaths = new Set<string>();
+  const editedPaths = new Set<string>();
 
-  for (const patch of patches) {
-    patchedPaths.add(patch.path);
-    if (patch.verb === "Move") {
-      for (const part of patch.path.split(" => ")) {
-        if (part.trim()) patchedPaths.add(part.trim());
+  for (const action of actions) {
+    if (action.kind === "patch") {
+      editedPaths.add(action.path);
+      if (action.verb === "Move") {
+        for (const part of action.path.split(" => ")) {
+          if (part.trim()) editedPaths.add(part.trim());
+        }
+      }
+      const label =
+        action.added || action.removed ? `+${action.added} −${action.removed}` : undefined;
+      opValues.push({
+        kind: "op",
+        verb: action.verb,
+        path: action.path,
+        label,
+        code: action.diff || undefined,
+        lang: action.diff ? "diff" : undefined,
+        foldSource: action.diff ? true : undefined,
+        sources: ["apply_patch"],
+        workdir: cell.workdir,
+        running,
+      });
+    } else if (action.kind === "fs") {
+      if (action.verb === "Read") {
+        opValues.push({
+          kind: "reads",
+          verb: "Read",
+          reads: [{ path: action.path }],
+          workdir: cell.workdir,
+          running,
+        });
+      } else {
+        editedPaths.add(action.path);
+        if (action.verb === "Move" && action.path.includes(" => ")) {
+          for (const endpoint of action.path.split(" => ")) {
+            if (endpoint) editedPaths.add(endpoint);
+          }
+        }
+        opValues.push({
+          kind: "op",
+          verb: action.verb,
+          path: action.path,
+          workdir: cell.workdir,
+          running,
+        });
+      }
+    } else {
+      const wd = action.workdir ?? cell.workdir;
+      for (const seg of parseShellSegments(action.cmd)) {
+        opValues.push(classifyShellSegment(seg, running, wd));
       }
     }
-    const label = patch.added || patch.removed ? `+${patch.added} −${patch.removed}` : undefined;
-    opValues.push({
-      kind: "op",
-      verb: patch.verb,
-      path: patch.path,
-      label,
-      code: patch.diff || undefined,
-      lang: patch.diff ? "diff" : undefined,
-      foldSource: patch.diff ? true : undefined,
-      sources: ["apply_patch"],
-      workdir: cell.workdir,
-      running,
-    });
   }
 
   for (const diff of diffs) {
-    if (patchedPaths.has(diff.path)) continue;
+    if (editedPaths.has(diff.path)) continue;
     opValues.push({
       kind: "op",
       verb: "Edit",
@@ -878,15 +1156,10 @@ export function projectCodeModeValues(
     });
   }
 
-  for (const command of commands) {
-    const wd = command.workdir ?? cell.workdir;
-    for (const seg of parseShellSegments(command.cmd)) {
-      opValues.push(classifyShellSegment(seg, running, wd));
-    }
-  }
-
   if (opValues.length === 1 && !hasDynamicExec) {
     const only = opValues[0];
+    const quiet = INSPECTION_OR_EDIT_VERBS.has(only.verb ?? "") || hasTextSummary;
+    const tailFields = shouldShowInlineTail(formattedTail, quiet) ? formattedTail : {};
     return {
       entryKind: "tool",
       values: [
@@ -894,7 +1167,7 @@ export function projectCodeModeValues(
           ...only,
           duration: cell.durationMs,
           exitCode: running ? undefined : 0,
-          tail: outputTail,
+          ...tailFields,
         },
       ],
     };
@@ -902,6 +1175,8 @@ export function projectCodeModeValues(
 
   if (opValues.length > 1 && !hasDynamicExec) {
     const sharedWorkdir = opValues[0]?.workdir ?? cell.workdir;
+    const allQuiet = opValues.every((v) => INSPECTION_OR_EDIT_VERBS.has(v.verb ?? ""));
+    const tailFields = !allQuiet && shouldShowInlineTail(formattedTail, true) ? formattedTail : {};
     opValues.push({
       kind: "op",
       verb: running ? "Running" : "Ran",
@@ -910,14 +1185,15 @@ export function projectCodeModeValues(
       running,
       exitCode: running ? undefined : 0,
       duration: cell.durationMs,
-      tail: outputTail,
+      ...tailFields,
     });
     return { entryKind: "tool", values: opValues };
   }
 
-  // Fallback for pure JavaScript cells (e.g. figure(), sbx.*, dynamic scripts).
+  // Fallback for pure JavaScript cells (e.g. figure(), dynamic scripts).
   // Omit label (or use a "· " annotation) so ValueRow renders the syntax-highlighted
   // JS headline with a foldable "Script N lines" toggle, matching Codex's Run JavaScript.
+  const jsTailFields = shouldShowInlineTail(formattedTail, hasTextSummary) ? formattedTail : {};
   return {
     entryKind: "tool",
     values: [
@@ -931,8 +1207,8 @@ export function projectCodeModeValues(
         duration: cell.durationMs,
         running,
         failed,
-        exitCode: running ? undefined : failed ? 1 : 0,
-        tail: outputTail,
+        exitCode: running || failed ? undefined : 0,
+        ...jsTailFields,
       },
     ],
   };
@@ -945,6 +1221,8 @@ export function projectMcpToolValue(
   failed: boolean,
 ): Value {
   const hasArgs = mcp.args && Object.keys(mcp.args).length > 0;
+  const formattedTail = formatCommandTail(outputText);
+  const tailFields = failed || shouldShowInlineTail(formattedTail, true) ? formattedTail : {};
   return {
     kind: "op",
     verb: "Call",
@@ -955,6 +1233,6 @@ export function projectMcpToolValue(
     running,
     failed,
     exitCode: running || failed ? undefined : 0,
-    tail: tailLines(outputText),
+    ...tailFields,
   };
 }

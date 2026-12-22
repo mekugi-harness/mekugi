@@ -258,7 +258,10 @@
     }
   }
   const questionChannel = $derived(
-    [...semantic.prompts.questions, ...stream.main.questions].flatMap((call) =>
+    (acpStream
+      ? acpStream.questions
+      : [...semantic.prompts.questions, ...stream.main.questions]
+    ).flatMap((call) =>
       call.questions.map((question, index) => ({
         call,
         index,
@@ -283,7 +286,9 @@
     if (panel !== "changes" && stream.reviewCaller) stream.selectChangeCaller("");
   });
 
-  $effect(() => semantic.retainAsyncPromptDrafts(stream.main.questions));
+  $effect(() =>
+    semantic.retainAsyncPromptDrafts(acpStream ? acpStream.questions : stream.main.questions),
+  );
 
   const changeWorkspace = $derived(stream.review?.workspace ?? session?.workspace ?? "");
 
@@ -733,9 +738,9 @@
     >
       <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
       {#if stream.roster.agents.length > 1}
-        <span class="text-small font-medium tabular-nums max-sm:hidden"
-          >{stream.roster.agents.length}</span
-        >
+        <span class="text-small font-medium tabular-nums max-sm:hidden">
+          {stream.roster.agents.length}
+        </span>
       {/if}
     </Button>
     <Button
@@ -761,9 +766,9 @@
           <span class="text-negative">−{net.Removed}</span>
         </span>
       {:else if stream.review?.fileCount}
-        <span class="text-small font-medium tabular-nums max-sm:hidden"
-          >{stream.review.fileCount}</span
-        >
+        <span class="text-small font-medium tabular-nums max-sm:hidden">
+          {stream.review.fileCount}
+        </span>
       {/if}
     </Button>
   {/if}
@@ -831,11 +836,13 @@
                     renameValue = title;
                     renameError = undefined;
                     renameOpen = true;
-                  }}>Rename</Button
+                  }}
                 >
-                <Button size="sm" disabled={forking} onclick={() => void forkThread()}
-                  >{forking ? "Forking…" : "Fork"}</Button
-                >
+                  Rename
+                </Button>
+                <Button size="sm" disabled={forking} onclick={() => void forkThread()}>
+                  {forking ? "Forking…" : "Fork"}
+                </Button>
               </div>
               <Button
                 size="sm"
@@ -844,8 +851,10 @@
                 onclick={() => {
                   close();
                   composer?.openArchive();
-                }}>Archive</Button
+                }}
               >
+                Archive
+              </Button>
             </div>
             {#if forkError}<Alert class="mx-4 mb-3">{forkError}</Alert>{/if}
           {/snippet}
@@ -878,8 +887,10 @@
           aria-selected={!showingSide}
           tabindex={!showingSide ? 0 : -1}
           onkeydown={navigateTabs}
-          onclick={() => (selectedSide = undefined)}>Main</button
+          onclick={() => (selectedSide = undefined)}
         >
+          Main
+        </button>
         <button
           type="button"
           role="tab"
@@ -888,8 +899,10 @@
           aria-selected={showingSide}
           tabindex={showingSide ? 0 : -1}
           onkeydown={navigateTabs}
-          onclick={() => (selectedSide = { main: id, thread: oneOff.thread })}>One-off</button
+          onclick={() => (selectedSide = { main: id, thread: oneOff.thread })}
         >
+          One-off
+        </button>
       </div>
       <Button
         variant="quiet"
@@ -1000,7 +1013,7 @@
             {/if}
           </div>
         {/if}
-        {#if acpStream && acpPermissions.length > 0}
+        {#if acpStream && (acpPermissions.length > 0 || currentQuestion)}
           <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
             {#each acpPermissions as perm (perm.requestId)}
               <div
@@ -1037,6 +1050,33 @@
                 </div>
               </div>
             {/each}
+            {#if currentQuestion}
+              {#key currentQuestion.key}
+                <Prompt
+                  item={currentQuestion.call}
+                  questionIndex={currentQuestion.index}
+                  position={questionPosition}
+                  total={questionChannel.length}
+                  onquestion={(index) => {
+                    const target = questionChannel.find(
+                      (item) => item.call === currentQuestion.call && item.index === index,
+                    );
+                    if (target) selectedQuestion = target.key;
+                  }}
+                  onprevious={() => {
+                    const prev = questionChannel[questionPosition - 1];
+                    if (prev) selectedQuestion = prev.key;
+                  }}
+                  onnext={() => {
+                    const next = questionChannel[questionPosition + 1];
+                    if (next) selectedQuestion = next.key;
+                  }}
+                  onanswer={(call, answers, signal) =>
+                    acpStream.answerQuestions(call, answers, signal)}
+                  unavailable={acpStream.connection !== "open"}
+                />
+              {/key}
+            {/if}
           </div>
         {/if}
         <div data-thread-reader>
@@ -1059,7 +1099,9 @@
             inOneOff={acpStream ? false : showingSide}
             ononeoff={openOneOff}
             onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
-            asking={acpStream ? acpPermissions.length > 0 : hasPrompts}
+            asking={acpStream
+              ? acpPermissions.length > 0 || questionChannel.length > 0
+              : hasPrompts}
             unavailable={activeStream.connection !== "open"
               ? machine.error || machine.state.text
               : undefined}
@@ -1141,8 +1183,10 @@
                     onclick={() => {
                       if (target === "changes") openChanges();
                       else showInspector(target);
-                    }}>{target}</button
+                    }}
                   >
+                    {target}
+                  </button>
                 {/if}
               {/each}
             </div>
@@ -1177,13 +1221,9 @@
               aria-describedby={undefined}
               class="flex h-[min(82dvh,52rem)] flex-col overflow-hidden bg-ground p-0 sm:top-[var(--topbar)] sm:right-0 sm:left-auto sm:h-[calc(100dvh-var(--topbar))] sm:max-h-none sm:w-[29rem] sm:translate-x-0 sm:translate-y-0 sm:rounded-none"
             >
-              <DialogPrimitive.Title class="sr-only"
-                >{panel === "agents"
-                  ? "Agents"
-                  : panel === "changes"
-                    ? "Changes"
-                    : "Details"}</DialogPrimitive.Title
-              >
+              <DialogPrimitive.Title class="sr-only">
+                {panel === "agents" ? "Agents" : panel === "changes" ? "Changes" : "Details"}
+              </DialogPrimitive.Title>
               {@render inspector()}
             </DialogPrimitive.Content>
           </DialogPrimitive.Root>

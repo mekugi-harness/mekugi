@@ -13,6 +13,7 @@ import {
   finalizeAcpStreaming,
   parseAcpFigureSegments,
   projectAcpToEntries,
+  projectAcpTranscript,
 } from "./acp-projection.ts";
 import { AcpConnector, acpSubprotocol } from "./acp-transport.ts";
 import { EMPTY_SELECTION, parseSelection, selectionHash } from "./transport.ts";
@@ -450,6 +451,101 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
   assert.equal(patchEntry?.values?.[0]?.path, "a.ts");
 });
 
+test("projectAcpToEntries classifies piped inspection commands, fs calls, and builtin tools for Codex hierarchy and suppresses unmatched JSON tails", async () => {
+  const { groupTools, activitySummary } = await import("./tool-activity.ts");
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Inspect repo");
+
+  // Piped inspection commands with 2>/dev/null, 2>&1, | head, | sed, and echo --- delimiters.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-piped",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-code-mode",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          "await tools.exec_command({ cmd: \"rg -n 'figure' src/ 2>/dev/null | head -n 40 && echo --- && ls -la figures 2>&1 | head -n 10 && echo --- && cat globals.rs | sed -n 35,70p\" });",
+        ].join("\n"),
+      },
+    },
+    rawOutput: "Wall time: 0.04 seconds\nScript completed\nOutput:\nline1\nline2",
+  });
+
+  // Mixed fs + shell cell printing single-line JSON summary must extract fs Edit and NOT pop open unmatched JSON tail.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-mixed",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-code-mode",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          'await fs.writeFile("/tmp/a.txt", "hello");',
+          'await utils.replaceFile("/tmp/a.txt", "hello", "mekugi");',
+          'const sh = await tools.exec_command({ cmd: "uname -sr" });',
+          'text(JSON.stringify({ afterReplace: "mekugi", sh }));',
+        ].join("\n"),
+      },
+    },
+    rawOutput:
+      'Wall time: 0.08 seconds\nScript completed\nOutput:\n{"afterReplace":"mekugi","sh":{"output":"Linux"}}',
+  });
+
+  // Builtin ACP read + execute tools map to Codex Read + Inspect and collapse via groupTools.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-builtin-read",
+    title: "File docs/adr/0004.md",
+    kind: "read",
+    status: "completed",
+    rawOutput: "line1\nline2\nline3",
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-builtin-exec",
+    title: "git status -sb",
+    kind: "execute",
+    status: "completed",
+    rawOutput: "## feat/webui-acp",
+  });
+
+  const entries = projectAcpToEntries(state, {});
+
+  const piped = entries.find((e) => e.itemId === "tc-piped");
+  assert.deepEqual(
+    piped?.values?.map((v) => v.verb),
+    ["Search", "List", "Read", "Ran"],
+  );
+  assert.equal(piped?.values?.[3]?.batchExit, true);
+  assert.equal(piped?.values?.[3]?.tail, undefined);
+
+  const mixed = entries.find((e) => e.itemId === "tc-mixed");
+  assert.deepEqual(
+    mixed?.values?.map((v) => v.verb),
+    ["Edit", "Edit", "Inspect", "Ran"],
+  );
+  assert.equal(mixed?.values?.[3]?.tail, undefined);
+
+  const builtinRead = entries.find((e) => e.itemId === "tc-builtin-read");
+  assert.equal(builtinRead?.values?.[0]?.verb, "Read");
+  assert.deepEqual(builtinRead?.values?.[0]?.reads, [{ path: "docs/adr/0004.md" }]);
+  assert.equal(builtinRead?.values?.[0]?.exitCode, 0);
+
+  const builtinExec = entries.find((e) => e.itemId === "tc-builtin-exec");
+  assert.equal(builtinExec?.values?.[0]?.verb, "Inspect");
+  assert.equal(builtinExec?.values?.[0]?.exitCode, 0);
+
+  const rows = [builtinRead, builtinExec].map((entry, idx) => ({ entry, id: `r-${idx}` }));
+  const { grouped } = groupTools(rows, ["", ""], "auto", (e) => e);
+  assert.equal(grouped.length, 1);
+  assert.equal(activitySummary(grouped[0].activity), "1 read step · 1 inspection step");
+});
+
 test("projectAcpToEntries projects thoughts with first-line label, figures, code mode, and streaming finals", () => {
   assert.equal(
     extractThoughtFirstLine("\n  **Inspecting bridge**\nMore detail"),
@@ -718,4 +814,92 @@ test("AcpConnector sends initialize with token, marks unsupported silently on 40
   });
   assert.equal(finalState, "unsupported");
   unsupportedConn.close();
+});
+
+test("projectAcpTranscript projects send_message_to_user_async and request_user_input_async with settlement", () => {
+  const frozenPreview = JSON.stringify({
+    version: 1,
+    type: "status",
+    title: "Linux",
+    items: [{ label: "amd64", state: "passed" }],
+  });
+
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Deploy build");
+
+  // Mid-turn async update via send_message_to_user_async.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-msg-1",
+    title: "MCP Tool send_message_to_user_async",
+    status: "completed",
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "send_message_to_user_async",
+      args: { message: "Builds passed; ready for target choice." },
+    },
+    rawOutput: { content: [{ type: "text", text: '{"accepted":true}' }] },
+  });
+
+  // Async question with preview_figure via request_user_input_async.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-ask-1",
+    title: "MCP Tool request_user_input_async",
+    status: "completed",
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "request_user_input_async",
+      args: {
+        questions: [
+          {
+            header: "Target",
+            question: "Which target should we deploy?",
+            options: [
+              { label: "Linux", recommended: true },
+              { label: "macOS", preview: "arm64 bundle" },
+            ],
+          },
+        ],
+      },
+    },
+    rawOutput: {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ids: ["q1"],
+            preview_figures: { "q1:0": frozenPreview },
+          }),
+        },
+      ],
+    },
+  });
+
+  const beforeAnswer = projectAcpTranscript(state, new Map(), undefined, "sess-1");
+  const msgEntry = beforeAnswer.entries.find((e) => e.kind === "final");
+  assert.equal(msgEntry?.text, "Builds passed; ready for target choice.");
+  const askEntry = beforeAnswer.entries.find((e) => e.kind === "question");
+  assert.equal(askEntry?.values?.[0]?.verb, "Ask");
+  assert.equal(beforeAnswer.questions.length, 1);
+  assert.equal(beforeAnswer.questions[0].questions[0].id, "q1");
+  assert.deepEqual(beforeAnswer.questions[0].questions[0].options?.[0]?.preview, {
+    kind: "figure",
+    figure: frozenPreview,
+  });
+  assert.deepEqual(beforeAnswer.questions[0].questions[0].options?.[1]?.preview, {
+    kind: "text",
+    text: "arm64 bundle",
+  });
+
+  // Answering via <question_answers> settles the prompt and renders a question_reply entry.
+  state = appendAcpUserMessage(
+    state,
+    '<question_answers>[{"id":"q1","choice":1,"note":"ship now"}]</question_answers>',
+  );
+  const afterAnswer = projectAcpTranscript(state, new Map(), undefined, "sess-1");
+  assert.equal(afterAnswer.questions.length, 0);
+  const replyEntry = afterAnswer.entries.find((e) => e.kind === "question_reply");
+  assert.ok(replyEntry);
+  assert.ok(replyEntry.text?.includes("Linux: ship now"));
 });

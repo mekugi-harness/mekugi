@@ -10,14 +10,27 @@ import {
 } from "./acp.svelte";
 import {
   acpCatalogToModels,
-  projectAcpToEntries,
+  parseAcpFigureSegments,
+  projectAcpTranscript,
   type AcpCatalogView,
   type AcpFigureLookup,
+  type AcpProjectedTranscript,
   type AcpProjectionState,
 } from "./acp-projection";
 import type { AcpPendingPermission } from "./acp-transport";
+import { prepareAttachments } from "./attachments";
 import type { Machine } from "./hub.svelte";
-import type { Agent, DeliveryState, Entry, Roster, Session, Status } from "./protocol";
+import type {
+  Agent,
+  DeliveryState,
+  Entry,
+  QuestionCall,
+  Roster,
+  Session,
+  Status,
+} from "./protocol";
+import { questionReplyText, type QuestionReply } from "./questions";
+import type { QuestionAnswer } from "./semantic.svelte";
 import type { Connection } from "./transport";
 
 export interface AcpStreamFixture {
@@ -25,6 +38,8 @@ export interface AcpStreamFixture {
   agentKind?: "agy" | "acp";
   title?: string;
   cwd?: string;
+  contextWindow?: number;
+  contextWindowPercent?: number;
   projection: AcpProjectionState;
   figures?: Record<string, AcpFigureLookup>;
   activeTurn?: boolean;
@@ -102,7 +117,9 @@ export class AcpStreamAdapter {
   get hydrating(): boolean {
     if (this.#fixture) return false;
     const s = this.liveSession;
-    return !s || (s.loading && !s.loaded);
+    if (this.connection === "lost") return false;
+    if (!s) return true;
+    return !s.loaded && !s.error;
   }
 
   get activeTurn(): boolean {
@@ -143,12 +160,20 @@ export class AcpStreamAdapter {
     });
   }
 
-  get transcriptEntries(): readonly Entry[] {
+  get transcript(): AcpProjectedTranscript {
     const proj = this.projection;
-    if (!proj) return [];
+    if (!proj) return { entries: [], questions: [] };
     const figs =
       this.#fixture?.figures ?? this.machineState?.figures ?? new Map<string, AcpFigureLookup>();
-    return projectAcpToEntries(proj, figs, this.activeTurnId);
+    return projectAcpTranscript(proj, figs, this.activeTurnId, this.threadId);
+  }
+
+  get transcriptEntries(): readonly Entry[] {
+    return this.transcript.entries;
+  }
+
+  get questions(): readonly QuestionCall[] {
+    return this.transcript.questions;
   }
 
   entry(seq: number): Entry | undefined {
@@ -176,24 +201,42 @@ export class AcpStreamAdapter {
   }
 
   get status(): Status {
-    const waiting = this.pendingPermissions.length > 0;
+    const waitingPerm = this.pendingPermissions.length > 0;
+    const waitingQuestion = this.questions.length > 0;
     return {
       running: this.activeTurn,
-      text: waiting ? "Waiting for permission" : undefined,
+      text: waitingPerm
+        ? "Waiting for permission"
+        : waitingQuestion
+          ? "Waiting for answer"
+          : undefined,
       alert: !!this.error,
     };
   }
 
   get rootAgent(): Agent {
     const usage = this.projection?.usage;
-    const waiting = this.pendingPermissions.length > 0;
+    const configuredWindow = this.#fixture?.contextWindow ?? this.agentInfo?.contextWindow;
+    const configuredPercent =
+      this.#fixture?.contextWindowPercent ?? this.agentInfo?.contextWindowPercent;
+    const reportedWindow = usage?.size;
+    let window = reportedWindow;
+    if (configuredPercent && configuredPercent > 0 && reportedWindow && reportedWindow > 0) {
+      window = Math.round((reportedWindow * configuredPercent) / 100);
+    } else if (configuredWindow && configuredWindow > 0) {
+      window =
+        reportedWindow && reportedWindow > 0
+          ? Math.min(reportedWindow, configuredWindow)
+          : configuredWindow;
+    }
+    const waiting = this.pendingPermissions.length > 0 || this.questions.length > 0;
     return {
       name: "/root",
       label: this.agentLabel,
       thread: this.threadId,
       state: waiting ? "waiting" : this.activeTurn ? "working" : this.error ? "error" : "idle",
       context: usage?.used,
-      window: usage?.size,
+      window,
       workSince: this.turnStartedAt,
     };
   }
@@ -225,9 +268,22 @@ export class AcpStreamAdapter {
             untrack(() => state.loadFigure(seg.id!));
           }
         }
-      } else if (item.kind === "tool_call" && item.codeMode?.figures?.length) {
-        for (const fig of item.codeMode.figures) {
-          untrack(() => state.loadFigure(fig.id));
+      } else if (item.kind === "tool_call") {
+        if (item.codeMode?.figures?.length) {
+          for (const fig of item.codeMode.figures) {
+            untrack(() => state.loadFigure(fig.id));
+          }
+        }
+        if (
+          item.status !== "failed" &&
+          item.mcp?.tool === "send_message_to_user_async" &&
+          typeof item.mcp.args?.message === "string"
+        ) {
+          for (const seg of parseAcpFigureSegments(item.mcp.args.message)) {
+            if (seg.kind === "figure" && seg.id) {
+              untrack(() => state.loadFigure(seg.id!));
+            }
+          }
         }
       }
     }
@@ -282,6 +338,61 @@ export class AcpStreamAdapter {
       await state.setConfigOption(this.agentId, this.threadId, cat.modeConfigId, modeId);
     } else {
       await state.setMode(this.agentId, this.threadId, modeId);
+    }
+  }
+
+  async answerQuestions(
+    call: QuestionCall,
+    answers: QuestionAnswer[],
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (this.connection !== "open") {
+      return "Wait for this machine to reconnect before answering.";
+    }
+    const replies: QuestionReply[] = [];
+    const images: AcpDraftImage[] = [];
+    for (const answer of answers) {
+      const id = answer.question;
+      const entry: QuestionReply = answer.skip
+        ? { id, skipped: true }
+        : answer.choice === undefined
+          ? { id, other: answer.text ?? "" }
+          : { id, choice: answer.choice, ...(answer.note ? { note: answer.note } : {}) };
+      const uploads = answer.items?.length
+        ? await prepareAttachments(answer.items, signal, () => {})
+        : [];
+      for (const item of uploads) {
+        if (item.source === "upload") {
+          const mimeType = item.mime || "image/png";
+          images.push({
+            id: `${id}:${images.length}`,
+            name: item.name || "image.png",
+            data: item.data,
+            mimeType,
+            previewUrl: `data:${mimeType};base64,${item.data}`,
+          });
+        }
+      }
+      replies.push(
+        "other" in entry && !entry.other.trim() && uploads.length
+          ? { ...entry, other: "[Image 1]" }
+          : entry,
+      );
+    }
+    signal.throwIfAborted();
+    const pending = this.questions.find((candidate) => candidate.id === call.id);
+    if (
+      !pending ||
+      !replies.length ||
+      replies.some((reply) => !pending.questions.some((q) => q.id === reply.id))
+    ) {
+      return "This question is no longer available.";
+    }
+    try {
+      await this.send(questionReplyText(replies), images);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
     }
   }
 

@@ -97,6 +97,7 @@ mod attestation;
 mod auth_mode;
 mod bespoke_event_handling;
 mod code_mode_host;
+mod code_mode_mcp;
 mod command_exec;
 mod config_layer;
 mod plugin_mcp_launch;
@@ -148,6 +149,9 @@ mod turn_admission;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
+pub use crate::code_mode_mcp::CODE_MODE_MCP_TOKEN_ENV;
+pub use crate::code_mode_mcp::CodeModeMcpConfig;
+pub use crate::code_mode_mcp::run_code_mode_mcp;
 pub use crate::error_code::INPUT_TOO_LARGE_ERROR_CODE;
 pub use crate::error_code::INVALID_PARAMS_ERROR_CODE;
 pub use crate::plugin_mcp_launch::PluginMcpLaunchArgs;
