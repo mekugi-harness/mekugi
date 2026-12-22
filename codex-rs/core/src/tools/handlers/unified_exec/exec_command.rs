@@ -37,13 +37,27 @@ use super::preparation::ParsedExecCommand;
 // A byte limit is a conservative hard token bound even for byte-fallback tokenizers.
 const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct ExecCommandHandlerOptions {
     pub(crate) allow_tty: bool,
+    pub(crate) include_approval_parameters: bool,
     pub(crate) exec_permission_approvals_enabled: bool,
     pub(crate) include_environment_id: bool,
     pub(crate) include_windows_shell_guidance: bool,
     pub(crate) has_powershell: bool,
+}
+
+impl Default for ExecCommandHandlerOptions {
+    fn default() -> Self {
+        Self {
+            allow_tty: false,
+            include_approval_parameters: true,
+            exec_permission_approvals_enabled: false,
+            include_environment_id: false,
+            include_windows_shell_guidance: false,
+            has_powershell: false,
+        }
+    }
 }
 
 pub struct ExecCommandHandler {

@@ -69,9 +69,11 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
             )),
         );
     }
-    properties.extend(create_approval_parameters(
-        options.exec_permission_approvals_enabled,
-    ));
+    if options.include_approval_parameters {
+        properties.extend(create_approval_parameters(
+            options.exec_permission_approvals_enabled,
+        ));
+    }
 
     ToolSpec::Function(ResponsesApiTool {
         name: "exec_command".to_string(),

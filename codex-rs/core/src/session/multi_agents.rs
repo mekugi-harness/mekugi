@@ -27,7 +27,23 @@ pub(super) fn usage_hint_text(step_context: &StepContext) -> Option<MultiAgentRo
         | SessionSource::Exec
         | SessionSource::Mcp
         | SessionSource::Custom(_)
-        | SessionSource::Unknown => snapshot.root,
+        | SessionSource::Unknown => {
+            let explicit_root_override = turn_context
+                .config
+                .multi_agent_v2
+                .root_agent_usage_hint_text
+                .is_some();
+            if explicit_root_override
+                || !matches!(
+                    effective_multi_agent_mode(step_context),
+                    Some(MultiAgentMode::ExplicitRequestOnly)
+                )
+            {
+                snapshot.root
+            } else {
+                None
+            }
+        }
         SessionSource::Internal(_) | SessionSource::SubAgent(_) => None,
     }
 }
