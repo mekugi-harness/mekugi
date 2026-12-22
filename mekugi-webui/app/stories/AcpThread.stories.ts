@@ -22,11 +22,15 @@ const sampleFigureJson = JSON.stringify({
   ],
 });
 
+const tinyPngBase64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 function buildIdleProjection() {
   let state = createAcpProjectionState();
   state = appendAcpUserMessage(
     state,
     "Inspect the ACP bridge tests and chart the latency breakdown.",
+    [{ data: tinyPngBase64, mimeType: "image/png" }],
   );
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "agent_thought_chunk",
@@ -38,18 +42,20 @@ function buildIdleProjection() {
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
     toolCallId: "tc-exec-1",
-    title: "mekugi-devbox/exec",
+    title: "MCP Tool exec",
     kind: "execute",
     status: "completed",
     rawInput: {
-      box: "arch-dev",
-      workdir: "/home/yusing/projects/mekugi",
-      code: "const out = await sh('go test ./apps/mekugi/internal/acpbridge/...');\nconsole.log(out.stdout);",
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: {
+        box: "arch-dev",
+        workdir: "/home/yusing/projects/mekugi",
+        code: "const out = await tools.exec_command({ cmd: 'go test ./apps/mekugi/internal/acpbridge/...' });\ntext(out);",
+      },
     },
-    rawOutput: {
-      stdout: "ok  github.com/mekugi-harness/mekugi/apps/mekugi/internal/acpbridge  0.145s",
-      exitCode: 0,
-    },
+    rawOutput:
+      "Wall time: 0.1450 seconds\nScript completed\nOutput:\nok  github.com/mekugi-harness/mekugi/apps/mekugi/internal/acpbridge  0.145s",
     content: [
       {
         type: "diff",
@@ -192,6 +198,7 @@ export const IdleWithCodeModeAndFigure: Story = {
     },
   },
   async play({ canvas }) {
+    await expect(canvas.getByRole("img", { name: "Attached image 1" })).toBeVisible();
     await expect(canvas.getByText("ACP Bridge Latency by Operation")).toBeVisible();
     await expect(
       canvas.getByRole("button", { name: /Model settings: Gemini 4 Carbon/ }),

@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
+  import {
+    readImageFileAsAcpDraft,
+    type AcpDraftImage,
+    type AcpDraftTextAttachment,
+  } from "./acp.svelte";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
@@ -8,7 +12,9 @@
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,
+    attachmentPlaceholder,
     attachmentRanges,
+    imageAttachment,
     prepareAttachments,
     referenceLabel,
     resolveDeferredPathAttachments,
@@ -319,6 +325,19 @@
     return true;
   }
 
+  function stripAttachmentPlaceholder(src: string, placeholder: string | undefined): string {
+    if (!placeholder) return src;
+    const idx = src.indexOf(placeholder);
+    if (idx < 0) return src;
+    const before = src.slice(0, idx);
+    const after = src.slice(idx + placeholder.length);
+    if (before.endsWith(" ") && after.startsWith(" ")) return before + after.slice(1);
+    if ((!before || before.endsWith("\n")) && after.startsWith(" ")) return before + after.slice(1);
+    if (before.endsWith(" ") && (!after || after.startsWith("\n")))
+      return before.slice(0, -1) + after;
+    return before + after;
+  }
+
   async function send(
     queue = false,
     prepared?: Attachment[],
@@ -336,14 +355,44 @@
       progress = "Sending…";
       error = undefined;
       const origin = editor;
-      const draftItems = [...items];
+      const activeDraftItems = activeAttachments(bodyText, items);
       try {
         const images: AcpDraftImage[] = [];
-        for (const item of draftItems) {
-          if ("file" in item && item.file.type.startsWith("image/")) {
+        const textAttachments: AcpDraftTextAttachment[] = [];
+        let cleanedText = bodyText;
+        const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+        for (const item of activeDraftItems) {
+          if (!("file" in item)) continue;
+          const placeholder = attachmentPlaceholder(item);
+          if (item.reference !== undefined) {
+            textAttachments.push({
+              name: item.file.name,
+              text: await item.file.text(),
+              source: item.reference,
+            });
+          } else if (imageAttachment(item)) {
             images.push(await readImageFileAsAcpDraft(item.file));
+            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
+          } else {
+            if (item.file.size > 192 * 1024) {
+              throw new Error(`${item.file.name} exceeds the 192 KiB text attachment limit.`);
+            }
+            const buf = await item.file.arrayBuffer();
+            let decoded: string;
+            try {
+              decoded = utf8Decoder.decode(buf);
+              if (decoded.includes("\0")) throw new Error("NUL");
+            } catch {
+              throw new Error(
+                `${item.file.name}: only images and UTF-8 text files can be attached to ACP sessions.`,
+              );
+            }
+            textAttachments.push({ name: item.file.name, text: decoded });
+            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
           }
         }
+        cleanedText = cleanedText.trim();
+        if (!cleanedText && !images.length && !textAttachments.length) return;
         origin.text = "";
         origin.items = [];
         origin.skills = [];
@@ -352,7 +401,7 @@
           text = "";
           items = [];
         }
-        await acpStream.send(bodyText, images);
+        await acpStream.send(cleanedText, images, textAttachments);
         await tick();
         if (editor === origin) field?.focus();
       } catch (failure) {
@@ -592,7 +641,13 @@
     if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
       if (canSend) void send();
-    } else if (event.key === "Tab" && !event.shiftKey && (shell || stoppable) && canSend) {
+    } else if (
+      !acpStream &&
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      (shell || stoppable) &&
+      canSend
+    ) {
       event.preventDefault();
       void send(true);
     }
@@ -610,14 +665,17 @@
     bind:caret
     bind:fileRequest
     bind:error
-    {thread}
+    thread={acpStream ? undefined : thread}
     {disabled}
     bind:wantsSkills
     {presetsAvailable}
     {presetSlots}
-    workspace={stream.session?.workspace}
-    effort={stream.session?.effort}
-    models={modelsLoaded ? threadModels : undefined}
+    acpMode={Boolean(acpStream)}
+    acpCommands={acpStream?.projection?.availableCommands}
+    acpSearchFiles={acpStream ? (q, signal) => acpStream.searchFiles(q, signal) : undefined}
+    workspace={acpStream ? acpStream.session.workspace : stream.session?.workspace}
+    effort={acpStream ? undefined : stream.session?.effort}
+    models={!acpStream && modelsLoaded ? threadModels : undefined}
     onskill={(replacement, skill) => {
       editor.skills = [...skillsAfterEdit(editor.text, replacement, editor.skills), skill];
       editor.text = replacement;
@@ -625,10 +683,12 @@
   />
   <p
     class="mb-1.5 truncate px-1 text-small text-muted"
-    class:sr-only={!semantic.away && !progress}
+    class:sr-only={(acpStream || !semantic.away) && !progress}
     role="status"
   >
-    {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
+    {!acpStream && semantic.away ? "Away" : ""}{!acpStream && semantic.away && progress
+      ? " · "
+      : ""}{progress}
   </p>
   <ThreadActivity stream={activeStream as never} {machine} {now} {asking} />
   <ComposerCard
@@ -643,7 +703,7 @@
       bind:text
       bind:pathing
       machine={machine.label}
-      previewTarget={{ machine, thread }}
+      previewTarget={acpStream ? undefined : { machine, thread }}
       disabled={disabled || shell}
     />
     <InputGroup.Addon
@@ -733,32 +793,34 @@
               <MenuItem icon="attach" disabled={shell} onclick={() => tray?.pick()}
                 >Attach files</MenuItem
               >
-              <MenuItem icon="folder" disabled={shell} onclick={() => (pathing = true)}
-                >Attach path on {machine.label}</MenuItem
-              >
-              {#if presetsAvailable || !shell}<DropdownMenu.Separator />{/if}
-              {#if presetsAvailable}
-                <MenuItem
-                  icon="presets"
-                  onclick={() =>
-                    (presetDialog = {
-                      machine,
-                      thread,
-                      seed: activeItems.length || shell ? "" : text,
-                    })}
+              {#if !acpStream}
+                <MenuItem icon="folder" disabled={shell} onclick={() => (pathing = true)}
+                  >Attach path on {machine.label}</MenuItem
                 >
-                  Presets
-                </MenuItem>
-              {/if}
-              {#if !shell}
-                <MenuItem
-                  icon="terminal"
-                  disabled={!!activeItems.length}
-                  onclick={() => void rewrite("!" + text)}
-                >
-                  Shell on {machine.label}
-                  <DropdownMenu.Shortcut>!</DropdownMenu.Shortcut>
-                </MenuItem>
+                {#if presetsAvailable || !shell}<DropdownMenu.Separator />{/if}
+                {#if presetsAvailable}
+                  <MenuItem
+                    icon="presets"
+                    onclick={() =>
+                      (presetDialog = {
+                        machine,
+                        thread,
+                        seed: activeItems.length || shell ? "" : text,
+                      })}
+                  >
+                    Presets
+                  </MenuItem>
+                {/if}
+                {#if !shell}
+                  <MenuItem
+                    icon="terminal"
+                    disabled={!!activeItems.length}
+                    onclick={() => void rewrite("!" + text)}
+                  >
+                    Shell on {machine.label}
+                    <DropdownMenu.Shortcut>!</DropdownMenu.Shortcut>
+                  </MenuItem>
+                {/if}
               {/if}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
@@ -834,10 +896,10 @@
   {/if}
   <p
     class="mt-1.5 px-1 text-small text-muted"
-    class:sr-only={!notice || !!stream.retryNotice}
+    class:sr-only={!notice || !!activeStream.retryNotice}
     role="status"
   >
-    {stream.retryNotice ? "" : notice}
+    {activeStream.retryNotice ? "" : notice}
   </p>
 </div>
 

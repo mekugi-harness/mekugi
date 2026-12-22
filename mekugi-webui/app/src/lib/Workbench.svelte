@@ -370,8 +370,8 @@
                   ><Path path={basename(thread.workspace)} title={thread.workspace} />{:else}—{/if}
               </span>
               <span class="text-right text-small text-muted tabular-nums max-sm:hidden"
-                >{thread.started || thread.updated
-                  ? date((thread.started ?? thread.updated)!)
+                >{(acpRow ? (thread.started ?? thread.updated) : thread.started)
+                  ? date((acpRow ? (thread.started ?? thread.updated) : thread.started)!)
                   : "—"}</span
               >
             </a>

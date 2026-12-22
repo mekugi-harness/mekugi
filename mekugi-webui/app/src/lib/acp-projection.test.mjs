@@ -193,6 +193,263 @@ test("applyAcpSessionUpdate projects thought, tool_call, tool_call_update, plan,
   assert.equal(finalized.items[4].streaming, false);
 });
 
+test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell commands, patches, script failures, and emitted figures like Codex", () => {
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check repo and visualize");
+
+  // 1. Non-exec MCP tool call (agy capitalized envelope) -> Call mekugi-devbox:list_boxes
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-list",
+    title: "MCP Tool list_boxes",
+    kind: "execute",
+    status: "completed",
+    rawInput: { Arguments: {}, ServerName: "mekugi-devbox", ToolName: "list_boxes" },
+    rawOutput: '{"default_box":"arch-dev"}',
+  });
+
+  // 2. Pure figure.help() check -> Checked visualization capabilities
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-help",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: JSON.stringify({ code: 'text(figure.help("bar"));' }),
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.0142 seconds\nScript completed\nOutput:\nbar Ranked values",
+  });
+
+  // 3. Multi-command exec cell with template binding & wrapper -> Inspect / Search / Read + batchExit
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-cmds",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: {
+        code: [
+          'const repo = "/work/mekugi";',
+          "const run = async (cmd) => await tools.exec_command({ cmd });",
+          "await run(`git -C ${repo} status --short && rg figure src/`);",
+          'await tools.exec_command({ cmd: "cat README.md", workdir: "/work/mekugi" });',
+        ].join("\n"),
+      },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.1284 seconds\nScript completed\nOutput:\nM a.ts",
+  });
+
+  // 4. apply_patch inside exec -> Edit value row with diff counts
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-patch",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: {
+        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: src/app.ts\\n@@\\n-const a = 1;\\n+const a = 2;\\n*** End Patch");',
+      },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.0500 seconds\nScript completed",
+  });
+
+  // 5. Script failed -> Codex error entry with diagnostic tail
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-fail",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: { code: "fs.readText('x');" },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput:
+      "Wall time: 0.0250 seconds\nScript failed:\nTypeError: fs.readText is not a function\n    at exec_main.mjs:1:4\nOutput:\nScript error:\nTypeError: fs.readText is not a function",
+  });
+
+  // 6. Emitted figure not embedded in assistant reply -> inline figure entry fallback
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-fig",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: { code: 'figure({ type: "bar", title: "Sizes", items: [] });' },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput:
+      "Wall time: 0.0800 seconds\nScript completed\nOutput:\n[figure: bar]\nFigure saved. Embed it in your reply on its own line as [Figure: Sizes](mekugi:figure/fig_abc12345).",
+  });
+
+  const figJson = '{"version":1,"type":"bar","title":"Sizes","items":[{"label":"A","value":1}]}';
+  const entries = projectAcpToEntries(state, {
+    fig_abc12345: { status: "ready", raw: figJson },
+  });
+
+  const listEntry = entries.find((e) => e.itemId === "tc-list");
+  assert.equal(listEntry?.values?.[0]?.verb, "Call");
+  assert.equal(listEntry?.values?.[0]?.label, "mekugi-devbox:list_boxes");
+
+  const helpEntry = entries.find((e) => e.itemId === "tc-help");
+  assert.equal(helpEntry?.values?.[0]?.verb, "Checked");
+  assert.equal(helpEntry?.values?.[0]?.label, "visualization capabilities");
+  assert.equal(helpEntry?.values?.[0]?.duration, 14);
+
+  const cmdsEntry = entries.find((e) => e.itemId === "tc-cmds");
+  assert.equal(cmdsEntry?.values?.length, 4);
+  assert.equal(cmdsEntry?.values?.[0]?.verb, "Inspect");
+  assert.equal(cmdsEntry?.values?.[0]?.code, "git -C /work/mekugi status --short");
+  assert.equal(cmdsEntry?.values?.[1]?.verb, "Search");
+  assert.deepEqual(cmdsEntry?.values?.[1]?.search, { query: "figure", targets: ["src/"] });
+  assert.equal(cmdsEntry?.values?.[2]?.verb, "Read");
+  assert.deepEqual(cmdsEntry?.values?.[2]?.reads, [{ path: "README.md" }]);
+  assert.equal(cmdsEntry?.values?.[3]?.batchExit, true);
+  assert.equal(cmdsEntry?.values?.[3]?.duration, 128);
+
+  const patchEntry = entries.find((e) => e.itemId === "tc-patch");
+  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
+  assert.equal(patchEntry?.values?.[0]?.path, "src/app.ts");
+  assert.equal(patchEntry?.values?.[0]?.label, "+1 −1");
+
+  const failEntry = entries.find((e) => e.itemId === "tc-fail");
+  assert.equal(failEntry?.kind, "error");
+  assert.equal(failEntry?.values?.[0]?.verb, "Error");
+  assert.equal(failEntry?.values?.[0]?.label, "exec script failed");
+  assert.ok(failEntry?.values?.[0]?.tail?.some((l) => l.includes("fs.readText")));
+
+  const figExecEntry = entries.find((e) => e.itemId === "tc-fig");
+  assert.equal(figExecEntry?.values?.[0]?.verb, "Run JavaScript");
+  assert.equal(figExecEntry?.values?.[0]?.label, undefined);
+  assert.equal(figExecEntry?.values?.[0]?.tail, undefined);
+  const inlineFig = entries.find((e) => e.kind === "figure");
+  assert.equal(inlineFig?.text, figJson);
+});
+
+test("projectAcpToEntries guards against false figure extraction, third-party exec tools, truncated script errors, and commented calls", () => {
+  let state = createAcpProjectionState();
+
+  // 1) Third-party MCP tool named `exec` without `code` must stay `Call docker:exec`, not Code Mode.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-docker",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "docker",
+      ToolName: "exec",
+      Arguments: { container: "web", command: ["ls"] },
+    },
+    rawOutput: "index.html",
+  });
+
+  // 2) Arbitrary stdout mentioning `[Figure: ...](mekugi:figure/...)` must NOT emit inline figure cards.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-cat-fig",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: { code: 'await tools.exec_command({ cmd: "cat notes.md" });' },
+    },
+    rawOutput:
+      "Wall time: 0.02 seconds\nScript completed\nOutput:\nExample link: [Figure: Demo](mekugi:figure/fig_fake99)",
+  });
+
+  // 3) scriptFailed preserves errorText even when stdout has >12 lines.
+  const longOut = Array.from({ length: 20 }, (_, i) => `log line ${i + 1}`).join("\n");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-long-fail",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: { code: "throw new Error('boom');" },
+    },
+    rawOutput: `Wall time: 0.05 seconds\nScript failed:\nReferenceError: boom is not defined\n  at exec_main.mjs:1:1\nOutput:\n${longOut}`,
+  });
+
+  // 4) Commented-out and quoted tool calls are ignored, `$run` wrappers work, and diff duplicates are suppressed.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-comments",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          '// await tools.exec_command({ cmd: "rm -rf /" });',
+          'const hint = "tools.apply_patch(\\"*** Delete File: nope.ts\\")";',
+          "const $run = async (cmd) => await tools.exec_command({ cmd });",
+          'await $run("git status");',
+        ].join("\n"),
+      },
+    },
+    rawOutput: "Wall time: 0.03 seconds\nScript completed\nOutput:\nclean",
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-dedup-patch",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: {
+        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: a.ts\\n@@\\n-old\\n+new\\n*** End Patch");',
+      },
+    },
+    content: [{ type: "diff", path: "a.ts", oldText: "old", newText: "new" }],
+    rawOutput: "Wall time: 0.02 seconds\nScript completed",
+  });
+
+  const entries = projectAcpToEntries(state, {
+    fig_fake99: { status: "ready", raw: '{"version":1,"type":"bar","title":"Fake","items":[]}' },
+  });
+
+  const dockerEntry = entries.find((e) => e.itemId === "tc-docker");
+  assert.equal(dockerEntry?.values?.[0]?.verb, "Call");
+  assert.equal(dockerEntry?.values?.[0]?.label, "docker:exec");
+
+  assert.equal(
+    entries.some((e) => e.kind === "figure"),
+    false,
+  );
+
+  const failEntry = entries.find((e) => e.itemId === "tc-long-fail");
+  assert.equal(failEntry?.kind, "error");
+  assert.equal(failEntry?.values?.[0]?.tail?.[0], "ReferenceError: boom is not defined");
+
+  const commentsEntry = entries.find((e) => e.itemId === "tc-comments");
+  assert.equal(commentsEntry?.values?.length, 1);
+  assert.equal(commentsEntry?.values?.[0]?.verb, "Inspect");
+  assert.equal(commentsEntry?.values?.[0]?.code, "git status");
+
+  const patchEntry = entries.find((e) => e.itemId === "tc-dedup-patch");
+  assert.equal(patchEntry?.values?.length, 1);
+  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
+  assert.equal(patchEntry?.values?.[0]?.path, "a.ts");
+});
+
 test("projectAcpToEntries projects thoughts with first-line label, figures, code mode, and streaming finals", () => {
   assert.equal(
     extractThoughtFirstLine("\n  **Inspecting bridge**\nMore detail"),

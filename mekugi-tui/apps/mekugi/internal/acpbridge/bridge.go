@@ -310,6 +310,8 @@ func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
 		b.handleAgentsList(client, msg)
 	case "bridge/agent/catalog":
 		b.handleAgentCatalog(client, msg)
+	case "bridge/files/search":
+		b.handleFilesSearch(client, msg)
 	case "bridge/session/attach":
 		b.handleSessionAttach(client, msg)
 	case "bridge/session/detach":

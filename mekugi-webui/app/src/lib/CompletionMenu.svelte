@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { tick, onDestroy } from "svelte";
+  import { tick, onDestroy, untrack } from "svelte";
   import {
     attachmentRanges,
+    formatPathReference,
     hostPathAttachment,
     labelAttachment,
     type PendingAttachment,
   } from "./attachments";
+  import type { AcpAvailableCommand } from "./acp-transport";
   import type DraftField from "./DraftField.svelte";
   import type { Machine } from "./hub.svelte";
   import Path from "./Path.svelte";
@@ -29,6 +31,9 @@
     models,
     presetsAvailable = false,
     presetSlots,
+    acpMode = false,
+    acpCommands,
+    acpSearchFiles,
     onskill,
     text = $bindable(),
     items = $bindable(),
@@ -46,6 +51,9 @@
     models?: Model[];
     presetsAvailable?: boolean;
     presetSlots?: ThreadPresetsListResponse["presets"];
+    acpMode?: boolean;
+    acpCommands?: readonly AcpAvailableCommand[];
+    acpSearchFiles?: (query: string, signal: AbortSignal) => Promise<string[]>;
     onskill: (replacement: string, skill: SelectedSkill) => void;
     text: string;
     items: PendingAttachment[];
@@ -56,7 +64,7 @@
   } = $props();
   const touch = matchMedia("(pointer: coarse)").matches;
   const searchThread = $derived(
-    thread ?? machine.sessions?.find((s) => s.workspace === workspace)?.id,
+    acpMode ? workspace : (thread ?? machine.sessions?.find((s) => s.workspace === workspace)?.id),
   );
   onDestroy(() => fileRequest?.abort());
   type CompletionChoice = {
@@ -99,6 +107,7 @@
     if (match) {
       const token = match[1];
       const kind = token.startsWith("@") ? "@" : "$";
+      if (kind === "$" && acpMode) return;
       const query = token.slice(1);
       const start = at - token.length;
       const end = at + (text.slice(at).match(/^\S*/)?.[0].length ?? 0);
@@ -120,14 +129,14 @@
     }),
   );
 
-  const showSkills = $derived(completionTarget?.kind === "$");
+  const showSkills = $derived(!acpMode && completionTarget?.kind === "$");
   $effect(() => {
     wantsSkills = showSkills;
   });
   $effect(() => {
     void skillRevision;
     skillCatalog = [];
-    if (!showSkills || machine.connection !== "open") return;
+    if (acpMode || !showSkills || machine.connection !== "open") return;
     const cwd = workspace;
     const params = cwd ? { cwds: [cwd] } : {};
     const catalogRequest = new AbortController();
@@ -160,7 +169,41 @@
   });
   $effect(() => {
     const target = completionTarget;
-    if (target?.kind !== "@" || !target.query || !searchThread || machine.connection !== "open") {
+    if (target?.kind !== "@" || !target.query || !searchThread) {
+      fileChoices = undefined;
+      return;
+    }
+    if (acpMode) {
+      const searchFn = untrack(() => acpSearchFiles);
+      if (!searchFn) {
+        fileChoices = undefined;
+        return;
+      }
+      fileChoices = undefined;
+      const { query } = target;
+      const scope = searchThread;
+      const request = new AbortController();
+      const timer = setTimeout(() => {
+        void searchFn(query, request.signal)
+          .then((paths) => {
+            if (!request.signal.aborted) fileChoices = { thread: scope, query, paths };
+          })
+          .catch(() => {
+            if (!request.signal.aborted)
+              fileChoices = {
+                thread: scope,
+                query,
+                paths: [],
+                error: "File search unavailable.",
+              };
+          });
+      }, 120);
+      return () => {
+        clearTimeout(timer);
+        request.abort();
+      };
+    }
+    if (machine.connection !== "open") {
       fileChoices = undefined;
       return;
     }
@@ -194,7 +237,7 @@
     const target = completionTarget;
     if (!target || menuDismissed) return [];
     if (target.kind === "@") {
-      if (!searchThread && workspace && target.query)
+      if (!acpMode && !searchThread && workspace && target.query)
         return [
           {
             ...target,
@@ -217,33 +260,44 @@
     }
     const pool: Omit<CompletionChoice, "start" | "end">[] =
       target.kind === "/"
-        ? SLASH_COMMANDS.flatMap<Omit<CompletionChoice, "start" | "end">>((c) => {
-            if (c.name === "/persistent") {
-              const active = effort === PERSISTENT_EFFORT;
-              if (!active && models && !persistentModels(models).length) return [];
+        ? acpMode
+          ? (acpCommands ?? []).map((cmd) => {
+              const name = "/" + cmd.name.replace(/^\/+/, "");
+              return {
+                name,
+                description: cmd.description || cmd.input?.hint || "",
+                insert: name + (cmd.input ? " " : ""),
+              };
+            })
+          : SLASH_COMMANDS.flatMap<Omit<CompletionChoice, "start" | "end">>((c) => {
+              if (c.name === "/persistent") {
+                const active = effort === PERSISTENT_EFFORT;
+                if (!active && models && !persistentModels(models).length) return [];
+                return [
+                  {
+                    name: c.name,
+                    description: active ? "Disable persistent mode" : c.description,
+                    insert: c.name,
+                  },
+                ];
+              }
               return [
                 {
                   name: c.name,
-                  description: active ? "Disable persistent mode" : c.description,
-                  insert: c.name,
+                  description: c.description,
+                  insert: c.name + ("argument" in c ? " " : ""),
                 },
               ];
-            }
-            return [
-              {
-                name: c.name,
-                description: c.description,
-                insert: c.name + ("argument" in c ? " " : ""),
-              },
-            ];
-          })
-        : skillCatalog.map((s) => ({
-            name: "$" + s.name,
-            display: s.display,
-            description: s.description,
-            insert: "$" + s.name + " ",
-            skill: { name: s.name, path: s.path },
-          }));
+            })
+        : acpMode
+          ? []
+          : skillCatalog.map((s) => ({
+              name: "$" + s.name,
+              display: s.display,
+              description: s.description,
+              insert: "$" + s.name + " ",
+              skill: { name: s.name, path: s.path },
+            }));
     const q = target.query;
     const matched = !q
       ? pool
@@ -289,33 +343,37 @@
     const after = text.slice(choice.end);
     let insert = choice.insert;
     if (choice.path) {
-      fileRequest?.abort();
-      const pending = new AbortController();
-      const target = { machine, thread, workspace, deferUnadmitted: !searchThread };
-      fileRequest = pending;
-      error = undefined;
-      let item: PendingAttachment;
-      try {
-        item = await hostPathAttachment(target, choice.path, newIdentity(), pending.signal);
-      } catch (failure) {
-        if (!pending.signal.aborted)
-          error = failure instanceof Error ? failure.message : "Could not check that path.";
-        return;
-      } finally {
-        if (fileRequest === pending) fileRequest = undefined;
+      if (acpMode) {
+        insert = formatPathReference(choice.path) + (/^[ \t]/.test(after) ? "" : " ");
+      } else {
+        fileRequest?.abort();
+        const pending = new AbortController();
+        const target = { machine, thread, workspace, deferUnadmitted: !searchThread };
+        fileRequest = pending;
+        error = undefined;
+        let item: PendingAttachment;
+        try {
+          item = await hostPathAttachment(target, choice.path, newIdentity(), pending.signal);
+        } catch (failure) {
+          if (!pending.signal.aborted)
+            error = failure instanceof Error ? failure.message : "Could not check that path.";
+          return;
+        } finally {
+          if (fileRequest === pending) fileRequest = undefined;
+        }
+        if (
+          pending.signal.aborted ||
+          target.machine !== machine ||
+          target.thread !== thread ||
+          target.workspace !== workspace ||
+          draft !== text ||
+          position !== caret
+        )
+          return;
+        const placeholder = labelAttachment(item, before + after);
+        insert = placeholder + (/^[ \t]/.test(after) ? "" : " ");
+        items = [...items, { ...item, placeholder }];
       }
-      if (
-        pending.signal.aborted ||
-        target.machine !== machine ||
-        target.thread !== thread ||
-        target.workspace !== workspace ||
-        draft !== text ||
-        position !== caret
-      )
-        return;
-      const placeholder = labelAttachment(item, before + after);
-      insert = placeholder + (/^[ \t]/.test(after) ? "" : " ");
-      items = [...items, { ...item, placeholder }];
     }
     const replacement = before + insert + after;
     if (choice.skill) {
@@ -375,7 +433,7 @@
 
 {#if !menuDismissed && completionTarget?.kind === "@" && !menuMatches.length}
   <div role="status" class="mb-1.5 rounded-card bg-raised px-3 py-2 text-small text-muted">
-    {!workspace && !thread
+    {!workspace && (!thread || acpMode)
       ? "Choose a workspace"
       : !searchThread
         ? "Type a path to attach"

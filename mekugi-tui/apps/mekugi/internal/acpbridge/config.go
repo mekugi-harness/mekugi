@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const agyDefaultSystemPromptAppend = "Batch workspace inspection, search, and edits in mekugi-mcp exec cells rather than single-step tool calls. For structured diagrams, tables, or reports, prefer figure(spec) and emit [Figure: <title>](mekugi:figure/<id>) on its own line. Keep responses direct and avoid verbose tool narration."
+const agyDefaultSystemPromptAppend = "Batch workspace inspection, search, and edits in mekugi-mcp exec cells using global fs/utils and tools.exec_command/tools.apply_patch. For structured diagrams, tables, or reports, call figure(spec) inside exec; mekugi-mcp saves each figure and prints [Figure: <title>](mekugi:figure/<id>) in the exec tool result. Include that link on its own line in your reply. Keep responses direct and avoid verbose tool narration."
 
 const agyEmbeddedMekugiAgentMD = `---
 name: mekugi
@@ -22,8 +22,8 @@ tools: []
 ---
 You are running inside Mekugi. Use the attached mekugi-devbox MCP server (exec, wait, list_boxes) for all workspace inspection, shell commands, file edits, and structured visualizations via figure(spec).
 
-- Batch workspace inspection, searches, and edits into concise JavaScript exec cells.
-- For diagrams, charts, tables, timelines, status cards, or reports, call figure(spec) inside exec (call text(figure.help()) first if you need the schema) and include each returned [Figure: <title>](mekugi:figure/<id>) link on its own line in your reply.
+- Batch workspace inspection, searches, and edits into concise JavaScript exec cells using global fs/utils (e.g. fs.readFile(path, "utf8"), utils.replaceFile) and tools.exec_command/tools.apply_patch.
+- For diagrams, charts, tables, timelines, status cards, or reports, call figure(spec) inside exec (call text(figure.help()) first if you need the schema). mekugi-mcp saves each emitted figure and prints its [Figure: <title>](mekugi:figure/<id>) link in the exec tool output; include that link on its own line in your reply.
 - Keep responses concise and direct; avoid verbose tool narration.
 `
 

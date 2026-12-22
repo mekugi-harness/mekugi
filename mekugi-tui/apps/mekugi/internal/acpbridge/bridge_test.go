@@ -324,11 +324,12 @@ func helperAgentConfig(t *testing.T, id, kind string) AgentConfig {
 }
 
 type testWSClient struct {
-	t    *testing.T
-	conn *websocket.Conn
-	msgs chan rpcMessage
-	done chan struct{}
-	seq  int
+	t        *testing.T
+	conn     *websocket.Conn
+	msgs     chan rpcMessage
+	buffered []rpcMessage
+	done     chan struct{}
+	seq      int
 }
 
 func connectBridgeWS(t *testing.T, b *Bridge) *testWSClient {
@@ -411,6 +412,11 @@ func (c *testWSClient) send(method string, params any) string {
 
 func (c *testWSClient) nextMsg() rpcMessage {
 	c.t.Helper()
+	if len(c.buffered) > 0 {
+		msg := c.buffered[0]
+		c.buffered = c.buffered[1:]
+		return msg
+	}
 	select {
 	case msg := <-c.msgs:
 		return msg
@@ -424,11 +430,16 @@ func (c *testWSClient) call(method string, params any) rpcMessage {
 	c.t.Helper()
 	id := c.send(method, params)
 	wantID := `"` + id + `"`
+	var skipped []rpcMessage
 	for {
 		msg := c.nextMsg()
 		if string(msg.ID) == wantID {
+			if len(skipped) > 0 {
+				c.buffered = append(skipped, c.buffered...)
+			}
 			return msg
 		}
+		skipped = append(skipped, msg)
 	}
 }
 
@@ -920,5 +931,76 @@ func TestServeFigureLocalUpstreamAndValidation(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("badID %q status = %d, want 400", badID, rec.Code)
 		}
+	}
+}
+
+func TestFilesSearch(t *testing.T) {
+	ws := t.TempDir()
+	for _, rel := range []string{
+		"README.md",
+		"src/acp-projection.ts",
+		"src/acp-stream.svelte.ts",
+		"src/lib/Composer.svelte",
+		".git/config",
+		"node_modules/pkg/index.js",
+	} {
+		full := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	resp := client.call("bridge/files/search", map[string]any{
+		"cwd":   ws,
+		"query": "acp",
+	})
+	if resp.Error != nil {
+		t.Fatalf("bridge/files/search error: %+v", resp.Error)
+	}
+	var out struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.Unmarshal(resp.Result, &out); err != nil {
+		t.Fatalf("unmarshal search result: %v", err)
+	}
+	if !slices.Contains(out.Paths, "src/acp-projection.ts") || !slices.Contains(out.Paths, "src/acp-stream.svelte.ts") {
+		t.Fatalf("expected acp files in search result, got %v", out.Paths)
+	}
+
+	allResp := client.call("bridge/files/search", map[string]any{
+		"cwd":   ws,
+		"query": "",
+	})
+	if allResp.Error != nil {
+		t.Fatalf("empty query error: %+v", allResp.Error)
+	}
+	var allOut struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.Unmarshal(allResp.Result, &allOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range allOut.Paths {
+		if strings.HasPrefix(p, ".git/") || strings.HasPrefix(p, "node_modules/") {
+			t.Fatalf("skipped dir leaked into results: %v", allOut.Paths)
+		}
+	}
+
+	badResp := client.call("bridge/files/search", map[string]any{
+		"cwd":   "relative/path",
+		"query": "readme",
+	})
+	if badResp.Error == nil {
+		t.Fatalf("expected error for relative cwd, got result %s", badResp.Result)
 	}
 }

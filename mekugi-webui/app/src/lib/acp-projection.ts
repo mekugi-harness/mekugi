@@ -11,25 +11,26 @@ import type {
   AcpToolContent,
   AcpToolLocation,
 } from "./acp-transport";
+import {
+  asJsonRecord,
+  extractMcpEnvelope,
+  parseCodeModeOutput,
+  projectCodeModeValues,
+  projectMcpToolValue,
+  type AcpCodeModeCell,
+  type AcpEmittedFigure,
+  type AcpMcpMeta,
+} from "./acp-code-mode";
 import { parseFigure } from "./figure";
 import type { Entry, Model, ReasoningEffort, Value } from "./protocol";
+
+export type { AcpCodeModeCell, AcpEmittedFigure, AcpMcpMeta };
 
 export type AcpTextSegment =
   | { kind: "markdown"; text: string }
   | { kind: "figure"; id?: string; raw?: string; label?: string };
 
 export type AcpToolStatus = "pending" | "in_progress" | "completed" | "failed";
-
-export interface AcpCodeModeCell {
-  mode: "exec" | "wait";
-  code?: string;
-  workdir?: string;
-  box?: string;
-  stdout?: string;
-  stderr?: string;
-  exitCode?: number;
-  summary: string;
-}
 
 export interface AcpDiffBlock {
   path: string;
@@ -71,6 +72,7 @@ export type AcpProjectedItem =
       toolKind?: string;
       status: AcpToolStatus;
       codeMode?: AcpCodeModeCell;
+      mcp?: AcpMcpMeta;
       rawInput?: unknown;
       rawOutput?: unknown;
       outputText?: string;
@@ -96,7 +98,7 @@ export interface AcpProjectionState {
 }
 
 const STANDALONE_FIGURE_LINK_RE =
-  /^[ \t]*\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
+  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
 const STANDALONE_FIGURE_TAG_RE = /^[ \t]*<MekugiFigure\s+([^>]*?)\/>[ \t]*\r?$/;
 const FIGURE_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 
@@ -287,24 +289,7 @@ export function parseAcpFigureSegments(source: string): AcpTextSegment[] {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.startsWith("{")) {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
-        }
-      } catch {
-        return undefined;
-      }
-    }
-    return undefined;
-  }
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return undefined;
+  return asJsonRecord(value);
 }
 
 function firstNonEmptyLine(text: string): string {
@@ -460,8 +445,9 @@ export function buildUnifiedDiffBlock(
   };
 }
 
-const CODE_MODE_EXEC_TITLE_RE =
-  /(?:^|[/:._\s-])(mekugi[-_](?:devbox|mcp)[/:._-]?exec|exec|code_mode)(?:$|[(\s:])/i;
+const CODE_MODE_EXPLICIT_EXEC_TITLE_RE =
+  /(?:^|[/:._\s-])(mekugi[-_](?:devbox|mcp)[/:._-]?exec|code_mode)(?:$|[(\s:])/i;
+const CODE_MODE_EXEC_TITLE_RE = /(?:^|[/:._\s-])exec(?:$|[(\s:])/i;
 const CODE_MODE_WAIT_TITLE_RE =
   /(?:^|[/:._\s-])(mekugi[-_](?:devbox|mcp)[/:._-]?wait|wait)(?:$|[(\s:])/i;
 
@@ -472,22 +458,33 @@ export function detectCodeModeCell(
   rawOutput: unknown,
   contentText?: string,
 ): AcpCodeModeCell | undefined {
-  const outerObj = asRecord(rawInput);
-  const inputObj = asRecord(outerObj?.arguments) ?? asRecord(outerObj?.args) ?? outerObj;
+  const envelope = extractMcpEnvelope(rawInput);
+  const inputObj = envelope.args;
+  const toolLower = envelope.tool?.toLowerCase() ?? "";
+  const serverLower = envelope.server?.toLowerCase() ?? "";
   const lower = title.toLowerCase();
+  const isMekugiServer = serverLower.includes("mekugi") || serverLower.includes("devbox");
+
   const isWait =
-    CODE_MODE_WAIT_TITLE_RE.test(lower) &&
-    (lower.includes("mekugi") ||
-      lower.includes("devbox") ||
-      inputObj?.job_id !== undefined ||
-      inputObj?.jobId !== undefined ||
-      inputObj?.id !== undefined);
+    (toolLower === "wait" &&
+      (isMekugiServer || inputObj?.cell_id !== undefined || inputObj?.job_id !== undefined)) ||
+    (CODE_MODE_WAIT_TITLE_RE.test(lower) &&
+      (lower.includes("mekugi") ||
+        lower.includes("devbox") ||
+        inputObj?.cell_id !== undefined ||
+        inputObj?.cellId !== undefined ||
+        inputObj?.job_id !== undefined ||
+        inputObj?.jobId !== undefined ||
+        inputObj?.id !== undefined));
 
   const code = typeof inputObj?.code === "string" ? inputObj.code : undefined;
   const isExec =
-    CODE_MODE_EXEC_TITLE_RE.test(lower) ||
+    (toolLower === "exec" && (isMekugiServer || code !== undefined)) ||
+    CODE_MODE_EXPLICIT_EXEC_TITLE_RE.test(lower) ||
+    (CODE_MODE_EXEC_TITLE_RE.test(lower) && (isMekugiServer || code !== undefined)) ||
     (code !== undefined &&
-      (toolKind === "execute" ||
+      (isMekugiServer ||
+        toolKind === "execute" ||
         lower.includes("exec") ||
         lower.includes("mekugi") ||
         lower.includes("devbox") ||
@@ -504,27 +501,39 @@ export function detectCodeModeCell(
   const box = typeof inputObj?.box === "string" ? inputObj.box : undefined;
 
   const parsedOut = extractOutputFromRaw(rawOutput);
-  const stdout = parsedOut.stdout ?? contentText;
+  const rawStdout = parsedOut.stdout ?? contentText;
+  const parsedCodeModeOut = parseCodeModeOutput(rawStdout);
+  const stdout = parsedCodeModeOut.outputText;
   const stderr = parsedOut.stderr;
   const exitCode = parsedOut.exitCode;
+  const figures = parsedCodeModeOut.figures.length ? parsedCodeModeOut.figures : undefined;
 
   if (isWait) {
-    const jobId =
-      typeof inputObj?.job_id === "string"
-        ? inputObj.job_id
-        : typeof inputObj?.jobId === "string"
-          ? inputObj.jobId
-          : typeof inputObj?.id === "string"
-            ? inputObj.id
-            : undefined;
+    const cellId =
+      typeof inputObj?.cell_id === "string"
+        ? inputObj.cell_id
+        : typeof inputObj?.cellId === "string"
+          ? inputObj.cellId
+          : typeof inputObj?.job_id === "string"
+            ? inputObj.job_id
+            : typeof inputObj?.jobId === "string"
+              ? inputObj.jobId
+              : typeof inputObj?.id === "string"
+                ? inputObj.id
+                : undefined;
     return {
       mode: "wait",
+      cellId,
       workdir,
       box,
       stdout,
       stderr,
       exitCode,
-      summary: jobId ? `wait(${jobId})` : title || "wait",
+      durationMs: parsedCodeModeOut.durationMs,
+      scriptFailed: parsedCodeModeOut.scriptFailed || undefined,
+      errorText: parsedCodeModeOut.errorText,
+      figures,
+      summary: cellId ? `wait(${cellId})` : title || "wait",
     };
   }
 
@@ -537,8 +546,24 @@ export function detectCodeModeCell(
     stdout,
     stderr,
     exitCode,
+    durationMs: parsedCodeModeOut.durationMs,
+    scriptFailed: parsedCodeModeOut.scriptFailed || undefined,
+    errorText: parsedCodeModeOut.errorText,
+    figures,
     summary,
   };
+}
+
+function detectMcpMeta(title: string, rawInput: unknown): AcpMcpMeta | undefined {
+  const env = extractMcpEnvelope(rawInput);
+  if (env.tool) {
+    return { server: env.server, tool: env.tool, args: env.args };
+  }
+  const match = /^MCP Tool\s+(.+)$/i.exec(title.trim());
+  if (match) {
+    return { tool: match[1].trim(), args: env.args };
+  }
+  return undefined;
 }
 
 function normalizeToolStatus(status: string | undefined, fallback: AcpToolStatus): AcpToolStatus {
@@ -742,7 +767,12 @@ export function applyAcpSessionUpdate(
         update.status,
         existing?.status ?? (update.sessionUpdate === "tool_call" ? "in_progress" : "in_progress"),
       );
-      const rawInput = update.rawInput !== undefined ? update.rawInput : existing?.rawInput;
+      const rawInput =
+        update.rawInput !== undefined
+          ? update.rawInput
+          : (update as Record<string, unknown>).args !== undefined
+            ? (update as Record<string, unknown>).args
+            : existing?.rawInput;
       const rawOutput = update.rawOutput !== undefined ? update.rawOutput : existing?.rawOutput;
       const contentArray = Array.isArray(update.content) ? update.content : undefined;
       const extracted = extractToolContent(contentArray);
@@ -759,6 +789,7 @@ export function applyAcpSessionUpdate(
         rawOutput,
         extracted.text ?? existing?.outputText,
       );
+      const mcp = codeMode ? undefined : (detectMcpMeta(title, rawInput) ?? existing?.mcp);
 
       if (existing) {
         const next = state.items.slice();
@@ -773,6 +804,7 @@ export function applyAcpSessionUpdate(
           diffs,
           locations,
           codeMode,
+          mcp,
         };
         return { ...state, items: next };
       }
@@ -797,6 +829,7 @@ export function applyAcpSessionUpdate(
             diffs,
             locations,
             codeMode,
+            mcp,
           },
         ],
       };
@@ -1035,6 +1068,52 @@ export function projectAcpToEntries(
   let turnNum = 0;
   let currentTurnId: string | undefined;
 
+  const embeddedFigureIds = new Set<string>();
+  for (const item of projection.items) {
+    if (item.kind !== "assistant") continue;
+    for (const seg of item.segments) {
+      if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+    }
+  }
+
+  const pushFigureById = (
+    itemId: string,
+    turnId: string | undefined,
+    id: string | undefined,
+    label: string | undefined,
+  ) => {
+    const fig = id ? lookupFigure(id) : undefined;
+    if (fig?.status === "ready" && fig.raw) {
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turnId,
+        itemId,
+        kind: "figure",
+        text: fig.raw,
+      });
+    } else {
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turnId,
+        itemId,
+        kind: "tool",
+        running: !fig || fig.status === "loading",
+        values: [
+          {
+            kind: "tool",
+            verb: "Figure",
+            label: label || id || "Figure",
+            body: fig?.error,
+            failed: fig?.status === "error",
+            running: !fig || fig.status === "loading",
+          },
+        ],
+      });
+    }
+  };
+
   for (const item of projection.items) {
     if (item.kind === "user") {
       turnNum += 1;
@@ -1105,36 +1184,7 @@ export function projectAcpToEntries(
             });
             continue;
           }
-          const fig = seg.id ? lookupFigure(seg.id) : undefined;
-          if (fig?.status === "ready" && fig.raw) {
-            entries.push({
-              seq: seq++,
-              position: seq - 1,
-              turnId,
-              itemId: `${item.id}:fig:${seg.id}`,
-              kind: "figure",
-              text: fig.raw,
-            });
-          } else {
-            entries.push({
-              seq: seq++,
-              position: seq - 1,
-              turnId,
-              itemId: `${item.id}:fig:${seg.id ?? i}`,
-              kind: "tool",
-              running: !fig || fig.status === "loading",
-              values: [
-                {
-                  kind: "tool",
-                  verb: "Figure",
-                  label: seg.label || seg.id || "Figure",
-                  body: fig?.error,
-                  failed: fig?.status === "error",
-                  running: !fig || fig.status === "loading",
-                },
-              ],
-            });
-          }
+          pushFigureById(`${item.id}:fig:${seg.id ?? i}`, turnId, seg.id, seg.label);
         }
       }
       continue;
@@ -1143,35 +1193,40 @@ export function projectAcpToEntries(
     if (item.kind === "tool_call") {
       const running = item.status === "pending" || item.status === "in_progress";
       const failed = item.status === "failed";
-      const values: Value[] = [];
 
       if (item.codeMode) {
-        const rawLabel = item.codeMode.box
-          ? "[" + item.codeMode.box + "] " + item.codeMode.summary
-          : item.codeMode.summary;
-        const combinedOutput = [item.codeMode.stdout, item.codeMode.stderr]
-          .filter((part): part is string => !!part)
-          .join("\n");
-        values.push({
-          kind: "code_mode",
-          verb: item.codeMode.mode === "wait" ? "wait" : "exec",
-          label: clampLabel(rawLabel),
-          code: item.codeMode.code,
-          lang: "javascript",
-          body: combinedOutput || undefined,
-          tail: combinedOutput ? combinedOutput.split(/\r?\n/).slice(-8) : undefined,
+        const projected = projectCodeModeValues(item.codeMode, running, failed, item.diffs);
+        const isError = projected.entryKind === "error" || failed;
+        entries.push({
+          seq: seq++,
+          position: seq - 1,
+          turnId,
+          itemId: item.toolCallId,
+          kind: projected.entryKind,
+          outcome: isError ? "error" : undefined,
           running,
-          failed,
+          values: projected.values,
         });
+        for (const fig of item.codeMode.figures ?? []) {
+          if (embeddedFigureIds.has(fig.id)) continue;
+          embeddedFigureIds.add(fig.id);
+          pushFigureById(`${item.toolCallId}:fig:${fig.id}`, turnId, fig.id, fig.label);
+        }
+        continue;
+      }
+
+      const values: Value[] = [];
+      if (item.mcp) {
+        values.push(projectMcpToolValue(item.mcp, item.outputText, running, failed));
       } else if (item.diffs.length) {
         for (const diff of item.diffs) {
           values.push({
-            kind: "edit",
-            verb: "edit",
+            kind: "op",
+            verb: "Edit",
             path: diff.path,
-            label: diff.path,
             code: diff.diff,
             lang: "diff",
+            foldSource: true,
             running,
             failed,
           });
@@ -1179,7 +1234,7 @@ export function projectAcpToEntries(
       } else {
         const outText = item.outputText ?? "";
         values.push({
-          kind: "tool",
+          kind: "op",
           verb: item.toolKind || "tool",
           label: clampLabel(item.title),
           body: outText || undefined,
@@ -1195,6 +1250,7 @@ export function projectAcpToEntries(
         turnId,
         itemId: item.toolCallId,
         kind: "tool",
+        outcome: failed ? "error" : undefined,
         running,
         values,
       });

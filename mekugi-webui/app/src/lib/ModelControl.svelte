@@ -323,7 +323,7 @@
       </div>
 
       <div
-        role="listbox"
+        role="radiogroup"
         aria-label="Model"
         class="flex-1 overflow-y-auto overscroll-contain p-1.5 sm:max-h-60"
       >
@@ -338,8 +338,8 @@
               (row.id === current?.id || row.id === current?.model || row.id === model)}
             {@const isFav = favorites.includes(row.favKey)}
             <div
-              role="option"
-              aria-selected={isSelected}
+              role="radio"
+              aria-checked={isSelected}
               tabindex={disabled ? -1 : 0}
               class={[
                 "group flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-body transition-colors max-sm:min-h-10",
@@ -443,7 +443,7 @@
     <div
       class="flex flex-wrap items-center justify-between gap-2 border-t border-(--mk-edge) px-3 py-2 text-body"
     >
-      <div>
+      <div class="shrink-0 whitespace-nowrap">
         {#if onfast}
           <RadioChoices
             label="Speed"
@@ -453,8 +453,10 @@
             onchange={() => onfast?.()}
           >
             {#snippet children(speed)}
-              {#if speed === "Fast"}<Icon name="flash" size={14} />{/if}
-              {speed}
+              <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                {#if speed === "Fast"}<Icon name="flash" size={14} />{/if}
+                {speed}
+              </span>
             {/snippet}
           </RadioChoices>
         {/if}

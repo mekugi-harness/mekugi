@@ -4,6 +4,7 @@ import {
   acpSessionKey,
   acpThreadStateId,
   type AcpDraftImage,
+  type AcpDraftTextAttachment,
   type AcpMachineState,
   type AcpSessionState,
 } from "./acp.svelte";
@@ -218,19 +219,35 @@ export class AcpStreamAdapter {
     const proj = this.projection;
     if (!state || state.connection !== "open" || !proj) return;
     for (const item of proj.items) {
-      if (item.kind !== "assistant") continue;
-      for (const seg of item.segments) {
-        if (seg.kind === "figure" && seg.id) {
-          untrack(() => state.loadFigure(seg.id!));
+      if (item.kind === "assistant") {
+        for (const seg of item.segments) {
+          if (seg.kind === "figure" && seg.id) {
+            untrack(() => state.loadFigure(seg.id!));
+          }
+        }
+      } else if (item.kind === "tool_call" && item.codeMode?.figures?.length) {
+        for (const fig of item.codeMode.figures) {
+          untrack(() => state.loadFigure(fig.id));
         }
       }
     }
   }
 
-  async send(text: string, images: AcpDraftImage[] = []): Promise<void> {
+  async searchFiles(query: string, signal?: AbortSignal): Promise<string[]> {
+    const state = this.machineState;
+    const cwd = this.session.workspace;
+    if (!state || !cwd) return [];
+    return await state.searchFiles(cwd, query, signal);
+  }
+
+  async send(
+    text: string,
+    images: AcpDraftImage[] = [],
+    textAttachments: AcpDraftTextAttachment[] = [],
+  ): Promise<void> {
     const state = this.machineState;
     if (!state) return;
-    await state.sendPrompt(this.agentId, this.threadId, text, images);
+    await state.sendPrompt(this.agentId, this.threadId, text, images, textAttachments);
   }
 
   async cancel(): Promise<void> {

@@ -41,6 +41,12 @@ export interface AcpDraftImage {
   previewUrl: string;
 }
 
+export interface AcpDraftTextAttachment {
+  name: string;
+  text: string;
+  source?: string;
+}
+
 export interface AcpListedRow {
   key: string;
   stateId: string;
@@ -270,6 +276,10 @@ export class AcpMachineState {
 
   request<T>(method: string, params?: unknown, signal?: AbortSignal): Promise<T> {
     return this.#connector.request<T>(method, params, { signal });
+  }
+
+  searchFiles(cwd: string, query: string, signal?: AbortSignal): Promise<string[]> {
+    return this.#connector.searchFiles(cwd, query, signal);
   }
 
   getOrCreateSession(
@@ -694,21 +704,31 @@ export class AcpMachineState {
     sessionId: string,
     text: string,
     images: AcpDraftImage[] = [],
+    textAttachments: AcpDraftTextAttachment[] = [],
   ): Promise<void> {
     const session = this.getOrCreateSession(agentId, sessionId);
     const trimmed = text.trim();
-    if (!trimmed && !images.length) return;
+    if (!trimmed && !images.length && !textAttachments.length) return;
 
     const blocks: AcpContentBlock[] = [];
     if (trimmed) blocks.push({ type: "text", text: trimmed });
+    for (const att of textAttachments) {
+      const header = att.source
+        ? `Selected excerpt (${att.name} from ${att.source}):`
+        : `Attached file (${att.name}):`;
+      blocks.push({ type: "text", text: `${header}\n${att.text}` });
+    }
     const userImages: AcpUserImage[] = [];
     for (const img of images) {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
       userImages.push({ data: img.data, mimeType: img.mimeType });
     }
 
-    session.projection = appendAcpUserMessage(session.projection, trimmed, userImages);
-    if (!session.title && trimmed) session.title = provisionalAcpTitle(trimmed);
+    const displayText =
+      trimmed ||
+      (textAttachments.length ? textAttachments.map((a) => `[File ${a.name}]`).join(" ") : "");
+    session.projection = appendAcpUserMessage(session.projection, displayText, userImages);
+    if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
     let lastUserId: string | undefined;
     for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
       const item = session.projection.items[idx];

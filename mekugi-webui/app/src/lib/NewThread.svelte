@@ -570,29 +570,35 @@
           <PromptBubble entry={{ text: text || "Attachments", seq: 0, position: 0 }} />
         </div>
       {/if}
-      {#if !activeAcpAgent}
-        <CompletionMenu
-          bind:this={menu}
-          {machine}
-          {field}
-          bind:text
-          bind:items
-          bind:caret
-          bind:fileRequest
-          bind:error
-          bind:wantsSkills
-          presetsAvailable
-          {presetSlots}
-          {workspace}
-          {models}
-          {effort}
-          disabled={busy || !connected}
-          onskill={(replacement, skill) => {
-            skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
-            skillText = replacement;
-          }}
-        />
-      {/if}
+      <CompletionMenu
+        bind:this={menu}
+        {machine}
+        {field}
+        bind:text
+        bind:items
+        bind:caret
+        bind:fileRequest
+        bind:error
+        bind:wantsSkills
+        presetsAvailable={!activeAcpAgent}
+        presetSlots={activeAcpAgent ? undefined : presetSlots}
+        acpMode={Boolean(activeAcpAgent)}
+        acpCommands={activeAcpAgent ? [] : undefined}
+        acpSearchFiles={activeAcpAgent
+          ? (query, signal) =>
+              acpState && workspace
+                ? acpState.searchFiles(workspace, query, signal)
+                : Promise.resolve([])
+          : undefined}
+        {workspace}
+        models={activeAcpAgent ? undefined : models}
+        effort={activeAcpAgent ? undefined : effort}
+        disabled={busy || !connected}
+        onskill={(replacement, skill) => {
+          skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
+          skillText = replacement;
+        }}
+      />
       <ComposerCard
         {shell}
         accepts={activeAcpAgent ? !busy && acpSupportsImage : !busy && !shell}

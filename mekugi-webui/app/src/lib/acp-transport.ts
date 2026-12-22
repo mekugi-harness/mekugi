@@ -668,4 +668,13 @@ export class AcpConnector {
       { signal },
     );
   }
+
+  async searchFiles(cwd: string, query: string, signal?: AbortSignal): Promise<string[]> {
+    const result = await this.request<{ paths?: string[] }>(
+      "bridge/files/search",
+      { cwd, query },
+      { signal },
+    );
+    return Array.isArray(result?.paths) ? result.paths : [];
+  }
 }

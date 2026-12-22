@@ -241,6 +241,9 @@
       ? acpStream.rootAgent
       : (stream.roster.agents.find((a) => a.name === "/root") ?? stream.roster.agents[0]),
   );
+  const inspectorTabs = $derived(
+    acpStream ? (["details"] as const) : (["agents", "changes", "details"] as const),
+  );
   const status = $derived(statusText(activeStream.status));
   const acpPermissions = $derived(acpStream?.pendingPermissions ?? []);
   let respondingPerm = $state<string>();
@@ -548,7 +551,9 @@
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === ".") {
       event.preventDefault();
       if (panel) void closeInspector();
-      else showInspector("agents");
+      else if (acpStream) {
+        if (selectedEntry || selectedLink) showInspector("details");
+      } else showInspector("agents");
     }
   }
 
@@ -797,7 +802,7 @@
       </div>
       <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
       {#if acpStream}
-        <div class="flex min-w-0 items-center gap-1.5">
+        <div class="flex min-w-0 items-center gap-1.5 max-sm:sr-only">
           {#if acpStream.agentKind === "agy"}
             <AgyMark size={15} class="flex-none" />
           {/if}
@@ -1100,7 +1105,7 @@
               {machine}
               onchanges={hasChanges ? openChanges : undefined}
               hasSavedChange={hasChanges ? hasSavedChange : undefined}
-              onreference={stream.connection === "open"
+              onreference={activeStream.connection === "open"
                 ? (text, description, source) => {
                     if (!addReference(text, description, source)) return false;
                     if (narrow) panel = undefined;
@@ -1122,7 +1127,7 @@
               aria-label="Inspector"
               class="flex min-w-0 flex-1 items-stretch gap-3 self-stretch"
             >
-              {#each ["agents", "changes", "details"] as const as target (target)}
+              {#each inspectorTabs as target (target)}
                 {#if target !== "details" || selectedEntry || selectedLink}
                   <button
                     type="button"
