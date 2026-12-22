@@ -137,7 +137,7 @@ async fn catalog_permission_message_loaded_from_remote_models_is_sent(
         permissions
             .starts_with("<permissions instructions>\nremote catalog permissions: restricted\n")
     );
-    assert!(permissions.contains(catalog_approval.unwrap_or("prefix_rule")));
+    assert!(permissions.contains(catalog_approval.unwrap_or("Approval policy is `on-request`")));
     assert_eq!(
         permissions
             .lines()

@@ -1,1 +1,1 @@
-Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is {{ network_access }}.
+Commands run on the host without an OS sandbox (`sandbox_mode` is `read-only`). Mutating commands may require approval. Network access is {{ network_access }}.

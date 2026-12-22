@@ -248,6 +248,9 @@ git diff rust-v0.173.0 HEAD
   Commentary guidance reflects Mekugi's persistent (non-collapsed) commentary
   display and avoids repeating commentary verbatim in final answers; GPT-6.2
   multi-agent role prompts match Mekugi's `fork_turns="none"` default.
+  Bundled permission, approval, `auto_review`, and `exec_command`
+  `sandbox_permissions` wording reflects host-only execution without
+  OS-sandbox escalation prose.
 - Unified exec returns rejection reasons verbatim instead of wrapping them
   as process-creation failures.
 - Exec guidance notes that V8 has no `process` global and recommends

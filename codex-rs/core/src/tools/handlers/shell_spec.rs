@@ -260,9 +260,9 @@ fn create_approval_parameters(
     }
     sandbox_permission_values.push(json!("require_escalated"));
     let sandbox_permissions_description = if exec_permission_approvals_enabled {
-        "Per-command sandbox override. Defaults to `use_default`; use `with_additional_permissions` with `additional_permissions`, or `require_escalated` for unsandboxed execution."
+        "Approval override. Defaults to `use_default`; use `with_additional_permissions` with `additional_permissions`, or `require_escalated` to request approval."
     } else {
-        "Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution."
+        "Approval override. Defaults to `use_default`; use `require_escalated` only to explicitly request approval."
     };
 
     let mut properties = BTreeMap::from([
