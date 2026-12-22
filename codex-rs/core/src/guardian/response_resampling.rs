@@ -80,7 +80,8 @@ impl ResponseResampling {
             | ResponseEvent::ReasoningSummaryDone { .. }
             | ResponseEvent::ReasoningContentDelta { .. }
             | ResponseEvent::ReasoningSummaryPartAdded { .. } => return None,
-            ResponseEvent::Created { .. }
+            ResponseEvent::RequestSent
+            | ResponseEvent::Created { .. }
             | ResponseEvent::Completed { .. }
             | ResponseEvent::SafetyBuffering(_)
             | ResponseEvent::ServerModel(_)

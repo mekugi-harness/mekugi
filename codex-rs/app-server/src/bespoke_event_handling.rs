@@ -86,6 +86,7 @@ use codex_app_server_protocol::ToolRequestUserInputQuestion;
 use codex_app_server_protocol::ToolRequestUserInputResponse;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnCompletedNotification;
+use codex_app_server_protocol::TurnDeliveryUpdatedNotification;
 use codex_app_server_protocol::TurnDiffUpdatedNotification;
 use codex_app_server_protocol::TurnError;
 use codex_app_server_protocol::TurnInterruptResponse;
@@ -480,6 +481,16 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .send_server_notification(ServerNotification::ModelSafetyBufferingUpdated(
                     notification,
                 ))
+                .await;
+        }
+        EventMsg::TurnDeliveryUpdated(event) => {
+            let notification = TurnDeliveryUpdatedNotification {
+                thread_id: conversation_id.to_string(),
+                turn_id: event_turn_id.clone(),
+                status: event.status.into(),
+            };
+            outgoing
+                .send_server_notification(ServerNotification::TurnDeliveryUpdated(notification))
                 .await;
         }
         EventMsg::RealtimeConversationStarted(event) => {
@@ -4344,6 +4355,77 @@ mod tests {
                 assert_eq!(notification.diff, unified_diff);
             }
             other => bail!("unexpected message: {other:?}"),
+        }
+        assert!(rx.try_recv().is_err(), "no extra messages expected");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_turn_delivery_updated_emits_v2_notification() -> Result<()> {
+        let codex_home = TempDir::new()?;
+        let config = load_default_config_for_test(&codex_home).await;
+        let thread_manager = Arc::new(
+            codex_core::test_support::thread_manager_with_models_provider_and_home(
+                CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+                config.model_provider.clone(),
+                config.codex_home.to_path_buf(),
+                Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+            ),
+        );
+        let codex_core::NewThread {
+            thread_id: conversation_id,
+            thread: conversation,
+            ..
+        } = thread_manager
+            .start_thread(codex_core::StartThreadOptions::new(config.clone()))
+            .await?;
+        let thread_state = new_thread_state();
+        let thread_watch_manager = ThreadWatchManager::new();
+        let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
+        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
+        let outgoing = ThreadScopedOutgoingMessageSender::new(
+            outgoing,
+            vec![ConnectionId(1)],
+            conversation_id,
+        );
+
+        for (core_status, expected_status) in [
+            (
+                codex_protocol::protocol::TurnDeliveryStatus::Delivered,
+                codex_app_server_protocol::TurnDeliveryStatus::Delivered,
+            ),
+            (
+                codex_protocol::protocol::TurnDeliveryStatus::Read,
+                codex_app_server_protocol::TurnDeliveryStatus::Read,
+            ),
+        ] {
+            apply_bespoke_event_handling(
+                Event {
+                    id: "turn-1".to_string(),
+                    msg: EventMsg::TurnDeliveryUpdated(
+                        codex_protocol::protocol::TurnDeliveryUpdatedEvent {
+                            status: core_status,
+                        },
+                    ),
+                },
+                conversation_id,
+                Arc::clone(&conversation),
+                Arc::clone(&thread_manager),
+                outgoing.clone(),
+                Arc::clone(&thread_state),
+                thread_watch_manager.clone(),
+            )
+            .await;
+
+            let msg = recv_broadcast_notification(&mut rx).await?;
+            match msg {
+                ServerNotification::TurnDeliveryUpdated(notification) => {
+                    assert_eq!(notification.thread_id, conversation_id.to_string());
+                    assert_eq!(notification.turn_id, "turn-1");
+                    assert_eq!(notification.status, expected_status);
+                }
+                other => bail!("unexpected message: {other:?}"),
+            }
         }
         assert!(rx.try_recv().is_err(), "no extra messages expected");
         Ok(())

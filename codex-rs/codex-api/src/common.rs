@@ -198,6 +198,8 @@ impl ReasoningRemovalReason {
 
 #[derive(Debug)]
 pub enum ResponseEvent {
+    /// Emitted once the transport has flushed the request payload to upstream.
+    RequestSent,
     Created {
         /// Existing server response ID, when supplied by the stream.
         response_id: Option<String>,

@@ -614,6 +614,33 @@ pub struct TurnCompletedNotification {
     pub turn: Turn,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum TurnDeliveryStatus {
+    Delivered,
+    Read,
+}
+
+impl From<codex_protocol::protocol::TurnDeliveryStatus> for TurnDeliveryStatus {
+    fn from(status: codex_protocol::protocol::TurnDeliveryStatus) -> Self {
+        match status {
+            codex_protocol::protocol::TurnDeliveryStatus::Delivered => Self::Delivered,
+            codex_protocol::protocol::TurnDeliveryStatus::Read => Self::Read,
+        }
+    }
+}
+
+/// Ephemeral notification reporting upstream delivery progress for a turn.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct TurnDeliveryUpdatedNotification {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub status: TurnDeliveryStatus,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]

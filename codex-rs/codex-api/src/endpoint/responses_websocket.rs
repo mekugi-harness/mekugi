@@ -1110,6 +1110,9 @@ async fn run_websocket_response_stream(
             timing_log_context.connection_reused,
         )
         .await?;
+    if !timing_log_context.warmup && matches!(send_outcome, WsSendOutcome::Flushed) {
+        let _ = tx_event.send(Ok(ResponseEvent::RequestSent)).await;
+    }
 
     // A response owns its interrupt, and create must be sent before interrupt.
     let mut interrupt_request = interrupt.clone().fuse();
@@ -1805,5 +1808,99 @@ mod tests {
                 faster_model: Some("gpt-fast-header".to_string()),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn run_websocket_response_stream_emits_request_sent_only_for_non_warmup() {
+        for warmup in [false, true] {
+            let (tx_command, mut rx_command) = mpsc::channel::<WsCommand>(4);
+            let (tx_message, rx_message) = mpsc::unbounded_channel();
+            let pump_task = tokio::spawn(async move {
+                let command = rx_command.recv().await.expect("create command");
+                let _ = command.tx_result.send(WsSendOutcome::Flushed);
+                let _ = tx_message.send(Ok(Message::Text(
+                    json!({
+                        "type": "response.created",
+                        "response": { "id": "resp-1" }
+                    })
+                    .to_string()
+                    .into(),
+                )));
+                let _ = tx_message.send(Ok(Message::Text(
+                    json!({
+                        "type": "response.completed",
+                        "response": { "id": "resp-1", "output": [] }
+                    })
+                    .to_string()
+                    .into(),
+                )));
+            });
+            let mut ws_stream = WsStream {
+                max_message_bytes: None,
+                routing_affinity: None,
+                handshake_models_etag: None,
+                tx_command,
+                rx_message,
+                pump_task,
+            };
+            let (tx_event, mut rx_event) = mpsc::channel(8);
+            let mut completion = None;
+            let timing = ResponsesWebsocketTimingLogContext {
+                model: "test-model".to_string(),
+                session_id: None,
+                thread_id: None,
+                turn_id: None,
+                traceparent: None,
+                previous_response_id: None,
+                request_start_ms: None,
+                warmup,
+                connection_reused: false,
+            };
+            run_websocket_response_stream(
+                &mut ws_stream,
+                tx_event,
+                WsRequestText {
+                    text: "{}".into(),
+                    private: false,
+                },
+                Duration::from_secs(5),
+                /*telemetry*/ None,
+                /*turn_state*/ None,
+                &timing,
+                std::future::pending(),
+                &mut completion,
+            )
+            .await
+            .expect("stream succeeds");
+            let mut events = Vec::new();
+            while let Ok(event) = rx_event.try_recv() {
+                events.push(event.expect("ok event"));
+            }
+            if warmup {
+                assert!(
+                    matches!(
+                        events.as_slice(),
+                        [
+                            ResponseEvent::Created { .. },
+                            ResponseEvent::Completed { .. }
+                        ]
+                    ),
+                    "warmup events: {events:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        events.as_slice(),
+                        [
+                            ResponseEvent::RequestSent,
+                            ResponseEvent::Created { .. },
+                            ResponseEvent::Completed { .. }
+                        ]
+                    ),
+                    "non-warmup events: {events:?}"
+                );
+            }
+            assert!(completion.is_none());
+        }
     }
 }

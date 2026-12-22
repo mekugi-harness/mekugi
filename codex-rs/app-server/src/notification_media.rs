@@ -124,6 +124,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::AuthRecoveryCompleted(_)
         | ServerNotification::TurnModerationMetadata(_)
         | ServerNotification::ModelSafetyBufferingUpdated(_)
+        | ServerNotification::TurnDeliveryUpdated(_)
         | ServerNotification::Warning(_)
         | ServerNotification::GuardianWarning(_)
         | ServerNotification::DeprecationNotice(_)

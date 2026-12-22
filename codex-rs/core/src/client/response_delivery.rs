@@ -53,7 +53,9 @@ impl ResponseDelivery {
     fn holds(&self, item: &ResponseEvent) -> bool {
         !matches!(
             item,
-            ResponseEvent::Completed { .. } | ResponseEvent::SafetyBuffering(_)
+            ResponseEvent::Completed { .. }
+                | ResponseEvent::SafetyBuffering(_)
+                | ResponseEvent::RequestSent
         ) && self.settlement.as_ref().is_some_and(|(_, turn)| {
             turn.config.response_process_mode
                 == codex_config::config_toml::ResponseProcessMode::AfterCompleteResponse

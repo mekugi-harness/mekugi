@@ -2167,6 +2167,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::ModelVerification(_)
         | EventMsg::TurnModerationMetadata(_)
         | EventMsg::SafetyBuffering(_)
+        | EventMsg::TurnDeliveryUpdated(_)
         | EventMsg::ContextReset(_)
         | EventMsg::ContextCompacted(_)
         | EventMsg::ThreadRolledBack(_)
@@ -2679,6 +2680,7 @@ async fn try_run_sampling_request(
         };
 
         match event {
+            ResponseEvent::RequestSent => {}
             ResponseEvent::Created { response_id } => {
                 answer_moderation = None;
                 pending_assessment = None;

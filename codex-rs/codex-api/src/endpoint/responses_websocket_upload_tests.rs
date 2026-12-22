@@ -108,7 +108,7 @@ async fn upload_with_interrupt(
     telemetry: Option<Arc<dyn WebsocketTelemetry>>,
     interrupt: impl Future<Output = ResponseInterrupt> + Clone + Unpin,
 ) -> Result<ResponseEvent, ApiError> {
-    let (tx, mut events) = mpsc::channel(1);
+    let (tx, mut events) = mpsc::channel(4);
     let mut completion = None;
     let result = run_websocket_response_stream(
         &mut client,
@@ -130,7 +130,11 @@ async fn upload_with_interrupt(
         return Ok(completed);
     }
     result?;
-    events.try_recv().expect("expected a response event")
+    let mut last = None;
+    while let Ok(event) = events.try_recv() {
+        last = Some(event);
+    }
+    last.expect("expected a response event")
 }
 
 #[test]

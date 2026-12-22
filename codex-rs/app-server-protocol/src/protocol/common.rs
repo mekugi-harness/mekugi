@@ -2216,6 +2216,7 @@ server_notification_definitions! {
     HookStarted => "hook/started" (v2::HookStartedNotification),
     TurnCompleted => "turn/completed" (v2::TurnCompletedNotification),
     HookCompleted => "hook/completed" (v2::HookCompletedNotification),
+    TurnDeliveryUpdated => "turn/delivery/updated" (v2::TurnDeliveryUpdatedNotification),
     TurnDiffUpdated => "turn/diff/updated" (v2::TurnDiffUpdatedNotification),
     ItemStarted => "item/started" (v2::ItemStartedNotification),
     ItemGuardianApprovalReviewStarted => "item/autoApprovalReview/started" (v2::ItemGuardianApprovalReviewStartedNotification),
@@ -4481,6 +4482,44 @@ mod tests {
                 }
             }),
             serde_json::to_value(&notification)?,
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn serialize_turn_delivery_updated_notification() -> Result<()> {
+        let notification =
+            ServerNotification::TurnDeliveryUpdated(v2::TurnDeliveryUpdatedNotification {
+                thread_id: "thr_123".to_string(),
+                turn_id: "turn_123".to_string(),
+                status: v2::TurnDeliveryStatus::Delivered,
+            });
+        assert_eq!(
+            json!({
+                "method": "turn/delivery/updated",
+                "params": {
+                    "threadId": "thr_123",
+                    "turnId": "turn_123",
+                    "status": "delivered"
+                }
+            }),
+            serde_json::to_value(&notification)?,
+        );
+        let read = ServerNotification::TurnDeliveryUpdated(v2::TurnDeliveryUpdatedNotification {
+            thread_id: "thr_123".to_string(),
+            turn_id: "turn_123".to_string(),
+            status: v2::TurnDeliveryStatus::Read,
+        });
+        assert_eq!(
+            json!({
+                "method": "turn/delivery/updated",
+                "params": {
+                    "threadId": "thr_123",
+                    "turnId": "turn_123",
+                    "status": "read"
+                }
+            }),
+            serde_json::to_value(&read)?,
         );
         Ok(())
     }

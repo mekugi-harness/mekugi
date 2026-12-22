@@ -92,6 +92,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::TurnDeliveryStatus;
+use codex_protocol::protocol::TurnDeliveryUpdatedEvent;
 use codex_rollout_trace::InferenceTraceAttempt;
 use codex_rollout_trace::InferenceTraceContext;
 use codex_tools::ToolSpec;
@@ -2289,6 +2291,7 @@ impl ResponsesHttpExecutor<'_> {
                         client: Arc::clone(&self.client.state),
                         interceptors,
                         continuation: None,
+                        request_sent_on_open: true,
                     });
                 }
                 Err(ApiError::Transport(unauthorized_transport))
@@ -2682,6 +2685,7 @@ impl ModelClientSession {
                 client: Arc::clone(&self.client.state),
                 interceptors,
                 continuation: Some(last_response_tx),
+                request_sent_on_open: false,
             };
             self.websocket_session.last_response_rx = Some(last_response_rx);
             return Ok(WebsocketStreamOutcome::Stream(Box::new(stream)));
@@ -2938,6 +2942,7 @@ pub(crate) struct OpenedModelResponse {
     client: Arc<ModelClientState>,
     interceptors: Vec<Box<dyn codex_extension_api::ModelResponseInterceptor>>,
     continuation: Option<oneshot::Sender<LastResponse>>,
+    request_sent_on_open: bool,
 }
 
 impl OpenedModelResponse {
@@ -2954,20 +2959,57 @@ impl OpenedModelResponse {
         sampling_turn: Option<Arc<TurnContext>>,
         settlement: Option<(Arc<crate::session::session::Session>, Arc<TurnContext>)>,
     ) -> Result<SamplingStream> {
+        let delivery_session = settlement.as_ref().map(|(session, _)| Arc::clone(session));
         let delivery = ResponseDelivery::new(attempt, settlement);
         let routing_affinity = self.stream.routing_affinity.take();
         let request_id = self.stream.upstream_request_id.take();
         let interrupt = self.stream.interrupt.take();
         // A response interceptor can hold even the first token until completion. Measure
-        // ordinary turn TTFT on the decoded provider stream, before any such wait.
+        // ordinary turn TTFT on the decoded provider stream, and emit live delivery updates
+        // before response buffering or interception.
+        let emit_delivered_on_open = self.request_sent_on_open;
         let provider_stream = if let Some(turn) = sampling_turn {
-            futures::stream::unfold((self.stream, turn), |(mut stream, turn)| async move {
-                let event = stream.next().await?;
-                if let Ok(event) = &event {
-                    crate::turn_timing::record_turn_ttft_metric(&turn, event).await;
-                }
-                Some((event, (stream, turn)))
-            })
+            futures::stream::unfold(
+                (self.stream, turn, delivery_session, emit_delivered_on_open),
+                |(mut stream, turn, delivery_session, mut emit_delivered_on_open)| async move {
+                    if emit_delivered_on_open {
+                        emit_delivered_on_open = false;
+                        if let Some(sess) = &delivery_session {
+                            sess.send_event(
+                                &turn,
+                                EventMsg::TurnDeliveryUpdated(TurnDeliveryUpdatedEvent {
+                                    status: TurnDeliveryStatus::Delivered,
+                                }),
+                            )
+                            .await;
+                        }
+                    }
+                    let event = stream.next().await?;
+                    if let Ok(event) = &event {
+                        crate::turn_timing::record_turn_ttft_metric(&turn, event).await;
+                        if let Some(sess) = &delivery_session {
+                            let status = match event {
+                                ResponseEvent::RequestSent => Some(TurnDeliveryStatus::Delivered),
+                                ResponseEvent::Created { .. } => Some(TurnDeliveryStatus::Read),
+                                _ => None,
+                            };
+                            if let Some(status) = status {
+                                sess.send_event(
+                                    &turn,
+                                    EventMsg::TurnDeliveryUpdated(TurnDeliveryUpdatedEvent {
+                                        status,
+                                    }),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                    Some((
+                        event,
+                        (stream, turn, delivery_session, emit_delivered_on_open),
+                    ))
+                },
+            )
             .boxed()
         } else {
             self.stream.boxed()

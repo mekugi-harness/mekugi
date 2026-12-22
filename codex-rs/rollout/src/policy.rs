@@ -232,6 +232,7 @@ fn persisted_event_msg(
         | EventMsg::RealtimeConversationRealtime(_)
         | EventMsg::RealtimeConversationClosed(_)
         | EventMsg::SafetyBuffering(_)
+        | EventMsg::TurnDeliveryUpdated(_)
         | EventMsg::ModelReroute(_)
         | EventMsg::ModelVerification(_)
         | EventMsg::TurnModerationMetadata(_)

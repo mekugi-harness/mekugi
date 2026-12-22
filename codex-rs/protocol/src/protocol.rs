@@ -1904,6 +1904,10 @@ pub enum EventMsg {
 
     /// Path-based v2 sub-agent activity.
     SubAgentActivity(SubAgentActivityEvent),
+
+    /// Ephemeral turn delivery progress for interactive clients.
+    /// Keep appended so existing EventMsg discriminants remain stable in rollouts.
+    TurnDeliveryUpdated(TurnDeliveryUpdatedEvent),
 }
 
 impl EventMsg {
@@ -2668,6 +2672,22 @@ pub struct SafetyBufferingEvent {
     pub reasons: Vec<String>,
     pub show_buffering_ui: bool,
     pub faster_model: Option<String>,
+}
+
+/// Ephemeral upstream delivery milestone for a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnDeliveryStatus {
+    /// Upstream request payload was flushed over WS or accepted over HTTP.
+    Delivered,
+    /// Upstream acknowledged the request with `response.created`.
+    Read,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnDeliveryUpdatedEvent {
+    pub status: TurnDeliveryStatus,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]

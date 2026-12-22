@@ -559,6 +559,13 @@ git diff rust-v0.173.0 HEAD
   `EventMsg::HookCompleted`, which materializes as `ThreadItemPayload::HookRun`,
   while blocking `Stop` hooks record their continuation message into model
   history without emitting a duplicate live `TurnItem::HookPrompt`.
+- Adds ephemeral `ResponseEvent::RequestSent`, `EventMsg::TurnDeliveryUpdated`
+  (excluded from rollout persistence), and the additive v2 notification
+  `turn/delivery/updated` (`threadId`, `turnId`, `status`: `"delivered" | "read"`).
+  Per sampling request, `"delivered"` fires after the request flushes on
+  Responses WebSocket (skipped for warmups) or opens on HTTP SSE, and `"read"`
+  fires on `response.created`, both before response buffering or interception.
+  Existing clients ignoring unknown notifications remain compatible.
 
 ## Upstream imports
 

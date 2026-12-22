@@ -2929,6 +2929,7 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
         client: Arc::clone(&test_model_client(SessionSource::Cli).state),
         interceptors: vec![Box::new(ReplaceOutput)],
         continuation: Some(last_response_tx),
+        request_sent_on_open: false,
     }
     .into_raw_stream()?;
     let mut delivered = Vec::new();
@@ -3058,4 +3059,78 @@ async fn fallback_reopens_only_at_request_start_and_rejects_stale_sessions() {
     tokio::time::advance(Duration::from_secs(600)).await;
     client.retry_websocket_at_request_start();
     assert!(!client.responses_websocket_enabled());
+}
+
+#[tokio::test]
+async fn opened_model_response_emits_delivery_updates_live_in_after_complete_response_mode()
+-> anyhow::Result<()> {
+    for request_sent_on_open in [false, true] {
+        let (session, turn_context, rx_protocol_event) =
+            crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+                CodexAuth::from_api_key("Test API Key"),
+                Vec::new(),
+                |config| {
+                    config.response_process_mode =
+                        codex_config::config_toml::ResponseProcessMode::AfterCompleteResponse;
+                },
+            )
+            .await;
+        let (tx_event, rx_event) = tokio::sync::mpsc::channel(8);
+        if !request_sent_on_open {
+            tx_event.send(Ok(ResponseEvent::RequestSent)).await?;
+        }
+        tx_event
+            .send(Ok(ResponseEvent::Created {
+                response_id: Some("resp-1".to_string()),
+            }))
+            .await?;
+        tx_event
+            .send(Err(codex_api::ApiError::Stream("boom".to_string())))
+            .await?;
+        drop(tx_event);
+
+        let mut stream = super::OpenedModelResponse {
+            request_started: std::time::Instant::now(),
+            stream: codex_api::ResponseStream {
+                routing_affinity: None,
+                rx_event,
+                upstream_request_id: None,
+                interrupt: None,
+            },
+            trace: InferenceTraceAttempt::disabled(),
+            client: Arc::clone(&test_model_client(SessionSource::Cli).state),
+            interceptors: Vec::new(),
+            continuation: None,
+            request_sent_on_open,
+        }
+        .deliver(
+            &mut None,
+            Some(Arc::clone(&turn_context)),
+            Some((Arc::clone(&session), Arc::clone(&turn_context))),
+        )?;
+
+        let mut seen_err = false;
+        while let Some(item) = stream.next().await {
+            if item.event.is_err() {
+                seen_err = true;
+            }
+        }
+        assert!(seen_err, "expected stream error");
+
+        let mut statuses = Vec::new();
+        while let Ok(event) = rx_protocol_event.try_recv() {
+            if let codex_protocol::protocol::EventMsg::TurnDeliveryUpdated(update) = event.msg {
+                statuses.push(update.status);
+            }
+        }
+        assert_eq!(
+            statuses,
+            vec![
+                codex_protocol::protocol::TurnDeliveryStatus::Delivered,
+                codex_protocol::protocol::TurnDeliveryStatus::Read,
+            ],
+            "request_sent_on_open={request_sent_on_open}"
+        );
+    }
+    Ok(())
 }

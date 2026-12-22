@@ -242,3 +242,18 @@ fn paginated_mcp_preserves_exact_error_limit_and_bounds_arguments_without_result
     call.arguments = json!(null);
     assert_eq!(saved, call);
 }
+
+#[test]
+fn turn_delivery_updated_is_not_persisted() {
+    for status in [
+        codex_protocol::protocol::TurnDeliveryStatus::Delivered,
+        codex_protocol::protocol::TurnDeliveryStatus::Read,
+    ] {
+        let event =
+            EventMsg::TurnDeliveryUpdated(codex_protocol::protocol::TurnDeliveryUpdatedEvent {
+                status,
+            });
+        assert!(persisted_event_msg(&event, ThreadHistoryMode::Legacy).is_none());
+        assert!(persisted_event_msg(&event, ThreadHistoryMode::Paginated).is_none());
+    }
+}
