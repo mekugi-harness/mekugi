@@ -36,6 +36,7 @@ export const ProfileDraft: Story = {
     await expect(Math.max(p.top, m.top, b.top)).toBeLessThan(
       Math.min(p.bottom, m.bottom, b.bottom),
     );
+    await expect(getComputedStyle(profile).fontSize).toBe(getComputedStyle(model).fontSize);
   },
 };
 export const ProfileSwitch: Story = {
