@@ -207,6 +207,7 @@
     return { rows: out, hiddenHooks };
   });
   const rows = $derived(filtered.rows);
+  const lastRow = $derived(rows.at(-1));
   // Latest rows are already visible at the bottom on initial open.
   const eager = $derived(new Set(rows.slice(-12)));
   $effect(() => {
@@ -462,6 +463,17 @@
     (!hasSavedChange || (editPaths.length > 0 && hasSavedChange(editPaths)))}
   {@const details = !!onselect && (!!entry.content?.itemId || hasDetails(entry, owner))}
   {@const user = isUser(entry)}
+  {@const latestDelivery = transcript?.latestDelivery}
+  {@const delivery =
+    user && row === lastRow
+      ? latestDelivery &&
+        entry.itemId &&
+        (entry.itemId === latestDelivery.itemId || entry.itemId === latestDelivery.clientId)
+        ? { state: latestDelivery.state, error: latestDelivery.error }
+        : entry.seq === -1 && !entry.itemId
+          ? { state: "sending" as const }
+          : undefined
+      : undefined}
   {@const response =
     !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
   {@const stamp = row.at && preferences.timestamps !== "off"}
@@ -517,6 +529,7 @@
     <!-- Resuming an active turn restores its ID but not its live item IDs. -->
     <EntryView
       {entry}
+      {delivery}
       activeTurn={!!entry.turnId && entry.turnId === transcript?.activeTurnId}
       expandThoughts={preferences.thoughts === "expanded"}
       {views}

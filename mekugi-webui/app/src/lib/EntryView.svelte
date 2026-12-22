@@ -11,7 +11,7 @@
   import FigureView from "./FigureView.svelte";
   import { inline, referenceContext } from "./markdown";
   import { observeOverflow } from "./overflow";
-  import type { Entry, Value } from "./protocol";
+  import type { Entry, MessageDelivery, Value } from "./protocol";
   import { streams } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import Reasoning from "./ui/ai/Reasoning.svelte";
@@ -28,6 +28,7 @@
   // consecutive reasoning entries, likewise.
   let {
     entry,
+    delivery,
     activeTurn = false,
     expandThoughts = false,
     owner,
@@ -43,6 +44,7 @@
     onjump,
   }: {
     entry: Entry;
+    delivery?: MessageDelivery;
     activeTurn?: boolean;
     expandThoughts?: boolean;
     owner: string;
@@ -253,7 +255,7 @@
   data-kind={entry.kind}
 >
   {#if user}
-    <PromptBubble {entry} />
+    <PromptBubble {entry} {delivery} />
   {:else}
     <div class="min-w-0">
       {#if traffic}

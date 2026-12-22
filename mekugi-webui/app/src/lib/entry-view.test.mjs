@@ -2128,3 +2128,113 @@ test("timestamp modes retain the prompt time, suppress adjacent duplicates and r
     preferences.setTimestamps(previous);
   }
 });
+
+test("PromptBubble renders delivery states and Transcript hides them on newer visible rows", async () => {
+  const { default: PromptBubble } = await load("$lib/PromptBubble.svelte");
+  const baseEntry = { seq: 1, turn: 1, kind: "user", itemId: "u1", text: "Hello" };
+
+  assert.doesNotMatch(
+    render(PromptBubble, { props: { entry: baseEntry } }).body,
+    /data-delivery-state=/,
+  );
+  for (const [state, label, toneClass] of [
+    ["sending", "Sending", "text-muted"],
+    ["sent", "Sent", "text-muted"],
+    ["delivered", "Delivered", "text-muted"],
+    ["read", "Read", "text-accent-ink"],
+    ["failed", "Failed", "text-negative"],
+  ]) {
+    const html = render(PromptBubble, {
+      props: {
+        entry: baseEntry,
+        delivery: { state, error: state === "failed" ? "boom" : undefined },
+      },
+    }).body;
+    assert.match(html, new RegExp(`data-delivery-state="${state}"`));
+    assert.match(html, new RegExp(`>${label}<`));
+    assert.match(html, new RegExp(toneClass));
+    if (state === "failed") assert.match(html, /title="boom"/);
+  }
+
+  const fakeTranscript = {
+    latestDelivery: { clientId: "c1", itemId: "u1", turnId: "t1", state: "read" },
+    entry: () => undefined,
+  };
+  const userEntry = { seq: 1, turn: 1, turnId: "t1", kind: "user", itemId: "u1", text: "Hello" };
+  const emptyReasoning = {
+    seq: 2,
+    turn: 1,
+    turnId: "t1",
+    kind: "reasoning",
+    itemId: "r1",
+    values: [],
+  };
+  const replyEntry = {
+    seq: 3,
+    turn: 1,
+    turnId: "t1",
+    kind: "assistant",
+    itemId: "a1",
+    text: "Hi!",
+  };
+
+  // Empty reasoning is filtered out, so Read stays visible on the user message.
+  const whileHiddenReasoning = render(Transcript, {
+    props: { entries: [userEntry, emptyReasoning], transcript: fakeTranscript },
+  }).body;
+  assert.match(whileHiddenReasoning, /data-delivery-state="read"/);
+
+  // A newer visible row hides the indicator completely.
+  const afterReply = render(Transcript, {
+    props: { entries: [userEntry, replyEntry], transcript: fakeTranscript },
+  }).body;
+  assert.doesNotMatch(afterReply, /data-delivery-state=/);
+
+  // An earlier user message never shows the indicator after a newer user message arrives.
+  const newerUser = { seq: 4, turn: 2, turnId: "t2", kind: "user", itemId: "u2", text: "Again" };
+  const twoUsers = render(Transcript, {
+    props: { entries: [userEntry, replyEntry, newerUser], transcript: fakeTranscript },
+  }).body;
+  assert.doesNotMatch(twoUsers, /data-delivery-state=/);
+
+  // Synthetic initial prompt bubble before sendInput runs renders Sending.
+  const syntheticFirst = render(Transcript, {
+    props: {
+      entries: [{ seq: -1, position: -1, turn: 1, kind: "user", text: "First prompt" }],
+      transcript: { latestDelivery: undefined, entry: () => undefined },
+    },
+  }).body;
+  assert.match(syntheticFirst, /data-delivery-state="sending"/);
+
+  // Synthetic row without itemId does not match an unbound latestDelivery via undefined === undefined.
+  const syntheticUnbound = render(Transcript, {
+    props: {
+      entries: [{ seq: -1, position: -1, turn: 1, kind: "user", text: "First prompt" }],
+      transcript: {
+        latestDelivery: { clientId: "c-unbound", state: "sent" },
+        entry: () => undefined,
+      },
+    },
+  }).body;
+  assert.match(syntheticUnbound, /data-delivery-state="sending"/);
+
+  // Hidden thoughts preference keeps delivery state visible on the latest user message.
+  const previousThoughts = preferences.thoughts;
+  preferences.thoughts = "hidden";
+  try {
+    const visibleReasoning = {
+      seq: 2,
+      turn: 1,
+      turnId: "t1",
+      kind: "reasoning",
+      itemId: "r2",
+      values: [{ kind: "reasoning", label: "Thinking", body: "Considering options" }],
+    };
+    const withHiddenThoughts = render(Transcript, {
+      props: { entries: [userEntry, visibleReasoning], transcript: fakeTranscript },
+    }).body;
+    assert.match(withHiddenThoughts, /data-delivery-state="read"/);
+  } finally {
+    preferences.thoughts = previousThoughts;
+  }
+});

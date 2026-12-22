@@ -32,6 +32,7 @@ import type {
   BackgroundTerminalsPage,
   ContentReference,
   ContentResourceResponse,
+  DeliveryState,
   Entry,
   FileUpdateChange,
   HookRunSummary,
@@ -1565,12 +1566,25 @@ export class Stream {
 
   #echoes = $state.raw<Entry[]>([]);
   #nextEcho = -1;
+  latestDelivery = $state.raw<
+    | {
+        clientId: string;
+        itemId?: string;
+        turnId?: string;
+        state: DeliveryState;
+        error?: string;
+        terminal?: boolean;
+      }
+    | undefined
+  >();
 
   // RPC acceptance and publication are separate. Only the matching native
   // userMessage can replace this row, including when two prompts are identical.
   echoMessage(machine: Machine, thread: string, clientId: string, content: UserInput[]) {
     const remove = () => {
       this.#echoes = this.#echoes.filter((entry) => entry.itemId !== clientId);
+      if (this.latestDelivery?.clientId === clientId && !this.latestDelivery.itemId)
+        this.latestDelivery = undefined;
     };
     if (this.#machine === machine && this.#id === thread) {
       const entry = itemToEntry(
@@ -1589,9 +1603,46 @@ export class Stream {
             images: undefined,
           },
         ];
+        this.latestDelivery = { clientId, state: "sending" };
       }
     }
     return remove;
+  }
+
+  markSent(machine: Machine, thread: string, clientId: string, turnId?: string): void {
+    const current = this.latestDelivery;
+    if (this.#machine !== machine || this.#id !== thread || current?.clientId !== clientId) return;
+    const nextTurnId = current.turnId ?? turnId;
+    const nextState = current.state === "sending" ? "sent" : current.state;
+    if (nextTurnId !== current.turnId || nextState !== current.state) {
+      this.latestDelivery = { ...current, turnId: nextTurnId, state: nextState };
+    }
+  }
+
+  #advanceDeliveryRead(turnId: string): void {
+    const current = this.latestDelivery;
+    if (
+      current?.itemId &&
+      !current.terminal &&
+      current.turnId === turnId &&
+      (current.state === "sent" || current.state === "delivered" || current.state === "failed")
+    ) {
+      this.latestDelivery = { ...current, state: "read", error: undefined };
+    }
+  }
+
+  #reconcileTerminalDelivery(turn: Pick<Turn, "id" | "status" | "error">): void {
+    const current = this.latestDelivery;
+    if (!current || current.turnId !== turn.id || turn.status === "inProgress") return;
+    this.latestDelivery =
+      turn.status === "failed"
+        ? {
+            ...current,
+            state: "failed",
+            error: turn.error?.message ?? current.error,
+            terminal: true,
+          }
+        : undefined;
   }
 
   // Stable row seeds for grouping; each mounted row reads its current entry separately.
@@ -2114,6 +2165,10 @@ export class Stream {
       }
     }
     if (this.activeTurnId !== activeTurn?.id) this.retryNotice = undefined;
+    if (this.latestDelivery?.turnId) {
+      const tracked = this.#turns.find((t) => t.id === this.latestDelivery?.turnId);
+      if (tracked) this.#reconcileTerminalDelivery(tracked);
+    }
     this.activeTurnId = activeTurn?.id;
     this.turnStartedAt = activeTurn?.startedAt != null ? activeTurn.startedAt * 1000 : undefined;
     this.lastActivityAt = Date.now();
@@ -2865,6 +2920,18 @@ export class Stream {
         if (threadId === id && turnId === this.activeTurnId) {
           this.retryNotice = willRetry ? error.message : undefined;
         }
+        if (
+          threadId === id &&
+          this.latestDelivery?.itemId &&
+          this.latestDelivery.turnId === turnId
+        ) {
+          this.latestDelivery = {
+            ...this.latestDelivery,
+            state: "failed",
+            error: error.message,
+            terminal: !willRetry || this.latestDelivery.terminal,
+          };
+        }
         break;
       }
       case "turn/started": {
@@ -2904,6 +2971,18 @@ export class Stream {
         };
         break;
       }
+      case "turn/delivery/updated": {
+        const { threadId, turnId, status } = notification.params;
+        if (threadId !== id) return;
+        const current = this.latestDelivery;
+        if (!current?.itemId || current.terminal || current.turnId !== turnId) return;
+        if (status === "delivered" && (current.state === "sent" || current.state === "failed")) {
+          this.latestDelivery = { ...current, state: "delivered", error: undefined };
+        } else if (status === "read") {
+          this.#advanceDeliveryRead(turnId);
+        }
+        break;
+      }
       case "turn/completed": {
         const targetId = notification.params.threadId;
         const turn = notification.params.turn;
@@ -2919,6 +2998,7 @@ export class Stream {
               : undefined;
         const failed = turn.status === "failed";
         if (matchesMain) {
+          this.#reconcileTerminalDelivery(turn);
           if (this.activeTurnId === turn.id) {
             this.activeTurnId = undefined;
             this.turnStartedAt = undefined;
@@ -3005,6 +3085,9 @@ export class Stream {
         ) {
           this.retryNotice = undefined;
         }
+        if (started && item.type !== "userMessage") {
+          this.#advanceDeliveryRead(turnId);
+        }
         const agent = this.roster.agents.find((a) => a.thread === targetId);
         if (!itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId)) return;
         if (started) {
@@ -3077,6 +3160,12 @@ export class Stream {
         });
         break;
       }
+      case "item/reasoning/summaryPartAdded":
+      case "item/codeMode/inputDelta": {
+        if (notification.params.threadId !== id) return;
+        this.#advanceDeliveryRead(notification.params.turnId);
+        break;
+      }
       case "item/fileChange/patchUpdated": {
         const { threadId, turnId, itemId, changes, complete } = notification.params;
         if (!this.#showsEdit(threadId)) return;
@@ -3126,6 +3215,7 @@ export class Stream {
       case "thread/reverted": {
         if (notification.params.threadId !== id) return;
         this.live = [];
+        this.latestDelivery = undefined;
         // A revert can arrive while the previous snapshot is still in flight.
         const pending = this.#hydration;
         const signal = this.#requests.signal;
@@ -3151,12 +3241,17 @@ export class Stream {
     }
     this.#deltaTargets.clear();
     const published = new Set<string>();
+    let boundDelivery: { itemId: string; turn: Turn } | undefined;
     const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
       partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
       indexItem: (turn, index, entry) => {
         const item = turn.items[index];
-        if (this.#echoes.length && item.type === "userMessage" && item.clientId)
-          published.add(item.clientId);
+        if (item.type === "userMessage" && item.clientId) {
+          if (this.#echoes.length) published.add(item.clientId);
+          if (this.latestDelivery?.clientId === item.clientId) {
+            boundDelivery = { itemId: item.id, turn };
+          }
+        }
         let items = this.#deltaTargets.get(turn.id);
         if (!items) this.#deltaTargets.set(turn.id, (items = new Map()));
         items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
@@ -3165,6 +3260,23 @@ export class Stream {
     this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
     if (published.size)
       this.#echoes = this.#echoes.filter((e) => !e.itemId || !published.has(e.itemId));
+    if (boundDelivery && this.latestDelivery) {
+      const current = this.latestDelivery;
+      const nextState = current.state === "sending" ? "sent" : current.state;
+      if (
+        current.itemId !== boundDelivery.itemId ||
+        current.turnId !== boundDelivery.turn.id ||
+        current.state !== nextState
+      ) {
+        this.latestDelivery = {
+          ...current,
+          itemId: boundDelivery.itemId,
+          turnId: boundDelivery.turn.id,
+          state: nextState,
+        };
+      }
+      this.#reconcileTerminalDelivery(boundDelivery.turn);
+    }
     this.main = main;
     this.#syncLatestCompletedTurn();
   }
@@ -3313,6 +3425,7 @@ export class Stream {
     this.#id = undefined;
     this.#machine = undefined;
     this.retryNotice = undefined;
+    this.latestDelivery = undefined;
     this.#liveItemIds.clear();
     this.live = [];
     this.#hooks = [];

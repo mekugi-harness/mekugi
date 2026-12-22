@@ -996,12 +996,14 @@ export class ThreadControl {
           if (activeTurn) {
             const params: TurnSteerParams = { ...common, expectedTurnId: activeTurn };
             await machine.request("turn/steer", params, { signal });
+            streams.current.markSent(machine, threadId, common.clientUserMessageId, activeTurn);
           } else {
             const params: TurnStartParams = common;
             try {
               const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
                 signal,
               });
+              streams.current.markSent(machine, threadId, common.clientUserMessageId, turn?.id);
               return turn;
             } catch (error) {
               if (!stream || !isThreadNotFound(error)) throw error;
@@ -1010,6 +1012,7 @@ export class ThreadControl {
               const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
                 signal,
               });
+              streams.current.markSent(machine, threadId, common.clientUserMessageId, turn?.id);
               return turn;
             }
           }

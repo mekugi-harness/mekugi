@@ -633,6 +633,13 @@ export type Prompts = {
   approvals: Array<Approval>;
 };
 
+export type DeliveryState = "sending" | "sent" | "delivered" | "read" | "failed";
+
+export type MessageDelivery = {
+  state: DeliveryState;
+  error?: string;
+};
+
 export type Start = {
   workspace?: string;
   profile?: string;

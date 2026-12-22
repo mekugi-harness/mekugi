@@ -4277,6 +4277,431 @@ test("send and steer echo until their own native item arrives, even across RPC r
   }
 });
 
+test("latestDelivery tracks sending -> sent -> delivered -> read, retries, failures, and steer isolation", async () => {
+  let resolveStart;
+  let startCalls = 0;
+  let rejectNextStart = false;
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("delivery"),
+    "turn/start": () => {
+      startCalls++;
+      if (rejectNextStart) {
+        rejectNextStart = false;
+        return Promise.reject(new TransportError("RPC refused", "refused"));
+      }
+      if (startCalls === 1) {
+        return new Promise((resolve) => {
+          resolveStart = resolve;
+        });
+      }
+      return { turn: { id: "turn-2", status: "inProgress" } };
+    },
+    "turn/steer": () => ({ turnId: "turn-2" }),
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("delivery", machine);
+  control.connect("delivery", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+
+    // 1. Happy path with fast WS notifications racing ahead of RPC resolution.
+    const sendPromise = control.sendInput("first");
+    await new Promise(setImmediate);
+    assert.equal(stream.latestDelivery?.state, "sending");
+    const firstClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-1",
+        item: {
+          type: "userMessage",
+          id: "u1",
+          clientId: firstClientId,
+          content: [{ type: "text", text: "first" }],
+        },
+      },
+    });
+    assert.deepEqual(stream.latestDelivery, {
+      clientId: firstClientId,
+      itemId: "u1",
+      turnId: "turn-1",
+      state: "sent",
+    });
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-1", status: "delivered" },
+    });
+    assert.equal(stream.latestDelivery.state, "delivered");
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-1", status: "read" },
+    });
+    assert.equal(stream.latestDelivery.state, "read");
+    // Late delivered notification must not regress read.
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-1", status: "delivered" },
+    });
+    assert.equal(stream.latestDelivery.state, "read");
+    // Late RPC reply must not regress read.
+    resolveStart({ turn: { id: "turn-1", status: "inProgress" } });
+    await sendPromise;
+    assert.equal(stream.latestDelivery.state, "read");
+    // Clean turn/completed clears latestDelivery.
+    machine.emitNotification({
+      method: "turn/completed",
+      params: { threadId: "delivery", turn: { id: "turn-1", status: "completed", items: [] } },
+    });
+    assert.equal(stream.latestDelivery, undefined);
+
+    // 2. Pre-Sent RPC failure rolls back echo and clears latestDelivery, keeping draft in recoveries.
+    rejectNextStart = true;
+    await control.sendInput("blocked");
+    assert.equal(stream.latestDelivery, undefined);
+    assert.equal(control.recoveries.length, 1);
+
+    // 3. Retryable error flips to failed, retry delivered recovers, terminal failure sticks.
+    await control.sendInput("retry-me");
+    const retryClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-2",
+        item: {
+          type: "userMessage",
+          id: "u2",
+          clientId: retryClientId,
+          content: [{ type: "text", text: "retry-me" }],
+        },
+      },
+    });
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-2", status: "delivered" },
+    });
+    assert.equal(stream.latestDelivery.state, "delivered");
+    machine.emitNotification({
+      method: "error",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-2",
+        willRetry: true,
+        error: { message: "Temporary disconnect" },
+      },
+    });
+    assert.equal(stream.latestDelivery.state, "failed");
+    assert.equal(stream.latestDelivery.error, "Temporary disconnect");
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-2", status: "delivered" },
+    });
+    assert.equal(stream.latestDelivery.state, "delivered");
+    assert.equal(stream.latestDelivery.error, undefined);
+
+    // 4. Steer echo ignores turn/delivery/updated until its native userMessage binds.
+    stream.activeTurnId = "turn-2";
+    await control.sendInput("steer-msg");
+    const steerClientId = stream.latestDelivery.clientId;
+    assert.equal(stream.latestDelivery.state, "sent");
+    assert.equal(stream.latestDelivery.itemId, undefined);
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-2", status: "read" },
+    });
+    assert.equal(stream.latestDelivery.state, "sent");
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-2",
+        item: {
+          type: "userMessage",
+          id: "u3",
+          clientId: steerClientId,
+          content: [{ type: "text", text: "steer-msg" }],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery.itemId, "u3");
+    machine.emitNotification({
+      method: "item/reasoning/summaryPartAdded",
+      params: { threadId: "delivery", turnId: "turn-2", itemId: "r1", summaryIndex: 0 },
+    });
+    assert.equal(stream.latestDelivery.state, "read");
+    machine.emitNotification({
+      method: "turn/completed",
+      params: {
+        threadId: "delivery",
+        turn: {
+          id: "turn-2",
+          status: "failed",
+          items: [],
+          error: { message: "Upstream failed" },
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery.state, "failed");
+    assert.equal(stream.latestDelivery.error, "Upstream failed");
+    assert.equal(stream.latestDelivery.terminal, true);
+    // Terminal failed must ignore late non-terminal delivery updates.
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-2", status: "delivered" },
+    });
+    assert.equal(stream.latestDelivery.state, "failed");
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-2", status: "read" },
+    });
+    assert.equal(stream.latestDelivery.state, "failed");
+
+    // 5. Fast turn/completed carrying userMessage before turnId is bound reconciles atomically.
+    const fastCompleted = control.sendInput("fast-done");
+    await new Promise(setImmediate);
+    const fastCompletedClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "turn/completed",
+      params: {
+        threadId: "delivery",
+        turn: {
+          id: "turn-fast-done",
+          status: "completed",
+          items: [
+            {
+              type: "userMessage",
+              id: "u-fast-done",
+              clientId: fastCompletedClientId,
+              content: [{ type: "text", text: "fast-done" }],
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery, undefined);
+    await fastCompleted;
+
+    const fastInterrupted = control.sendInput("fast-stop");
+    await new Promise(setImmediate);
+    const fastInterruptedClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "turn/completed",
+      params: {
+        threadId: "delivery",
+        turn: {
+          id: "turn-fast-stop",
+          status: "interrupted",
+          items: [
+            {
+              type: "userMessage",
+              id: "u-fast-stop",
+              clientId: fastInterruptedClientId,
+              content: [{ type: "text", text: "fast-stop" }],
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery, undefined);
+    await fastInterrupted;
+
+    const fastFailed = control.sendInput("fast-fail");
+    await new Promise(setImmediate);
+    const fastFailedClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "turn/completed",
+      params: {
+        threadId: "delivery",
+        turn: {
+          id: "turn-fast-fail",
+          status: "failed",
+          error: { message: "Fast upstream error" },
+          items: [
+            {
+              type: "userMessage",
+              id: "u-fast-fail",
+              clientId: fastFailedClientId,
+              content: [{ type: "text", text: "fast-fail" }],
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery?.state, "failed");
+    assert.equal(stream.latestDelivery?.error, "Fast upstream error");
+    assert.equal(stream.latestDelivery?.terminal, true);
+    await fastFailed;
+
+    // 6. Error with willRetry: false locks terminal against late delivery updates.
+    await control.sendInput("fatal-err");
+    const fatalClientId = stream.latestDelivery.clientId;
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-fatal",
+        item: {
+          type: "userMessage",
+          id: "u-fatal",
+          clientId: fatalClientId,
+          content: [{ type: "text", text: "fatal-err" }],
+        },
+      },
+    });
+    machine.emitNotification({
+      method: "error",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-fatal",
+        willRetry: false,
+        error: { message: "Quota exhausted" },
+      },
+    });
+    assert.equal(stream.latestDelivery?.state, "failed");
+    assert.equal(stream.latestDelivery?.terminal, true);
+    machine.emitNotification({
+      method: "turn/delivery/updated",
+      params: { threadId: "delivery", turnId: "turn-fatal", status: "read" },
+    });
+    assert.equal(stream.latestDelivery?.state, "failed");
+
+    // 7. thread/reverted clears latestDelivery.
+    machine.emitNotification({
+      method: "thread/reverted",
+      params: { threadId: "delivery", turns: [] },
+    });
+    assert.equal(stream.latestDelivery, undefined);
+
+    // 8. Two consecutive identical prompts bind strictly to the second clientId.
+    await control.sendInput("same text");
+    const dupFirstClientId = stream.latestDelivery.clientId;
+    await control.sendInput("same text");
+    const dupSecondClientId = stream.latestDelivery.clientId;
+    assert.notEqual(dupFirstClientId, dupSecondClientId);
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-dup-1",
+        item: {
+          type: "userMessage",
+          id: "u-dup-1",
+          clientId: dupFirstClientId,
+          content: [{ type: "text", text: "same text" }],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery?.itemId, undefined);
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId: "delivery",
+        turnId: "turn-dup-2",
+        item: {
+          type: "userMessage",
+          id: "u-dup-2",
+          clientId: dupSecondClientId,
+          content: [{ type: "text", text: "same text" }],
+        },
+      },
+    });
+    assert.equal(stream.latestDelivery?.itemId, "u-dup-2");
+    assert.equal(stream.latestDelivery?.turnId, "turn-dup-2");
+
+    // 9. stream.close() clears latestDelivery.
+    stream.echoMessage(machine, "delivery", "resume-c2", [{ type: "text", text: "resume2" }]);
+    assert.equal(stream.latestDelivery?.clientId, "resume-c2");
+    await stream.close();
+    assert.equal(stream.latestDelivery, undefined);
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
+  }
+});
+
+test("latestDelivery reconciles unbound echo when thread/resume returns terminal turn", async () => {
+  let resumeCompleted = false;
+  let resumeFailed = false;
+  const machine = fakeMachine({
+    "thread/resume": () => {
+      const base = resumedThread("resume-delivery");
+      if (resumeFailed) {
+        return {
+          ...base,
+          thread: {
+            ...base.thread,
+            turns: [
+              {
+                id: "t-fail",
+                status: "failed",
+                error: { message: "Resumed failure" },
+                items: [
+                  {
+                    type: "userMessage",
+                    id: "u-fail",
+                    clientId: "c-fail",
+                    content: [{ type: "text", text: "fail" }],
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (resumeCompleted) {
+        return {
+          ...base,
+          thread: {
+            ...base.thread,
+            turns: [
+              {
+                id: "t-done",
+                status: "completed",
+                items: [
+                  {
+                    type: "userMessage",
+                    id: "u-done",
+                    clientId: "c-done",
+                    content: [{ type: "text", text: "done" }],
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      return base;
+    },
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  stream.connect("resume-delivery", machine);
+  try {
+    await stream.refresh();
+    stream.echoMessage(machine, "resume-delivery", "c-done", [{ type: "text", text: "done" }]);
+    assert.equal(stream.latestDelivery?.state, "sending");
+    resumeCompleted = true;
+    await stream.refresh();
+    assert.equal(stream.latestDelivery, undefined);
+
+    stream.echoMessage(machine, "resume-delivery", "c-fail", [{ type: "text", text: "fail" }]);
+    assert.equal(stream.latestDelivery?.state, "sending");
+    resumeFailed = true;
+    await stream.refresh();
+    assert.equal(stream.latestDelivery?.state, "failed");
+    assert.equal(stream.latestDelivery?.error, "Resumed failure");
+    assert.equal(stream.latestDelivery?.terminal, true);
+  } finally {
+    await stream.close();
+    streams.current = previous;
+  }
+});
+
 test("Stream retries thread/resume after thread/closed when server reports thread is closing", async () => {
   let resumeAttempts = 0;
   let readAttempts = 0;

@@ -21,3 +21,22 @@ export const Multiline: Story = {
     },
   },
 };
+const deliveryEntry = { ...entry, text: "Run the test suite and report any failures." };
+export const Sending: Story = {
+  args: { entry: deliveryEntry, delivery: { state: "sending" } },
+};
+export const Sent: Story = {
+  args: { entry: deliveryEntry, delivery: { state: "sent" } },
+};
+export const Delivered: Story = {
+  args: { entry: deliveryEntry, delivery: { state: "delivered" } },
+};
+export const Read: Story = {
+  args: { entry: deliveryEntry, delivery: { state: "read" } },
+};
+export const Failed: Story = {
+  args: {
+    entry: deliveryEntry,
+    delivery: { state: "failed", error: "Upstream connection reset while streaming." },
+  },
+};
