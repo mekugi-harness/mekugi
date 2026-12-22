@@ -1,6 +1,9 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
+  import { acp } from "./acp.svelte";
+  import { AcpStreamAdapter, type AcpStreamFixture } from "./acp-stream.svelte";
+  import AgyMark from "./AgyMark.svelte";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
@@ -38,6 +41,8 @@
   let {
     machine,
     id,
+    acpAgent,
+    acpFixture,
     initial,
     oninitial,
     sidebar,
@@ -45,6 +50,8 @@
   }: {
     machine: Machine;
     id: string;
+    acpAgent?: string;
+    acpFixture?: AcpStreamFixture;
     initial?: InitialInput;
     oninitial: () => void;
     sidebar: boolean;
@@ -84,8 +91,13 @@
   const displayed = $derived(selectedSide?.main === id ? selectedSide.thread : id);
   const showingSide = $derived(displayed !== id);
   const stream = $derived(streams.current);
+  const acpStream = $derived(
+    acpAgent ? new AcpStreamAdapter(machine, acpAgent, id, acpFixture) : undefined,
+  );
+  const activeStream = $derived(acpStream ?? stream);
   const firstInput = $derived(showingSide ? oneOff?.initial : initial);
   const transcriptEntries = $derived.by(() => {
+    if (acpStream) return acpStream.transcriptEntries;
     const first = firstInput;
     if (
       !first ||
@@ -131,9 +143,24 @@
   });
 
   $effect(() => {
+    const agent = acpAgent;
     const main = id;
     const thread = displayed;
     const owner = machine;
+    if (agent) {
+      const fixture = acpFixture;
+      untrack(() => {
+        inspectorOpener = undefined;
+        selectedEntry = undefined;
+        selectedLink = undefined;
+        panel = undefined;
+        if (!fixture) void acp.machines.get(owner.id)?.attachSession(agent, main);
+      });
+      return () => {
+        hub.clearThreadFocus(owner.id, main);
+        if (!fixture) untrack(() => acp.machines.get(owner.id)?.detachSession(agent, main));
+      };
+    }
     untrack(() => {
       const side = showingSide ? oneOff : undefined;
       semantic.connect(thread, owner, main);
@@ -156,6 +183,18 @@
   });
 
   $effect(() => {
+    if (!acpStream) return;
+    void acpStream.projection;
+    untrack(() => acpStream.syncFigures());
+  });
+
+  $effect(() => {
+    if (!acpStream || acpFixture || !acpStream.attached || acpStream.activeTurn) return;
+    untrack(() => hub.markRead(machine.id, acpStream.stateId));
+  });
+
+  $effect(() => {
+    if (acpAgent) return;
     const current = stream;
     const attached = current.attached;
     if (
@@ -169,6 +208,7 @@
   });
 
   $effect(() => {
+    if (acpAgent) return;
     const current = stream;
     const latestTurnId = current.latestCompletedTurnId;
     if (
@@ -184,16 +224,34 @@
     }
   });
 
-  const session = $derived(stream.session);
+  const session = $derived(acpStream ? acpStream.session : stream.session);
   const title = $derived(
-    showingSide
-      ? "One-off"
-      : session?.title || (session?.workspace ? basename(session.workspace) : undefined) || id,
+    acpStream
+      ? acpStream.session.title ||
+          (acpStream.session.workspace ? basename(acpStream.session.workspace) : undefined) ||
+          acpStream.agentLabel
+      : showingSide
+        ? "One-off"
+        : session?.title || (session?.workspace ? basename(session.workspace) : undefined) || id,
   );
   const root = $derived(
-    stream.roster.agents.find((a) => a.name === "/root") ?? stream.roster.agents[0],
+    acpStream
+      ? acpStream.rootAgent
+      : (stream.roster.agents.find((a) => a.name === "/root") ?? stream.roster.agents[0]),
   );
-  const status = $derived(statusText(stream.status));
+  const status = $derived(statusText(activeStream.status));
+  const acpPermissions = $derived(acpStream?.pendingPermissions ?? []);
+  let respondingPerm = $state<string>();
+
+  async function respondAcpPermission(requestId: string, optionId?: string) {
+    if (!acpStream) return;
+    respondingPerm = requestId;
+    try {
+      await acpStream.respondPermission(requestId, optionId);
+    } finally {
+      if (respondingPerm === requestId) respondingPerm = undefined;
+    }
+  }
   const questionChannel = $derived(
     [...semantic.prompts.questions, ...stream.main.questions].flatMap((call) =>
       call.questions.map((question, index) => ({
@@ -211,8 +269,10 @@
   );
   const currentQuestion = $derived(questionChannel[questionPosition]);
   const hasPrompts = $derived(!!(semantic.prompts.approvals.length || questionChannel.length));
-  const net = $derived(stream.reviewOverview.counts.Net);
-  const hasChanges = $derived(!!(stream.review?.fileCount || stream.reviewOverview.fileCount));
+  const net = $derived(acpStream ? undefined : stream.reviewOverview.counts.Net);
+  const hasChanges = $derived(
+    acpStream ? false : !!(stream.review?.fileCount || stream.reviewOverview.fileCount),
+  );
 
   $effect(() => {
     if (panel !== "changes" && stream.reviewCaller) stream.selectChangeCaller("");
@@ -283,6 +343,7 @@
 
   const fileWorkspace = $derived(session?.workspace);
   const commandFiles = $derived.by(() => {
+    if (acpStream) return undefined;
     const active = stream;
     const owner = machine;
     const thread = displayed;
@@ -648,53 +709,57 @@
 <svelte:window {onkeydown} />
 
 {#snippet inspectorActions(close?: () => void)}
-  <Button
-    variant="quiet"
-    icon="agents"
-    label="Agents ({stream.roster.agents.length})"
-    title="Agents"
-    tooltip={!close}
-    data-inspector-trigger="agents"
-    aria-pressed={panel === "agents"}
-    onclick={(event) => {
-      close?.();
-      if (panel === "agents") void closeInspector();
-      else showInspector("agents", event.currentTarget);
-    }}
-  >
-    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
-    {#if stream.roster.agents.length > 1}
-      <span class="text-small font-medium tabular-nums max-sm:hidden"
-        >{stream.roster.agents.length}</span
-      >
-    {/if}
-  </Button>
-  <Button
-    variant="quiet"
-    icon="diff"
-    label="Changes"
-    title="Changes"
-    tooltip={!close}
-    data-inspector-trigger="changes"
-    aria-pressed={panel === "changes"}
-    onclick={(event) => {
-      close?.();
-      if (panel === "changes") void closeInspector();
-      else openChanges([], event.currentTarget);
-    }}
-  >
-    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Changes</span>
-    {#if net && (net.Added || net.Removed)}
-      <span class="hidden font-mono text-small font-medium tabular-nums @min-[720px]/chrome:inline">
-        <span class="text-positive">+{net.Added}</span>
-        <span class="text-negative">−{net.Removed}</span>
-      </span>
-    {:else if stream.review?.fileCount}
-      <span class="text-small font-medium tabular-nums max-sm:hidden"
-        >{stream.review.fileCount}</span
-      >
-    {/if}
-  </Button>
+  {#if !acpStream}
+    <Button
+      variant="quiet"
+      icon="agents"
+      label="Agents ({stream.roster.agents.length})"
+      title="Agents"
+      tooltip={!close}
+      data-inspector-trigger="agents"
+      aria-pressed={panel === "agents"}
+      onclick={(event) => {
+        close?.();
+        if (panel === "agents") void closeInspector();
+        else showInspector("agents", event.currentTarget);
+      }}
+    >
+      <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
+      {#if stream.roster.agents.length > 1}
+        <span class="text-small font-medium tabular-nums max-sm:hidden"
+          >{stream.roster.agents.length}</span
+        >
+      {/if}
+    </Button>
+    <Button
+      variant="quiet"
+      icon="diff"
+      label="Changes"
+      title="Changes"
+      tooltip={!close}
+      data-inspector-trigger="changes"
+      aria-pressed={panel === "changes"}
+      onclick={(event) => {
+        close?.();
+        if (panel === "changes") void closeInspector();
+        else openChanges([], event.currentTarget);
+      }}
+    >
+      <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Changes</span>
+      {#if net && (net.Added || net.Removed)}
+        <span
+          class="hidden font-mono text-small font-medium tabular-nums @min-[720px]/chrome:inline"
+        >
+          <span class="text-positive">+{net.Added}</span>
+          <span class="text-negative">−{net.Removed}</span>
+        </span>
+      {:else if stream.review?.fileCount}
+        <span class="text-small font-medium tabular-nums max-sm:hidden"
+          >{stream.review.fileCount}</span
+        >
+      {/if}
+    </Button>
+  {/if}
   {#if selectedEntry || selectedLink}
     <Button
       variant="quiet"
@@ -729,7 +794,14 @@
         <MachineTarget {machine} threadTitle={title} />
       </div>
       <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
-      {#if session}
+      {#if acpStream}
+        <div class="flex min-w-0 items-center gap-1.5">
+          {#if acpStream.agentKind === "agy"}
+            <AgyMark size={15} class="flex-none" />
+          {/if}
+          <h1 class="min-w-0 truncate text-base font-semibold" {title}>{title}</h1>
+        </div>
+      {:else if session}
         <SessionTitle {title}>
           {#snippet children(close, visible)}
             {#if phone.current}
@@ -827,7 +899,7 @@
       </div>
     {/if}
   {/if}
-  {#if stream.gone}
+  {#if !acpStream && stream.gone}
     <div class="grid flex-1 place-content-center p-6 text-center">
       <Alert>{stream.gone.text}</Alert>
     </div>
@@ -839,14 +911,14 @@
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
     >
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        {#if semantic.hookReviewError}
+        {#if !acpStream && semantic.hookReviewError}
           <div class="px-4 py-2">
             <Alert>{semantic.hookReviewError}</Alert>
           </div>
         {/if}
-        {#if stream.error}
+        {#if activeStream.error}
           <div class="mx-auto w-full max-w-column px-6 pt-3 max-sm:px-4">
-            <Alert>{stream.error}</Alert>
+            <Alert>{activeStream.error}</Alert>
           </div>
         {/if}
         <div class="@container/thread-panes flex min-h-0 flex-1">
@@ -854,18 +926,18 @@
             <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-reader>
               <Transcript
                 entries={transcriptEntries}
-                transcript={stream}
+                transcript={activeStream}
                 owner={view.agent ?? "/root"}
                 workspace={session?.workspace}
-                jumps={stream.jumps}
+                jumps={activeStream.jumps}
                 onhiddenhooks={(count) => (hiddenHooks = count)}
                 onchanges={hasChanges ? openChanges : undefined}
                 hasSavedChange={hasChanges ? hasSavedChange : undefined}
                 onselect={openDetails}
-                onreference={stream.connection === "open" ? addReference : undefined}
+                onreference={activeStream.connection === "open" ? addReference : undefined}
               />
             </div>
-            {#if preferences.liveDiff && stream.connection === "open"}
+            {#if !acpStream && preferences.liveDiff && stream.connection === "open"}
               {#key stream}
                 <LiveSource
                   previews={stream.live}
@@ -879,10 +951,12 @@
             {/if}
           </div>
         </div>
-        {#key machine.id + ":" + displayed}
-          <ThreadDocks onedit={(source, id) => composer?.editMessage(source, id)} />
-        {/key}
-        {#if hasPrompts}
+        {#if !acpStream}
+          {#key machine.id + ":" + displayed}
+            <ThreadDocks onedit={(source, id) => composer?.editMessage(source, id)} />
+          {/key}
+        {/if}
+        {#if !acpStream && hasPrompts}
           <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
@@ -919,27 +993,67 @@
             {/if}
           </div>
         {/if}
+        {#if acpStream && acpPermissions.length > 0}
+          <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
+            {#each acpPermissions as perm (perm.requestId)}
+              <div
+                role="region"
+                aria-label="Permission request"
+                class="flex flex-col gap-2.5 rounded-control border border-accent/40 bg-raised px-3.5 py-3 shadow-xs"
+              >
+                <div class="flex min-w-0 items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-small font-medium text-ink">
+                      {perm.params.toolCall?.title ?? "Permission requested"}
+                    </div>
+                    {#if perm.params.toolCall?.kind}
+                      <div class="text-label text-muted">{perm.params.toolCall.kind}</div>
+                    {/if}
+                  </div>
+                  <span
+                    class="rounded-full bg-accent/15 px-2 py-0.5 text-label font-medium text-accent"
+                  >
+                    Approval needed
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {#each perm.params.options as opt (opt.optionId)}
+                    <Button
+                      size="sm"
+                      variant={opt.kind?.startsWith("allow") ? "primary" : "quiet"}
+                      disabled={respondingPerm === perm.requestId}
+                      onclick={() => void respondAcpPermission(perm.requestId, opt.optionId)}
+                    >
+                      {opt.name}
+                    </Button>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
         <div data-thread-reader>
           <Composer
             bind:this={composer}
             {machine}
             thread={displayed}
+            {acpStream}
             now={wall}
-            input={stream.input}
+            input={acpStream ? undefined : stream.input}
             agent={view.agent ?? "/root"}
             role={root?.role}
-            initial={firstInput}
+            initial={acpStream ? undefined : firstInput}
             oninitial={() => {
               if (showingSide && oneOff)
                 oneOffs = new Map(oneOffs).set(id, { ...oneOff, initial: undefined });
               else oninitial();
             }}
-            oneOffOpen={!!oneOff}
-            inOneOff={showingSide}
+            oneOffOpen={acpStream ? false : !!oneOff}
+            inOneOff={acpStream ? false : showingSide}
             ononeoff={openOneOff}
             onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
-            asking={hasPrompts}
-            unavailable={stream.connection !== "open"
+            asking={acpStream ? acpPermissions.length > 0 : hasPrompts}
+            unavailable={activeStream.connection !== "open"
               ? machine.error || machine.state.text
               : undefined}
           />

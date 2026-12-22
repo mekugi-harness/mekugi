@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Alert from "./ui/Alert.svelte";
@@ -58,6 +60,7 @@
     onarchive,
     asking = false,
     unavailable,
+    acpStream,
   }: {
     machine: Machine;
     thread: string;
@@ -73,14 +76,18 @@
     onarchive: () => Promise<string | undefined>;
     asking?: boolean;
     unavailable?: string;
+    acpStream?: AcpStreamAdapter;
   } = $props();
 
   const stream = $derived(streams.current);
+  const activeStream = $derived(acpStream ?? stream);
   const bound = $derived(
-    semantic.machine === machine &&
-      semantic.threadId === thread &&
-      stream.machine === machine &&
-      stream.threadId === thread,
+    acpStream
+      ? acpStream.machine === machine && acpStream.threadId === thread
+      : semantic.machine === machine &&
+          semantic.threadId === thread &&
+          stream.machine === machine &&
+          stream.threadId === thread,
   );
   let editor = $derived(semantic.editor(machine, thread));
   let text = $state("");
@@ -118,9 +125,11 @@
   let presetError = $state<string>();
   let readingPresets = $state(false);
   const touch = matchMedia("(pointer: coarse)").matches;
-  const shell = $derived(text.startsWith("!"));
+  const shell = $derived(!acpStream && text.startsWith("!"));
   const command = $derived(shell ? text.slice(1) : "");
-  const addressee = $derived(inOneOff ? "One-off" : stream.label(agent));
+  const addressee = $derived(
+    acpStream ? acpStream.agentLabel : inOneOff ? "One-off" : stream.label(agent),
+  );
 
   $effect(() => {
     const current = editor;
@@ -187,23 +196,30 @@
 
   const disabled = $derived(
     !bound ||
-      semantic.taking === editor ||
-      !!unavailable ||
-      sending ||
-      semantic.connection !== "open" ||
-      semantic.awaitingHookReview,
+      (acpStream
+        ? !!unavailable || sending || acpStream.connection !== "open"
+        : semantic.taking === editor ||
+          !!unavailable ||
+          sending ||
+          semantic.connection !== "open" ||
+          semantic.awaitingHookReview),
   );
-  const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
-  const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
+  const stoppable = $derived(
+    acpStream ? acpStream.activeTurn : !!input?.stoppable || !!stream.activeTurnId,
+  );
+  const notice = $derived(
+    unavailable ? undefined : (activeStream.retryNotice ?? activeStream.notice),
+  );
   let composing = $state(false);
   const prediction = $derived(
-    !inOneOff && !text && !composing && !disabled && !asking && !stoppable
+    !acpStream && !inOneOff && !text && !composing && !disabled && !asking && !stoppable
       ? semantic.prediction
       : undefined,
   );
   const activeItems = $derived(activeAttachments(text, items));
   const presetsAvailable = $derived(
-    !inOneOff &&
+    !acpStream &&
+      !inOneOff &&
       !asking &&
       agent === "/root" &&
       stream.session?.thread === thread &&
@@ -313,6 +329,43 @@
     let bodyText = text;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
+    if (acpStream) {
+      const pending = new AbortController();
+      controller = pending;
+      sending = true;
+      progress = "Sending…";
+      error = undefined;
+      const origin = editor;
+      const draftItems = [...items];
+      try {
+        const images: AcpDraftImage[] = [];
+        for (const item of draftItems) {
+          if ("file" in item && item.file.type.startsWith("image/")) {
+            images.push(await readImageFileAsAcpDraft(item.file));
+          }
+        }
+        origin.text = "";
+        origin.items = [];
+        origin.skills = [];
+        origin.restored = undefined;
+        if (editor === origin) {
+          text = "";
+          items = [];
+        }
+        await acpStream.send(bodyText, images);
+        await tick();
+        if (editor === origin) field?.focus();
+      } catch (failure) {
+        if (!pending.signal.aborted && editor === origin) {
+          error = failure instanceof Error ? failure.message : "Could not send message.";
+        }
+      } finally {
+        sending = false;
+        controller = undefined;
+        progress = "";
+      }
+      return;
+    }
     const pending = new AbortController();
     controller = pending;
     sending = true;
@@ -454,6 +507,10 @@
   }
 
   async function stop() {
+    if (acpStream) {
+      await acpStream.cancel();
+      return;
+    }
     error = await semantic.interrupt();
   }
 
@@ -573,7 +630,7 @@
   >
     {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
   </p>
-  <ThreadActivity {stream} {machine} {now} {asking} />
+  <ThreadActivity stream={activeStream as never} {machine} {now} {asking} />
   <ComposerCard
     {shell}
     accepts={!disabled && !shell}
@@ -724,6 +781,7 @@
           {/if}
           <ThreadSettings
             {disabled}
+            {acpStream}
             shellTarget={shell ? machine.label : undefined}
             onerror={(message) => (settingsError = message)}
             onmodels={(models, loaded) => {
@@ -732,8 +790,8 @@
             }}
           />
           <ContextRing
-            agent={stream.roster.agents.find((a) => a.thread === thread) ??
-              stream.byName.get("/root")}
+            agent={activeStream.roster.agents.find((a) => a.thread === thread) ??
+              activeStream.byName.get("/root")}
           />
           {#if stoppable}
             <Button
@@ -743,7 +801,9 @@
               shape="round"
               size="lg"
               tooltip
-              disabled={semantic.connection !== "open"}
+              disabled={acpStream
+                ? acpStream.connection !== "open"
+                : semantic.connection !== "open"}
               onclick={() => void stop()}
             />
           {/if}

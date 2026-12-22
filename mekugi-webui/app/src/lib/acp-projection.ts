@@ -1,4 +1,5 @@
 import type {
+  AcpAgentCatalog,
   AcpAvailableCommand,
   AcpConfigOption,
   AcpContentBlock,
@@ -11,6 +12,7 @@ import type {
   AcpToolLocation,
 } from "./acp-transport";
 import { parseFigure } from "./figure";
+import type { Entry, Model, ReasoningEffort, Value } from "./protocol";
 
 export type AcpTextSegment =
   | { kind: "markdown"; text: string }
@@ -89,6 +91,7 @@ export interface AcpProjectionState {
   configOptions: AcpConfigOption[];
   availableCommands: AcpAvailableCommand[];
   pendingPermissions: AcpPendingPermission[];
+  usage?: { used: number; size: number };
   seq: number;
 }
 
@@ -469,7 +472,8 @@ export function detectCodeModeCell(
   rawOutput: unknown,
   contentText?: string,
 ): AcpCodeModeCell | undefined {
-  const inputObj = asRecord(rawInput);
+  const outerObj = asRecord(rawInput);
+  const inputObj = asRecord(outerObj?.arguments) ?? asRecord(outerObj?.args) ?? outerObj;
   const lower = title.toLowerCase();
   const isWait =
     CODE_MODE_WAIT_TITLE_RE.test(lower) &&
@@ -852,6 +856,16 @@ export function applyAcpSessionUpdate(
       return state;
     }
 
+    case "usage_update": {
+      const rec = update as Record<string, unknown>;
+      const used = typeof rec.used === "number" ? rec.used : undefined;
+      const size = typeof rec.size === "number" ? rec.size : undefined;
+      if (used !== undefined && size !== undefined && size > 0) {
+        return { ...state, usage: { used, size } };
+      }
+      return state;
+    }
+
     default:
       return state;
   }
@@ -881,4 +895,311 @@ export function applyAcpPermissionResolved(
     ...state,
     pendingPermissions: state.pendingPermissions.filter((p) => p.requestId !== requestId),
   };
+}
+
+export interface AcpCatalogView {
+  models: Model[];
+  currentModel: string;
+  currentEffort: string;
+  modes: Array<{ id: string; name: string; description?: string }>;
+  currentMode: string;
+  modelConfigId?: string;
+  effortConfigId?: string;
+  modeConfigId?: string;
+}
+
+function flattenConfigSelectOptions(
+  option: AcpConfigOption | undefined,
+): Array<{ value: string; name: string; description?: string }> {
+  if (!option?.options?.length) return [];
+  const out: Array<{ value: string; name: string; description?: string }> = [];
+  for (const entry of option.options) {
+    if ("options" in entry && Array.isArray(entry.options)) {
+      for (const sub of entry.options) {
+        out.push({ value: sub.value, name: sub.name, description: sub.description });
+      }
+    } else if ("value" in entry) {
+      out.push({ value: entry.value, name: entry.name, description: entry.description });
+    }
+  }
+  return out;
+}
+
+export function acpCatalogToModels(catalog?: AcpAgentCatalog): AcpCatalogView {
+  const configOptions = catalog?.configOptions ?? [];
+  const modelOpt = configOptions.find((o) => o.category === "model" || o.id === "model");
+  const effortOpt = configOptions.find(
+    (o) => o.category === "thought_level" || o.id === "thought_level",
+  );
+  const modeOpt = configOptions.find((o) => o.category === "mode" || o.id === "mode");
+
+  const effortItems = flattenConfigSelectOptions(effortOpt);
+  const supportedReasoningEfforts = effortItems.map((item) => ({
+    reasoningEffort: item.value as ReasoningEffort,
+    description: item.name,
+  }));
+  const currentEffort = effortOpt?.currentValue ?? effortItems[0]?.value ?? "";
+
+  const modelItems = flattenConfigSelectOptions(modelOpt);
+  const makeModel = (id: string, displayName: string, description: string): Model =>
+    ({
+      id,
+      model: id,
+      displayName,
+      description,
+      supportedReasoningEfforts,
+      defaultReasoningEffort: (currentEffort || "medium") as ReasoningEffort,
+      isDefault: false,
+      hidden: false,
+      upgrade: null,
+      upgradeInfo: null,
+      availabilityNux: null,
+      modelSpecialty: null,
+      inputModalities: ["text", "image"],
+      supportsPersonality: false,
+      supportedInApi: true,
+      reasoningEffort: (currentEffort || "medium") as ReasoningEffort,
+    }) as unknown as Model;
+
+  const models: Model[] = modelItems.length
+    ? modelItems.map((item) =>
+        makeModel(item.value, item.name || item.value, item.description ?? ""),
+      )
+    : (catalog?.models?.availableModels ?? []).map((item) =>
+        makeModel(item.modelId, item.name || item.modelId, item.description ?? ""),
+      );
+
+  const currentModel =
+    modelOpt?.currentValue ?? catalog?.models?.currentModelId ?? models[0]?.id ?? "";
+
+  const modeItems = flattenConfigSelectOptions(modeOpt);
+  const modes: Array<{ id: string; name: string; description?: string }> = modeItems.length
+    ? modeItems.map((item) => ({
+        id: item.value,
+        name: item.name || item.value,
+        description: item.description,
+      }))
+    : (catalog?.modes?.availableModes ?? []);
+  const currentMode = modeOpt?.currentValue ?? catalog?.modes?.currentModeId ?? modes[0]?.id ?? "";
+
+  return {
+    models,
+    currentModel,
+    currentEffort,
+    modes,
+    currentMode,
+    modelConfigId: modelOpt?.id,
+    effortConfigId: effortOpt?.id,
+    modeConfigId: modeOpt?.id,
+  };
+}
+
+export function extractThoughtFirstLine(text: string): string {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cleaned = line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^\*\*(.+)\*\*$/, "$1")
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return "Thinking";
+}
+
+export interface AcpFigureLookup {
+  status: "loading" | "ready" | "error";
+  raw?: string;
+  error?: string;
+}
+
+function clampLabel(raw: string): string {
+  const first =
+    raw
+      .split(/\r?\n/)
+      .find((l) => l.trim().length > 0)
+      ?.trim() ?? raw.trim();
+  return first.length > 120 ? first.slice(0, 117) + "…" : first;
+}
+
+export function projectAcpToEntries(
+  projection: AcpProjectionState,
+  figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
+  activeTurnId?: string,
+): Entry[] {
+  const lookupFigure = (id: string): AcpFigureLookup | undefined =>
+    figures instanceof Map ? figures.get(id) : (figures as Record<string, AcpFigureLookup>)[id];
+
+  const entries: Entry[] = [];
+  let seq = 1;
+  let turnNum = 0;
+  let currentTurnId: string | undefined;
+
+  for (const item of projection.items) {
+    if (item.kind === "user") {
+      turnNum += 1;
+      currentTurnId = item.id;
+      const images = item.images ?? [];
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turn: turnNum,
+        turnId: currentTurnId,
+        itemId: item.id,
+        kind: "user",
+        text: item.text,
+        images: images.length
+          ? images.map((img) => `data:${img.mimeType};base64,${img.data}`)
+          : undefined,
+      });
+      continue;
+    }
+
+    const turnId = activeTurnId && item === projection.items.at(-1) ? activeTurnId : currentTurnId;
+
+    if (item.kind === "thought") {
+      const label = extractThoughtFirstLine(item.text);
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turnId,
+        itemId: item.id,
+        kind: "reasoning",
+        running: item.streaming,
+        values: [
+          {
+            kind: "reasoning",
+            label,
+            body: item.text,
+            live: item.streaming,
+          },
+        ],
+      });
+      continue;
+    }
+
+    if (item.kind === "assistant") {
+      for (let i = 0; i < item.segments.length; i++) {
+        const seg = item.segments[i];
+        if (seg.kind === "markdown") {
+          if (!seg.text) continue;
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turnId,
+            itemId: `${item.id}:t:${i}`,
+            kind: "final",
+            text: seg.text,
+            running: item.streaming && i === item.segments.length - 1,
+          });
+        } else if (seg.kind === "figure") {
+          const rawInline = seg.raw;
+          if (rawInline) {
+            entries.push({
+              seq: seq++,
+              position: seq - 1,
+              turnId,
+              itemId: `${item.id}:fig:${i}`,
+              kind: "figure",
+              text: rawInline,
+            });
+            continue;
+          }
+          const fig = seg.id ? lookupFigure(seg.id) : undefined;
+          if (fig?.status === "ready" && fig.raw) {
+            entries.push({
+              seq: seq++,
+              position: seq - 1,
+              turnId,
+              itemId: `${item.id}:fig:${seg.id}`,
+              kind: "figure",
+              text: fig.raw,
+            });
+          } else {
+            entries.push({
+              seq: seq++,
+              position: seq - 1,
+              turnId,
+              itemId: `${item.id}:fig:${seg.id ?? i}`,
+              kind: "tool",
+              running: !fig || fig.status === "loading",
+              values: [
+                {
+                  kind: "tool",
+                  verb: "Figure",
+                  label: seg.label || seg.id || "Figure",
+                  body: fig?.error,
+                  failed: fig?.status === "error",
+                  running: !fig || fig.status === "loading",
+                },
+              ],
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    if (item.kind === "tool_call") {
+      const running = item.status === "pending" || item.status === "in_progress";
+      const failed = item.status === "failed";
+      const values: Value[] = [];
+
+      if (item.codeMode) {
+        const rawLabel = item.codeMode.box
+          ? "[" + item.codeMode.box + "] " + item.codeMode.summary
+          : item.codeMode.summary;
+        const combinedOutput = [item.codeMode.stdout, item.codeMode.stderr]
+          .filter((part): part is string => !!part)
+          .join("\n");
+        values.push({
+          kind: "code_mode",
+          verb: item.codeMode.mode === "wait" ? "wait" : "exec",
+          label: clampLabel(rawLabel),
+          code: item.codeMode.code,
+          lang: "javascript",
+          body: combinedOutput || undefined,
+          tail: combinedOutput ? combinedOutput.split(/\r?\n/).slice(-8) : undefined,
+          running,
+          failed,
+        });
+      } else if (item.diffs.length) {
+        for (const diff of item.diffs) {
+          values.push({
+            kind: "edit",
+            verb: "edit",
+            path: diff.path,
+            label: diff.path,
+            code: diff.diff,
+            lang: "diff",
+            running,
+            failed,
+          });
+        }
+      } else {
+        const outText = item.outputText ?? "";
+        values.push({
+          kind: "tool",
+          verb: item.toolKind || "tool",
+          label: clampLabel(item.title),
+          body: outText || undefined,
+          tail: outText ? outText.split(/\r?\n/).slice(-8) : undefined,
+          running,
+          failed,
+        });
+      }
+
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turnId,
+        itemId: item.toolCallId,
+        kind: "tool",
+        running,
+        values,
+      });
+    }
+  }
+
+  return entries;
 }

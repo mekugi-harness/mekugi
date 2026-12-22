@@ -1,16 +1,22 @@
 <script lang="ts">
-  import AcpThreadView, { type AcpThreadFixture } from "../src/lib/AcpThreadView.svelte";
+  import type { AcpStreamFixture } from "../src/lib/acp-stream.svelte";
+  import { provideSettings } from "../src/lib/Settings.svelte";
+  import ThreadView from "../src/lib/ThreadView.svelte";
   import { Machine } from "../src/lib/hub.svelte";
   import * as Tooltip from "../src/lib/ui/tooltip";
+
+  provideSettings(() => {});
 
   let {
     fixture,
     machineLabel = "arch-dev",
+    agentId = "agy",
     sessionId = "sess-agy-01",
     height = "100dvh",
   }: {
-    fixture: AcpThreadFixture;
+    fixture: AcpStreamFixture;
     machineLabel?: string;
+    agentId?: string;
     sessionId?: string;
     height?: string;
   } = $props();
@@ -24,13 +30,14 @@
 
 <Tooltip.Provider delayDuration={300}>
   <div class="flex flex-col bg-surface" style:height>
-    <AcpThreadView
+    <ThreadView
       {machine}
-      agentId={fixture.agent.id}
-      {sessionId}
+      id={sessionId}
+      acpAgent={agentId}
+      acpFixture={fixture}
       sidebar={true}
       onsidebar={() => {}}
-      {fixture}
+      oninitial={() => {}}
     />
   </div>
 </Tooltip.Provider>

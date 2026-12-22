@@ -20,6 +20,7 @@
   import ReferenceSelection from "./ReferenceSelection.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
   import type { Entry } from "./protocol";
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type { Stream } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -59,7 +60,7 @@
     onhiddenhooks,
   }: {
     entries: readonly Entry[];
-    transcript?: Stream;
+    transcript?: Stream | AcpStreamAdapter;
     owner?: string;
     workspace?: string;
     jumps?: number;
@@ -74,7 +75,7 @@
   let scroller = $state<HTMLElement>();
   let contentEl = $state<HTMLElement>();
   let pinned = $state(true);
-  let mountedSource: Stream | undefined;
+  let mountedSource: Stream | AcpStreamAdapter | undefined;
   let mountedScroller: HTMLElement | undefined;
   let pagingViewport: HTMLElement | undefined;
 

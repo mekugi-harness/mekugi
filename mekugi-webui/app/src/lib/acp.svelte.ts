@@ -1,6 +1,8 @@
+import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import {
   AcpConnector,
+  type AcpAgentCatalog,
   type AcpAgentInfo,
   type AcpAttachResult,
   type AcpConfigOption,
@@ -27,7 +29,7 @@ import {
   type AcpUserImage,
 } from "./acp-projection";
 import { hub, type Machine } from "./hub.svelte";
-import type { Listed } from "./protocol";
+import type { DeliveryState, Listed } from "./protocol";
 import { errorText, selectionHash } from "./transport";
 import { select, selectAcp, view } from "./view.svelte";
 
@@ -140,6 +142,12 @@ export class AcpSessionState {
   updatedAt = $state<number | undefined>();
   projection = $state.raw<AcpProjectionState>(createAcpProjectionState());
   activeTurn = $state(false);
+  activeTurnId = $state<string | undefined>();
+  turnStartedAt = $state<number | undefined>();
+  lastActivityAt = $state<number | undefined>();
+  latestDelivery = $state.raw<
+    { itemId: string; clientId?: string; state: DeliveryState; error?: string } | undefined
+  >();
   attached = $state(false);
   loaded = $state(false);
   loading = $state(false);
@@ -180,6 +188,7 @@ export class AcpMachineState {
   #stopConnect?: () => void;
   #stopNotifications?: () => void;
   #figureInFlight = new Map<string, Promise<void>>();
+  #catalogInFlight = new Map<string, Promise<void>>();
   #lastListSync = 0;
 
   constructor(machine: Machine) {
@@ -212,9 +221,40 @@ export class AcpMachineState {
       },
       (info) => {
         this.agents = info.agents ?? [];
+        for (const agent of this.agents) {
+          if (agent.catalog) {
+            this.#recordConfigHints(agent.id, agent.catalog);
+          }
+        }
         void this.refreshSessions(true);
       },
     );
+  }
+
+  async ensureCatalog(agentId: string, cwd?: string): Promise<AcpAgentCatalog | undefined> {
+    const existing = untrack(() => this.agentConfigHints.get(agentId));
+    if (existing?.configOptions?.length || existing?.models?.availableModels?.length) {
+      return existing;
+    }
+    const inflight = this.#catalogInFlight.get(agentId);
+    if (inflight) {
+      await inflight;
+      return untrack(() => this.agentConfigHints.get(agentId));
+    }
+    const req = this.#connector
+      .fetchAgentCatalog(agentId, cwd)
+      .then((catalog) => {
+        if (catalog) this.#recordConfigHints(agentId, catalog);
+      })
+      .catch(() => {
+        // Keep picker usable even if catalog probe fails.
+      })
+      .finally(() => {
+        this.#catalogInFlight.delete(agentId);
+      });
+    this.#catalogInFlight.set(agentId, req);
+    await req;
+    return untrack(() => this.agentConfigHints.get(agentId));
   }
 
   authorize(token: string): void {
@@ -482,6 +522,10 @@ export class AcpMachineState {
         }
         const now = Date.now();
         session.updatedAt = now;
+        session.lastActivityAt = now;
+        if (session.latestDelivery && session.latestDelivery.state !== "read") {
+          session.latestDelivery = { ...session.latestDelivery, state: "read" };
+        }
         this.upsertListing(agentId, sessionId, {
           title: session.title,
           updatedAt: now,
@@ -665,7 +709,20 @@ export class AcpMachineState {
 
     session.projection = appendAcpUserMessage(session.projection, trimmed, userImages);
     if (!session.title && trimmed) session.title = provisionalAcpTitle(trimmed);
+    let lastUserId: string | undefined;
+    for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
+      const item = session.projection.items[idx];
+      if (item?.kind === "user") {
+        lastUserId = item.id;
+        break;
+      }
+    }
+    const turnId = lastUserId ?? "acp-turn-" + String(Date.now());
     session.activeTurn = true;
+    session.activeTurnId = turnId;
+    session.turnStartedAt = Date.now();
+    session.lastActivityAt = session.turnStartedAt;
+    session.latestDelivery = { itemId: turnId, state: "sending" };
     session.error = undefined;
     session.stopReason = undefined;
     const startedAt = Date.now();
@@ -677,6 +734,9 @@ export class AcpMachineState {
     });
 
     try {
+      if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
+        session.latestDelivery = { itemId: turnId, state: "delivered" };
+      }
       const result = await this.#connector.request<AcpPromptResult>("session/prompt", {
         agentId,
         sessionId,
@@ -684,6 +744,11 @@ export class AcpMachineState {
       });
       session.projection = finalizeAcpStreaming(session.projection);
       session.activeTurn = false;
+      session.activeTurnId = undefined;
+      session.turnStartedAt = undefined;
+      if (session.latestDelivery?.itemId === turnId) {
+        session.latestDelivery = { itemId: turnId, state: "read" };
+      }
       session.stopReason = result?.stopReason;
       const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
       if (turnUsage) {
@@ -700,7 +765,10 @@ export class AcpMachineState {
     } catch (error) {
       session.projection = finalizeAcpStreaming(session.projection);
       session.activeTurn = false;
+      session.activeTurnId = undefined;
+      session.turnStartedAt = undefined;
       session.error = errorText(error, true);
+      session.latestDelivery = { itemId: turnId, state: "failed", error: session.error };
       const row = this.upsertListing(agentId, sessionId, { running: false });
       this.#syncReadState(agentId, sessionId, row);
     }
@@ -865,9 +933,13 @@ export class AcpMachineState {
   }
 
   loadFigure(figureId: string): void {
-    const existing = this.figures.get(figureId);
-    if (existing?.status === "ready" || this.#figureInFlight.has(figureId)) return;
-    this.figures.set(figureId, { status: "loading" });
+    const shouldFetch = untrack(() => {
+      const existing = this.figures.get(figureId);
+      if (existing?.status === "ready" || this.#figureInFlight.has(figureId)) return false;
+      this.figures.set(figureId, { status: "loading" });
+      return true;
+    });
+    if (!shouldFetch) return;
     const req = this.#connector
       .fetchFigure(figureId)
       .then((raw) => {
@@ -891,31 +963,35 @@ class AcpStore {
 
   syncMachines(machines: readonly Machine[]): void {
     if (typeof WebSocket !== "function") return;
-    const activeIds = new Set(machines.map((m) => m.id));
-    for (const [id, state] of this.machines) {
-      if (!activeIds.has(id)) {
-        state.close();
-        this.machines.delete(id);
-      }
-    }
-    for (const machine of machines) {
-      // Track reactive connection transitions (including post-authorize reconnects).
-      void machine.connection;
-      const existing = this.machines.get(machine.id);
-      // Only connect ACP after the machine's real connector handshake succeeds (machine.info is set).
-      // This keeps offline machines and unit/Storybook fixtures free of stray WebSocket connections.
-      if (!machine.info) continue;
-      if (!existing) {
-        const state = new AcpMachineState(machine);
-        this.machines.set(machine.id, state);
-        state.start();
-      } else {
-        const token = machine.saved().token;
-        if (token && token !== existing.token) {
-          existing.authorize(token);
+    const snapshots = machines.map((machine) => ({
+      machine,
+      id: machine.id,
+      connection: machine.connection,
+      info: machine.info,
+    }));
+    untrack(() => {
+      const activeIds = new Set(snapshots.map((s) => s.id));
+      for (const [id, state] of this.machines) {
+        if (!activeIds.has(id)) {
+          state.close();
+          this.machines.delete(id);
         }
       }
-    }
+      for (const { machine, id, info } of snapshots) {
+        const existing = this.machines.get(id);
+        if (!info) continue;
+        if (!existing) {
+          const state = new AcpMachineState(machine);
+          this.machines.set(id, state);
+          state.start();
+        } else {
+          const token = machine.saved().token;
+          if (token && token !== existing.token) {
+            existing.authorize(token);
+          }
+        }
+      }
+    });
   }
 
   forMachine(machineId: string): AcpMachineState | undefined {

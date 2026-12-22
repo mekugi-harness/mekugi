@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
   import { acp, readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
-  import type { AcpConfigOption } from "./acp-transport";
+  import { acpCatalogToModels } from "./acp-projection";
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,
@@ -20,7 +20,7 @@
   import { hub, type Machine } from "./hub.svelte";
   import { parseWorktree } from "./listings";
   import Mark from "./Mark.svelte";
-  import ModelControl from "./ModelControl.svelte";
+  import ModelControl, { type ModelProviderGroup } from "./ModelControl.svelte";
   import PromptBubble from "./PromptBubble.svelte";
   import type { Model, ProfileSummary, Start, ThreadPresetsListResponse } from "./protocol";
   import { skillsAfterEdit } from "./semantic.svelte";
@@ -75,6 +75,59 @@
   let acpFileInput = $state<HTMLInputElement>();
   const acpSupportsImage = $derived(!!activeAcpAgent?.agentCapabilities?.promptCapabilities?.image);
 
+  $effect(() => {
+    const state = acpState;
+    if (!state || state.connection !== "open") return;
+    const cwd = untrack(() => workspace) || undefined;
+    for (const agent of acpAgents) {
+      void state.ensureCatalog(agent.id, cwd);
+    }
+  });
+
+  const activeAcpCatalog = $derived(acpCatalogToModels(acpHints));
+  const modelProviders = $derived.by<ModelProviderGroup[]>(() => {
+    const list: ModelProviderGroup[] = [
+      { id: "mekugi", label: "Mekugi", kind: "mekugi", models: models ?? [] },
+    ];
+    for (const agent of acpAgents) {
+      const cat = acpCatalogToModels(acpState?.agentConfigHints.get(agent.id));
+      list.push({
+        id: agent.id,
+        label: agent.label,
+        kind: agent.kind === "agy" ? "agy" : "mekugi",
+        models: cat.models,
+      });
+    }
+    return list;
+  });
+
+  let model = $state(untrack(() => machine.draft.model) ?? "");
+  let effort = $state(untrack(() => machine.draft.effort) ?? "");
+  const activeModelValue = $derived(
+    activeAcpAgent
+      ? activeAcpCatalog.modelConfigId
+        ? (acpConfigs[activeAcpCatalog.modelConfigId] ?? activeAcpCatalog.currentModel)
+        : activeAcpCatalog.currentModel
+      : model,
+  );
+  const activeEffortValue = $derived(
+    activeAcpAgent
+      ? activeAcpCatalog.effortConfigId
+        ? (acpConfigs[activeAcpCatalog.effortConfigId] ?? activeAcpCatalog.currentEffort)
+        : activeAcpCatalog.currentEffort
+      : effort,
+  );
+  const activeModeValue = $derived(
+    activeAcpAgent
+      ? activeAcpCatalog.modeConfigId
+        ? (acpConfigs[activeAcpCatalog.modeConfigId] ?? activeAcpCatalog.currentMode)
+        : acpMode || activeAcpCatalog.currentMode
+      : "",
+  );
+  const activeModeLabel = $derived(
+    activeAcpCatalog.modes.find((m) => m.id === activeModeValue)?.name ?? activeModeValue,
+  );
+
   const workspaces = $derived.by(() => {
     const paths = new Set<string>();
     if (activeAcpAgent?.defaultCwd) paths.add(activeAcpAgent.defaultCwd);
@@ -96,8 +149,6 @@
   );
   const workspaceAdmitted = $derived(workspaces.includes(workspace));
   let profile = $state(savedDraft.profile ?? "");
-  let model = $state(savedDraft.model ?? "");
-  let effort = $state(savedDraft.effort ?? "");
   let text = $state(savedDraft.text);
   let menu = $state<ReturnType<typeof CompletionMenu>>();
   let field = $state<ReturnType<typeof DraftField>>();
@@ -230,28 +281,6 @@
     error = undefined;
     if (id === "mekugi") compose(machine.id);
     else composeAcp(machine.id, id);
-  }
-
-  function acpConfigGroups(option: AcpConfigOption): ChoiceGroup[] {
-    const raw = option.options ?? [];
-    const grouped: ChoiceGroup[] = [];
-    const flat: ChoiceGroup["choices"] = [];
-    for (const item of raw) {
-      if ("options" in item && Array.isArray(item.options)) {
-        grouped.push({
-          label: item.name,
-          choices: item.options.map((c) => ({
-            value: c.value,
-            label: c.name,
-            detail: c.description,
-          })),
-        });
-      } else if ("value" in item) {
-        flat.push({ value: item.value, label: item.name, detail: item.description });
-      }
-    }
-    if (flat.length) grouped.unshift({ choices: flat });
-    return grouped;
   }
 
   async function addAcpImages(files: FileList | File[]) {
@@ -511,46 +540,6 @@
               }
             }}
           />
-          {#if acpAgents.length}
-            <div
-              role="radiogroup"
-              aria-label="Agent backend"
-              class="inline-flex items-center gap-0.5 rounded-control bg-raised p-0.5 text-small"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!activeAcpAgent}
-                disabled={busy}
-                class={[
-                  "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 font-medium transition-colors max-sm:min-h-9",
-                  !activeAcpAgent ? "bg-composer text-ink shadow-xs" : "text-muted hover:text-ink",
-                ]}
-                onclick={() => selectBackend("mekugi")}
-              >
-                <Mark size={13} />
-                <span>Mekugi</span>
-              </button>
-              {#each acpAgents as agent (agent.id)}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={activeAcpAgent?.id === agent.id}
-                  disabled={busy}
-                  class={[
-                    "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 font-medium transition-colors max-sm:min-h-9",
-                    activeAcpAgent?.id === agent.id
-                      ? "bg-composer text-ink shadow-xs"
-                      : "text-muted hover:text-ink",
-                  ]}
-                  onclick={() => selectBackend(agent.id)}
-                >
-                  <AgyMark size={13} kind={agent.kind} />
-                  <span>{agent.label}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
         </div>
         {#if models || activeAcpAgent}
           <!-- A path shows its folder name; the list and title show it whole. -->
@@ -705,42 +694,6 @@
                 onclick={() => acpFileInput?.click()}
               />
             {/if}
-            <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
-              {#each acpHints?.configOptions ?? [] as opt (opt.id)}
-                {#if opt.options?.length}
-                  <Picker
-                    class="min-w-0 max-w-44 shrink"
-                    label={opt.name}
-                    title={opt.description || opt.name}
-                    value={acpConfigs[opt.id] ?? opt.currentValue}
-                    groups={acpConfigGroups(opt)}
-                    disabled={busy}
-                    confirmed
-                    onchange={(val) => (acpConfigs = { ...acpConfigs, [opt.id]: val })}
-                  />
-                {/if}
-              {/each}
-              {#if !acpHints?.configOptions?.some((o) => o.category === "mode") && acpHints?.modes?.availableModes?.length}
-                <Picker
-                  class="min-w-0 max-w-36 shrink"
-                  label="Mode"
-                  title="Session mode"
-                  value={acpMode || acpHints.modes.currentModeId || ""}
-                  groups={[
-                    {
-                      choices: acpHints.modes.availableModes.map((m) => ({
-                        value: m.id,
-                        label: m.name,
-                        detail: m.description,
-                      })),
-                    },
-                  ]}
-                  disabled={busy}
-                  confirmed
-                  onchange={(val) => (acpMode = val)}
-                />
-              {/if}
-            </div>
           {:else if shell}
             <Button
               variant="quiet"
@@ -770,9 +723,9 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if !activeAcpAgent && (profiles?.length || models)}
+          {#if profiles?.length || models || acpAgents.length}
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
-              {#if profiles?.length}
+              {#if !activeAcpAgent && profiles?.length}
                 <Picker
                   class="min-w-0 shrink"
                   label="Profile"
@@ -784,25 +737,75 @@
                   onchange={(next) => void load(next)}
                 />
               {/if}
-              {#if models}
+              {#if models || acpAgents.length}
                 <ModelControl
-                  {models}
-                  {model}
-                  {effort}
-                  automatic
-                  disabled={busy || !!modelController}
-                  onmodel={(value) => {
-                    model = value;
-                    effort = "";
+                  providers={modelProviders}
+                  activeProvider={activeAcpAgent ? activeAcpAgent.id : "mekugi"}
+                  models={activeAcpAgent ? activeAcpCatalog.models : (models ?? [])}
+                  model={activeModelValue}
+                  effort={activeEffortValue}
+                  profile={activeAcpAgent ? activeModeLabel : undefined}
+                  automatic={!activeAcpAgent}
+                  disabled={busy || (!activeAcpAgent && !!modelController)}
+                  onprovider={(nextProvider) => selectBackend(nextProvider)}
+                  onmodel={(value, providerId) => {
+                    const target = providerId ?? (activeAcpAgent ? activeAcpAgent.id : "mekugi");
+                    if (target !== "mekugi") {
+                      if (activeAcpAgent?.id !== target) selectBackend(target);
+                      const cat = acpCatalogToModels(acpState?.agentConfigHints.get(target));
+                      if (cat.modelConfigId) {
+                        acpConfigs = { ...acpConfigs, [cat.modelConfigId]: value };
+                      }
+                    } else {
+                      if (activeAcpAgent) selectBackend("mekugi");
+                      model = value;
+                      effort = "";
+                    }
                   }}
-                  oneffort={(value) => (effort = value)}
-                />
+                  oneffort={(value) => {
+                    if (activeAcpAgent) {
+                      if (activeAcpCatalog.effortConfigId) {
+                        acpConfigs = { ...acpConfigs, [activeAcpCatalog.effortConfigId]: value };
+                      }
+                    } else {
+                      effort = value;
+                    }
+                  }}
+                >
+                  {#snippet extra()}
+                    {#if activeAcpAgent && activeAcpCatalog.modes.length}
+                      <Picker
+                        label="Mode"
+                        title="Session mode"
+                        value={activeModeValue}
+                        groups={[
+                          {
+                            choices: activeAcpCatalog.modes.map((m) => ({
+                              value: m.id,
+                              label: m.name,
+                              detail: m.description,
+                            })),
+                          },
+                        ]}
+                        disabled={busy}
+                        confirmed
+                        onchange={(val) => {
+                          if (activeAcpCatalog.modeConfigId) {
+                            acpConfigs = { ...acpConfigs, [activeAcpCatalog.modeConfigId]: val };
+                          } else {
+                            acpMode = val;
+                          }
+                        }}
+                      />
+                    {/if}
+                  {/snippet}
+                </ModelControl>
               {/if}
             </div>
-          {:else if !activeAcpAgent && connected && !loadError}
+          {:else if connected && !loadError}
             <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
           {/if}
-          {#if !activeAcpAgent && !models}<span class="flex-1 max-sm:hidden"></span>{/if}
+          {#if !models && !acpAgents.length}<span class="flex-1 max-sm:hidden"></span>{/if}
           {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
           <Button
             type="submit"

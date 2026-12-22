@@ -1,7 +1,6 @@
 <script lang="ts">
   import KeyboardFocus from "./lib/ui/KeyboardFocus.svelte";
   import { tick } from "svelte";
-  import AcpThreadView from "./lib/AcpThreadView.svelte";
   import { acp } from "./lib/acp.svelte";
   import type { InitialInput } from "./lib/attachments";
   import { hub, type Machine } from "./lib/hub.svelte";
@@ -193,12 +192,13 @@
         >{/if}
       {#if machine && view.acpAgent && view.acpSession}
         {#key `${machine.id}:${view.acpAgent}:${view.acpSession}`}
-          <AcpThreadView
+          <ThreadView
             {machine}
-            agentId={view.acpAgent}
-            sessionId={view.acpSession}
+            id={view.acpSession}
+            acpAgent={view.acpAgent}
             {sidebar}
             onsidebar={openSidebar}
+            oninitial={() => {}}
           />
         {/key}
       {:else if machine && thread}

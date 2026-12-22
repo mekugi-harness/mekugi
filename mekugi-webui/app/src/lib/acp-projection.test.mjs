@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
+  acpCatalogToModels,
   appendAcpUserMessage,
   applyAcpPermissionRequest,
   applyAcpPermissionResolved,
@@ -8,8 +9,10 @@ import {
   buildUnifiedDiffBlock,
   createAcpProjectionState,
   detectCodeModeCell,
+  extractThoughtFirstLine,
   finalizeAcpStreaming,
   parseAcpFigureSegments,
+  projectAcpToEntries,
 } from "./acp-projection.ts";
 import { AcpConnector, acpSubprotocol } from "./acp-transport.ts";
 import { EMPTY_SELECTION, parseSelection, selectionHash } from "./transport.ts";
@@ -188,6 +191,81 @@ test("applyAcpSessionUpdate projects thought, tool_call, tool_call_update, plan,
   const finalized = finalizeAcpStreaming(state);
   assert.equal(finalized.items[4].kind, "assistant");
   assert.equal(finalized.items[4].streaming, false);
+});
+
+test("projectAcpToEntries projects thoughts with first-line label, figures, code mode, and streaming finals", () => {
+  assert.equal(
+    extractThoughtFirstLine("\n  **Inspecting bridge**\nMore detail"),
+    "Inspecting bridge",
+  );
+
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check latency");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "First line summary\nSecond line details" },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    content: {
+      type: "text",
+      text: "Done.\n\n[Figure: Latency](mekugi:figure/fig_1)\n\nStreaming tail...",
+    },
+  });
+
+  const entries = projectAcpToEntries(
+    state,
+    { fig_1: { status: "ready", raw: '{"version":1,"type":"bar","title":"Latency","items":[]}' } },
+    "turn-1",
+  );
+  const reasoning = entries.find((e) => e.kind === "reasoning");
+  assert.ok(reasoning);
+  assert.equal(reasoning.values?.[0]?.label, "First line summary");
+  const figureEntry = entries.find((e) => e.kind === "figure");
+  assert.ok(figureEntry);
+  assert.ok(figureEntry.text?.includes('"title":"Latency"'));
+  const finalEntry = entries.findLast((e) => e.kind === "final");
+  assert.ok(finalEntry);
+  assert.equal(finalEntry.running, true);
+});
+
+test("acpCatalogToModels extracts structured models, efforts, and modes from configOptions", () => {
+  const view = acpCatalogToModels({
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "gemini-4-carbon",
+        options: [
+          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        currentValue: "high",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        currentValue: "default",
+        options: [{ value: "default", name: "Default" }],
+      },
+    ],
+  });
+  assert.equal(view.models.length, 2);
+  assert.equal(view.currentModel, "gemini-4-carbon");
+  assert.equal(view.currentEffort, "high");
+  assert.equal(view.modes.length, 1);
+  assert.equal(view.models[0].supportedReasoningEfforts?.length, 2);
 });
 
 test("detectCodeModeCell distinguishes Code Mode exec/wait calls from generic tools", () => {

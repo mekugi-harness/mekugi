@@ -89,6 +89,7 @@ type agentProcess struct {
 	agentInfo     jsontext.Value
 	agentCaps     jsontext.Value
 	authMethods   jsontext.Value
+	catalog       jsontext.Value
 	closed        bool
 }
 
@@ -131,7 +132,23 @@ func (a *agentProcess) snapshot() AgentInfo {
 		AgentInfo:         bytes.Clone(a.agentInfo),
 		AgentCapabilities: bytes.Clone(a.agentCaps),
 		AuthMethods:       bytes.Clone(a.authMethods),
+		Catalog:           bytes.Clone(a.catalog),
 	}
+}
+
+func (a *agentProcess) setCatalog(raw jsontext.Value) {
+	if len(raw) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.catalog = bytes.Clone(raw)
+}
+
+func (a *agentProcess) cachedCatalog() jsontext.Value {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return bytes.Clone(a.catalog)
 }
 
 // waitIfStarting waits briefly for an already-in-flight startup to finish.

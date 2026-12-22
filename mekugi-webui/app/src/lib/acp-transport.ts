@@ -30,6 +30,12 @@ export interface AcpAgentCapabilities {
   [key: string]: unknown;
 }
 
+export interface AcpAgentCatalog {
+  models?: AcpModelState;
+  modes?: AcpModeState;
+  configOptions?: AcpConfigOption[];
+}
+
 export interface AcpAgentInfo {
   id: string;
   label: string;
@@ -40,6 +46,7 @@ export interface AcpAgentInfo {
   agentInfo?: { name: string; version?: string };
   agentCapabilities?: AcpAgentCapabilities;
   authMethods?: unknown[];
+  catalog?: AcpAgentCatalog;
 }
 
 export interface AcpInitializeResult {
@@ -648,5 +655,17 @@ export class AcpConnector {
       if (error instanceof TransportError) throw error;
       throw new TransportError(acpUnreachable, "network");
     }
+  }
+
+  async fetchAgentCatalog(
+    agentId: string,
+    cwd?: string,
+    signal?: AbortSignal,
+  ): Promise<AcpAgentCatalog> {
+    return await this.request<AcpAgentCatalog>(
+      "bridge/agent/catalog",
+      cwd ? { agentId, cwd } : { agentId },
+      { signal },
+    );
   }
 }

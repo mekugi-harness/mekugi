@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect } from "storybook/test";
 import {
   appendAcpUserMessage,
   applyAcpPermissionRequest,
@@ -7,21 +7,7 @@ import {
   createAcpProjectionState,
   finalizeAcpStreaming,
 } from "../src/lib/acp-projection";
-import type { AcpAgentInfo } from "../src/lib/acp-transport";
 import AcpThreadFixture from "./AcpThreadFixture.svelte";
-
-const agyAgent: AcpAgentInfo = {
-  id: "agy",
-  label: "Antigravity",
-  kind: "agy",
-  ready: true,
-  defaultCwd: "/home/yusing/projects/mekugi",
-  agentInfo: { name: "agy", version: "1.6.1" },
-  agentCapabilities: {
-    loadSession: true,
-    promptCapabilities: { image: true },
-  },
-};
 
 const sampleFigureJson = JSON.stringify({
   version: 1,
@@ -93,13 +79,39 @@ function buildIdleProjection() {
         id: "model",
         name: "Model",
         category: "model",
-        currentValue: "gemini-3-pro",
+        currentValue: "gemini-4-carbon",
         options: [
-          { value: "gemini-3-pro", name: "Gemini 3 Pro" },
-          { value: "gemini-3-flash", name: "Gemini 3 Flash" },
+          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        currentValue: "high",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        currentValue: "default",
+        options: [
+          { value: "default", name: "Default" },
+          { value: "auto", name: "Auto" },
         ],
       },
     ],
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "usage_update",
+    used: 19655,
+    size: 1048576,
   });
   return finalizeAcpStreaming(state);
 }
@@ -168,30 +180,23 @@ type Story = StoryObj<typeof meta>;
 export const IdleWithCodeModeAndFigure: Story = {
   args: {
     fixture: {
-      agent: agyAgent,
+      agentLabel: "Antigravity",
+      agentKind: "agy",
       title: "ACP bridge latency audit",
       cwd: "/home/yusing/projects/mekugi",
       activeTurn: false,
-      turnUsage: {
-        inputTokens: 14200,
-        outputTokens: 1850,
-        cachedInputTokens: 9600,
-        costUsd: 0.04,
-        durationMs: 4200,
-      },
       projection: buildIdleProjection(),
       figures: {
         acp_lat_01: { status: "ready", raw: sampleFigureJson },
       },
-      onsend: fn(),
-      onconfig: fn(),
     },
   },
   async play({ canvas }) {
+    await expect(canvas.getByText("ACP Bridge Latency by Operation")).toBeVisible();
     await expect(
-      canvas.getByRole("group", { name: "ACP Bridge Latency by Operation" }),
+      canvas.getByRole("button", { name: /Model settings: Gemini 4 Carbon/ }),
     ).toBeVisible();
-    await expect(canvas.getByText("Exec")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: /Context usage: 2%/ })).toBeVisible();
   },
 };
 
@@ -199,20 +204,21 @@ export const ActiveWithPendingPermission: Story = {
   args: {
     sessionId: "sess-agy-02",
     fixture: {
-      agent: agyAgent,
+      agentLabel: "Antigravity",
+      agentKind: "agy",
       title: "Reload connector on arch-dev",
       cwd: "/home/yusing/projects/mekugi",
       activeTurn: true,
+      activeTurnId: "acp-turn-1",
+      turnStartedAt: Date.now() - 8000,
+      lastActivityAt: Date.now() - 1000,
       projection: buildActiveWithPermissionProjection(),
-      onrespond: fn(),
-      oncancel: fn(),
-      onsend: fn(),
     },
   },
   async play({ canvas }) {
     await expect(canvas.getByRole("button", { name: "Allow once" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Allow always" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Reject" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Stop turn" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Interrupt turn" })).toBeVisible();
   },
 };

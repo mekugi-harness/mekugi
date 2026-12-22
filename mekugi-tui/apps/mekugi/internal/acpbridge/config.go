@@ -56,6 +56,7 @@ type AgentInfo struct {
 	AgentInfo         jsontext.Value `json:"agentInfo,omitzero"`
 	AgentCapabilities jsontext.Value `json:"agentCapabilities,omitzero"`
 	AuthMethods       jsontext.Value `json:"authMethods,omitzero"`
+	Catalog           jsontext.Value `json:"catalog,omitzero"`
 }
 
 // LoadConfig reads a JSON ACP bridge configuration file from path.
@@ -80,8 +81,14 @@ func AgyDefaultConfig(defaultCwd string, mcpURL string, mcpToken string) AgentCo
 		"--include-default-customizations=false",
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if info, statErr := os.Stat(filepath.Join(home, ".agents", "agents", "mekugi.md")); statErr == nil && !info.IsDir() {
-			args = append(args, "--agent", "mekugi")
+		for _, candidate := range []string{
+			filepath.Join(home, ".gemini", "config", "agents", "mekugi.md"),
+			filepath.Join(home, ".agents", "agents", "mekugi.md"),
+		} {
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				args = append(args, "--agent", "mekugi")
+				break
+			}
 		}
 	}
 	var servers []MCPServerConfig

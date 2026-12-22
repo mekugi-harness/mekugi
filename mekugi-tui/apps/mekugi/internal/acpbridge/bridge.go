@@ -308,6 +308,8 @@ func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
 	switch msg.Method {
 	case "bridge/agents/list":
 		b.handleAgentsList(client, msg)
+	case "bridge/agent/catalog":
+		b.handleAgentCatalog(client, msg)
 	case "bridge/session/attach":
 		b.handleSessionAttach(client, msg)
 	case "bridge/session/detach":
@@ -343,6 +345,107 @@ func (b *Bridge) handleAgentsList(client *wsClient, msg rpcMessage) {
 		Agents []AgentInfo `json:"agents"`
 	}
 	b.sendResult(client, msg.ID, &agentsListResult{Agents: b.snapshotAgents()})
+}
+
+func extractCatalogFromSessionResult(raw jsontext.Value) jsontext.Value {
+	if len(raw) == 0 || raw.Kind() != '{' {
+		return nil
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	out := make(map[string]jsontext.Value)
+	for _, k := range []string{"models", "modes", "configOptions"} {
+		if v, ok := fields[k]; ok && len(v) > 0 && v.Kind() != 'n' {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil
+	}
+	return jsontext.Value(encoded)
+}
+
+func (b *Bridge) handleAgentCatalog(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID string `json:"agentId"`
+		Cwd     string `json:"cwd,omitempty"`
+		Refresh bool   `json:"refresh,omitempty"`
+	}
+	if len(msg.Params) > 0 {
+		_ = json.Unmarshal(msg.Params, &params)
+	}
+	agent, ok := b.agents[params.AgentID]
+	if !ok {
+		if len(msg.ID) > 0 {
+			b.sendError(client, msg.ID, -32602, fmt.Sprintf("unknown agentId %q", params.AgentID))
+		}
+		return
+	}
+	if !params.Refresh {
+		if cached := agent.cachedCatalog(); len(cached) > 0 {
+			if len(msg.ID) > 0 {
+				b.sendRawResult(client, msg.ID, cached)
+			}
+			return
+		}
+	}
+	proc, err := agent.ensureProcess(client.ctx, false)
+	if err != nil {
+		if len(msg.ID) > 0 {
+			b.sendError(client, msg.ID, -32000, fmt.Sprintf("agent %q unavailable: %v", agent.cfg.ID, err))
+		}
+		return
+	}
+	cwd := params.Cwd
+	if cwd == "" {
+		cwd = agent.cfg.DefaultCwd
+	}
+	if cwd == "" {
+		cwd = "/tmp"
+	}
+	newParams, err := json.Marshal(map[string]any{
+		"cwd":        cwd,
+		"mcpServers": []any{},
+	})
+	if err != nil {
+		if len(msg.ID) > 0 {
+			b.sendError(client, msg.ID, -32603, err.Error())
+		}
+		return
+	}
+	reply, err := proc.call(client.ctx, "session/new", jsontext.Value(newParams))
+	if err != nil {
+		if len(msg.ID) > 0 {
+			b.sendError(client, msg.ID, -32000, fmt.Sprintf("probe catalog: %v", err))
+		}
+		return
+	}
+	if reply.Error != nil {
+		if len(msg.ID) > 0 {
+			b.sendError(client, msg.ID, reply.Error.Code, reply.Error.Message)
+		}
+		return
+	}
+	if sid := extractSessionID(reply.Result, ""); sid != "" {
+		if closeParams, mErr := json.Marshal(map[string]any{"sessionId": sid}); mErr == nil {
+			_, _ = proc.call(proc.ctx, "session/close", jsontext.Value(closeParams))
+		}
+	}
+	catalog := extractCatalogFromSessionResult(reply.Result)
+	if len(catalog) > 0 {
+		agent.setCatalog(catalog)
+	} else {
+		catalog = jsontext.Value(`{}`)
+	}
+	if len(msg.ID) > 0 {
+		b.sendRawResult(client, msg.ID, catalog)
+	}
 }
 
 func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
@@ -584,6 +687,9 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	case "session/new", "session/load", "session/resume", "session/fork":
 		if sid := extractSessionID(reply.Result, sessionID); sid != "" {
 			b.subscribeClient(client, agentID, sid)
+		}
+		if catalog := extractCatalogFromSessionResult(reply.Result); len(catalog) > 0 {
+			agent.setCatalog(catalog)
 		}
 	case "session/close":
 		if sessionID != "" {
