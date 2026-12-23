@@ -44,11 +44,21 @@
     machine: Machine;
     onopened: (machine: string, initial: InitialInput) => void;
   } = $props();
-  // App keys NewThread by machine. Only the latest catalog may enable submission.
-  let profiles = $state.raw<ProfileSummary[]>();
-  let models = $state.raw<Model[]>();
+  // App keys NewThread by machine. Seed from the machine's cached catalog for
+  // instant revisit/profile switching, then revalidate in the background.
+  const owner = untrack(() => machine);
+  const savedDraft = owner.draft;
+  const cachedProfiles = owner.cachedProfiles;
+  const initialProfile = cachedProfiles
+    ? hub.selectProfile(cachedProfiles, savedDraft.profile)
+    : (savedDraft.profile ?? "");
+  const cachedModels = owner.cachedModels.get(initialProfile);
+  let profiles = $state.raw<ProfileSummary[] | undefined>(cachedProfiles);
+  let models = $state.raw<Model[] | undefined>(cachedModels?.models);
   let loadError = $state<string>();
   let modelController = $state.raw<AbortController>();
+  let loadingCatalog = $state(!cachedModels);
+  let catalogLoaded = false;
   const acpState = $derived(acp.forMachine(machine.id));
   const acpAgents = $derived(acpState?.readyAgents ?? []);
   let selectedBackend = $state<string>(
@@ -101,7 +111,12 @@
     return list;
   });
 
-  let model = $state(untrack(() => machine.draft.model) ?? "");
+  let model = $state(
+    savedDraft.model &&
+      (!cachedModels || cachedModels.models.some((c) => (c.id || c.model) === savedDraft.model))
+      ? savedDraft.model
+      : (cachedModels?.defaultModel ?? savedDraft.model ?? ""),
+  );
   let effort = $state(untrack(() => machine.draft.effort) ?? "");
   const activeModelValue = $derived(
     activeAcpAgent
@@ -141,14 +156,12 @@
     }
     return [...paths];
   });
-  const owner = untrack(() => machine);
-  const savedDraft = owner.draft;
   let selectedWorkspace = $state(savedDraft.workspace ?? untrack(() => view.workspace));
   const workspace = $derived(
     selectedWorkspace ?? activeAcpAgent?.defaultCwd ?? workspaces[0] ?? "",
   );
   const workspaceAdmitted = $derived(workspaces.includes(workspace));
-  let profile = $state(savedDraft.profile ?? "");
+  let profile = $state(initialProfile);
   let text = $state(savedDraft.text);
   let menu = $state<ReturnType<typeof CompletionMenu>>();
   let field = $state<ReturnType<typeof DraftField>>();
@@ -222,8 +235,10 @@
   // A new listing must not move an in-progress draft to another workspace.
   $effect(() => {
     if (selectedWorkspace === undefined && workspaces[0]) selectedWorkspace = workspaces[0];
-    if (owner.connection === "open" && !profiles && !modelController && !loadError)
+    if (owner.connection === "open" && !catalogLoaded && !modelController && !loadError) {
+      catalogLoaded = true;
       untrack(() => load());
+    }
   });
   function profileChoices(list: ProfileSummary[]) {
     const counts = new Map<string, number>();
@@ -246,28 +261,61 @@
     modelController = pending;
     loadError = undefined;
     error = undefined;
-    if (!profiles) {
-      const result = await hub.startProfiles(owner, savedDraft.profile, pending.signal);
+    const switching = next !== undefined;
+    if (switching && next !== profile) {
+      profile = next;
+      const cached = owner.cachedModels.get(next);
+      if (cached) {
+        models = cached.models;
+        model = cached.defaultModel;
+        effort = "";
+        loadingCatalog = false;
+      } else {
+        model = "";
+        effort = "";
+        loadingCatalog = true;
+      }
+    } else if (!models) {
+      loadingCatalog = true;
+    }
+    if (!switching) {
+      const preferred = profiles ? profile : savedDraft.profile;
+      const result = await hub.startProfiles(owner, preferred, pending.signal);
       if (pending.signal.aborted) return;
       if ("error" in result) {
-        loadError = result.error;
         modelController = undefined;
+        loadingCatalog = false;
+        if (!models) {
+          catalogLoaded = false;
+          loadError = result.error;
+        }
         return;
       }
       profiles = result.profiles;
-      next = result.profile;
-    }
-    if (next !== undefined && next !== profile) {
-      profile = next;
-      model = "";
-      effort = "";
+      if (result.profile !== profile) {
+        profile = result.profile;
+        const cached = owner.cachedModels.get(result.profile);
+        if (cached) {
+          models = cached.models;
+          model = cached.defaultModel;
+          effort = "";
+          loadingCatalog = false;
+        } else {
+          model = "";
+          effort = "";
+          loadingCatalog = true;
+        }
+      }
     }
     const result = await hub.startModels(owner, profile, pending.signal);
     if (pending.signal.aborted) return;
     modelController = undefined;
+    loadingCatalog = false;
     if ("error" in result) {
-      models = undefined;
-      loadError = result.error;
+      if (!models) {
+        catalogLoaded = false;
+        loadError = result.error;
+      }
       return;
     }
     models = result.models;
@@ -337,7 +385,7 @@
     }
     if (
       controller ||
-      modelController ||
+      loadingCatalog ||
       !models ||
       fileRequest ||
       !connected ||
@@ -472,7 +520,7 @@
       ? connected && !busy && !!workspace.trim() && (!!text.trim() || !!acpImages.length)
       : connected &&
           !busy &&
-          !modelController &&
+          !loadingCatalog &&
           !fileRequest &&
           !tray?.checkingPath() &&
           !!models &&
@@ -547,7 +595,7 @@
             }}
           />
         </div>
-        {#if models || activeAcpAgent}
+        {#if models || activeAcpAgent || (connected && workspaces.length > 0)}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
             class="min-w-0 shrink"
@@ -591,14 +639,12 @@
         presetSlots={activeAcpAgent ? undefined : presetSlots}
         acpMode={Boolean(activeAcpAgent)}
         acpCommands={activeAcpAgent ? [] : undefined}
-        acpSearchFiles={
-          activeAcpAgent
-            ? (query, signal) =>
-                acpState && workspace
-                  ? acpState.searchFiles(workspace, query, signal)
-                  : Promise.resolve([])
-            : undefined
-        }
+        acpSearchFiles={activeAcpAgent
+          ? (query, signal) =>
+              acpState && workspace
+                ? acpState.searchFiles(workspace, query, signal)
+                : Promise.resolve([])
+          : undefined}
         {workspace}
         models={activeAcpAgent ? undefined : models}
         effort={activeAcpAgent ? undefined : effort}
@@ -675,13 +721,11 @@
               tray?.add(files);
             }}
             disabled={busy}
-            placeholder={
-              shell
-                ? `Shell command on ${machine.label}`
-                : activeAcpAgent
-                  ? `Message ${activeAcpAgent.label}…`
-                  : "Message main…"
-            }
+            placeholder={shell
+              ? `Shell command on ${machine.label}`
+              : activeAcpAgent
+                ? `Message ${activeAcpAgent.label}…`
+                : "Message main…"}
           />
         </div>
         <InputGroup.Addon
@@ -770,7 +814,7 @@
                   effort={activeEffortValue}
                   profile={activeAcpAgent ? activeModeLabel : undefined}
                   automatic={!activeAcpAgent}
-                  disabled={busy || (!activeAcpAgent && !!modelController)}
+                  disabled={busy || (!activeAcpAgent && loadingCatalog)}
                   onprovider={(nextProvider) => selectBackend(nextProvider)}
                   onmodel={(value, providerId) => {
                     const target = providerId ?? (activeAcpAgent ? activeAcpAgent.id : "mekugi");
@@ -836,13 +880,11 @@
             variant="primary"
             shape="round"
             icon="send"
-            label={
-              shell
-                ? "Start thread and run shell command"
-                : activeAcpAgent
-                  ? `Start ${activeAcpAgent.label} session`
-                  : "Start thread"
-            }
+            label={shell
+              ? "Start thread and run shell command"
+              : activeAcpAgent
+                ? `Start ${activeAcpAgent.label} session`
+                : "Start thread"}
             size="lg"
             disabled={!ready}
           />

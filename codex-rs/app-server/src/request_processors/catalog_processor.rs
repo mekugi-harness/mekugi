@@ -216,13 +216,7 @@ impl CatalogRequestProcessor {
                 _ => (config, Some(manager)),
             }
         };
-        // Temporary catalogs must not replace the active provider's disk cache.
-        let models_manager = manager.unwrap_or_else(|| {
-            self.thread_manager.temporary_models_manager_for_config(
-                &config,
-                &codex_models_manager::manager::ModelCatalogSettings::default(),
-            )
-        });
+
         // Gate the same provider used by the catalog, including when its model cache is warm.
         // Resolving credentials may refresh them, but explicit host policy prevents browser login.
         if let Some(gateway) = codex_model_provider::create_model_provider(
@@ -259,7 +253,7 @@ impl CatalogRequestProcessor {
                 return Err(invalid_request(error.to_string()));
             }
         }
-        self.list_models(params, config, models_manager)
+        self.list_models(params, config, manager)
             .await
             .map(|response| Some(response.into()))
     }
@@ -332,7 +326,7 @@ impl CatalogRequestProcessor {
         &self,
         params: ModelListParams,
         config: Arc<Config>,
-        models_manager: codex_models_manager::manager::SharedModelsManager,
+        models_manager: Option<codex_models_manager::manager::SharedModelsManager>,
     ) -> Result<ModelListResponse, JSONRPCErrorError> {
         let ModelListParams {
             limit,
@@ -343,15 +337,22 @@ impl CatalogRequestProcessor {
             thread_id: _,
         } = params;
         let configured_profile_model = profile.as_ref().and_then(|_| config.model.clone());
-        let presets = self
-            .model_catalog
-            .list_models_from_snapshot(
-                config,
-                models_manager,
-                codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,
-            )
-            .await
-            .map_err(|err| config_load_error(&err))?;
+        let presets = match models_manager {
+            Some(models_manager) => self
+                .model_catalog
+                .list_models_from_snapshot(
+                    config,
+                    models_manager,
+                    codex_models_manager::manager::RefreshStrategy::OnlineIfUncached,
+                )
+                .await
+                .map_err(|err| config_load_error(&err))?,
+            None => self
+                .model_catalog
+                .list_models_for_temporary_config(config)
+                .await
+                .map_err(|err| config_load_error(&err))?,
+        };
         let mut models = supported_models(presets, include_hidden.unwrap_or(false));
         // An unlisted custom model must survive startup via the profile's own default.
         if let Some(profile_model) = configured_profile_model.as_deref() {

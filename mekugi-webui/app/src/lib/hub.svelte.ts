@@ -242,6 +242,8 @@ export class Machine {
     model?: string;
     effort?: string;
   }>({ text: "", items: [] });
+  cachedProfiles?: ProfileSummary[];
+  cachedModels = new Map<string, { models: Model[]; defaultModel: string }>();
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
@@ -608,6 +610,8 @@ export class Machine {
       },
       (info) => {
         this.info = info;
+        this.cachedProfiles = undefined;
+        this.cachedModels.clear();
         void this.#syncThreadsOnOpen();
         for (const listener of this.#openListeners) listener(info);
       },
@@ -1257,6 +1261,13 @@ class Hub {
     }
   }
 
+  selectProfile(profiles: ProfileSummary[], preferred: string | undefined): string {
+    const selected =
+      profiles.find((item) => (item.id ?? "") === preferred) ??
+      profiles.find((item) => item.isDefault);
+    return selected?.id ?? "";
+  }
+
   async startProfiles(
     machine: Machine,
     preferred: string | undefined,
@@ -1268,18 +1279,18 @@ class Hub {
         {},
         { signal },
       );
-      const selected =
-        profiles.find((item) => (item.id ?? "") === preferred) ??
-        profiles.find((item) => item.isDefault);
-      return { profiles, profile: selected?.id ?? "" };
+      machine.cachedProfiles = profiles;
+      return { profiles, profile: this.selectProfile(profiles, preferred) };
     } catch (error) {
       // Servers predating profile/list only have the default catalog.
       const rpc = error instanceof TransportError ? error.rpcError : undefined;
       if (
         rpc?.code === -32601 ||
         (rpc?.code === -32000 && rpc.data?.status === 403 && rpc.data.outcome === "not_admitted")
-      )
+      ) {
+        machine.cachedProfiles = [];
         return { profiles: [], profile: "" };
+      }
       return { error: errorText(error) };
     }
   }
@@ -1302,10 +1313,12 @@ class Hub {
       const visible = models.filter((m) => !m.hidden);
       const list = visible.length ? visible : models;
       const defaultEntry = list.find((m) => m.isDefault);
-      return {
+      const entry = {
         models: list,
         defaultModel: defaultEntry ? defaultEntry.id || defaultEntry.model : "",
       };
+      machine.cachedModels.set(profile, entry);
+      return entry;
     } catch (error) {
       return { error: errorText(error) };
     }

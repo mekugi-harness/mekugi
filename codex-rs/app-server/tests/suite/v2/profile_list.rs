@@ -469,3 +469,98 @@ requires_openai_auth = false
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn model_list_caches_profile_catalog_in_memory_and_respects_config_changes() -> Result<()> {
+    let server_a = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/v1/models"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "cached-model-a" }]
+        })))
+        .expect(1)
+        .mount(&server_a)
+        .await;
+
+    let server_b = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/v1/models"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "cached-model-b" }]
+        })))
+        .expect(1)
+        .mount(&server_b)
+        .await;
+
+    let codex_home = TempDir::new()?;
+    let write_profile = |uri: &str| {
+        std::fs::write(
+            codex_home.path().join("cached.config.toml"),
+            format!(
+                r#"model_provider = "cached"
+
+[model_providers.cached]
+name = "cached"
+base_url = "{uri}/v1"
+wire_api = "responses"
+"#
+            ),
+        )
+    };
+    write_profile(&server_a.uri())?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+
+    for _ in 0..2 {
+        let id = mcp
+            .send_list_models_request(ModelListParams {
+                profile: Some("cached".to_owned()),
+                include_hidden: Some(false),
+                ..Default::default()
+            })
+            .await?;
+        let resp: JSONRPCResponse = timeout(
+            DEFAULT_TIMEOUT,
+            mcp.read_stream_until_response_message(RequestId::Integer(id)),
+        )
+        .await??;
+        let models: ModelListResponse = serde_json::from_value(resp.result)?;
+        assert_eq!(
+            models
+                .data
+                .iter()
+                .map(|m| m.model.as_str())
+                .collect::<Vec<_>>(),
+            vec!["cached-model-a"]
+        );
+    }
+
+    // Updating the profile base_url invalidates the cached manager key and fetches from server_b.
+    write_profile(&server_b.uri())?;
+    let id = mcp
+        .send_list_models_request(ModelListParams {
+            profile: Some("cached".to_owned()),
+            include_hidden: Some(false),
+            ..Default::default()
+        })
+        .await?;
+    let resp: JSONRPCResponse = timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(id)),
+    )
+    .await??;
+    let models: ModelListResponse = serde_json::from_value(resp.result)?;
+    assert_eq!(
+        models
+            .data
+            .iter()
+            .map(|m| m.model.as_str())
+            .collect::<Vec<_>>(),
+        vec!["cached-model-b"]
+    );
+    Ok(())
+}

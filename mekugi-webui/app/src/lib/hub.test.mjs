@@ -900,6 +900,8 @@ test("New thread lists profiles, scopes model/list, and createSession forwards p
       "thread/start",
       { cwd: "/src", profile: "juniper", model: "sprout-standard" },
     ]);
+    assert.equal(machine.cachedProfiles?.length, 2);
+    assert.equal(machine.cachedModels.get("juniper")?.defaultModel, "sprout-standard");
     const restored = await owner.startProfiles(machine, "", signal);
     assert.equal(restored.profile, "");
     machine.request = async () => {

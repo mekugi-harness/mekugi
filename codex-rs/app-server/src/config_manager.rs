@@ -318,7 +318,7 @@ impl ConfigManager {
             .await?
             .config;
         let base_provider_id = base_config.model_provider_id.as_str();
-        let mut items = Vec::new();
+        let mut profile_names = Vec::new();
         let mut entries = tokio::fs::read_dir(self.codex_home()).await?;
         while let Some(entry) = entries.next_entry().await? {
             let Some(profile) = entry
@@ -329,17 +329,63 @@ impl ConfigManager {
             else {
                 continue;
             };
-            let Ok(config) = Box::pin(self.load_profile_config(profile.as_str())).await else {
-                // Config errors can contain private TOML values.
-                warn!(%profile, "skipping invalid profile");
-                continue;
-            };
-            items.push(ProfileSummary {
-                id: Some(profile.to_string()),
-                provider_id: config.model_provider_id,
-                base_url: config.model_provider.base_url.clone(),
-                is_default: false,
-            });
+            profile_names.push(profile);
+        }
+
+        let mut items = Vec::with_capacity(profile_names.len());
+        if !profile_names.is_empty() {
+            let policy_load = self.refresh_application_network_policy().await?;
+            let environment: HashMap<String, String> = std::env::vars_os()
+                .filter_map(|(key, value)| {
+                    Some((key.into_string().ok()?, value.into_string().ok()?))
+                })
+                .collect();
+            let loaded = futures::future::join_all(profile_names.into_iter().map(|profile| {
+                let environment = environment.clone();
+                let policy_load = &policy_load;
+                async move {
+                    let result = async {
+                        let family = self
+                            .resolve_family(
+                                Some(self.codex_home().to_path_buf()),
+                                Some(profile.clone()),
+                                environment,
+                                /*require_custom_provider*/ false,
+                                None,
+                            )
+                            .await?;
+                        let cli_overrides = family.flags.clone();
+                        self.load_with_validation_and_policy(
+                            &cli_overrides,
+                            None,
+                            ConfigOverrides {
+                                family: Some(family),
+                                ..Default::default()
+                            },
+                            /*fallback_cwd*/ None,
+                            policy_load,
+                            |_, _, _| Ok(()),
+                        )
+                        .await
+                    }
+                    .await;
+                    (profile, result)
+                }
+            }))
+            .await;
+            for (profile, result) in loaded {
+                let Ok(config) = result else {
+                    // Config errors can contain private TOML values.
+                    warn!(%profile, "skipping invalid profile");
+                    continue;
+                };
+                items.push(ProfileSummary {
+                    id: Some(profile.to_string()),
+                    provider_id: config.model_provider_id,
+                    base_url: config.model_provider.base_url.clone(),
+                    is_default: false,
+                });
+            }
         }
 
         items.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1032,8 +1078,33 @@ impl ConfigManager {
         &self,
         cli_overrides: &[(String, TomlValue)],
         request_overrides: Option<HashMap<String, serde_json::Value>>,
+        typesafe_overrides: ConfigOverrides,
+        fallback_cwd: Option<PathBuf>,
+        validate: impl FnOnce(
+            &codex_config::config_toml::ConfigToml,
+            &ConfigOverrides,
+            &ConfigLayerStack,
+        ) -> std::io::Result<()>,
+    ) -> std::io::Result<Config> {
+        let policy_load = self.refresh_application_network_policy().await?;
+        self.load_with_validation_and_policy(
+            cli_overrides,
+            request_overrides,
+            typesafe_overrides,
+            fallback_cwd,
+            &policy_load,
+            validate,
+        )
+        .await
+    }
+
+    async fn load_with_validation_and_policy(
+        &self,
+        cli_overrides: &[(String, TomlValue)],
+        request_overrides: Option<HashMap<String, serde_json::Value>>,
         mut typesafe_overrides: ConfigOverrides,
         fallback_cwd: Option<PathBuf>,
+        policy_load: &ApplicationPolicyLoad,
         validate: impl FnOnce(
             &codex_config::config_toml::ConfigToml,
             &ConfigOverrides,
@@ -1042,7 +1113,6 @@ impl ConfigManager {
     ) -> std::io::Result<Config> {
         let generation = self.user_config_reload().generation;
         let mcp_ema_cancellation = self.capture_mcp_ema_cancellation();
-        let policy_load = self.refresh_application_network_policy().await?;
         let mut request_overrides = request_overrides.unwrap_or_default();
         if let Some(value) = request_overrides.remove("bypass_hook_trust") {
             typesafe_overrides.bypass_hook_trust = Some(value.as_bool().ok_or_else(|| {
@@ -1092,7 +1162,7 @@ impl ConfigManager {
             .build_with_validation(validate)
             .await;
         let mut config = result?;
-        self.check_application_policy_load(&policy_load)?;
+        self.check_application_policy_load(policy_load)?;
         self.apply_network_policy(&mut config);
         self.apply_runtime_feature_enablement(&mut config);
         self.apply_process_settings(&mut config, generation);

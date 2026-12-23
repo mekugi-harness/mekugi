@@ -3,21 +3,171 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
 
+use chrono::DateTime;
+use chrono::Utc;
 use codex_config::ConfigLayerStack;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_features::Feature;
+use codex_features::RuntimeAuthMode;
+use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_models_manager::ModelCatalogOriginator;
 use codex_models_manager::ModelOrigin;
+use codex_models_manager::cache::ModelsCache;
+use codex_models_manager::cache::ModelsCacheEntry;
+use codex_models_manager::cache::ModelsCacheError;
+use codex_models_manager::cache::ModelsCacheFuture;
+use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::openai_models::ModelPreset;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use tokio::sync::Mutex;
 
 use crate::config_manager::ConfigManager;
 use crate::config_manager::StartupConfig;
+
+const TEMPORARY_CATALOG_TTL: Duration = Duration::from_secs(300);
+const EMPTY_REFRESH_COOLDOWN: Duration = Duration::from_secs(60);
+const MAX_TEMPORARY_CATALOGS: usize = 32;
+
+/// In-memory cache for profiled/temporary model catalogs so repeated `model/list`
+/// calls do not re-fetch remote `/models` endpoints or overwrite the default disk cache.
+#[derive(Debug)]
+struct MemoryModelsCache {
+    ttl: Duration,
+    entry: std::sync::Mutex<Option<ModelsCacheEntry>>,
+}
+
+impl MemoryModelsCache {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entry: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn is_fresh(&self, entry: &ModelsCacheEntry) -> bool {
+        if self.ttl.is_zero() || entry.fetched_at == DateTime::<Utc>::MIN_UTC {
+            return false;
+        }
+        let Ok(ttl_duration) = chrono::Duration::from_std(self.ttl) else {
+            return false;
+        };
+        Utc::now().signed_duration_since(entry.fetched_at) <= ttl_duration
+    }
+}
+
+impl ModelsCache for MemoryModelsCache {
+    fn for_originator(&self, _originator: ModelCatalogOriginator) -> Option<Arc<dyn ModelsCache>> {
+        Some(Arc::new(Self::new(self.ttl)))
+    }
+
+    fn load<'a>(
+        &'a self,
+        client_version: &'a str,
+    ) -> ModelsCacheFuture<'a, Result<Option<ModelsCacheEntry>, ModelsCacheError>> {
+        let entry = self
+            .entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .filter(|entry| {
+                entry.client_version.as_deref() == Some(client_version) && self.is_fresh(entry)
+            });
+        Box::pin(async move { Ok(entry) })
+    }
+
+    fn store<'a>(
+        &'a self,
+        entry: &'a ModelsCacheEntry,
+    ) -> ModelsCacheFuture<'a, Result<(), ModelsCacheError>> {
+        *self
+            .entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entry.clone());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn refresh_ttl<'a>(
+        &'a self,
+        client_version: &'a str,
+        identity: &'a str,
+        etag: &'a str,
+    ) -> ModelsCacheFuture<'a, Result<(), ModelsCacheError>> {
+        let mut guard = self
+            .entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = guard.as_mut()
+            && entry.client_version.as_deref() == Some(client_version)
+            && entry.identity.as_deref() == Some(identity)
+            && entry.etag.as_deref() == Some(etag)
+        {
+            entry.fetched_at = Utc::now();
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct TemporaryCatalogKey {
+    model_provider_id: String,
+    model_provider: ModelProviderInfo,
+    resolved_env_key: Option<String>,
+    resolved_env_headers: Vec<(String, Option<String>)>,
+    model_catalog: Option<ModelsResponse>,
+    api_key_model_discovery: bool,
+    runtime_auth_mode: RuntimeAuthMode,
+}
+
+impl TemporaryCatalogKey {
+    fn from_config(config: &Config) -> Self {
+        let mut model_provider = config.model_provider.clone();
+        // CallerEnvironment compares by Arc pointer identity; strip it from the key
+        // and compare the resolved provider credential env values instead.
+        let caller_env = model_provider.caller_environment.take();
+        let resolved_env_key = model_provider.env_key.as_deref().and_then(|key| {
+            codex_protocol::config_types::CallerEnvironment::lookup(caller_env.as_ref(), key)
+        });
+        let mut resolved_env_headers: Vec<(String, Option<String>)> = model_provider
+            .env_http_headers
+            .as_ref()
+            .into_iter()
+            .flatten()
+            .map(|(header, env_var)| {
+                (
+                    header.clone(),
+                    codex_protocol::config_types::CallerEnvironment::lookup(
+                        caller_env.as_ref(),
+                        env_var,
+                    ),
+                )
+            })
+            .collect();
+        resolved_env_headers.sort_by(|a, b| a.0.cmp(&b.0));
+        Self {
+            model_provider_id: config.model_provider_id.clone(),
+            model_provider,
+            resolved_env_key,
+            resolved_env_headers,
+            model_catalog: config.model_catalog.clone(),
+            api_key_model_discovery: config.features.enabled(Feature::ApiKeyModelDiscovery),
+            runtime_auth_mode: config.runtime_auth_mode,
+        }
+    }
+}
+
+struct CachedTemporaryCatalog {
+    key: TemporaryCatalogKey,
+    models_manager: SharedModelsManager,
+    empty_refresh_cooldown_until: Option<Instant>,
+}
 
 /// Refreshes catalog routing without changing the routes retained by existing threads.
 pub(crate) struct ModelCatalog {
@@ -25,6 +175,7 @@ pub(crate) struct ModelCatalog {
     thread_manager: Arc<ThreadManager>,
     startup_cwd: Option<PathBuf>,
     state: Mutex<CatalogState>,
+    temporary_catalogs: Mutex<Vec<CachedTemporaryCatalog>>,
 }
 
 struct CatalogState {
@@ -50,6 +201,7 @@ impl ModelCatalog {
                 config,
                 models_manager,
             }),
+            temporary_catalogs: Mutex::new(Vec::new()),
         }
     }
 
@@ -66,13 +218,78 @@ impl ModelCatalog {
     /// Reloads catalog configuration on the next read.
     pub(crate) async fn invalidate(&self) {
         self.state.lock().await.needs_reload = true;
+        self.temporary_catalogs.lock().await.clear();
     }
 
     pub(crate) async fn invalidate_if_current_provider(&self, provider_id: &str) {
-        let mut state = self.state.lock().await;
-        if state.config.model_provider_id == provider_id {
-            state.needs_reload = true;
+        {
+            let mut state = self.state.lock().await;
+            if state.config.model_provider_id == provider_id {
+                state.needs_reload = true;
+            }
         }
+        self.temporary_catalogs
+            .lock()
+            .await
+            .retain(|entry| entry.key.model_provider_id != provider_id);
+    }
+
+    /// Lists models for a profiled or non-default provider config using an in-memory cached
+    /// temporary manager so repeated requests reuse fresh snapshots without touching disk cache.
+    pub(crate) async fn list_models_for_temporary_config(
+        &self,
+        config: Arc<Config>,
+    ) -> std::io::Result<Vec<ModelPreset>> {
+        let key = TemporaryCatalogKey::from_config(&config);
+        let (models_manager, in_cooldown) = {
+            let mut cache = self.temporary_catalogs.lock().await;
+            if let Some(pos) = cache.iter().position(|entry| entry.key == key) {
+                let entry = cache.remove(pos);
+                let in_cooldown = entry
+                    .empty_refresh_cooldown_until
+                    .is_some_and(|until| Instant::now() < until);
+                let manager = Arc::clone(&entry.models_manager);
+                cache.push(entry);
+                (manager, in_cooldown)
+            } else {
+                let mut settings = ModelCatalogSettings::with_cache(Arc::new(
+                    MemoryModelsCache::new(TEMPORARY_CATALOG_TTL),
+                ));
+                settings.api_key_model_discovery_default = key.api_key_model_discovery;
+                let manager = self
+                    .thread_manager
+                    .temporary_models_manager_for_config(&config, &settings);
+                if cache.len() >= MAX_TEMPORARY_CATALOGS {
+                    cache.remove(0);
+                }
+                cache.push(CachedTemporaryCatalog {
+                    key: key.clone(),
+                    models_manager: Arc::clone(&manager),
+                    empty_refresh_cooldown_until: None,
+                });
+                (manager, false)
+            }
+        };
+
+        let refresh_strategy = if in_cooldown {
+            RefreshStrategy::InMemory
+        } else {
+            RefreshStrategy::OnlineIfUncached
+        };
+        let presets = self
+            .list_models_from_snapshot(config, models_manager, refresh_strategy)
+            .await?;
+
+        if refresh_strategy == RefreshStrategy::OnlineIfUncached {
+            let cooldown = presets
+                .is_empty()
+                .then(|| Instant::now() + EMPTY_REFRESH_COOLDOWN);
+            let mut cache = self.temporary_catalogs.lock().await;
+            if let Some(entry) = cache.iter_mut().find(|entry| entry.key == key) {
+                entry.empty_refresh_cooldown_until = cooldown;
+            }
+        }
+        Ok(presets)
     }
 
     #[expect(
