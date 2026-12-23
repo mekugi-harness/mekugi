@@ -249,7 +249,9 @@ fn ensure_no_external_references(
 async fn scan_reference_index(
     store: &LocalThreadStore,
 ) -> ThreadStoreResult<RolloutReferenceIndex> {
-    RolloutReferenceIndex::scan(store.config.codex_home.as_path())
+    store
+        .rollout_reference_cache
+        .scan(store.config.codex_home.as_path())
         .await
         .map_err(|err| ThreadStoreError::Internal {
             message: format!("failed to scan fork history references: {err}"),

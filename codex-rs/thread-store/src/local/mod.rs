@@ -53,6 +53,7 @@ use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutRecorder;
+use codex_rollout::RolloutReferenceIndexCache;
 use codex_rollout::StateDbHandle;
 use codex_rollout::WriterLockCoordinator;
 use codex_state::SqliteConfig;
@@ -161,6 +162,7 @@ pub struct LocalThreadStore {
     pending_thread_metadata: pending_thread_metadata::PendingThreadMetadataRegistry,
     live_writer_locks: Arc<LiveWriterLocks>,
     writer_lock_coordinator: Arc<WriterLockCoordinator>,
+    rollout_reference_cache: Arc<RolloutReferenceIndexCache>,
     state_db: Option<StateDbHandle>,
     thread_history_db: Arc<OnceCell<sqlx::SqlitePool>>,
     /// Queue local history writers before they take a pool connection so readers
@@ -300,6 +302,7 @@ impl LocalThreadStore {
                 pending_thread_metadata::PendingThreadMetadataRegistry::default(),
             live_writer_locks: Arc::new(LiveWriterLocks::default()),
             writer_lock_coordinator,
+            rollout_reference_cache: Arc::new(RolloutReferenceIndexCache::default()),
             state_db,
             thread_history_db: Arc::new(OnceCell::new()),
             thread_history_writer: Arc::new(Semaphore::new(/* permits */ 1)),

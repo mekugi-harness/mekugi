@@ -9,6 +9,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::RolloutReferenceIndex;
+use super::RolloutReferenceIndexCache;
 
 #[tokio::test]
 async fn scans_active_archived_and_compressed_history_bases() -> anyhow::Result<()> {
@@ -317,6 +318,52 @@ async fn self_history_base_does_not_count_as_reference() -> anyhow::Result<()> {
 
     assert_eq!(index.history_base(thread_id), Some(&history_base));
     assert_eq!(index.reference_count(thread_id), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reference_index_cache_tracks_added_modified_and_removed_rollouts() -> anyhow::Result<()> {
+    let home = TempDir::new()?;
+    let cache = RolloutReferenceIndexCache::default();
+    let source_a = thread_id(Uuid::from_u128(70))?;
+    let source_b = thread_id(Uuid::from_u128(71))?;
+    let child_uuid = Uuid::from_u128(72);
+    let child_id = thread_id(child_uuid)?;
+    let child_path = active_rollout_path(home.path(), child_uuid);
+
+    write_rollout(
+        child_path.clone(),
+        child_id,
+        Some(history_position(source_a)),
+    )?;
+    let first = cache.scan(home.path()).await?;
+    assert_eq!(first.reference_count(source_a), 1);
+    assert_eq!(first.reference_count(source_b), 0);
+
+    // Warm hit returns the same references.
+    let second = cache.scan(home.path()).await?;
+    assert_eq!(second.reference_count(source_a), 1);
+    assert_eq!(second.reference_count(source_b), 0);
+
+    // Modifying the file invalidates its cache entry.
+    write_rollout(
+        child_path.clone(),
+        child_id,
+        Some(HistoryPosition {
+            thread_id: source_b,
+            end_ordinal_exclusive: 42,
+            end_byte_offset: 12345,
+        }),
+    )?;
+    let third = cache.scan(home.path()).await?;
+    assert_eq!(third.reference_count(source_a), 0);
+    assert_eq!(third.reference_count(source_b), 1);
+
+    // Removing the file drops its cached reference.
+    fs::remove_file(&child_path)?;
+    let fourth = cache.scan(home.path()).await?;
+    assert_eq!(fourth.reference_count(source_a), 0);
+    assert_eq!(fourth.reference_count(source_b), 0);
     Ok(())
 }
 

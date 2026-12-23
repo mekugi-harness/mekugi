@@ -159,6 +159,7 @@ pub use recorder::thread_item_from_state_metadata;
 pub use reverse_jsonl_scanner::ReverseJsonlScanner;
 pub use reverse_jsonl_scanner::ScanOutcome;
 pub use rollout_reference_index::RolloutReferenceIndex;
+pub use rollout_reference_index::RolloutReferenceIndexCache;
 pub use search::RolloutSearchCandidate;
 pub use search::RolloutSearchMatches;
 pub use search::RolloutSnippetMatcher;
