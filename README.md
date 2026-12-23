@@ -43,6 +43,10 @@ Captured from synthetic sessions across the terminal and browser clients.
   reset at phase boundaries or task switches before the window fills, keeping
   verbatim prior user turns and in-flight work intact. Near a hard limit, Mekugi
   grants a checkpoint step while old history is still readable.
+- **Visual context inspection (`/context`).** Inspect live context-window usage
+  as a proportional category grid with auto-compact headroom and itemized skill,
+  MCP server, and attached source totals in both the terminal and browser, backed
+  by a live context usage meter tracking tokens, elapsed work time, and cost.
 - **Workspace facts up front.** Sessions start with an observed OS and Git
   snapshot and mark attached files and skills as reusable, cutting warm-up turns.
 - **Automatic deduplication & prompt spilling.** Repeated outputs become compact
@@ -204,6 +208,7 @@ Closing the UI leaves threads running. See
 | Inspect or stop a running command | `/ps` |
 | Pause at prompts while away | `/away` |
 | Ask a side question / run a one-off task | `/btw`, `/oneoff` |
+| Inspect context window breakdown | `/context` |
 | Compact, fork, or rewind | `/compact`, `/fork`, `/rewind` |
 | Show all shortcuts | `?` in an empty draft |
 
