@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=7e2fce400009c687):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=e49e490051621b19
+  tools (5; hash=bb16075f531e8d99):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=2b2483e6ae728a70
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn; creator) --
@@ -39,23 +39,21 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Ask the user: First task owner?
 -- request 2 (turn; creator) --
-07:function_call/mcp__shared.echo:{"message":"First task owner?"}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__shared.echo:{"message":"First task owner?"}
+07:function_call_output:Wall time: <DURATION> seconds
     Output: | Mira
 
 ## Window 2 (after request 2: input diverged at item 02)
 Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
-  tools (5; hash=bacadb9715ec845f):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=7b227f4492bbf7d3
+  tools (5; hash=0830c369046bf327):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=7ce24b6196b9fc78
 -- request 3 (turn; joiner) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -74,14 +72,12 @@ Settings: relative to window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Ask the user: Second task owner?
 -- request 4 (turn; joiner) --
-07:function_call/mcp__shared.echo_tool:{"message":"Second task owner?"}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__shared.echo_tool:{"message":"Second task owner?"}
+07:function_call_output:Wall time: <DURATION> seconds
     Output: | Sora

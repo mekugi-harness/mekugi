@@ -23,20 +23,18 @@ Scenario: A nonterminal answer continues sampling; its phase survives an ordinar
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Give me both results.
 -- request 2 (turn) --
-07:message/assistant:
+06:message/assistant:
     The first result is ready.
 -- request 3 (turn) --
-08:message/assistant:
+07:message/assistant:
     Checking the remaining result.
-09:message/assistant:
+08:message/assistant:
     The second result is ready.
-10:message/user:
+09:message/user:
     Summarize the results.

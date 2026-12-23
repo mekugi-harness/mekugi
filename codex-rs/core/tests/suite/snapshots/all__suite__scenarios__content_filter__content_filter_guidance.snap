@@ -23,22 +23,20 @@ Scenario: Repeated content-filter blocks append catalog guidance and retain deli
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Help me with this topic.
 -- request 2 (turn) --
-07:message/assistant:
+06:message/assistant:
     I can help with this topic.
-08:message/developer:
+07:message/developer:
     <content_filter_guidance>
     Your previous response was blocked. Offer a permitted alternative.
     </content_filter_guidance>
 -- request 3 (turn) --
-09:message/developer:
+08:message/developer:
     <content_filter_guidance>
     Your previous response was blocked. Offer a permitted alternative.
     </content_filter_guidance>

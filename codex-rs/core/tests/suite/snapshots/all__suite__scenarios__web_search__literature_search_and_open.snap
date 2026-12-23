@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (4; hash=bcccb8d8a8848019):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=96d3314c525c2f16
+  tools (4; hash=18e6edb73f6a804b):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=ff105aa7232388d5
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
 -- request 1 (turn) --
 00:message/developer:
@@ -38,22 +38,20 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Find the FlashAttention-2 paper and open it to check the reported speedup.
 -- request 2 (turn) --
-07:custom_tool_call/exec:text(await tools.web__run({"literature_search_query":[{"domains":["arxiv.org"],"q":"FlashAttention-2"}]}));
-08:custom_tool_call_output:Script completed
+06:custom_tool_call/exec:text(await tools.web__run({"literature_search_query":[{"domains":["arxiv.org"],"q":"FlashAttention-2"}]}));
+07:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | [turn0academia0] FlashAttention-2 by Tri Dao
 -- request 3 (turn) --
-09:custom_tool_call/exec:text(await tools.web__run({"open":[{"ref_id":"turn0academia0"}]}));
-10:custom_tool_call_output:Script completed
+08:custom_tool_call/exec:text(await tools.web__run({"open":[{"ref_id":"turn0academia0"}]}));
+09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | FlashAttention-2 reports a 2x speedup over FlashAttention.

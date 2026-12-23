@@ -23,24 +23,22 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Run the command.
 -- request 2 (turn) --
-07:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
-08:function_call_output:Managed command policy requires a one-time human approval.
+06:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
+07:function_call_output:Managed command policy requires a one-time human approval.
 -- request 3 (turn) --
-09:message/assistant:
+08:message/assistant:
     Done.
-10:message/user:
+09:message/user:
     Run the command.
 -- request 4 (turn) --
-11:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
-12:function_call_output:Chunk ID: <CHUNK_ID>
+10:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
+11:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: <TOKEN_COUNT>
@@ -48,13 +46,13 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
     checkpoint-ok
 
 -- request 5 (turn) --
-13:message/assistant:
+12:message/assistant:
     Done.
-14:message/user:
+13:message/user:
     Run the command.
 -- request 6 (turn) --
-15:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
-16:function_call_output:Chunk ID: <CHUNK_ID>
+14:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false}
+15:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: <TOKEN_COUNT>

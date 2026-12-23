@@ -6,8 +6,8 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=bd2251189c999399):
+        - namespace/functions; hash=73b661e8be6c1abd
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -29,17 +29,15 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Collect each completed result, including failures, using the settlement helpers.
 -- request 2 (turn) --
-08:custom_tool_call/exec:for await (const result of as_settled([Promise.resolve("ready")])) text(result);
+07:custom_tool_call/exec:for await (const result of as_settled([Promise.resolve("ready")])) text(result);
     await stream_settled(new Map([["failed", Promise.reject("unavailable")], ["completed", "done"]]), text);
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | {"index":0,"status":"fulfilled","value":"ready"} | {"index":"failed","status":"rejected","reason":"unavailable"} | {"index":"completed","status":"fulfilled","value":"done"}

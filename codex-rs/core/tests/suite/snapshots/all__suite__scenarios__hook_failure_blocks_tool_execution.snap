@@ -23,13 +23,11 @@ Scenario: A required PreToolUse check fails; onFailure:block rejects the tool ca
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     call the echo tool
 -- request 2 (turn) --
-07:function_call/mcp__rmcp.echo:{"message":"hook e2e ping"}
-08:function_call_output:Tool call blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Tool: mcp__rmcp__echo
+06:function_call/mcp__rmcp.echo:{"message":"hook e2e ping"}
+07:function_call_output:Tool call blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Tool: mcp__rmcp__echo

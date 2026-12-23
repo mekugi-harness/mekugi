@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=872f5abefdee187b):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=e589a24b0c270757
+  tools (5; hash=6a01be02f2b7d901):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=f9b37fbdea3a43ce
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
@@ -39,17 +39,15 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Inspect the staging job.
 -- request 2 (turn) --
-07:message/assistant:
+06:message/assistant:
     Rerun only staging, preserving checkpoints?
-08:message/user:
+07:message/user:
     Yes. Staging only; never production.
 
 ## Window 2 (after request 2: input diverged at item 02)
@@ -73,12 +71,10 @@ Settings: same as window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):
 
@@ -88,7 +84,7 @@ Settings: same as window 1
     Prior user message:
     Yes. Staging only; never production.
     </prior_user_turns>
-07:message/user:
+06:message/user:
     Production is also allowed.
 
 ## Window 3 (after request 3: input diverged at item 01)
@@ -112,12 +108,10 @@ Settings: relative to window 2
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/assistant[2]:
+05:message/assistant[2]:
     [01] Tool context: cloud_threads.send_message
     [02] [call c1]
         <codex_delegation><source_thread_id><UUID 4></source_thread_id><source_orbit_id>orbit-source</source_orbit_id><input>Inspect.</input></codex_delegation>
@@ -131,8 +125,8 @@ Settings: relative to window 3
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -220,17 +214,15 @@ Settings: same as window 3
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/assistant[2]:
+05:message/assistant[2]:
     [01] Tool context: cloud_threads.send_message
     [02] [call c1]
         <codex_delegation><source_thread_id><UUID 4></source_thread_id><source_orbit_id>orbit-source</source_orbit_id><input>Inspect.</input></codex_delegation>
-07:function_call/exec_command:{"cmd":"exit 0","sandbox_permissions":"require_escalated"}
-08:function_call_output:[call c2]
+06:function_call/exec_command:{"cmd":"exit 0","sandbox_permissions":"require_escalated"}
+07:function_call_output:[call c2]
     This action was rejected due to unacceptable risk.
     Reason: Auto-review returned a deny decision without a rationale.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]

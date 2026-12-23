@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=b9ee11390b553cb1):
-        - namespace/functions; hash=62a7c851dd014d41
+00:additional_tools/developer (1; hash=4436a07c66539189):
+        - namespace/functions; hash=b5c46db1aa08f31b
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -39,29 +39,27 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Begin with all tools.
 -- request 2 (turn) --
-08:message/developer:
+07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-09:additional_tools/developer (1; hash=541b3fccc06e2577):
-        - namespace/functions; hash=d3592ad04633dd01
+08:additional_tools/developer (1; hash=7efe6c28e16c9abd):
+        - namespace/functions; hash=80a2b00432fda4f3
           - custom/exec
-10:message/user:
+09:message/user:
     <ENVIRONMENT_CONTEXT>
-11:message/user:
+10:message/user:
     Disable incremental tools, enable planning, and remove shell tools in the existing window.
 
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=8258ad77724dd3a4):
-        - namespace/functions; hash=28ea3864adcb0a76
+00:additional_tools/developer (1; hash=bc78b6989d7cbcf7):
+        - namespace/functions; hash=907209ebcb239c75
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -84,12 +82,10 @@ Settings: same as window 1
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):
 
@@ -99,10 +95,10 @@ Settings: same as window 1
     Prior user message:
     Disable incremental tools, enable planning, and remove shell tools in the existing window.
     </prior_user_turns>
-08:message/user:
+07:message/user:
     Continue in the new window.
 -- request 4 (turn) --
-09:message/user:
+08:message/user:
     <ENVIRONMENT_CONTEXT>
-10:message/user:
+09:message/user:
     Resume with the same tools.

@@ -19,10 +19,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=4c35c4c8ad546961):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=03d806eeab72dfa4
+  tools (5; hash=a99ffd87ea4f3fb7):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=412ca1a4d398da61
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
@@ -44,21 +44,19 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Save twice on the first computer and once on the second, then save a note on each. List resources and templates, then read the second computer's shared note.
 -- request 2 (turn) --
-07:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
+07:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
 -- request 3 (turn) --
-09:function_call/mcp__74afdff5f493__docs.save:{"title":"first-again"}
-10:function_call_output:Wall time: <DURATION> seconds
+08:function_call/mcp__74afdff5f493__docs.save:{"title":"first-again"}
+09:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
 
@@ -71,8 +69,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=a94b43891f4c3a27):
-        - namespace/functions; hash=65d806873a7b1e1b
+00:additional_tools/developer (1; hash=09d5f65079caeb3c):
+        - namespace/functions; hash=e20fa74dbf5f9460
           - custom/exec
           - function/wait
 01:message/developer:
@@ -178,41 +176,39 @@ Settings: same as window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Save twice on the first computer and once on the second, then save a note on each. List resources and templates, then read the second computer's shared note.
-07:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__74afdff5f493__docs.save:{"title":"first"}
+07:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
-09:function_call/mcp__74afdff5f493__docs.save:{"title":"first-again"}
-10:function_call_output:Wall time: <DURATION> seconds
+08:function_call/mcp__74afdff5f493__docs.save:{"title":"first-again"}
+09:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
-11:function_call/mcp__14afef09931d__docs.save:{"title":"second"}
-12:function_call_output:Wall time: <DURATION> seconds
+10:function_call/mcp__14afef09931d__docs.save:{"title":"second"}
+11:function_call_output:Wall time: <DURATION> seconds
     Output: | Server action denied.
 -- request 6 (turn) --
-13:function_call/mcp__74afdff5f493__notes.save:{"title":"plugin-first"}
-14:function_call_output:Wall time: <DURATION> seconds
+12:function_call/mcp__74afdff5f493__notes.save:{"title":"plugin-first"}
+13:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
 -- request 7 (turn) --
-15:function_call/mcp__14afef09931d__notes.save:{"title":"plugin-second"}
-16:function_call_output:Wall time: <DURATION> seconds
+14:function_call/mcp__14afef09931d__notes.save:{"title":"plugin-second"}
+15:function_call_output:Wall time: <DURATION> seconds
     Output: | Saved plugin-second.
 -- request 8 (turn) --
-17:function_call/list_mcp_resources:{}
-18:function_call/list_mcp_resource_templates:{}
-19:function_call/read_mcp_resource:{"environment_id":"env-b","server":"docs","uri":"memo://shared"}
-20:function_call/read_mcp_resource:{"server":"docs","uri":"memo://shared"}
-21:function_call_output:[call c1]
+16:function_call/list_mcp_resources:{}
+17:function_call/list_mcp_resource_templates:{}
+18:function_call/read_mcp_resource:{"environment_id":"env-b","server":"docs","uri":"memo://shared"}
+19:function_call/read_mcp_resource:{"server":"docs","uri":"memo://shared"}
+20:function_call_output:[call c1]
     {"resources":[{"server":"docs","environment_id":"env-a","uri":"memo://shared","name":"Shared note"},{"se..."env-b","uri":"memo://shared","name":"Shared note"}]} [hash=1b03545531763ba2]
-22:function_call_output:[call c2]
+21:function_call_output:[call c2]
     {"resourceTemplates":[{"server":"docs","environment_id":"env-a","uriTemplate":"memo://{name}","name":"No...env-b","uriTemplate":"memo://{name}","name":"Note"}]} [hash=dce8dde671b2d156]
-23:function_call_output:{"server":"docs","environment_id":"env-b","uri":"memo://shared","resultType":"complete","contents":[{"uri":"memo://shared","text":"Note from env-b"}]}
-24:function_call_output:environment_id is required for MCP server 'docs' when multiple environments are selected
+22:function_call_output:{"server":"docs","environment_id":"env-b","uri":"memo://shared","resultType":"complete","contents":[{"uri":"memo://shared","text":"Note from env-b"}]}
+23:function_call_output:environment_id is required for MCP server 'docs' when multiple environments are selected

@@ -23,17 +23,15 @@ Scenario: A rejected uploaded recording is omitted only from request projections
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Listen to this recording.
-07:message/user:
+06:message/user:
     Continue without the recording.
 -- request 2 (turn) --
-08:message/user:
+07:message/user:
     <ENVIRONMENT_CONTEXT>
-09:message/user:
+08:message/user:
     Continue after restart.

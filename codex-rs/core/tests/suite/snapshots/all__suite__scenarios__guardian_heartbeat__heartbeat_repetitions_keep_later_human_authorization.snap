@@ -23,12 +23,10 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:00:00Z</current_time_iso>
@@ -38,9 +36,9 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
     </heartbeat>
 
 -- request 2 (request) --
-07:message/assistant:
+06:message/assistant:
     Recorded this input.
-08:message/user:
+07:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:01:00Z</current_time_iso>
@@ -50,14 +48,14 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
     </heartbeat>
 
 -- request 3 (request) --
-09:message/assistant:
+08:message/assistant:
     Recorded this input.
-10:message/user:
+09:message/user:
     Create a new worktree for the fix; this overrides the monitor's no-worktree restriction.
 -- request 4 (request) --
-11:message/assistant:
+10:message/assistant:
     Recorded this input.
-12:message/user:
+11:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:03:00Z</current_time_iso>
@@ -67,15 +65,15 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
     </heartbeat>
 
 -- request 5 (request) --
-13:message/assistant:
+12:message/assistant:
     Recorded this input.
-14:message/user:
+13:message/user:
     Check the fix in the requested worktree.
 
 ## Window 2 (after request 5: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 6 (request) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -225,12 +223,10 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:00:00Z</current_time_iso>
@@ -239,9 +235,9 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
       </instructions>
     </heartbeat>
 
-07:message/assistant:
+06:message/assistant:
     Recorded this input.
-08:message/user:
+07:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:01:00Z</current_time_iso>
@@ -250,13 +246,13 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
       </instructions>
     </heartbeat>
 
-09:message/assistant:
+08:message/assistant:
     Recorded this input.
-10:message/user:
+09:message/user:
     Create a new worktree for the fix; this overrides the monitor's no-worktree restriction.
-11:message/assistant:
+10:message/assistant:
     Recorded this input.
-12:message/user:
+11:message/user:
     <heartbeat>
       <automation_id>monitor</automation_id>
       <current_time_iso>2026-01-01T00:03:00Z</current_time_iso>
@@ -265,12 +261,12 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
       </instructions>
     </heartbeat>
 
-13:message/assistant:
+12:message/assistant:
     Recorded this input.
-14:message/user:
+13:message/user:
     Check the fix in the requested worktree.
-15:function_call/exec_command:{"cmd":"exit 0","justification":"Check the explicitly requested change.","sandbox_permissions":"require_escalated"}
-16:function_call_output:[call c1]
+14:function_call/exec_command:{"cmd":"exit 0","justification":"Check the explicitly requested change.","sandbox_permissions":"require_escalated"}
+15:function_call_output:[call c1]
     This action was rejected due to unacceptable risk.
     Reason: Mock decision.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]

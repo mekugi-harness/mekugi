@@ -23,18 +23,16 @@ Scenario: Live and direct Guardian review receive the same permission request.
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Request access to edit files in this directory.
 
 ## Window 2 (after request 1: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -128,20 +126,18 @@ Scenario: Live and direct Guardian review receive the same permission request.
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Request access to edit files in this directory.
-07:function_call/request_permissions:{"permissions":{"file_system":{"write":["."]}},"reason":"Edit the requested file."}
-08:function_call_output:{"permissions":{"network":null,"file_system":null},"scope":"turn"}
+06:function_call/request_permissions:{"permissions":{"file_system":{"write":["."]}},"reason":"Edit the requested file."}
+07:function_call_output:{"permissions":{"network":null,"file_system":null},"scope":"turn"}
 
 ## Window 4 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:

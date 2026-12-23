@@ -6,8 +6,8 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=dc0f03936bf7f623):
-        - namespace/functions; hash=6d14ea3b7481e117
+00:additional_tools/developer (1; hash=d956e902dfbc8446):
+        - namespace/functions; hash=94765cbbd521acea
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -29,36 +29,34 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Run spawn_agent for the API migration.
 -- request 2 (turn) --
-08:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check who owns the API migration.","task_name":"worker"}
-09:function_call_output:{"task_name":"/root/worker"}
+07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check who owns the API migration.","task_name":"worker"}
+08:function_call_output:{"task_name":"/root/worker"}
 -- request 3 (turn) --
-10:message/user:
+09:message/user:
     Run send_message for the API migration.
 -- request 4 (turn) --
-11:function_call/collaboration.send_message:{"message":"Use the new API for the migration.","target":"/root/worker"}
-12:function_call_output:
-13:agent_message
+10:function_call/collaboration.send_message:{"message":"Use the new API for the migration.","target":"/root/worker"}
+11:function_call_output:
+12:agent_message
 -- request 5 (turn) --
-14:message/user:
+13:message/user:
     Run followup_task for the API migration.
 -- request 6 (turn) --
-15:function_call/collaboration.followup_task:{"message":"Continue the migration with the queued note.","target":"/root/worker"}
-16:function_call_output:
+14:function_call/collaboration.followup_task:{"message":"Continue the migration with the queued note.","target":"/root/worker"}
+15:function_call_output:
 
 ## Window 2 (after request 6: input diverged at item 00)
 -- request 7 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=dd05aee2b3dc2982):
-        - namespace/functions; hash=500f054e2f1240e4
+01:additional_tools/developer (1; hash=620ae1f56e42da18):
+        - namespace/functions; hash=b5ca2f0020eafee6
           - custom/exec
           - function/wait
           - function/new_context

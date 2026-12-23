@@ -15,35 +15,35 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=62029d3eccf3afa0):
-    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=3bfbc6142fd68595
+  tools (5; hash=5347902f07fdf36b):
+    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=bf90741062e5c6c7
     - function/wait: Catalog wait instructions: resume the yielded cell.; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=67bc0f04da3505b3
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
+    # Session interaction
+    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
+    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
 
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
+    # Output
 
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
-
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
+    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
+    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
+    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
 
 01:message/developer[2]:
     [01] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
     [02] <tools>
         Deferred tool namespaces:
@@ -59,26 +59,8 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -86,17 +68,17 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-06:message/user:
+05:message/user:
     Start a code cell, yield its initial output, then wait for its completion.
 -- request 2 (turn) --
-07:custom_tool_call/exec:text('started'); yield_control(); text('finished');
-08:custom_tool_call_output:Script running with cell ID 1
+06:custom_tool_call/exec:text('started'); yield_control(); text('finished');
+07:custom_tool_call_output:Script running with cell ID 1
     Wall time <DURATION> seconds
     Output:
      | started
 -- request 3 (turn) --
-09:function_call/functions.wait:{"cell_id":"1"}
-10:function_call_output:Script completed
+08:function_call/functions.wait:{"cell_id":"1"}
+09:function_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | finished

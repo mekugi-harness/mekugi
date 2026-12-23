@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=21625c8478d87eaa):
-        - namespace/functions; hash=2118de9b1c88ce70
+00:additional_tools/developer (1; hash=af091fba1774e256):
+        - namespace/functions; hash=7c79c838d345195a
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -40,21 +40,19 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Generate a two-frame GIF of a pixel alternating red and blue.
 -- request 2 (turn) --
-08:function_call/image_gen.imagegen:{"gif":{"frame_count":2,"frame_duration_ms":200},"prompt":"A pixel alternating between red and blue."}
-09:function_call_output:<input_image> | [call c1]
+07:function_call/image_gen.imagegen:{"gif":{"frame_count":2,"frame_duration_ms":200},"prompt":"A pixel alternating between red and blue."}
+08:function_call_output:<input_image> | [call c1]
     Generated images are saved to <CODEX_HOME>/generated_images as <CODEX_HOME>/generated_images/gif-generation.gif by default.
     If you need to use a generated image at another path, copy it and leave the original in place unless the user explicitly asks you to delete it.
     The generated image is already displayed to the user. There is no need to render it in the final response as a Markdown image or file link.
 -- request 3 (turn) --
-10:message/assistant:
+09:message/assistant:
     Here is the two-frame GIF.
-11:message/user:
+10:message/user:
     How long does each frame last?

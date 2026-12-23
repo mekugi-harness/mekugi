@@ -15,10 +15,10 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (6; hash=0986e355e2279aa7):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=f10788cfa36a2eaf
+  tools (6; hash=183ab11a510933cc):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=768452fe97bc53a7
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=b24567c220fd75ba
@@ -47,12 +47,10 @@ Settings: relative to window 1
 
     [03] </context_window>
 02:message/developer:
-    <MULTI_AGENT_ROLE>
-03:message/developer:
     <MULTI_AGENT_MODE>
-04:message/user:
+03:message/user:
     <ENVIRONMENT_CONTEXT>
-05:message/user:
+04:message/user:
     <input_image:detail,file_id>
 
 ## Window 3 (after request 2: input diverged at item 00)
@@ -87,22 +85,20 @@ Settings: relative to window 4
 
     [03] </context_window>
 02:message/developer:
-    <MULTI_AGENT_ROLE>
-03:message/developer:
     <MULTI_AGENT_MODE>
-04:message/user:
+03:message/user:
     <ENVIRONMENT_CONTEXT>
-05:message/user:
+04:message/user:
     <input_image:detail,file_id>
-06:message/assistant:
+05:message/assistant:
     seen
-07:message/user:
+06:message/user:
     <input_image:detail,file_id>
-08:message/developer:
+07:message/developer:
     <turn_aborted>
     The previous turn was interrupted on purpose. Any running unified exec processes may still be running in...mands were aborted, they may have partially executed. [hash=cee256d92b55ad65]
     </turn_aborted>
-09:message/user:
+08:message/user:
     <input_image:detail,file_id>
-10:message/user:
+09:message/user:
     continue

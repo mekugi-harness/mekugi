@@ -32,12 +32,10 @@ Scenario: A replacement fences an older pending connection and stale stops; only
 
     [03] </context_window>
 02:message/developer:
-    <MULTI_AGENT_ROLE>
-03:message/developer:
     <MULTI_AGENT_MODE>
-04:message/user:
+03:message/user:
     <ENVIRONMENT_CONTEXT>
-05:message/user:
+04:message/user:
     <realtime_delegation>
       <input>selected connection handoff</input>
       <transcript_delta>user: selected connection handoff</transcript_delta>

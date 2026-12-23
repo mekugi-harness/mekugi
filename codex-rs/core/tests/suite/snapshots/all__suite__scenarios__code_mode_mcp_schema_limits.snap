@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=25aaf704c4b7a760):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=343be454d3f6bf17
+  tools (5; hash=f0270114d08b91a8):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=bf718cfd6e42547c
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
@@ -39,15 +39,13 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     inspect the search tool declarations
 -- request 2 (turn) --
-07:custom_tool_call/exec:
+06:custom_tool_call/exec:
     const results = ["default_schema", "expanded_schema"].map(server => {
       const description = ALL_TOOLS.find(({name}) => name === `mcp__${server}__search`)?.description ?? "";
       return [description.includes("budget_description_marker"), description.includes("query: string;")];
@@ -55,7 +53,7 @@ Settings:
     const shared = ALL_TOOLS.find(({name}) => name === "mcp__default_schema__shared")?.description ?? "";
     results.push([shared.includes("code_mode_description_marker"), shared.includes("term: string;")]);
     text(JSON.stringify(results));
-08:custom_tool_call_output:Script completed
+07:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | [[false,true],[true,true],[true,true]]

@@ -34,12 +34,10 @@ Scenario: A realtime handoff consumes the exact sealed transcript referenced by 
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     <realtime_delegation>
       <input>text from realtime</input>
       <transcript_delta>user: text from realtime</transcript_delta>

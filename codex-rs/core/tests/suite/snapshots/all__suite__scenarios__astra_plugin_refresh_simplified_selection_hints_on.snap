@@ -16,36 +16,53 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=bd2251189c999399):
+        - namespace/functions; hash=73b661e8be6c1abd
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
-    You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # When to ask for permission
+    # Workspace and `AGENTS.md`
 
-    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
+    - `AGENTS.md` applies to its containing directory tree. Deeper files override shallower ones; direct sys...eveloper, and user instructions override `AGENTS.md`. [hash=b28a831b5ee08b74]
+    - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
-    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
+    # Session interaction
+    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
+    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
 
-    <OMITTED 92 LINES; ~3042 TOKENS; hash=107b05e8607f564e>
-    ## Decision Boundary
+    # Output
 
-    Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
+    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
+    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
+    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
 
-    When a plugin is available for a service and its tools are sufficient for completing the task, prefer th...er has an explicit preference, defer to that instead. [hash=936dbd7fe76c210f]
-
-    When the user tags a plugin with `[@plugin-name](plugin://{{plugin_id}})` or requests it by name, prefer its relevant capabilities for that turn.
-
-02:message/developer[2]:
-    [01] <permissions instructions>
+02:message/developer[3]:
+    [01] <skills_instructions>
+        ## Skills
+        A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
+        ### Skill roots
+        - `r0` = `<SKILLS_ROOT>`
+        ### Available skills
+        - archify: Use when visualizing requirements, Mermaid or code as architecture, workflow, sequence, data-...fy explainer: proactive]. (file: r0/archify/SKILL.md) [hash=0801ba71754658f5]
+        - authoring-skill: Author, create, update, review, or rename agent skills from any project, including sk...ublic projection. (file: r0/authoring-skill/SKILL.md) [hash=f431dcb0399c91e4]
+        <OMITTED 33 LINES; ~2486 TOKENS; hash=99c7b3ac165dcdf8>
+        - typesafe-ai: TypeSafe integration craft for System One models (sometimes called Decision Models) such ...sense fits in an app. (file: r0/typesafe-ai/SKILL.md) [hash=c8e86f64e84bd18c]
+        - ui-ux-pro-max: UI/UX design intelligence for web, mobile, and desktop. This skill should be used when ...pes, and 23 stacks. (file: r0/ui-ux-pro-max/SKILL.md) [hash=840352388f502b99]
+        - vercel-react-best-practices: React and Next.js performance optimization guidelines from Vercel Enginee...ents. (file: r0/vercel-react-best-practices/SKILL.md) [hash=80cd50b9c61f8013]
+        - vercel-react-native-skills: React Native and Expo best practices for building performant mobile apps. ... APIs. (file: r0/vercel-react-native-skills/SKILL.md) [hash=12a9d6ec8ea64012]
+        - workflow-optimize: Analyze past agent session transcripts in any project to cut tool roundtrips, token...project skills. (file: r0/workflow-optimize/SKILL.md) [hash=3a26fc91b4591f92]
+        - writing-readme: Load when creating, rewriting, restructuring, or reviewing a README.md for its actual ... version updates). (file: r0/writing-readme/SKILL.md) [hash=52d46d07b93ec34d]
+        - zoom-out: Use when the user asks to zoom out or repeatedly corrects the agent on the same approach. Pa...le a replacement design. (file: r0/zoom-out/SKILL.md) [hash=b760846de04b5f2c]
+        </skills_instructions>
+    [02] <permissions instructions>
         Commands run directly on the host with no OS sandbox (`sandbox_mode` is `danger-full-access`). Network access is enabled.
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        Approval policy is `never`.
         </permissions instructions>
-    [02] <tools>
+    [03] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
         </tools>
@@ -58,26 +75,8 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent.
-    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-    `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -85,43 +84,52 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><WORKSPACE_ROOT 1></root></workspace_roots><permission_profile type...e="unrestricted" /></permission_profile></filesystem> [hash=0592734c170299c1]
     </environment_context>
-07:message/user:
+06:message/user:
     Check whether the Notes plugin echo tool is available.
 -- request 2 (turn) --
-08:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-09:custom_tool_call_output:Script completed
+07:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+08:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | []
 -- request 3 (turn) --
-10:message/assistant:
+09:message/assistant:
     The Notes tool is not installed yet.
-11:message/developer:
+10:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=40ba54038d3abc4f):
-        - namespace/functions; hash=258e2bed39ab9e19
+11:additional_tools/developer (1; hash=4129c285d766f23a):
+        - namespace/functions; hash=45d37b2e9d01f8e2
           - custom/exec
-13:message/developer[2]:
+12:message/developer[2]:
     [01] <skills_instructions>
         ## Skills
         A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
         ### Skill roots
-        - `r0` = `<PLUGINS_CACHE>/test`
+        - `r0` = `<SKILLS_ROOT>`
+        - `r1` = `<PLUGINS_CACHE>/test`
         ### Available skills
-        - notes:summarize: Summarize team notes (file: r0/notes/local/skills/summarize/SKILL.md)
+        - archify: Use when visualizing requirements, Mermaid or code as architecture, workflow, sequence, data-...fy explainer: proactive]. (file: r0/archify/SKILL.md) [hash=0801ba71754658f5]
+        <OMITTED 35 LINES; ~2554 TOKENS; hash=0ac358128571996b>
+        - typesafe-ai: TypeSafe integration craft for System One models (sometimes called Decision Models) such ...sense fits in an app. (file: r0/typesafe-ai/SKILL.md) [hash=c8e86f64e84bd18c]
+        - ui-ux-pro-max: UI/UX design intelligence for web, mobile, and desktop. This skill should be used when ...pes, and 23 stacks. (file: r0/ui-ux-pro-max/SKILL.md) [hash=840352388f502b99]
+        - vercel-react-best-practices: React and Next.js performance optimization guidelines from Vercel Enginee...ents. (file: r0/vercel-react-best-practices/SKILL.md) [hash=80cd50b9c61f8013]
+        - vercel-react-native-skills: React Native and Expo best practices for building performant mobile apps. ... APIs. (file: r0/vercel-react-native-skills/SKILL.md) [hash=12a9d6ec8ea64012]
+        - workflow-optimize: Analyze past agent session transcripts in any project to cut tool roundtrips, token...project skills. (file: r0/workflow-optimize/SKILL.md) [hash=3a26fc91b4591f92]
+        - writing-readme: Load when creating, rewriting, restructuring, or reviewing a README.md for its actual ... version updates). (file: r0/writing-readme/SKILL.md) [hash=52d46d07b93ec34d]
+        - zoom-out: Use when the user asks to zoom out or repeatedly corrects the agent on the same approach. Pa...le a replacement design. (file: r0/zoom-out/SKILL.md) [hash=b760846de04b5f2c]
         </skills_instructions>
     [02] <tools>
         Added deferred tool namespaces:
         - mcp__notes: Use these tools to exercise the rmcp test server.
         </tools>
-14:message/user:
+13:message/user:
     I installed Notes. Use $notes:summarize and the Notes tool to check that Mira owns the kickoff.
-15:message/assistant[2]:
+14:message/assistant[2]:
     [01] Tool context: context.attachments
     [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
-        <mekugi-source-v1 bytes="186" bodies="85:185">
+        <mekugi-source-v1 bytes="129" bodies="28:128">
 
-        Source "@<PLUGINS_CACHE>/test/notes/local/skills/summarize/SKILL.md":
+        Source "$notes:summarize":
         ---
         name: summarize
         description: Summarize team notes
@@ -131,28 +139,28 @@ Settings:
 
 
         </mekugi-source-v1>
-16:message/developer:
+15:message/developer:
     The user selected the `notes` plugin. Use its available skills and tools to complete this request.
 -- request 4 (turn) --
-17:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-18:custom_tool_call_output:Script completed
+16:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+17:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ["mcp__notes__echo"]
 -- request 5 (turn) --
-19:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
-20:custom_tool_call_output:Script completed
+18:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
+19:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: Mira owns the kickoff
 -- request 6 (turn) --
-21:message/assistant:
+20:message/assistant:
     The Notes plugin confirms Mira owns the kickoff.
-22:message/user:
+21:message/user:
     Use the Notes tool again to check that the kickoff is Friday.
 -- request 7 (turn) --
-23:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
-24:custom_tool_call_output:Script completed
+22:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
+23:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: The kickoff is Friday

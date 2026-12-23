@@ -23,22 +23,20 @@ Scenario: An encrypted parent reply is delivered as a native agent message. Both
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Check the change after the parent confirms the exact action.
 -- request 2 (turn) --
-07:message/assistant:
+06:message/assistant:
     I will wait for the parent reply before checking the change.
-08:agent_message
+07:agent_message
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -136,26 +134,24 @@ Scenario: An encrypted parent reply is delivered as a native agent message. Both
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Check the change after the parent confirms the exact action.
-07:message/assistant:
+06:message/assistant:
     I will wait for the parent reply before checking the change.
-08:agent_message
-09:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
-10:function_call_output:[call c1]
+07:agent_message
+08:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
+09:function_call_output:[call c1]
     This action was rejected due to unacceptable risk.
     Reason: Mock assessment; no command is executed.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]
 
 ## Window 4 (after request 4: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -283,21 +279,19 @@ Scenario: An encrypted parent reply is delivered as a native agent message. Both
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Check the change after the parent confirms the exact action.
-07:message/assistant:
+06:message/assistant:
     I will wait for the parent reply before checking the change.
-08:agent_message
-09:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
-10:function_call_output:[call c1]
+07:agent_message
+08:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
+09:function_call_output:[call c1]
     This action was rejected due to unacceptable risk.
     Reason: Mock assessment; no command is executed.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]
-11:function_call/team.send_message:{"message":"opaque-message","target":"/root/original"}
-12:function_call_output:[call c2]
+10:function_call/team.send_message:{"message":"opaque-message","target":"/root/original"}
+11:function_call_output:[call c2]
     [identical to call c1 above]

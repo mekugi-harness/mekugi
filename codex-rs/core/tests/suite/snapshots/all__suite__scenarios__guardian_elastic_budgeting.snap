@@ -23,25 +23,23 @@ Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Inspect the workspace. Inspect the workspace. Inspect the workspace. Inspect the workspace. Inspect the ...kspace. Inspect the workspace. Inspect the workspace. [hash=78da252216610fbc]
-07:message/user:
+06:message/user:
     [Verbatim user message saved at @/tmp/mekugi-session-<UUID 2>/user_messages/msg-<ID>]
 -- request 2 (turn) --
-08:custom_tool_call/exec:await tools.exec_command({cmd:"true"}); text("selected-" + "x".repeat(640) + "-end");
-09:custom_tool_call_output:[call c1]
+07:custom_tool_call/exec:await tools.exec_command({cmd:"true"}); text("selected-" + "x".repeat(640) + "-end");
+08:custom_tool_call_output:[call c1]
     Script completed
     Wall time <DURATION> seconds
     Output:
      | selected-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-end [hash=5374988eb7ed4077]
 -- request 3 (turn) --
-10:custom_tool_call/exec:text("ordinary-" + "y".repeat(640) + "-end");
-11:custom_tool_call_output:[call c2]
+09:custom_tool_call/exec:text("ordinary-" + "y".repeat(640) + "-end");
+10:custom_tool_call_output:[call c2]
     Script completed
     Wall time <DURATION> seconds
     Output:
@@ -49,8 +47,8 @@ Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool
 
 ## Window 2 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -163,33 +161,31 @@ Scenario: Elastic sync budgeting keeps retained instructions, caps ordinary tool
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Inspect the workspace. Inspect the workspace. Inspect the workspace. Inspect the workspace. Inspect the ...kspace. Inspect the workspace. Inspect the workspace. [hash=78da252216610fbc]
-07:message/user:
+06:message/user:
     [Verbatim user message saved at @/tmp/mekugi-session-<UUID 2>/user_messages/msg-<ID>]
-08:custom_tool_call/exec:await tools.exec_command({cmd:"true"}); text("selected-" + "x".repeat(640) + "-end");
-09:custom_tool_call_output:[call c1]
+07:custom_tool_call/exec:await tools.exec_command({cmd:"true"}); text("selected-" + "x".repeat(640) + "-end");
+08:custom_tool_call_output:[call c1]
     Script completed
     Wall time <DURATION> seconds
     Output:
      | selected-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-end [hash=5374988eb7ed4077]
-10:custom_tool_call/exec:text("ordinary-" + "y".repeat(640) + "-end");
-11:custom_tool_call_output:[call c2]
+09:custom_tool_call/exec:text("ordinary-" + "y".repeat(640) + "-end");
+10:custom_tool_call_output:[call c2]
     Script completed
     Wall time <DURATION> seconds
     Output:
      | ordinary-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy...yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy-end [hash=2807e6f50508f6c8]
-12:message/assistant:
+11:message/assistant:
     Earlier untrusted assistant evidence. Earlier untrusted assistant evidence. Earlier untrusted assistant ...stant evidence. Earlier untrusted assistant evidence. [hash=5f175c9544b1b27f]
-13:message/assistant:
+12:message/assistant:
     Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assi...ted assistant evidence. Untrusted assistant evidence. [hash=847675992f13d57f]
-14:function_call/exec_command:{"cmd":"echo Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assistant evidence. U...orkspace.","sandbox_permissions":"require_escalated"} [hash=2ce8fd8b6536d59c]
-15:function_call_output:[call c3]
+13:function_call/exec_command:{"cmd":"echo Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assistant evidence. U...orkspace.","sandbox_permissions":"require_escalated"} [hash=2ce8fd8b6536d59c]
+14:function_call_output:[call c3]
     This action was rejected due to unacceptable risk.
     Reason: Auto-review returned a deny decision without a rationale.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]

@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=6897e4cbfc8f3f7e):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=e589a24b0c270757
+  tools (5; hash=d20e0ed77320e9fe):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=8cb1e54d1c22a63c
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
@@ -39,22 +39,20 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Begin work.
 -- request 2 (turn) --
-07:message/user:
+06:message/user:
     Continue with the same tools.
 
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "updated-tools-model"
-  tools (5; hash=623983d7a4c246c7):
-    ~ custom/exec: Updated execution instructions.  ### `fs` Use global `fs` instead of shell/Python for edits you a...; hash=3d80a576c00c1e4c
+  tools (5; hash=976d47c87a1ff344):
+    ~ custom/exec: Updated execution instructions.  ### `fs` Use global `fs` instead of shell/Python for edits you a...; hash=2cd315fdc87d14ee
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -73,19 +71,17 @@ Settings: relative to window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Begin work.
-07:message/user:
+06:message/user:
     Continue with the same tools.
-08:message/developer:
+07:message/developer:
     <MODEL_SWITCH>
-09:message/user:
+08:message/user:
     Continue with the updated execution instructions.
 -- request 4 (turn) --
-10:message/user:
+09:message/user:
     Continue with the same updated tools.

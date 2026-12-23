@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a4ac0b12e36314ac):
-        - namespace/functions; hash=013b84d1040ed150
+00:additional_tools/developer (1; hash=e96966bbbcf3802c):
+        - namespace/functions; hash=f6881e3066144d6e
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -39,28 +39,26 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Start with the echo service.
 -- request 2 (turn) --
-08:message/developer:
+07:message/developer:
     <mcp_tools>
     MCP tools are unavailable for this request.
     </mcp_tools>
-09:message/user:
+08:message/user:
     <ENVIRONMENT_CONTEXT>
-10:message/user:
+09:message/user:
     Predict the next message.
 
-## Window 2 (after request 2: input diverged at item 08)
+## Window 2 (after request 2: input diverged at item 07)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=a4ac0b12e36314ac):
-        - namespace/functions; hash=013b84d1040ed150
+00:additional_tools/developer (1; hash=e96966bbbcf3802c):
+        - namespace/functions; hash=f6881e3066144d6e
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -82,12 +80,10 @@ Settings: same as window 1
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Start with the echo service.
-08:message/user:
+07:message/user:
     Continue using the echo service.

@@ -23,22 +23,20 @@ Scenario: Unsupported audio queued during an active turn is never forwarded or p
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Start working.
 -- request 2 (request) --
-07:message/assistant:
+06:message/assistant:
     I am working on your request.
-08:message/user:
+07:message/user:
     Keep this queued text.
-09:message/user:
+08:message/user:
     Continue without audio.
 -- request 3 (request) --
-10:message/user:
+09:message/user:
     <ENVIRONMENT_CONTEXT>
-11:message/user:
+10:message/user:
     Continue after restart.

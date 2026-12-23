@@ -6,8 +6,8 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=682f9daf9fc09f27):
+        - namespace/functions; hash=1bcf0b2c022ce11f
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -29,22 +29,20 @@ Scenario: Available file references pass through. A later request replaces missi
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user[5]:
+06:message/user[5]:
     [01] Compare these images.
     [02] <input_image:file_id>
     [03] <input_image:file_id>
     [04] <input_image:file_id>
     [05] <input_image:file_id>
 
-## Window 2 (after request 1: input diverged at item 07)
+## Window 2 (after request 1: input diverged at item 06)
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=682f9daf9fc09f27):
+        - namespace/functions; hash=1bcf0b2c022ce11f
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -66,18 +64,16 @@ Scenario: Available file references pass through. A later request replaces missi
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user[5]:
+06:message/user[5]:
     [01] Compare these images.
     [02] [image unavailable]
     [03] <input_image:file_id>
     [04] [image unavailable]
     [05] <input_image:file_id>
-08:message/assistant:
+07:message/assistant:
     The images are available.
-09:message/user:
+08:message/user:
     Compare them again.

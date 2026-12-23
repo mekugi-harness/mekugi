@@ -23,16 +23,14 @@ Scenario: A Node REPL invocation waits for two independent Guardian reviews. The
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Run the JavaScript invocation with two reviewed inner actions.
 -- request 2 (turn) --
-07:function_call/mcp__node_repl.js:{"code":"await browser.doEarlierAction()","seed":true}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__node_repl.js:{"code":"await browser.doEarlierAction()","seed":true}
+07:function_call_output:Wall time: <DURATION> seconds
     Output: | seeded
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (prompt_cache_key, text, tools))
@@ -195,17 +193,15 @@ Scenario: A Node REPL invocation waits for two independent Guardian reviews. The
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Run the JavaScript invocation with two reviewed inner actions.
-07:function_call/mcp__node_repl.js:{"code":"await browser.doEarlierAction()","seed":true}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__node_repl.js:{"code":"await browser.doEarlierAction()","seed":true}
+07:function_call_output:Wall time: <DURATION> seconds
     Output: | seeded
-09:function_call/mcp__node_repl.js:{"code":"await browser.doTwoActions()"}
-10:function_call_output:[call c1]
+08:function_call/mcp__node_repl.js:{"code":"await browser.doTwoActions()"}
+09:function_call_output:[call c1]
     Wall time: <DURATION> seconds
     Output: | {"server-approval-0": {"_meta": {"approvals_reviewer": "auto_review"}, "action": "accept", "content": {}...stop and request user input."}, "action": "decline"}} [hash=c7ebc4a5fdf0297d]

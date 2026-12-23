@@ -14,10 +14,10 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (6; hash=d2adcdfc607fe691):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=a9ddf3b3ed50c10e
+  tools (6; hash=3415372260debec2):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=d8e3d371c2e525de
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=8586237e354ee5ed
@@ -39,31 +39,29 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Do not call any MCP tools.
 -- request 2 (request) --
-07:function_call/exec_command:{"cmd":"true"}
-08:function_call_output:Chunk ID: <CHUNK_ID>
+06:function_call/exec_command:{"cmd":"true"}
+07:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: 0
     Output:
 
 -- request 3 (request) --
-09:message/assistant:
+08:message/assistant:
     done
-10:message/user:
+09:message/user:
     call the echo and cwd tools
 
 ## Window 2 (after request 3)
 Settings: relative to window 1
-  tools (6; hash=3977c08c1618f7d7):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=6762d33f045e1622
+  tools (6; hash=d13e9d4666e6781c):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=0a463ef86b412232
 -- request 4 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -82,33 +80,31 @@ Settings: relative to window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Do not call any MCP tools.
-07:function_call/exec_command:{"cmd":"true"}
-08:function_call_output:Chunk ID: <CHUNK_ID>
+06:function_call/exec_command:{"cmd":"true"}
+07:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: 0
     Output:
 
-09:message/assistant:
+08:message/assistant:
     done
-10:message/user:
+09:message/user:
     call the echo and cwd tools
-11:function_call/mcp__cached_rmcp.echo:{"message":"hello"}
-12:function_call/mcp__cached_rmcp.cwd:{}
-13:function_call/exec_command:{"cmd":"true"}
-14:function_call_output:Wall time: <DURATION> seconds
+10:function_call/mcp__cached_rmcp.echo:{"message":"hello"}
+11:function_call/mcp__cached_rmcp.cwd:{}
+12:function_call/exec_command:{"cmd":"true"}
+13:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"echo":"live-helper","env":null}
-15:function_call_output:Wall time: <DURATION> seconds
+14:function_call_output:Wall time: <DURATION> seconds
     Output: | MCP tool `cached_rmcp/cwd` is not available to the model
-16:function_call_output:Chunk ID: <CHUNK_ID>
+15:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: 0

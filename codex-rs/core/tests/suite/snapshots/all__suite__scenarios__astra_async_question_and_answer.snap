@@ -6,8 +6,8 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=682f9daf9fc09f27):
+        - namespace/functions; hash=1bcf0b2c022ce11f
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -29,29 +29,32 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-07:message/user:
+06:message/user:
     Draft a short launch update. Ask me who it is for and keep working while I answer.
 -- request 2 (request) --
-08:function_call/functions.request_user_input_async:{"questions":[{"header":"Audience","options":[{"description":"Internal team","label":"Internal team"},{"..."question":"Who should receive the launch update?"}]} [hash=8a9e2a2c486e98e7]
-09:function_call_output:{"ids":["q1"]}
+07:function_call/functions.request_user_input_async:{"questions":[{"header":"Audience","options":[{"description":"Internal team","label":"Internal team"},{"..."question":"Who should receive the launch update?"}]} [hash=8a9e2a2c486e98e7]
+08:function_call_output:{"ids":["q1"]}
 -- request 3 (request) --
-10:message/assistant:
+09:message/assistant:
     I drafted a short launch update.
-11:message/user:
+10:message/user:
     <send_user_message_question_reply>
     [{"answer":"Customers","question":"Who should receive the launch update?","questionItemId":"q1"}]
     </send_user_message_question_reply>
 -- request 4 (request) --
-12:message/assistant:
+11:message/assistant:
     Here is the launch update for customers.
-13:message/developer:
+12:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+13:additional_tools/developer (1; hash=e07a59f3a5cd4cd7):
+        - namespace/functions; hash=dd00fea795a7018b
+          - custom/exec
+14:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-14:message/user:
-    <ENVIRONMENT_CONTEXT>
 15:message/user:
+    <ENVIRONMENT_CONTEXT>
+16:message/user:
     Now give it an email subject.

@@ -23,23 +23,21 @@ Scenario: An uploaded audio file ID is forwarded to Responses and retained acros
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user[2]:
+05:message/user[2]:
     [01] Listen to this recording.
     [02] <input_audio:file_id>
 -- request 2 (turn) --
-07:message/assistant:
+06:message/assistant:
     I heard the recording.
-08:message/user:
+07:message/user:
     What did you hear?
 -- request 3 (turn) --
-09:message/assistant:
+08:message/assistant:
     The recording contains speech.
-10:message/user:
+09:message/user:
     <ENVIRONMENT_CONTEXT>
-11:message/user:
+10:message/user:
     Listen to the same recording again.

@@ -15,10 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=18d944e78aee145f):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=6f2df1e0de319acf
+  tools (5; hash=eba48c944d18b693):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=8ee5ba12579080f8
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=57d144569cab994a
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
@@ -39,23 +39,21 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     List my work events.
 -- request 2 (turn) --
-07:function_call/mcp__enterprise.calendar_list_events:{}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__enterprise.calendar_list_events:{}
+07:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
 
 ## Window 2 (after request 2)
 Settings: relative to window 1
-  tools (5; hash=d3d5d0fadec27aa0):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=da30da5d10e15a3a
+  tools (5; hash=08e232fb509d8eb8):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=17e47a8aafc8b4fb
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -74,23 +72,21 @@ Settings: relative to window 1
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     List my work events.
-07:function_call/mcp__enterprise.calendar_list_events:{}
-08:function_call_output:Wall time: <DURATION> seconds
+06:function_call/mcp__enterprise.calendar_list_events:{}
+07:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}
-09:message/assistant:
+08:message/assistant:
     Here are your work events.
-10:message/user:
+09:message/user:
     List my other calendar events.
 -- request 4 (turn) --
-11:function_call/mcp__ordinary.calendar_list_events:{}
-12:function_call_output:Wall time: <DURATION> seconds
+10:function_call/mcp__ordinary.calendar_list_events:{}
+11:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"_codex_apps":null}

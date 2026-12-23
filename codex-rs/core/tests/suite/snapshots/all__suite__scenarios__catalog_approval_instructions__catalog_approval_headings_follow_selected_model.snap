@@ -15,8 +15,8 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e7ced84d280072d2):
-        - namespace/functions; hash=e53beb1946530066
+00:additional_tools/developer (1; hash=213a44068501e36c):
+        - namespace/functions; hash=e46b347ed9e4b706
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -55,33 +55,8 @@ Settings:
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent. Your final answer goes to the user.
-    All agents in the team have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent (`fork_turns="none"` by default starts fresh; `"all"` in...message to a running agent without triggering a turn. [hash=f60bf6783ec07d2e]
-    Child agents can also spawn their own sub-agents.
-
-    Incoming agent messages arrive in the form:
-    ```
-    Message Type: MESSAGE | FINAL_ANSWER
-    Task name: <recipient>
-    Sender: <author>
-    Payload:
-    <payload text>
-    ```
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -89,15 +64,15 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
-07:message/user:
+06:message/user:
     Inspect the workspace permissions.
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
   model: "catalog-approval-headings-b"
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=e7ced84d280072d2):
-        - namespace/functions; hash=e53beb1946530066
+00:additional_tools/developer (1; hash=213a44068501e36c):
+        - namespace/functions; hash=e46b347ed9e4b706
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -136,33 +111,8 @@ Settings: relative to window 1
 
     [03] </context_window>
 04:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent. Your final answer goes to the user.
-    All agents in the team have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent (`fork_turns="none"` by default starts fresh; `"all"` in...message to a running agent without triggering a turn. [hash=f60bf6783ec07d2e]
-    Child agents can also spawn their own sub-agents.
-
-    Incoming agent messages arrive in the form:
-    ```
-    Message Type: MESSAGE | FINAL_ANSWER
-    Task name: <recipient>
-    Sender: <author>
-    Payload:
-    <payload text>
-    ```
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-05:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -170,15 +120,15 @@ Settings: relative to window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
-07:message/user:
+06:message/user:
     Inspect the workspace permissions.
-08:message/assistant:
+07:message/assistant:
     I can inspect the workspace with the current permissions.
-09:message/developer:
+08:message/developer:
     <model_instructions>
     The current model is catalog-approval-headings-b.
     </model_instructions>
-10:message/developer:
+09:message/developer:
     <permissions instructions>
     Commands run on the host without an OS sandbox (`sandbox_mode` is `read-only`). Mutating commands may require approval. Network access is restricted.
     # Permission Requests
@@ -196,10 +146,10 @@ Settings: relative to window 1
 
     `approvals_reviewer` is `auto_review`: Commands and actions requiring approval will be reviewed automati...t, inform the user of the risk, and ask for approval. [hash=4a1b12a15b6224c1]
     </permissions instructions>
-11:message/user:
+10:message/user:
     Continue with the selected model.
 -- request 3 (turn) --
-12:message/assistant:
+11:message/assistant:
     The selected model's approval instructions are now active.
-13:message/user:
+12:message/user:
     Continue without changing permissions.

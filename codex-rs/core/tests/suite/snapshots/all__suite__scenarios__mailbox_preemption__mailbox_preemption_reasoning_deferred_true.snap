@@ -23,21 +23,19 @@ Scenario: Worker messages arrive during a response. Deferred mailbox preemption 
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Plan the next action while the worker finishes.
 -- request 2 (request) --
-07:reasoning:summary=Preparing the next action:encrypted=true
-08:function_call/exec_command:{"cmd":"true"}
-09:function_call_output:Chunk ID: <CHUNK_ID>
+06:reasoning:summary=Preparing the next action:encrypted=true
+07:function_call/exec_command:{"cmd":"true"}
+08:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: 0
     Output:
 
+09:agent_message
 10:agent_message
-11:agent_message

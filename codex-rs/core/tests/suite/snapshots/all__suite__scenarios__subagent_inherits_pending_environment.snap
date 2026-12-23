@@ -40,11 +40,8 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     [03] </context_window>
 03:message/developer:
-    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
-04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <environments>
         <environment id="<ENVIRONMENT>">
@@ -55,11 +52,11 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-06:message/user:
+05:message/user:
     Delegate waiting for the shared workspace, and report what the worker finds.
 -- request 2 (request; parent waits for the worker) --
-07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
-08:function_call_output:{"task_name":"/root/worker"}
+06:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
+07:function_call_output:{"task_name":"/root/worker"}
 
 ## Window 2 (after request 2: input diverged at item 01, settings changed (tools))
 -- request 3 (request; child sees the inherited starting environment) --
@@ -209,11 +206,8 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     [03] </context_window>
 03:message/developer:
-    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
-04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <environments>
         <environment id="<ENVIRONMENT>">
@@ -224,14 +218,14 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-06:message/user:
+05:message/user:
     Delegate waiting for the shared workspace, and report what the worker finds.
-07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
-08:function_call_output:{"task_name":"/root/worker"}
-09:function_call/collaboration.wait_agent:{}
-10:function_call_output:{"message":"Wait completed.","completed_agents":["<UUID 3>"],"progress":""}
-11:agent_message
-12:message/user:
+06:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
+07:function_call_output:{"task_name":"/root/worker"}
+08:function_call/collaboration.wait_agent:{}
+09:function_call_output:{"message":"Wait completed.","completed_agents":["<UUID 3>"],"progress":""}
+10:agent_message
+11:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>

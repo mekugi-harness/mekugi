@@ -23,16 +23,14 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     Check the change after the parent confirms the exact action.
 -- request 2 (turn) --
-07:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
-08:function_call_output:live agent path `/root/missing_worker` not found
+06:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
+07:function_call_output:live agent path `/root/missing_worker` not found
 
 ## Window 2 (after request 2: settings changed (tools))
 -- request 3 (turn) --
@@ -53,27 +51,25 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
 05:message/user:
-    <ENVIRONMENT_CONTEXT>
-06:message/user:
     Check the change after the parent confirms the exact action.
-07:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
-08:function_call_output:live agent path `/root/missing_worker` not found
-09:message/assistant:
+06:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
+07:function_call_output:live agent path `/root/missing_worker` not found
+08:message/assistant:
     I will wait for the parent reply before checking the change.
-10:message/developer:
+09:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-11:message/user:
+10:message/user:
     <ENVIRONMENT_CONTEXT>
-12:agent_message
+11:agent_message
 
 ## Window 3 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -177,32 +173,30 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
 05:message/user:
-    <ENVIRONMENT_CONTEXT>
-06:message/user:
     Check the change after the parent confirms the exact action.
-07:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
-08:function_call_output:live agent path `/root/missing_worker` not found
-09:message/assistant:
+06:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
+07:function_call_output:live agent path `/root/missing_worker` not found
+08:message/assistant:
     I will wait for the parent reply before checking the change.
-10:message/developer:
+09:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-11:message/user:
+10:message/user:
     <ENVIRONMENT_CONTEXT>
-12:agent_message
-13:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
-14:function_call_output:[call c1]
+11:agent_message
+12:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
+13:function_call_output:[call c1]
     This action was rejected due to unacceptable risk.
     Reason: Mock assessment; no command is executed.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]
 
 ## Window 5 (after request 5: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 6 (turn) --
-00:additional_tools/developer (1; hash=fb804548235da8ce):
-        - namespace/functions; hash=30938539d16dfc5e
+00:additional_tools/developer (1; hash=bb0b0107e612deb1):
+        - namespace/functions; hash=17ee654eeb783aef
           - custom/exec
           - function/wait
 01:message/developer:
@@ -353,27 +347,25 @@ Scenario: A historical MAv2 send_message call and an encrypted parent reply reac
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
+04:message/user:
+    <ENVIRONMENT_CONTEXT>
 05:message/user:
-    <ENVIRONMENT_CONTEXT>
-06:message/user:
     Check the change after the parent confirms the exact action.
-07:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
-08:function_call_output:live agent path `/root/missing_worker` not found
-09:message/assistant:
+06:function_call/team.send_message:{"message":"opaque-message-request","target":"missing_worker"}
+07:function_call_output:live agent path `/root/missing_worker` not found
+08:message/assistant:
     I will wait for the parent reply before checking the change.
-10:message/developer:
+09:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-11:message/user:
+10:message/user:
     <ENVIRONMENT_CONTEXT>
-12:agent_message
-13:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
-14:function_call_output:[call c1]
+11:agent_message
+12:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
+13:function_call_output:[call c1]
     This action was rejected due to unacceptable risk.
     Reason: Mock assessment; no command is executed.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]
-15:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
-16:function_call_output:[call c2]
+14:function_call/exec_command:{"cmd":"exit 0","justification":"Check the requested change.","sandbox_permissions":"require_escalated"}
+15:function_call_output:[call c2]
     [identical to call c1 above]

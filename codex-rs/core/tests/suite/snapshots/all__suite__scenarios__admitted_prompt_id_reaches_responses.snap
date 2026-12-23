@@ -23,11 +23,9 @@ Scenario: An admitted prompt and an ordinary prompt with identical text reach Re
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     Repeat this input.
 -- request 2 (turn) --
-06:message/user:
+05:message/user:
     Repeat this input.

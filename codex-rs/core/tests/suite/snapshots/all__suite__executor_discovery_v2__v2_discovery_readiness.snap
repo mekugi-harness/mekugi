@@ -50,33 +50,8 @@ Scenario: Readiness waits for prewarm; unchanged turns reuse inventory or errors
 
     [03] </context_window>
 03:message/developer:
-    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-    At the start of your turn, you are the active agent. Your final answer goes to the user.
-    All agents in the team have access to the same set of tools.
-
-    You can use `spawn_agent` to create a new agent (`fork_turns="none"` by default starts fresh; `"all"` in...message to a running agent without triggering a turn. [hash=f60bf6783ec07d2e]
-    Child agents can also spawn their own sub-agents.
-
-    Incoming agent messages arrive in the form:
-    ```
-    Message Type: MESSAGE | FINAL_ANSWER
-    Task name: <recipient>
-    Sender: <author>
-    Payload:
-    <payload text>
-    ```
-
-    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
-
-    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
-    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
-
-    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
-04:message/developer:
     <multi_agent_mode>Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions exp...elegation, or parallel agent work.</multi_agent_mode> [hash=b214ebf2933cfe62]
-05:message/user:
+04:message/user:
     <environment_context>
       <environments>
         <environment id="preparing-executor">
@@ -87,12 +62,12 @@ Scenario: Readiness waits for prewarm; unchanged turns reuse inventory or errors
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-06:message/user:
+05:message/user:
     Inspect the environment's available skills once it is ready.
 -- request 2 (turn) --
-07:function_call/wait_for_environment:{"environment_id":"preparing-executor"}
-08:function_call_output:{"environment_id":"preparing-executor","status":"ready"}
-09:message/user:
+06:function_call/wait_for_environment:{"environment_id":"preparing-executor"}
+07:function_call_output:{"environment_id":"preparing-executor","status":"ready"}
+08:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -100,7 +75,7 @@ Scenario: Readiness waits for prewarm; unchanged turns reuse inventory or errors
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
-10:message/developer:
+09:message/developer:
     <skills_instructions>
     ## Skills
     A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that ...locators can be expanded using the skill roots table. [hash=f00d6a4d3e192f06]
@@ -112,5 +87,5 @@ Scenario: Readiness waits for prewarm; unchanged turns reuse inventory or errors
     - inert-sentinel: Executor skill used by the acquisition test (executor package: e0/inert-sentinel)
     </skills_instructions>
 -- request 3 (turn) --
-11:message/user:
+10:message/user:
     Inspect the same environment again.

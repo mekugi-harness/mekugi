@@ -23,15 +23,13 @@ Scenario: A Stop hook fails once with onFailure:block; completion resumes only a
 
     [03] </context_window>
 03:message/developer:
-    <MULTI_AGENT_ROLE>
-04:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-06:message/user:
+05:message/user:
     write a draft
 -- request 2 (request) --
-07:message/assistant:
+06:message/assistant:
     initial draft
-08:message/user:
+07:message/user:
     <hook_prompt hook_run_id="stop:0:<CODEX_HOME>/hooks.json">Stop hook failed. This hook is configured to block continuation on failure.</hook_prompt>

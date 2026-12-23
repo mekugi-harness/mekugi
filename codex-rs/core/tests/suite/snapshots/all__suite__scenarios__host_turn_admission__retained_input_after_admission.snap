@@ -33,13 +33,11 @@ Scenario: The admitted turn receives input retained after denial and interruptio
 
     [03] </context_window>
 07:message/developer:
-    <MULTI_AGENT_ROLE>
-08:message/developer:
     <MULTI_AGENT_MODE>
-09:message/user:
+08:message/user:
     <ENVIRONMENT_CONTEXT>
-10:message/user:
+09:message/user:
     Continue the work.
 -- request 2 (turn) --
-11:function_call/hold_turn:{}
-12:function_call_output:
+10:function_call/hold_turn:{}
+11:function_call_output:
