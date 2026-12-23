@@ -177,4 +177,49 @@ fn reminder_renderer_preserves_remaining_token_template_and_usage_notice() {
             .unwrap()
             .contains("system-reminder")
     );
+    assert_eq!(
+        TokenBudgetReminder::context_usage_with_telemetry(
+            60,
+            600,
+            1000,
+            crate::context::ContextUsageTelemetry {
+                elapsed_ms: Some(45_000),
+                estimated_cost_usd: None,
+            },
+        )
+        .render(),
+        codex_protocol::models::input_text(
+            "Mekugi context usage: 60% (600/1000 tokens; 45s elapsed)."
+        )
+    );
+    assert_eq!(
+        TokenBudgetReminder::context_usage_with_telemetry(
+            75,
+            750,
+            1000,
+            crate::context::ContextUsageTelemetry {
+                elapsed_ms: Some(840_000),
+                estimated_cost_usd: Some(0.42),
+            },
+        )
+        .render(),
+        codex_protocol::models::input_text(
+            "Mekugi context usage: 75% (750/1000 tokens; 14m elapsed; ~$0.42). At the next phase or task boundary, save durable state and call new_context instead of carrying stale context to 90%."
+        )
+    );
+    assert_eq!(
+        TokenBudgetReminder::context_usage_with_telemetry(
+            60,
+            600,
+            1000,
+            crate::context::ContextUsageTelemetry {
+                elapsed_ms: Some(3_900_000),
+                estimated_cost_usd: Some(0.001),
+            },
+        )
+        .render(),
+        codex_protocol::models::input_text(
+            "Mekugi context usage: 60% (600/1000 tokens; 1h5m elapsed)."
+        )
+    );
 }

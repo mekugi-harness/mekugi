@@ -395,6 +395,23 @@ impl ThreadUsageMetrics {
         Some(usage)
     }
 
+    pub(super) fn context_usage_telemetry(&self) -> crate::context::ContextUsageTelemetry {
+        let in_flight_ms = self
+            .active_turn_started
+            .map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let elapsed_ms = self.completed_work_ms.saturating_add(in_flight_ms);
+        let elapsed_ms = (elapsed_ms >= 1_000).then_some(elapsed_ms);
+        let estimated_cost_usd = (self.priced_responses > 0
+            && self.estimated_cost_usd.is_finite()
+            && self.estimated_cost_usd >= 0.005)
+            .then_some(self.estimated_cost_usd);
+        crate::context::ContextUsageTelemetry {
+            elapsed_ms,
+            estimated_cost_usd,
+        }
+    }
+
     fn apply_to(&self, usage: &mut ThreadTokenUsage) {
         usage.total = self.tokens.clone().unwrap_or_default().into();
         usage.usage_unavailable = self.tokens.is_none();

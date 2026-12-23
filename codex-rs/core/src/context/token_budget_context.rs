@@ -224,6 +224,30 @@ pub(crate) struct TokenBudgetReminder {
     usage_level: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct ContextUsageTelemetry {
+    pub(crate) elapsed_ms: Option<u64>,
+    pub(crate) estimated_cost_usd: Option<f64>,
+}
+
+fn format_compact_elapsed(elapsed_ms: u64) -> String {
+    let total_secs = elapsed_ms / 1_000;
+    if total_secs < 60 {
+        return format!("{total_secs}s");
+    }
+    let total_mins = total_secs / 60;
+    if total_mins < 60 {
+        return format!("{total_mins}m");
+    }
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    if mins == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h{mins}m")
+    }
+}
+
 impl TokenBudgetReminder {
     pub(crate) fn new(message_template: &str, n_remaining: i64) -> Self {
         Self {
@@ -234,7 +258,22 @@ impl TokenBudgetReminder {
 
     pub(crate) const USAGE_KIND_PREFIX: &str = "context_usage.notice.";
 
+    #[cfg(test)]
     pub(crate) fn context_usage(percent: i64, tokens: i64, window: i64) -> Self {
+        Self::context_usage_with_telemetry(
+            percent,
+            tokens,
+            window,
+            ContextUsageTelemetry::default(),
+        )
+    }
+
+    pub(crate) fn context_usage_with_telemetry(
+        percent: i64,
+        tokens: i64,
+        window: i64,
+        telemetry: ContextUsageTelemetry,
+    ) -> Self {
         let urgent = if percent >= 90 {
             let reminder = Self::new(
                 ResolvedModelMessages::bundled().token_budget_reminder_template(),
@@ -249,10 +288,18 @@ impl TokenBudgetReminder {
         } else {
             String::new()
         };
+        let mut details = format!("{tokens}/{window} tokens");
+        if let Some(elapsed_ms) = telemetry.elapsed_ms.filter(|ms| *ms >= 1_000) {
+            details.push_str(&format!("; {} elapsed", format_compact_elapsed(elapsed_ms)));
+        }
+        if let Some(cost) = telemetry
+            .estimated_cost_usd
+            .filter(|cost| cost.is_finite() && *cost >= 0.005)
+        {
+            details.push_str(&format!("; ~${cost:.2}"));
+        }
         Self {
-            message: format!(
-                "Mekugi context usage: {percent}% ({tokens}/{window} tokens).{urgent}"
-            ),
+            message: format!("Mekugi context usage: {percent}% ({details}).{urgent}"),
             usage_level: Some(percent / 10 * 10),
         }
     }

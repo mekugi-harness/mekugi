@@ -109,8 +109,10 @@ pub(super) async fn offer_checkpoint(
         }
         id
     };
-    let mut notice =
-        ContextualUserFragment::into(TokenBudgetReminder::context_usage(percent, used, limit));
+    let telemetry = sess.usage_metrics.lock().await.context_usage_telemetry();
+    let mut notice = ContextualUserFragment::into(
+        TokenBudgetReminder::context_usage_with_telemetry(percent, used, limit, telemetry),
+    );
     notice.set_id(Some(id));
     sess.record_conversation_items(turn, turn.model_info(), &[notice])
         .await;
@@ -120,11 +122,11 @@ pub(super) async fn offer_checkpoint(
 // Keep the persisted usage-notice classification stable across resume.
 const KIND_PREFIX: &str = TokenBudgetReminder::USAGE_KIND_PREFIX;
 
-fn notice_due<'a>(
+fn milestone_due<'a>(
     history: impl DoubleEndedIterator<Item = &'a ResponseItem>,
     tokens: i64,
     window: i64,
-) -> Option<(i64, TokenBudgetReminder)> {
+) -> Option<(i64, i64)> {
     if window <= 0 || tokens < 0 {
         return None;
     }
@@ -162,7 +164,16 @@ fn notice_due<'a>(
                     | ResponseItem::ToolSearchOutput { .. }
             );
     }
-    boundary.then(|| {
+    boundary.then_some((level, percent))
+}
+
+#[cfg(test)]
+fn notice_due<'a>(
+    history: impl DoubleEndedIterator<Item = &'a ResponseItem>,
+    tokens: i64,
+    window: i64,
+) -> Option<(i64, TokenBudgetReminder)> {
+    milestone_due(history, tokens, window).map(|(level, percent)| {
         (
             level,
             TokenBudgetReminder::context_usage(percent, tokens, window),
@@ -187,17 +198,22 @@ pub(super) async fn maybe_record_context_usage(sess: &Session, step: &StepContex
         else {
             return;
         };
-        notice_due(
+        let tokens = info.last_token_usage.total_tokens;
+        milestone_due(
             state.history.raw_items().filter(|item| {
                 // Full-history children retain the parent's content, not its milestone ledger.
                 !matches!(item, ResponseItem::Message { id: Some(id), .. }
                     if id.starts_with("context-usage_") && !id.starts_with(&origin_prefix))
             }),
-            info.last_token_usage.total_tokens,
+            tokens,
             window,
         )
+        .map(|(level, percent)| (level, percent, tokens, window))
     };
-    if let Some((level, reminder)) = notice {
+    if let Some((level, percent, tokens, window)) = notice {
+        let telemetry = sess.usage_metrics.lock().await.context_usage_telemetry();
+        let reminder =
+            TokenBudgetReminder::context_usage_with_telemetry(percent, tokens, window, telemetry);
         let window_id = sess.current_window_id().await;
         let mut item = ContextualUserFragment::into(reminder);
         if let ResponseItem::Message { id, .. } = &mut item {
