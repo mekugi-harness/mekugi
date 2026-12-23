@@ -1065,6 +1065,7 @@ type nativeParitySnapshot struct {
 
 func newNativeParitySnapshot(t *testing.T) *nativeParitySnapshot {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	socket := filepath.Join(shortTempDir(t), "native.sock")
 	server := startMockNativeAppServer(t, socket)
 	server.mu.Lock()

@@ -379,6 +379,7 @@ func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 func TestDirectNativeLivePreviewPTY(t *testing.T) {
 	t.Setenv("CODEX_HOME", shortTempDir(t))
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f := newNativeParitySnapshot(t)
 	outer, inner, err := pty.Open()
 	if err != nil {
