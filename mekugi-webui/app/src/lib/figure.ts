@@ -211,7 +211,7 @@ function parseRecord(data: Record<string, unknown>): ParsedFigure {
 }
 function hasExtendedFields(data: Record<string, unknown>): boolean {
   const raw = JSON.stringify(data);
-  return /"(?:better|delta|display|interpretation|direction|role|tone|style|layout|kind)"\s*:/.test(
+  return /"(?:better|delta|display|interpretations?|labels|series|meter|direction|role|tone|style|layout|kind)"\s*:/.test(
     raw,
   );
 }

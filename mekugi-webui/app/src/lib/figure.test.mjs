@@ -19,6 +19,27 @@ test("parseFigure handles valid bar and table payloads", () => {
   assert.equal(bar.unit, "s");
   assert.equal(bar.items.length, 2);
 
+  const seriesBar = parseFigure(
+    JSON.stringify({
+      version: 1,
+      type: "bar",
+      title: "Sample",
+      unit: "ms",
+      labels: ["A", "B", "C"],
+      series: [
+        {
+          name: "Latency",
+          values: [12, 30, 7],
+          interpretations: ["neutral", "neutral", "neutral"],
+        },
+      ],
+    }),
+  );
+  assert.equal(seriesBar.kind, "family");
+  assert.equal(seriesBar.model.family, "measurements");
+  assert.equal(seriesBar.model.kind, "bar");
+  assert.equal(seriesBar.model.items.length, 3);
+
   const table = parseFigure(
     JSON.stringify({
       type: "table",
