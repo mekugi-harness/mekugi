@@ -163,7 +163,7 @@
         >{/if}</code
       ></pre>
   {:else if code}
-    <div class={surface}><Code {code} {lang} /></div>
+    <pre class={surface}><Code {code} {lang} /></pre>
   {/if}
 {/snippet}
 
@@ -257,9 +257,7 @@
           <div class="mb-3">
             <p class="mb-1 font-mono text-small font-medium">{change.path}</p>
             {#if change.diff}
-              <div class="overflow-auto text-code">
-                <Code code={change.diff} lang="diff" />
-              </div>
+              {@render source(change.diff, "diff")}
             {/if}
           </div>
         {/each}
@@ -321,9 +319,7 @@
           <p class="text-muted">No public summary was provided.</p>
         {/if}
       {:else}
-        <div class="overflow-auto text-code">
-          <Code code={JSON.stringify(item, null, 2)} lang="json" />
-        </div>
+        {@render source(JSON.stringify(item, null, 2), "json")}
       {/if}
     {:else if entry?.text}
       <Markdown text={entry.text} />

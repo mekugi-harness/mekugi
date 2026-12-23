@@ -352,9 +352,18 @@
           parsed: parseCommandLineRange(raw),
         }))}
         {@const validRanges = parsedRanges.filter((entry) => entry.parsed !== undefined)}
-        <div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code">
+        {@const singleValidRange = parsedRanges.length === 1 && validRanges.length === 1}
+        {@const hasSeparateRanges = Boolean(
+          addressable && parsedRanges.length && !singleValidRange,
+        )}
+        <div
+          class={[
+            "flex min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
+            hasSeparateRanges && "flex-wrap",
+          ]}
+        >
           {#if addressable}
-            {#if parsedRanges.length === 1 && validRanges.length === 1}
+            {#if singleValidRange}
               {@const only = validRanges[0]}
               <button
                 type="button"

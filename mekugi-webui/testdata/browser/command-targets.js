@@ -14,12 +14,17 @@ async (page) => {
     status: { type: "idle" },
     turns: [],
   };
+  const longInspectPath =
+    "mekugi-tui/apps/mekugi/internal/acpbridge/session_store.go";
+  const longDeletedPath =
+    "mekugi-tui/apps/mekugi/internal/acpbridge/deleted_inspect_target.go";
   const files = {
     "/workspace/src/my file.go": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n",
     "/workspace/src/two.go": "two 1\ntwo 2\ntwo 3\ntwo 4\n",
     "/workspace/src/fixtures": "extensionless file\n",
     "/workspace/pkg/sub/rel.go": "rel 1\nrel 2\nrel 3\nrel 4\n",
     "/workspace/src/long.go": Array.from({ length: 300 }, (_, i) => `long ${i + 1}\n`).join(""),
+    [`/workspace/${longInspectPath}`]: "package acpbridge\n",
   };
   // A long sidebar list must stay inside its scroller, not stretch the page.
   const fillers = Array.from({ length: 80 }, (_, i) => ({
@@ -221,7 +226,12 @@ async (page) => {
                   scope: "workspace",
                 },
               ],
-              filePaths: ["/workspace/src/first.go", "/workspace/pkg/sub/rel.go"],
+              filePaths: [
+                "/workspace/src/first.go",
+                "/workspace/pkg/sub/rel.go",
+                `/workspace/${longInspectPath}`,
+                `/workspace/${longDeletedPath}`,
+              ],
               fileCount: 2,
               nextCursor: "2:1",
               incomplete: false,
@@ -315,15 +325,25 @@ async (page) => {
     throw new Error(`expected separate lines for multi-file reads, got y1=${y1} y2=${y2}`);
   }
 
-  const fileBorder = () =>
-    page.locator("#activity-details > div:last-child > :first-child").evaluate((node) =>
-      getComputedStyle(node).borderWidth,
-    );
+  const fileSurface = () =>
+    page.locator("#activity-details > div:last-child > :first-child").evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        tag: node.tagName.toLowerCase(),
+        border: style.borderWidth,
+        mono: /mono/i.test(style.fontFamily),
+        whiteSpace: style.whiteSpace,
+      };
+    });
 
   // 2. Selecting range 1:2 and then range 5:6 on the same file highlights each range cleanly.
   await firstReadBtn.click();
   await page.locator("#activity-details mark").waitFor({ timeout: 5000 });
-  equal(await fileBorder(), "0px", "file range border");
+  equal(
+    await fileSurface(),
+    { tag: "pre", border: "0px", mono: true, whiteSpace: "pre" },
+    "file range surface",
+  );
   equal(
     (await page.locator("#activity-details mark").innerText()).trim(),
     "line 1\nline 2",
@@ -391,7 +411,11 @@ async (page) => {
     { timeout: 5000 },
   );
 
-  equal(await fileBorder(), "0px", "whole file border");
+  equal(
+    await fileSurface(),
+    { tag: "pre", border: "0px", mono: true, whiteSpace: "pre" },
+    "whole file surface",
+  );
 
   // 4. Relative path under different effectiveCwd resolves against /workspace/pkg/sub.
   const relBtn = page.locator(
@@ -434,6 +458,11 @@ async (page) => {
     undefined,
     { timeout: 5000 },
   );
+  equal(
+    await fileSurface(),
+    { tag: "pre", border: "0px", mono: true, whiteSpace: "pre" },
+    "plain text file surface",
+  );
 
   // Deleted files still have a Saved Diff action but no workspace preview.
   await page.locator('button[data-command-diff="/workspace/src/first.go"]').waitFor();
@@ -455,6 +484,72 @@ async (page) => {
   if (!changesCursors.includes("2:1")) {
     throw new Error(`expected DiffPanel to page to cursor 2:1, got ${JSON.stringify(changesCursors)}`);
   }
+
+  // 6b. Long Inspect/read paths keep their Saved Diff button on the same line by eliding the path.
+  control.send(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "item/completed",
+      params: {
+        threadId: thread.id,
+        turnId: "turn-live",
+        item: {
+          id: "cmd-inspect-long",
+          type: "commandExecution",
+          command: `inspect_file ${longInspectPath} ${longDeletedPath}`,
+          cwd: "/workspace",
+          status: "completed",
+          exitCode: 0,
+          durationMs: 73,
+          aggregatedOutput: Array.from({ length: 228 }, (_, i) => `${i + 1} symbol_${i + 1}`).join(
+            "\n",
+          ),
+          display: {
+            script: `inspect_file ${longInspectPath} ${longDeletedPath}`,
+            segments: [`inspect_file ${longInspectPath} ${longDeletedPath}`],
+            stepKinds: ["inspect"],
+            stepSubjects: [`${longInspectPath} ${longDeletedPath}`],
+            stepDetails: [
+              {
+                type: "reads",
+                targets: [
+                  { path: longInspectPath, ranges: [] },
+                  { path: longDeletedPath, ranges: [] },
+                ],
+              },
+            ],
+            effectiveCwd: "/workspace",
+          },
+        },
+      },
+    }),
+  );
+  const longInspectTarget = page.locator(
+    `button[data-command-target="/workspace/${longInspectPath}"]`,
+  );
+  const longInspectDiff = page.locator(
+    `button[data-command-diff="/workspace/${longInspectPath}"]`,
+  );
+  const longDeletedDiff = page.locator(
+    `button[data-command-diff="/workspace/${longDeletedPath}"]`,
+  );
+  await longInspectTarget.waitFor({ timeout: 5000 });
+  await longInspectDiff.waitFor({ timeout: 5000 });
+  await longDeletedDiff.waitFor({ timeout: 5000 });
+  const assertSameLine = async (targetLoc, diffLoc, label) => {
+    const [tBox, dBox] = await Promise.all([targetLoc.boundingBox(), diffLoc.boundingBox()]);
+    if (!tBox || !dBox) throw new Error(`${label}: missing bounding box`);
+    const tMid = tBox.y + tBox.height / 2;
+    const dMid = dBox.y + dBox.height / 2;
+    if (Math.abs(tMid - dMid) > 6 || dBox.x < tBox.x + tBox.width - 1) {
+      throw new Error(
+        `${label}: Diff button wrapped or overlapped target (target=${JSON.stringify(tBox)} diff=${JSON.stringify(dBox)})`,
+      );
+    }
+  };
+  await assertSameLine(longInspectTarget, longInspectDiff, "long addressable inspect row");
+  const longDeletedPathEl = longDeletedDiff.locator("xpath=preceding-sibling::span[1]");
+  await assertSameLine(longDeletedPathEl, longDeletedDiff, "long non-addressable inspect row");
 
   // 7. Verify dark theme and narrow mobile viewport have no horizontal overflow.
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
