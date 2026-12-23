@@ -86,7 +86,7 @@ docs-drift *args:
 # Check or regenerate README gallery screenshots against reviewed Storybook sources.
 [script('sh')]
 [working-directory('mekugi-webui/app')]
-readme-gallery mode='check':
+readme-gallery mode='check' *flags:
     set -eu
     mode={{ quote(mode) }}
     case "$mode" in
@@ -94,12 +94,14 @@ readme-gallery mode='check':
             bun run scripts/readme-gallery.mjs check
             ;;
         update)
-            bun install --frozen-lockfile --offline --no-progress --no-summary
+            if [ ! -L node_modules ]; then
+                bun install --frozen-lockfile --offline --no-progress --no-summary
+            fi
             bun -e 'import { existsSync } from "node:fs"; import { chromium } from "playwright"; const p = chromium.executablePath(); if (!existsSync(p)) { console.error("Missing Playwright Chromium at " + p + ". Run `bunx playwright install chromium` first."); process.exit(1); }'
-            bun run scripts/readme-gallery.mjs update
+            bun run scripts/readme-gallery.mjs update {{ flags }}
             ;;
         *)
-            printf 'Usage: just readme-gallery [check|update]\n' >&2
+            printf 'Usage: just readme-gallery [check|update] [--book <dir>]\n' >&2
             exit 2
             ;;
     esac
@@ -193,17 +195,17 @@ webui-story-check: _webui-deps
 # Check or explicitly capture reviewed WebUI story screenshots.
 [script('sh')]
 [working-directory('mekugi-webui/app')]
-webui-story-visuals mode='check' images='':
+webui-story-visuals mode='check' images='' *flags:
     set -eu
     mode={{ quote(mode) }}
     images={{ quote(images) }}
-    if [ "$mode" != inputs ]; then
+    if [ "$mode" != inputs ] && [ ! -L node_modules ]; then
         bun install --frozen-lockfile --offline --no-progress --no-summary
     fi
     if [ "$mode" = update ]; then
         bun -e 'import { existsSync } from "node:fs"; import { chromium } from "playwright"; const p = chromium.executablePath(); if (!existsSync(p)) { console.error("Missing Playwright Chromium at " + p + ". Run `bunx playwright install chromium` first."); process.exit(1); }'
     fi
-    bun run scripts/story-visuals.mjs "$mode" "$images"
+    bun run scripts/story-visuals.mjs "$mode" "$images" {{ flags }}
 
 # Format WebUI source files in place.
 [working-directory('mekugi-webui/app')]

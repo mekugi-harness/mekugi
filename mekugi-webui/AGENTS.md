@@ -41,5 +41,7 @@ Durable invariants and gotchas for `mekugi-webui/app` (Svelte 5 + Tailwind v4).
     '^TestBrowser(AsyncQuestions|SessionRenderMatrix)$'
   ```
 
-- Storybook visual review: `just webui-story-visuals update <dir>` and
-  `just readme-gallery update` when UI/story presentation changes.
+- Storybook visual review: `just webui-story-visuals update <dir> --with-gallery`
+  refreshes `test/storybook-visuals.json` and stale `docs/assets/gallery/` shots in one
+  Storybook build (`pre-commit` also auto-updates and stages them on normal commits; set
+  `MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead).

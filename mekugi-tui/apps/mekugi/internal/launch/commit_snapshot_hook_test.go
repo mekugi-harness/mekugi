@@ -165,6 +165,7 @@ esac
 func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("MEKUGI_PRECOMMIT_AUTO_UPDATE", "0")
 	workspace := gitTestWorkspace(t)
 	hooks := repositoryHooks(t)
 	bin := t.TempDir()
@@ -175,7 +176,7 @@ func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
 	writeTestFile(t, justPath, "#!/bin/sh\nset -eu\n"+
 		"printf '%s\\n' \"$*\" >> \"$STORY_HOOK_LOG\"\n"+
 		"case \"$*\" in\n"+
-		"  test-ui-snapshots|\"webui-story-visuals\") ;;\n"+
+		"  test-ui-snapshots) ;;\n"+
 		"  terminal-story-frames) ! grep -q stale mekugi-webui/app/stories/terminal/catalog.json ;;\n"+
 		"  'webui-story-visuals inputs') ! grep -q stale mekugi-webui/app/src/sample.svelte ;;\n"+
 		"  *) exit 9 ;;\n"+
@@ -205,6 +206,7 @@ func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
 		{"terminal stale", terminal, "stale row\n", "test-ui-snapshots\nterminal-story-frames\n", true},
 		{"terminal current", terminal, "reviewed row\n", "test-ui-snapshots\nterminal-story-frames\n", false},
 		{"web stale", web, "stale view\n", "test-ui-snapshots\nwebui-story-visuals inputs\n", true},
+		{"web current", web, "reviewed view\n", "test-ui-snapshots\nwebui-story-visuals inputs\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(log, nil, 0o600); err != nil {
@@ -229,5 +231,117 @@ func TestSnapshotCommitHookScopesStorybookChecks(t *testing.T) {
 				t.Fatalf("restore index: %v: %s", err, out)
 			}
 		})
+	}
+}
+
+func TestSnapshotCommitHookAutoUpdatesStagedVisualBaselines(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	workspace := gitTestWorkspace(t)
+	hooks := repositoryHooks(t)
+	bin := t.TempDir()
+	justPath := filepath.Join(bin, "just")
+	log := filepath.Join(bin, "calls")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AUTO_HOOK_LOG", log)
+	writeTestFile(t, justPath, `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$AUTO_HOOK_LOG"
+case "$1" in
+  test-ui-snapshots)
+    ;;
+  webui-story-visuals)
+    case "${2-}" in
+      inputs)
+        cmp -s mekugi-webui/app/src/sample.svelte mekugi-webui/app/test/storybook-visuals.json
+        ;;
+      update)
+        review_dir=$3
+        [ "${4-}" = "--with-gallery" ]
+        mkdir -p "$review_dir"
+        printf 'png\n' > "$review_dir/sample.png"
+        cp mekugi-webui/app/src/sample.svelte mekugi-webui/app/test/storybook-visuals.json
+        printf 'gallery:%s\n' "$(cat mekugi-webui/app/src/sample.svelte)" > docs/assets/gallery/manifest.json
+        ;;
+      *) exit 9 ;;
+    esac
+    ;;
+  *) exit 9 ;;
+esac
+`)
+	if err := os.Chmod(justPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) ([]byte, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = workspace
+		return cmd.CombinedOutput()
+	}
+	web := "mekugi-webui/app/src/sample.svelte"
+	visuals := "mekugi-webui/app/test/storybook-visuals.json"
+	galleryScript := "mekugi-webui/app/scripts/readme-gallery.mjs"
+	manifest := "docs/assets/gallery/manifest.json"
+	other := "mekugi-webui/app/src/unrelated.svelte"
+	writeTestFile(t, filepath.Join(workspace, web), "v1\n")
+	writeTestFile(t, filepath.Join(workspace, visuals), "v1\n")
+	writeTestFile(t, filepath.Join(workspace, galleryScript), "// stub\n")
+	writeTestFile(t, filepath.Join(workspace, manifest), "gallery:v1\n")
+	writeTestFile(t, filepath.Join(workspace, other), "other1\n")
+	gitTestCommit(t, workspace)
+
+	// Stage v2 of sample.svelte while leaving unrelated unstaged edits in the working tree.
+	writeTestFile(t, filepath.Join(workspace, web), "v2\n")
+	if out, err := git("add", web); err != nil {
+		t.Fatalf("stage web: %v: %s", err, out)
+	}
+	writeTestFile(t, filepath.Join(workspace, other), "other2-unstaged\n")
+	out, err := git("-c", "core.hooksPath="+hooks, "commit", "-m", "auto-update")
+	if err != nil {
+		t.Fatalf("commit with auto-update failed: %v: %s", err, out)
+	}
+	for _, want := range []string{
+		"pre-commit auto-updated and staged:",
+		"mekugi-webui/app/test/storybook-visuals.json",
+		"docs/assets/gallery/manifest.json",
+		"Review PNGs saved to:",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("expected %q in hook output:\n%s", want, out)
+		}
+	}
+	committedVisuals, err := git("show", "HEAD:"+visuals)
+	if err != nil || string(committedVisuals) != "v2\n" {
+		t.Fatalf("HEAD:%s = %q (%v), want v2", visuals, committedVisuals, err)
+	}
+	committedManifest, err := git("show", "HEAD:"+manifest)
+	if err != nil || string(committedManifest) != "gallery:v2\n" {
+		t.Fatalf("HEAD:%s = %q (%v), want gallery:v2", manifest, committedManifest, err)
+	}
+	// Unrelated unstaged edit must remain untouched in the working tree and excluded from HEAD.
+	if data, err := os.ReadFile(filepath.Join(workspace, other)); err != nil || string(data) != "other2-unstaged\n" {
+		t.Fatalf("unrelated working tree file = %q (%v)", data, err)
+	}
+	committedOther, err := git("show", "HEAD:"+other)
+	if err != nil || string(committedOther) != "other1\n" {
+		t.Fatalf("HEAD:%s = %q (%v), want other1", other, committedOther, err)
+	}
+
+	// Pathspec commits use a temporary index and must block rather than leaving a reverse diff.
+	writeTestFile(t, filepath.Join(workspace, web), "v3\n")
+	if out, err := git("-c", "core.hooksPath="+hooks, "commit", "-m", "pathspec", "--", web); err == nil || !strings.Contains(string(out), "pathspec commits") {
+		t.Fatalf("expected pathspec commit to block cleanly: %v: %s", err, out)
+	}
+
+	// Unstaged edits to a generated baseline file must block rather than clobbering it.
+	if out, err := git("add", web); err != nil {
+		t.Fatalf("stage v3: %v: %s", err, out)
+	}
+	writeTestFile(t, filepath.Join(workspace, visuals), "hand-edited\n")
+	if out, err := git("-c", "core.hooksPath="+hooks, "commit", "-m", "unstaged-baseline"); err == nil || !strings.Contains(string(out), "Commit blocked") {
+		t.Fatalf("expected unstaged baseline edit to block: %v: %s", err, out)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, visuals)); err != nil || string(data) != "hand-edited\n" {
+		t.Fatalf("unstaged baseline was overwritten: %q (%v)", data, err)
 	}
 }

@@ -174,7 +174,7 @@ async function capture(browser, origin, { id, tags }, layout, destination) {
   }
 }
 
-async function render(files, destination, previous) {
+async function render(files, destination, previous, { onBook } = {}) {
   const tmp = await mkdtemp(join(tmpdir(), "mekugi-story-visuals-"));
   let server;
   let browser;
@@ -236,7 +236,9 @@ async function render(files, destination, previous) {
       }),
     );
     console.log(`Captured ${ids.length} of ${result.ids.length} WebUI stories at both viewports.`);
-    return { ...result, chromium: chromiumVersion, snapshots };
+    const output = { ...result, chromium: chromiumVersion, snapshots };
+    if (onBook) await onBook(book, output);
+    return output;
   } finally {
     await browser?.close();
     await server?.stop(true);
@@ -265,13 +267,28 @@ async function builtReview(book, entries) {
 if (import.meta.main) {
   const mode = process.argv[2] ?? "check";
   if (!["inputs", "check", "update"].includes(mode)) throw Error("Use inputs, check, or update");
+  const extra = process.argv.slice(3).filter(Boolean);
+  const withGallery = extra.includes("--with-gallery");
+  const positional = extra.filter((arg) => arg !== "--with-gallery");
   const { source, files } = await visualSources();
   if (mode === "update") {
-    if (!process.argv[3]) throw Error("Pass a directory for screenshots to review before staging.");
+    if (!positional[0]) throw Error("Pass a directory for screenshots to review before staging.");
     const record = Bun.file(baseline);
     const previous = (await record.exists()) ? await record.json() : undefined;
-    const output = { source, ...(await render(files, resolve(process.argv[3]), previous)) };
-    await Bun.write(baseline, JSON.stringify(output, null, 2) + "\n");
+    let written = false;
+    const result = await render(files, resolve(positional[0]), previous, {
+      onBook: withGallery
+        ? async (book, rendered) => {
+            await Bun.write(baseline, JSON.stringify({ source, ...rendered }, null, 2) + "\n");
+            written = true;
+            const { updateGallery } = await import("./readme-gallery.mjs");
+            await updateGallery({ book });
+          }
+        : undefined,
+    });
+    if (!written) {
+      await Bun.write(baseline, JSON.stringify({ source, ...result }, null, 2) + "\n");
+    }
   } else {
     const expected = await Bun.file(baseline).json();
     if (expected.source !== source)

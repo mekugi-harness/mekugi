@@ -95,6 +95,21 @@ if staged_changes justfile .githooks/pre-commit \
     web_story_changed=1
 fi
 
+repo_root=$(git rev-parse --show-toplevel)
+orig_index=${GIT_INDEX_FILE-}
+is_pathspec_commit=0
+case "$orig_index" in
+    *next-index*) is_pathspec_commit=1 ;;
+esac
+auto_update=1
+if [ "${MEKUGI_PRECOMMIT_AUTO_UPDATE:-1}" = "0" ] || [ "$is_pathspec_commit" -eq 1 ]; then
+    auto_update=0
+fi
+webui_deps_changed=0
+if staged_changes mekugi-webui/app/bun.lock mekugi-webui/app/package.json; then
+    webui_deps_changed=1
+fi
+
 # Check the exact tree being committed, including partially staged changes.
 snapshot_tree=$(mktemp -d /tmp/mekugi-staged-snapshots.XXXXXX)
 snapshot_tree=$(cd "$snapshot_tree" && pwd -P)
@@ -112,10 +127,44 @@ if [ -s "$snapshot_tree/added" ] || staged_changes codex-rs/Cargo.toml \
     pruned_changed=1
 fi
 git checkout-index --all --prefix="$snapshot_tree/source/"
+if [ "$webui_deps_changed" -eq 0 ] \
+    && [ -d "$repo_root/mekugi-webui/app/node_modules" ] \
+    && [ -d "$snapshot_tree/source/mekugi-webui/app" ] \
+    && [ ! -e "$snapshot_tree/source/mekugi-webui/app/node_modules" ]; then
+    ln -s "$repo_root/mekugi-webui/app/node_modules" "$snapshot_tree/source/mekugi-webui/app/node_modules"
+fi
 
 # Nested Git test fixtures must not inherit this commit's repository or index.
 unset $(git rev-parse --local-env-vars)
 cd "$snapshot_tree/source"
+
+has_unstaged_edits() {
+    if [ -n "$orig_index" ]; then
+        ! GIT_INDEX_FILE="$orig_index" git -C "$repo_root" diff --quiet -- "$@"
+    else
+        ! git -C "$repo_root" diff --quiet -- "$@"
+    fi
+}
+
+auto_updated_files=""
+review_png_dir=""
+sync_and_stage() {
+    for rel in "$@"; do
+        [ -f "$snapshot_tree/source/$rel" ] || continue
+        if [ -f "$repo_root/$rel" ] && cmp -s "$snapshot_tree/source/$rel" "$repo_root/$rel"; then
+            continue
+        fi
+        mkdir -p "$(dirname "$repo_root/$rel")"
+        cp "$snapshot_tree/source/$rel" "$repo_root/$rel"
+        if [ -n "$orig_index" ]; then
+            GIT_INDEX_FILE="$orig_index" git -C "$repo_root" add -- "$rel"
+        else
+            git -C "$repo_root" add -- "$rel"
+        fi
+        auto_updated_files="${auto_updated_files}${auto_updated_files:+
+}  - $rel"
+    done
+}
 if [ "$pruned_changed" -eq 1 ]; then
     printf 'Checking for restored Codex surfaces in the staged tree...\n'
     if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just check; then
@@ -153,31 +202,101 @@ if ! env -u BASH_ENV -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapsho
 fi
 
 
+gallery_checked=0
+
 if [ "$terminal_story_changed" -eq 1 ]; then
     printf 'Checking renderer-exported Storybook frames in the staged tree...\n'
     if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames; then
-        printf '%s\n' 'Commit blocked: regenerate and review stale terminal Storybook assets.' >&2
-        exit 1
+        if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits mekugi-webui/app/stories/terminal; then
+            printf 'Auto-updating stale terminal Storybook frames from the staged tree...\n'
+            if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames update; then
+                printf '%s\n' 'Commit blocked: could not auto-update terminal Storybook frames.' >&2
+                exit 1
+            fi
+            sync_and_stage \
+                mekugi-webui/app/stories/terminal/catalog.json \
+                mekugi-webui/app/stories/terminal/shell-dark.json \
+                mekugi-webui/app/stories/terminal/shell-light.json \
+                mekugi-webui/app/stories/terminal/shell-terminal.json \
+                mekugi-webui/app/stories/terminal/image-preview.json
+            if [ -f mekugi-webui/app/test/storybook-visuals.json ]; then
+                web_story_changed=1
+            fi
+        else
+            if [ "$is_pathspec_commit" -eq 1 ]; then
+                printf '%s\n' 'Commit blocked: stale terminal Storybook assets (auto-update is disabled for pathspec commits; run `just terminal-story-frames update` and stage them).' >&2
+            else
+                printf '%s\n' 'Commit blocked: regenerate and review stale terminal Storybook assets.' >&2
+            fi
+            exit 1
+        fi
     fi
 fi
 
 if [ "$web_story_changed" -eq 1 ]; then
     printf 'Checking staged WebUI Storybook inputs...\n'
     if ! env -u BASH_ENV just webui-story-visuals inputs; then
-        printf '%s\n' 'Commit blocked: generate and review WebUI Storybook visual baselines.' >&2
-        exit 1
-    fi
-    printf 'Checking staged Storybook index and styles against the visual review...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals; then
-        printf '%s\n' 'Commit blocked: rebuild and review WebUI Storybook visual baselines.' >&2
-        exit 1
+        if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits mekugi-webui/app/test/storybook-visuals.json docs/assets/gallery; then
+            review_png_dir="${TMPDIR:-/tmp}/mekugi-story-review-$(date +%Y%m%d-%H%M%S)-$$"
+            printf 'Auto-updating stale WebUI Storybook visual baselines from the staged tree...\n'
+            if [ -f mekugi-webui/app/scripts/readme-gallery.mjs ]; then
+                if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir" --with-gallery; then
+                    printf '%s\n' 'Commit blocked: could not auto-update WebUI Storybook visual baselines.' >&2
+                    exit 1
+                fi
+                gallery_checked=1
+            else
+                if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir"; then
+                    printf '%s\n' 'Commit blocked: could not auto-update WebUI Storybook visual baselines.' >&2
+                    exit 1
+                fi
+            fi
+            sync_and_stage mekugi-webui/app/test/storybook-visuals.json
+            if [ -d "$snapshot_tree/source/docs/assets/gallery" ]; then
+                for gallery_file in "$snapshot_tree/source/docs/assets/gallery"/*; do
+                    [ -f "$gallery_file" ] || continue
+                    sync_and_stage "docs/assets/gallery/$(basename "$gallery_file")"
+                done
+            fi
+        else
+            if [ "$is_pathspec_commit" -eq 1 ]; then
+                printf '%s\n' 'Commit blocked: stale WebUI story inputs (auto-update is disabled for pathspec commits; run `just webui-story-visuals update <review-dir> --with-gallery` and stage the updated files).' >&2
+            else
+                printf '%s\n' 'Commit blocked: generate and review WebUI Storybook visual baselines.' >&2
+            fi
+            exit 1
+        fi
     fi
 fi
 
-if [ -f mekugi-webui/app/scripts/readme-gallery.mjs ] && { [ "$web_story_changed" -eq 1 ] || [ "$terminal_story_changed" -eq 1 ] || [ "$readme_gallery_changed" -eq 1 ]; }; then
+if [ "$gallery_checked" -eq 0 ] && [ -f mekugi-webui/app/scripts/readme-gallery.mjs ] && { [ "$web_story_changed" -eq 1 ] || [ "$terminal_story_changed" -eq 1 ] || [ "$readme_gallery_changed" -eq 1 ]; }; then
     printf 'Checking README gallery screenshots in the staged tree...\n'
     if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery check; then
-        printf '%s\n' 'Commit blocked: run `just readme-gallery update` and stage docs/assets/gallery/.' >&2
-        exit 1
+        if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits docs/assets/gallery; then
+            printf 'Auto-updating stale README gallery screenshots from the staged tree...\n'
+            if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery update; then
+                printf '%s\n' 'Commit blocked: could not auto-update README gallery screenshots.' >&2
+                exit 1
+            fi
+            for gallery_file in "$snapshot_tree/source/docs/assets/gallery"/*; do
+                [ -f "$gallery_file" ] || continue
+                sync_and_stage "docs/assets/gallery/$(basename "$gallery_file")"
+            done
+        else
+            if [ "$is_pathspec_commit" -eq 1 ]; then
+                printf '%s\n' 'Commit blocked: stale README gallery screenshots (auto-update is disabled for pathspec commits; run `just readme-gallery update` and stage docs/assets/gallery/).' >&2
+            else
+                printf '%s\n' 'Commit blocked: run `just readme-gallery update` and stage docs/assets/gallery/.' >&2
+            fi
+            exit 1
+        fi
     fi
+fi
+
+if [ -n "$auto_updated_files" ]; then
+    printf '\npre-commit auto-updated and staged:\n%s\n' "$auto_updated_files"
+    if [ -n "$review_png_dir" ] && [ -d "$review_png_dir" ]; then
+        printf 'Review PNGs saved to: %s\n' "$review_png_dir"
+    fi
+    printf '(Set MEKUGI_PRECOMMIT_AUTO_UPDATE=0 to block instead of auto-updating.)\n'
 fi

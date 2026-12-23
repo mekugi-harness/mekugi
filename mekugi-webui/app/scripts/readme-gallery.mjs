@@ -80,7 +80,14 @@ async function computeSourceHashes() {
     if (shot.kind === "webui-story") {
       const inputs = visuals?.snapshots?.[shot.storyId]?.inputs;
       if (!inputs) throw Error("Missing storybook-visuals.json inputs for " + shot.storyId);
-      hashes[shot.name] = sha256(JSON.stringify({ storyId: shot.storyId, inputs, viewport: shot.viewport, fullPage: Boolean(shot.fullPage) }));
+      hashes[shot.name] = sha256(
+        JSON.stringify({
+          storyId: shot.storyId,
+          inputs,
+          viewport: shot.viewport,
+          fullPage: Boolean(shot.fullPage),
+        }),
+      );
     } else if (shot.kind === "terminal-catalog") {
       const group = catalog.find((entry) => entry.id === shot.area);
       const frame = group?.frames?.find((entry) => entry.id === shot.fixture);
@@ -95,58 +102,85 @@ async function computeSourceHashes() {
   return hashes;
 }
 
-async function check() {
+export function staleGalleryShots(manifest, expectedSources, actualDigests) {
+  const stale = [];
+  for (const shot of shots) {
+    const entry = manifest?.shots?.[shot.name];
+    if (!entry || entry.source !== expectedSources[shot.name]) {
+      stale.push({ shot, reason: "source changed" });
+      continue;
+    }
+    const digest = actualDigests.get(shot.name);
+    if (!digest) {
+      stale.push({ shot, reason: "missing webp" });
+      continue;
+    }
+    if (entry.webp !== digest) {
+      stale.push({ shot, reason: "webp digest mismatch" });
+    }
+  }
+  return stale;
+}
+
+async function readActualDigests() {
+  const digests = new Map();
+  for (const shot of shots) {
+    const asset = Bun.file(join(galleryDir, shot.name + ".webp"));
+    if (await asset.exists()) {
+      digests.set(shot.name, sha256(await asset.bytes()));
+    }
+  }
+  return digests;
+}
+
+export async function checkGallery() {
   const file = Bun.file(manifestPath);
   if (!(await file.exists())) {
     throw Error("Missing docs/assets/gallery/manifest.json. Run just readme-gallery update.");
   }
   const manifest = await file.json();
-  const expectedSources = await computeSourceHashes();
-  const stale = [];
-  for (const shot of shots) {
-    const entry = manifest.shots?.[shot.name];
-    const assetPath = join(galleryDir, shot.name + ".webp");
-    if (!entry || entry.source !== expectedSources[shot.name]) {
-      stale.push(shot.name + " (source changed)");
-      continue;
-    }
-    const asset = Bun.file(assetPath);
-    if (!(await asset.exists())) {
-      stale.push(shot.name + " (missing webp)");
-      continue;
-    }
-    const digest = sha256(await asset.bytes());
-    if (entry.webp !== digest) {
-      stale.push(shot.name + " (webp digest mismatch)");
-    }
-  }
+  const [expectedSources, actualDigests] = await Promise.all([
+    computeSourceHashes(),
+    readActualDigests(),
+  ]);
+  const stale = staleGalleryShots(manifest, expectedSources, actualDigests);
   if (stale.length) {
     throw Error(
       "Stale README gallery screenshots: " +
-        stale.join(", ") +
+        stale.map(({ shot, reason }) => `${shot.name} (${reason})`).join(", ") +
         ". Run 'just readme-gallery update' and stage docs/assets/gallery/.",
     );
   }
   console.log("Verified " + shots.length + " README gallery screenshots against current stories.");
 }
 
-async function update() {
-  const sources = await computeSourceHashes();
+export async function updateGallery({ book: existingBook } = {}) {
+  const [sources, actualDigests] = await Promise.all([computeSourceHashes(), readActualDigests()]);
+  const manifestFile = Bun.file(manifestPath);
+  const previous = (await manifestFile.exists()) ? await manifestFile.json() : undefined;
+  const stale = staleGalleryShots(previous, sources, actualDigests);
+  if (!stale.length) {
+    console.log("README gallery screenshots are already up to date.");
+    return { updated: [] };
+  }
+  const staleNames = new Set(stale.map(({ shot }) => shot.name));
   const tmp = await mkdtemp(join(tmpdir(), "mekugi-readme-gallery-"));
-  const book = join(tmp, "book");
+  const book = existingBook ? resolve(existingBook) : join(tmp, "book");
   const pngDir = join(tmp, "png");
   let server;
   let browser;
   try {
     await mkdir(pngDir, { recursive: true });
     await mkdir(galleryDir, { recursive: true });
-    const build = Bun.spawn(["bun", "run", "build:storybook", "--output-dir", book], {
-      cwd: app,
-      env: { ...process.env, STORYBOOK_DISABLE_TELEMETRY: "1", CI: "true" },
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    if ((await build.exited) !== 0) throw Error("Could not build Storybook for README gallery");
+    if (!existingBook) {
+      const build = Bun.spawn(["bun", "run", "build:storybook", "--output-dir", book], {
+        cwd: app,
+        env: { ...process.env, STORYBOOK_DISABLE_TELEMETRY: "1", CI: "true" },
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      if ((await build.exited) !== 0) throw Error("Could not build Storybook for README gallery");
+    }
 
     server = Bun.serve({
       hostname: "127.0.0.1",
@@ -165,6 +199,10 @@ async function update() {
     const manifestShots = {};
 
     for (const shot of shots) {
+      if (!staleNames.has(shot.name)) {
+        manifestShots[shot.name] = previous.shots[shot.name];
+        continue;
+      }
       const context = await browser.newContext({
         viewport: shot.viewport,
         deviceScaleFactor: 2,
@@ -183,7 +221,8 @@ async function update() {
         await page.goto(origin + shot.url, { waitUntil: "load", timeout: 25000 });
         await page.locator("body.sb-show-main").waitFor({ state: "attached", timeout: 12000 });
         await page.addStyleTag({
-          content: "*, *::before, *::after { animation: none !important; transition: none !important; }",
+          content:
+            "*, *::before, *::after { animation: none !important; transition: none !important; }",
         });
         await page.waitForFunction(() => document.fonts.ready, null, { timeout: 12000 });
         await page.clock.runFor(600);
@@ -229,7 +268,11 @@ async function update() {
       }
     }
     await Bun.write(manifestPath, JSON.stringify({ shots: manifestShots }, null, 2) + "\n");
-    console.log("Updated " + shots.length + " README gallery screenshots and manifest.");
+    const updated = stale.map(({ shot }) => shot.name);
+    console.log(
+      `Updated ${updated.length} of ${shots.length} README gallery screenshots (${updated.join(", ")}) and manifest.`,
+    );
+    return { updated };
   } finally {
     await browser?.close();
     await server?.stop(true);
@@ -237,11 +280,22 @@ async function update() {
   }
 }
 
-const mode = process.argv[2] ?? "check";
-if (mode === "check") {
-  await check();
-} else if (mode === "update") {
-  await update();
-} else {
-  throw Error("Use check or update");
+if (import.meta.main) {
+  const mode = process.argv[2] ?? "check";
+  const args = process.argv.slice(3);
+  let book;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--book" && args[i + 1]) {
+      book = args[++i];
+    } else if (args[i]) {
+      throw Error("Unknown argument: " + args[i]);
+    }
+  }
+  if (mode === "check") {
+    await checkGallery();
+  } else if (mode === "update") {
+    await updateGallery({ book });
+  } else {
+    throw Error("Use check or update");
+  }
 }
