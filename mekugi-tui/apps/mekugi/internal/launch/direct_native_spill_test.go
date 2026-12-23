@@ -105,6 +105,24 @@ func TestDirectNativeSubmitsLargeUserMessagesRawAndProjectsSpilledPath(t *testin
 	if rec == nil || rec.entry.Text != wantMention || !slices.Equal(rec.entry.Spans, wantSpan) {
 		t.Fatalf("spilled item entry = %+v, want %q spans=%+v", rec, wantMention, wantSpan)
 	}
+	wantPreview := largeSubmit[:spilledPreviewMaxRunes] + "…"
+	wantMeta := formatSpilledMeta(largeSubmit)
+	if rec.entry.SpilledPreview != wantPreview || rec.entry.SpilledMeta != wantMeta {
+		t.Fatalf("spilled preview/meta = (%q, %q), want (%q, %q)", rec.entry.SpilledPreview, rec.entry.SpilledMeta, wantPreview, wantMeta)
+	}
+	if err := conn.handleOpenDetails(t.Context(), sessionapi.NativeDetailRequest{Source: rec.entry.Seq}); err != nil {
+		t.Fatalf("handleOpenDetails(spilled userMessage): %v", err)
+	}
+	conn.mu.Lock()
+	details := conn.details
+	conn.mu.Unlock()
+	if details == nil || len(details.View.Pages) != 1 {
+		t.Fatalf("spilled details pages = %+v, want 1 page", details)
+	}
+	page := details.View.Pages[0]
+	if page.Verb != "Your message" || page.Label != wantMeta || page.Body != largeSubmit {
+		t.Fatalf("spilled detail page = %+v, want verb=Your message label=%q full body", page, wantMeta)
+	}
 
 	// 2. Large steer, queue, and /oneoff pass raw text untouched.
 	conn.mu.Lock()
@@ -172,6 +190,13 @@ func TestDirectNativeSpilledUserMessageProjectsFileTokenAndExplicitTokens(t *tes
 	want := wantSpill + " @main.go $review [Image shot.png] @'notes.md' [Image 2]"
 	if got != want {
 		t.Fatalf("projectSpilledUserMessage = %q, want %q", got, want)
+	}
+	full, preview, meta := summarizeSpilledUserMessage(parts)
+	if !strings.Contains(full, "Inspect @main.go") || !strings.HasSuffix(preview, "…") || len([]rune(preview)) != spilledPreviewMaxRunes+1 {
+		t.Fatalf("summarizeSpilledUserMessage = full=%d preview=%q meta=%q", len(full), preview, meta)
+	}
+	if !strings.Contains(meta, "B · ") && !strings.Contains(meta, "KB · ") {
+		t.Fatalf("unexpected spilled meta %q", meta)
 	}
 	wantKinds := []activity.TokenKind{
 		activity.FileToken,

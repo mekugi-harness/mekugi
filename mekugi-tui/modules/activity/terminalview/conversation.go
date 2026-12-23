@@ -810,20 +810,54 @@ func (v *View) userItemContinued(out *conversationLines, entry activitypresentat
 	if entry.Kind != "user" || !entry.Observed.IsZero() {
 		stamp = terminalui.Dim + entry.Observed.Local().Format("15:04:05") + terminalui.Undim
 	}
+	spilled := entry.SpilledPreview != "" || entry.SpilledMeta != ""
+	hovered := spilled && v.Snippet.Run == entry.Seq && v.Snippet.Block == 0
+	metaText := ""
+	if entry.SpilledMeta != "" {
+		metaStyle := terminalui.Dim
+		metaReset := terminalui.Undim
+		if hovered {
+			metaStyle = "\x1b[4m" + terminalui.Dim
+			metaReset = terminalui.Undim + "\x1b[24m"
+		}
+		metaText = metaStyle + textsanitize.Safe(entry.SpilledMeta, true) + metaReset
+	}
+	metaPlaced := metaText == ""
+	emitUserLine := func(line string) {
+		if band != "" {
+			line = strings.ReplaceAll(line, terminalui.Reset, terminalui.Reset+band)
+			line = band + line + strings.Repeat(" ", max(0, width-ansi.StringWidth(line))) + "\x1b[49m"
+		}
+		out.add(0, line)
+		if spilled {
+			out.snippets[len(out.snippets)-1] = Snippet{Run: entry.Seq, Block: 0}
+		}
+	}
 	for k, row := range rows {
 		lead := "  "
 		if k == 0 && !continued {
 			lead = PromptColor + "❯" + terminalui.Reset + " "
 		}
 		line := terminalui.Reset + ansi.Truncate(lead+row, width, "…") + terminalui.Reset
+		reserve := 0
+		if k == 0 && !continued && stamp != "" {
+			reserve = 2 + ansi.StringWidth(stamp)
+		}
+		if !metaPlaced && k == len(rows)-1 && ansi.StringWidth(line)+2+ansi.StringWidth(metaText)+reserve <= width {
+			line += "  " + metaText
+			metaPlaced = true
+		}
 		if k == 0 && !continued && stamp != "" && ansi.StringWidth(line)+2+ansi.StringWidth(stamp) <= width {
 			line += strings.Repeat(" ", width-ansi.StringWidth(line)-ansi.StringWidth(stamp)) + stamp
 		}
-		if band != "" {
-			line = strings.ReplaceAll(line, terminalui.Reset, terminalui.Reset+band)
-			line = band + line + strings.Repeat(" ", max(0, width-ansi.StringWidth(line))) + "\x1b[49m"
-		}
-		out.add(0, line)
+		emitUserLine(line)
+	}
+	if !metaPlaced {
+		emitUserLine(terminalui.Reset + ansi.Truncate("  "+metaText, width, "…") + terminalui.Reset)
+	}
+	if entry.SpilledPreview != "" {
+		preview := terminalui.Dim + ansi.Truncate(textsanitize.Safe(entry.SpilledPreview, true), max(1, width-2), "…") + terminalui.Undim
+		emitUserLine(terminalui.Reset + "  " + preview + terminalui.Reset)
 	}
 }
 

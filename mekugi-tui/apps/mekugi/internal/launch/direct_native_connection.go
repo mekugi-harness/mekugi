@@ -87,6 +87,8 @@ type directItemRecord struct {
 	completionActivityID string
 	hookRunID            string
 	asyncQuestion        *prompt.CallView
+	spilledText          string
+	spilledMeta          string
 }
 
 type directThreadUsage struct {
@@ -1187,14 +1189,14 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		CompletionTarget:  c.completionTarget,
 		CompletionCatalog: c.skillsGen,
 		Facts: sessionapi.NativeSessionFacts{
-			History:            c.inputHistory,
-			HistoryRevision:    c.inputHistoryRev,
-			Preferences:        c.preferences,
-			Usage:              mainUsage.NativeUsage,
-			Archived:           c.archived,
-			PredictionTurn:     predictionTurn,
-			ActionRequired:     len(approvals) > 0 || len(questions) > 0,
-			Busy:               c.busy,
+			History:         c.inputHistory,
+			HistoryRevision: c.inputHistoryRev,
+			Preferences:     c.preferences,
+			Usage:           mainUsage.NativeUsage,
+			Archived:        c.archived,
+			PredictionTurn:  predictionTurn,
+			ActionRequired:  len(approvals) > 0 || len(questions) > 0,
+			Busy:            c.busy,
 		},
 	}
 	return sessionapi.NativeEvent{

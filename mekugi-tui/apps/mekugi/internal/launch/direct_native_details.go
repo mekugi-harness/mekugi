@@ -263,6 +263,17 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 }
 
 func (c *directNativeConnection) entryDetailValuesLocked(rec *directItemRecord, combinedRun bool) []activity.Value {
+	if rec.itemType == "userMessage" && rec.spilledText != "" {
+		return []activity.Value{{
+			Source: rec.seq,
+			Content: activityfeed.Content{
+				Kind:  "user",
+				Verb:  "Your message",
+				Label: rec.spilledMeta,
+				Body:  rec.spilledText,
+			},
+		}}
+	}
 	values := activity.CloneValues(rec.entry.Values)
 	if combinedRun && len(values) > 1 && values[len(values)-1].BatchExit {
 		values = values[len(values)-1:]
@@ -1223,7 +1234,6 @@ func (c *directNativeConnection) openSessionPanel(ctx context.Context) error {
 	c.publishLocked()
 	return nil
 }
-
 
 type wireContextBreakdownCategory struct {
 	ID     string `json:"id"`

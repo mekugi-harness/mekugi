@@ -374,8 +374,14 @@ test("formatPathReference and itemToEntry project spilledPath compactly with exp
     return span;
   });
   assert.deepEqual(entry.spans, wantSpans);
+  assert.ok(entry.spilled, "expected spilled preview metadata");
+  assert.ok(entry.spilled.preview.startsWith("Inspect @main.go"));
+  assert.ok(entry.spilled.preview.endsWith("…"));
+  assert.equal([...entry.spilled.preview].length, 121);
+  assert.match(entry.spilled.meta, /B · \d+ lines$/);
   const rewindEntry = itemToEntry({ ...spilledItem, spilledPath: null }, 0, 0, "turn");
   assert.ok(rewindEntry.text.startsWith(bodyPrefix));
+  assert.equal(rewindEntry.spilled, undefined);
 });
 
 test("re-enabling predictions ignores the previous reply for the same turn", async () => {

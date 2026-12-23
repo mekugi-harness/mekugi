@@ -18,6 +18,8 @@ type Facts struct {
 	Agent, Kind, Text, Outcome                            string
 	Observed                                              time.Time
 	Spans                                                 []TextSpan
+	SpilledPreview                                        string `json:"SpilledPreview,omitzero"`
+	SpilledMeta                                           string `json:"SpilledMeta,omitzero"`
 	InputGroup                                            string
 	Question, Activity                                    uint64
 	AssignmentTo, AssignmentText                          string

@@ -445,6 +445,12 @@ export type Entry = {
   autoContent?: boolean;
   retainedFileChange?: boolean;
   spans?: Array<TextSpan>;
+  spilled?: {
+    preview: string;
+    meta: string;
+    bytes: number;
+    lines: number;
+  };
   images?: Array<string>;
   audio?: Array<string>;
   seq: number;

@@ -22,7 +22,11 @@
     failed: "alertCircle",
   };
 
-  let { entry, delivery }: { entry: Entry; delivery?: MessageDelivery } = $props();
+  let {
+    entry,
+    delivery,
+    ondetails,
+  }: { entry: Entry; delivery?: MessageDelivery; ondetails?: () => unknown } = $props();
 </script>
 
 <Message.Root align="end">
@@ -42,6 +46,36 @@
               />{/each}
           </div>{/if}
         <Markdown text={entry.text ?? ""} spans={entry.spans} itemId={entry.itemId} userMessage />
+        {#if entry.spilled}
+          {#if ondetails}
+            <button
+              type="button"
+              class="mt-1.5 flex w-full cursor-pointer flex-col gap-0.5 border-t border-edge/60 pt-1.5 text-left transition-colors hover:text-ink"
+              onclick={ondetails}
+              aria-label={`View full message (${entry.spilled.meta})`}
+            >
+              {#if entry.spilled.preview}
+                <span class="line-clamp-2 text-small leading-snug text-muted">
+                  {entry.spilled.preview}
+                </span>
+              {/if}
+              <span class="flex items-center gap-1.5 text-tiny text-muted">
+                <span class="tabular-nums">{entry.spilled.meta}</span>
+                <span aria-hidden="true">·</span>
+                <span class="text-accent-ink">View full message</span>
+              </span>
+            </button>
+          {:else}
+            <div class="mt-1.5 flex flex-col gap-0.5 border-t border-edge/60 pt-1.5">
+              {#if entry.spilled.preview}
+                <span class="line-clamp-2 text-small leading-snug text-muted">
+                  {entry.spilled.preview}
+                </span>
+              {/if}
+              <span class="text-tiny text-muted tabular-nums">{entry.spilled.meta}</span>
+            </div>
+          {/if}
+        {/if}
       </Bubble.Content>
     </Bubble.Root>
     {#if delivery}

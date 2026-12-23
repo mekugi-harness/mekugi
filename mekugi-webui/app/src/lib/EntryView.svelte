@@ -255,7 +255,7 @@
   data-kind={entry.kind}
 >
   {#if user}
-    <PromptBubble {entry} {delivery} />
+    <PromptBubble {entry} {delivery} {ondetails} />
   {:else}
     <div class="min-w-0">
       {#if traffic}

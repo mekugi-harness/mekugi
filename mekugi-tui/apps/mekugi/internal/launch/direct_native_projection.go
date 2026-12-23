@@ -1415,8 +1415,13 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				}
 			} else if spilledPath != "" {
 				rec.entry.Text, rec.entry.Spans = projectSpilledUserMessage(spilledPath, parts)
+				fullText, preview, meta := summarizeSpilledUserMessage(parts)
+				rec.spilledText, rec.spilledMeta = fullText, meta
+				rec.entry.SpilledPreview, rec.entry.SpilledMeta = preview, meta
 			} else {
 				rec.entry.Text, rec.entry.Spans = projectUserMessage(parts)
+				rec.spilledText, rec.spilledMeta = "", ""
+				rec.entry.SpilledPreview, rec.entry.SpilledMeta = "", ""
 			}
 		}
 	case "agentMessage":
@@ -2136,6 +2141,65 @@ func projectUserMessage(parts []directUserMessagePart) (string, []activity.TextS
 		return false
 	})
 	return message.String(), spans
+}
+
+const spilledPreviewMaxRunes = 120
+
+func summarizeSpilledUserMessage(parts []directUserMessagePart) (fullText, preview, meta string) {
+	var textParts []string
+	var previewParts []string
+	for _, part := range parts {
+		if part.Type != "text" || part.Text == "" {
+			continue
+		}
+		textParts = append(textParts, part.Text)
+		if !strings.HasPrefix(part.Text, "\n\n---\nUser selections:\n") {
+			previewParts = append(previewParts, part.Text)
+		}
+	}
+	fullText = strings.Join(textParts, "\n")
+	if fullText == "" {
+		return "", "", ""
+	}
+	previewSource := strings.Join(previewParts, " ")
+	if previewSource == "" {
+		previewSource = fullText
+	}
+	preview = truncateSpilledPreview(previewSource, spilledPreviewMaxRunes)
+	meta = formatSpilledMeta(fullText)
+	return fullText, preview, meta
+}
+
+func truncateSpilledPreview(raw string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(textsanitize.Safe(raw, true)), " ")
+	if collapsed == "" {
+		return ""
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	return strings.TrimRight(string(runes[:maxRunes]), " ") + "…"
+}
+
+func formatSpilledMeta(text string) string {
+	byteCount := len(text)
+	var sizeLabel string
+	switch {
+	case byteCount < 1024:
+		sizeLabel = fmt.Sprintf("%d B", byteCount)
+	case byteCount < 1024*1024:
+		sizeLabel = fmt.Sprintf("%.1f KB", float64(byteCount)/1024)
+	default:
+		sizeLabel = fmt.Sprintf("%.1f MB", float64(byteCount)/(1024*1024))
+	}
+	trimmed := strings.TrimSuffix(text, "\n")
+	lines := strings.Count(trimmed, "\n") + 1
+	lineLabel := fmt.Sprintf("%d lines", lines)
+	if lines == 1 {
+		lineLabel = "1 line"
+	}
+	return sizeLabel + " · " + lineLabel
 }
 
 func projectSpilledUserMessage(spilledPath string, parts []directUserMessagePart) (string, []activity.TextSpan) {

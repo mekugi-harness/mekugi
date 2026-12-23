@@ -922,10 +922,13 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     "t1",
   );
   const spilledHtml = render(EntryView, {
-    props: { entry: spilledEntry, at: "", stamp: "", owner: "/root" },
+    props: { entry: spilledEntry, at: "", stamp: "", owner: "/root", ondetails: () => {} },
   }).body;
   assert.match(spilledHtml, /@\/tmp\/mekugi-session-t1\/user_messages\/msg-a1b2c3d4/);
-  assert.doesNotMatch(spilledHtml, /LARGE_SECRET_BODY_/);
+  assert.match(spilledHtml, /LARGE_SECRET_BODY_z+…/);
+  assert.match(spilledHtml, /318 B · 1 line/);
+  assert.match(spilledHtml, /View full message/);
+  assert.doesNotMatch(spilledHtml, new RegExp("z".repeat(150)));
 
   const reply = itemToEntry(
     { id: "msg1", type: "agentMessage", text: "Hello **world**", phase: null },

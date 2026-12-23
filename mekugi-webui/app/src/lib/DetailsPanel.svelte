@@ -177,7 +177,9 @@
         ? link.label
         : link?.kind === "run"
           ? "Command output"
-          : (entry?.kind ?? "Details")}
+          : entry?.kind === "user"
+            ? "Your message"
+            : (entry?.kind ?? "Details")}
     </h2>
     <div class="flex flex-none items-center gap-1">
       {#if link?.kind === "file" && hasSavedChange?.([link.path]) && onchanges}
@@ -297,6 +299,9 @@
           <SourceDetails sources={item.sourceAcquisition.sources} />
         {/if}
       {:else if item.type === "userMessage"}
+        {#if entry?.spilled?.meta}
+          <p class="mb-2 text-muted tabular-nums">{entry.spilled.meta}</p>
+        {/if}
         {#each item.content as part}
           {#if part.type === "text"}
             {@const frames = textUploadFrames(part.text)}

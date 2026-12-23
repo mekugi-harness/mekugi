@@ -237,6 +237,50 @@ function isStandalonePathReference(text: string): boolean {
   return !/\s/.test(trimmed);
 }
 
+const SPILLED_PREVIEW_MAX_CHARS = 120;
+
+function formatSpilledMeta(bytes: number, lines: number): string {
+  const sizeLabel =
+    bytes < 1024
+      ? `${bytes} B`
+      : bytes < 1024 * 1024
+        ? `${(bytes / 1024).toFixed(1)} KB`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const lineLabel = lines === 1 ? "1 line" : `${lines} lines`;
+  return `${sizeLabel} · ${lineLabel}`;
+}
+
+function summarizeSpilledUserMessage(content: UserInput[]): Entry["spilled"] {
+  const textParts: string[] = [];
+  const previewParts: string[] = [];
+  for (const input of content) {
+    if (input.type !== "text" || !input.text) continue;
+    textParts.push(input.text);
+    if (!input.text.startsWith(selectionAppendix) && !textUploadFrames(input.text).length) {
+      previewParts.push(input.text);
+    }
+  }
+  const fullText = textParts.join("\n");
+  if (!fullText) return undefined;
+  const bytes = encoder.encode(fullText).length;
+  const trimmed = fullText.endsWith("\n") ? fullText.slice(0, -1) : fullText;
+  const lines = trimmed.split("\n").length;
+  const collapsed = (previewParts.length ? previewParts.join(" ") : fullText)
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = [...collapsed];
+  const preview =
+    chars.length <= SPILLED_PREVIEW_MAX_CHARS
+      ? collapsed
+      : `${chars.slice(0, SPILLED_PREVIEW_MAX_CHARS).join("").trimEnd()}…`;
+  return {
+    preview,
+    bytes,
+    lines,
+    meta: formatSpilledMeta(bytes, lines),
+  };
+}
+
 function projectSpilledUserMessage(
   spilledPath: string,
   content: UserInput[],
@@ -368,12 +412,14 @@ export function itemToEntry(
       }
       if (item.spilledPath) {
         const projected = projectSpilledUserMessage(item.spilledPath, item.content, images);
+        const spilled = summarizeSpilledUserMessage(item.content);
         return {
           ...base,
           kind: "user",
           turn: turnIndex,
           text: projected.text,
           ...(projected.spans.length ? { spans: projected.spans } : {}),
+          ...(spilled ? { spilled } : {}),
           images: images.length ? images : undefined,
         };
       }
@@ -1792,7 +1838,8 @@ export class Stream {
     // Subscribe to the row's updates without storing the full output in the row.
     if (!target || !entries.get(target.seq)) return;
     const item = target.items[target.index];
-    return item.type === "commandExecution" ||
+    return item.type === "userMessage" ||
+      item.type === "commandExecution" ||
       item.type === "fileChange" ||
       item.type === "agentMail" ||
       item.type === "contextCompaction" ||
