@@ -253,12 +253,8 @@ func TestConnectorCompressionNegotiation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.CloseNow()
-			extension := response.Header.Get("Sec-WebSocket-Extensions")
-			if mode == websocket.CompressionDisabled && extension != "" {
-				t.Fatalf("unrequested compression: %s", extension)
-			}
-			if mode != websocket.CompressionDisabled && (!strings.Contains(extension, "client_no_context_takeover") || !strings.Contains(extension, "server_no_context_takeover")) {
-				t.Fatalf("compression retained context: %s", extension)
+			if extension := response.Header.Get("Sec-WebSocket-Extensions"); extension != "" {
+				t.Fatalf("unexpected compression extension: %s", extension)
 			}
 			if reply := initialize(t, conn, readToken(t, path)); reply.Error != nil {
 				t.Fatal(reply.Error)

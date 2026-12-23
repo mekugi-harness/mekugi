@@ -297,9 +297,12 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Exact origin admission above deliberately replaces the library's host
 	// patterns, which also allow same-host origins without configuration.
+	// Disable permessage-deflate: coder/websocket's streaming Writer emits a
+	// 0-byte FIN continuation frame that Apple's NSURLSessionWebSocketTask
+	// rejects with a POSIX protocol error.
 	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols: []string{sessionapi.RPCSubprotocol}, InsecureSkipVerify: true,
-		CompressionMode: websocket.CompressionNoContextTakeover,
+		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
 		return
