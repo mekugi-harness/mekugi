@@ -76,8 +76,11 @@ def _release_configs(action: str, profile: str, explicit_profile: str | None, en
     if profile == "release":
         if "CARGO_PROFILE_RELEASE_STRIP" not in env:
             configs.append('profile.release.strip="symbols"')
-        if action == "build" and not explicit_profile and "CARGO_PROFILE_RELEASE_LTO" not in env:
-            configs.append("profile.release.lto=false")
+        if action == "build" and not explicit_profile:
+            if "CARGO_PROFILE_RELEASE_LTO" not in env:
+                configs.append("profile.release.lto=false")
+            if "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" not in env:
+                configs.append("profile.release.codegen-units=16")
     return configs
 
 
@@ -357,10 +360,14 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
     for env_key, cfg_key, bool_map in (
         ("CARGO_PROFILE_RELEASE_STRIP", "profile.release.strip", None),
         ("CARGO_PROFILE_RELEASE_LTO", "profile.release.lto", {"off": "false", "false": "false", "true": "true"}),
+        ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "profile.release.codegen-units", "int"),
     ):
         val = env.pop(env_key, None)
         if val is not None:
-            rendered = bool_map[val] if bool_map and val in bool_map else json.dumps(val)
+            if bool_map == "int":
+                rendered = val if val.isdigit() else json.dumps(val)
+            else:
+                rendered = bool_map[val] if bool_map and val in bool_map else json.dumps(val)
             has_local_config = any(arg == "--config" or arg.startswith("--config=") for arg in args[2:separator])
             config_options = options if has_local_config or args[1] == "nextest" else global_options
             config_options.extend(["--config", f"{cfg_key}={rendered}"])

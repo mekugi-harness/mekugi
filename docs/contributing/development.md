@@ -252,9 +252,10 @@ Building needs Python 3.11+, Rustup, a C/C++ toolchain and, on Linux,
 `pkg-config`, `libcap-dev`, `libssl-dev` and `zlib1g-dev`. Rustup selects the
 fork's pinned toolchain; the build uses its pinned V8 downloader. First builds need network
 access. Checks and tests default to `dev-small`. `just build-native` uses the
-`release` profile with LTO disabled by default to reduce peak build memory.
-Use `just build-native --profile release` to use the release profile's
-ThinLTO setting. `just package-native` and CI release packaging use that setting
+`release` profile with LTO disabled and `codegen-units = 16` by default to
+reduce peak build memory and improve local compile parallelism. Use
+`just build-native --profile release` to use the release profile's ThinLTO
+and `codegen-units = 4` settings. `just package-native` and CI release packaging use those settings
 by default. Full CI runs native integration tests in `dev-small` when needed
 and smoke-tests the packaged archive on each platform. Changes confined to
 `mekugi-webui/app/` run the WebUI checks, browser build, and render fixtures

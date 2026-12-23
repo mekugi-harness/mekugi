@@ -289,7 +289,7 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual((output / name).stat().st_mode & 0o777, 0o555)
 
 
-    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, nextest=False, package="runner-test"):
+    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, release_codegen_units=None, nextest=False, package="runner-test"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rust = root / "codex-rs"
@@ -326,6 +326,8 @@ class NativeRunnerTests(unittest.TestCase):
                 environment["RUST_MIN_STACK"] = stack
             if release_lto is not None:
                 environment["CARGO_PROFILE_RELEASE_LTO"] = release_lto
+            if release_codegen_units is not None:
+                environment["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = release_codegen_units
             output = root / "output"
             # Wrapper flags precede the separator; Cargo arguments remain untouched.
             argv = ["build.py", arguments[0], "--output", str(output), *arguments[1:]]
@@ -564,26 +566,36 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(calls[0].args[1]["RUST_MIN_STACK"], "16777216")
 
     def test_local_build_and_release_packaging_lto(self):
-        for arguments, override, expected_lto_env, expected_lto_cfg in [
-            (("build", "--profile", ""), None, None, "profile.release.lto=false"),
-            (("build", "--profile", ""), "thin", "thin", None),
-            (("build", "--profile", "release"), None, None, None),
-            (("package", "--profile", ""), None, None, None),
+        for arguments, lto_override, cgu_override, expected_lto_env, expected_lto_cfg, expected_cgu_cfg in [
+            (("build", "--profile", ""), None, None, None, "profile.release.lto=false", "profile.release.codegen-units=16"),
+            (("build", "--profile", ""), "thin", None, "thin", None, "profile.release.codegen-units=16"),
+            (("build", "--profile", ""), None, "4", None, "profile.release.lto=false", None),
+            (("build", "--profile", "release"), None, None, None, None, None),
+            (("package", "--profile", ""), None, None, None, None, None),
         ]:
-            with self.subTest(arguments=arguments, override=override):
-                calls, copies, _ = self.run_action(*arguments, release_lto=override)
+            with self.subTest(arguments=arguments, lto_override=lto_override, cgu_override=cgu_override):
+                calls, copies, _ = self.run_action(
+                    *arguments,
+                    release_lto=lto_override,
+                    release_codegen_units=cgu_override,
+                )
                 self.assertEqual(len(calls), 1)
                 command, env = calls[0].args
                 extra_configs = calls[0].kwargs.get("extra_configs", ())
                 self.assertEqual(command[:5], ["cargo", "build", "--locked", "--profile", "release"])
                 self.assertNotIn("exec-server", command)
                 self.assertEqual(env.get("CARGO_PROFILE_RELEASE_LTO"), expected_lto_env)
+                self.assertEqual(env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"), cgu_override)
                 self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", env)
                 self.assertIn('profile.release.strip="symbols"', extra_configs)
                 if expected_lto_cfg is not None:
                     self.assertIn(expected_lto_cfg, extra_configs)
                 else:
                     self.assertNotIn("profile.release.lto=false", extra_configs)
+                if expected_cgu_cfg is not None:
+                    self.assertIn(expected_cgu_cfg, extra_configs)
+                else:
+                    self.assertNotIn("profile.release.codegen-units=16", extra_configs)
                 self.assertEqual(copies, 3)
 
     def test_dev_small_does_not_leak_release_profile_env_vars(self):
@@ -592,6 +604,7 @@ class NativeRunnerTests(unittest.TestCase):
         _, env = calls[0].args
         self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", env)
         self.assertNotIn("CARGO_PROFILE_RELEASE_LTO", env)
+        self.assertNotIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", env)
         self.assertEqual(calls[0].kwargs.get("extra_configs", []), [])
 
     def test_nextest_action_uses_dev_small_and_local_profile(self):
