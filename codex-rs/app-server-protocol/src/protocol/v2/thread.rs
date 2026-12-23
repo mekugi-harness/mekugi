@@ -1921,6 +1921,17 @@ pub struct ThreadListParams {
     #[experimental("thread/list.attachedToThreadId")]
     #[ts(optional = nullable)]
     pub attached_to_thread_id: Option<String>,
+    /// Return a compact listing payload: omit `gitInfo`, `path`, and `preview` when `name` is
+    /// set (otherwise cap `preview` to 240 characters), and exclude internal threads
+    /// (`guardian_review`, `mekugi_btw`, `mekugi_side`, `mekugi_side_question`, and guardian
+    /// sub-agents).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    /// Optional inclusive lower bound (Unix timestamp in seconds) on `updatedAt`.
+    /// When sorted by `updated_at` descending, pagination stops once older threads are reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable, type = "number | null")]
+    pub updated_after: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

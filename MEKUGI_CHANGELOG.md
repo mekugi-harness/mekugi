@@ -571,6 +571,14 @@ git diff rust-v0.173.0 HEAD
   Responses WebSocket (skipped for warmups) or opens on HTTP SSE, and `"read"`
   fires on `response.created`, both before response buffering or interception.
   Existing clients ignoring unknown notifications remain compatible.
+- `thread/list` accepts additive optional `compact` and `updatedAfter`
+  parameters. When `compact` is true, responses omit `gitInfo`, `path`, and
+  `preview` for named threads (capping unnamed `preview` to 240 characters)
+  and exclude internal threads (`guardian_review`, `mekugi_btw`,
+  `mekugi_side`, `mekugi_side_question`, and guardian sub-agents) server-side.
+  `updatedAfter` filters threads to an inclusive Unix-second lower bound on
+  `updatedAt` and terminates `updated_at` descending pagination once older
+  threads are reached.
 
 ## Upstream imports
 

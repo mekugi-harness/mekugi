@@ -121,6 +121,8 @@ async fn list_threads_with_sort(
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor,
             limit,
@@ -166,6 +168,8 @@ async fn list_threads_for_relation(
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor,
             limit: Some(limit),
@@ -905,6 +909,8 @@ async fn thread_list_respects_cwd_filters() -> Result<()> {
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -1465,6 +1471,8 @@ sqlite = true
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -1507,6 +1515,8 @@ sqlite = true
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -1549,6 +1559,8 @@ sqlite = true
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -1759,6 +1771,8 @@ async fn thread_list_relation_filters_reject_invalid_requests() -> Result<()> {
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -1791,6 +1805,8 @@ async fn thread_list_relation_filters_reject_invalid_requests() -> Result<()> {
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: None,
             limit: Some(10),
@@ -2098,6 +2114,8 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
                 included_thread_ids: None,
                 excluded_thread_ids: None,
                 attached_to_thread_id: None,
+                compact: false,
+                updated_after: None,
                 originators: None,
                 cursor: None,
                 limit: Some(10),
@@ -2972,6 +2990,8 @@ async fn thread_list_backwards_cursor_can_seed_forward_delta_sync() -> Result<()
                 included_thread_ids: None,
                 excluded_thread_ids: None,
                 attached_to_thread_id: None,
+                compact: false,
+                updated_after: None,
                 originators: None,
                 cursor: None,
                 limit: Some(1),
@@ -3019,6 +3039,8 @@ async fn thread_list_backwards_cursor_can_seed_forward_delta_sync() -> Result<()
                 included_thread_ids: None,
                 excluded_thread_ids: None,
                 attached_to_thread_id: None,
+                compact: false,
+                updated_after: None,
                 originators: None,
                 cursor: Some(backwards_cursor),
                 limit: Some(10),
@@ -3467,6 +3489,8 @@ async fn thread_list_invalid_cursor_returns_error() -> Result<()> {
             included_thread_ids: None,
             excluded_thread_ids: None,
             attached_to_thread_id: None,
+            compact: false,
+            updated_after: None,
             originators: None,
             cursor: Some("not-a-cursor".to_string()),
             limit: Some(2),
@@ -3615,5 +3639,213 @@ async fn current_account_history_refills_list_and_search() -> Result<()> {
         .await?;
     let list: ThreadListResponse = server.read_response(request).await?;
     assert_eq!(list.data.len(), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let git_info = CoreGitInfo {
+        commit_hash: Some(GitSha::new("abcdef123456")),
+        branch: Some("main".to_string()),
+        repository_url: Some(
+            SanitizedGitUrl::try_from("https://example.com/repo.git")
+                .expect("repository URL should be valid"),
+        ),
+    };
+    let long_ascii_preview = "a".repeat(500);
+    let long_unicode_preview = "界".repeat(300);
+
+    let named_id = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-01T10-00-00",
+        "2025-02-01T10:00:00Z",
+        &long_ascii_preview,
+        Some("mock_provider"),
+        Some(git_info.clone()),
+        CoreSessionSource::Cli,
+    )?;
+    let unnamed_id = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-02T10-00-00",
+        "2025-02-02T10:00:00Z",
+        &long_unicode_preview,
+        Some("mock_provider"),
+        Some(git_info),
+        CoreSessionSource::Cli,
+    )?;
+    let guardian_id = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-03T10-00-00",
+        "2025-02-03T10:00:00Z",
+        "Guardian review",
+        Some("mock_provider"),
+        /*git_info*/ None,
+        CoreSessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())),
+    )?;
+
+    let mut mcp = init_mcp(codex_home.path()).await?;
+    let set_name_req = mcp
+        .send_raw_request(
+            "thread/name/set",
+            Some(json!({ "threadId": named_id, "name": "Short title" })),
+        )
+        .await?;
+    let _: serde_json::Value = mcp.read_response(set_name_req).await?;
+
+    let compact_req = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "compact": true,
+                "modelProviders": ["mock_provider"],
+                "sourceKinds": ["cli", "subAgentOther"],
+            })),
+        )
+        .await?;
+    let compact_res: ThreadListResponse = mcp.read_response(compact_req).await?;
+    assert!(!compact_res.data.iter().any(|t| t.id == guardian_id));
+    assert_eq!(compact_res.data.len(), 2);
+
+    let named = compact_res
+        .data
+        .iter()
+        .find(|t| t.id == named_id)
+        .expect("named thread");
+    assert_eq!(named.name.as_deref(), Some("Short title"));
+    assert_eq!(named.preview, "");
+    assert!(named.git_info.is_none());
+    assert!(named.path.is_none());
+
+    let unnamed = compact_res
+        .data
+        .iter()
+        .find(|t| t.id == unnamed_id)
+        .expect("unnamed thread");
+    assert_eq!(unnamed.preview.chars().count(), 240);
+    assert!(unnamed.git_info.is_none());
+    assert!(unnamed.path.is_none());
+
+    let full_req = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "compact": false,
+                "modelProviders": ["mock_provider"],
+                "sourceKinds": ["cli", "subAgentOther"],
+            })),
+        )
+        .await?;
+    let full_res: ThreadListResponse = mcp.read_response(full_req).await?;
+    assert_eq!(full_res.data.len(), 3);
+    assert!(full_res.data.iter().any(|t| t.id == guardian_id));
+    let full_named = full_res
+        .data
+        .iter()
+        .find(|t| t.id == named_id)
+        .expect("full named thread");
+    assert_eq!(full_named.preview, long_ascii_preview);
+    assert!(full_named.git_info.is_some());
+    assert!(full_named.path.is_some());
+    let full_unnamed = full_res
+        .data
+        .iter()
+        .find(|t| t.id == unnamed_id)
+        .expect("full unnamed thread");
+    assert_eq!(full_unnamed.preview.chars().count(), 300);
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_list_updated_after_filters_and_stops_updated_at_desc_pagination() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let id_old = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-01T10-00-00",
+        "2025-02-01T10:00:00Z",
+        "Old",
+        Some("mock_provider"),
+        /*git_info*/ None,
+        CoreSessionSource::Cli,
+    )?;
+    let id_mid = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-02T10-00-00",
+        "2025-02-02T10:00:00Z",
+        "Mid",
+        Some("mock_provider"),
+        /*git_info*/ None,
+        CoreSessionSource::Cli,
+    )?;
+    let id_new = create_fake_rollout_with_source(
+        codex_home.path(),
+        "2025-02-03T10-00-00",
+        "2025-02-03T10:00:00Z",
+        "New",
+        Some("mock_provider"),
+        /*git_info*/ None,
+        CoreSessionSource::Cli,
+    )?;
+
+    let set_mtime = |ts_dir: &str, id: &str, secs: u64| -> Result<()> {
+        let path = rollout_path(codex_home.path(), ts_dir, id);
+        let file = std::fs::File::options().write(true).open(path)?;
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))?;
+        Ok(())
+    };
+    let t_old = 1_738_404_000u64;
+    let t_mid = 1_738_490_400u64;
+    let t_new = 1_738_576_800u64;
+    set_mtime("2025-02-01T10-00-00", &id_old, t_old)?;
+    set_mtime("2025-02-02T10-00-00", &id_mid, t_mid)?;
+    set_mtime("2025-02-03T10-00-00", &id_new, t_new)?;
+
+    let mut mcp = init_mcp(codex_home.path()).await?;
+
+    // Inclusive lower bound at t_mid returns [id_new, id_mid] and stops pagination.
+    let req_mid = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "modelProviders": ["mock_provider"],
+                "sortKey": "updated_at",
+                "limit": 10,
+                "updatedAfter": t_mid,
+            })),
+        )
+        .await?;
+    let res_mid: ThreadListResponse = mcp.read_response(req_mid).await?;
+    assert_eq!(
+        res_mid
+            .data
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![id_new.as_str(), id_mid.as_str()]
+    );
+    assert_eq!(res_mid.next_cursor, None);
+
+    // Tighter bound at t_new with limit: 2 hits id_mid < t_new on page 1 and terminates immediately.
+    let req_new = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "modelProviders": ["mock_provider"],
+                "sortKey": "updated_at",
+                "limit": 2,
+                "updatedAfter": t_new,
+            })),
+        )
+        .await?;
+    let res_new: ThreadListResponse = mcp.read_response(req_new).await?;
+    assert_eq!(
+        res_new
+            .data
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![id_new.as_str()]
+    );
+    assert_eq!(res_new.next_cursor, None);
     Ok(())
 }

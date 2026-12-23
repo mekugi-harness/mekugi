@@ -139,6 +139,8 @@ struct ThreadListFilters {
     relation_filter: Option<StoreThreadRelationFilter>,
     included_thread_ids: Option<Vec<ThreadId>>,
     excluded_thread_ids: HashSet<ThreadId>,
+    compact: bool,
+    updated_after: Option<i64>,
 }
 
 // Persisted inputs that can change while loading configuration without the metadata permit.
@@ -3294,6 +3296,8 @@ impl ThreadRequestProcessor {
             parent_thread_id,
             ancestor_thread_id,
             attached_to_thread_id,
+            compact,
+            updated_after,
         } = params;
         let included_thread_ids = included_thread_ids
             .map(|ids| parse_thread_list_ids(ids, "included"))
@@ -3414,6 +3418,8 @@ impl ThreadRequestProcessor {
                     relation_filter,
                     included_thread_ids,
                     excluded_thread_ids,
+                    compact,
+                    updated_after,
                 },
             )
             .await?;
@@ -3439,6 +3445,11 @@ impl ThreadRequestProcessor {
             |thread| thread,
         )
         .await;
+        if compact {
+            for thread in &mut data {
+                compact_listed_thread(thread);
+            }
+        }
         let read_states = super::thread_read_state::snapshots(self.state_db.as_ref(), &data).await;
         Ok(ThreadListResponse {
             data,
@@ -6793,6 +6804,8 @@ impl ThreadRequestProcessor {
             relation_filter,
             included_thread_ids,
             excluded_thread_ids,
+            compact,
+            updated_after,
         } = filters;
         let mut cursor_obj = cursor;
         let mut seen_cursors: HashSet<String> = cursor_obj.iter().cloned().collect();
@@ -6850,7 +6863,22 @@ impl ThreadRequestProcessor {
             let page_thread_ids: Vec<_> = page.items.iter().map(|item| item.thread_id).collect();
             let mut original_paths = None;
             let mut filtered = Vec::with_capacity(page.items.len());
+            let mut reached_updated_after_cutoff = false;
             for it in page.items {
+                if let Some(min_updated_at) = updated_after
+                    && it.updated_at.timestamp() < min_updated_at
+                {
+                    if sort_key == StoreThreadSortKey::UpdatedAt
+                        && sort_direction == SortDirection::Desc
+                    {
+                        reached_updated_after_cutoff = true;
+                        break;
+                    }
+                    continue;
+                }
+                if compact && is_internal_compact_excluded_thread(&it) {
+                    continue;
+                }
                 if let Some(account) = &account
                     && !account
                         .includes(
@@ -6885,6 +6913,11 @@ impl ThreadRequestProcessor {
             }
             items.extend(filtered);
             remaining = requested_page_size.saturating_sub(items.len());
+
+            if reached_updated_after_cutoff {
+                next_cursor = None;
+                break;
+            }
 
             next_cursor = page.next_cursor;
             let Some(cursor_val) = next_cursor.clone() else {
@@ -7845,6 +7878,41 @@ fn paginate_background_terminals(
     let end = start.saturating_add(effective_limit).min(terminals.len());
     let next_cursor = (end < terminals.len()).then(|| terminals[end - 1].process_id.clone());
     Ok((terminals[start..end].to_vec(), next_cursor))
+}
+
+const COMPACT_PREVIEW_MAX_CHARS: usize = 240;
+
+fn is_internal_compact_excluded_thread(stored: &StoredThread) -> bool {
+    matches!(
+        &stored.thread_source,
+        Some(codex_protocol::protocol::ThreadSource::GuardianReview)
+    ) || matches!(
+        &stored.thread_source,
+        Some(codex_protocol::protocol::ThreadSource::Feature(feature))
+            if matches!(
+                feature.as_str(),
+                "mekugi_btw" | "mekugi_side" | "mekugi_side_question"
+            )
+    ) || matches!(
+        &stored.source,
+        codex_protocol::protocol::SessionSource::SubAgent(
+            codex_protocol::protocol::SubAgentSource::Other(kind)
+        ) if kind == "guardian"
+    )
+}
+
+fn compact_listed_thread(thread: &mut Thread) {
+    thread.git_info = None;
+    thread.path = None;
+    if thread
+        .name
+        .as_deref()
+        .is_some_and(|name| !name.trim().is_empty())
+    {
+        thread.preview.clear();
+    } else if let Some((cutoff, _)) = thread.preview.char_indices().nth(COMPACT_PREVIEW_MAX_CHARS) {
+        thread.preview.truncate(cutoff);
+    }
 }
 
 #[cfg(test)]

@@ -3292,6 +3292,8 @@ async fn direct_input_to_multi_agent_v2_subagent_is_rejected(
                 included_thread_ids: None,
                 excluded_thread_ids: None,
                 attached_to_thread_id: None,
+                compact: false,
+                updated_after: None,
                 originators: None,
                 cursor: None,
                 limit: Some(10),
