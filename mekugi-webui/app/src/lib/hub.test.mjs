@@ -748,10 +748,19 @@ test("reconnect syncs changed and archived threads without rescanning unchanged 
         .map((item) => (item.id === "t-3" ? { ...item, name: "Renamed 3", updatedAt: 112 } : item)),
     ];
 
+    assert.ok(
+      requests.every((params) => params.compact === true),
+      "expected initial thread/list requests to pass compact: true",
+    );
     const beforeReconnect = requests.length;
     onOpen({});
     await new Promise((r) => setTimeout(r, 15));
-    const reconnectRpcs = requests.length - beforeReconnect;
+    const reconnectRequests = requests.slice(beforeReconnect);
+    const reconnectRpcs = reconnectRequests.length;
+    assert.ok(
+      reconnectRequests.every((params) => params.compact === true && params.updatedAfter === 100),
+      "expected incremental thread/list requests to pass compact: true and updatedAfter watermark",
+    );
     assert.ok(
       reconnectRpcs < initialRpcs,
       `expected reconnect RPCs (${reconnectRpcs}) < initial full-scan RPCs (${initialRpcs})`,

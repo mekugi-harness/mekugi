@@ -82,6 +82,7 @@ function isDocumentFocused(): boolean {
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
   archived: false,
+  compact: true,
   useStateDbOnly: true,
   modelProviders: [],
   sourceKinds: [
@@ -451,6 +452,7 @@ export class Machine {
           {
             ...threadListBaseParams,
             sortKey: "updated_at",
+            updatedAfter: watermark,
             ...(cursor ? { cursor } : {}),
           } satisfies ThreadListParams,
           { signal: controller.signal },
@@ -480,6 +482,7 @@ export class Machine {
             ...threadListBaseParams,
             archived: true,
             sortKey: "updated_at",
+            updatedAfter: watermark,
             ...(cursor ? { cursor } : {}),
           } satisfies ThreadListParams,
           { signal: controller.signal },
