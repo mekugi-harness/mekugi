@@ -62,4 +62,14 @@ cwd?: string | Array<string> | null, /**
 useStateDbOnly?: boolean, /**
  * Optional substring filter for the extracted thread title.
  */
-searchTerm?: string | null};
+searchTerm?: string | null, /**
+ * Return a compact listing payload: omit `gitInfo`, `path`, and `preview` when `name` is
+ * set (otherwise cap `preview` to 240 characters), and exclude internal threads
+ * (`guardian_review`, `mekugi_btw`, `mekugi_side`, `mekugi_side_question`, and guardian
+ * sub-agents).
+ */
+compact?: boolean, /**
+ * Optional inclusive lower bound (Unix timestamp in seconds) on `updatedAt`.
+ * When sorted by `updated_at` descending, pagination stops once older threads are reached.
+ */
+updatedAfter?: number | null};

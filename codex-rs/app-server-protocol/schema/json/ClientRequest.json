@@ -5430,6 +5430,10 @@
             "null"
           ]
         },
+        "compact": {
+          "description": "Return a compact listing payload: omit `gitInfo`, `path`, and `preview` when `name` is set (otherwise cap `preview` to 240 characters), and exclude internal threads (`guardian_review`, `mekugi_btw`, `mekugi_side`, `mekugi_side_question`, and guardian sub-agents).",
+          "type": "boolean"
+        },
         "currentAccountOnly": {
           "description": "Show local history visible to the current ChatGPT account. Defaults to false.",
           "type": "boolean"
@@ -5544,6 +5548,14 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "updatedAfter": {
+          "description": "Optional inclusive lower bound (Unix timestamp in seconds) on `updatedAt`. When sorted by `updated_at` descending, pagination stops once older threads are reached.",
+          "format": "int64",
+          "type": [
+            "integer",
             "null"
           ]
         },
