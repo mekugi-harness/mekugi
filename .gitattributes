@@ -1,6 +1,8 @@
 codex-rs/app-server-protocol/schema/** linguist-generated
 codex-rs/hooks/schema/generated/** linguist-generated
 codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts linguist-generated
+codex-rs/core/config.schema.json linguist-generated
+codex-rs/**/*.snap linguist-generated
 third_party/voice/sources.json text eol=lf
 # Rendered fixtures preserve terminal padding and intentional blank final rows.
 **/testdata/snapshots/*.txt whitespace=-blank-at-eol,-blank-at-eof

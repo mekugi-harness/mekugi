@@ -9,6 +9,42 @@ for state in rebase-merge rebase-apply; do
     fi
 done
 
+# Keep linguist-generated outputs in separate commits from handwritten changes.
+if [ "${MEKUGI_ALLOW_MIXED_GENERATED:-0}" != "1" ] \
+    && [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] \
+    && [ ! -f "$(git rev-parse --git-path CHERRY_PICK_HEAD)" ]; then
+    mixed_check=$(
+        git diff --cached --name-only --diff-filter=ACMRD -z \
+            | git check-attr -z --stdin linguist-generated \
+            | python3 -c '
+import sys
+data = sys.stdin.buffer.read().split(b"\0")
+gen, hand = [], []
+for i in range(0, len(data) - 2, 3):
+    path = data[i].decode("utf-8", "replace")
+    val = data[i + 2].decode("utf-8", "replace")
+    (gen if val == "set" else hand).append(path)
+if gen and hand:
+    print("Commit blocked: staged changes mix handwritten files with linguist-generated outputs.")
+    print(f"Handwritten ({len(hand)}):")
+    for p in hand[:10]:
+        print(f"  {p}")
+    if len(hand) > 10:
+        print(f"  ... ({len(hand) - 10} more)")
+    print(f"Generated ({len(gen)}):")
+    for p in gen[:10]:
+        print(f"  {p}")
+    if len(gen) > 10:
+        print(f"  ... ({len(gen) - 10} more)")
+    print("Split them into separate commits (e.g. unstage generated files first with: git reset -- <generated>), or set MEKUGI_ALLOW_MIXED_GENERATED=1 to override.")
+    sys.exit(1)
+'
+    ) || {
+        printf '%s\n' "$mixed_check" >&2
+        exit 1
+    }
+fi
+
 docs_changed=0
 if git diff --cached --quiet -- '*.md' '*.mdx' '*.rst' '*.adoc' '*.txt' \
     ':(glob,exclude)**/.worktrees/**' ':(glob,exclude)**/node_modules/**' \
