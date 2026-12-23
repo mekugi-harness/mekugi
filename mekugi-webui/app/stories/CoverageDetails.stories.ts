@@ -50,6 +50,7 @@ export const CompletedCommand: Story = {
   async play({ canvas }) {
     await expect(await canvas.findByText(/Completed.*exit 0/)).toBeVisible();
     await expect(canvas.getByText(/M docs\/reconnect.md/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy output" })).toBeVisible();
   },
 };
 export const FailedCommand: Story = {

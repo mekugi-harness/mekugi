@@ -25,7 +25,8 @@
   import Markdown from "./Markdown.svelte";
   import { hasBlockMarkdown, referenceContext, toolLabel } from "./markdown";
   import Path from "./Path.svelte";
-  import type { QuestionAnswerImage, Value } from "./protocol";
+  import type { Entry, QuestionAnswerImage, Value } from "./protocol";
+  import ResponseCopy from "./ResponseCopy.svelte";
   import { streams } from "./stream.svelte";
   import UserImage from "./UserImage.svelte";
   import Dot from "./ui/Dot.svelte";
@@ -39,6 +40,7 @@
   // outputLang names the grammar of the retained output, when known.
   let {
     value,
+    contentRef,
     outputLang,
     onload,
     groupWorkdir,
@@ -47,6 +49,7 @@
     hasSavedChange,
   }: {
     value: Value;
+    contentRef?: Entry["content"];
     outputLang?: string;
     onload?: () => unknown;
     groupWorkdir?: string;
@@ -691,12 +694,49 @@
   {/if}
 
   {#if hasOutput && (!outputDisclosure || outputOpen)}
+    {@const outputText = value.tail?.join("\n") ?? ""}
+    {@const resolveOutput =
+      value.tailOmitted && contentRef?.itemId
+        ? async () => {
+            const live =
+              contentRef.turnId && contentRef.itemId
+                ? streams.current.activityDetailsItem(contentRef.turnId, contentRef.itemId)
+                : undefined;
+            if (live?.type === "commandExecution" && live.aggregatedOutput) {
+              return live.aggregatedOutput;
+            }
+            try {
+              const res = await streams.current.readContent(contentRef);
+              if (res.item?.type === "commandExecution" && res.item.aggregatedOutput) {
+                return res.item.aggregatedOutput;
+              }
+            } catch {
+              // Fall back to the visible tail when full output cannot be read.
+            }
+            return outputText;
+          }
+        : undefined}
     <div class={extra}>
       {#snippet outputContent()}
-        <pre class="{scroll} whitespace-pre"><Code
-            code={value.tail?.join("\n") ?? ""}
-            lang={outputLang}
-          /></pre>
+        <div class="relative">
+          <pre class="{scroll} pr-9 whitespace-pre"><Code
+              code={outputText}
+              lang={outputLang}
+            /></pre>
+          {#if outputText}
+            <div
+              class="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-control bg-composer/90"
+            >
+              <ResponseCopy
+                text={outputText}
+                resolveText={resolveOutput}
+                variant="code"
+                label="Copy output"
+                copied="Output copied."
+              />
+            </div>
+          {/if}
+        </div>
       {/snippet}
       {#if outputDisclosure}
         <Trace.CollapsibleContent class="m-0 border-0 p-0 text-ink">

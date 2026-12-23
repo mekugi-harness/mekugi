@@ -8,10 +8,14 @@
   let {
     text,
     variant = "dock",
+    label: actionLabel,
+    copied: copiedMessage,
     resolveText,
   }: {
     text: string;
     variant?: "dock" | "inline" | "code";
+    label?: string;
+    copied?: string;
     resolveText?: () => Promise<string>;
   } = $props();
   let feedback = $state<"copied" | "failed">();
@@ -42,18 +46,14 @@
       ? "Copied"
       : feedback === "failed"
         ? "Copy failed"
-        : variant === "code"
-          ? "Copy code"
-          : "Copy response",
+        : (actionLabel ?? (variant === "code" ? "Copy code" : "Copy response")),
   );
 </script>
 
 {#snippet status()}
   <p role="status" class={feedback === "failed" ? "text-small text-negative" : "sr-only"}>
     {feedback === "copied"
-      ? variant === "code"
-        ? "Code copied."
-        : "Response copied."
+      ? (copiedMessage ?? (variant === "code" ? "Code copied." : "Response copied."))
       : feedback === "failed"
         ? "Could not copy. Select the text and copy it manually, or allow clipboard access and retry."
         : ""}

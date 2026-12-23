@@ -15,6 +15,7 @@
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
   import ReferenceSelection from "./ReferenceSelection.svelte";
+  import ResponseCopy from "./ResponseCopy.svelte";
   import SourceDetails from "./SourceDetails.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
   import { errorText } from "./transport";
@@ -192,6 +193,14 @@
         >
           Saved Diff
         </Button>
+      {/if}
+      {#if item?.type === "commandExecution" && item.aggregatedOutput}
+        <ResponseCopy
+          text={item.aggregatedOutput}
+          variant="code"
+          label="Copy output"
+          copied="Output copied."
+        />
       {/if}
       <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />
     </div>

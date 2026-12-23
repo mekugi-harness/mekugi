@@ -25,6 +25,7 @@ type Story = StoryObj<typeof meta>;
 export const Empty: Story = { args: { entries: [] } };
 export const Exchange: Story = {
   async play({ canvas }) {
+    await expect(canvas.getByRole("button", { name: "Copy message" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy response" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
   },

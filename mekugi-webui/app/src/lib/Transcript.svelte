@@ -477,6 +477,7 @@
       : undefined}
   {@const response =
     !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
+  {@const userText = user && entry.text?.trim() ? entry.text : ""}
   {@const stamp = row.at && preferences.timestamps !== "off"}
   {@const footer = !!response && !row.continues}
   {@const inspect = openChanges
@@ -543,11 +544,11 @@
       ondetails={inspect}
       onjump={jumpToEntry}
     />
-    {#if (!row.work && inspect) || response || stamp}
+    {#if (!row.work && inspect) || response || userText || stamp}
       <div
         class={[
           "flex items-center gap-1",
-          user && details && "mr-1",
+          user && (details || userText) && "mr-1",
           row.work && "self-center",
           footer
             ? "col-span-full mt-1 -ml-2 flex-wrap"
@@ -566,6 +567,12 @@
           >
         {/if}
         {#if response}<ResponseCopy text={response} variant="inline" />{/if}
+        {#if userText}<ResponseCopy
+            text={userText}
+            variant="inline"
+            label="Copy message"
+            copied="Message copied."
+          />{/if}
         {#if !row.work && inspect}
           <button
             type="button"

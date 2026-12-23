@@ -537,6 +537,7 @@
               {:else if !pending(value)}
                 <ValueRow
                   {value}
+                  contentRef={entry.content}
                   {onload}
                   {groupWorkdir}
                   {workspace}
