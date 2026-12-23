@@ -1639,6 +1639,9 @@ impl MessageProcessor {
                     .thread_background_terminals_list(params)
                     .await
             }
+            ClientRequest::ThreadContextRead { params, .. } => {
+                self.thread_processor.thread_context_read(params).await
+            }
             ClientRequest::ThreadBackgroundTerminalsTerminate { params, .. } => {
                 self.thread_processor
                     .thread_background_terminals_terminate(params)
@@ -2279,6 +2282,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/approveGuardianDeniedAction"
             | "thread/backgroundTerminals/clean"
             | "thread/backgroundTerminals/list"
+            | "thread/context/read"
             | "thread/backgroundTerminals/terminate"
             | "thread/revert"
             | "thread/revert/preview"
@@ -2411,6 +2415,7 @@ mod remote_human_authority_tests {
             "turn/steer",
             "turn/interrupt",
             "thread/prediction/request",
+            "thread/context/read",
             "thread/sample/cancel",
         ] {
             assert!(

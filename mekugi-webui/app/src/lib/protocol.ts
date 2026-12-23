@@ -134,6 +134,7 @@ export type RemoteHumanMethod =
   | "thread/compact/start"
   | "thread/shellCommand"
   | "thread/backgroundTerminals/list"
+  | "thread/context/read"
   | "thread/backgroundTerminals/terminate"
   | "thread/revert"
   | "thread/revert/preview"

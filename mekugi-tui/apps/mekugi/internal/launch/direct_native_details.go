@@ -1224,6 +1224,103 @@ func (c *directNativeConnection) openSessionPanel(ctx context.Context) error {
 	return nil
 }
 
+
+type wireContextBreakdownCategory struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Tokens int64  `json:"tokens"`
+}
+
+type wireContextBreakdownItem struct {
+	Name   string `json:"name"`
+	Path   string `json:"path,omitempty"`
+	Tokens int64  `json:"tokens"`
+}
+
+type wireThreadContextReadResponse struct {
+	ThreadID           string                         `json:"threadId"`
+	Model              string                         `json:"model,omitempty"`
+	ReasoningEffort    string                         `json:"reasoningEffort,omitempty"`
+	UsedTokens         int64                          `json:"usedTokens"`
+	ContextWindow      int64                          `json:"contextWindow,omitempty"`
+	AutoCompactLimit   int64                          `json:"autoCompactLimit,omitempty"`
+	UsageNoticePercent int64                          `json:"usageNoticePercent"`
+	Estimated          bool                           `json:"estimated"`
+	Categories         []wireContextBreakdownCategory `json:"categories"`
+	Skills             []wireContextBreakdownItem     `json:"skills"`
+	McpServers         []wireContextBreakdownItem     `json:"mcpServers"`
+	Sources            []wireContextBreakdownItem     `json:"sources"`
+}
+
+func (c *directNativeConnection) openContextPanel(ctx context.Context) error {
+	c.mu.Lock()
+	thread := cmp.Or(c.displayedThread, c.mainThread)
+	c.mu.Unlock()
+	if thread == "" {
+		c.mu.Lock()
+		c.setFeedbackLocked("No active thread for context breakdown", true)
+		c.publishLocked()
+		c.mu.Unlock()
+		return nil
+	}
+	var resp wireThreadContextReadResponse
+	if err := c.wire.Call(ctx, "thread/context/read", map[string]string{"threadId": thread}, &resp); err != nil {
+		return err
+	}
+	view := &sessionpresentation.ContextBreakdownView{
+		Model:              resp.Model,
+		ReasoningEffort:    resp.ReasoningEffort,
+		UsedTokens:         resp.UsedTokens,
+		ContextWindow:      resp.ContextWindow,
+		AutoCompactLimit:   resp.AutoCompactLimit,
+		UsageNoticePercent: resp.UsageNoticePercent,
+		Estimated:          resp.Estimated,
+		Categories:         make([]sessionpresentation.ContextBreakdownCategory, 0, len(resp.Categories)),
+		Skills:             make([]sessionpresentation.ContextBreakdownItem, 0, len(resp.Skills)),
+		McpServers:         make([]sessionpresentation.ContextBreakdownItem, 0, len(resp.McpServers)),
+		Sources:            make([]sessionpresentation.ContextBreakdownItem, 0, len(resp.Sources)),
+	}
+	for _, cat := range resp.Categories {
+		view.Categories = append(view.Categories, sessionpresentation.ContextBreakdownCategory{
+			ID:     cat.ID,
+			Label:  cat.Label,
+			Tokens: cat.Tokens,
+		})
+	}
+	for _, item := range resp.Skills {
+		view.Skills = append(view.Skills, sessionpresentation.ContextBreakdownItem{
+			Name:   item.Name,
+			Path:   item.Path,
+			Tokens: item.Tokens,
+		})
+	}
+	for _, item := range resp.McpServers {
+		view.McpServers = append(view.McpServers, sessionpresentation.ContextBreakdownItem{
+			Name:   item.Name,
+			Path:   item.Path,
+			Tokens: item.Tokens,
+		})
+	}
+	for _, item := range resp.Sources {
+		view.Sources = append(view.Sources, sessionpresentation.ContextBreakdownItem{
+			Name:   item.Name,
+			Path:   item.Path,
+			Tokens: item.Tokens,
+		})
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.panelSeq++
+	c.panelKind = "context"
+	c.panel = &sessionpresentation.PanelView{
+		ID:        c.panelSeq,
+		Context:   view,
+		Workspace: c.workspace,
+	}
+	c.publishLocked()
+	return nil
+}
+
 func (c *directNativeConnection) handlePanelAction(ctx context.Context, action sessionpresentation.PanelAction) error {
 	c.mu.Lock()
 	if c.panel == nil || (action.Panel != 0 && c.panel.ID != action.Panel) {
@@ -1260,6 +1357,9 @@ func (c *directNativeConnection) handlePanelAction(ctx context.Context, action s
 		return nil
 	case sessionpresentation.PanelRefresh:
 		c.mu.Unlock()
+		if kind == "context" {
+			return c.openContextPanel(ctx)
+		}
 		if kind == "session" {
 			return c.openSessionPanel(ctx)
 		}

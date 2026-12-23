@@ -1005,6 +1005,11 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadReadResponse,
     },
+    ThreadContextRead => "thread/context/read" {
+        params: v2::ThreadContextReadParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadContextReadResponse,
+    },
     #[experimental("thread/inputHistory/read")]
     ThreadInputHistoryRead => "thread/inputHistory/read" {
         params: v2::ThreadInputHistoryReadParams,

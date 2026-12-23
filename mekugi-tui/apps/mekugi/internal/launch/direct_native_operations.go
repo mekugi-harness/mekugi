@@ -508,6 +508,8 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 		return nil
 	case "/status":
 		return c.openStatusPanel(ctx)
+	case "/context":
+		return c.openContextPanel(ctx)
 	case "/session":
 		return c.openSessionPanel(ctx)
 	case "/ps":

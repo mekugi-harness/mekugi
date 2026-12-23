@@ -1,9 +1,36 @@
 package sessionpresentation
 
 // PanelView contains source values, never layout or a request handle.
+type ContextBreakdownCategory struct {
+	ID     string
+	Label  string
+	Tokens int64
+}
+
+type ContextBreakdownItem struct {
+	Name   string
+	Path   string
+	Tokens int64
+}
+
+type ContextBreakdownView struct {
+	Model              string
+	ReasoningEffort    string
+	UsedTokens         int64
+	ContextWindow      int64
+	AutoCompactLimit   int64
+	UsageNoticePercent int64
+	Estimated          bool
+	Categories         []ContextBreakdownCategory
+	Skills             []ContextBreakdownItem
+	McpServers         []ContextBreakdownItem
+	Sources            []ContextBreakdownItem
+}
+
 type PanelView struct {
 	ID            uint64
 	Session       bool
+	Context       *ContextBreakdownView
 	Fields        []StatusField
 	FeatureFields []StatusField
 	Workspace     string

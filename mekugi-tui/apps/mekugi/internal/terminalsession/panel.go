@@ -26,6 +26,9 @@ func (p *StatusPanel) Update(view sessionpresentation.View) {
 	p.Title, p.Controls, p.Groups, p.Fields = "", "", nil, view.Panel.Fields
 	if p.body.Session {
 		p.renderMetrics()
+	} else if p.body.Context != nil {
+		p.Title = "Context Usage"
+		p.Controls = "↑↓ scroll · r refresh"
 	}
 }
 func (p *StatusPanel) Open() bool { return p.body != nil }
@@ -38,6 +41,10 @@ func (p *StatusPanel) Key(key string) (action sessionpresentation.PanelAction, c
 		return action, false
 	}
 	action.Version, action.Panel = p.version, p.body.ID
+	if p.body.Context != nil && key == "r" {
+		action.Kind = sessionpresentation.PanelRefresh
+		return action, false
+	}
 	if p.body.Session {
 		switch key {
 		case "\x1b[C", "\x1bOC", "\t", "\x1b[Z":

@@ -22,6 +22,7 @@
   import Roster from "./Roster.svelte";
   import { semantic } from "./semantic.svelte";
   import SessionFeatures from "./SessionFeatures.svelte";
+  import ContextBreakdown from "./ContextBreakdown.svelte";
   import SessionInfo from "./SessionInfo.svelte";
   import { streams } from "./stream.svelte";
   import ThreadDocks from "./ThreadDocks.svelte";
@@ -61,6 +62,7 @@
   let focusChangePath = $state<string>();
   let hiddenHooks = $state(0);
   let renameOpen = $state(false);
+  let contextOpen = $state(false);
   let renameValue = $state("");
   let savingName = $state(false);
   let suggestingTitle = $state(false);
@@ -142,6 +144,7 @@
       selectedEntry = undefined;
       selectedLink = undefined;
       renameOpen = false;
+      contextOpen = false;
       suggestingTitle = false;
       renameError = undefined;
       savingName = false;
@@ -938,6 +941,7 @@
             inOneOff={showingSide}
             ononeoff={openOneOff}
             onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
+            oncontext={() => (contextOpen = true)}
             asking={hasPrompts}
             unavailable={stream.connection !== "open"
               ? machine.error || machine.state.text
@@ -1079,6 +1083,12 @@
     </div>
   {/if}
 </div>
+
+{#if contextOpen}
+  <Dialog wide title="Context usage" onclose={() => (contextOpen = false)}>
+    <ContextBreakdown {machine} thread={displayed} onclose={() => (contextOpen = false)} />
+  </Dialog>
+{/if}
 
 {#if renameOpen}
   <Dialog title="Rename thread on {machine.label}" onclose={() => (renameOpen = false)}>

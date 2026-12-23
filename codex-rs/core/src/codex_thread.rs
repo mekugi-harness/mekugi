@@ -1157,6 +1157,10 @@ impl CodexThread {
         self.session.list_background_terminals().await
     }
 
+    pub async fn context_breakdown(&self) -> codex_app_server_protocol::ThreadContextReadResponse {
+        crate::session::context_window::context_breakdown(&self.session).await
+    }
+
     pub async fn terminate_background_terminal(
         &self,
         process_id: i32,

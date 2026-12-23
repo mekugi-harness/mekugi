@@ -27,7 +27,11 @@ func (p *StatusPanel) Render(painter *terminalui.Painter, width, height int) []s
 	const bold = "\x1b[1m"
 	const dim = "\x1b[2m"
 	accent, warning, danger := painter.Theme.Accent(), painter.Theme.Warning(), painter.Theme.Danger()
-	panelWidth := min(82, width)
+	maxPanelWidth := 82
+	if p.body.Context != nil {
+		maxPanelWidth = 112
+	}
+	panelWidth := min(maxPanelWidth, width)
 	if width >= 44 {
 		panelWidth = min(panelWidth, width-4)
 	}
@@ -80,8 +84,13 @@ func (p *StatusPanel) Render(painter *terminalui.Painter, width, height int) []s
 		}
 		return strings.Join(parts, "  ")
 	}
+	if p.body.Context != nil {
+		for _, row := range renderContextLines(p.body.Context, contentWidth, accent, dim, bold, reset) {
+			lines = append(lines, line{text: row})
+		}
+	}
 	groups := p.Groups
-	if groups == nil {
+	if groups == nil && p.body.Context == nil {
 		groups = []string{"Model", "Usage", "Usage limit resets", "Account", "Session", "Permissions"}
 	}
 	for _, group := range groups {

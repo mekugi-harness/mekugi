@@ -67,6 +67,7 @@ export type SelectedSkill = { start: number; name: string; path: string };
 export const SLASH_COMMANDS = [
   { name: "/persistent", description: "Enable persistent mode" },
   { name: "/away", description: "Toggle waiting indefinitely at approvals and questions" },
+  { name: "/context", description: "Show context-window usage breakdown" },
   { name: "/compact", description: "Compact context now; Tab queues while busy" },
   { name: "/ps", description: "Show active processes" },
   { name: "/btw", description: "Ask a side question", argument: "QUESTION" },
@@ -83,6 +84,7 @@ type DraftAttachments = {
 type SlashActions = {
   archive: () => void;
   rewind: () => string | undefined;
+  openContext?: () => void;
   pickPersistentModel?: (models: Model[]) => void;
   oneOff: (
     task: string,
@@ -1209,6 +1211,12 @@ export class ThreadControl {
               )
             : "Open One-off from the composer.",
         };
+      case "/context":
+        if (actions?.openContext) {
+          actions.openContext();
+          return { handled: true };
+        }
+        return { handled: true, error: "Context breakdown is unavailable in this view." };
       case "/ps":
         streams.current.notice = "Active processes appear above the composer.";
         return { handled: true };

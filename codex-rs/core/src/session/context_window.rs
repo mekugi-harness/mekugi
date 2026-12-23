@@ -143,3 +143,25 @@ async fn context_window_token_status_with_config(
         token_limit_reached,
     }
 }
+
+pub(crate) async fn context_breakdown(
+    sess: &Session,
+) -> codex_app_server_protocol::ThreadContextReadResponse {
+    let turn_context = sess.new_default_turn().await;
+    let status = context_window_token_status(sess, &turn_context).await;
+    let base_instructions = sess.get_base_instructions().await;
+    let history = sess.clone_history().await;
+    let model = Some(turn_context.model_info().slug.clone());
+    let reasoning_effort = turn_context.reasoning_effort().cloned();
+
+    crate::context_manager::build_context_breakdown(crate::context_manager::ContextBreakdownInput {
+        thread_id: sess.thread_id().to_string(),
+        model,
+        reasoning_effort,
+        active_context_tokens: status.active_context_tokens,
+        context_window: status.full_context_window_limit,
+        auto_compact_limit: status.auto_compact_scope_limit,
+        base_instructions: &base_instructions,
+        history: &history,
+    })
+}

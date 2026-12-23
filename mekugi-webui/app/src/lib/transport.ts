@@ -137,6 +137,7 @@ const READ_ONLY_METHODS = new Set<RemoteHumanMethod>([
   "thread/changes/read",
   "thread/files/search",
   "thread/backgroundTerminals/list",
+  "thread/context/read",
   "thread/read",
   "thread/turns/list",
   "thread/queue/list",

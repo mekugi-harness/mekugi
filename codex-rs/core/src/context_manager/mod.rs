@@ -1,3 +1,4 @@
+mod context_breakdown;
 mod history;
 mod media_availability;
 mod normalize;
@@ -6,6 +7,8 @@ mod request_input;
 mod sampling;
 pub(crate) mod updates;
 
+pub(crate) use context_breakdown::ContextBreakdownInput;
+pub(crate) use context_breakdown::build_context_breakdown;
 pub(crate) use history::ContextManager;
 pub(crate) use history::HistoryReplacement;
 pub(crate) use history::estimate_item_token_count;

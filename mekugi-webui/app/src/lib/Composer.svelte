@@ -56,6 +56,7 @@
     inOneOff,
     ononeoff,
     onarchive,
+    oncontext,
     asking = false,
     unavailable,
   }: {
@@ -71,6 +72,7 @@
     inOneOff: boolean;
     ononeoff: (draft: Omit<InitialInput, "started" | "onstarted">) => Promise<string | undefined>;
     onarchive: () => Promise<string | undefined>;
+    oncontext?: () => void;
     asking?: boolean;
     unavailable?: string;
   } = $props();
@@ -398,6 +400,11 @@
               finishInDialog();
               rewindThread = thread;
               text = "";
+            },
+            openContext() {
+              finishInDialog();
+              text = "";
+              oncontext?.();
             },
             pickPersistentModel(models) {
               if (editor !== origin || thread !== originThread || machine !== originMachine) {
