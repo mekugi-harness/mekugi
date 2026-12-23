@@ -147,7 +147,7 @@ Chromium; WebUI-only CI uses it without building the native runtime.
 
 Both recipes require a top-level `PASS` from every selected test, rejecting
 skips and unmatched selectors even when Go exits successfully.
-[Render checks](../../mekugi-webui/DESIGN.md#rendered-verification) use a
+Render checks use a
 scripted peer. Native-runtime checks use local mock providers for
 Details/Reference, queued input and permissions, async answers, and shell
 approval across clients. These checks do not replace live-provider or

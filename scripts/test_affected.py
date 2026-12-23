@@ -77,7 +77,7 @@ class AffectedPlanTests(unittest.TestCase):
 
     def test_webui_only_skips_go_and_cargo(self):
         plan = AFFECTED.plan_affected(
-            ["mekugi-webui/app/src/App.svelte", "mekugi-webui/DESIGN.md"],
+            ["mekugi-webui/app/src/App.svelte", "mekugi-webui/SPEC.md"],
             self.repo,
         )
         self.assertTrue(plan.webui)
