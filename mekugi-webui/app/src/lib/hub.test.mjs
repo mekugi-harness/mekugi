@@ -978,3 +978,144 @@ test("background syncThreads discovers out-of-band threads silently and respects
     machine.close();
   }
 });
+
+test("background sync retains live unmaterialized pinned threads until persisted", async (t) => {
+  const owner = await restore();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  owner.machines = [machine];
+  t.mock.method(Connector.prototype, "connect", () => () => {});
+  let notify;
+  t.mock.method(machine, "onNotification", (listener) => {
+    notify = (method, params) => listener({ method, params });
+    return () => {};
+  });
+  let rows = [{ ...thread("t-1", "Existing"), createdAt: 100, updatedAt: 100 }];
+  machine.connection = "open";
+  machine.request = async (method, params) => {
+    assert.equal(method, "thread/list");
+    if (params?.archived) return { data: [] };
+    if (params?.includedThreadIds?.length) {
+      const wanted = new Set(params.includedThreadIds);
+      return { data: rows.filter((item) => wanted.has(item.id)) };
+    }
+    return {
+      data: rows.toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+    };
+  };
+  try {
+    startMachine.call(machine);
+    await machine.refreshThreads();
+    select("m1", "t-new");
+
+    // Start a new thread, send a turn, pin it, then switch away before SQLite materializes it.
+    notify("thread/started", {
+      thread: {
+        id: "t-new",
+        name: null,
+        preview: "",
+        createdAt: 200,
+        updatedAt: 200,
+        status: { type: "idle" },
+      },
+    });
+    notify("thread/status/changed", {
+      threadId: "t-new",
+      status: { type: "active", activeFlags: [] },
+    });
+    await owner.togglePin("m1", "t-new");
+    select("m1", "t-1");
+
+    // Background sync runs while SQLite still excludes t-new (empty preview / unmaterialized).
+    await machine.syncThreads(0);
+    assert.deepEqual(
+      owner.threads.map((r) => r.thread.id),
+      ["t-new", "t-1"],
+    );
+    assert.equal(owner.isPinned("m1", "t-new"), true);
+
+    // Another thread updates ahead of t-new before t-new finishes materializing.
+    rows = [
+      { ...thread("t-2", "Other"), createdAt: 250, updatedAt: 250 },
+      { ...thread("t-1", "Existing"), createdAt: 100, updatedAt: 100 },
+    ];
+    await machine.syncThreads(0);
+    assert.deepEqual(
+      owner.threads.map((r) => r.thread.id),
+      ["t-new", "t-2", "t-1"],
+    );
+
+    // Once materialized (even with updatedAt behind the watermark), sync merges it cleanly.
+    rows = [
+      { ...thread("t-2", "Other"), createdAt: 250, updatedAt: 250 },
+      {
+        id: "t-new",
+        name: null,
+        preview: "First user message",
+        createdAt: 200,
+        updatedAt: 200,
+        status: { type: "active", activeFlags: [] },
+      },
+      { ...thread("t-1", "Existing"), createdAt: 100, updatedAt: 100 },
+    ];
+    await machine.syncThreads(0);
+    assert.deepEqual(
+      owner.threads.map((r) => [r.thread.id, r.thread.title]),
+      [
+        ["t-new", "First user message"],
+        ["t-2", "Other"],
+        ["t-1", "Existing"],
+      ],
+    );
+
+    // After persistence is confirmed, external deletion of an active thread is still observed.
+    rows = rows.filter((item) => item.id !== "t-new");
+    await machine.syncThreads(0);
+    assert.deepEqual(
+      owner.threads.map((r) => r.thread.id),
+      ["t-2", "t-1"],
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+test("full refresh retains live unmaterialized threads started on an empty machine", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  t.mock.method(Connector.prototype, "connect", () => () => {});
+  let notify;
+  t.mock.method(machine, "onNotification", (listener) => {
+    notify = (method, params) => listener({ method, params });
+    return () => {};
+  });
+  let rows = [];
+  machine.connection = "open";
+  machine.request = async () => ({ data: rows });
+  try {
+    startMachine.call(machine);
+    await machine.refreshThreads();
+    assert.deepEqual(machine.sessions, []);
+
+    notify("thread/started", {
+      thread: {
+        id: "t-first",
+        name: null,
+        preview: "",
+        createdAt: 300,
+        updatedAt: 300,
+        status: { type: "idle" },
+      },
+    });
+    // #lastUpdatedAt is still undefined, so syncThreads falls back to refreshThreads(true).
+    await machine.syncThreads(0);
+    assert.deepEqual(
+      machine.sessions.map(({ id }) => id),
+      ["t-first"],
+    );
+
+    notify("thread/archived", { threadId: "t-first" });
+    await machine.syncThreads(0);
+    assert.deepEqual(machine.sessions, []);
+  } finally {
+    machine.close();
+  }
+});

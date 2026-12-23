@@ -250,6 +250,7 @@ export class Machine {
   #stopNotifications?: () => void;
   #threadRefresh?: { controller: AbortController; changes: Map<string, ListingChange> };
   #unarchiveReads = new Map<string, AbortController>();
+  #liveUnpersisted = new Set<string>();
   #hasFullList = false;
   #lastUpdatedAt?: number;
   #lastSyncedAt = 0;
@@ -344,7 +345,11 @@ export class Machine {
             continue;
           }
           const change = changes.get(listed.id);
-          if (change && "id" in change) next.push(listed);
+          if (
+            change !== null &&
+            ((change && "id" in change) || this.#liveUnpersisted.has(listed.id))
+          )
+            next.push(listed);
           else if (cursor) stale.push(listed);
         }
         for (const [id, listed] of all) {
@@ -355,6 +360,7 @@ export class Machine {
           this.sessions = stale.length ? next.concat(stale) : next;
         }
       } while (cursor);
+      for (const id of all.keys()) this.#liveUnpersisted.delete(id);
       this.#hasFullList = true;
       this.#lastSyncedAt = Date.now();
       this.listError = false;
@@ -421,8 +427,11 @@ export class Machine {
     this.#threadRefresh = { controller, changes };
     if (!silent) this.refreshing = true;
     const watermark = this.#lastUpdatedAt!;
-    const activeIds = (this.sessions ?? [])
-      .filter((session) => session.status.running || session.waiting)
+    const checkIds = (this.sessions ?? [])
+      .filter(
+        (session) =>
+          session.status.running || session.waiting || this.#liveUnpersisted.has(session.id),
+      )
       .map((session) => session.id);
     try {
       const seen = new Set<string>();
@@ -489,7 +498,7 @@ export class Machine {
         if (!page.length || reachedWatermark) break;
       } while (cursor);
 
-      const uncheckedActive = activeIds.filter((id) => !seen.has(id));
+      const uncheckedActive = checkIds.filter((id) => !seen.has(id));
       for (let i = 0; i < uncheckedActive.length; i += 100) {
         const batch = uncheckedActive.slice(i, i + 100);
         const response = await this.request<ThreadListResponse>(
@@ -511,7 +520,7 @@ export class Machine {
           }
         }
         for (const id of batch) {
-          if (!found.has(id)) removed.add(id);
+          if (!found.has(id) && !this.#liveUnpersisted.has(id)) removed.add(id);
         }
       }
 
@@ -521,7 +530,10 @@ export class Machine {
       for (const session of this.sessions ?? []) {
         const change = changes.get(session.id);
         if (change === null) continue;
-        if (removed.has(session.id) && change === undefined) continue;
+        if (removed.has(session.id) && change === undefined) {
+          this.#liveUnpersisted.delete(session.id);
+          continue;
+        }
         existingIds.add(session.id);
         const incoming = upserts.get(session.id);
         if (incoming && session.updated && session.updated > (incoming.updated ?? 0))
@@ -530,6 +542,7 @@ export class Machine {
         next.push(change ? mergeListing(updated, change) : updated);
       }
       for (const [id, listed] of upserts) {
+        this.#liveUnpersisted.delete(id);
         if (existingIds.has(id)) continue;
         const change = changes.get(id);
         if (change === null) continue;
@@ -655,6 +668,7 @@ export class Machine {
 
   removeListing(threadId: string): void {
     this.#unarchiveReads.get(threadId)?.abort();
+    this.#liveUnpersisted.delete(threadId);
     this.#changeListing(threadId, null);
     void hub.forgetThreadState(this.id, threadId);
   }
@@ -663,8 +677,8 @@ export class Machine {
     switch (notification.method) {
       case "thread/started": {
         if (!standaloneThread(notification.params.thread)) break;
-        this.#recordUpdatedAt(notification.params.thread);
         const listed = threadToListed(notification.params.thread);
+        if (!this.sessions?.some((s) => s.id === listed.id)) this.#liveUnpersisted.add(listed.id);
         this.#unarchiveReads.get(listed.id)?.abort();
         this.#syncListingReadState(listed.id, this.#changeListing(listed.id, listed));
         break;
@@ -732,6 +746,7 @@ export class Machine {
     this.#threadRefresh?.controller.abort();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
+    this.#liveUnpersisted.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
     this.#lastSyncedAt = 0;
@@ -744,6 +759,7 @@ export class Machine {
     this.#threadRefresh?.controller.abort();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
+    this.#liveUnpersisted.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
     this.#lastSyncedAt = 0;
