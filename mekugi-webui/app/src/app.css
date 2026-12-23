@@ -15,7 +15,7 @@
   --surface: #fdfdfc;
   --raised: #eeeef0;
   --composer: #fff;
-  --composer-edge: #d0d0d6;
+  --composer-edge: #c2c2ca;
   --prompt: #e4e4e6;
   --popover: #fff;
   --active: #e4e4e6;
@@ -92,7 +92,7 @@
   --mk-strong: var(--text);
   --mk-meta: var(--muted);
   --mk-rule: var(--rule);
-  --mk-edge: var(--composer-edge);
+  --mk-edge: var(--control);
   --mk-action: var(--primary);
   --mk-focus: var(--accent-ink);
   --mk-positive: var(--positive);
@@ -127,7 +127,7 @@
   --surface: #050506;
   --raised: #171719;
   --composer: #111113;
-  --composer-edge: #38383d;
+  --composer-edge: #242428;
   --prompt: #242426;
   --popover: #1a1a1d;
   --active: #242426;
@@ -202,7 +202,7 @@
   --surface: #110f17;
   --raised: #272531;
   --composer: #1c1925;
-  --composer-edge: #413b53;
+  --composer-edge: #2e2a3c;
   --prompt: #2b2739;
   --popover: #2b2937;
   --active: #312e3f;
@@ -246,7 +246,7 @@
   --surface: #101010;
   --raised: #27272a;
   --composer: #19191b;
-  --composer-edge: #3b3b40;
+  --composer-edge: #26262a;
   --prompt: #262629;
   --popover: #2a2a2c;
   --active: #323236;

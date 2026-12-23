@@ -26,7 +26,7 @@ export const WorkingSteering: Story = {
 export const OfflineRetainsDraft: Story = {
   args: { mode: "offline" },
   async play({ canvas }) {
-    await expect(canvas.getByRole("textbox")).toHaveValue("Keep the reconnect list visible.");
+    await expect(canvas.getByRole("textbox")).toHaveTextContent("Keep the reconnect list visible.");
     await expect(canvas.getByRole("button", { name: "Send message" })).toBeDisabled();
   },
 };
@@ -67,7 +67,7 @@ export const OneOffTarget: Story = {
   args: { mode: "one-off" },
   async play({ canvas }) {
     await expect(canvas.getByRole("textbox")).toHaveAttribute(
-      "placeholder",
+      "aria-placeholder",
       expect.stringContaining("One-off"),
     );
   },
@@ -76,7 +76,7 @@ export const OneOffTarget: Story = {
 export const AwaitingHookReview: Story = {
   args: { mode: "hook-review" },
   async play({ canvas }) {
-    await expect(canvas.getByRole("textbox")).toHaveValue("Keep the reconnect list visible.");
+    await expect(canvas.getByRole("textbox")).toHaveTextContent("Keep the reconnect list visible.");
     await expect(canvas.getByRole("button", { name: "Send message" })).toBeDisabled();
   },
 };
@@ -88,7 +88,7 @@ export const EditQueuedMessage: Story = {
     await waitFor(() => expect(edit).toBeEnabled());
     await userEvent.click(edit);
     const field = canvas.getByRole("textbox");
-    await waitFor(() => expect(field).toHaveValue("Second follow-up"));
+    await waitFor(() => expect(field).toHaveTextContent("Second follow-up"));
     await expect(field).toHaveFocus();
     await expect(canvas.getByText("First follow-up")).toBeVisible();
   },
@@ -102,11 +102,11 @@ export const OverwriteDraft: Story = {
     await waitFor(() => expect(edit).toBeEnabled());
     await userEvent.click(edit);
     await userEvent.click(await page.findByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveValue("Unsent"));
+    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveTextContent("Unsent"));
     await expect(canvas.getByText("Second follow-up")).toBeVisible();
     await userEvent.click(edit);
     await userEvent.click(await page.findByRole("button", { name: "Replace draft" }));
-    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveValue("Second follow-up"));
+    await waitFor(() => expect(canvas.getByRole("textbox")).toHaveTextContent("Second follow-up"));
     await expect(canvas.getByText("First follow-up")).toBeVisible();
   },
 };

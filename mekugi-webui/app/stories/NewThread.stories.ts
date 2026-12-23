@@ -73,7 +73,9 @@ export const Skills: Story = {
   async play({ canvas, userEvent }) {
     const skill = await canvas.findByRole("option", { name: /^\$review/ });
     await userEvent.click(skill);
-    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue("$review ");
+    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveTextContent(
+      "$review",
+    );
   },
 };
 export const Presets: Story = {
@@ -92,7 +94,7 @@ export const PresetWithoutWorkspace: Story = {
       name: /Review changes.*Preset 2/,
     });
     await userEvent.click(preset);
-    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveValue(
+    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveTextContent(
       "Review the changes.",
     );
   },
@@ -120,30 +122,57 @@ export const Commands: Story = {
     const field = canvas.getByRole("textbox", { name: "First message" });
     await userEvent.click(field);
     await userEvent.keyboard("{Tab}");
-    await expect(field).toHaveValue("/away");
+    await expect(field).toHaveTextContent("/away");
   },
 };
 export const BulletIndentation: Story = {
   args: { draft: "- Remove border\n - Add icon" },
   async play({ canvas, userEvent }) {
     const field = canvas.getByRole("textbox", { name: "First message" });
-    await userEvent.click(field);
-    await userEvent.keyboard("{Control>}{End}{/Control}{Shift>}{Enter}{/Shift}");
-    const bullets = [...field.querySelectorAll('[data-marker="bullet"]')];
-    await expect(bullets).toHaveLength(3);
-    const positions = bullets.map((bullet) => bullet.getBoundingClientRect().right);
+    const items = [...field.querySelectorAll("ul > li")];
+    await expect(items).toHaveLength(2);
+    const positions = items.map((item) => Math.round(item.getBoundingClientRect().left));
     await expect(new Set(positions).size).toBe(1);
-    await expect(field.textContent).toBe("- Remove border\n - Add icon\n - ");
+    const last = items.at(-1)!;
+    await userEvent.click(last);
+    const sel = field.ownerDocument.getSelection();
+    sel?.collapse(last.firstChild ?? last, (last.firstChild ?? last).childNodes.length);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(field.querySelectorAll("ul > li")).toHaveLength(3);
   },
 };
 export const FormattedDraft: Story = {
-  args: { draft: "- Review\n- Test\n\n> Check this\n\n1. Open" },
+  args: { draft: "## Plan\n\n- **Review**\n- `Test`\n\n> Check this\n\n1. Open" },
+  async play({ canvas, userEvent }) {
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    await expect(field.querySelector("h2")).toHaveTextContent("Plan");
+    await expect(field.querySelector("strong")).toHaveTextContent("Review");
+    await expect(field.querySelector("code")).toHaveTextContent("Test");
+    await expect(field.querySelector("blockquote")).toHaveTextContent("Check this");
+    const lastOrdered = field.querySelector("ol > li:last-child")!;
+    await userEvent.click(lastOrdered);
+    const sel = field.ownerDocument.getSelection();
+    sel?.collapse(
+      lastOrdered.firstChild ?? lastOrdered,
+      (lastOrdered.firstChild ?? lastOrdered).childNodes.length,
+    );
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(field.querySelectorAll("ol > li")).toHaveLength(2);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(field.querySelectorAll("ol > li")).toHaveLength(1);
+  },
+};
+export const LiveMarkdownEditing: Story = {
+  args: { draft: "" },
   async play({ canvas, userEvent }) {
     const field = canvas.getByRole("textbox", { name: "First message" });
     await userEvent.click(field);
-    await userEvent.keyboard("{Control>}{End}{/Control}{Shift>}{Enter}{/Shift}");
-    await expect(field).toHaveTextContent("2.");
-    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
-    await expect(field).not.toHaveTextContent("2.");
+    await userEvent.keyboard("## Notes{Shift>}{Enter}{/Shift}");
+    await expect(field.querySelector("h2")).toHaveTextContent("Notes");
+    await userEvent.keyboard("Check **bold** and `code`{Shift>}{Enter}{/Shift}");
+    await expect(field.querySelector("strong")).toHaveTextContent("bold");
+    await expect(field.querySelector("code")).toHaveTextContent("code");
+    await userEvent.keyboard("- First{Shift>}{Enter}{/Shift}Second");
+    await expect(field.querySelectorAll("ul > li")).toHaveLength(2);
   },
 };

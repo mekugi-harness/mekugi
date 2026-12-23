@@ -50,9 +50,7 @@
       "h-auto flex-col items-stretch rounded-composer border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
       dragging
         ? "border-dashed border-accent bg-accent-tint shadow-none"
-        : shell || invalid
-          ? "border-negative"
-          : "hover:border-muted/60",
+        : (shell || invalid) && "border-negative",
     ]}
   >
     {@render children()}

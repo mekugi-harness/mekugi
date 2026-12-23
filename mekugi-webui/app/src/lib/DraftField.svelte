@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
+  import { TextSelection } from "prosemirror-state";
+  import { EditorView } from "prosemirror-view";
   import Code from "./Code.svelte";
   import { atomicAttachmentInput, type PendingAttachment } from "./attachments";
   import {
-    continueLine,
-    hasFormatting,
-    markersChanged,
-    hasAttachmentPlaceholder,
-    readDraft,
-    renderDraft,
+    createEditorState,
+    handleSmartPaste,
+    isCodeFenceLine,
+    isDocEmpty,
+    isInsideCodeBlock,
+    parseMarkdownToDoc,
+    serializeDoc,
+    type SerializedDraft,
   } from "./draft-editor";
 
   let {
@@ -45,68 +49,225 @@
     onselection?: (start: number, end: number) => void;
   } = $props();
 
-  const rich = $derived(!shell && (hasAttachmentPlaceholder(items) || hasFormatting(value)));
+  const touch = matchMedia("(pointer: coarse)").matches;
   // Keep the routing prefix in the saved draft, never in the editable command.
   const visible = $derived(shell ? value.slice(1) : value);
   const command = $derived(shell ? visible : "");
   const shellText = "whitespace-pre-wrap wrap-break-word font-mono [scrollbar-gutter:stable]";
+
   let syntax = $state<HTMLPreElement>();
   let selectedText = $state(false);
   let textarea = $state<HTMLTextAreaElement>();
-  let host = $state<HTMLDivElement>();
-  let rendered: { host: HTMLDivElement; text: string; items: PendingAttachment[] } | undefined;
+  let mount = $state<HTMLDivElement>();
+  let view: EditorView | undefined;
+  let lastSerialized: SerializedDraft | undefined;
+  let lastSyncedText = "";
+  let lastSyncedItems: PendingAttachment[] = [];
   let takeFocus: { start: number; end: number } | undefined;
 
+  function flattenClass(cls: string | (string | false | undefined)[]): string {
+    if (typeof cls === "string") return cls;
+    return cls.filter(Boolean).join(" ");
+  }
+
+  function editorAttributes(empty: boolean): Record<string, string> {
+    const attrs: Record<string, string> = {
+      id,
+      "data-slot": "input-group-control",
+      role: "textbox",
+      "aria-labelledby": id + "-label",
+      "aria-multiline": "true",
+      "aria-disabled": String(disabled),
+      "aria-placeholder": placeholder,
+      tabindex: disabled ? "-1" : "0",
+      class: [
+        flattenClass(className),
+        "draft-prose relative overflow-auto wrap-anywhere focus:outline-none",
+        empty ? "is-empty" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
+    if (empty && placeholder) attrs["data-placeholder"] = placeholder;
+    if (style) attrs.style = style;
+    if (describedby) attrs["aria-describedby"] = describedby;
+    if (keyshortcuts) attrs["aria-keyshortcuts"] = keyshortcuts;
+    return attrs;
+  }
+
   $effect.pre(() => {
-    const nextIsRich = rich;
+    const nextShell = shell;
     const active = document.activeElement;
     takeFocus = untrack(() => {
-      if (nextIsRich && textarea && active === textarea)
+      if (nextShell && view && (active === view.dom || view.dom.contains(active))) {
+        return { start: 0, end: 0 };
+      }
+      if (!nextShell && textarea && active === textarea) {
         return { start: textarea.selectionStart, end: textarea.selectionEnd };
-      if (!nextIsRich && host && active === host) return richSelection();
+      }
     });
   });
 
+  // Mount and tear down ProseMirror when outside shell mode.
   $effect(() => {
-    const field = host;
-    if (
-      field &&
-      (rendered?.host !== field || rendered.text !== value || rendered.items !== items)
-    ) {
-      renderDraft(field, value, items);
-      rendered = { host: field, text: value, items };
-      if (document.activeElement === field) setSelectionRange(value.length, value.length);
-    }
+    const host = mount;
+    if (shell || !host) return;
+
+    const initialText = untrack(() => value);
+    const initialItems = untrack(() => items);
+    const state = createEditorState(initialText, initialItems, touch);
+    lastSerialized = serializeDoc(state.doc);
+    lastSyncedText = initialText;
+    lastSyncedItems = initialItems;
+
+    const editorView = new EditorView(host, {
+      state,
+      editable: () => !disabled,
+      attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
+      handleDOMEvents: {
+        compositionstart: () => {
+          composing = true;
+          return false;
+        },
+        compositionend: () => {
+          composing = false;
+          return false;
+        },
+        keydown: (currentView, event) => {
+          if (event.isComposing || event.keyCode === 229) return false;
+          // Inside a code block or closing a fence, plain Enter stays in the editor.
+          const plainEnter =
+            !touch &&
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey;
+          if (
+            plainEnter &&
+            (isInsideCodeBlock(currentView.state) || isCodeFenceLine(currentView.state))
+          ) {
+            return false;
+          }
+          onkeydown(event);
+          return event.defaultPrevented;
+        },
+      },
+      handlePaste: (currentView, event) => handleSmartPaste(currentView, event, onpaste),
+      dispatchTransaction: (tr) => {
+        const nextState = editorView.state.apply(tr);
+        editorView.updateState(nextState);
+        if (tr.docChanged) {
+          const serialized = serializeDoc(nextState.doc);
+          lastSerialized = serialized;
+          lastSyncedText = serialized.text;
+          value = serialized.text;
+        }
+        const map = lastSerialized ?? serializeDoc(nextState.doc);
+        const start = map.posToOffset(nextState.selection.from);
+        const end = map.posToOffset(nextState.selection.to);
+        onselection?.(start, end);
+      },
+    });
+
+    view = editorView;
+
     if (takeFocus) {
       const { start, end } = takeFocus;
       takeFocus = undefined;
-      focus();
+      editorView.focus();
       setSelectionRange(start, end);
+    }
+
+    return () => {
+      editorView.destroy();
+      if (view === editorView) view = undefined;
+    };
+  });
+
+  // Sync external prop changes (value, items, attributes) into the mounted ProseMirror view.
+  $effect(() => {
+    const currentView = view;
+    const nextText = value;
+    const nextItems = items;
+    // Track reactive attribute props so ProseMirror refreshes DOM attributes when they change.
+    void id;
+    void disabled;
+    void placeholder;
+    void describedby;
+    void keyshortcuts;
+    void style;
+    void className;
+
+    if (!currentView || shell) return;
+
+    if (nextText !== lastSyncedText || nextItems !== lastSyncedItems) {
+      const wasFocused = currentView.hasFocus();
+      if (!nextText) {
+        const fresh = createEditorState("", nextItems, touch);
+        currentView.updateState(fresh);
+        lastSerialized = serializeDoc(fresh.doc);
+      } else {
+        const nextDoc = parseMarkdownToDoc(nextText, nextItems);
+        const tr = currentView.state.tr.replaceWith(
+          0,
+          currentView.state.doc.content.size,
+          nextDoc.content,
+        );
+        const nextState = currentView.state.apply(tr);
+        currentView.updateState(nextState);
+        lastSerialized = serializeDoc(nextState.doc);
+      }
+      lastSyncedText = nextText;
+      lastSyncedItems = nextItems;
+      if (wasFocused) {
+        const endPos = currentView.state.doc.content.size;
+        const tr = currentView.state.tr.setSelection(
+          TextSelection.near(currentView.state.doc.resolve(endPos), -1),
+        );
+        currentView.updateState(currentView.state.apply(tr));
+      }
+    }
+
+    currentView.setProps({
+      editable: () => !disabled,
+      attributes: (editorState) => editorAttributes(isDocEmpty(editorState.doc)),
+    });
+  });
+
+  // Handoff focus when entering shell mode.
+  $effect(() => {
+    if (shell && textarea && takeFocus) {
+      const { start, end } = takeFocus;
+      takeFocus = undefined;
+      textarea.focus();
+      textarea.setSelectionRange(start, end);
     }
   });
 
   export function focus() {
-    (host ?? textarea)?.focus();
-  }
-
-  function richSelection(draft = host && readDraft(host)) {
-    const selection = document.getSelection();
-    if (!draft || !selection?.anchorNode || !selection.focusNode) return;
-    const anchor = draft.offset(selection.anchorNode, selection.anchorOffset);
-    const extent = draft.offset(selection.focusNode, selection.focusOffset);
-    if (anchor !== undefined && extent !== undefined)
-      return { start: Math.min(anchor, extent), end: Math.max(anchor, extent) };
+    if (shell) textarea?.focus();
+    else view?.focus();
   }
 
   export function selectionStart() {
-    return textarea?.selectionStart ?? richSelection()?.start ?? value.length;
+    if (shell && textarea) return textarea.selectionStart;
+    if (view) {
+      const map = lastSerialized ?? serializeDoc(view.state.doc);
+      return map.posToOffset(view.state.selection.from);
+    }
+    return value.length;
   }
 
   export function setSelectionRange(start: number, end: number) {
-    if (textarea) textarea.setSelectionRange(start, end);
-    else if (host) {
-      const draft = readDraft(host);
-      document.getSelection()?.setBaseAndExtent(...draft.point(start), ...draft.point(end));
+    if (shell && textarea) {
+      textarea.setSelectionRange(start, end);
+    } else if (view) {
+      const map = lastSerialized ?? serializeDoc(view.state.doc);
+      const from = map.offsetToPos(start);
+      const to = map.offsetToPos(end);
+      const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to));
+      view.updateState(view.state.apply(tr));
     }
   }
 
@@ -115,93 +276,11 @@
     selectedText = textarea.selectionStart !== textarea.selectionEnd;
     onselection?.(textarea.selectionStart, textarea.selectionEnd);
   }
-
-  function reportRichSelection() {
-    if (host && document.activeElement === host && onselection) {
-      const selection = richSelection();
-      if (selection) onselection(selection.start, selection.end);
-    }
-  }
-
-  function key(event: KeyboardEvent) {
-    onkeydown(event);
-    if (
-      !event.defaultPrevented &&
-      event.key === "Enter" &&
-      !event.isComposing &&
-      event.keyCode !== 229
-    )
-      breakLine(event);
-  }
-
-  function beforeBreak(event: InputEvent) {
-    if (
-      shell ||
-      event.isComposing ||
-      !event.cancelable ||
-      !["insertParagraph", "insertLineBreak"].includes(event.inputType)
-    )
-      return;
-    breakLine(event);
-  }
-  function breakLine(event: Event) {
-    if (shell || composing) return;
-    const selection = textarea
-      ? { start: textarea.selectionStart, end: textarea.selectionEnd }
-      : richSelection();
-    if (!selection || selection.start !== selection.end) return;
-    const next = continueLine(value, selection.start);
-    if (!next) return;
-    event.preventDefault();
-    value = next.value;
-    void tick().then(() => {
-      setSelectionRange(next.caret, next.caret);
-      onselection?.(next.caret, next.caret);
-      const node = host ?? textarea;
-      if (node && next.caret === value.length) node.scrollTop = node.scrollHeight;
-    });
-  }
-
-  function onRichInput(event: Event & { currentTarget: HTMLDivElement }) {
-    const field = event.currentTarget;
-    const draft = readDraft(field);
-    const selection = richSelection(draft);
-    rendered = { host: field, text: draft.text, items };
-    value = draft.text;
-    if (selection && !composing && markersChanged(field, draft)) {
-      renderDraft(field, value, items);
-      setSelectionRange(selection.start, selection.end);
-    }
-    if (selection) onselection?.(selection.start, selection.end);
-  }
 </script>
 
-<svelte:document onselectionchange={reportRichSelection} />
-<label class="sr-only" id={id + "-label"} for={rich ? undefined : id}>{label}</label>
-{#if rich}
-  <div
-    {id}
-    data-slot="input-group-control"
-    data-placeholder={!value ? placeholder : undefined}
-    class={[className, "overflow-auto whitespace-pre-wrap wrap-anywhere"]}
-    {style}
-    bind:this={host}
-    contenteditable={disabled ? "false" : "plaintext-only"}
-    tabindex={disabled ? -1 : 0}
-    role="textbox"
-    aria-labelledby={id + "-label"}
-    aria-multiline="true"
-    aria-disabled={disabled}
-    aria-placeholder={placeholder}
-    aria-describedby={describedby}
-    aria-keyshortcuts={keyshortcuts}
-    onbeforeinput={beforeBreak}
-    oninput={onRichInput}
-    oncompositionstart={() => (composing = true)}
-    oncompositionend={() => (composing = false)}
-    onkeydown={key}
-    {onpaste}
-  ></div>
+<label class="sr-only" id={id + "-label"} for={shell ? id : undefined}>{label}</label>
+{#if !shell}
+  <div bind:this={mount} class="draft-host min-w-0"></div>
 {:else}
   {#if command}
     <pre
@@ -231,7 +310,6 @@
     bind:value={() => visible, (next) => (value = shell ? "!" + next : next)}
     use:atomicAttachmentInput={() => ({ text: visible, items })}
     onbeforeinput={(event) => {
-      beforeBreak(event);
       if (
         shell &&
         !event.isComposing &&
@@ -249,7 +327,7 @@
     oncompositionend={() => (composing = false)}
     onselect={reportTextareaSelection}
     onselectionchange={reportTextareaSelection}
-    onkeydown={key}
+    {onkeydown}
     {onpaste}
     onscroll={({ currentTarget }) => {
       if (syntax) {
@@ -263,38 +341,147 @@
 {/if}
 
 <style>
-  [contenteditable] :global([data-marker]) {
-    display: inline-block;
-    min-width: 1.55em;
-    text-align: right;
-    margin-right: 0.25em;
-    font-variant-numeric: tabular-nums;
+  .draft-host :global(.ProseMirror) {
+    caret-color: var(--accent);
+    white-space: pre-wrap;
+    word-wrap: break-word;
   }
-  [contenteditable] :global([data-marker="bullet"]),
-  [contenteditable] :global([data-marker="quote"]) {
-    color: transparent;
-    position: relative;
-    caret-color: var(--text);
-  }
-  [contenteditable] :global([data-marker="bullet"])::after,
-  [contenteditable] :global([data-marker="quote"])::after {
-    content: "";
+
+  .draft-host :global(.ProseMirror.is-empty::before) {
+    content: attr(data-placeholder);
     position: absolute;
-    right: 0.15em;
-    top: 50%;
-    transform: translateY(-50%);
-    background: var(--text);
-    width: 0.32em;
-    height: 0.32em;
-    border-radius: 999px;
+    pointer-events: none;
+    color: var(--muted);
   }
-  [contenteditable] :global([data-marker="quote"]) {
-    min-width: 0.5em;
+
+  .draft-host :global(.ProseMirror > * + *) {
+    margin-top: 0.35em;
   }
-  [contenteditable] :global([data-marker="quote"])::after {
-    width: 3px;
-    height: 1.35em;
-    opacity: 0.55;
+
+  .draft-host :global(.ProseMirror p) {
+    margin: 0;
+  }
+
+  .draft-host :global(.ProseMirror h1),
+  .draft-host :global(.ProseMirror h2),
+  .draft-host :global(.ProseMirror h3),
+  .draft-host :global(.ProseMirror h4),
+  .draft-host :global(.ProseMirror h5),
+  .draft-host :global(.ProseMirror h6) {
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .draft-host :global(.ProseMirror h1) {
+    font-size: 1.25em;
+    line-height: 1.35;
+  }
+
+  .draft-host :global(.ProseMirror h2) {
+    font-size: 1.125em;
+    line-height: 1.35;
+  }
+
+  .draft-host :global(.ProseMirror h3) {
+    font-size: 1.03em;
+    line-height: 1.35;
+  }
+
+  .draft-host :global(.ProseMirror ul),
+  .draft-host :global(.ProseMirror ol) {
+    margin: 0;
+    padding-left: 1.5em;
+  }
+
+  .draft-host :global(.ProseMirror ul) {
+    list-style-type: disc;
+  }
+
+  .draft-host :global(.ProseMirror ul ul) {
+    list-style-type: circle;
+  }
+
+  .draft-host :global(.ProseMirror ul ul ul) {
+    list-style-type: square;
+  }
+
+  .draft-host :global(.ProseMirror ol) {
+    list-style-type: decimal;
+  }
+
+  .draft-host :global(.ProseMirror li > p) {
+    margin: 0;
+  }
+
+  .draft-host :global(.ProseMirror blockquote) {
+    margin: 0;
+    border-left: 2px solid var(--control);
+    padding-left: 0.75em;
+    color: var(--muted);
+  }
+
+  .draft-host :global(.ProseMirror code) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    border-radius: 3px;
+    padding: 0.05em 0.28em;
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+
+  .draft-host :global(.ProseMirror pre) {
+    margin: 0;
+    overflow-x: auto;
+    border-radius: 0.5rem;
+    background: var(--raised);
+    padding: 0.5rem 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    line-height: 1.45;
+  }
+
+  .draft-host :global(.ProseMirror pre[data-params]::before) {
+    content: attr(data-params);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--muted);
+    user-select: none;
+  }
+
+  .draft-host :global(.ProseMirror pre code) {
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+    border-radius: 0;
+  }
+
+  .draft-host :global(.ProseMirror strong) {
+    font-weight: 600;
+  }
+
+  .draft-host :global(.ProseMirror em) {
+    font-style: italic;
+  }
+
+  .draft-host :global(.ProseMirror s) {
+    text-decoration: line-through;
+    opacity: 0.75;
+  }
+
+  .draft-host :global(.ProseMirror a) {
+    color: var(--md-code);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .draft-host :global(.ProseMirror hr) {
+    border: 0;
+    border-top: 1px solid var(--rule);
+    margin: 0.5em 0;
   }
 
   .shell-highlighted {
@@ -307,12 +494,5 @@
       color: CanvasText;
       caret-color: CanvasText;
     }
-  }
-
-  [data-placeholder]::before {
-    content: attr(data-placeholder);
-    position: absolute;
-    pointer-events: none;
-    color: var(--muted);
   }
 </style>

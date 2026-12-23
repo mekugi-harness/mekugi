@@ -1,8 +1,36 @@
+import MarkdownIt from "markdown-it";
+import {
+  baseKeymap,
+  chainCommands,
+  exitCode,
+  liftEmptyBlock,
+  setBlockType,
+  splitBlock,
+  toggleMark,
+  wrapIn,
+} from "prosemirror-commands";
+import { history, redo, undo } from "prosemirror-history";
+import {
+  InputRule,
+  inputRules,
+  textblockTypeInputRule,
+  wrappingInputRule,
+} from "prosemirror-inputrules";
+import { keymap } from "prosemirror-keymap";
+import { MarkdownParser } from "prosemirror-markdown";
+import {
+  Fragment,
+  Schema,
+  Slice,
+  type MarkType,
+  type Node as PMNode,
+  type NodeSpec,
+  type MarkSpec,
+} from "prosemirror-model";
+import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
+import { EditorState, Plugin, TextSelection, type Command } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { attachmentPlaceholder, imageAttachment, type PendingAttachment } from "./attachments";
-
-export function hasAttachmentPlaceholder(items: PendingAttachment[]) {
-  return items.some((item) => !!attachmentPlaceholder(item));
-}
 
 function isImage(item: PendingAttachment) {
   return "path" in item
@@ -17,134 +45,926 @@ function placeholderColour(item: PendingAttachment, label: string): string {
   return "text-positive";
 }
 
-type Point = [node: Node, offset: number];
-
-// The plaintext editing host owns native editing and undo. Read both its text
-// and selection offsets from the same DOM, including browser-created line breaks.
-export function readDraft(host: HTMLElement) {
-  const chunks: string[] = [];
-  const offsets = new Map<Node, number[]>();
-  let length = 0;
-  function append(value: string) {
-    chunks.push(value);
-    length += value.length;
-  }
-  function read(parent: HTMLElement) {
-    const edges: number[] = [];
-    let previousBlock = false;
-    for (const node of parent.childNodes) {
-      const block = node instanceof HTMLElement && (node.tagName === "DIV" || node.tagName === "P");
-      if (edges.length && (previousBlock || block)) append("\n");
-      edges.push(length);
-      if (node instanceof Text) {
-        offsets.set(node, [length]);
-        // Blink appends a second newline node to draw the caret on the last line.
-        if (node.data !== "\n" || node.nextSibling) append(node.data);
-      } else if (node instanceof HTMLBRElement) {
-        // A final BR is the editing host's caret placeholder, not draft text.
-        if (node.nextSibling) append("\n");
-      } else if (node instanceof HTMLElement) read(node);
-      previousBlock = block;
-    }
-    edges.push(length);
-    offsets.set(parent, edges);
-  }
-  read(host);
-  function offset(node: Node, at: number) {
-    const edges = offsets.get(node);
-    return edges ? Math.min(length, node instanceof Text ? edges[0] + at : edges[at]) : undefined;
-  }
-  function point(at: number): Point {
-    for (const [node, edges] of offsets) {
-      if (node instanceof Text && at >= edges[0] && at <= edges[0] + node.length) {
-        const token = node.parentElement?.closest<HTMLElement>("[data-draft-attachment]");
-        if (!token) return [node, at - edges[0]];
-        const parent = token.parentNode!;
-        const index = Array.prototype.indexOf.call(parent.childNodes, token);
-        return [parent, index + Number(at > edges[0])];
-      }
-      const index = edges.indexOf(at);
-      if (node instanceof HTMLElement && !node.closest("[data-draft-attachment]") && index >= 0)
-        return [node, index];
-    }
-    return [host, host.childNodes.length];
-  }
-  return { text: chunks.join(""), offset, point };
-}
-
-// Keep a single leading space inside the marker column. Preserve the raw Markdown.
-const markerPattern = /^([ \t]{2,}|\t?)( ?(?:[-+*>]|\d{1,9}[.)]))[ \t]+/gm;
-
-export function hasFormatting(text: string) {
-  return text.search(markerPattern) >= 0;
-}
-
-// Preserve native editing and undo when the existing decorations still match.
-export function markersChanged(host: HTMLElement, draft: ReturnType<typeof readDraft>) {
-  const tokens = host.querySelectorAll<HTMLElement>("[data-marker]");
-  let i = 0;
-  for (const match of draft.text.matchAll(markerPattern)) {
-    const token = tokens[i++];
-    if (
-      !token ||
-      token.textContent !== match[2] ||
-      draft.offset(token, 0) !== match.index + match[1].length
-    )
-      return true;
-  }
-  return i !== tokens.length;
-}
-
-export function continueLine(text: string, at: number) {
-  const start = text.lastIndexOf("\n", at - 1) + 1;
-  const line = text.slice(start, at);
-  const match = line.match(/^([ \t]*)([-+*>]|\d{1,9}[.)])([ \t]+|$)/);
-  if (!match || !at) return;
-  const [, indent, marker, space] = match;
-  const after = text.slice(at);
-  if (space && !line.slice(match[0].length).trim() && !after.split("\n", 1)[0].trim())
-    return { value: text.slice(0, start) + after, caret: start };
-  const next = marker.replace(/^\d+/, (n) => String(Number(n) + 1));
-  const prefix = text.slice(0, at) + "\n" + indent + next + " ";
-  return { value: prefix + after, caret: prefix.length };
-}
-
-export function renderDraft(host: HTMLElement, text: string, items: PendingAttachment[]) {
-  const ranges: { item?: PendingAttachment; start: number; end: number }[] = items.flatMap(
-    (item) => {
-      const label = attachmentPlaceholder(item);
-      const start = label ? text.indexOf(label) : -1;
-      return start < 0 || !label ? [] : [{ item, start, end: start + label.length }];
+const nodes: Record<string, NodeSpec> = {
+  doc: { content: "block+" },
+  paragraph: {
+    content: "inline*",
+    group: "block",
+    parseDOM: [{ tag: "p" }],
+    toDOM: () => ["p", 0],
+  },
+  blockquote: {
+    content: "block+",
+    group: "block",
+    defining: true,
+    parseDOM: [{ tag: "blockquote" }],
+    toDOM: () => ["blockquote", 0],
+  },
+  horizontal_rule: {
+    group: "block",
+    parseDOM: [{ tag: "hr" }],
+    toDOM: () => ["hr"],
+  },
+  heading: {
+    attrs: { level: { default: 1 } },
+    content: "inline*",
+    group: "block",
+    defining: true,
+    parseDOM: [1, 2, 3, 4, 5, 6].map((level) => ({
+      tag: `h${level}`,
+      attrs: { level },
+    })),
+    toDOM: (node) => [`h${node.attrs.level}`, 0],
+  },
+  code_block: {
+    content: "text*",
+    group: "block",
+    code: true,
+    defining: true,
+    marks: "",
+    attrs: { params: { default: "" } },
+    parseDOM: [
+      {
+        tag: "pre",
+        preserveWhitespace: "full",
+        getAttrs: (node) => {
+          const el = node as HTMLElement;
+          const code = el.querySelector("code");
+          const langMatch = code?.className.match(/language-([\w+-]+)/);
+          return { params: el.getAttribute("data-params") ?? langMatch?.[1] ?? "" };
+        },
+      },
+    ],
+    toDOM: (node) => [
+      "pre",
+      node.attrs.params ? { "data-params": node.attrs.params } : {},
+      ["code", 0],
+    ],
+  },
+  ordered_list: {
+    content: "list_item+",
+    group: "block",
+    attrs: { order: { default: 1 }, tight: { default: true } },
+    parseDOM: [
+      {
+        tag: "ol",
+        getAttrs: (dom) => {
+          const el = dom as HTMLElement;
+          const start = el.getAttribute("start");
+          return { order: start ? +start : 1, tight: true };
+        },
+      },
+    ],
+    toDOM: (node) => (node.attrs.order === 1 ? ["ol", 0] : ["ol", { start: node.attrs.order }, 0]),
+  },
+  bullet_list: {
+    content: "list_item+",
+    group: "block",
+    attrs: { tight: { default: true } },
+    parseDOM: [{ tag: "ul" }],
+    toDOM: () => ["ul", 0],
+  },
+  list_item: {
+    content: "paragraph block*",
+    defining: true,
+    parseDOM: [{ tag: "li" }],
+    toDOM: () => ["li", 0],
+  },
+  text: { group: "inline" },
+  hard_break: {
+    inline: true,
+    group: "inline",
+    selectable: false,
+    parseDOM: [{ tag: "br" }],
+    toDOM: () => ["br"],
+  },
+  attachment: {
+    inline: true,
+    group: "inline",
+    atom: true,
+    selectable: true,
+    attrs: {
+      id: { default: "" },
+      label: { default: "" },
+      colorClass: { default: "text-positive" },
     },
-  );
-  for (const match of text.matchAll(markerPattern)) {
-    const start = match.index + match[1].length;
-    ranges.push({ start, end: start + match[2].length });
+    parseDOM: [
+      {
+        tag: "span[data-draft-attachment]",
+        getAttrs: (dom) => {
+          const el = dom as HTMLElement;
+          return {
+            id: el.getAttribute("data-draft-attachment") ?? "",
+            label: el.textContent ?? "",
+            colorClass:
+              el.className.match(/text-(?:kind-write|marker-image|positive)/)?.[0] ??
+              "text-positive",
+          };
+        },
+      },
+    ],
+    toDOM: (node) => [
+      "span",
+      {
+        "data-draft-attachment": node.attrs.id,
+        contenteditable: "false",
+        class: `inline-block max-w-full truncate align-bottom font-semibold whitespace-nowrap ${node.attrs.colorClass}`,
+      },
+      node.attrs.label,
+    ],
+  },
+};
+
+const marks: Record<string, MarkSpec> = {
+  link: {
+    attrs: {
+      href: {},
+      title: { default: null },
+    },
+    inclusive: false,
+    parseDOM: [
+      {
+        tag: "a[href]",
+        getAttrs: (dom) => {
+          const el = dom as HTMLElement;
+          return { href: el.getAttribute("href"), title: el.getAttribute("title") };
+        },
+      },
+    ],
+    toDOM: (node) => [
+      "a",
+      {
+        href: node.attrs.href,
+        title: node.attrs.title,
+        target: "_blank",
+        rel: "noopener noreferrer",
+      },
+      0,
+    ],
+  },
+  em: {
+    parseDOM: [{ tag: "i" }, { tag: "em" }, { style: "font-style=italic" }],
+    toDOM: () => ["em", 0],
+  },
+  strong: {
+    parseDOM: [
+      { tag: "strong" },
+      {
+        tag: "b",
+        getAttrs: (node) => (node as HTMLElement).style.fontWeight !== "normal" && null,
+      },
+      {
+        style: "font-weight=400",
+        clearMark: (m) => m.type.name === "strong",
+      },
+      {
+        style: "font-weight",
+        getAttrs: (value) => /^(bold(er)?|[5-9]\d{2,})$/.test(value as string) && null,
+      },
+    ],
+    toDOM: () => ["strong", 0],
+  },
+  strike: {
+    parseDOM: [
+      { tag: "s" },
+      { tag: "del" },
+      { tag: "strike" },
+      { style: "text-decoration=line-through" },
+    ],
+    toDOM: () => ["s", 0],
+  },
+  code: {
+    code: true,
+    parseDOM: [{ tag: "code" }],
+    toDOM: () => ["code", 0],
+  },
+};
+
+export const draftSchema = new Schema({ nodes, marks });
+
+const markdownEngine = new MarkdownIt("commonmark", { html: false, linkify: false }).enable(
+  "strikethrough",
+);
+
+const markdownParser = new MarkdownParser(draftSchema, markdownEngine, {
+  blockquote: { block: "blockquote" },
+  paragraph: { block: "paragraph" },
+  list_item: { block: "list_item" },
+  bullet_list: {
+    block: "bullet_list",
+    getAttrs: (_, tokens, i) => ({ tight: listIsTight(tokens, i) }),
+  },
+  ordered_list: {
+    block: "ordered_list",
+    getAttrs: (tok, tokens, i) => ({
+      order: +(tok.attrGet("start") ?? 1),
+      tight: listIsTight(tokens, i),
+    }),
+  },
+  heading: { block: "heading", getAttrs: (tok) => ({ level: +tok.tag.slice(1) }) },
+  code_block: { block: "code_block", noCloseToken: true },
+  fence: {
+    block: "code_block",
+    getAttrs: (tok) => ({ params: tok.info.trim() }),
+    noCloseToken: true,
+  },
+  hr: { node: "horizontal_rule" },
+  hardbreak: { node: "hard_break" },
+  softbreak: { node: "hard_break" },
+  em: { mark: "em" },
+  strong: { mark: "strong" },
+  s: { mark: "strike" },
+  link: {
+    mark: "link",
+    getAttrs: (tok) => ({
+      href: tok.attrGet("href"),
+      title: tok.attrGet("title") || null,
+    }),
+  },
+  code_inline: { mark: "code", noCloseToken: true },
+});
+
+function listIsTight(tokens: readonly { type: string; hidden?: boolean }[], i: number) {
+  while (++i < tokens.length) {
+    if (tokens[i].type !== "list_item_open") return Boolean(tokens[i].hidden);
   }
-  ranges.sort((a, b) => a.start - b.start);
-  let end = 0;
-  const parts = document.createDocumentFragment();
-  for (const range of ranges) {
-    if (range.start < end) continue;
-    if (end < range.start) parts.append(text.slice(end, range.start));
-    const label = text.slice(range.start, range.end);
-    const token = document.createElement("span");
-    if (!range.item) {
-      const marker = label.trimStart();
-      token.dataset.marker = marker === ">" ? "quote" : marker.length === 1 ? "bullet" : "number";
-      token.textContent = label;
-      parts.append(token);
-      end = range.end;
-      continue;
+  return true;
+}
+
+interface AttachmentSpec {
+  id: string;
+  label: string;
+  colorClass: string;
+}
+
+function replaceAttachmentsInNode(node: PMNode, specs: AttachmentSpec[]): PMNode {
+  if (!specs.length || node.type.spec.code) return node;
+  if (node.isText && node.text) {
+    return node;
+  }
+  if (!node.content.size) return node;
+
+  const children: PMNode[] = [];
+  let changed = false;
+  node.forEach((child) => {
+    if (child.isText && child.text && !child.marks.some((m) => m.type === draftSchema.marks.code)) {
+      const split = splitTextWithAttachments(child, specs);
+      if (split) {
+        changed = true;
+        children.push(...split);
+        return;
+      }
     }
-    token.dataset.draftAttachment = range.item.id;
-    token.contentEditable = "false";
-    token.className = `inline-block max-w-full truncate align-bottom font-semibold whitespace-nowrap ${placeholderColour(range.item, label)}`;
-    token.textContent = label;
-    parts.append(token);
-    end = range.end;
+    const next = replaceAttachmentsInNode(child, specs);
+    if (next !== child) changed = true;
+    children.push(next);
+  });
+  return changed ? node.copy(Fragment.from(children)) : node;
+}
+
+function splitTextWithAttachments(textNode: PMNode, specs: AttachmentSpec[]): PMNode[] | undefined {
+  const text = textNode.text ?? "";
+  const matches: { start: number; end: number; spec: AttachmentSpec }[] = [];
+  for (const spec of specs) {
+    let from = 0;
+    while (from < text.length) {
+      const idx = text.indexOf(spec.label, from);
+      if (idx < 0) break;
+      matches.push({ start: idx, end: idx + spec.label.length, spec });
+      from = idx + spec.label.length;
+    }
   }
-  if (end < text.length) parts.append(text.slice(end));
-  if (text.endsWith("\n")) parts.append(document.createElement("br"));
-  host.replaceChildren(parts);
+  if (!matches.length) return undefined;
+  matches.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  const out: PMNode[] = [];
+  let cursor = 0;
+  for (const match of matches) {
+    if (match.start < cursor) continue;
+    if (match.start > cursor) {
+      out.push(draftSchema.text(text.slice(cursor, match.start), textNode.marks));
+    }
+    out.push(
+      draftSchema.nodes.attachment.create(
+        {
+          id: match.spec.id,
+          label: match.spec.label,
+          colorClass: match.spec.colorClass,
+        },
+        null,
+        textNode.marks,
+      ),
+    );
+    cursor = match.end;
+  }
+  if (cursor < text.length) {
+    out.push(draftSchema.text(text.slice(cursor), textNode.marks));
+  }
+  return out;
+}
+
+export function parseMarkdownToDoc(text: string, items: PendingAttachment[] = []): PMNode {
+  if (!text) {
+    return draftSchema.node("doc", null, [draftSchema.node("paragraph")]);
+  }
+  let doc = markdownParser.parse(text);
+  if (items.length) {
+    const specs: AttachmentSpec[] = [];
+    for (const item of items) {
+      const label = attachmentPlaceholder(item);
+      if (!label) continue;
+      specs.push({ id: item.id, label, colorClass: placeholderColour(item, label) });
+    }
+    if (specs.length) {
+      doc = replaceAttachmentsInNode(doc, specs);
+    }
+  }
+  return doc;
+}
+
+interface OffsetAnchor {
+  pos: number;
+  offset: number;
+  len: number;
+  kind: "text" | "atom" | "point";
+}
+
+export interface SerializedDraft {
+  text: string;
+  posToOffset: (pos: number) => number;
+  offsetToPos: (offset: number) => number;
+}
+
+interface MarkLike {
+  type: MarkType;
+  attrs: Record<string, unknown>;
+}
+
+function markPrefix(mark: MarkLike) {
+  switch (mark.type.name) {
+    case "strong":
+      return "**";
+    case "em":
+      return "*";
+    case "strike":
+      return "~~";
+    case "code":
+      return "`";
+    case "link":
+      return "[";
+    default:
+      return "";
+  }
+}
+
+function markSuffix(mark: MarkLike) {
+  switch (mark.type.name) {
+    case "strong":
+      return "**";
+    case "em":
+      return "*";
+    case "strike":
+      return "~~";
+    case "code":
+      return "`";
+    case "link": {
+      const href = String(mark.attrs.href ?? "");
+      const title = mark.attrs.title ? ` "${String(mark.attrs.title)}"` : "";
+      return `](${href}${title})`;
+    }
+    default:
+      return "";
+  }
+}
+
+function sameMark(a: MarkLike, b: MarkLike) {
+  return a.type === b.type && (a.type.name !== "link" || a.attrs.href === b.attrs.href);
+}
+
+function serializeInline(
+  parent: PMNode,
+  contentStart: number,
+  out: string[],
+  anchors: OffsetAnchor[],
+  state: { offset: number },
+) {
+  const push = (s: string) => {
+    out.push(s);
+    state.offset += s.length;
+  };
+
+  if (parent.childCount === 0) {
+    anchors.push({ pos: contentStart, offset: state.offset, len: 0, kind: "point" });
+    return;
+  }
+
+  let activeMarks: readonly MarkLike[] = [];
+
+  const syncMarks = (nextMarks: readonly MarkLike[]) => {
+    let common = 0;
+    while (
+      common < activeMarks.length &&
+      common < nextMarks.length &&
+      sameMark(activeMarks[common], nextMarks[common])
+    ) {
+      common++;
+    }
+    for (let i = activeMarks.length - 1; i >= common; i--) {
+      push(markSuffix(activeMarks[i]));
+    }
+    for (let i = common; i < nextMarks.length; i++) {
+      push(markPrefix(nextMarks[i]));
+    }
+    activeMarks = nextMarks;
+  };
+
+  parent.forEach((child, relOffset) => {
+    const childPos = contentStart + relOffset;
+    if (child.type.name === "hard_break") {
+      syncMarks([]);
+      anchors.push({ pos: childPos, offset: state.offset, len: 1, kind: "atom" });
+      push("\n");
+      return;
+    }
+    syncMarks(child.marks);
+    if (child.isText && child.text) {
+      anchors.push({
+        pos: childPos,
+        offset: state.offset,
+        len: child.text.length,
+        kind: "text",
+      });
+      push(child.text);
+    } else if (child.type.name === "attachment") {
+      const label = String(child.attrs.label ?? "");
+      anchors.push({
+        pos: childPos,
+        offset: state.offset,
+        len: label.length,
+        kind: "atom",
+      });
+      push(label);
+    }
+  });
+  syncMarks([]);
+  anchors.push({
+    pos: contentStart + parent.content.size,
+    offset: state.offset,
+    len: 0,
+    kind: "point",
+  });
+}
+
+export function serializeDoc(doc: PMNode): SerializedDraft {
+  const out: string[] = [];
+  const anchors: OffsetAnchor[] = [];
+  const state = { offset: 0 };
+
+  const push = (s: string) => {
+    if (!s) return;
+    out.push(s);
+    state.offset += s.length;
+  };
+
+  function writeBlocks(
+    container: PMNode,
+    containerContentStart: number,
+    prefix: string,
+    tight: boolean,
+  ) {
+    const sep = tight ? "\n" : "\n\n";
+    container.forEach((child, relOffset, index) => {
+      const childPos = containerContentStart + relOffset;
+      if (index > 0) {
+        push(sep);
+        if (prefix && !tight) push(prefix.trimEnd());
+      }
+      writeBlock(child, childPos, index === 0 ? "" : prefix);
+    });
+  }
+
+  function writeBlock(node: PMNode, pos: number, linePrefix: string) {
+    const innerStart = pos + 1;
+    switch (node.type.name) {
+      case "paragraph": {
+        if (linePrefix) push(linePrefix);
+        serializeInline(node, innerStart, out, anchors, state);
+        break;
+      }
+      case "heading": {
+        if (linePrefix) push(linePrefix);
+        push("#".repeat(Number(node.attrs.level ?? 1)) + " ");
+        serializeInline(node, innerStart, out, anchors, state);
+        break;
+      }
+      case "horizontal_rule": {
+        if (linePrefix) push(linePrefix);
+        anchors.push({ pos, offset: state.offset, len: 3, kind: "atom" });
+        push("---");
+        break;
+      }
+      case "code_block": {
+        const params = String(node.attrs.params ?? "");
+        const body = node.textContent;
+        const fence = body.includes("```") ? "````" : "```";
+        if (linePrefix) push(linePrefix);
+        push(fence + params + "\n");
+        if (node.childCount === 0) {
+          anchors.push({ pos: innerStart, offset: state.offset, len: 0, kind: "point" });
+        } else {
+          node.forEach((child, relOffset) => {
+            if (child.isText && child.text) {
+              anchors.push({
+                pos: innerStart + relOffset,
+                offset: state.offset,
+                len: child.text.length,
+                kind: "text",
+              });
+              push(child.text);
+            }
+          });
+        }
+        if (body && !body.endsWith("\n")) push("\n");
+        else if (!body) push("\n");
+        if (linePrefix) push(linePrefix);
+        push(fence);
+        break;
+      }
+      case "blockquote": {
+        const nextPrefix = linePrefix + "> ";
+        node.forEach((child, relOffset, index) => {
+          const childPos = innerStart + relOffset;
+          if (index > 0) push("\n" + nextPrefix.trimEnd() + "\n");
+          writeBlock(child, childPos, nextPrefix);
+        });
+        break;
+      }
+      case "bullet_list": {
+        const tight = node.attrs.tight !== false;
+        node.forEach((item, relOffset, index) => {
+          const itemPos = innerStart + relOffset;
+          if (index > 0) push(tight ? "\n" : "\n\n");
+          push(linePrefix + "- ");
+          writeListItem(item, itemPos, linePrefix + "  ", tight);
+        });
+        break;
+      }
+      case "ordered_list": {
+        const tight = node.attrs.tight !== false;
+        const start = Number(node.attrs.order ?? 1);
+        node.forEach((item, relOffset, index) => {
+          const itemPos = innerStart + relOffset;
+          if (index > 0) push(tight ? "\n" : "\n\n");
+          const marker = `${start + index}. `;
+          push(linePrefix + marker);
+          writeListItem(item, itemPos, linePrefix + " ".repeat(marker.length), tight);
+        });
+        break;
+      }
+      default: {
+        if (linePrefix) push(linePrefix);
+        serializeInline(node, innerStart, out, anchors, state);
+      }
+    }
+  }
+
+  function writeListItem(item: PMNode, itemPos: number, indent: string, tight: boolean) {
+    const itemInnerStart = itemPos + 1;
+    item.forEach((child, relOffset, index) => {
+      const childPos = itemInnerStart + relOffset;
+      if (index === 0) {
+        writeBlock(child, childPos, "");
+      } else {
+        push(
+          tight && (child.type.name === "bullet_list" || child.type.name === "ordered_list")
+            ? "\n"
+            : "\n\n",
+        );
+        writeBlock(child, childPos, indent);
+      }
+    });
+  }
+
+  writeBlocks(doc, 0, "", false);
+  const text = out.join("");
+
+  function posToOffset(pos: number): number {
+    let best = 0;
+    for (const anchor of anchors) {
+      if (anchor.kind === "text") {
+        if (pos >= anchor.pos && pos <= anchor.pos + anchor.len) {
+          return anchor.offset + (pos - anchor.pos);
+        }
+        if (pos > anchor.pos + anchor.len) {
+          best = anchor.offset + anchor.len;
+        }
+      } else if (anchor.kind === "atom") {
+        if (pos === anchor.pos) return anchor.offset;
+        if (pos >= anchor.pos + 1) best = anchor.offset + anchor.len;
+      } else {
+        if (pos >= anchor.pos) best = anchor.offset;
+      }
+    }
+    return Math.min(text.length, Math.max(0, best));
+  }
+
+  function offsetToPos(offset: number): number {
+    const clamped = Math.min(text.length, Math.max(0, offset));
+    let best = Math.min(1, doc.content.size);
+    for (const anchor of anchors) {
+      if (anchor.kind === "text") {
+        if (clamped >= anchor.offset && clamped <= anchor.offset + anchor.len) {
+          return anchor.pos + (clamped - anchor.offset);
+        }
+        if (clamped > anchor.offset + anchor.len) {
+          best = anchor.pos + anchor.len;
+        }
+      } else if (anchor.kind === "atom") {
+        if (clamped <= anchor.offset) return anchor.pos;
+        if (clamped < anchor.offset + anchor.len) return anchor.pos + 1;
+        best = anchor.pos + 1;
+      } else {
+        if (clamped >= anchor.offset) best = anchor.pos;
+      }
+    }
+    return Math.min(doc.content.size, Math.max(0, best));
+  }
+
+  return { text, posToOffset, offsetToPos };
+}
+
+function inlineMarkInputRule(regex: RegExp, markType: MarkType): InputRule {
+  return new InputRule(regex, (state, match, start, end) => {
+    const { $from } = state.selection;
+    if ($from.parent.type.spec.code || markType.isInSet($from.marks())) return null;
+    if (draftSchema.marks.code.isInSet($from.marks())) return null;
+    const full = match[0];
+    const inner = match[1];
+    if (!inner) return null;
+    const prefixLen =
+      full.length -
+      inner.length -
+      (full.endsWith("**") || full.endsWith("__") || full.endsWith("~~") ? 4 : 2);
+    const markStart = start + Math.max(0, prefixLen);
+    const tr = state.tr.delete(markStart, end);
+    tr.insertText(inner, markStart);
+    tr.addMark(markStart, markStart + inner.length, markType.create());
+    tr.removeStoredMark(markType);
+    return tr;
+  });
+}
+
+function buildMarkdownInputRules() {
+  const { nodes: n, marks: m } = draftSchema;
+  return inputRules({
+    rules: [
+      // Headings: # through ######
+      textblockTypeInputRule(/^(#{1,6})\s$/, n.heading, (match) => ({
+        level: match[1].length,
+      })),
+      // Blockquote: >
+      wrappingInputRule(/^\s*>\s$/, n.blockquote),
+      // Ordered list: 1.
+      wrappingInputRule(
+        /^\s*(\d+)\.\s$/,
+        n.ordered_list,
+        (match) => ({ order: +match[1], tight: true }),
+        (match, node) => node.childCount + node.attrs.order === +match[1],
+      ),
+      // Bullet list: -, *, +
+      wrappingInputRule(/^\s*([-+*])\s$/, n.bullet_list, () => ({ tight: true })),
+      // Fenced code block: ```lang + space
+      textblockTypeInputRule(/^```([a-zA-Z0-9_+-]*)\s$/, n.code_block, (match) => ({
+        params: match[1] ?? "",
+      })),
+      // Horizontal rule: --- or *** or ___ + space
+      new InputRule(/^(?:---|___|\*\*\*)\s$/, (state, _match, start) => {
+        const $start = state.doc.resolve(start);
+        const before = $start.before();
+        const tr = state.tr.replaceWith(before, $start.after(), [
+          n.horizontal_rule.create(),
+          n.paragraph.create(),
+        ]);
+        return tr.setSelection(TextSelection.near(tr.doc.resolve(before + 2)));
+      }),
+      // Inline marks
+      inlineMarkInputRule(/(?:^|[^*])\*\*([^*\n]+)\*\*$/, m.strong),
+      inlineMarkInputRule(/(?:^|[^_])__([^_\n]+)__$/, m.strong),
+      inlineMarkInputRule(/(?:^|[^*])\*([^*\n]+)\*$/, m.em),
+      inlineMarkInputRule(/(?:^|[^_])_([^_\n]+)_$/, m.em),
+      inlineMarkInputRule(/~~([^~\n]+)~~$/, m.strike),
+      inlineMarkInputRule(/`([^`\n]+)`$/, m.code),
+    ],
+  });
+}
+
+function enterCodeFence(): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || $from.parent.type !== draftSchema.nodes.paragraph) return false;
+    const match = $from.parent.textContent.match(/^```([a-zA-Z0-9_+-]*)$/);
+    if (!match) return false;
+    if (dispatch) {
+      const from = $from.before();
+      const to = $from.after();
+      const node = draftSchema.nodes.code_block.create({ params: match[1] ?? "" });
+      const tr = state.tr.replaceWith(from, to, node);
+      tr.setSelection(TextSelection.create(tr.doc, from + 1));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
+function insertNewlineInCodeBlock(): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    if ($from.parent.type !== draftSchema.nodes.code_block) return false;
+    if (dispatch) {
+      dispatch(state.tr.insertText("\n").scrollIntoView());
+    }
+    return true;
+  };
+}
+
+function exitCodeBlockDown(): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || $from.parent.type !== draftSchema.nodes.code_block) return false;
+    if ($from.parentOffset !== $from.parent.content.size) return false;
+    const after = $from.after();
+    if (after < state.doc.content.size) return false;
+    if (dispatch) {
+      const tr = state.tr.insert(after, draftSchema.nodes.paragraph.create());
+      tr.setSelection(TextSelection.create(tr.doc, after + 1));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
+function backspaceAtBlockStart(): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || $from.parentOffset !== 0) return false;
+    const { heading, code_block, paragraph } = draftSchema.nodes;
+    if ($from.parent.type === heading) {
+      return setBlockType(paragraph)(state, dispatch);
+    }
+    if ($from.parent.type === code_block && $from.parent.content.size === 0) {
+      return setBlockType(paragraph)(state, dispatch);
+    }
+    return false;
+  };
+}
+
+function softNewlineOrSplit(): Command {
+  return chainCommands(
+    enterCodeFence(),
+    insertNewlineInCodeBlock(),
+    splitListItem(draftSchema.nodes.list_item),
+    liftEmptyBlock,
+    splitBlock,
+  );
+}
+
+function tabInEditor(): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    if ($from.parent.type === draftSchema.nodes.code_block) {
+      if (dispatch) dispatch(state.tr.insertText("  "));
+      return true;
+    }
+    return sinkListItem(draftSchema.nodes.list_item)(state, dispatch);
+  };
+}
+
+export function isInsideCodeBlock(state: EditorState): boolean {
+  return state.selection.$from.parent.type === draftSchema.nodes.code_block;
+}
+
+export function isCodeFenceLine(state: EditorState): boolean {
+  const { $from, empty } = state.selection;
+  return (
+    empty &&
+    $from.parent.type === draftSchema.nodes.paragraph &&
+    /^```([a-zA-Z0-9_+-]*)$/.test($from.parent.textContent)
+  );
+}
+
+export function isDocEmpty(doc: PMNode): boolean {
+  return (
+    doc.childCount === 1 &&
+    doc.firstChild?.type === draftSchema.nodes.paragraph &&
+    doc.firstChild.content.size === 0
+  );
+}
+
+const markdownPasteSignal =
+  /(?:^|\n)(?:#{1,6}\s|\s*[-+*]\s|\s*\d+\.\s|\s*>\s|```|---\s*$)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/;
+
+export function looksLikeMarkdown(text: string): boolean {
+  return markdownPasteSignal.test(text);
+}
+
+export function handleSmartPaste(
+  view: EditorView,
+  event: ClipboardEvent,
+  onpaste: (event: ClipboardEvent) => void,
+): boolean {
+  onpaste(event);
+  if (event.defaultPrevented) return true;
+
+  const data = event.clipboardData;
+  if (!data) return false;
+
+  const plain = data.getData("text/plain");
+  const html = data.getData("text/html");
+
+  // Inside a code block, always paste verbatim plain text.
+  if (isInsideCodeBlock(view.state)) {
+    if (!plain) return false;
+    event.preventDefault();
+    view.dispatch(view.state.tr.insertText(plain).scrollIntoView());
+    return true;
+  }
+
+  // Pasting a URL over selected text turns it into a Markdown link.
+  const { from, to, empty } = view.state.selection;
+  if (!empty && plain && /^https?:\/\/\S+$/.test(plain.trim())) {
+    event.preventDefault();
+    const tr = view.state.tr.addMark(
+      from,
+      to,
+      draftSchema.marks.link.create({ href: plain.trim() }),
+    );
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+
+  // Plain-text Markdown paste (when no rich HTML is present): parse into rich nodes.
+  if (!html && plain && looksLikeMarkdown(plain)) {
+    event.preventDefault();
+    const parsed = parseMarkdownToDoc(plain);
+    const singleParagraph =
+      parsed.childCount === 1 && parsed.firstChild?.type === draftSchema.nodes.paragraph;
+    const slice = singleParagraph
+      ? new Slice(parsed.firstChild!.content, 0, 0)
+      : new Slice(parsed.content, 0, 0);
+    view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+    return true;
+  }
+
+  return false;
+}
+
+export function createEditorState(
+  text: string,
+  items: PendingAttachment[],
+  touch: boolean,
+): EditorState {
+  const { nodes: n, marks: m } = draftSchema;
+  const splitCommand = softNewlineOrSplit();
+
+  const keys: Record<string, Command> = {
+    "Mod-z": undo,
+    "Mod-Shift-z": redo,
+    "Mod-y": redo,
+    "Mod-b": toggleMark(m.strong),
+    "Mod-i": toggleMark(m.em),
+    "Mod-e": toggleMark(m.code),
+    "Mod-Shift-x": toggleMark(m.strike),
+    "Mod-Shift-7": wrapInList(n.ordered_list),
+    "Mod-Shift-8": wrapInList(n.bullet_list),
+    "Mod-Shift-9": wrapIn(n.blockquote),
+    Tab: tabInEditor(),
+    "Shift-Tab": liftListItem(n.list_item),
+    Backspace: backspaceAtBlockStart(),
+    ArrowDown: exitCodeBlockDown(),
+    "Shift-Enter": splitCommand,
+    "Mod-Shift-Enter": exitCode,
+  };
+
+  if (touch) {
+    keys.Enter = splitCommand;
+  } else {
+    keys.Enter = chainCommands(enterCodeFence(), insertNewlineInCodeBlock());
+  }
+
+  return EditorState.create({
+    doc: parseMarkdownToDoc(text, items),
+    plugins: [
+      history(),
+      buildMarkdownInputRules(),
+      keymap(keys),
+      keymap(baseKeymap),
+      new Plugin({
+        props: {
+          attributes: (state) => ({
+            class: isDocEmpty(state.doc) ? "draft-prose is-empty" : "draft-prose",
+          }),
+        },
+      }),
+    ],
+  });
 }

@@ -5,7 +5,6 @@
   import type { SourceAcquisitionResult } from "@codex-protocol/SourceAcquisitionResult";
   import type { SourceReceipt } from "@codex-protocol/v2/SourceReceipt";
   import { uploadLimit } from "./attachments";
-  import { codeBlock } from "./ui/styles";
 
   type Source = SourceReceipt | SourceAcquisitionResult;
   let { sources, output }: { sources: Source[]; output?: FunctionCallOutputBody } = $props();
@@ -90,7 +89,7 @@
         <p class="text-muted">{detail.note}</p>
       {/if}
       {#if detail.text}
-        <pre class={codeBlock}>{detail.text}</pre>
+        <pre class="overflow-auto text-code">{detail.text}</pre>
       {:else if failedImages.has(source)}
         <p class="text-muted">Image unavailable.</p>
       {:else if detail.image}

@@ -20,7 +20,6 @@
   import { errorText } from "./transport";
   import Button from "./ui/Button.svelte";
   import { Skeleton } from "./ui/skeleton";
-  import { codeBlock } from "./ui/styles";
 
   let {
     entry,
@@ -145,7 +144,7 @@
 </script>
 
 {#snippet source(code: string, lang?: string, range?: LineRange, command = false)}
-  {@const surface = link?.kind === "file" ? "overflow-auto bg-composer text-code" : codeBlock}
+  {@const surface = "overflow-auto text-code"}
   {@const excerpt = range && detailRange(code, range, command)}
   {#if range && !excerpt}
     <Alert class="mb-2">The referenced {command ? "output" : "file"} lines are unavailable.</Alert>
@@ -256,7 +255,7 @@
           <div class="mb-3">
             <p class="mb-1 font-mono text-small font-medium">{change.path}</p>
             {#if change.diff}
-              <div class={codeBlock}>
+              <div class="overflow-auto text-code">
                 <Code code={change.diff} lang="diff" />
               </div>
             {/if}
@@ -317,7 +316,7 @@
           <p class="text-muted">No public summary was provided.</p>
         {/if}
       {:else}
-        <div class={codeBlock}>
+        <div class="overflow-auto text-code">
           <Code code={JSON.stringify(item, null, 2)} lang="json" />
         </div>
       {/if}
