@@ -35,7 +35,7 @@
   } from "./protocol";
 
   import Rewind from "./Rewind.svelte";
-  import { semantic, skillsAfterEdit } from "./semantic.svelte";
+  import { semantic, skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText, newIdentity } from "./transport";
   import ContextRing from "./ContextRing.svelte";
@@ -100,6 +100,7 @@
   let editor = $derived(semantic.editor(machine, thread));
   let text = $state("");
   let items = $state<PendingAttachment[]>([]);
+  let skills = $state<SelectedSkill[]>([]);
   let pathing = $state(false);
   let sending = $state(false);
   let submitted = $state<ReturnType<typeof semantic.editor>>();
@@ -144,6 +145,7 @@
     untrack(() => {
       text = current.text;
       items = current.items;
+      skills = current.skills;
       overwrite = undefined;
       archiveTarget = undefined;
       replacing = false;
@@ -161,7 +163,9 @@
   });
 
   $effect(() => {
-    editor.skills = skillsAfterEdit(editor.text, text, editor.skills);
+    const nextSkills = skillsAfterEdit(editor.text, text, skills);
+    if (nextSkills !== skills) skills = nextSkills;
+    editor.skills = nextSkills;
     editor.text = text;
     editor.items = items;
     if (!text && !items.length) editor.restored = undefined;
@@ -188,7 +192,8 @@
       text = first.text;
       items = [...first.items];
       editor.text = first.text;
-      editor.skills = first.skills ?? [];
+      skills = first.skills ?? [];
+      editor.skills = skills;
       if (first.draftError) {
         error = first.draftError;
         return;
@@ -440,6 +445,7 @@
       if (editor === origin) {
         text = "";
         items = [];
+        skills = [];
       }
     };
     const readAttachments = async () => {
@@ -523,13 +529,18 @@
               };
               text = "";
             },
-            async oneOff(task, read, skills) {
+            async oneOff(task, read, oneOffSkills) {
               if (oneOffOpen && !replace) {
                 finishInDialog();
                 replacing = true;
                 return;
               }
-              return ononeoff({ text: task, items: draftItems, attachments: await read(), skills });
+              return ononeoff({
+                text: task,
+                items: draftItems,
+                attachments: await read(),
+                skills: oneOffSkills,
+              });
             },
           },
           onStarted,
@@ -669,6 +680,7 @@
     {field}
     bind:text
     bind:items
+    {skills}
     bind:caret
     bind:fileRequest
     bind:error
@@ -684,7 +696,8 @@
     effort={acpStream ? undefined : stream.session?.effort}
     models={!acpStream && modelsLoaded ? threadModels : undefined}
     onskill={(replacement, skill) => {
-      editor.skills = [...skillsAfterEdit(editor.text, replacement, editor.skills), skill];
+      skills = [...skillsAfterEdit(editor.text, replacement, skills), skill];
+      editor.skills = skills;
       editor.text = replacement;
     }}
   />
@@ -724,8 +737,9 @@
               <span
                 id="composer-prediction"
                 class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base leading-(--text-base--line-height) text-muted max-sm:px-3.5"
-                >{prediction}</span
               >
+                {prediction}
+              </span>
             {/if}
             <DraftField
               id="composer-text"
@@ -739,6 +753,7 @@
               bind:value={() => (submitted === editor ? "" : text), (value) => (text = value)}
               bind:composing
               {items}
+              {skills}
               onselection={recordSelection}
               {onkeydown}
               onpaste={(event) => {
@@ -783,8 +798,9 @@
                   label="Attach"
                   title="Attach and tools"
                   {...props}
-                  ><Plus class="size-5 text-muted" aria-hidden="true" strokeWidth={1.8} /></Button
                 >
+                  <Plus class="size-5 text-muted" aria-hidden="true" strokeWidth={1.8} />
+                </Button>
               {/snippet}
             </DropdownMenu.Trigger>
             <DropdownMenu.Content
@@ -884,8 +900,9 @@
             size="lg"
             tooltip
             disabled={!canSend}
-            ><ArrowUp class="size-5" aria-hidden="true" strokeWidth={2} /></Button
           >
+            <ArrowUp class="size-5" aria-hidden="true" strokeWidth={2} />
+          </Button>
         </div>
       </div>
     </InputGroup.Addon>
@@ -915,12 +932,12 @@
   <Dialog title="Replace current draft?" onclose={() => (overwrite = undefined)}>
     <p>Your current text and attachments will be replaced.</p>
     <div class="mt-4 flex justify-end gap-2">
-      <Button variant="quiet" data-initial-focus onclick={() => (overwrite = undefined)}
-        >Cancel</Button
-      >
-      <Button variant="danger" {disabled} onclick={() => restoreMessage(target.source, target.id)}
-        >Replace draft</Button
-      >
+      <Button variant="quiet" data-initial-focus onclick={() => (overwrite = undefined)}>
+        Cancel
+      </Button>
+      <Button variant="danger" {disabled} onclick={() => restoreMessage(target.source, target.id)}>
+        Replace draft
+      </Button>
     </div>
   </Dialog>
 {/if}
@@ -944,6 +961,7 @@
     onrecall={(draft) => {
       presetDialog = undefined;
       items = [];
+      skills = [];
       editor.skills = [];
       editor.restored = undefined;
       void rewrite(draft);
@@ -961,12 +979,12 @@
     </p>
     {#if archiveTarget.error}<Alert class="mt-2">{archiveTarget.error}</Alert>{/if}
     <div class="mt-4 flex justify-end gap-2">
-      <Button variant="quiet" data-initial-focus onclick={() => (archiveTarget = undefined)}
-        >{archiveTarget.pending ? "Dismiss" : "Cancel"}</Button
-      >
-      <Button variant="danger" disabled={archiveTarget.pending} onclick={confirmArchive}
-        >{archiveTarget.pending ? "Archiving…" : "Archive"}</Button
-      >
+      <Button variant="quiet" data-initial-focus onclick={() => (archiveTarget = undefined)}>
+        {archiveTarget.pending ? "Dismiss" : "Cancel"}
+      </Button>
+      <Button variant="danger" disabled={archiveTarget.pending} onclick={confirmArchive}>
+        {archiveTarget.pending ? "Archiving…" : "Archive"}
+      </Button>
     </div>
   </Dialog>
 {/if}
@@ -981,8 +999,10 @@
         onclick={() => {
           replacing = false;
           void send(false, undefined, true);
-        }}>Replace</Button
+        }}
       >
+        Replace
+      </Button>
     </div>
   </Dialog>
 {/if}
@@ -1008,9 +1028,9 @@
     >
       {#snippet children(id)}
         {@const choice = picker.models.find((item) => (item.id || item.model) === id)}
-        <span class="min-w-0 truncate" title={choice?.displayName || choice?.model || id}
-          >{choice?.displayName || choice?.model || id}</span
-        >
+        <span class="min-w-0 truncate" title={choice?.displayName || choice?.model || id}>
+          {choice?.displayName || choice?.model || id}
+        </span>
       {/snippet}
     </RadioChoices>
     {#if picker.error}<Alert class="mt-2">{picker.error}</Alert>{/if}
@@ -1019,8 +1039,10 @@
         variant="quiet"
         data-initial-focus
         disabled={picker.pending}
-        onclick={() => (persistentPicker = undefined)}>Cancel</Button
+        onclick={() => (persistentPicker = undefined)}
       >
+        Cancel
+      </Button>
       <Button
         variant="primary"
         disabled={picker.pending || !picker.selected}
@@ -1043,8 +1065,10 @@
             await tick();
             field?.focus();
           }
-        }}>{picker.pending ? "Applying…" : "Enable"}</Button
+        }}
       >
+        {picker.pending ? "Applying…" : "Enable"}
+      </Button>
     </div>
   </Dialog>
 {/if}

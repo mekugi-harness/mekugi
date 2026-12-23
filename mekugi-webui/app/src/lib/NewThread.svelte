@@ -23,7 +23,7 @@
   import ModelControl, { type ModelProviderGroup } from "./ModelControl.svelte";
   import PromptBubble from "./PromptBubble.svelte";
   import type { Model, ProfileSummary, Start, ThreadPresetsListResponse } from "./protocol";
-  import { skillsAfterEdit } from "./semantic.svelte";
+  import { skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
@@ -158,7 +158,7 @@
   let presetSlots = $state.raw<ThreadPresetsListResponse["presets"]>();
   let presetError = $state<string>();
   let skillText = savedDraft.text;
-  let skills = savedDraft.skills ?? [];
+  let skills = $state<SelectedSkill[]>(savedDraft.skills ?? []);
   $effect(() => {
     skills = skillsAfterEdit(skillText, text, skills);
     skillText = text;
@@ -582,6 +582,7 @@
         {field}
         bind:text
         bind:items
+        {skills}
         bind:caret
         bind:fileRequest
         bind:error
@@ -657,6 +658,7 @@
             class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
             bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
             items={activeAcpAgent ? [] : items}
+            skills={activeAcpAgent ? [] : skills}
             {onkeydown}
             onpaste={(event) => {
               const files = event.clipboardData?.files;

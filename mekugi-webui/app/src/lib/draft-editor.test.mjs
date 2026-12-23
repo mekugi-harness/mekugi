@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { isDocEmpty, looksLikeMarkdown, parseMarkdownToDoc, serializeDoc } from "./draft-editor";
+import { TextSelection } from "prosemirror-state";
+import {
+  createEditorState,
+  docMatchesAtomicTokens,
+  isDocEmpty,
+  looksLikeMarkdown,
+  parseMarkdownToDoc,
+  serializeDoc,
+} from "./draft-editor";
 
 test("markdown roundtrips headings, inline marks, lists, blockquotes, and fenced code blocks", () => {
   const source = [
@@ -58,4 +66,145 @@ test("looksLikeMarkdown distinguishes structured markdown from plain sentences",
   assert.equal(looksLikeMarkdown("use **bold** text"), true);
   assert.equal(looksLikeMarkdown("```js\nconsole.log(1)\n```"), true);
   assert.equal(looksLikeMarkdown("[link](https://example.com)"), true);
+});
+
+test("selected skills parse into atomic nodes without altering unbound tokens", () => {
+  const source = "Use $review then mention $review literally ";
+  const skills = [{ start: 4, name: "review", path: "/skills/review/SKILL.md" }];
+  const doc = parseMarkdownToDoc(source, [], skills);
+  const serialized = serializeDoc(doc);
+  assert.equal(serialized.text, source);
+
+  const atoms = [];
+  doc.descendants((node) => {
+    if (node.type.name === "attachment") atoms.push(node.attrs);
+  });
+  assert.equal(atoms.length, 1);
+  assert.equal(atoms[0].kind, "skill");
+  assert.equal(atoms[0].label, "$review");
+  assert.equal(atoms[0].colorClass, "text-accent");
+  assert.equal(docMatchesAtomicTokens(doc, source, [], skills), true);
+  assert.equal(docMatchesAtomicTokens(doc, source, [], []), false);
+});
+
+test("attachment placeholders with markdown punctuation and trailing spaces survive roundtrip", () => {
+  const items = [
+    { id: "file-1", path: "a*b*c.ts", fileReference: true, placeholder: "@'a*b*c.ts'" },
+  ];
+  const source = "Check @'a*b*c.ts' ";
+  const doc = parseMarkdownToDoc(source, items);
+  const serialized = serializeDoc(doc);
+  assert.equal(serialized.text, source);
+  let atomCount = 0;
+  doc.descendants((node) => {
+    if (node.type.name === "attachment") atomCount++;
+  });
+  assert.equal(atomCount, 1);
+});
+
+test("multiline blockquotes keep quote prefixes on hard breaks", () => {
+  const source = "> line one\n> line two";
+  const doc = parseMarkdownToDoc(source);
+  assert.equal(serializeDoc(doc).text, source);
+});
+
+test("Backspace and Delete remove adjacent atomic tokens in one step", () => {
+  const skills = [{ start: 3, name: "review", path: "/skills/review/SKILL.md" }];
+  let state = createEditorState("hi $review", [], false, skills);
+  // Cursor right after $review atom
+  state = state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, state.doc.content.size - 1)),
+  );
+  const keymapPlugin = state.plugins.find((p) => p.props.handleKeyDown);
+  assert.ok(keymapPlugin);
+  // Invoke Backspace via keydown on a minimal view-like shim
+  const dispatch = (tr) => {
+    state = state.apply(tr);
+  };
+  let handled = false;
+  for (const plugin of state.plugins) {
+    if (
+      plugin.props.handleKeyDown?.(
+        { state, dispatch },
+        { key: "Backspace", keyCode: 8, preventDefault() {} },
+      )
+    ) {
+      handled = true;
+      break;
+    }
+  }
+  assert.equal(handled, true);
+  assert.equal(serializeDoc(state.doc).text, "hi ");
+
+  // Delete right before an atomic skill removes only that token.
+  let forwardState = createEditorState("hi $review tail", [], false, skills);
+  const beforeSkillPos = serializeDoc(forwardState.doc).offsetToPos(3);
+  forwardState = forwardState.apply(
+    forwardState.tr.setSelection(TextSelection.create(forwardState.doc, beforeSkillPos)),
+  );
+  let forwardHandled = false;
+  for (const plugin of forwardState.plugins) {
+    if (
+      plugin.props.handleKeyDown?.(
+        { state: forwardState, dispatch: (tr) => (forwardState = forwardState.apply(tr)) },
+        { key: "Delete", keyCode: 46, preventDefault() {} },
+      )
+    ) {
+      forwardHandled = true;
+      break;
+    }
+  }
+  assert.equal(forwardHandled, true);
+  assert.equal(serializeDoc(forwardState.doc).text, "hi  tail");
+});
+
+test("Backspace and Delete on plain text do not delete the whole text node", () => {
+  let state = createEditorState("hello world", [], false);
+  // Cursor at end of plain text: custom keymap must not swallow Backspace.
+  state = state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, state.doc.content.size - 1)),
+  );
+  const makeView = () => ({
+    state,
+    dispatch: (tr) => {
+      state = state.apply(tr);
+    },
+    endOfTextblock: (dir) =>
+      dir === "backward"
+        ? state.selection.$from.parentOffset === 0
+        : state.selection.$from.parentOffset === state.selection.$from.parent.content.size,
+  });
+  let handled = false;
+  for (const plugin of state.plugins) {
+    if (
+      plugin.props.handleKeyDown?.(makeView(), {
+        key: "Backspace",
+        keyCode: 8,
+        preventDefault() {},
+      })
+    ) {
+      handled = true;
+      break;
+    }
+  }
+  assert.equal(handled, false);
+  assert.equal(serializeDoc(state.doc).text, "hello world");
+
+  // Cursor at start of plain text: custom keymap must not swallow Delete.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+  handled = false;
+  for (const plugin of state.plugins) {
+    if (
+      plugin.props.handleKeyDown?.(makeView(), {
+        key: "Delete",
+        keyCode: 46,
+        preventDefault() {},
+      })
+    ) {
+      handled = true;
+      break;
+    }
+  }
+  assert.equal(handled, false);
+  assert.equal(serializeDoc(state.doc).text, "hello world");
 });

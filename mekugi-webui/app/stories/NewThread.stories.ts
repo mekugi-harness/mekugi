@@ -69,13 +69,19 @@ export const Offline: Story = {
 };
 
 export const Skills: Story = {
-  args: { draft: "$rev" },
+  args: { draft: "Run $rev" },
   async play({ canvas, userEvent }) {
     const skill = await canvas.findByRole("option", { name: /^\$review/ });
     await userEvent.click(skill);
-    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveTextContent(
-      "$review",
-    );
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    await expect(field).toHaveTextContent("Run $review");
+    const token = field.querySelector<HTMLElement>("[data-draft-skill]");
+    await expect(token).not.toBeNull();
+    await expect(token).toHaveTextContent("$review");
+    const paragraph = field.querySelector("p")!;
+    await expect(
+      Math.abs(token!.getBoundingClientRect().top - paragraph.getBoundingClientRect().top),
+    ).toBeLessThan(8);
   },
 };
 export const Presets: Story = {
@@ -109,11 +115,17 @@ export const LongDescription: Story = {
   },
 };
 export const Files: Story = {
-  args: { draft: "@src" },
+  args: { draft: "Check @src" },
   async play({ canvas, userEvent }) {
     const path = await canvas.findByRole("option", { name: /index.ts/ });
     await userEvent.click(path);
-    await expect(await canvas.findByText(/@'src\/index.ts'/)).toBeVisible();
+    const token = await canvas.findByText(/@'src\/index.ts'/);
+    await expect(token).toBeVisible();
+    const field = canvas.getByRole("textbox", { name: "First message" });
+    const paragraph = field.querySelector("p")!;
+    await expect(
+      Math.abs(token.getBoundingClientRect().top - paragraph.getBoundingClientRect().top),
+    ).toBeLessThan(8);
   },
 };
 export const Commands: Story = {
@@ -174,5 +186,9 @@ export const LiveMarkdownEditing: Story = {
     await expect(field.querySelector("code")).toHaveTextContent("code");
     await userEvent.keyboard("- First{Shift>}{Enter}{/Shift}Second");
     await expect(field.querySelectorAll("ul > li")).toHaveLength(2);
+    await userEvent.keyboard("{Backspace}");
+    await expect(field.querySelectorAll("ul > li")[1]).toHaveTextContent("Secon");
+    await userEvent.keyboard("d");
+    await expect(field.querySelectorAll("ul > li")[1]).toHaveTextContent("Second");
   },
 };

@@ -147,18 +147,21 @@ const nodes: Record<string, NodeSpec> = {
       id: { default: "" },
       label: { default: "" },
       colorClass: { default: "text-positive" },
+      kind: { default: "attachment" },
     },
     parseDOM: [
       {
-        tag: "span[data-draft-attachment]",
+        tag: "span[data-draft-attachment], span[data-draft-skill]",
         getAttrs: (dom) => {
           const el = dom as HTMLElement;
+          const isSkill = el.hasAttribute("data-draft-skill");
           return {
-            id: el.getAttribute("data-draft-attachment") ?? "",
+            id: el.getAttribute(isSkill ? "data-draft-skill" : "data-draft-attachment") ?? "",
             label: el.textContent ?? "",
             colorClass:
-              el.className.match(/text-(?:kind-write|marker-image|positive)/)?.[0] ??
-              "text-positive",
+              el.className.match(/text-(?:kind-write|marker-image|positive|accent)/)?.[0] ??
+              (isSkill ? "text-accent" : "text-positive"),
+            kind: isSkill ? "skill" : "attachment",
           };
         },
       },
@@ -166,7 +169,9 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (node) => [
       "span",
       {
-        "data-draft-attachment": node.attrs.id,
+        ...(node.attrs.kind === "skill"
+          ? { "data-draft-skill": node.attrs.id }
+          : { "data-draft-attachment": node.attrs.id }),
         contenteditable: "false",
         class: `inline-block max-w-full truncate align-bottom font-semibold whitespace-nowrap ${node.attrs.colorClass}`,
       },
@@ -291,71 +296,155 @@ function listIsTight(tokens: readonly { type: string; hidden?: boolean }[], i: n
   return true;
 }
 
-interface AttachmentSpec {
+export interface DraftSkill {
+  start: number;
+  name: string;
+  path: string;
+}
+
+interface AtomicTokenMatch {
+  start: number;
+  end: number;
   id: string;
   label: string;
   colorClass: string;
+  kind: "attachment" | "skill";
 }
 
-function replaceAttachmentsInNode(node: PMNode, specs: AttachmentSpec[]): PMNode {
-  if (!specs.length || node.type.spec.code) return node;
-  if (node.isText && node.text) {
-    return node;
+function collectAtomicTokens(
+  text: string,
+  items: readonly PendingAttachment[],
+  skills: readonly DraftSkill[],
+): AtomicTokenMatch[] {
+  const matches: AtomicTokenMatch[] = [];
+  for (const item of items) {
+    const label = attachmentPlaceholder(item);
+    if (!label) continue;
+    const colorClass = placeholderColour(item, label);
+    let from = 0;
+    while (from < text.length) {
+      const idx = text.indexOf(label, from);
+      if (idx < 0) break;
+      matches.push({
+        start: idx,
+        end: idx + label.length,
+        id: item.id,
+        label,
+        colorClass,
+        kind: "attachment",
+      });
+      from = idx + label.length;
+    }
   }
+  for (const skill of skills) {
+    const label = "$" + skill.name;
+    if (
+      text.startsWith(label, skill.start) &&
+      (skill.start === 0 || /\s/.test(text[skill.start - 1])) &&
+      !/[\w:-]/.test(text[skill.start + label.length] ?? "")
+    ) {
+      matches.push({
+        start: skill.start,
+        end: skill.start + label.length,
+        id: skill.path || skill.name,
+        label,
+        colorClass: "text-accent",
+        kind: "skill",
+      });
+    }
+  }
+  if (!matches.length) return matches;
+  matches.sort((a, b) => a.start - b.start || b.end - a.end);
+  const resolved: AtomicTokenMatch[] = [];
+  let cursor = 0;
+  for (const match of matches) {
+    if (match.start < cursor) continue;
+    resolved.push(match);
+    cursor = match.end;
+  }
+  return resolved;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function restoreSentinelsInNode(
+  node: PMNode,
+  tokens: readonly AtomicTokenMatch[],
+  sentinelRe: RegExp,
+  inCode = false,
+): PMNode {
+  const nodeIsCode = inCode || Boolean(node.type.spec.code);
+  if (node.isText) return node;
   if (!node.content.size) return node;
 
   const children: PMNode[] = [];
   let changed = false;
   node.forEach((child) => {
-    if (child.isText && child.text && !child.marks.some((m) => m.type === draftSchema.marks.code)) {
-      const split = splitTextWithAttachments(child, specs);
-      if (split) {
+    if (child.isText && child.text) {
+      const childIsCode = nodeIsCode || child.marks.some((m) => m.type === draftSchema.marks.code);
+      const replaced = splitTextWithSentinels(child, tokens, sentinelRe, childIsCode);
+      if (replaced) {
         changed = true;
-        children.push(...split);
+        children.push(...replaced);
         return;
       }
+      children.push(child);
+      return;
     }
-    const next = replaceAttachmentsInNode(child, specs);
+    const next = restoreSentinelsInNode(child, tokens, sentinelRe, nodeIsCode);
     if (next !== child) changed = true;
     children.push(next);
   });
   return changed ? node.copy(Fragment.from(children)) : node;
 }
 
-function splitTextWithAttachments(textNode: PMNode, specs: AttachmentSpec[]): PMNode[] | undefined {
+function splitTextWithSentinels(
+  textNode: PMNode,
+  tokens: readonly AtomicTokenMatch[],
+  sentinelRe: RegExp,
+  literalOnly: boolean,
+): PMNode[] | undefined {
   const text = textNode.text ?? "";
-  const matches: { start: number; end: number; spec: AttachmentSpec }[] = [];
-  for (const spec of specs) {
-    let from = 0;
-    while (from < text.length) {
-      const idx = text.indexOf(spec.label, from);
-      if (idx < 0) break;
-      matches.push({ start: idx, end: idx + spec.label.length, spec });
-      from = idx + spec.label.length;
-    }
-  }
-  if (!matches.length) return undefined;
-  matches.sort((a, b) => a.start - b.start || b.end - a.end);
+  sentinelRe.lastIndex = 0;
+  let match = sentinelRe.exec(text);
+  if (!match) return undefined;
 
   const out: PMNode[] = [];
   let cursor = 0;
-  for (const match of matches) {
-    if (match.start < cursor) continue;
-    if (match.start > cursor) {
-      out.push(draftSchema.text(text.slice(cursor, match.start), textNode.marks));
+  while (match) {
+    const start = match.index;
+    if (start > cursor) {
+      out.push(draftSchema.text(text.slice(cursor, start), textNode.marks));
     }
-    out.push(
-      draftSchema.nodes.attachment.create(
-        {
-          id: match.spec.id,
-          label: match.spec.label,
-          colorClass: match.spec.colorClass,
-        },
-        null,
-        textNode.marks,
-      ),
-    );
-    cursor = match.end;
+    const kind = match[1];
+    const num = Number(match[2]);
+    if (kind === "S") {
+      out.push(draftSchema.text(String.fromCharCode(num), textNode.marks));
+    } else if (kind === "T") {
+      const token = tokens[num];
+      if (token) {
+        if (literalOnly) {
+          out.push(draftSchema.text(token.label, textNode.marks));
+        } else {
+          out.push(
+            draftSchema.nodes.attachment.create(
+              {
+                id: token.id,
+                label: token.label,
+                colorClass: token.colorClass,
+                kind: token.kind,
+              },
+              null,
+              textNode.marks,
+            ),
+          );
+        }
+      }
+    }
+    cursor = start + match[0].length;
+    match = sentinelRe.exec(text);
   }
   if (cursor < text.length) {
     out.push(draftSchema.text(text.slice(cursor), textNode.marks));
@@ -363,21 +452,90 @@ function splitTextWithAttachments(textNode: PMNode, specs: AttachmentSpec[]): PM
   return out;
 }
 
-export function parseMarkdownToDoc(text: string, items: PendingAttachment[] = []): PMNode {
+export function docMatchesAtomicTokens(
+  doc: PMNode,
+  text: string,
+  items: readonly PendingAttachment[] = [],
+  skills: readonly DraftSkill[] = [],
+): boolean {
+  const expected = collectAtomicTokens(text, items, skills);
+  const actual: { id: string; label: string; colorClass: string; kind: string }[] = [];
+  doc.descendants((node) => {
+    if (node.type === draftSchema.nodes.attachment) {
+      actual.push({
+        id: String(node.attrs.id ?? ""),
+        label: String(node.attrs.label ?? ""),
+        colorClass: String(node.attrs.colorClass ?? ""),
+        kind: String(node.attrs.kind ?? "attachment"),
+      });
+    }
+  });
+  if (actual.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    const a = actual[i];
+    const b = expected[i];
+    if (a.id !== b.id || a.label !== b.label || a.colorClass !== b.colorClass || a.kind !== b.kind)
+      return false;
+  }
+  return true;
+}
+
+export function parseMarkdownToDoc(
+  text: string,
+  items: readonly PendingAttachment[] = [],
+  skills: readonly DraftSkill[] = [],
+): PMNode {
   if (!text) {
     return draftSchema.node("doc", null, [draftSchema.node("paragraph")]);
   }
-  let doc = markdownParser.parse(text);
-  if (items.length) {
-    const specs: AttachmentSpec[] = [];
-    for (const item of items) {
-      const label = attachmentPlaceholder(item);
-      if (!label) continue;
-      specs.push({ id: item.id, label, colorClass: placeholderColour(item, label) });
+  const tokens = collectAtomicTokens(text, items, skills);
+  let prefix = "\uE000";
+  while (text.includes(prefix)) prefix += "\uE000";
+
+  let source = text;
+  if (tokens.length) {
+    let built = "";
+    let cursor = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      built += text.slice(cursor, token.start) + `${prefix}T${i}\uE001`;
+      cursor = token.end;
     }
-    if (specs.length) {
-      doc = replaceAttachmentsInNode(doc, specs);
-    }
+    built += text.slice(cursor);
+    source = built;
+  }
+
+  // Protect trailing spaces/tabs on content lines that CommonMark would strip
+  // (e.g., the trailing space inserted after a completion or attachment token).
+  let hasProtectedSpace = false;
+  let inFence = false;
+  source = source
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(?:```|~~~)/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      const trimmed = line.trim();
+      if (!trimmed || /^(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(trimmed)) {
+        return line;
+      }
+      return line.replace(/([ \t]+)$/, (spaces) => {
+        hasProtectedSpace = true;
+        let encoded = "";
+        for (let i = 0; i < spaces.length; i++) {
+          encoded += `${prefix}S${spaces.charCodeAt(i)}\uE001`;
+        }
+        return encoded;
+      });
+    })
+    .join("\n");
+
+  let doc = markdownParser.parse(source);
+  if (tokens.length || hasProtectedSpace) {
+    const sentinelRe = new RegExp(`${escapeRegExp(prefix)}([TS])(\\d+)\\uE001`, "g");
+    doc = restoreSentinelsInNode(doc, tokens, sentinelRe);
   }
   return doc;
 }
@@ -447,6 +605,7 @@ function serializeInline(
   out: string[],
   anchors: OffsetAnchor[],
   state: { offset: number },
+  linePrefix = "",
 ) {
   const push = (s: string) => {
     out.push(s);
@@ -482,8 +641,9 @@ function serializeInline(
     const childPos = contentStart + relOffset;
     if (child.type.name === "hard_break") {
       syncMarks([]);
-      anchors.push({ pos: childPos, offset: state.offset, len: 1, kind: "atom" });
-      push("\n");
+      const br = "\n" + linePrefix;
+      anchors.push({ pos: childPos, offset: state.offset, len: br.length, kind: "atom" });
+      push(br);
       return;
     }
     syncMarks(child.marks);
@@ -548,7 +708,7 @@ export function serializeDoc(doc: PMNode): SerializedDraft {
     switch (node.type.name) {
       case "paragraph": {
         if (linePrefix) push(linePrefix);
-        serializeInline(node, innerStart, out, anchors, state);
+        serializeInline(node, innerStart, out, anchors, state, linePrefix);
         break;
       }
       case "heading": {
@@ -749,9 +909,9 @@ function buildMarkdownInputRules() {
       }),
       // Inline marks
       inlineMarkInputRule(/(?:^|[^*])\*\*([^*\n]+)\*\*$/, m.strong),
-      inlineMarkInputRule(/(?:^|[^_])__([^_\n]+)__$/, m.strong),
+      inlineMarkInputRule(/(?:^|[^\w_])__([^_\n]+)__$/, m.strong),
       inlineMarkInputRule(/(?:^|[^*])\*([^*\n]+)\*$/, m.em),
-      inlineMarkInputRule(/(?:^|[^_])_([^_\n]+)_$/, m.em),
+      inlineMarkInputRule(/(?:^|[^\w_])_([^_\n]+)_$/, m.em),
       inlineMarkInputRule(/~~([^~\n]+)~~$/, m.strike),
       inlineMarkInputRule(/`([^`\n]+)`$/, m.code),
     ],
@@ -798,6 +958,32 @@ function exitCodeBlockDown(): Command {
       const tr = state.tr.insert(after, draftSchema.nodes.paragraph.create());
       tr.setSelection(TextSelection.create(tr.doc, after + 1));
       dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
+function deleteAtomBackward(): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty) return false;
+    const before = $from.nodeBefore;
+    if (!before || before.type !== draftSchema.nodes.attachment) return false;
+    if (dispatch) {
+      dispatch(state.tr.delete($from.pos - before.nodeSize, $from.pos).scrollIntoView());
+    }
+    return true;
+  };
+}
+
+function deleteAtomForward(): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty) return false;
+    const after = $from.nodeAfter;
+    if (!after || after.type !== draftSchema.nodes.attachment) return false;
+    if (dispatch) {
+      dispatch(state.tr.delete($from.pos, $from.pos + after.nodeSize).scrollIntoView());
     }
     return true;
   };
@@ -920,8 +1106,9 @@ export function handleSmartPaste(
 
 export function createEditorState(
   text: string,
-  items: PendingAttachment[],
+  items: readonly PendingAttachment[],
   touch: boolean,
+  skills: readonly DraftSkill[] = [],
 ): EditorState {
   const { nodes: n, marks: m } = draftSchema;
   const splitCommand = softNewlineOrSplit();
@@ -939,7 +1126,8 @@ export function createEditorState(
     "Mod-Shift-9": wrapIn(n.blockquote),
     Tab: tabInEditor(),
     "Shift-Tab": liftListItem(n.list_item),
-    Backspace: backspaceAtBlockStart(),
+    Backspace: chainCommands(deleteAtomBackward(), backspaceAtBlockStart()),
+    Delete: deleteAtomForward(),
     ArrowDown: exitCodeBlockDown(),
     "Shift-Enter": splitCommand,
     "Mod-Shift-Enter": exitCode,
@@ -952,7 +1140,7 @@ export function createEditorState(
   }
 
   return EditorState.create({
-    doc: parseMarkdownToDoc(text, items),
+    doc: parseMarkdownToDoc(text, items, skills),
     plugins: [
       history(),
       buildMarkdownInputRules(),

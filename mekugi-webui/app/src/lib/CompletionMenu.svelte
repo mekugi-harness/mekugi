@@ -37,6 +37,7 @@
     onskill,
     text = $bindable(),
     items = $bindable(),
+    skills = [],
     error = $bindable(),
     caret = $bindable(),
     fileRequest = $bindable(),
@@ -57,6 +58,7 @@
     onskill: (replacement: string, skill: SelectedSkill) => void;
     text: string;
     items: PendingAttachment[];
+    skills?: readonly SelectedSkill[];
     error?: string;
     caret?: number;
     fileRequest?: AbortController;
@@ -112,6 +114,8 @@
       const start = at - token.length;
       const end = at + (text.slice(at).match(/^\S*/)?.[0].length ?? 0);
       if (attachmentRanges(text, items).some((range) => range.start < end && range.end > start))
+        return;
+      if (skills.some((skill) => skill.start < end && skill.start + skill.name.length + 1 > start))
         return;
       return {
         kind,
@@ -475,12 +479,14 @@
             "min-w-0 max-w-full font-mono font-medium wrap-anywhere",
             cmd.description && "@sm:w-2/5 @sm:shrink-0",
           ]}
-          >{#if cmd.path}<Path path={cmd.path} />{:else}{cmd.display ?? cmd.name}{/if}</span
         >
-        {#if cmd.description}<span
-            class="min-w-0 max-w-full truncate text-muted @sm:flex-1"
-            title={cmd.description}>{cmd.description}</span
-          >{/if}
+          {#if cmd.path}<Path path={cmd.path} />{:else}{cmd.display ?? cmd.name}{/if}
+        </span>
+        {#if cmd.description}
+          <span class="min-w-0 max-w-full truncate text-muted @sm:flex-1" title={cmd.description}>
+            {cmd.description}
+          </span>
+        {/if}
       </button>
     {/each}
   </div>

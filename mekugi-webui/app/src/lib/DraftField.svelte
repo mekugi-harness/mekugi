@@ -6,12 +6,14 @@
   import { atomicAttachmentInput, type PendingAttachment } from "./attachments";
   import {
     createEditorState,
+    docMatchesAtomicTokens,
     handleSmartPaste,
     isCodeFenceLine,
     isDocEmpty,
     isInsideCodeBlock,
     parseMarkdownToDoc,
     serializeDoc,
+    type DraftSkill,
     type SerializedDraft,
   } from "./draft-editor";
 
@@ -21,6 +23,7 @@
     value = $bindable(""),
     composing = $bindable(false),
     items,
+    skills = [],
     class: className,
     style,
     disabled,
@@ -37,6 +40,7 @@
     value?: string;
     composing?: boolean;
     items: PendingAttachment[];
+    skills?: readonly DraftSkill[];
     class: string | (string | false | undefined)[];
     style?: string;
     disabled: boolean;
@@ -62,7 +66,6 @@
   let view: EditorView | undefined;
   let lastSerialized: SerializedDraft | undefined;
   let lastSyncedText = "";
-  let lastSyncedItems: PendingAttachment[] = [];
   let takeFocus: { start: number; end: number } | undefined;
 
   function flattenClass(cls: string | (string | false | undefined)[]): string {
@@ -115,10 +118,10 @@
 
     const initialText = untrack(() => value);
     const initialItems = untrack(() => items);
-    const state = createEditorState(initialText, initialItems, touch);
+    const initialSkills = untrack(() => skills);
+    const state = createEditorState(initialText, initialItems, touch, initialSkills);
     lastSerialized = serializeDoc(state.doc);
     lastSyncedText = initialText;
-    lastSyncedItems = initialItems;
 
     const editorView = new EditorView(host, {
       state,
@@ -185,11 +188,12 @@
     };
   });
 
-  // Sync external prop changes (value, items, attributes) into the mounted ProseMirror view.
+  // Sync external prop changes (value, items, skills, attributes) into the mounted ProseMirror view.
   $effect(() => {
     const currentView = view;
     const nextText = value;
     const nextItems = items;
+    const nextSkills = skills;
     // Track reactive attribute props so ProseMirror refreshes DOM attributes when they change.
     void id;
     void disabled;
@@ -201,14 +205,23 @@
 
     if (!currentView || shell) return;
 
-    if (nextText !== lastSyncedText || nextItems !== lastSyncedItems) {
+    const textChanged = nextText !== lastSyncedText;
+    const tokensChanged =
+      !textChanged &&
+      !docMatchesAtomicTokens(currentView.state.doc, nextText, nextItems, nextSkills);
+    if (textChanged || tokensChanged) {
       const wasFocused = currentView.hasFocus();
+      const prevMap = tokensChanged
+        ? (lastSerialized ?? serializeDoc(currentView.state.doc))
+        : undefined;
+      const prevStart = prevMap ? prevMap.posToOffset(currentView.state.selection.from) : undefined;
+      const prevEnd = prevMap ? prevMap.posToOffset(currentView.state.selection.to) : undefined;
       if (!nextText) {
-        const fresh = createEditorState("", nextItems, touch);
+        const fresh = createEditorState("", nextItems, touch, nextSkills);
         currentView.updateState(fresh);
         lastSerialized = serializeDoc(fresh.doc);
       } else {
-        const nextDoc = parseMarkdownToDoc(nextText, nextItems);
+        const nextDoc = parseMarkdownToDoc(nextText, nextItems, nextSkills);
         const tr = currentView.state.tr.replaceWith(
           0,
           currentView.state.doc.content.size,
@@ -219,13 +232,30 @@
         lastSerialized = serializeDoc(nextState.doc);
       }
       lastSyncedText = nextText;
-      lastSyncedItems = nextItems;
       if (wasFocused) {
-        const endPos = currentView.state.doc.content.size;
-        const tr = currentView.state.tr.setSelection(
-          TextSelection.near(currentView.state.doc.resolve(endPos), -1),
-        );
-        currentView.updateState(currentView.state.apply(tr));
+        if (prevStart !== undefined && prevEnd !== undefined && lastSerialized) {
+          const from = Math.min(
+            currentView.state.doc.content.size,
+            Math.max(0, lastSerialized.offsetToPos(prevStart)),
+          );
+          const to = Math.min(
+            currentView.state.doc.content.size,
+            Math.max(0, lastSerialized.offsetToPos(prevEnd)),
+          );
+          const tr = currentView.state.tr.setSelection(
+            TextSelection.between(
+              currentView.state.doc.resolve(from),
+              currentView.state.doc.resolve(to),
+            ),
+          );
+          currentView.updateState(currentView.state.apply(tr));
+        } else {
+          const endPos = currentView.state.doc.content.size;
+          const tr = currentView.state.tr.setSelection(
+            TextSelection.near(currentView.state.doc.resolve(endPos), -1),
+          );
+          currentView.updateState(currentView.state.apply(tr));
+        }
       }
     }
 
@@ -264,9 +294,12 @@
       textarea.setSelectionRange(start, end);
     } else if (view) {
       const map = lastSerialized ?? serializeDoc(view.state.doc);
-      const from = map.offsetToPos(start);
-      const to = map.offsetToPos(end);
-      const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to));
+      const max = view.state.doc.content.size;
+      const from = Math.min(max, Math.max(0, map.offsetToPos(start)));
+      const to = Math.min(max, Math.max(0, map.offsetToPos(end)));
+      const tr = view.state.tr.setSelection(
+        TextSelection.between(view.state.doc.resolve(from), view.state.doc.resolve(to)),
+      );
       view.updateState(view.state.apply(tr));
     }
   }
@@ -344,7 +377,19 @@
   .draft-host :global(.ProseMirror) {
     caret-color: var(--accent);
     white-space: pre-wrap;
+    white-space: break-spaces;
     word-wrap: break-word;
+  }
+
+  .draft-host :global(img.ProseMirror-separator) {
+    display: inline !important;
+    border: none !important;
+    margin: 0 !important;
+  }
+
+  .draft-host :global(.ProseMirror-selectednode) {
+    outline: 2px solid var(--accent);
+    border-radius: 3px;
   }
 
   .draft-host :global(.ProseMirror.is-empty::before) {
