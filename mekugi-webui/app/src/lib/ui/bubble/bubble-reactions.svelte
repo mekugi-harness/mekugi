@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { tv, type VariantProps } from "tailwind-variants";
+  import { tv, type VariantProps } from "tailwind-variants/lite";
 
   export const bubbleReactionsVariants = tv({
     base: "rounded-full ring-3 ring-card bg-ui-muted shrink-0 gap-1 px-1.5 py-0.5 has-[button]:p-0 text-sm absolute z-10 flex w-fit items-center justify-center",

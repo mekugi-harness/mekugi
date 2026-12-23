@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDown } from "@lucide/svelte";
+  import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ResponseCopy from "../../ResponseCopy.svelte";
   import { codeBlock } from "../../ui/styles";
   import type { Model } from "./model";

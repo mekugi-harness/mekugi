@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
   import { acp, readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
-  import { acpCatalogToModels } from "./acp-projection";
+  import { acpCatalogToModels } from "./acp-catalog";
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,

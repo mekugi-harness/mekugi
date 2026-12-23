@@ -19,21 +19,26 @@ import {
   type AcpSessionSummary,
   type AcpTurnUsage,
 } from "./acp-transport";
-import {
-  appendAcpUserMessage,
-  applyAcpPermissionRequest,
-  applyAcpPermissionResolved,
-  applyAcpSessionUpdate,
-  createAcpProjectionState,
-  finalizeAcpStreaming,
-  snapshotItemsToProjectedItems,
-  type AcpProjectionState,
-  type AcpUserImage,
-} from "./acp-projection";
+import { createAcpProjectionState } from "./acp-catalog";
+import type { AcpProjectionState, AcpUserImage } from "./acp-projection";
 import { hub, type Machine } from "./hub.svelte";
 import type { DeliveryState, Listed } from "./protocol";
 import { errorText, selectionHash } from "./transport";
 import { select, selectAcp, view } from "./view.svelte";
+
+type AcpProjectionModule = typeof import("./acp-projection");
+
+let acpProjection: AcpProjectionModule | undefined;
+let acpProjectionPromise: Promise<AcpProjectionModule> | undefined;
+
+function loadAcpProjection(): Promise<AcpProjectionModule> {
+  if (acpProjection) return Promise.resolve(acpProjection);
+  acpProjectionPromise ??= import("./acp-projection").then((mod) => {
+    acpProjection = mod;
+    return mod;
+  });
+  return acpProjectionPromise;
+}
 
 export interface AcpDraftImage {
   id: string;
@@ -218,6 +223,7 @@ export class AcpMachineState {
   #attachInFlight = new Map<string, Promise<AcpSessionState>>();
   #attachRefs = new Map<string, number>();
   #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
+  #pendingNotifications: AcpNotification[] = [];
   #lastListSync = 0;
 
   constructor(machine: Machine) {
@@ -250,6 +256,7 @@ export class AcpMachineState {
       },
       (info) => {
         this.agents = info.agents ?? [];
+        if (this.agents.length) void loadAcpProjection();
         for (const agent of this.agents) {
           if (agent.catalog) {
             this.#recordConfigHints(agent.id, agent.catalog);
@@ -518,6 +525,24 @@ export class AcpMachineState {
   }
 
   #handleNotification(notification: AcpNotification): void {
+    const needsProjection =
+      notification.method === "session/update" ||
+      notification.method === "bridge/permission/request" ||
+      notification.method === "bridge/permission/resolved";
+    if (needsProjection && (!acpProjection || this.#pendingNotifications.length)) {
+      this.#pendingNotifications.push(notification);
+      if (this.#pendingNotifications.length === 1) {
+        void loadAcpProjection().then((mod) => {
+          const queued = this.#pendingNotifications.splice(0);
+          for (const item of queued) this.#applyNotification(item, mod);
+        });
+      }
+      return;
+    }
+    this.#applyNotification(notification, acpProjection);
+  }
+
+  #applyNotification(notification: AcpNotification, projection?: AcpProjectionModule): void {
     switch (notification.method) {
       case "bridge/agent/status": {
         const incoming = notification.params?.agent;
@@ -527,15 +552,16 @@ export class AcpMachineState {
         if (index >= 0) next[index] = incoming;
         else next.push(incoming);
         this.agents = next;
+        void loadAcpProjection();
         if (incoming.ready) void this.refreshSessions(true);
         break;
       }
 
       case "session/update": {
         const { agentId, sessionId, update } = notification.params ?? {};
-        if (!agentId || !sessionId || !update) return;
+        if (!agentId || !sessionId || !update || !projection) return;
         const session = this.getOrCreateSession(agentId, sessionId);
-        const nextProjection = applyAcpSessionUpdate(session.projection, update);
+        const nextProjection = projection.applyAcpSessionUpdate(session.projection, update);
         session.projection = nextProjection;
         if (nextProjection.title && nextProjection.title !== session.title) {
           session.title = nextProjection.title;
@@ -574,9 +600,9 @@ export class AcpMachineState {
 
       case "bridge/permission/request": {
         const { agentId, sessionId, requestId, params } = notification.params ?? {};
-        if (!agentId || !sessionId || !requestId || !params) return;
+        if (!agentId || !sessionId || !requestId || !params || !projection) return;
         const session = this.getOrCreateSession(agentId, sessionId);
-        session.projection = applyAcpPermissionRequest(session.projection, {
+        session.projection = projection.applyAcpPermissionRequest(session.projection, {
           requestId,
           agentId,
           sessionId,
@@ -591,10 +617,10 @@ export class AcpMachineState {
 
       case "bridge/permission/resolved": {
         const { agentId, sessionId, requestId } = notification.params ?? {};
-        if (!agentId || !sessionId || !requestId) return;
+        if (!agentId || !sessionId || !requestId || !projection) return;
         const session = this.sessions.get(acpSessionKey(agentId, sessionId));
         if (!session) return;
-        session.projection = applyAcpPermissionResolved(session.projection, requestId);
+        session.projection = projection.applyAcpPermissionResolved(session.projection, requestId);
         this.upsertListing(agentId, sessionId, {
           waiting: session.projection.pendingPermissions.length,
         });
@@ -662,16 +688,16 @@ export class AcpMachineState {
     try {
       const agent = this.agent(agentId);
       const cwd = session.cwd || agent?.defaultCwd || "";
-      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
-        "bridge/session/snapshot",
-        {
+      const [projection, snap] = await Promise.all([
+        loadAcpProjection(),
+        this.#connector.request<AcpSessionSnapshotResult>("bridge/session/snapshot", {
           agentId,
           sessionId,
           cwd,
           limit: 40,
-        },
-      );
-      const snapItems = snapshotItemsToProjectedItems(snap?.items ?? []);
+        }),
+      ]);
+      const snapItems = projection.snapshotItemsToProjectedItems(snap?.items ?? []);
       const preserveOptimistic =
         snapItems.length === 0 && session.activeTurn && session.projection.items.length > 0;
       session.attached = !!snap?.attached;
@@ -700,9 +726,9 @@ export class AcpMachineState {
         seq: items.length,
       };
       for (const perm of snap?.pendingPermissions ?? []) {
-        proj = applyAcpPermissionRequest(proj, perm);
+        proj = projection.applyAcpPermissionRequest(proj, perm);
       }
-      session.projection = session.activeTurn ? proj : finalizeAcpStreaming(proj);
+      session.projection = session.activeTurn ? proj : projection.finalizeAcpStreaming(proj);
       if (proj.title && proj.title !== session.title) {
         session.title = proj.title;
         this.upsertListing(agentId, sessionId, { title: proj.title });
@@ -740,17 +766,17 @@ export class AcpMachineState {
     }
     session.loadingEarlier = true;
     try {
-      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
-        "bridge/session/snapshot",
-        {
+      const [projection, snap] = await Promise.all([
+        loadAcpProjection(),
+        this.#connector.request<AcpSessionSnapshotResult>("bridge/session/snapshot", {
           agentId,
           sessionId,
           cwd: session.cwd,
           limit,
           before: session.startIndex,
-        },
-      );
-      const older = snapshotItemsToProjectedItems(snap?.items ?? []);
+        }),
+      ]);
+      const older = projection.snapshotItemsToProjectedItems(snap?.items ?? []);
       if (older.length > 0) {
         // Deduplicate against any live tool_call_update that arrived for an
         // unloaded historical toolCallId before pagination fetched it.
@@ -847,10 +873,15 @@ export class AcpMachineState {
       userImages.push({ data: img.data, mimeType: img.mimeType });
     }
 
+    const projection = await loadAcpProjection();
     const displayText =
       trimmed ||
       (textAttachments.length ? textAttachments.map((a) => `[File ${a.name}]`).join(" ") : "");
-    session.projection = appendAcpUserMessage(session.projection, displayText, userImages);
+    session.projection = projection.appendAcpUserMessage(
+      session.projection,
+      displayText,
+      userImages,
+    );
     if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
     let lastUserId: string | undefined;
     for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
@@ -885,7 +916,7 @@ export class AcpMachineState {
         sessionId,
         prompt: blocks,
       });
-      session.projection = finalizeAcpStreaming(session.projection);
+      session.projection = projection.finalizeAcpStreaming(session.projection);
       session.activeTurn = false;
       session.activeTurnId = undefined;
       session.turnStartedAt = undefined;
@@ -906,7 +937,7 @@ export class AcpMachineState {
       });
       this.#syncReadState(agentId, sessionId, row);
     } catch (error) {
-      session.projection = finalizeAcpStreaming(session.projection);
+      session.projection = projection.finalizeAcpStreaming(session.projection);
       session.activeTurn = false;
       session.activeTurnId = undefined;
       session.turnStartedAt = undefined;
@@ -994,12 +1025,15 @@ export class AcpMachineState {
   ): Promise<string | undefined> {
     const session = this.sessions.get(acpSessionKey(agentId, sessionId));
     try {
-      await this.#connector.request("bridge/permission/respond", {
-        requestId,
-        outcome: { outcome: "selected", optionId },
-      });
+      const [projection] = await Promise.all([
+        loadAcpProjection(),
+        this.#connector.request("bridge/permission/respond", {
+          requestId,
+          outcome: { outcome: "selected", optionId },
+        }),
+      ]);
       if (session) {
-        session.projection = applyAcpPermissionResolved(session.projection, requestId);
+        session.projection = projection.applyAcpPermissionResolved(session.projection, requestId);
         this.upsertListing(agentId, sessionId, {
           waiting: session.projection.pendingPermissions.length,
         });

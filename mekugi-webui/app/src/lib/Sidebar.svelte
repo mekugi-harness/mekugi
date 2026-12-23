@@ -12,7 +12,7 @@
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
-  import { useSettings } from "./Settings.svelte";
+  import { useSettings } from "./settings-context";
   import SettingsIcon from "@lucide/svelte/icons/settings";
 
   import Button from "./ui/Button.svelte";

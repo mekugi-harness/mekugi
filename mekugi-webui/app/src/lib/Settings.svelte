@@ -1,18 +1,16 @@
 <script lang="ts" module>
-  import { createContext } from "svelte";
   import Palette from "@lucide/svelte/icons/palette";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Monitor from "@lucide/svelte/icons/monitor";
   import type { Machine } from "./hub.svelte";
+  import { provideSettings, useSettings, type SettingsPage } from "./settings-context";
 
   const sections = [
     { name: "Appearance", icon: Palette, group: "Preferences" },
     { name: "Conversation", icon: MessageSquare, group: null },
     { name: "Machines", icon: Monitor, group: "Connections" },
   ] as const;
-  export type SettingsPage = (typeof sections)[number]["name"];
-  export const [useSettings, provideSettings] =
-    createContext<(page?: SettingsPage, focus?: Machine, trigger?: HTMLElement) => void>();
+  export { provideSettings, useSettings, type SettingsPage };
 </script>
 
 <script lang="ts">

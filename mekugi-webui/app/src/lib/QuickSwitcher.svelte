@@ -6,7 +6,7 @@
   import { hub } from "./hub.svelte";
   import { threadName } from "./listings";
   import Mark from "./Mark.svelte";
-  import { useSettings } from "./Settings.svelte";
+  import { useSettings } from "./settings-context";
   import { appearance, themes } from "./theme.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";

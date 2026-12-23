@@ -1,0 +1,7 @@
+import { createContext } from "svelte";
+import type { Machine } from "./hub.svelte";
+
+export type SettingsPage = "Appearance" | "Conversation" | "Machines";
+
+export const [useSettings, provideSettings] =
+  createContext<(page?: SettingsPage, focus?: Machine, trigger?: HTMLElement) => void>();

@@ -9,15 +9,19 @@
   import MachineTarget from "./lib/MachineTarget.svelte";
   import Workbench from "./lib/Workbench.svelte";
   import Mark from "./lib/Mark.svelte";
-  import Settings, { provideSettings, type SettingsPage } from "./lib/Settings.svelte";
+  import { provideSettings, type SettingsPage } from "./lib/settings-context";
   import NewThread from "./lib/NewThread.svelte";
-  import QuickSwitcher from "./lib/QuickSwitcher.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import ThreadView from "./lib/ThreadView.svelte";
   import Button from "./lib/ui/Button.svelte";
   import Notice from "./lib/ui/Notice.svelte";
   import * as Tooltip from "./lib/ui/tooltip";
   import { view } from "./lib/view.svelte";
+  import type QuickSwitcherComponent from "./lib/QuickSwitcher.svelte";
+  import type SettingsComponent from "./lib/Settings.svelte";
+
+  let SettingsModal = $state.raw<typeof SettingsComponent>();
+  let QuickSwitcherModal = $state.raw<typeof QuickSwitcherComponent>();
 
   // The sidebar sits beside the main area where it fits and is a drawer over
   // it otherwise.
@@ -80,6 +84,11 @@
           ? document.activeElement
           : null);
     hide();
+    if (!SettingsModal) {
+      void import("./lib/Settings.svelte").then((mod) => {
+        SettingsModal = mod.default;
+      });
+    }
     settings = { page, focus };
   }
   provideSettings(openSettings);
@@ -103,6 +112,11 @@
     switcherTrigger =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     hide();
+    if (!QuickSwitcherModal) {
+      void import("./lib/QuickSwitcher.svelte").then((mod) => {
+        QuickSwitcherModal = mod.default;
+      });
+    }
     switcher = true;
   }
   function closeSwitcher() {
@@ -304,9 +318,9 @@
   </div>
 </Tooltip.Provider>
 
-{#if switcher}
-  <QuickSwitcher onclose={closeSwitcher} ontogglesidebar={() => (sidebar = !sidebar)} />
+{#if switcher && QuickSwitcherModal}
+  <QuickSwitcherModal onclose={closeSwitcher} ontogglesidebar={() => (sidebar = !sidebar)} />
 {/if}
-{#if settings}
-  <Settings initial={settings.page} focus={settings.focus} onclose={closeSettings} />
+{#if settings && SettingsModal}
+  <SettingsModal initial={settings.page} focus={settings.focus} onclose={closeSettings} />
 {/if}

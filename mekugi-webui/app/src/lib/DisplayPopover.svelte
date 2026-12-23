@@ -1,7 +1,7 @@
 <script lang="ts">
   import { preferences } from "./preferences.svelte";
   import { semantic } from "./semantic.svelte";
-  import { useSettings } from "./Settings.svelte";
+  import { useSettings } from "./settings-context";
   import DisplaySettings from "./DisplaySettings.svelte";
   import { kbd } from "./ui/styles";
   import Switch from "./ui/Switch.svelte";

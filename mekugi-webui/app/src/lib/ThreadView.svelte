@@ -2,7 +2,7 @@
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import { acp } from "./acp.svelte";
-  import { AcpStreamAdapter, type AcpStreamFixture } from "./acp-stream.svelte";
+  import type { AcpStreamAdapter, AcpStreamFixture } from "./acp-stream.svelte";
   import AgyMark from "./AgyMark.svelte";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
@@ -10,7 +10,7 @@
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
   import { matchReviewedFile, workspacePath } from "./diff";
-  import DiffPanel from "./DiffPanel.svelte";
+  import type DiffPanelComponent from "./DiffPanel.svelte";
   import DisplayPopover from "./DisplayPopover.svelte";
   import { basename, statusText } from "./format";
   import MachineTarget from "./MachineTarget.svelte";
@@ -26,7 +26,7 @@
   import Roster from "./Roster.svelte";
   import { semantic } from "./semantic.svelte";
   import SessionFeatures from "./SessionFeatures.svelte";
-  import ContextBreakdown from "./ContextBreakdown.svelte";
+  import type ContextBreakdownComponent from "./ContextBreakdown.svelte";
   import SessionInfo from "./SessionInfo.svelte";
   import { streams } from "./stream.svelte";
   import ThreadDocks from "./ThreadDocks.svelte";
@@ -45,6 +45,7 @@
     id,
     acpAgent,
     acpFixture,
+    acpAdapter,
     initial,
     oninitial,
     sidebar,
@@ -54,6 +55,7 @@
     id: string;
     acpAgent?: string;
     acpFixture?: AcpStreamFixture;
+    acpAdapter?: AcpStreamAdapter;
     initial?: InitialInput;
     oninitial: () => void;
     sidebar: boolean;
@@ -93,9 +95,36 @@
   const oneOff = $derived(oneOffs.get(id));
   const displayed = $derived(selectedSide?.main === id ? selectedSide.thread : id);
   const showingSide = $derived(displayed !== id);
+  let AcpStreamAdapterClass = $state.raw<typeof AcpStreamAdapter>();
+  let DiffPanelModal = $state.raw<typeof DiffPanelComponent>();
+  let ContextBreakdownModal = $state.raw<typeof ContextBreakdownComponent>();
+  $effect(() => {
+    if (acpAgent && !acpAdapter && !AcpStreamAdapterClass) {
+      void import("./acp-stream.svelte").then((mod) => {
+        AcpStreamAdapterClass = mod.AcpStreamAdapter;
+      });
+    }
+  });
+  $effect(() => {
+    if (panel === "changes" && !DiffPanelModal) {
+      void import("./DiffPanel.svelte").then((mod) => {
+        DiffPanelModal = mod.default;
+      });
+    }
+  });
+  $effect(() => {
+    if (contextOpen && !ContextBreakdownModal) {
+      void import("./ContextBreakdown.svelte").then((mod) => {
+        ContextBreakdownModal = mod.default;
+      });
+    }
+  });
   const stream = $derived(streams.current);
   const acpStream = $derived(
-    acpAgent ? new AcpStreamAdapter(machine, acpAgent, id, acpFixture) : undefined,
+    acpAdapter ??
+      (acpAgent && AcpStreamAdapterClass
+        ? new AcpStreamAdapterClass(machine, acpAgent, id, acpFixture)
+        : undefined),
   );
   const activeStream = $derived(acpStream ?? stream);
   const firstInput = $derived(showingSide ? oneOff?.initial : initial);
@@ -1154,8 +1183,8 @@
                 }}
               />
             </div>
-          {:else if panel === "changes"}
-            <DiffPanel
+          {:else if panel === "changes" && DiffPanelModal}
+            <DiffPanelModal
               review={stream.review}
               caller={stream.review?.caller ?? ""}
               callers={stream.reviewOverview.callers}
@@ -1272,9 +1301,9 @@
   {/if}
 </div>
 
-{#if contextOpen}
+{#if contextOpen && ContextBreakdownModal}
   <Dialog wide title="Context usage" onclose={() => (contextOpen = false)}>
-    <ContextBreakdown {machine} thread={displayed} onclose={() => (contextOpen = false)} />
+    <ContextBreakdownModal {machine} thread={displayed} onclose={() => (contextOpen = false)} />
   </Dialog>
 {/if}
 

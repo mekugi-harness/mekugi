@@ -1,4 +1,8 @@
 @import "tailwindcss";
+@source not "../stories/terminal";
+@source not "../test";
+@source not "../scripts";
+@source not "../src/**/*.test.*";
 @import "tw-animate-css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

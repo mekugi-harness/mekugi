@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { AcpStreamFixture } from "../src/lib/acp-stream.svelte";
-  import { provideSettings } from "../src/lib/Settings.svelte";
+  import { AcpStreamAdapter, type AcpStreamFixture } from "../src/lib/acp-stream.svelte";
+  import { provideSettings } from "../src/lib/settings-context";
   import ThreadView from "../src/lib/ThreadView.svelte";
   import { Machine } from "../src/lib/hub.svelte";
   import * as Tooltip from "../src/lib/ui/tooltip";
@@ -26,6 +26,7 @@
     m.connection = "open";
     return m;
   });
+  const acpAdapter = $derived(new AcpStreamAdapter(machine, agentId, sessionId, fixture));
 </script>
 
 <Tooltip.Provider delayDuration={300}>
@@ -35,6 +36,7 @@
       id={sessionId}
       acpAgent={agentId}
       acpFixture={fixture}
+      {acpAdapter}
       sidebar={true}
       onsidebar={() => {}}
       oninitial={() => {}}
