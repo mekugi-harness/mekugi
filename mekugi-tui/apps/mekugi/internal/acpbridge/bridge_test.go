@@ -156,6 +156,77 @@ func runFakeACPServer() {
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 
 				case "session/load":
+					var p struct {
+						SessionID string `json:"sessionId"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					if p.SessionID == "snapshot-paginated" {
+						for i := range 50 {
+							updType := "user_message_chunk"
+							if i%2 == 1 {
+								updType = "agent_message_chunk"
+							}
+							params, _ := json.Marshal(&struct {
+								SessionID string         `json:"sessionId"`
+								Update    map[string]any `json:"update"`
+							}{
+								SessionID: p.SessionID,
+								Update: map[string]any{
+									"sessionUpdate": updType,
+									"content":       map[string]any{"type": "text", "text": fmt.Sprintf("msg-%d", i)},
+								},
+							})
+							writeJSON(&rpcMessage{JSONRPC: "2.0", Method: "session/update", Params: params})
+						}
+						toolParams, _ := json.Marshal(&struct {
+							SessionID string         `json:"sessionId"`
+							Update    map[string]any `json:"update"`
+						}{
+							SessionID: p.SessionID,
+							Update: map[string]any{
+								"sessionUpdate": "tool_call",
+								"toolCallId":    "tc-rec-1",
+								"name":          "call_mcp_tool",
+								"status":        "completed",
+								"rawInput": map[string]any{
+									"ServerName": "mekugi-code-mode",
+									"ToolName":   "exec",
+									"Arguments":  map[string]any{"code": `fs.readFile("README.md");`},
+								},
+								"rawOutput": "Wall time: 0.0100 seconds\nScript completed",
+							},
+						})
+						writeJSON(&rpcMessage{JSONRPC: "2.0", Method: "session/update", Params: toolParams})
+						res, _ := json.Marshal(map[string]any{
+							"loaded": true,
+							"modes": map[string]any{
+								"currentModeId": "default",
+								"availableModes": []map[string]any{
+									{"id": "default", "name": "Default", "description": "Ask before edits and commands."},
+								},
+							},
+							"models": map[string]any{
+								"currentModelId": "gemini-4-neon-high",
+							},
+						})
+						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
+						continue
+					}
+					if p.SessionID == "burst-1200" {
+						for i := range 1200 {
+							params, _ := json.Marshal(&struct {
+								SessionID string         `json:"sessionId"`
+								Update    map[string]any `json:"update"`
+							}{
+								SessionID: p.SessionID,
+								Update: map[string]any{
+									"sessionUpdate": "agent_message_chunk",
+									"content":       map[string]any{"type": "text", "text": fmt.Sprintf("chunk-%d\n", i)},
+								},
+							})
+							writeJSON(&rpcMessage{JSONRPC: "2.0", Method: "session/update", Params: params})
+						}
+					}
 					res, _ := json.Marshal(&struct {
 						Loaded     bool           `json:"loaded"`
 						EchoParams jsontext.Value `json:"echoParams"`
@@ -1006,5 +1077,219 @@ func TestFilesSearch(t *testing.T) {
 	})
 	if badResp.Error == nil {
 		t.Fatalf("expected error for relative cwd, got result %s", badResp.Result)
+	}
+}
+
+func TestSessionLoadLargeBurstAndTranscriptUsageFallback(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	const sessionID = "burst-1200"
+	logDir := filepath.Join(fakeHome, ".gemini", "antigravity-cli", "brain", sessionID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(logDir, "transcript.jsonl"),
+		[]byte(`{"step_index":4,"type":"PLANNER_RESPONSE","input_tokens":5000,"cache_read_tokens":120000,"output_tokens":750}`+"\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := helperAgentConfig(t, "agy", "agy")
+	cfg.ContextWindow = 272000
+	b, err := New(Config{Agents: []AgentConfig{cfg}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	// Drain notifications concurrently into a slice while session/load runs.
+	resp := client.call("session/load", map[string]any{
+		"agentId":    "agy",
+		"sessionId":  sessionID,
+		"cwd":        "/tmp",
+		"mcpServers": []any{},
+	})
+	if resp.Error != nil {
+		t.Fatalf("session/load burst error: %+v", resp.Error)
+	}
+
+	var chunkCount int
+	var gotUsage bool
+	var gotUsed, gotSize int64
+	for _, n := range client.buffered {
+		if n.Method != "session/update" {
+			continue
+		}
+		var p struct {
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+				Used          int64  `json:"used"`
+				Size          int64  `json:"size"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(n.Params, &p) == nil {
+			switch p.Update.SessionUpdate {
+			case "agent_message_chunk":
+				chunkCount++
+			case "usage_update":
+				gotUsage = true
+				gotUsed = p.Update.Used
+				gotSize = p.Update.Size
+			}
+		}
+	}
+	if chunkCount != 1200 {
+		t.Fatalf("received %d agent_message_chunk updates, want 1200", chunkCount)
+	}
+	// External loaded session (not started by this bridge) uses actual 1M model window.
+	if !gotUsage || gotUsed != 125750 || gotSize != defaultAgyContextWindow {
+		t.Fatalf("usage fallback = (%v, used=%d, size=%d), want (true, 125750, %d)", gotUsage, gotUsed, gotSize, defaultAgyContextWindow)
+	}
+}
+
+func TestSessionSnapshotPaginationAndReceiptEnrichment(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(agyAutoCompactOverrideEnv, "")
+	figDir := t.TempDir()
+
+	// Write agy settings.json with toolPermission=always-proceed.
+	dataDir := filepath.Join(fakeHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(`{"toolPermission":"always-proceed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const sessionID = "snapshot-paginated"
+	logDir := filepath.Join(dataDir, "brain", sessionID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(logDir, "transcript.jsonl"),
+		[]byte(`{"step_index":10,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":5000,"cache_read_tokens":335000,"output_tokens":500}`+"\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-populate a structured receipt for the fake tool_call emitted on sessionID="snapshot-paginated".
+	const sampleCode = `fs.readFile("README.md");`
+	const sampleOut = "Wall time: 0.0100 seconds\nScript completed"
+	recDir := filepath.Join(figDir, "receipts")
+	if err := os.MkdirAll(recDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recKey := codeModeReceiptKey(sampleCode, sampleOut)
+	if err := os.WriteFile(
+		filepath.Join(recDir, recKey+".json"),
+		[]byte(`{"version":1,"ops":[{"kind":"read","path":"README.md"}]}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := helperAgentConfig(t, "agy", "agy")
+	cfg.ContextWindow = 350_000
+	b, err := New(Config{
+		Agents:    []AgentConfig{cfg},
+		FigureDir: figDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	// First call: tail page of 10 items from 50 items total.
+	resp := client.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "agy",
+		"sessionId": sessionID,
+		"cwd":       "/tmp",
+		"limit":     10,
+	})
+	if resp.Error != nil {
+		t.Fatalf("snapshot error: %+v", resp.Error)
+	}
+	// Replay MUST stay server-side: client must not receive 50+ raw replay updates.
+	for _, n := range client.buffered {
+		if n.Method == "session/update" {
+			t.Fatalf("unexpected raw replay session/update over WS during bridge/session/snapshot: %s", n.Params)
+		}
+	}
+
+	var snap sessionSnapshotResult
+	if err := json.Unmarshal(resp.Result, &snap); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if snap.TotalItems != 51 || snap.StartIndex != 41 || !snap.HasEarlier || len(snap.Items) != 10 {
+		t.Fatalf("pagination got total=%d start=%d hasEarlier=%v len=%d, want 51/41/true/10",
+			snap.TotalItems, snap.StartIndex, snap.HasEarlier, len(snap.Items))
+	}
+	last := snap.Items[len(snap.Items)-1]
+	if last.Kind != "tool" || !strings.Contains(string(last.MekugiOps), `"README.md"`) {
+		t.Fatalf("expected last item to have structured mekugiOps, got kind=%q ops=%s", last.Kind, last.MekugiOps)
+	}
+	if snap.Usage == nil || snap.Usage.Used != 340500 || snap.Usage.Size != 1_000_000 {
+		t.Fatalf("usage = %+v, want {Used:340500 Size:1000000}", snap.Usage)
+	}
+	if !strings.Contains(string(snap.Modes), "Always proceed") {
+		t.Fatalf("expected reconciled Always proceed mode, got %s", snap.Modes)
+	}
+	if !slices.Contains(snap.RuntimeFlags, "toolPermission=always-proceed") {
+		t.Fatalf("expected toolPermission=always-proceed in runtimeFlags, got %v", snap.RuntimeFlags)
+	}
+
+	// Second call: fetch earlier page via cursor without re-running session/load.
+	earlierResp := client.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "agy",
+		"sessionId": sessionID,
+		"limit":     15,
+		"before":    snap.StartIndex,
+	})
+	if earlierResp.Error != nil {
+		t.Fatalf("earlier snapshot error: %+v", earlierResp.Error)
+	}
+	var earlier sessionSnapshotResult
+	if err := json.Unmarshal(earlierResp.Result, &earlier); err != nil {
+		t.Fatalf("unmarshal earlier snapshot: %v", err)
+	}
+	if earlier.StartIndex != 26 || len(earlier.Items) != 15 || !earlier.HasEarlier {
+		t.Fatalf("earlier page got start=%d len=%d hasEarlier=%v, want 26/15/true",
+			earlier.StartIndex, len(earlier.Items), earlier.HasEarlier)
+	}
+
+	// Simulate LRU eviction: deleting the session from cache and requesting an
+	// earlier page must transparently reload instead of returning 0 items.
+	b.mu.Lock()
+	delete(b.sessions, sessionKey{agentID: "agy", sessionID: sessionID})
+	b.mu.Unlock()
+	reloadedResp := client.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "agy",
+		"sessionId": sessionID,
+		"cwd":       "/tmp",
+		"limit":     10,
+		"before":    earlier.StartIndex,
+	})
+	if reloadedResp.Error != nil {
+		t.Fatalf("evicted earlier snapshot error: %+v", reloadedResp.Error)
+	}
+	var reloaded sessionSnapshotResult
+	if err := json.Unmarshal(reloadedResp.Result, &reloaded); err != nil {
+		t.Fatalf("unmarshal reloaded snapshot: %v", err)
+	}
+	if reloaded.TotalItems != 51 || reloaded.StartIndex != 16 || len(reloaded.Items) != 10 || !reloaded.HasEarlier {
+		t.Fatalf("evicted earlier page got total=%d start=%d len=%d hasEarlier=%v, want 51/16/10/true",
+			reloaded.TotalItems, reloaded.StartIndex, len(reloaded.Items), reloaded.HasEarlier)
+	}
+
+	// Verify Claude external session with used > 200k clamps window to used (100%), not 1M.
+	if w := (agyAdapter{}).ResolveSessionContextWindow(cfg, "claude-sonnet-4-6", 0, 210_000, false); w != 210_000 {
+		t.Fatalf("claude over-window = %d, want 210000", w)
 	}
 }

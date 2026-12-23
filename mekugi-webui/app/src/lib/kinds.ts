@@ -32,6 +32,8 @@ const families: Record<string, Family> = {
   deleted: "write",
   move: "write",
   moved: "write",
+  copy: "write",
+  copied: "write",
   commit: "write",
   committed: "write",
   stage: "write",
@@ -100,6 +102,8 @@ const editVerbs = new Set([
   "deleted",
   "move",
   "moved",
+  "copy",
+  "copied",
 ]);
 
 // An entry whose values are file-edit operations (or apply_patch edits) opens

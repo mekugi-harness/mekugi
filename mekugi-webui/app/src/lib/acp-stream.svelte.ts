@@ -50,8 +50,6 @@ export interface AcpStreamFixture {
   error?: string;
 }
 
-const ACP_TRANSCRIPT_PAGE_SIZE = 40;
-
 export class AcpStreamAdapter {
   readonly isAcp = true as const;
   readonly machine: Machine;
@@ -59,7 +57,6 @@ export class AcpStreamAdapter {
   readonly threadId: string;
   readonly #fixture?: AcpStreamFixture;
   scroll?: { top: number; pinned: boolean; anchor?: { id: string; offset: number } };
-  readonly loadingEarlier = false;
   readonly jumps = 0;
   readonly live = [] as const;
   readonly processes = [] as const;
@@ -71,7 +68,6 @@ export class AcpStreamAdapter {
   readonly input = undefined;
   #cachedProj?: AcpProjectionState;
   #cachedActiveTurnId?: string;
-  #cachedVisibleTail?: number;
   #cachedFigVersion = -1;
   #cachedTranscript?: AcpProjectedTranscript;
 
@@ -166,9 +162,12 @@ export class AcpStreamAdapter {
     });
   }
 
-  get #visibleTail(): number | undefined {
-    if (this.#fixture) return undefined;
-    return this.liveSession?.visibleTail ?? ACP_TRANSCRIPT_PAGE_SIZE;
+  get loadingEarlier(): boolean {
+    return this.#fixture ? false : !!this.liveSession?.loadingEarlier;
+  }
+
+  get runtimeFlags(): readonly string[] {
+    return this.projection?.runtimeFlags ?? [];
   }
 
   get transcript(): AcpProjectedTranscript {
@@ -185,27 +184,25 @@ export class AcpStreamAdapter {
       }
     }
     const activeTurnId = this.activeTurnId;
-    const visibleTail = this.#visibleTail;
     if (
       this.#cachedTranscript &&
       this.#cachedProj === proj &&
       this.#cachedActiveTurnId === activeTurnId &&
-      this.#cachedVisibleTail === visibleTail &&
       this.#cachedFigVersion === figVersion
     ) {
       return this.#cachedTranscript;
     }
-    const computed = projectAcpTranscript(proj, figs, activeTurnId, this.threadId, visibleTail);
+    const computed = projectAcpTranscript(proj, figs, activeTurnId, this.threadId);
     this.#cachedProj = proj;
     this.#cachedActiveTurnId = activeTurnId;
-    this.#cachedVisibleTail = visibleTail;
     this.#cachedFigVersion = figVersion;
     this.#cachedTranscript = computed;
     return computed;
   }
 
   get hasEarlier(): boolean {
-    return this.transcript.hasEarlier;
+    if (this.#fixture) return this.transcript.hasEarlier;
+    return !!this.liveSession?.hasEarlier;
   }
 
   get transcriptEntries(): readonly Entry[] {
@@ -221,13 +218,8 @@ export class AcpStreamAdapter {
   }
 
   async earlier(): Promise<boolean> {
-    const session = this.liveSession;
-    if (!session || !this.hasEarlier) return false;
-    session.visibleTail = Math.min(
-      session.projection.items.length,
-      session.visibleTail + ACP_TRANSCRIPT_PAGE_SIZE,
-    );
-    return true;
+    if (this.#fixture || !this.hasEarlier) return false;
+    return (await this.machineState?.loadEarlierSession(this.agentId, this.threadId)) ?? false;
   }
 
   get session(): Session {
@@ -262,18 +254,21 @@ export class AcpStreamAdapter {
 
   get rootAgent(): Agent {
     const usage = this.projection?.usage;
-    const configuredWindow = this.#fixture?.contextWindow ?? this.agentInfo?.contextWindow;
-    const configuredPercent =
-      this.#fixture?.contextWindowPercent ?? this.agentInfo?.contextWindowPercent;
-    const reportedWindow = usage?.size;
-    let window = reportedWindow;
-    if (configuredPercent && configuredPercent > 0 && reportedWindow && reportedWindow > 0) {
-      window = Math.round((reportedWindow * configuredPercent) / 100);
-    } else if (configuredWindow && configuredWindow > 0) {
-      window =
-        reportedWindow && reportedWindow > 0
-          ? Math.min(reportedWindow, configuredWindow)
-          : configuredWindow;
+    let window = usage?.size;
+    // Fixture-only override for Storybook stories; live sessions receive the
+    // exact resolved window (350k/env for bridge-started sessions, actual model
+    // window for already-running sessions) directly from acpbridge.
+    if (this.#fixture) {
+      const configuredWindow = this.#fixture.contextWindow;
+      const configuredPercent = this.#fixture.contextWindowPercent;
+      if (configuredPercent && configuredPercent > 0 && window && window > 0) {
+        window = Math.round((window * configuredPercent) / 100);
+      } else if (configuredWindow && configuredWindow > 0) {
+        window = window && window > 0 ? Math.min(window, configuredWindow) : configuredWindow;
+      }
+    }
+    if (usage?.used !== undefined && window !== undefined && usage.used > window) {
+      window = usage.used;
     }
     const waiting = this.pendingPermissions.length > 0 || this.questions.length > 0;
     return {
@@ -307,11 +302,7 @@ export class AcpStreamAdapter {
     const state = this.machineState;
     const proj = this.projection;
     if (!state || state.connection !== "open" || !proj) return;
-    const tail = this.#visibleTail;
-    const startIdx =
-      tail !== undefined && tail > 0 && proj.items.length > tail ? proj.items.length - tail : 0;
-    for (let idx = startIdx; idx < proj.items.length; idx++) {
-      const item = proj.items[idx];
+    for (const item of proj.items) {
       if (item.kind === "assistant") {
         for (const seg of item.segments) {
           if (seg.kind === "figure" && seg.id) {
@@ -319,6 +310,13 @@ export class AcpStreamAdapter {
           }
         }
       } else if (item.kind === "tool_call") {
+        if (item.mekugiOps?.length) {
+          for (const op of item.mekugiOps) {
+            if (op.kind === "figure" && op.id) {
+              untrack(() => state.loadFigure(op.id));
+            }
+          }
+        }
         if (item.codeMode?.figures?.length) {
           for (const fig of item.codeMode.figures) {
             untrack(() => state.loadFigure(fig.id));

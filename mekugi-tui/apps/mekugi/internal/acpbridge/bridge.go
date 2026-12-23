@@ -19,8 +19,9 @@ import (
 
 const (
 	maxBufferedUpdates   = 2048
-	wsSendQueueSize      = 512
-	wsWriteTimeout       = 10 * time.Second
+	wsSendQueueMaxMsgs   = 2048
+	wsSendQueueMaxBytes  = 16 << 20 // 16 MiB cap; replays stay server-side via bridge/session/snapshot
+	wsWriteTimeout       = 15 * time.Second
 	wsMaxConcurrentCalls = 64
 	listAgentsWaitGrace  = 1500 * time.Millisecond
 )
@@ -45,10 +46,29 @@ type sessionKey struct {
 }
 
 type sessionState struct {
-	activeTurn      bool
-	bufferedUpdates []jsontext.Value
-	subscribers     map[*wsClient]struct{}
-	pendingPerms    map[string]*pendingPermission
+	activeTurn        bool
+	startedByBridge   bool
+	loaded            bool
+	loading           bool
+	loadWaitCh        chan struct{}
+	loadErr           error
+	staging           *sessionTranscript
+	items             []sessionItem
+	toolIndex         map[string]int
+	title             string
+	modes             jsontext.Value
+	models            jsontext.Value
+	configOptions     jsontext.Value
+	availableCommands jsontext.Value
+	usage             *sessionUsage
+	usageModel        string
+	usageSeq          uint64
+	runtimeFlags      []string
+	externalModTime   time.Time
+	lastAccessed      time.Time
+	bufferedUpdates   []jsontext.Value
+	subscribers       map[*wsClient]struct{}
+	pendingPerms      map[string]*pendingPermission
 }
 
 type pendingPermission struct {
@@ -76,19 +96,59 @@ type permissionResolvedPayload struct {
 }
 
 type wsClient struct {
-	conn   *websocket.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
-	sendCh chan []byte
+	conn     *websocket.Conn
+	ctx      context.Context
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	queue    [][]byte
+	qBytes   int
+	closed   bool
+	notifyCh chan struct{}
 }
 
 func (c *wsClient) trySend(data []byte) {
-	select {
-	case c.sendCh <- data:
-	default:
-		// Slow/stalled consumer; drop its connection rather than stalling the agent.
-		c.cancel()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
 	}
+	if len(c.queue) >= wsSendQueueMaxMsgs || c.qBytes+len(data) > wsSendQueueMaxBytes {
+		c.closed = true
+		c.queue = nil
+		c.qBytes = 0
+		c.mu.Unlock()
+		// Slow/stalled consumer exceeding bounded burst cap; drop its connection.
+		c.cancel()
+		return
+	}
+	c.queue = append(c.queue, data)
+	c.qBytes += len(data)
+	c.mu.Unlock()
+	select {
+	case c.notifyCh <- struct{}{}:
+	default:
+	}
+}
+
+func (c *wsClient) drainBatch() [][]byte {
+	c.mu.Lock()
+	if len(c.queue) == 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	batch := c.queue
+	c.queue = nil
+	c.qBytes = 0
+	c.mu.Unlock()
+	return batch
+}
+
+func (c *wsClient) closeQueue() {
+	c.mu.Lock()
+	c.closed = true
+	c.queue = nil
+	c.qBytes = 0
+	c.mu.Unlock()
 }
 
 // Bridge manages configured ACP agent processes and multi-client WebSocket sessions.
@@ -228,10 +288,10 @@ func (b *Bridge) ServeWS(ctx context.Context, conn *websocket.Conn) {
 	defer cancel()
 
 	client := &wsClient{
-		conn:   conn,
-		ctx:    wsCtx,
-		cancel: cancel,
-		sendCh: make(chan []byte, wsSendQueueSize),
+		conn:     conn,
+		ctx:      wsCtx,
+		cancel:   cancel,
+		notifyCh: make(chan struct{}, 1),
 	}
 
 	b.mu.Lock()
@@ -249,11 +309,22 @@ func (b *Bridge) ServeWS(ctx context.Context, conn *websocket.Conn) {
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
+		defer client.closeQueue()
 		for {
-			select {
-			case <-wsCtx.Done():
-				return
-			case payload := <-client.sendCh:
+			batch := client.drainBatch()
+			if len(batch) == 0 {
+				select {
+				case <-wsCtx.Done():
+					return
+				case <-client.notifyCh:
+					continue
+				}
+			}
+			for i, payload := range batch {
+				batch[i] = nil
+				if wsCtx.Err() != nil {
+					return
+				}
 				err := sessionapi.WriteMessage(wsCtx, conn, websocket.MessageText, bytes.NewReader(payload), wsWriteTimeout)
 				if err != nil {
 					cancel()
@@ -306,7 +377,7 @@ func (b *Bridge) removeClient(client *wsClient) {
 	delete(b.clients, client)
 	for key, sess := range b.sessions {
 		delete(sess.subscribers, client)
-		if len(sess.subscribers) == 0 && !sess.activeTurn && len(sess.pendingPerms) == 0 && len(sess.bufferedUpdates) == 0 {
+		if len(sess.subscribers) == 0 && !sess.activeTurn && !sess.loading && !sess.loaded && len(sess.pendingPerms) == 0 && len(sess.bufferedUpdates) == 0 {
 			delete(b.sessions, key)
 		}
 	}
@@ -322,6 +393,8 @@ func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
 		b.handleFilesSearch(client, msg)
 	case "bridge/session/attach":
 		b.handleSessionAttach(client, msg)
+	case "bridge/session/snapshot":
+		b.handleSessionSnapshot(client, msg)
 	case "bridge/session/detach":
 		b.handleSessionDetach(client, msg)
 	case "bridge/permission/respond":
@@ -355,30 +428,6 @@ func (b *Bridge) handleAgentsList(client *wsClient, msg rpcMessage) {
 		Agents []AgentInfo `json:"agents"`
 	}
 	b.sendResult(client, msg.ID, &agentsListResult{Agents: b.snapshotAgents()})
-}
-
-func extractCatalogFromSessionResult(raw jsontext.Value) jsontext.Value {
-	if len(raw) == 0 || raw.Kind() != '{' {
-		return nil
-	}
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil
-	}
-	out := make(map[string]jsontext.Value)
-	for _, k := range []string{"models", "modes", "configOptions"} {
-		if v, ok := fields[k]; ok && len(v) > 0 && v.Kind() != 'n' {
-			out[k] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		return nil
-	}
-	return jsontext.Value(encoded)
 }
 
 func (b *Bridge) handleAgentCatalog(client *wsClient, msg rpcMessage) {
@@ -447,7 +496,7 @@ func (b *Bridge) handleAgentCatalog(client *wsClient, msg rpcMessage) {
 			_, _ = proc.call(proc.ctx, "session/close", jsontext.Value(closeParams))
 		}
 	}
-	catalog := extractCatalogFromSessionResult(reply.Result)
+	catalog := buildReconciledCatalog(agent.cfg, reply.Result)
 	if len(catalog) > 0 {
 		agent.setCatalog(catalog)
 	} else {
@@ -531,7 +580,7 @@ func (b *Bridge) handleSessionDetach(client *wsClient, msg rpcMessage) {
 	b.mu.Lock()
 	if sess, ok := b.sessions[key]; ok {
 		delete(sess.subscribers, client)
-		if len(sess.subscribers) == 0 && !sess.activeTurn && len(sess.pendingPerms) == 0 && len(sess.bufferedUpdates) == 0 {
+		if len(sess.subscribers) == 0 && !sess.activeTurn && !sess.loading && !sess.loaded && len(sess.pendingPerms) == 0 && len(sess.bufferedUpdates) == 0 {
 			delete(b.sessions, key)
 		}
 	}
@@ -681,8 +730,9 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 
 	// Subscribe before calling session/load or session/resume so streamed
 	// replay session/update notifications are never dropped by a concurrent detach.
+	var usageSeqBefore uint64
 	if (msg.Method == "session/load" || msg.Method == "session/resume") && sessionID != "" {
-		b.subscribeClient(client, agentID, sessionID)
+		usageSeqBefore = b.subscribeClientAndUsageSeq(client, agentID, sessionID)
 	}
 
 	reply, err := proc.call(client.ctx, msg.Method, forwardParams)
@@ -703,9 +753,70 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	case "session/new", "session/load", "session/resume", "session/fork":
 		if sid := extractSessionID(reply.Result, sessionID); sid != "" {
 			b.subscribeClient(client, agentID, sid)
+			adapter := adapterForKind(agent.cfg.Kind)
+			startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
+			effectiveWin := adapter.ResolveSessionContextWindow(agent.cfg, "", 0, 0, startedHere)
+			if startedHere {
+				b.mu.Lock()
+				sess := b.getOrCreateSessionLocked(sessionKey{agentID: agentID, sessionID: sid})
+				sess.startedByBridge = true
+				sess.loaded = true
+				sess.lastAccessed = time.Now()
+				var fields struct {
+					Modes         jsontext.Value `json:"modes"`
+					Models        jsontext.Value `json:"models"`
+					ConfigOptions jsontext.Value `json:"configOptions"`
+				}
+				_ = json.Unmarshal(reply.Result, &fields)
+				recModes, recOpts, flags := adapter.ReconcileSessionState(agent.cfg, fields.Modes, fields.ConfigOptions, true, effectiveWin)
+				sess.modes = bytes.Clone(recModes)
+				sess.models = bytes.Clone(fields.Models)
+				sess.configOptions = bytes.Clone(recOpts)
+				sess.runtimeFlags = flags
+				b.mu.Unlock()
+			}
+			if (msg.Method == "session/load" || msg.Method == "session/resume") && agent.cfg.Kind == "agy" {
+				b.maybeEmitAgyTranscriptUsage(client, agent.cfg, sid, usageSeqBefore)
+			}
+			reply.Result = reconcileSessionResultPayload(agent.cfg, reply.Result, startedHere, effectiveWin)
 		}
-		if catalog := extractCatalogFromSessionResult(reply.Result); len(catalog) > 0 {
+		if catalog := buildReconciledCatalog(agent.cfg, reply.Result); len(catalog) > 0 {
 			agent.setCatalog(catalog)
+		}
+	case "session/set_mode":
+		if sessionID != "" {
+			var mp struct {
+				ModeID string `json:"modeId"`
+			}
+			if json.Unmarshal(forwardParams, &mp) == nil && mp.ModeID != "" {
+				b.mu.Lock()
+				if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok {
+					sess.modes = setCurrentModeID(sess.modes, mp.ModeID)
+					sess.configOptions = setModeConfigCurrentValue(sess.configOptions, mp.ModeID)
+				}
+				b.mu.Unlock()
+			}
+		}
+	case "session/set_config_option":
+		if sessionID != "" {
+			var res struct {
+				ConfigOptions jsontext.Value `json:"configOptions"`
+			}
+			if json.Unmarshal(reply.Result, &res) == nil && len(res.ConfigOptions) > 0 {
+				adapter := adapterForKind(agent.cfg.Kind)
+				b.mu.Lock()
+				if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok {
+					_, recOpts, flags := adapter.ReconcileSessionState(agent.cfg, sess.modes, res.ConfigOptions, sess.startedByBridge, sess.effectiveWindowLocked())
+					sess.configOptions = bytes.Clone(recOpts)
+					if len(flags) > 0 {
+						sess.runtimeFlags = flags
+					}
+					if updated, ok := injectFieldIntoJSONObject(reply.Result, "configOptions", recOpts); ok {
+						reply.Result = updated
+					}
+				}
+				b.mu.Unlock()
+			}
 		}
 	case "session/close":
 		if sessionID != "" {
@@ -803,25 +914,109 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		return
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	if method == "session/update" && sessionID != "" {
+		b.mu.Lock()
 		key := sessionKey{agentID: agentID, sessionID: sessionID}
 		sess := b.getOrCreateSessionLocked(key)
-		if sess.activeTurn {
-			if len(sess.bufferedUpdates) >= maxBufferedUpdates {
-				copy(sess.bufferedUpdates, sess.bufferedUpdates[1:])
-				sess.bufferedUpdates[len(sess.bufferedUpdates)-1] = bytes.Clone(enrichedParams)
-			} else {
-				sess.bufferedUpdates = append(sess.bufferedUpdates, bytes.Clone(enrichedParams))
+		var agentCfg AgentConfig
+		if ap, ok := b.agents[agentID]; ok {
+			agentCfg = ap.cfg
+		}
+		enrichedUpdate, sideEffect := sess.applyUpdateLocked(paramMap["update"], agentCfg, b.figureDir)
+		isLoading := sess.loading
+		b.mu.Unlock()
+
+		// Run any disk-backed enrichment (Code Mode receipts or agy settings.json)
+		// outside b.mu so slow disk I/O never stalls other sessions or clients.
+		if sideEffect != nil {
+			var receiptOps jsontext.Value
+			var reconciledOpts jsontext.Value
+			var reconciledFlags []string
+			if sideEffect.receiptCode != "" && sideEffect.receiptOutput != "" && b.figureDir != "" {
+				if ops, found := loadCodeModeReceipt(b.figureDir, sideEffect.receiptCode, sideEffect.receiptOutput); found {
+					receiptOps = ops
+				}
+			}
+			if len(sideEffect.reconcileConfigOpts) > 0 {
+				adapter := adapterForKind(agentCfg.Kind)
+				_, opts, flags := adapter.ReconcileSessionState(
+					agentCfg,
+					sideEffect.reconcileModes,
+					sideEffect.reconcileConfigOpts,
+					sideEffect.startedByBridge,
+					sideEffect.effectiveWindow,
+				)
+				reconciledOpts = opts
+				reconciledFlags = flags
+			}
+			if len(receiptOps) > 0 || len(reconciledOpts) > 0 || len(reconciledFlags) > 0 {
+				b.mu.Lock()
+				if curSess, ok := b.sessions[key]; ok {
+					if len(receiptOps) > 0 {
+						curSess.attachReceiptOpsLocked(sideEffect.receiptToolCallID, receiptOps)
+						if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "mekugiOps", receiptOps); ok {
+							enrichedUpdate = enriched
+						}
+					}
+					if len(reconciledOpts) > 0 {
+						curSess.configOptions = bytes.Clone(reconciledOpts)
+						if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "configOptions", reconciledOpts); ok {
+							enrichedUpdate = enriched
+						}
+					}
+					if len(reconciledFlags) > 0 {
+						curSess.runtimeFlags = reconciledFlags
+					}
+				}
+				b.mu.Unlock()
 			}
 		}
-		for client := range sess.subscribers {
-			client.trySend(wireMsg)
+
+		if len(enrichedUpdate) > 0 {
+			paramMap["update"] = enrichedUpdate
+			if reEncodedParams, mErr := json.Marshal(paramMap, json.Deterministic(true)); mErr == nil {
+				enrichedParams = reEncodedParams
+				if reEncodedWire, wErr := json.Marshal(&rpcMessage{
+					JSONRPC: "2.0",
+					Method:  method,
+					Params:  enrichedParams,
+				}); wErr == nil {
+					wireMsg = reEncodedWire
+				}
+			}
 		}
+
+		// During server-side singleflight session/load, updates are folded into
+		// sess.staging in memory and served via bridge/session/snapshot rather
+		// than blasted raw over client WebSockets.
+		if isLoading {
+			return
+		}
+
+		b.mu.Lock()
+		if curSess, ok := b.sessions[key]; ok {
+			if curSess.loading {
+				b.mu.Unlock()
+				return
+			}
+			if curSess.activeTurn {
+				if len(curSess.bufferedUpdates) >= maxBufferedUpdates {
+					copy(curSess.bufferedUpdates, curSess.bufferedUpdates[1:])
+					curSess.bufferedUpdates[len(curSess.bufferedUpdates)-1] = bytes.Clone(enrichedParams)
+				} else {
+					curSess.bufferedUpdates = append(curSess.bufferedUpdates, bytes.Clone(enrichedParams))
+				}
+			}
+			for client := range curSess.subscribers {
+				client.trySend(wireMsg)
+			}
+		}
+		b.mu.Unlock()
 		return
 	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
 
 	if sessionID != "" {
 		if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok && len(sess.subscribers) > 0 {
@@ -988,6 +1183,71 @@ func (b *Bridge) subscribeClient(client *wsClient, agentID, sessionID string) {
 	sess := b.getOrCreateSessionLocked(sessionKey{agentID: agentID, sessionID: sessionID})
 	sess.subscribers[client] = struct{}{}
 	b.mu.Unlock()
+}
+
+func (b *Bridge) subscribeClientAndUsageSeq(client *wsClient, agentID, sessionID string) uint64 {
+	b.mu.Lock()
+	sess := b.getOrCreateSessionLocked(sessionKey{agentID: agentID, sessionID: sessionID})
+	sess.subscribers[client] = struct{}{}
+	seq := sess.usageSeq
+	b.mu.Unlock()
+	return seq
+}
+
+func (b *Bridge) maybeEmitAgyTranscriptUsage(client *wsClient, cfg AgentConfig, sessionID string, usageSeqBefore uint64) {
+	b.mu.Lock()
+	sess := b.sessions[sessionKey{agentID: cfg.ID, sessionID: sessionID}]
+	alreadySent := sess != nil && sess.usageSeq > usageSeqBefore
+	startedByBridge := sess != nil && sess.startedByBridge
+	b.mu.Unlock()
+	if alreadySent {
+		return
+	}
+	adapter := adapterForKind(cfg.Kind)
+	used, modelID, ok := adapter.RecoverLoadedUsage(cfg, sessionID)
+	if !ok || used <= 0 {
+		return
+	}
+	size := adapter.ResolveSessionContextWindow(cfg, modelID, 0, used, startedByBridge)
+	if size <= 0 {
+		size = defaultAgyContextWindow
+	}
+	b.mu.Lock()
+	if sess := b.sessions[sessionKey{agentID: cfg.ID, sessionID: sessionID}]; sess != nil {
+		if sess.usageSeq == usageSeqBefore {
+			sess.usage = &sessionUsage{Used: used, Size: size}
+			if modelID != "" {
+				sess.usageModel = modelID
+			}
+			sess.usageSeq++
+		}
+	}
+	b.mu.Unlock()
+	params, err := json.Marshal(&struct {
+		AgentID   string         `json:"agentId"`
+		SessionID string         `json:"sessionId"`
+		Update    map[string]any `json:"update"`
+	}{
+		AgentID:   cfg.ID,
+		SessionID: sessionID,
+		Update: map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          used,
+			"size":          size,
+		},
+	})
+	if err != nil {
+		return
+	}
+	wireMsg, err := json.Marshal(&rpcMessage{
+		JSONRPC: "2.0",
+		Method:  "session/update",
+		Params:  params,
+	})
+	if err != nil {
+		return
+	}
+	client.trySend(wireMsg)
 }
 
 func (b *Bridge) getOrCreateSessionLocked(key sessionKey) *sessionState {

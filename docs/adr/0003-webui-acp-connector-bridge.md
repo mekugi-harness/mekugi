@@ -60,12 +60,22 @@ After the connector validates the first `initialize` message (stripping
   `authenticate`). The bridge strips `agentId` before forwarding to the
   target agent's stdio pipe and injects `agentId` on outgoing notifications and
   agent-initiated requests.
-- **Server-owned sessions & reconnect replay**: `acpbridge` owns the stdio
-  child process(es) independently of browser connections. Closing or refreshing
-  a browser tab does not kill an active turn. `acpbridge` maintains a bounded
-  per-session active-turn event buffer so reconnecting clients can resync
-  in-flight `session/update` notifications and pending
-  `session/request_permission` prompts via `bridge/session/attach`.
+- **Server-owned sessions, paginated snapshots & reconnect sync**: `acpbridge`
+  owns the stdio child process(es) independently of browser connections.
+  Closing or refreshing a browser tab does not kill an active turn. Rather than
+  proxying multi-megabyte raw `session/load` replays directly over browser
+  WebSockets, `acpbridge` singleflights `session/load` on the server, normalizes
+  and caches the session's transcript items in memory, and serves
+  cursor-paginated slices via `bridge/session/snapshot` (`limit`, `before`)
+  alongside live delta subscription, active-turn status, pending
+  `session/request_permission` prompts, reconciled runtime flags, and accurate
+  context usage. `bridge/session/attach` remains available for lightweight
+  subscription.
+- **Agent adapters**: agent-specific behavior (such as `agy`'s
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` default vs already-running session window,
+  `settings.json` `toolPermission` mode label reconciliation, and runtime flags
+  display) lives behind an `agentAdapter` interface inside `acpbridge` rather
+  than leaking into the browser or generic ACP plumbing.
 - **Bidirectional approvals**: agent-initiated `session/request_permission`
   requests are fanned out to subscribed browser clients; the first response
   settles the request and notifies other clients to clear the prompt.

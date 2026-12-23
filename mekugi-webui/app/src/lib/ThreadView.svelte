@@ -809,12 +809,27 @@
       </div>
       <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
       {#if acpStream}
-        <div class="flex min-w-0 items-center gap-1.5 max-sm:sr-only">
-          {#if acpStream.agentKind === "agy"}
-            <AgyMark size={15} class="flex-none" />
-          {/if}
-          <h1 class="min-w-0 truncate text-base font-semibold" {title}>{title}</h1>
-        </div>
+        <SessionTitle {title}>
+          {#snippet children(close, visible)}
+            {#if phone.current}
+              <div
+                class="flex flex-wrap items-center justify-between border-b border-rule px-2 py-1"
+              >
+                {@render inspectorActions(close)}
+              </div>
+            {/if}
+            <SessionInfo
+              session={acpStream.session}
+              {root}
+              {status}
+              {machine}
+              {visible}
+              skipDiagnostics
+              runtimeFlags={acpStream.runtimeFlags}
+              alert={acpStream.status.alert}
+            />
+          {/snippet}
+        </SessionTitle>
       {:else if session}
         <SessionTitle {title}>
           {#snippet children(close, visible)}

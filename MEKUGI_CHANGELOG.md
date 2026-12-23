@@ -29,7 +29,9 @@ git diff rust-v0.173.0 HEAD
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
   `request_user_input_async`, `send_message_to_user_async`, plus `fs`, `utils`,
   and `figure`) backed by its sibling `codex-code-mode-host` for bundled ACP
-  connector sessions without changing the stock app-server JSON-RPC protocol.
+  connector sessions without changing the stock app-server JSON-RPC protocol,
+  and persists content-keyed structured execution receipts (`<figure_dir>/receipts/`)
+  for client transcript projection without adding tokens to model output.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS
   sandbox, managed network proxy, or proxy-based credential masking.
   Use external isolation when required. Shell approval rules, Guardian,

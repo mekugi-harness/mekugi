@@ -116,12 +116,66 @@ export interface AcpSessionNewResult {
   modes?: AcpModeState;
   models?: AcpModelState;
   configOptions?: AcpConfigOption[];
+  runtimeFlags?: string[];
 }
 
 export interface AcpSessionLoadResult {
   modes?: AcpModeState;
   models?: AcpModelState;
   configOptions?: AcpConfigOption[];
+  runtimeFlags?: string[];
+}
+
+export type AcpCodeModeOp =
+  | { kind: "read"; path: string }
+  | {
+      kind: "edit";
+      path: string;
+      op: string;
+      dest?: string;
+      diff?: string;
+      added?: number;
+      removed?: number;
+    }
+  | { kind: "run"; command: string; exitCode?: number; output?: string }
+  | { kind: "image"; path: string }
+  | { kind: "figure"; id: string; title: string };
+
+export interface AcpSnapshotItem {
+  kind: "user" | "thought" | "assistant" | "tool";
+  id: string;
+  text?: string;
+  images?: Array<{ data?: string; mimeType?: string; uri?: string }>;
+  toolCallId?: string;
+  name?: string;
+  title?: string;
+  toolKind?: string;
+  status?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: AcpToolContent[];
+  locations?: AcpToolLocation[];
+  meta?: Record<string, unknown>;
+  mekugiOps?: AcpCodeModeOp[];
+}
+
+export interface AcpSessionSnapshotResult {
+  agentId: string;
+  sessionId: string;
+  attached: boolean;
+  activeTurn: boolean;
+  totalItems: number;
+  startIndex: number;
+  hasEarlier: boolean;
+  items: AcpSnapshotItem[];
+  title?: string;
+  modes?: AcpModeState;
+  models?: AcpModelState;
+  configOptions?: AcpConfigOption[];
+  availableCommands?: AcpAvailableCommand[];
+  usage?: { used: number; size: number };
+  runtimeFlags?: string[];
+  pendingPermissions: AcpPendingPermission[];
 }
 
 export interface AcpPermissionOption {
@@ -203,6 +257,7 @@ export interface AcpSessionUpdate {
   currentModeId?: string;
   configOptions?: AcpConfigOption[];
   updatedAt?: string | number;
+  mekugiOps?: AcpCodeModeOp[];
   [key: string]: unknown;
 }
 
@@ -290,7 +345,12 @@ function acpRemoteError(error: RPCErrorPayload, initialize = false): TransportEr
 
 function defaultTimeoutMs(method: string): number | undefined {
   if (method === "session/prompt") return undefined;
-  if (method === "session/new" || method === "session/load" || method === "session/resume")
+  if (
+    method === "session/new" ||
+    method === "session/load" ||
+    method === "session/resume" ||
+    method === "bridge/session/snapshot"
+  )
     return 60_000;
   return 20_000;
 }

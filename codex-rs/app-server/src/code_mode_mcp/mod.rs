@@ -9,6 +9,7 @@ mod async_user;
 mod figures;
 mod fs_ops;
 mod pty;
+mod receipts;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -77,6 +78,13 @@ use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
 use crate::code_mode_mcp::fs_ops::execute_fs_op;
 use crate::code_mode_mcp::pty::PtyManager;
+use crate::code_mode_mcp::receipts::CodeModeOp;
+use crate::code_mode_mcp::receipts::ReceiptRecorder;
+use crate::code_mode_mcp::receipts::record_exec_command;
+use crate::code_mode_mcp::receipts::record_fs_op;
+use crate::code_mode_mcp::receipts::record_view_image;
+use crate::code_mode_mcp::receipts::save_receipt;
+use crate::code_mode_mcp::receipts::snapshot_before_fs_op;
 use crate::daemon_status::resolve_sibling_code_mode_host;
 
 pub const CODE_MODE_MCP_TOKEN_ENV: &str = "MEKUGI_CODE_MODE_MCP_TOKEN";
@@ -142,6 +150,7 @@ struct ServerState {
 struct McpSessionDelegate {
     workdir: PathBuf,
     pty: Arc<PtyManager>,
+    recorder: Arc<ReceiptRecorder>,
 }
 
 impl CodeModeSessionDelegate for McpSessionDelegate {
@@ -152,14 +161,22 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
     ) -> ToolInvocationFuture<'a> {
         let workdir = self.workdir.clone();
         let pty = Arc::clone(&self.pty);
+        let recorder = Arc::clone(&self.recorder);
         Box::pin(async move {
             let input = invocation.input.unwrap_or(Value::Null);
             if invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
                 && invocation.tool_name.name == "call"
             {
-                let result = tokio::task::spawn_blocking(move || execute_fs_op(&input, &workdir))
-                    .await
-                    .map_err(|err| format!("fs task panicked: {err}"))??;
+                let input_for_rec = input.clone();
+                let (result, before) = tokio::task::spawn_blocking(move || {
+                    let before = snapshot_before_fs_op(&input, &workdir);
+                    let res = execute_fs_op(&input, &workdir);
+                    (res, before)
+                })
+                .await
+                .map_err(|err| format!("fs task panicked: {err}"))?;
+                let result = result?;
+                record_fs_op(&recorder, &input_for_rec, &result, before);
                 return Ok(CodeModeToolResult::Json(result));
             }
             match invocation.tool_name.name.as_str() {
@@ -167,6 +184,7 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     let result = pty
                         .exec_command(&input, &workdir, cancellation_token)
                         .await?;
+                    record_exec_command(&recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "write_stdin" => {
@@ -178,10 +196,12 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "view_image" => {
+                    let input_for_rec = input.clone();
                     let result =
                         tokio::task::spawn_blocking(move || execute_view_image(&input, &workdir))
                             .await
                             .map_err(|err| format!("view_image task panicked: {err}"))??;
+                    record_view_image(&recorder, &input_for_rec);
                     Ok(CodeModeToolResult::Json(result))
                 }
                 other => Err(format!("unknown nested tool: {other}")),
@@ -775,9 +795,11 @@ async fn handle_exec_tool(
     };
 
     let cm_session = ensure_code_mode_session(state, session).await?;
+    let recorder = Arc::new(ReceiptRecorder::new());
     let delegate: Arc<dyn CodeModeSessionDelegate> = Arc::new(McpSessionDelegate {
         workdir: cell_workdir,
         pty: Arc::clone(&session.pty),
+        recorder: Arc::clone(&recorder),
     });
 
     let started = Instant::now();
@@ -804,7 +826,13 @@ async fn handle_exec_tool(
         }
     };
     let elapsed = started.elapsed();
-    Ok(format_runtime_response(&state.figure_dir, response, elapsed).await)
+    Ok(format_runtime_response(
+        &state.figure_dir,
+        response,
+        elapsed,
+        Some((raw_code, &recorder)),
+    )
+    .await)
 }
 
 async fn handle_wait_tool(
@@ -863,7 +891,7 @@ async fn handle_wait_tool(
     let response = match outcome {
         WaitOutcome::LiveCell(resp) | WaitOutcome::MissingCell(resp) => resp,
     };
-    Ok(format_runtime_response(&state.figure_dir, response, elapsed).await)
+    Ok(format_runtime_response(&state.figure_dir, response, elapsed, None).await)
 }
 
 fn parse_data_url_image(image_url: &str) -> Option<(&str, &str)> {
@@ -880,6 +908,7 @@ async fn format_runtime_response(
     figure_dir: &std::path::Path,
     response: RuntimeResponse,
     elapsed: Duration,
+    receipt_ctx: Option<(&str, &ReceiptRecorder)>,
 ) -> (Vec<Value>, bool) {
     let wall_secs = elapsed.as_secs_f64();
     let (header, items, failed) = match response {
@@ -964,7 +993,15 @@ async fn format_runtime_response(
 
         for result in saved {
             match result {
-                Ok(fig) => figure_lines.push(fig.receipt_line()),
+                Ok(fig) => {
+                    if let Some((_, recorder)) = receipt_ctx {
+                        recorder.push(CodeModeOp::Figure {
+                            id: fig.id.clone(),
+                            title: fig.title.clone(),
+                        });
+                    }
+                    figure_lines.push(fig.receipt_line());
+                }
                 Err(err) => tracing::warn!("failed to persist code-mode figure: {err}"),
             }
         }
@@ -982,6 +1019,21 @@ async fn format_runtime_response(
         }
         if !figure_lines.is_empty() {
             out.push_str(&figure_lines.join("\n"));
+        }
+    }
+    if let Some((raw_code, recorder)) = receipt_ctx {
+        let ops = recorder.take_ops();
+        if !ops.is_empty() {
+            let dir = figure_dir.to_path_buf();
+            let code_owned = raw_code.to_string();
+            let out_owned = out.clone();
+            let save_res = tokio::task::spawn_blocking(move || {
+                save_receipt(&dir, &code_owned, &out_owned, ops)
+            })
+            .await;
+            if let Ok(Err(err)) = save_res {
+                tracing::warn!("failed to persist code-mode receipt: {err}");
+            }
         }
     }
     let mut content = Vec::with_capacity(1 + image_blocks.len());

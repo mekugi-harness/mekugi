@@ -14,6 +14,7 @@ import {
   parseAcpFigureSegments,
   projectAcpToEntries,
   projectAcpTranscript,
+  snapshotItemsToProjectedItems,
 } from "./acp-projection.ts";
 import { AcpConnector, acpSubprotocol } from "./acp-transport.ts";
 import { EMPTY_SELECTION, parseSelection, selectionHash } from "./transport.ts";
@@ -902,4 +903,66 @@ test("projectAcpTranscript projects send_message_to_user_async and request_user_
   const replyEntry = afterAnswer.entries.find((e) => e.kind === "question_reply");
   assert.ok(replyEntry);
   assert.ok(replyEntry.text?.includes("Linux: ship now"));
+});
+
+test("snapshotItemsToProjectedItems projects structured mekugiOps without AST guessing", () => {
+  const items = snapshotItemsToProjectedItems([
+    {
+      kind: "user",
+      id: "u-0",
+      text: "Check and edit hello.txt",
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-1",
+      toolCallId: "tc-1",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// unparseable or dynamic code" },
+      },
+      rawOutput: "Wall time: 0.01s\nScript completed",
+      mekugiOps: [
+        { kind: "read", path: "hello.txt" },
+        {
+          kind: "edit",
+          path: "hello.txt",
+          op: "update",
+          diff: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+          added: 1,
+          removed: 1,
+        },
+        { kind: "run", command: "echo ok", exitCode: 0, output: "ok\n" },
+        { kind: "figure", id: "fig_deadbeef12345678", title: "Metrics" },
+      ],
+    },
+  ]);
+
+  const proj = {
+    ...createAcpProjectionState(),
+    items,
+    seq: items.length,
+  };
+  const figs = new Map([
+    [
+      "fig_deadbeef12345678",
+      { status: "ready", raw: '{"version":1,"type":"metrics","title":"Metrics","items":[]}' },
+    ],
+  ]);
+  const res = projectAcpTranscript(proj, figs, undefined, "sess-1");
+  const toolEntry = res.entries.find((e) => e.kind === "tool");
+  assert.ok(toolEntry);
+  assert.equal(toolEntry.values?.length, 3);
+  assert.equal(toolEntry.values?.[0]?.verb, "Read");
+  assert.equal(toolEntry.values?.[1]?.verb, "Edit");
+  assert.equal(toolEntry.values?.[1]?.kind, "op");
+  assert.equal(toolEntry.values?.[1]?.label, "+1 −1");
+  assert.equal(toolEntry.values?.[2]?.verb, "Ran");
+  assert.equal(toolEntry.values?.[2]?.kind, "op");
+  assert.equal(toolEntry.values?.[2]?.exitCode, 0);
+  const figEntry = res.entries.find((e) => e.kind === "figure");
+  assert.ok(figEntry);
 });

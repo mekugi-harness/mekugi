@@ -52,8 +52,14 @@ external service dependencies:
   by default (configurable per agent) instead of blanket
   `--dangerously-skip-permissions`, and surface `session/request_permission`
   through Mekugi's existing `Prompt.svelte` approval bar.
-- **Usage visibility**: map `_meta.antigravity.turnUsage` into the WebUI's
-  session details / usage display.
+- **Usage and runtime flags visibility**: bridge-started `agy` sessions apply
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` (defaulting to `350,000` when unset) and
+  surface it as the session's context window, while already-running /
+  externally started sessions report their actual model/session window (never
+  clamping below used tokens). `acpbridge` also exposes effective runtime flags
+  (e.g., `toolPermission`, `--agent`, `--sandbox`, active window) and
+  reconciles the `default` mode label with `settings.json` `toolPermission` so
+  Session Details and the composer reflect the session's real behavior.
 
 ### Native-feeling WebUI presentation
 
@@ -61,10 +67,16 @@ external service dependencies:
   floating composer (`mekugi-webui/DESIGN.md`); map ACP `models` /
   `configOptions` to Mekugi's existing picker controls without adding
   Antigravity-specific mode panels.
-- **Code Mode cell rendering**: when projecting ACP `tool_call` /
-  `tool_call_update` events into `Transcript.svelte` / `EntryView.svelte`,
-  recognize `mekugi-mcp` `exec` / `wait` calls and render their JS code
-  and output with Code Mode styling rather than raw JSON blobs.
+- **Code Mode cell rendering & structured receipts**: `mekugi-app-server
+  --code-mode-mcp` records structured execution receipts (exact `fs` unified
+  diffs, `exec_command` exit codes/output, `view_image` paths, and `figure`
+  emissions) under `<figure_dir>/receipts/` keyed by a content digest of the
+  script and output text so zero extra tokens enter model output. `acpbridge`
+  attaches those receipts (`mekugiOps`) to both `bridge/session/snapshot` items
+  and live `tool_call` / `tool_call_update` updates, and the WebUI projects
+  them directly into native `Read` / `Edit` / `Run` / `Image` / `Figure` rows
+  (falling back to lightweight JS AST parsing only for legacy sessions without
+  receipts).
 - **Figures rendering**: parse `[Figure: <title>](mekugi:figure/<id>)` lines
   in ACP assistant messages and render them inline using `FigureView.svelte`
   backed by `GET /api/acp/figures/{id}` on the machine's connector.

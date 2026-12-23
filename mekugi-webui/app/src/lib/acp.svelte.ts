@@ -4,7 +4,6 @@ import {
   AcpConnector,
   type AcpAgentCatalog,
   type AcpAgentInfo,
-  type AcpAttachResult,
   type AcpConfigOption,
   type AcpConnection,
   type AcpContentBlock,
@@ -13,19 +12,19 @@ import {
   type AcpNotification,
   type AcpPromptResult,
   type AcpSessionListResult,
-  type AcpSessionLoadResult,
   type AcpSessionNewResult,
+  type AcpSessionSnapshotResult,
   type AcpSessionSummary,
   type AcpTurnUsage,
 } from "./acp-transport";
 import {
-  AcpReplayBuilder,
   appendAcpUserMessage,
   applyAcpPermissionRequest,
   applyAcpPermissionResolved,
   applyAcpSessionUpdate,
   createAcpProjectionState,
   finalizeAcpStreaming,
+  snapshotItemsToProjectedItems,
   type AcpProjectionState,
   type AcpUserImage,
 } from "./acp-projection";
@@ -161,7 +160,10 @@ export class AcpSessionState {
   error = $state<string | undefined>();
   stopReason = $state<string | undefined>();
   turnUsage = $state.raw<AcpTurnUsage | undefined>();
-  visibleTail = $state(40);
+  totalItems = $state(0);
+  startIndex = $state(0);
+  hasEarlier = $state(false);
+  loadingEarlier = $state(false);
   draftText = $state("");
   draftImages = $state.raw<AcpDraftImage[]>([]);
 
@@ -200,7 +202,6 @@ export class AcpMachineState {
   #attachInFlight = new Map<string, Promise<AcpSessionState>>();
   #attachRefs = new Map<string, number>();
   #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
-  #loadingSessions = new Map<string, AcpReplayBuilder>();
   #lastListSync = 0;
 
   constructor(machine: Machine) {
@@ -522,12 +523,6 @@ export class AcpMachineState {
       case "session/update": {
         const { agentId, sessionId, update } = notification.params ?? {};
         if (!agentId || !sessionId || !update) return;
-        const key = acpSessionKey(agentId, sessionId);
-        const loadingBuilder = this.#loadingSessions.get(key);
-        if (loadingBuilder) {
-          loadingBuilder.apply(update);
-          return;
-        }
         const session = this.getOrCreateSession(agentId, sessionId);
         const nextProjection = applyAcpSessionUpdate(session.projection, update);
         session.projection = nextProjection;
@@ -613,132 +608,56 @@ export class AcpMachineState {
   async #runAttachSession(
     agentId: string,
     sessionId: string,
-    loadKey: string,
+    _loadKey: string,
     session: AcpSessionState,
   ): Promise<AcpSessionState> {
     session.loading = true;
     session.error = undefined;
     try {
-      const attach = await this.#connector.request<AcpAttachResult>("bridge/session/attach", {
-        agentId,
-        sessionId,
-      });
-      session.attached = !!attach?.attached;
-      session.activeTurn = !!attach?.activeTurn;
-
       const agent = this.agent(agentId);
       const cwd = session.cwd || agent?.defaultCwd || "";
+      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
+        "bridge/session/snapshot",
+        {
+          agentId,
+          sessionId,
+          cwd,
+          limit: 40,
+        },
+      );
+      session.attached = !!snap?.attached;
+      session.activeTurn = !!snap?.activeTurn;
+      session.totalItems = snap?.totalItems ?? 0;
+      session.startIndex = snap?.startIndex ?? 0;
+      session.hasEarlier = !!snap?.hasEarlier;
 
-      if (!session.loaded) {
-        if (attach?.attached && attach.activeTurn) {
-          let proj = session.projection;
-          for (const upd of attach.bufferedUpdates ?? []) {
-            proj = applyAcpSessionUpdate(proj, upd);
-          }
-          for (const perm of attach.pendingPermissions ?? []) {
-            proj = applyAcpPermissionRequest(proj, perm);
-          }
-          session.projection = proj;
-          session.loaded = true;
-        } else if (agent?.agentCapabilities?.loadSession) {
-          const replayBuilder = new AcpReplayBuilder(session.projection);
-          this.#loadingSessions.set(loadKey, replayBuilder);
-          let loadSucceeded = false;
-          try {
-            const loaded = await this.#connector.request<AcpSessionLoadResult>("session/load", {
-              agentId,
-              sessionId,
-              cwd,
-              mcpServers: [],
-            });
-            this.#loadingSessions.delete(loadKey);
-            const replayed = replayBuilder.build();
-            const finalized = finalizeAcpStreaming({
-              ...replayed,
-              ...(loaded?.modes ? { modes: loaded.modes } : {}),
-              ...(loaded?.models ? { models: loaded.models } : {}),
-              ...(loaded?.configOptions ? { configOptions: loaded.configOptions } : {}),
-            });
-            session.projection = finalized;
-            if (finalized.title && finalized.title !== session.title) {
-              session.title = finalized.title;
-              this.upsertListing(agentId, sessionId, { title: finalized.title });
-            }
-            this.#recordConfigHints(agentId, {
-              ...loaded,
-              ...(finalized.configOptions.length ? { configOptions: finalized.configOptions } : {}),
-              ...(finalized.modes ? { modes: finalized.modes } : {}),
-            });
-            loadSucceeded = true;
-          } catch (loadErr) {
-            this.#loadingSessions.delete(loadKey);
-            if (replayBuilder.itemCount > 0) {
-              session.projection = finalizeAcpStreaming(replayBuilder.build());
-              loadSucceeded = true;
-            } else if (!session.projection.items.length && attach?.bufferedUpdates?.length) {
-              const fallbackBuilder = new AcpReplayBuilder(session.projection);
-              for (const upd of attach.bufferedUpdates) {
-                fallbackBuilder.apply(upd);
-              }
-              session.projection = finalizeAcpStreaming(fallbackBuilder.build());
-              loadSucceeded = true;
-            } else {
-              session.error = errorText(loadErr);
-            }
-          } finally {
-            this.#loadingSessions.delete(loadKey);
-          }
-          let proj = session.projection;
-          for (const perm of attach?.pendingPermissions ?? []) {
-            proj = applyAcpPermissionRequest(proj, perm);
-          }
-          session.projection = proj;
-          if (loadSucceeded) session.loaded = true;
-        } else if (agent?.agentCapabilities?.sessionCapabilities?.resume) {
-          try {
-            const resumed = await this.#connector.request<AcpSessionLoadResult>("session/resume", {
-              agentId,
-              sessionId,
-              cwd,
-            });
-            session.projection = {
-              ...session.projection,
-              ...(resumed?.modes ? { modes: resumed.modes } : {}),
-              ...(resumed?.models ? { models: resumed.models } : {}),
-              ...(resumed?.configOptions ? { configOptions: resumed.configOptions } : {}),
-            };
-            this.#recordConfigHints(agentId, resumed ?? {});
-          } catch {
-            // Keep session usable if resume is unsupported.
-          }
-          let proj = session.projection;
-          for (const upd of attach?.bufferedUpdates ?? []) {
-            proj = applyAcpSessionUpdate(proj, upd);
-          }
-          for (const perm of attach?.pendingPermissions ?? []) {
-            proj = applyAcpPermissionRequest(proj, perm);
-          }
-          session.projection = attach?.activeTurn ? proj : finalizeAcpStreaming(proj);
-          session.loaded = true;
-        } else {
-          let proj = session.projection;
-          for (const upd of attach?.bufferedUpdates ?? []) {
-            proj = applyAcpSessionUpdate(proj, upd);
-          }
-          for (const perm of attach?.pendingPermissions ?? []) {
-            proj = applyAcpPermissionRequest(proj, perm);
-          }
-          session.projection = attach?.activeTurn ? proj : finalizeAcpStreaming(proj);
-          session.loaded = true;
-        }
-      } else {
-        // Re-sync pending permissions on re-attach.
-        let proj = session.projection;
-        for (const perm of attach?.pendingPermissions ?? []) {
-          proj = applyAcpPermissionRequest(proj, perm);
-        }
-        session.projection = proj;
+      const items = snapshotItemsToProjectedItems(snap?.items ?? []);
+      let proj: AcpProjectionState = {
+        ...createAcpProjectionState(),
+        items,
+        title: snap?.title ?? session.projection.title,
+        modes: snap?.modes ?? session.projection.modes,
+        models: snap?.models ?? session.projection.models,
+        configOptions: snap?.configOptions ?? session.projection.configOptions,
+        availableCommands: snap?.availableCommands ?? session.projection.availableCommands,
+        usage: snap?.usage ?? session.projection.usage,
+        runtimeFlags: snap?.runtimeFlags ?? session.projection.runtimeFlags,
+        seq: items.length,
+      };
+      for (const perm of snap?.pendingPermissions ?? []) {
+        proj = applyAcpPermissionRequest(proj, perm);
       }
+      session.projection = snap?.activeTurn ? proj : finalizeAcpStreaming(proj);
+      if (proj.title && proj.title !== session.title) {
+        session.title = proj.title;
+        this.upsertListing(agentId, sessionId, { title: proj.title });
+      }
+      this.#recordConfigHints(agentId, {
+        configOptions: proj.configOptions.length ? proj.configOptions : undefined,
+        modes: proj.modes,
+        models: proj.models,
+      });
+      session.loaded = true;
 
       const row = this.upsertListing(agentId, sessionId, {
         running: session.activeTurn,
@@ -746,11 +665,72 @@ export class AcpMachineState {
       });
       if (row) void hub.markRead(this.machine.id, row.stateId, row.thread, true);
     } catch (error) {
-      session.error = errorText(error);
+      if (this.connection === "open") {
+        session.error = errorText(error);
+      }
     } finally {
       session.loading = false;
     }
     return session;
+  }
+
+  async loadEarlierSession(agentId: string, sessionId: string, limit = 40): Promise<boolean> {
+    const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+    if (!session || !session.hasEarlier || session.loadingEarlier || this.connection !== "open") {
+      return false;
+    }
+    session.loadingEarlier = true;
+    try {
+      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
+        "bridge/session/snapshot",
+        {
+          agentId,
+          sessionId,
+          cwd: session.cwd,
+          limit,
+          before: session.startIndex,
+        },
+      );
+      const older = snapshotItemsToProjectedItems(snap?.items ?? []);
+      if (older.length > 0) {
+        // Deduplicate against any live tool_call_update that arrived for an
+        // unloaded historical toolCallId before pagination fetched it.
+        const existingTools = new Map<string, (typeof session.projection.items)[number]>();
+        const duplicateToolIds = new Set<string>();
+        for (const item of session.projection.items) {
+          if (item.kind === "tool_call") {
+            existingTools.set(item.toolCallId, item);
+          }
+        }
+        const mergedOlder = older.map((item) => {
+          if (item.kind === "tool_call" && existingTools.has(item.toolCallId)) {
+            duplicateToolIds.add(item.toolCallId);
+            return existingTools.get(item.toolCallId)!;
+          }
+          return item;
+        });
+        const remaining = duplicateToolIds.size
+          ? session.projection.items.filter(
+              (item) => !(item.kind === "tool_call" && duplicateToolIds.has(item.toolCallId)),
+            )
+          : session.projection.items;
+        session.projection = {
+          ...session.projection,
+          items: [...mergedOlder, ...remaining],
+        };
+      }
+      session.startIndex = snap?.startIndex ?? 0;
+      session.totalItems = snap?.totalItems ?? session.totalItems;
+      session.hasEarlier = !!snap?.hasEarlier;
+      return older.length > 0;
+    } catch (error) {
+      if (this.connection === "open") {
+        session.error = errorText(error);
+      }
+      return false;
+    } finally {
+      session.loadingEarlier = false;
+    }
   }
 
   detachSession(agentId: string, sessionId: string): void {
@@ -891,9 +871,13 @@ export class AcpMachineState {
     const session = this.getOrCreateSession(agentId, sessionId);
     try {
       await this.#connector.request("session/set_mode", { agentId, sessionId, modeId });
+      const nextConfigOptions = session.projection.configOptions.map((opt) =>
+        opt.category === "mode" || opt.id === "mode" ? { ...opt, currentValue: modeId } : opt,
+      );
       session.projection = {
         ...session.projection,
         modes: { ...session.projection.modes, currentModeId: modeId },
+        configOptions: nextConfigOptions,
       };
     } catch (error) {
       session.error = errorText(error, true);
@@ -917,9 +901,13 @@ export class AcpMachineState {
         : session.projection.configOptions.map((opt) =>
             opt.id === configId ? { ...opt, currentValue: value } : opt,
           );
+      const modeOpt = nextOptions.find((opt) => opt.category === "mode" || opt.id === "mode");
       session.projection = {
         ...session.projection,
         configOptions: nextOptions,
+        ...(modeOpt?.currentValue
+          ? { modes: { ...session.projection.modes, currentModeId: modeOpt.currentValue } }
+          : {}),
       };
       this.#recordConfigHints(agentId, { configOptions: nextOptions });
     } catch (error) {
@@ -979,11 +967,16 @@ export class AcpMachineState {
         updatedAt: now,
       });
       session.loaded = true;
+      session.attached = true;
+      session.hasEarlier = false;
+      session.startIndex = 0;
+      session.totalItems = 0;
       session.projection = {
         ...session.projection,
         ...(created.modes ? { modes: created.modes } : {}),
         ...(created.models ? { models: created.models } : {}),
         ...(created.configOptions ? { configOptions: created.configOptions } : {}),
+        ...(created.runtimeFlags ? { runtimeFlags: created.runtimeFlags } : {}),
       };
       this.#recordConfigHints(agentId, created);
 

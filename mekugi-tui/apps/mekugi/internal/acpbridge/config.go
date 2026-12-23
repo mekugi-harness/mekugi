@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/BurntSushi/toml"
 )
 
-const agyAutoCompactOverrideEnv = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+const (
+	agyAutoCompactOverrideEnv   = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+	defaultAgyAutoCompactTokens = int64(350_000)
+)
 
 const agyDefaultSystemPromptAppend = "Batch workspace inspection, search, and edits in mekugi-code-mode exec cells using global fs/utils and tools.exec_command. For structured diagrams, tables, or reports, call figure(spec) inside exec; mekugi-code-mode saves each figure and prints [Figure: <title>](mekugi:figure/<id>) in the exec tool result. Include that link on its own line in your reply. Keep responses direct and avoid verbose tool narration."
 
@@ -163,36 +164,16 @@ func parseAgyAutoCompactOverride(raw string) (tokens int64, percent float64) {
 	return 0, 0
 }
 
-// ResolveContextWindow resolves an optional context window cap for ACP sessions
-// from agy's existing AGY_CLI_AUTO_COMPACT_OVERRIDE env var or Codex's existing
-// `$CODEX_HOME/config.toml` (`model_context_window` / `model_auto_compact_token_limit`).
-// Returns (0, 0) when unset so clients use the agent's advertised window.
+// ResolveContextWindow resolves the auto-compact context window for newly
+// started agy sessions from AGY_CLI_AUTO_COMPACT_OVERRIDE, falling back to
+// 350k tokens when unset.
 func ResolveContextWindow() (tokens int64, percent float64) {
 	if raw := strings.TrimSpace(os.Getenv(agyAutoCompactOverrideEnv)); raw != "" {
-		return parseAgyAutoCompactOverride(raw)
-	}
-	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	if codexHome == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			codexHome = filepath.Join(home, ".codex")
+		if t, pct := parseAgyAutoCompactOverride(raw); t > 0 || pct > 0 {
+			return t, pct
 		}
 	}
-	if codexHome == "" {
-		return 0, 0
-	}
-	var parsed struct {
-		ModelContextWindow         int64 `toml:"model_context_window"`
-		ModelAutoCompactTokenLimit int64 `toml:"model_auto_compact_token_limit"`
-	}
-	if _, err := toml.DecodeFile(filepath.Join(codexHome, "config.toml"), &parsed); err == nil {
-		if parsed.ModelContextWindow > 0 {
-			return parsed.ModelContextWindow, 0
-		}
-		if parsed.ModelAutoCompactTokenLimit > 0 {
-			return parsed.ModelAutoCompactTokenLimit, 0
-		}
-	}
-	return 0, 0
+	return defaultAgyAutoCompactTokens, 0
 }
 
 func ensureEmbeddedMekugiAgentDir() (string, error) {

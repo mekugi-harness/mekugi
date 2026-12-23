@@ -1,6 +1,7 @@
 import type {
   AcpAgentCatalog,
   AcpAvailableCommand,
+  AcpCodeModeOp,
   AcpConfigOption,
   AcpContentBlock,
   AcpModeState,
@@ -8,6 +9,7 @@ import type {
   AcpPendingPermission,
   AcpPlanEntry,
   AcpSessionUpdate,
+  AcpSnapshotItem,
   AcpToolContent,
   AcpToolLocation,
 } from "./acp-transport";
@@ -89,6 +91,7 @@ export type AcpProjectedItem =
       title: string;
       toolKind?: string;
       status: AcpToolStatus;
+      mekugiOps?: AcpCodeModeOp[];
       codeMode?: AcpCodeModeCell;
       mcp?: AcpMcpMeta;
       rawInput?: unknown;
@@ -112,6 +115,7 @@ export interface AcpProjectionState {
   availableCommands: AcpAvailableCommand[];
   pendingPermissions: AcpPendingPermission[];
   usage?: { used: number; size: number };
+  runtimeFlags?: string[];
   seq: number;
 }
 
@@ -645,312 +649,177 @@ export function finalizeAcpStreaming(state: AcpProjectionState): AcpProjectionSt
   return { ...state, items };
 }
 
-type ReplayItemDraft =
-  | { kind: "user"; id: string; textParts: string[]; images?: AcpUserImage[] }
-  | { kind: "assistant"; id: string; textParts: string[] }
-  | { kind: "thought"; id: string; textParts: string[] }
-  | {
-      kind: "tool_call";
-      id: string;
-      toolCallId: string;
-      title: string;
-      toolKind?: string;
-      status: AcpToolStatus;
-      rawInput?: unknown;
-      rawOutput?: unknown;
-      extractedText?: string;
-      outputText?: string;
-      diffs: AcpDiffBlock[];
-      locations: AcpToolLocation[];
-    }
-  | { kind: "plan"; id: string; entries: AcpPlanEntry[] };
-
 /**
- * Mutable O(N) builder used during `session/load` replay so thousands of
- * streaming `session/update` notifications do not clone `items`, scan linearly
- * for tool calls, or re-parse figures/Code Mode on every intermediate chunk.
+ * Converts server-normalized `bridge/session/snapshot` items into projected
+ * items ready for rendering without re-streaming raw ACP history over WS.
  */
-export class AcpReplayBuilder {
-  #items: ReplayItemDraft[] = [];
-  #toolIndex = new Map<string, number>();
-  #seq: number;
-  #title?: string;
-  #modes?: AcpModeState;
-  #models?: AcpModelState;
-  #configOptions: AcpConfigOption[];
-  #availableCommands: AcpAvailableCommand[];
-  #pendingPermissions: AcpPendingPermission[];
-  #usage?: { used: number; size: number };
-
-  constructor(base: AcpProjectionState) {
-    this.#seq = base.seq;
-    this.#title = base.title;
-    this.#modes = base.modes;
-    this.#models = base.models;
-    this.#configOptions = base.configOptions.slice();
-    this.#availableCommands = base.availableCommands.slice();
-    this.#pendingPermissions = base.pendingPermissions.slice();
-    this.#usage = base.usage;
-    for (const item of base.items) {
-      if (item.kind === "user") {
-        this.#items.push({
+export function snapshotItemsToProjectedItems(
+  rawItems: readonly AcpSnapshotItem[],
+): AcpProjectedItem[] {
+  const out: AcpProjectedItem[] = [];
+  for (const item of rawItems) {
+    switch (item.kind) {
+      case "user": {
+        const images: AcpUserImage[] = [];
+        for (const img of item.images ?? []) {
+          if (img.data) {
+            images.push({ data: img.data, mimeType: img.mimeType || "image/png" });
+          }
+        }
+        out.push({
           kind: "user",
           id: item.id,
-          textParts: item.text ? [item.text] : [],
-          images: item.images?.slice(),
+          text: item.text ?? "",
+          ...(images.length ? { images } : {}),
         });
-      } else if (item.kind === "assistant") {
-        this.#items.push({
+        break;
+      }
+      case "assistant": {
+        const text = item.text ?? "";
+        out.push({
           kind: "assistant",
           id: item.id,
-          textParts: item.text ? [item.text] : [],
+          text,
+          segments: parseAcpFigureSegments(text),
+          streaming: false,
         });
-      } else if (item.kind === "thought") {
-        this.#items.push({
+        break;
+      }
+      case "thought":
+        out.push({
           kind: "thought",
           id: item.id,
-          textParts: item.text ? [item.text] : [],
+          text: item.text ?? "",
+          streaming: false,
         });
-      } else if (item.kind === "tool_call") {
-        this.#toolIndex.set(item.toolCallId, this.#items.length);
-        this.#items.push({
+        break;
+      case "tool": {
+        const toolCallId = item.toolCallId ?? item.id;
+        const title = item.title || item.name || "Tool call";
+        const toolKind = item.toolKind;
+        const status = normalizeToolStatus(item.status, "completed");
+        const contentArray = Array.isArray(item.content) ? item.content : undefined;
+        const extracted = contentArray ? extractToolContent(contentArray) : { diffs: [] };
+        const rawText =
+          item.rawOutput !== undefined ? extractOutputFromRaw(item.rawOutput).text : undefined;
+        const outputText = extracted.text ?? rawText;
+        const mekugiOps =
+          Array.isArray(item.mekugiOps) && item.mekugiOps.length ? item.mekugiOps : undefined;
+        const codeMode = mekugiOps
+          ? undefined
+          : detectCodeModeCell(
+              title,
+              toolKind,
+              item.rawInput,
+              item.rawOutput,
+              extracted.text ?? outputText,
+            );
+        const mcp = mekugiOps || codeMode ? undefined : detectMcpMeta(title, item.rawInput);
+        out.push({
           kind: "tool_call",
           id: item.id,
-          toolCallId: item.toolCallId,
-          title: item.title,
-          toolKind: item.toolKind,
-          status: item.status,
-          rawInput: item.rawInput,
-          rawOutput: item.rawOutput,
-          outputText: item.outputText,
-          diffs: item.diffs,
-          locations: item.locations,
-        });
-      } else if (item.kind === "plan") {
-        this.#items.push({ kind: "plan", id: item.id, entries: item.entries });
-      }
-    }
-  }
-
-  get itemCount(): number {
-    return this.#items.length;
-  }
-
-  apply(update: AcpSessionUpdate): void {
-    if (!update || typeof update !== "object") return;
-    switch (update.sessionUpdate) {
-      case "agent_message_chunk": {
-        const chunk = contentBlockText(update.content);
-        if (!chunk) return;
-        const last = this.#items.at(-1);
-        if (last && last.kind === "assistant") {
-          last.textParts.push(chunk);
-          return;
-        }
-        const seq = ++this.#seq;
-        this.#items.push({ kind: "assistant", id: `assistant-${seq}`, textParts: [chunk] });
-        return;
-      }
-      case "user_message_chunk": {
-        const chunk = contentBlockText(update.content);
-        const image = contentBlockImage(update.content);
-        if (!chunk && !image) return;
-        const last = this.#items.at(-1);
-        if (last && last.kind === "user") {
-          if (chunk) last.textParts.push(chunk);
-          if (image) {
-            if (!last.images) last.images = [];
-            last.images.push(image);
-          }
-          return;
-        }
-        const seq = ++this.#seq;
-        this.#items.push({
-          kind: "user",
-          id: `user-${seq}`,
-          textParts: chunk ? [chunk] : [],
-          ...(image ? { images: [image] } : {}),
-        });
-        return;
-      }
-      case "agent_thought_chunk": {
-        const chunk = contentBlockText(update.content);
-        if (!chunk) return;
-        const last = this.#items.at(-1);
-        if (last && last.kind === "thought") {
-          last.textParts.push(chunk);
-          return;
-        }
-        const seq = ++this.#seq;
-        this.#items.push({ kind: "thought", id: `thought-${seq}`, textParts: [chunk] });
-        return;
-      }
-      case "tool_call":
-      case "tool_call_update": {
-        const toolCallId = update.toolCallId ?? `tool-${this.#seq + 1}`;
-        const existingIdx = this.#toolIndex.get(toolCallId);
-        const existing =
-          existingIdx !== undefined
-            ? (this.#items[existingIdx] as Extract<ReplayItemDraft, { kind: "tool_call" }>)
-            : undefined;
-        const title = update.title ?? existing?.title ?? "Tool call";
-        const toolKind = update.kind ?? existing?.toolKind;
-        const status = normalizeToolStatus(update.status, existing?.status ?? "in_progress");
-        const rawInput =
-          update.rawInput !== undefined
-            ? update.rawInput
-            : (update as Record<string, unknown>).args !== undefined
-              ? (update as Record<string, unknown>).args
-              : existing?.rawInput;
-        const rawOutput = update.rawOutput !== undefined ? update.rawOutput : existing?.rawOutput;
-        const contentArray = Array.isArray(update.content) ? update.content : undefined;
-        const extracted = contentArray ? extractToolContent(contentArray) : { diffs: [] };
-        const extractedText = extracted.text ?? existing?.extractedText;
-        const rawText = rawOutput !== undefined ? extractOutputFromRaw(rawOutput).text : undefined;
-        const outputText = extracted.text ?? rawText ?? existing?.outputText;
-        const diffs = extracted.diffs.length ? extracted.diffs : (existing?.diffs ?? []);
-        const locations = Array.isArray(update.locations)
-          ? update.locations
-          : (existing?.locations ?? []);
-        if (existing) {
-          existing.title = title;
-          existing.toolKind = toolKind;
-          existing.status = status;
-          existing.rawInput = rawInput;
-          existing.rawOutput = rawOutput;
-          existing.extractedText = extractedText;
-          existing.outputText = outputText;
-          existing.diffs = diffs;
-          existing.locations = locations;
-          return;
-        }
-        const seq = ++this.#seq;
-        this.#toolIndex.set(toolCallId, this.#items.length);
-        this.#items.push({
-          kind: "tool_call",
-          id: `tool-${toolCallId}-${seq}`,
           toolCallId,
           title,
           toolKind,
           status,
-          rawInput,
-          rawOutput,
-          extractedText,
+          mekugiOps,
+          codeMode,
+          mcp,
+          rawInput: item.rawInput,
+          rawOutput: item.rawOutput,
           outputText,
-          diffs,
-          locations,
+          diffs: extracted.diffs,
+          locations: Array.isArray(item.locations) ? item.locations : [],
         });
-        return;
-      }
-      case "plan": {
-        const entries = Array.isArray(update.entries) ? update.entries : [];
-        const last = this.#items.at(-1);
-        if (last && last.kind === "plan") {
-          last.entries = entries;
-          return;
-        }
-        const seq = ++this.#seq;
-        this.#items.push({ kind: "plan", id: `plan-${seq}`, entries });
-        return;
-      }
-      case "available_commands_update":
-        this.#availableCommands = Array.isArray(update.availableCommands)
-          ? update.availableCommands
-          : [];
-        return;
-      case "current_mode_update":
-        if (typeof update.currentModeId === "string") {
-          this.#modes = { ...this.#modes, currentModeId: update.currentModeId };
-        }
-        return;
-      case "config_option_update":
-        this.#configOptions = Array.isArray(update.configOptions) ? update.configOptions : [];
-        return;
-      case "session_info_update":
-        if (typeof update.title === "string" && update.title.trim()) {
-          this.#title = update.title.trim();
-        }
-        return;
-      case "usage_update": {
-        const rec = update as Record<string, unknown>;
-        const used = typeof rec.used === "number" ? rec.used : undefined;
-        const size = typeof rec.size === "number" ? rec.size : undefined;
-        if (used !== undefined && size !== undefined && size > 0) {
-          this.#usage = { used, size };
-        }
-        return;
+        break;
       }
     }
   }
+  return out;
+}
 
-  build(): AcpProjectionState {
-    const items: AcpProjectedItem[] = this.#items.map((draft) => {
-      switch (draft.kind) {
-        case "user":
-          return {
-            kind: "user",
-            id: draft.id,
-            text: draft.textParts.join(""),
-            ...(draft.images?.length ? { images: draft.images } : {}),
-          };
-        case "assistant": {
-          const text = draft.textParts.join("");
-          return {
-            kind: "assistant",
-            id: draft.id,
-            text,
-            segments: parseAcpFigureSegments(text),
-            streaming: false,
-          };
+function projectCodeModeReceiptOps(
+  ops: readonly AcpCodeModeOp[],
+  running: boolean,
+  failed: boolean,
+): { entryKind: "tool" | "error"; values: Value[]; figures: AcpEmittedFigure[] } {
+  const values: Value[] = [];
+  const figures: AcpEmittedFigure[] = [];
+  let hasError = failed;
+
+  for (const op of ops) {
+    switch (op.kind) {
+      case "read": {
+        const prev = values.at(-1);
+        if (prev && prev.kind === "reads" && prev.reads && !prev.failed && !failed) {
+          prev.reads.push({ path: op.path });
+        } else {
+          values.push({
+            kind: "reads",
+            verb: "Read",
+            reads: [{ path: op.path }],
+            running,
+            failed,
+            exitCode: running || failed ? undefined : 0,
+          });
         }
-        case "thought":
-          return {
-            kind: "thought",
-            id: draft.id,
-            text: draft.textParts.join(""),
-            streaming: false,
-          };
-        case "tool_call": {
-          const codeMode = detectCodeModeCell(
-            draft.title,
-            draft.toolKind,
-            draft.rawInput,
-            draft.rawOutput,
-            draft.extractedText ?? draft.outputText,
-          );
-          const mcp = codeMode ? undefined : detectMcpMeta(draft.title, draft.rawInput);
-          return {
-            kind: "tool_call",
-            id: draft.id,
-            toolCallId: draft.toolCallId,
-            title: draft.title,
-            toolKind: draft.toolKind,
-            status: draft.status,
-            rawInput: draft.rawInput,
-            rawOutput: draft.rawOutput,
-            outputText: draft.outputText,
-            diffs: draft.diffs,
-            locations: draft.locations,
-            codeMode,
-            mcp,
-          };
-        }
-        case "plan":
-          return { kind: "plan", id: draft.id, entries: draft.entries };
+        break;
       }
-    });
-    return {
-      items,
-      title: this.#title,
-      modes: this.#modes,
-      models: this.#models,
-      configOptions: this.#configOptions,
-      availableCommands: this.#availableCommands,
-      pendingPermissions: this.#pendingPermissions,
-      usage: this.#usage,
-      seq: this.#seq,
-    };
+      case "edit": {
+        const verb =
+          op.op === "delete"
+            ? "Delete"
+            : op.op === "rename"
+              ? "Move"
+              : op.op === "copy"
+                ? "Copy"
+                : op.op === "create" || op.op === "mkdir"
+                  ? "Create"
+                  : "Edit";
+        const hasCounts = (op.added ?? 0) > 0 || (op.removed ?? 0) > 0;
+        values.push({
+          kind: "op",
+          verb,
+          path: op.dest ? `${op.path} => ${op.dest}` : op.path,
+          ...(hasCounts ? { label: `+${op.added ?? 0} −${op.removed ?? 0}` } : {}),
+          ...(op.diff ? { code: op.diff, lang: "diff", foldSource: true } : {}),
+          running,
+          failed,
+        });
+        break;
+      }
+      case "run": {
+        const cmdFailed = failed || (op.exitCode !== undefined && op.exitCode !== 0);
+        if (cmdFailed) hasError = true;
+        values.push({
+          kind: "op",
+          verb: running ? "Running" : "Ran",
+          code: op.command,
+          lang: "sh",
+          running,
+          failed: cmdFailed,
+          exitCode: op.exitCode,
+          ...(op.output ? formatCommandTail(op.output) : {}),
+        });
+        break;
+      }
+      case "image":
+        values.push({
+          kind: "reads",
+          verb: "View",
+          reads: [{ path: op.path }],
+          running,
+          failed,
+          exitCode: running || failed ? undefined : 0,
+        });
+        break;
+      case "figure":
+        figures.push({ id: op.id, label: op.title || "Figure" });
+        break;
+    }
   }
+
+  return { entryKind: hasError ? "error" : "tool", values, figures };
 }
 
 export function appendAcpUserMessage(
@@ -1108,14 +977,21 @@ export function applyAcpSessionUpdate(
       const locations = Array.isArray(update.locations)
         ? update.locations
         : (existing?.locations ?? []);
-      const codeMode = detectCodeModeCell(
-        title,
-        toolKind,
-        rawInput,
-        rawOutput,
-        extracted.text ?? existing?.outputText,
-      );
-      const mcp = codeMode ? undefined : (detectMcpMeta(title, rawInput) ?? existing?.mcp);
+      const mekugiOps =
+        Array.isArray(update.mekugiOps) && update.mekugiOps.length
+          ? update.mekugiOps
+          : existing?.mekugiOps;
+      const codeMode = mekugiOps
+        ? undefined
+        : detectCodeModeCell(
+            title,
+            toolKind,
+            rawInput,
+            rawOutput,
+            extracted.text ?? existing?.outputText,
+          );
+      const mcp =
+        mekugiOps || codeMode ? undefined : (detectMcpMeta(title, rawInput) ?? existing?.mcp);
 
       if (existing) {
         const next = state.items.slice();
@@ -1129,6 +1005,7 @@ export function applyAcpSessionUpdate(
           outputText,
           diffs,
           locations,
+          mekugiOps,
           codeMode,
           mcp,
         };
@@ -1154,6 +1031,7 @@ export function applyAcpSessionUpdate(
             outputText,
             diffs,
             locations,
+            mekugiOps,
             codeMode,
             mcp,
           },
@@ -1856,6 +1734,29 @@ export function projectAcpTranscript(
             continue;
           }
         }
+      }
+
+      if (item.mekugiOps?.length) {
+        const projected = projectCodeModeReceiptOps(item.mekugiOps, running, failed);
+        if (projected.values.length) {
+          const isError = projected.entryKind === "error" || failed;
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turnId,
+            itemId: item.toolCallId,
+            kind: projected.entryKind,
+            outcome: isError ? "error" : undefined,
+            running,
+            values: projected.values,
+          });
+        }
+        for (const fig of projected.figures) {
+          if (embeddedFigureIds.has(fig.id)) continue;
+          embeddedFigureIds.add(fig.id);
+          pushFigureById(`${item.toolCallId}:fig:${fig.id}`, turnId, fig.id, fig.label);
+        }
+        continue;
       }
 
       if (item.codeMode) {

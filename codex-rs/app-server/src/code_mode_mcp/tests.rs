@@ -357,3 +357,87 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
     );
     assert_eq!(pty.tracked_session_count().await, 0);
 }
+
+#[test]
+fn receipts_record_fs_diff_run_image_and_save_by_content_key() {
+    use super::receipts::CodeModeOp;
+    use super::receipts::CodeModeReceipt;
+    use super::receipts::ReceiptRecorder;
+    use super::receipts::receipt_key;
+    use super::receipts::record_exec_command;
+    use super::receipts::record_fs_op;
+    use super::receipts::record_view_image;
+    use super::receipts::save_receipt;
+    use super::receipts::snapshot_before_fs_op;
+
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    let fig_dir = tmp.path().join("figs");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("hello.txt"), "line1\nold\nline3\n").unwrap();
+
+    let rec = ReceiptRecorder::new();
+    record_fs_op(
+        &rec,
+        &json!({ "op": "readFile", "path": "hello.txt" }),
+        &json!({ "value": "line1\nold\nline3\n" }),
+        None,
+    );
+    let write_args = json!({
+        "op": "writeFile",
+        "path": "hello.txt",
+        "data": "line1\nnew\nline3\n",
+    });
+    let before = snapshot_before_fs_op(&write_args, &ws);
+    record_fs_op(&rec, &write_args, &json!({ "value": null }), before);
+    record_exec_command(
+        &rec,
+        &json!({ "cmd": "echo ok" }),
+        &json!({ "exit_code": 0, "output": "ok\n" }),
+    );
+    record_view_image(&rec, &json!({ "path": "shot.png" }));
+    rec.push(CodeModeOp::Figure {
+        id: "fig_deadbeef12345678".to_string(),
+        title: "Metrics".to_string(),
+    });
+
+    let code = "fs.readFile('hello.txt');";
+    let output = "Wall time: 0.0100 seconds\nScript completed";
+    let key = save_receipt(&fig_dir, code, output, rec.take_ops()).unwrap();
+    assert_eq!(key, receipt_key(code, output));
+
+    let raw =
+        std::fs::read_to_string(fig_dir.join("receipts").join(format!("{key}.json"))).unwrap();
+    let saved: CodeModeReceipt = serde_json::from_str(&raw).unwrap();
+    assert_eq!(saved.version, 1);
+    assert_eq!(saved.ops.len(), 5);
+    assert!(matches!(&saved.ops[0], CodeModeOp::Read { path } if path == "hello.txt"));
+    match &saved.ops[1] {
+        CodeModeOp::Edit {
+            path,
+            op,
+            diff,
+            added,
+            removed,
+            ..
+        } => {
+            assert_eq!(path, "hello.txt");
+            assert_eq!(op, "update");
+            assert_eq!(*added, 1);
+            assert_eq!(*removed, 1);
+            let d = diff.as_deref().unwrap();
+            assert!(d.contains("-old\n+new\n"), "diff={d}");
+        }
+        other => panic!("expected Edit op, got {other:?}"),
+    }
+    assert!(matches!(
+        &saved.ops[2],
+        CodeModeOp::Run {
+            command,
+            exit_code: Some(0),
+            ..
+        } if command == "echo ok"
+    ));
+    assert!(matches!(&saved.ops[3], CodeModeOp::Image { path } if path == "shot.png"));
+    assert!(matches!(&saved.ops[4], CodeModeOp::Figure { id, .. } if id == "fig_deadbeef12345678"));
+}
