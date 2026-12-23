@@ -99,7 +99,7 @@
     if (denom <= 0) {
       return Array.from({ length: totalCells }, () => ({ id: "freeSpace", label: "Free space" }));
     }
-    const counts = new Array<number>(cats.length).fill(0);
+    const counts = Array.from({ length: cats.length }, () => 0);
     const rems = cats.map((c, idx) => {
       if (c.tokens <= 0) return { idx, rem: -1 };
       const exact = (c.tokens * totalCells) / denom;
