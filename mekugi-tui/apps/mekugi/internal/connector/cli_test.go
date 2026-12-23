@@ -43,7 +43,7 @@ func TestConnectorCLI(t *testing.T) {
 	defer cancel()
 	diagnostics, done := make(diagnosticLines, 8), make(chan int, 1)
 	go func() {
-		done <- launch.RunConnector(ctx, []string{"--listen", "127.0.0.1:0", "--socket", socket, "--origin", "https://one.example", "--origin", "https://two.example"}, diagnostics)
+		done <- launch.RunConnector(ctx, []string{"--listen", "127.0.0.1:0", "--socket", socket, "--acp-agy=false", "--origin", "https://one.example", "--origin", "https://two.example"}, diagnostics)
 	}()
 	next := func() string {
 		t.Helper()

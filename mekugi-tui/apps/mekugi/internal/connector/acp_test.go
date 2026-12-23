@@ -347,6 +347,7 @@ func TestConnectorCLIWithACPConfigFlag(t *testing.T) {
 		done <- launch.RunConnector(ctx, []string{
 			"--listen", "127.0.0.1:0",
 			"--socket", socket,
+			"--acp-agy=false",
 			"--acp-config", cfgPath,
 			"--acp-figure-dir", figDir,
 		}, diagnostics)

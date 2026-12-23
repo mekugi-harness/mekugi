@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,7 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	socket := flags.String("socket", "", "private app-server control socket")
 	tokenFile := flags.String("token-file", "", "private persistent bearer token file")
 	acpConfigPath := flags.String("acp-config", "", "JSON configuration file for ACP bridge agents")
-	acpAgy := flags.Bool("acp-agy", false, "enable default Antigravity (agy acp --process-per-session) agent")
+	acpAgy := flags.Bool("acp-agy", true, "enable default Antigravity (agy acp --process-per-session) agent when agy is on PATH (pass --acp-agy=false to disable)")
 	acpMCPURL := flags.String("acp-mcp-url", "", "optional override HTTP URL for an external mekugi-mcp server (defaults to built-in mekugi-app-server Code Mode MCP)")
 	acpMCPTokenFile := flags.String("acp-mcp-token-file", "", "optional bearer token file for --acp-mcp-url")
 	acpFigureDir := flags.String("acp-figure-dir", "", "override local figures directory for /api/acp/figures/")
@@ -59,7 +60,14 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 		*tokenFile = filepath.Join(filepath.Dir(*socket), "connector", "token")
 	}
 
-	acpBridge, err := buildACPBridge(*acpConfigPath, *acpAgy, *acpMCPURL, *acpMCPTokenFile, *acpFigureDir)
+	acpAgyExplicit := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "acp-agy" {
+			acpAgyExplicit = true
+		}
+	})
+
+	acpBridge, err := buildACPBridge(*acpConfigPath, *acpAgy, acpAgyExplicit, *acpMCPURL, *acpMCPTokenFile, *acpFigureDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi connector:", err)
 		return 1
@@ -114,7 +122,14 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 }
 
-func buildACPBridge(configPath string, enableAgy bool, mcpURL, mcpTokenFile, figureDir string) (*acpbridge.Bridge, error) {
+var lookPath = exec.LookPath
+
+func buildACPBridge(configPath string, enableAgy bool, explicitAgy bool, mcpURL, mcpTokenFile, figureDir string) (*acpbridge.Bridge, error) {
+	if enableAgy && !explicitAgy {
+		if _, err := lookPath("agy"); err != nil {
+			enableAgy = false
+		}
+	}
 	if configPath == "" && !enableAgy {
 		return nil, nil
 	}
