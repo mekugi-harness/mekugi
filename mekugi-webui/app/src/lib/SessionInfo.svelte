@@ -13,6 +13,8 @@
     machine,
     visible,
     alert = false,
+    skipDiagnostics = false,
+    runtimeFlags,
     children,
   }: {
     session: Session;
@@ -21,7 +23,9 @@
     machine: Machine;
     visible: boolean;
     alert?: boolean;
-    children: Snippet;
+    skipDiagnostics?: boolean;
+    runtimeFlags?: readonly string[];
+    children?: Snippet;
   } = $props();
 
   type LaunchDiagnostics = { debugPath?: string | null; providerRequests?: number };
@@ -29,7 +33,7 @@
 
   $effect(() => {
     launch = undefined;
-    if (!visible) return;
+    if (!visible || skipDiagnostics) return;
     const signal = getAbortSignal();
     void machine
       .request<LaunchDiagnostics>("server/diagnostics", {}, { signal })
@@ -129,6 +133,16 @@
       <dd class="text-right tabular-nums">{value}</dd>
     {/each}
   </dl>
+  {#if runtimeFlags?.length}
+    <div class="mt-4 text-small">
+      <span class="text-muted">Flags</span>
+      <ul class="mt-1.5 flex flex-wrap gap-1.5">
+        {#each runtimeFlags as flag (flag)}<li>
+            <Tag mono>{flag}</Tag>
+          </li>{/each}
+      </ul>
+    </div>
+  {/if}
   {#if root?.skills?.length}
     <div class="mt-4 text-small">
       <span class="text-muted">Skills</span>
@@ -156,5 +170,5 @@
       {/if}
     </section>
   {/if}
-  {@render children()}
+  {@render children?.()}
 </div>

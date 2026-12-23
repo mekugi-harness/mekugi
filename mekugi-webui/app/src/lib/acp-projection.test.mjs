@@ -1,0 +1,970 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+const projectAcpToEntries = (projection, figures, activeTurnId) =>
+  projectAcpTranscript(projection, figures, activeTurnId).entries;
+
+import {
+  acpCatalogToModels,
+  appendAcpUserMessage,
+  applyAcpPermissionRequest,
+  applyAcpPermissionResolved,
+  applyAcpSessionUpdate,
+  buildUnifiedDiffBlock,
+  createAcpProjectionState,
+  detectCodeModeCell,
+  extractThoughtFirstLine,
+  finalizeAcpStreaming,
+  parseAcpFigureSegments,
+  projectAcpTranscript,
+  snapshotItemsToProjectedItems,
+} from "./acp-projection.ts";
+import { AcpConnector, acpSubprotocol } from "./acp-transport.ts";
+import { EMPTY_SELECTION, parseSelection, selectionHash } from "./transport.ts";
+
+const origWebSocket = globalThis.WebSocket;
+const origFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.WebSocket = origWebSocket;
+  globalThis.fetch = origFetch;
+});
+
+test("parseAcpFigureSegments extracts standalone mekugi:figure links and keeps surrounding markdown", () => {
+  const input = [
+    "Here is the benchmark comparison:",
+    "",
+    "[Figure: Build Latency](mekugi:figure/fig_abc-1234)",
+    "",
+    "And a second chart:",
+    "  [Throughput](mekugi:figure/tput_9999)  ",
+    "Done.",
+  ].join("\n");
+
+  const segments = parseAcpFigureSegments(input);
+  assert.deepEqual(segments, [
+    { kind: "markdown", text: "Here is the benchmark comparison:" },
+    { kind: "figure", id: "fig_abc-1234", label: "Figure: Build Latency" },
+    { kind: "markdown", text: "And a second chart:" },
+    { kind: "figure", id: "tput_9999", label: "Throughput" },
+    { kind: "markdown", text: "Done." },
+  ]);
+});
+
+test("parseAcpFigureSegments ignores figure links inside fenced code blocks and supports inline mekugi-figure fences", () => {
+  const figJson = JSON.stringify({
+    version: 1,
+    type: "bar",
+    title: "Latency",
+    items: [{ label: "p50", value: 12 }],
+  });
+  const input = [
+    "Example syntax:",
+    "```markdown",
+    "[Figure: Ignored](mekugi:figure/ignore_1234)",
+    "```",
+    "```mekugi-figure",
+    figJson,
+    "```",
+    '<MekugiFigure id="tag_5678" label="Memory" />',
+  ].join("\n");
+
+  const segments = parseAcpFigureSegments(input);
+  assert.equal(segments.length, 3);
+  assert.equal(segments[0].kind, "markdown");
+  assert.ok(segments[0].text.includes("ignore_1234"));
+  assert.deepEqual(segments[1], { kind: "figure", raw: figJson });
+  assert.deepEqual(segments[2], { kind: "figure", id: "tag_5678", label: "Memory" });
+});
+
+test("applyAcpSessionUpdate projects thought, tool_call, tool_call_update, plan, and streaming assistant chunks", () => {
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check test coverage and chart it");
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "Let me inspect " },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "the repository first." },
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "plan",
+    entries: [
+      { content: "Run test suite", priority: "high", status: "in_progress" },
+      { content: "Emit latency figure", status: "pending" },
+    ],
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-1",
+    title: "mekugi-devbox/exec",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: {
+      code: "const res = await sh('bun test');\nconsole.log(res.stdout);",
+      workdir: "/workspace/mekugi",
+      box: "arch-dev",
+    },
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "tc-1",
+    status: "completed",
+    rawOutput: {
+      content: [{ type: "text", text: "256 pass\n0 fail" }],
+    },
+    content: [
+      {
+        type: "diff",
+        path: "src/app.ts",
+        oldText: "const v = 1;\n",
+        newText: "const v = 2;\n",
+      },
+    ],
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "All tests pass.\n\n" },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "[Figure: Suite](mekugi:figure/suite_01)" },
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "current_mode_update",
+    currentModeId: "code",
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "config_option_update",
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "gemini-3-pro",
+        options: [{ value: "gemini-3-pro", name: "Gemini 3 Pro" }],
+      },
+    ],
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "compact", description: "Reset context" }],
+  });
+
+  assert.equal(state.items.length, 5);
+  assert.equal(state.items[0].kind, "user");
+  assert.equal(state.items[1].kind, "thought");
+  assert.equal(state.items[1].text, "Let me inspect the repository first.");
+  assert.equal(state.items[1].streaming, false);
+
+  assert.equal(state.items[2].kind, "plan");
+  assert.equal(state.items[2].entries.length, 2);
+
+  const tool = state.items[3];
+  assert.equal(tool.kind, "tool_call");
+  assert.equal(tool.status, "completed");
+  assert.ok(tool.codeMode);
+  assert.equal(tool.codeMode.mode, "exec");
+  assert.equal(tool.codeMode.box, "arch-dev");
+  assert.equal(tool.codeMode.workdir, "/workspace/mekugi");
+  assert.equal(tool.codeMode.stdout, "256 pass\n0 fail");
+  assert.equal(tool.codeMode.summary, "const res = await sh('bun test');");
+  assert.equal(tool.diffs.length, 1);
+  assert.equal(tool.diffs[0].path, "src/app.ts");
+  assert.ok(tool.diffs[0].diff.includes("-const v = 1;"));
+  assert.ok(tool.diffs[0].diff.includes("+const v = 2;"));
+
+  const assistant = state.items[4];
+  assert.equal(assistant.kind, "assistant");
+  assert.equal(assistant.streaming, true);
+  assert.deepEqual(assistant.segments, [
+    { kind: "markdown", text: "All tests pass." },
+    { kind: "figure", id: "suite_01", label: "Figure: Suite" },
+  ]);
+
+  assert.equal(state.modes?.currentModeId, "code");
+  assert.equal(state.configOptions.length, 1);
+  assert.equal(state.availableCommands[0].name, "compact");
+
+  const finalized = finalizeAcpStreaming(state);
+  assert.equal(finalized.items[4].kind, "assistant");
+  assert.equal(finalized.items[4].streaming, false);
+});
+
+test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell commands, patches, script failures, and emitted figures like Codex", () => {
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check repo and visualize");
+
+  // 1. Non-exec MCP tool call (agy capitalized envelope) -> Call mekugi-devbox:list_boxes
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-list",
+    title: "MCP Tool list_boxes",
+    kind: "execute",
+    status: "completed",
+    rawInput: { Arguments: {}, ServerName: "mekugi-devbox", ToolName: "list_boxes" },
+    rawOutput: '{"default_box":"arch-dev"}',
+  });
+
+  // 2. Pure figure.help() check -> Checked visualization capabilities
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-help",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: JSON.stringify({ code: 'text(figure.help("bar"));' }),
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.0142 seconds\nScript completed\nOutput:\nbar Ranked values",
+  });
+
+  // 3. Multi-command exec cell with template binding & wrapper -> Inspect / Search / Read + batchExit
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-cmds",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: {
+        code: [
+          'const repo = "/work/mekugi";',
+          "const run = async (cmd) => await tools.exec_command({ cmd });",
+          "await run(`git -C ${repo} status --short && rg figure src/`);",
+          'await tools.exec_command({ cmd: "cat README.md", workdir: "/work/mekugi" });',
+        ].join("\n"),
+      },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.1284 seconds\nScript completed\nOutput:\nM a.ts",
+  });
+
+  // 4. apply_patch inside exec -> Edit value row with diff counts
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-patch",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: {
+        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: src/app.ts\\n@@\\n-const a = 1;\\n+const a = 2;\\n*** End Patch");',
+      },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput: "Wall time: 0.0500 seconds\nScript completed",
+  });
+
+  // 5. Script failed -> Codex error entry with diagnostic tail
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-fail",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: { code: "fs.readText('x');" },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput:
+      "Wall time: 0.0250 seconds\nScript failed:\nTypeError: fs.readText is not a function\n    at exec_main.mjs:1:4\nOutput:\nScript error:\nTypeError: fs.readText is not a function",
+  });
+
+  // 6. Emitted figure not embedded in assistant reply -> inline figure entry fallback
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-fig",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "completed",
+    rawInput: {
+      Arguments: { code: 'figure({ type: "bar", title: "Sizes", items: [] });' },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+    rawOutput:
+      "Wall time: 0.0800 seconds\nScript completed\nOutput:\n[figure: bar]\nFigure saved. Embed it in your reply on its own line as [Figure: Sizes](mekugi:figure/fig_abc12345).",
+  });
+
+  const figJson = '{"version":1,"type":"bar","title":"Sizes","items":[{"label":"A","value":1}]}';
+  const entries = projectAcpToEntries(state, {
+    fig_abc12345: { status: "ready", raw: figJson },
+  });
+
+  const listEntry = entries.find((e) => e.itemId === "tc-list");
+  assert.equal(listEntry?.values?.[0]?.verb, "Call");
+  assert.equal(listEntry?.values?.[0]?.label, "mekugi-devbox:list_boxes");
+
+  const helpEntry = entries.find((e) => e.itemId === "tc-help");
+  assert.equal(helpEntry?.values?.[0]?.verb, "Checked");
+  assert.equal(helpEntry?.values?.[0]?.label, "visualization capabilities");
+  assert.equal(helpEntry?.values?.[0]?.duration, 14);
+
+  const cmdsEntry = entries.find((e) => e.itemId === "tc-cmds");
+  assert.equal(cmdsEntry?.values?.length, 4);
+  assert.equal(cmdsEntry?.values?.[0]?.verb, "Inspect");
+  assert.equal(cmdsEntry?.values?.[0]?.code, "git -C /work/mekugi status --short");
+  assert.equal(cmdsEntry?.values?.[1]?.verb, "Search");
+  assert.deepEqual(cmdsEntry?.values?.[1]?.search, { query: "figure", targets: ["src/"] });
+  assert.equal(cmdsEntry?.values?.[2]?.verb, "Read");
+  assert.deepEqual(cmdsEntry?.values?.[2]?.reads, [{ path: "README.md" }]);
+  assert.equal(cmdsEntry?.values?.[3]?.batchExit, true);
+  assert.equal(cmdsEntry?.values?.[3]?.duration, 128);
+
+  const patchEntry = entries.find((e) => e.itemId === "tc-patch");
+  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
+  assert.equal(patchEntry?.values?.[0]?.path, "src/app.ts");
+  assert.equal(patchEntry?.values?.[0]?.label, "+1 −1");
+
+  const failEntry = entries.find((e) => e.itemId === "tc-fail");
+  assert.equal(failEntry?.kind, "error");
+  assert.equal(failEntry?.values?.[0]?.verb, "Error");
+  assert.equal(failEntry?.values?.[0]?.label, "exec script failed");
+  assert.ok(failEntry?.values?.[0]?.tail?.some((l) => l.includes("fs.readText")));
+
+  const figExecEntry = entries.find((e) => e.itemId === "tc-fig");
+  assert.equal(figExecEntry?.values?.[0]?.verb, "Run JavaScript");
+  assert.equal(figExecEntry?.values?.[0]?.label, undefined);
+  assert.equal(figExecEntry?.values?.[0]?.tail, undefined);
+  const inlineFig = entries.find((e) => e.kind === "figure");
+  assert.equal(inlineFig?.text, figJson);
+});
+
+test("projectAcpToEntries guards against false figure extraction, third-party exec tools, truncated script errors, and commented calls", () => {
+  let state = createAcpProjectionState();
+
+  // 1) Third-party MCP tool named `exec` without `code` must stay `Call docker:exec`, not Code Mode.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-docker",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "docker",
+      ToolName: "exec",
+      Arguments: { container: "web", command: ["ls"] },
+    },
+    rawOutput: "index.html",
+  });
+
+  // 2) Arbitrary stdout mentioning `[Figure: ...](mekugi:figure/...)` must NOT emit inline figure cards.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-cat-fig",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: { code: 'await tools.exec_command({ cmd: "cat notes.md" });' },
+    },
+    rawOutput:
+      "Wall time: 0.02 seconds\nScript completed\nOutput:\nExample link: [Figure: Demo](mekugi:figure/fig_fake99)",
+  });
+
+  // 3) scriptFailed preserves errorText even when stdout has >12 lines.
+  const longOut = Array.from({ length: 20 }, (_, i) => `log line ${i + 1}`).join("\n");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-long-fail",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: { code: "throw new Error('boom');" },
+    },
+    rawOutput: `Wall time: 0.05 seconds\nScript failed:\nReferenceError: boom is not defined\n  at exec_main.mjs:1:1\nOutput:\n${longOut}`,
+  });
+
+  // 4) Commented-out and quoted tool calls are ignored, `$run` wrappers work, and diff duplicates are suppressed.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-comments",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          '// await tools.exec_command({ cmd: "rm -rf /" });',
+          'const hint = "tools.apply_patch(\\"*** Delete File: nope.ts\\")";',
+          "const $run = async (cmd) => await tools.exec_command({ cmd });",
+          'await $run("git status");',
+        ].join("\n"),
+      },
+    },
+    rawOutput: "Wall time: 0.03 seconds\nScript completed\nOutput:\nclean",
+  });
+
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-dedup-patch",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+      Arguments: {
+        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: a.ts\\n@@\\n-old\\n+new\\n*** End Patch");',
+      },
+    },
+    content: [{ type: "diff", path: "a.ts", oldText: "old", newText: "new" }],
+    rawOutput: "Wall time: 0.02 seconds\nScript completed",
+  });
+
+  const entries = projectAcpToEntries(state, {
+    fig_fake99: { status: "ready", raw: '{"version":1,"type":"bar","title":"Fake","items":[]}' },
+  });
+
+  const dockerEntry = entries.find((e) => e.itemId === "tc-docker");
+  assert.equal(dockerEntry?.values?.[0]?.verb, "Call");
+  assert.equal(dockerEntry?.values?.[0]?.label, "docker:exec");
+
+  assert.equal(
+    entries.some((e) => e.kind === "figure"),
+    false,
+  );
+
+  const failEntry = entries.find((e) => e.itemId === "tc-long-fail");
+  assert.equal(failEntry?.kind, "error");
+  assert.equal(failEntry?.values?.[0]?.tail?.[0], "ReferenceError: boom is not defined");
+
+  const commentsEntry = entries.find((e) => e.itemId === "tc-comments");
+  assert.equal(commentsEntry?.values?.length, 1);
+  assert.equal(commentsEntry?.values?.[0]?.verb, "Inspect");
+  assert.equal(commentsEntry?.values?.[0]?.code, "git status");
+
+  const patchEntry = entries.find((e) => e.itemId === "tc-dedup-patch");
+  assert.equal(patchEntry?.values?.length, 1);
+  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
+  assert.equal(patchEntry?.values?.[0]?.path, "a.ts");
+});
+
+test("projectAcpToEntries classifies piped inspection commands, fs calls, and builtin tools for Codex hierarchy and suppresses unmatched JSON tails", async () => {
+  const { groupTools, activitySummary } = await import("./tool-activity.ts");
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Inspect repo");
+
+  // Piped inspection commands with 2>/dev/null, 2>&1, | head, | sed, and echo --- delimiters.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-piped",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-code-mode",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          "await tools.exec_command({ cmd: \"rg -n 'figure' src/ 2>/dev/null | head -n 40 && echo --- && ls -la figures 2>&1 | head -n 10 && echo --- && cat globals.rs | sed -n 35,70p\" });",
+        ].join("\n"),
+      },
+    },
+    rawOutput: "Wall time: 0.04 seconds\nScript completed\nOutput:\nline1\nline2",
+  });
+
+  // Mixed fs + shell cell printing single-line JSON summary must extract fs Edit and NOT pop open unmatched JSON tail.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-mixed",
+    title: "MCP Tool exec",
+    status: "completed",
+    rawInput: {
+      ServerName: "mekugi-code-mode",
+      ToolName: "exec",
+      Arguments: {
+        code: [
+          'await fs.writeFile("/tmp/a.txt", "hello");',
+          'await utils.replaceFile("/tmp/a.txt", "hello", "mekugi");',
+          'const sh = await tools.exec_command({ cmd: "uname -sr" });',
+          'text(JSON.stringify({ afterReplace: "mekugi", sh }));',
+        ].join("\n"),
+      },
+    },
+    rawOutput:
+      'Wall time: 0.08 seconds\nScript completed\nOutput:\n{"afterReplace":"mekugi","sh":{"output":"Linux"}}',
+  });
+
+  // Builtin ACP read + execute tools map to Codex Read + Inspect and collapse via groupTools.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-builtin-read",
+    title: "File docs/adr/0004.md",
+    kind: "read",
+    status: "completed",
+    rawOutput: "line1\nline2\nline3",
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-builtin-exec",
+    title: "git status -sb",
+    kind: "execute",
+    status: "completed",
+    rawOutput: "## feat/webui-acp",
+  });
+
+  const entries = projectAcpToEntries(state, {});
+
+  const piped = entries.find((e) => e.itemId === "tc-piped");
+  assert.deepEqual(
+    piped?.values?.map((v) => v.verb),
+    ["Search", "List", "Read", "Ran"],
+  );
+  assert.equal(piped?.values?.[3]?.batchExit, true);
+  assert.equal(piped?.values?.[3]?.tail, undefined);
+
+  const mixed = entries.find((e) => e.itemId === "tc-mixed");
+  assert.deepEqual(
+    mixed?.values?.map((v) => v.verb),
+    ["Edit", "Edit", "Inspect", "Ran"],
+  );
+  assert.equal(mixed?.values?.[3]?.tail, undefined);
+
+  const builtinRead = entries.find((e) => e.itemId === "tc-builtin-read");
+  assert.equal(builtinRead?.values?.[0]?.verb, "Read");
+  assert.deepEqual(builtinRead?.values?.[0]?.reads, [{ path: "docs/adr/0004.md" }]);
+  assert.equal(builtinRead?.values?.[0]?.exitCode, 0);
+
+  const builtinExec = entries.find((e) => e.itemId === "tc-builtin-exec");
+  assert.equal(builtinExec?.values?.[0]?.verb, "Inspect");
+  assert.equal(builtinExec?.values?.[0]?.exitCode, 0);
+
+  const rows = [builtinRead, builtinExec].map((entry, idx) => ({ entry, id: `r-${idx}` }));
+  const { grouped } = groupTools(rows, ["", ""], "auto", (e) => e);
+  assert.equal(grouped.length, 1);
+  assert.equal(activitySummary(grouped[0].activity), "1 read step · 1 inspection step");
+});
+
+test("projectAcpToEntries projects thoughts with first-line label, figures, code mode, and streaming finals", () => {
+  assert.equal(
+    extractThoughtFirstLine("\n  **Inspecting bridge**\nMore detail"),
+    "Inspecting bridge",
+  );
+
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check latency");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "First line summary\nSecond line details" },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_message_chunk",
+    content: {
+      type: "text",
+      text: "Done.\n\n[Figure: Latency](mekugi:figure/fig_1)\n\nStreaming tail...",
+    },
+  });
+
+  const entries = projectAcpToEntries(
+    state,
+    { fig_1: { status: "ready", raw: '{"version":1,"type":"bar","title":"Latency","items":[]}' } },
+    "turn-1",
+  );
+  const reasoning = entries.find((e) => e.kind === "reasoning");
+  assert.ok(reasoning);
+  assert.equal(reasoning.values?.[0]?.label, "First line summary");
+  const figureEntry = entries.find((e) => e.kind === "figure");
+  assert.ok(figureEntry);
+  assert.ok(figureEntry.text?.includes('"title":"Latency"'));
+  const finalEntry = entries.findLast((e) => e.kind === "final");
+  assert.ok(finalEntry);
+  assert.equal(finalEntry.running, true);
+});
+
+test("acpCatalogToModels extracts structured models, efforts, and modes from configOptions", () => {
+  const view = acpCatalogToModels({
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "gemini-4-carbon",
+        options: [
+          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        currentValue: "high",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        currentValue: "default",
+        options: [{ value: "default", name: "Default" }],
+      },
+    ],
+  });
+  assert.equal(view.models.length, 2);
+  assert.equal(view.currentModel, "gemini-4-carbon");
+  assert.equal(view.currentEffort, "high");
+  assert.equal(view.modes.length, 1);
+  assert.equal(view.models[0].supportedReasoningEfforts?.length, 2);
+});
+
+test("detectCodeModeCell distinguishes Code Mode exec/wait calls from generic tools", () => {
+  const execCell = detectCodeModeCell(
+    "exec",
+    "execute",
+    { code: "// comment\nawait fs.readFile('a.txt')" },
+    { stdout: "hello", stderr: "", exitCode: 0 },
+  );
+  assert.ok(execCell);
+  assert.equal(execCell.mode, "exec");
+  assert.equal(execCell.summary, "await fs.readFile('a.txt')");
+  assert.equal(execCell.stdout, "hello");
+  assert.equal(execCell.exitCode, 0);
+
+  const waitCell = detectCodeModeCell(
+    "mekugi-devbox/wait",
+    "other",
+    { job_id: "job-42" },
+    "completed",
+  );
+  assert.ok(waitCell);
+  assert.equal(waitCell.mode, "wait");
+  assert.equal(waitCell.summary, "wait(job-42)");
+
+  const generic = detectCodeModeCell("read_file", "read", { path: "README.md" }, "contents");
+  assert.equal(generic, undefined);
+});
+
+test("buildUnifiedDiffBlock formats created and modified files", () => {
+  const created = buildUnifiedDiffBlock("new.ts", null, "export const a = 1;");
+  assert.equal(created.beforePath, undefined);
+  assert.equal(created.afterPath, "new.ts");
+  assert.ok(created.diff.includes("+export const a = 1;"));
+
+  const modified = buildUnifiedDiffBlock("a.ts", "line1\nold\nline3", "line1\nnew\nline3");
+  assert.equal(modified.beforePath, "a.ts");
+  assert.ok(modified.diff.includes("-old"));
+  assert.ok(modified.diff.includes("+new"));
+});
+
+test("permission state helpers deduplicate requests and resolve cleanly", () => {
+  let state = createAcpProjectionState();
+  const req = {
+    requestId: "perm-1",
+    agentId: "agy",
+    sessionId: "sess-1",
+    params: {
+      sessionId: "sess-1",
+      toolCall: { toolCallId: "tc-9", title: "mekugi-devbox/exec", kind: "execute" },
+      options: [
+        { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+      ],
+    },
+  };
+
+  state = applyAcpPermissionRequest(state, req);
+  state = applyAcpPermissionRequest(state, req);
+  assert.equal(state.pendingPermissions.length, 1);
+
+  state = applyAcpPermissionResolved(state, "perm-1");
+  assert.equal(state.pendingPermissions.length, 0);
+});
+
+test("ACP hash routes round-trip session and new composer URLs without affecting native routes", () => {
+  assert.equal(EMPTY_SELECTION.newAcp, false);
+  const sessionHash = selectionHash({
+    machine: "arch-dev",
+    acpAgent: "agy",
+    acpSession: "sess_123",
+  });
+  assert.equal(sessionHash, "#machine=arch-dev&acp=agy&session=sess_123");
+  assert.deepEqual(parseSelection(sessionHash), {
+    machine: "arch-dev",
+    newThread: false,
+    session: undefined,
+    agent: undefined,
+    acpAgent: "agy",
+    acpSession: "sess_123",
+  });
+
+  const newHash = selectionHash({
+    machine: "arch-dev",
+    acpAgent: "agy",
+    newAcp: true,
+  });
+  assert.equal(newHash, "#machine=arch-dev&acp=agy&new=1");
+  assert.deepEqual(parseSelection(newHash), {
+    machine: "arch-dev",
+    newThread: false,
+    session: undefined,
+    agent: undefined,
+    acpAgent: "agy",
+    newAcp: true,
+  });
+});
+
+test("AcpConnector sends initialize with token, marks unsupported silently on 404 close, and fetches figures with Bearer auth", async () => {
+  const sent = [];
+  let requestedProtocol;
+  let requestedUrl;
+
+  class FakeAcpSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 0;
+    protocol = acpSubprotocol;
+    constructor(url, protocol) {
+      super();
+      requestedUrl = String(url);
+      requestedProtocol = protocol;
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.dispatchEvent(new Event("open"));
+      });
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      sent.push(msg);
+      if (msg.method === "initialize") {
+        queueMicrotask(() => {
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: JSON.stringify({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  protocolVersion: "1",
+                  agents: [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }],
+                },
+              }),
+            }),
+          );
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event("close"));
+    }
+  }
+
+  globalThis.WebSocket = FakeAcpSocket;
+  const conn = new AcpConnector("https://box.example", "tok-secret");
+  const states = [];
+  const opened = new Promise((resolve) => {
+    conn.connect(
+      (state) => states.push(state),
+      (info) => resolve(info),
+    );
+  });
+  const init = await opened;
+  assert.equal(requestedUrl, "wss://box.example/api/acp");
+  assert.equal(requestedProtocol, "mekugi.acp.v1");
+  assert.equal(sent[0].method, "initialize");
+  assert.equal(sent[0].params.token, "tok-secret");
+  assert.equal(init.agents[0].id, "agy");
+  assert.ok(states.includes("open"));
+
+  let fetchAuth;
+  let fetchUrl;
+  globalThis.fetch = async (url, initOpts) => {
+    fetchUrl = String(url);
+    fetchAuth = initOpts.headers.Authorization;
+    return new Response('{"version":1,"type":"bar","title":"T","items":[]}', { status: 200 });
+  };
+  const fig = await conn.fetchFigure("fig_1234");
+  assert.equal(fetchUrl, "https://box.example/api/acp/figures/fig_1234");
+  assert.equal(fetchAuth, "Bearer tok-secret");
+  assert.ok(fig.includes('"type":"bar"'));
+  conn.close();
+
+  // Verify silent unsupported state when WebSocket closes before opening (HTTP 404).
+  class Failing404Socket extends EventTarget {
+    static OPEN = 1;
+    readyState = 0;
+    protocol = "";
+    constructor() {
+      super();
+      queueMicrotask(() => {
+        this.readyState = 3;
+        this.dispatchEvent(new Event("close"));
+      });
+    }
+    close() {}
+  }
+  globalThis.WebSocket = Failing404Socket;
+  const unsupportedConn = new AcpConnector("https://legacy.example", "tok");
+  const finalState = await new Promise((resolve) => {
+    unsupportedConn.connect((state) => {
+      if (state === "unsupported") resolve(state);
+    });
+  });
+  assert.equal(finalState, "unsupported");
+  unsupportedConn.close();
+});
+
+test("projectAcpTranscript projects send_message_to_user_async and request_user_input_async with settlement", () => {
+  const frozenPreview = JSON.stringify({
+    version: 1,
+    type: "status",
+    title: "Linux",
+    items: [{ label: "amd64", state: "passed" }],
+  });
+
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Deploy build");
+
+  // Mid-turn async update via send_message_to_user_async.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-msg-1",
+    title: "MCP Tool send_message_to_user_async",
+    status: "completed",
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "send_message_to_user_async",
+      args: { message: "Builds passed; ready for target choice." },
+    },
+    rawOutput: { content: [{ type: "text", text: '{"accepted":true}' }] },
+  });
+
+  // Async question with preview_figure via request_user_input_async.
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-ask-1",
+    title: "MCP Tool request_user_input_async",
+    status: "completed",
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "request_user_input_async",
+      args: {
+        questions: [
+          {
+            header: "Target",
+            question: "Which target should we deploy?",
+            options: [
+              { label: "Linux", recommended: true },
+              { label: "macOS", preview: "arm64 bundle" },
+            ],
+          },
+        ],
+      },
+    },
+    rawOutput: {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ids: ["q1"],
+            preview_figures: { "q1:0": frozenPreview },
+          }),
+        },
+      ],
+    },
+  });
+
+  const beforeAnswer = projectAcpTranscript(state, new Map(), undefined, "sess-1");
+  const msgEntry = beforeAnswer.entries.find((e) => e.kind === "final");
+  assert.equal(msgEntry?.text, "Builds passed; ready for target choice.");
+  const askEntry = beforeAnswer.entries.find((e) => e.kind === "question");
+  assert.equal(askEntry?.values?.[0]?.verb, "Ask");
+  assert.equal(beforeAnswer.questions.length, 1);
+  assert.equal(beforeAnswer.questions[0].questions[0].id, "q1");
+  assert.deepEqual(beforeAnswer.questions[0].questions[0].options?.[0]?.preview, {
+    kind: "figure",
+    figure: frozenPreview,
+  });
+  assert.deepEqual(beforeAnswer.questions[0].questions[0].options?.[1]?.preview, {
+    kind: "text",
+    text: "arm64 bundle",
+  });
+
+  // Answering via <question_answers> settles the prompt and renders a question_reply entry.
+  state = appendAcpUserMessage(
+    state,
+    '<question_answers>[{"id":"q1","choice":1,"note":"ship now"}]</question_answers>',
+  );
+  const afterAnswer = projectAcpTranscript(state, new Map(), undefined, "sess-1");
+  assert.equal(afterAnswer.questions.length, 0);
+  const replyEntry = afterAnswer.entries.find((e) => e.kind === "question_reply");
+  assert.ok(replyEntry);
+  assert.ok(replyEntry.text?.includes("Linux: ship now"));
+});
+
+test("snapshotItemsToProjectedItems projects structured mekugiOps without AST guessing", () => {
+  const items = snapshotItemsToProjectedItems([
+    {
+      kind: "user",
+      id: "u-0",
+      text: "Check and edit hello.txt",
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-1",
+      toolCallId: "tc-1",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// unparseable or dynamic code" },
+      },
+      rawOutput: "Wall time: 0.01s\nScript completed",
+      mekugiOps: [
+        { kind: "read", path: "hello.txt" },
+        {
+          kind: "edit",
+          path: "hello.txt",
+          op: "update",
+          diff: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+          added: 1,
+          removed: 1,
+        },
+        { kind: "run", command: "echo ok", exitCode: 0, output: "ok\n" },
+        { kind: "figure", id: "fig_deadbeef12345678", title: "Metrics" },
+      ],
+    },
+  ]);
+
+  const proj = {
+    ...createAcpProjectionState(),
+    items,
+    seq: items.length,
+  };
+  const figs = new Map([
+    [
+      "fig_deadbeef12345678",
+      { status: "ready", raw: '{"version":1,"type":"metrics","title":"Metrics","items":[]}' },
+    ],
+  ]);
+  const res = projectAcpTranscript(proj, figs, undefined, "sess-1");
+  const toolEntry = res.entries.find((e) => e.kind === "tool");
+  assert.ok(toolEntry);
+  assert.equal(toolEntry.values?.length, 3);
+  assert.equal(toolEntry.values?.[0]?.verb, "Read");
+  assert.equal(toolEntry.values?.[1]?.verb, "Edit");
+  assert.equal(toolEntry.values?.[1]?.kind, "op");
+  assert.equal(toolEntry.values?.[1]?.label, "+1 −1");
+  assert.equal(toolEntry.values?.[2]?.verb, "Ran");
+  assert.equal(toolEntry.values?.[2]?.kind, "op");
+  assert.equal(toolEntry.values?.[2]?.exitCode, 0);
+  const figEntry = res.entries.find((e) => e.kind === "figure");
+  assert.ok(figEntry);
+});

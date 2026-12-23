@@ -143,7 +143,7 @@ type QuestionDraft = {
   accepted: boolean;
 };
 
-type QuestionAnswer = {
+export type QuestionAnswer = {
   question: string;
   choice?: number;
   text?: string;

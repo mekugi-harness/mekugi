@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type { Stream } from "./stream.svelte";
   import type { Machine } from "./hub.svelte";
   import { duration, statusText } from "./format";
@@ -9,7 +10,8 @@
     machine,
     now,
     asking,
-  }: { stream: Stream; machine: Machine; now: number; asking: boolean } = $props();
+  }: { stream: Stream | AcpStreamAdapter; machine: Machine; now: number; asking: boolean } =
+    $props();
 
   const agent = $derived(
     stream.roster.agents.find((a) => a.thread === stream.threadId) ?? stream.byName.get("/root"),

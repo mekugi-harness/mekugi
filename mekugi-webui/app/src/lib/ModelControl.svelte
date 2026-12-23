@@ -15,6 +15,7 @@
   import Star from "@lucide/svelte/icons/star";
   import type { Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import AgyMark from "./AgyMark.svelte";
   import Mark from "./Mark.svelte";
   import Button from "./ui/Button.svelte";
   import * as Dialog from "./ui/dialog";
@@ -210,8 +211,12 @@
   });
 </script>
 
-{#snippet providerIcon(_kind: "mekugi" | "agy", size = 15)}
-  <Mark {size} />
+{#snippet providerIcon(kind: "mekugi" | "agy", size = 15)}
+  {#if kind === "agy"}
+    <AgyMark {size} kind="agy" />
+  {:else}
+    <Mark {size} />
+  {/if}
 {/snippet}
 
 {#snippet currentSettings()}

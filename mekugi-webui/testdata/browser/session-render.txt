@@ -275,8 +275,8 @@ Desktop, light, 1280×900
   Prompts: 6px apart; progress to inspection: 8px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
 Desktop, dark, 1280×900
   Sidebar: docked
@@ -284,8 +284,8 @@ Desktop, dark, 1280×900
   Prompts: 6px apart; progress to inspection: 8px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
 
 Tablet, light, 820×900
   Sidebar: closed drawer
@@ -293,8 +293,8 @@ Tablet, light, 820×900
   Prompts: 6px apart; progress to inspection: 8px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
 Tablet, dark, 820×900
   Sidebar: closed drawer
@@ -302,8 +302,8 @@ Tablet, dark, 820×900
   Prompts: 6px apart; progress to inspection: 8px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
 
 Phone, light, 390×844
   Sidebar: closed drawer
@@ -311,8 +311,8 @@ Phone, light, 390×844
   Prompts: 6px apart; progress to inspection: 12px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(255, 255, 255) / rgb(25, 25, 30)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
 Phone, dark, 390×844
   Sidebar: closed drawer
@@ -320,5 +320,5 @@ Phone, dark, 390×844
   Prompts: 6px apart; progress to inspection: 12px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; footer reachable
-  Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(26, 26, 29) / rgb(242, 242, 244)
+  Features columns: 161 / 64 / 97px
+  Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)

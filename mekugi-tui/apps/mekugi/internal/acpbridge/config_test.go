@@ -1,0 +1,83 @@
+package acpbridge
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestResolveContextWindow(t *testing.T) {
+	t.Setenv(agyAutoCompactOverrideEnv, "")
+	if tokens, pct := ResolveContextWindow(); tokens != defaultAgyAutoCompactTokens || pct != 0 {
+		t.Fatalf("default fallback: got (%d, %v), want (%d, 0)", tokens, pct, defaultAgyAutoCompactTokens)
+	}
+
+	t.Setenv(agyAutoCompactOverrideEnv, "200K")
+	if tokens, pct := ResolveContextWindow(); tokens != 200000 || pct != 0 {
+		t.Fatalf("from AGY_CLI_AUTO_COMPACT_OVERRIDE=200K: got (%d, %v), want (200000, 0)", tokens, pct)
+	}
+
+	t.Setenv(agyAutoCompactOverrideEnv, "0.5M")
+	if tokens, pct := ResolveContextWindow(); tokens != 500000 || pct != 0 {
+		t.Fatalf("from AGY_CLI_AUTO_COMPACT_OVERRIDE=0.5M: got (%d, %v), want (500000, 0)", tokens, pct)
+	}
+
+	t.Setenv(agyAutoCompactOverrideEnv, "25%")
+	if tokens, pct := ResolveContextWindow(); tokens != 0 || pct != 25 {
+		t.Fatalf("from AGY_CLI_AUTO_COMPACT_OVERRIDE=25%%: got (%d, %v), want (0, 25)", tokens, pct)
+	}
+}
+
+func TestAgyAdapterContextWindowAndFlags(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(agyAutoCompactOverrideEnv, "")
+
+	dataDir := filepath.Join(fakeHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dataDir, "settings.json"),
+		[]byte(`{"toolPermission":"always-proceed","agentMode":""}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := AgentConfig{
+		ID:            "agy",
+		Kind:          "agy",
+		Args:          []string{"acp", "--agent", "mekugi"},
+		ContextWindow: 350000,
+	}
+	adapter := agyAdapter{}
+
+	// New session started by bridge uses 350k fallback when used <= 350k.
+	if w := adapter.ResolveSessionContextWindow(cfg, "gemini-4-neon-high", 1_000_000, 120_000, true); w != 350_000 {
+		t.Fatalf("bridge-started window=%d, want 350000", w)
+	}
+	// Already-running external session shows actual 1M model window (never clamped to 350k).
+	if w := adapter.ResolveSessionContextWindow(cfg, "gemini-4-neon-high", 1_000_000, 340_000, false); w != 1_000_000 {
+		t.Fatalf("external session window=%d, want 1000000", w)
+	}
+	// Even if used > 350k on a bridge session, never return window < used (>100%).
+	if w := adapter.ResolveSessionContextWindow(cfg, "gemini-4-neon-high", 1_000_000, 400_000, true); w != 1_000_000 {
+		t.Fatalf("over-cap window=%d, want 1000000", w)
+	}
+
+	modes := []byte(`{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits"}]}`)
+	opts := []byte(`[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default","description":"Ask before edits"}]}]`)
+	recModes, recOpts, flags := adapter.ReconcileSessionState(cfg, modes, opts, true, 350_000)
+	if !strings.Contains(string(recModes), "Always proceed") {
+		t.Fatalf("expected reconciled modes to reflect Always proceed, got %s", recModes)
+	}
+	if !strings.Contains(string(recOpts), "Always proceed") {
+		t.Fatalf("expected reconciled configOptions to reflect Always proceed, got %s", recOpts)
+	}
+	wantFlags := "toolPermission=always-proceed --agent=mekugi autoCompact=350k"
+	if got := strings.Join(flags, " "); got != wantFlags {
+		t.Fatalf("flags=%q, want %q", got, wantFlags)
+	}
+}

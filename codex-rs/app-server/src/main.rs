@@ -4,9 +4,12 @@ use clap::Parser;
 use codex_app_server::AppServerCodeModeHostArgs;
 use codex_app_server::AppServerRuntimeOptions;
 use codex_app_server::AppServerTransport;
+use codex_app_server::CODE_MODE_MCP_TOKEN_ENV;
+use codex_app_server::CodeModeMcpConfig;
 use codex_app_server::PluginMcpLaunchArgs;
 #[cfg(debug_assertions)]
 use codex_app_server::PluginStartupTasks;
+use codex_app_server::run_code_mode_mcp;
 use codex_app_server::run_main_with_transport_options;
 use codex_arg0::Arg0DispatchPaths;
 use codex_arg0::arg0_dispatch_or_else;
@@ -92,6 +95,28 @@ struct AppServerArgs {
 
     #[command(flatten)]
     plugin_mcp_launch: PluginMcpLaunchArgs,
+
+    /// Run a localhost Streamable HTTP MCP server exposing Mekugi Code Mode
+    /// (`exec`, `wait`, `fs`, `utils`, `figure`) backed by sibling `codex-code-mode-host`.
+    #[arg(long = "code-mode-mcp", hide = true)]
+    code_mode_mcp: bool,
+
+    /// Bind address for `--code-mode-mcp` (defaults to `127.0.0.1:0`).
+    #[arg(
+        long = "code-mode-mcp-listen",
+        value_name = "ADDR",
+        default_value = "127.0.0.1:0",
+        hide = true
+    )]
+    code_mode_mcp_listen: String,
+
+    /// Directory where `--code-mode-mcp` persists emitted `figure(spec)` JSON files.
+    #[arg(long = "code-mode-mcp-figure-dir", value_name = "DIR", hide = true)]
+    code_mode_mcp_figure_dir: Option<PathBuf>,
+
+    /// Default workspace directory for `--code-mode-mcp` calls.
+    #[arg(long = "code-mode-mcp-workdir", value_name = "DIR", hide = true)]
+    code_mode_mcp_workdir: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -110,7 +135,38 @@ fn main() -> anyhow::Result<()> {
             remote_control,
             managed_daemon,
             plugin_mcp_launch,
+            code_mode_mcp,
+            code_mode_mcp_listen,
+            code_mode_mcp_figure_dir,
+            code_mode_mcp_workdir,
         } = AppServerArgs::parse();
+        if code_mode_mcp {
+            let default_workdir = code_mode_mcp_workdir
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("/tmp"));
+            let figure_dir = code_mode_mcp_figure_dir.unwrap_or_else(|| {
+                std::env::var_os("XDG_STATE_HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state"))
+                    })
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("mekugi")
+                    .join("acp-figures")
+            });
+            let token = std::env::var(CODE_MODE_MCP_TOKEN_ENV)
+                .ok()
+                .filter(|v| !v.is_empty());
+            return run_code_mode_mcp(CodeModeMcpConfig {
+                listen: code_mode_mcp_listen,
+                figure_dir,
+                default_workdir,
+                token,
+                host_program: None,
+            })
+            .await;
+        }
         let loader_overrides = if disable_managed_config_from_debug_env() {
             LoaderOverrides::without_managed_config_for_tests()
         } else {

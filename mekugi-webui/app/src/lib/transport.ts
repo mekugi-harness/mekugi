@@ -712,11 +712,33 @@ export interface Selection {
   newThread?: boolean;
   session?: string;
   agent?: string;
+  acpAgent?: string;
+  acpSession?: string;
+  newAcp?: boolean;
 }
+
+export const EMPTY_SELECTION: Selection = {
+  allMachines: undefined,
+  machine: undefined,
+  newThread: false,
+  session: undefined,
+  agent: undefined,
+  acpAgent: undefined,
+  acpSession: undefined,
+  newAcp: false,
+};
 
 export function selectionHash(selection: Selection): string {
   const params = new URLSearchParams();
   if (selection.machine) params.set("machine", selection.machine);
+  if (selection.machine && selection.acpAgent) {
+    params.set("acp", selection.acpAgent);
+    if (selection.acpSession) params.set("session", selection.acpSession);
+    else if (selection.newAcp) params.set("new", "1");
+    if (selection.allMachines && (selection.acpSession || selection.newAcp))
+      params.set("scope", "all");
+    return params.size ? `#${params}` : "";
+  }
   if (selection.machine && selection.newThread && !selection.session) params.set("new", "1");
   if (selection.machine && selection.session) params.set("thread", selection.session);
   if (selection.machine && selection.allMachines && (selection.session || selection.newThread))
@@ -729,14 +751,21 @@ export function selectionHash(selection: Selection): string {
 export function parseSelection(hash: string): Selection {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const machine = params.get("machine") || undefined;
-  const session = machine ? params.get("thread") || undefined : undefined;
+  const acpAgent = machine ? params.get("acp") || undefined : undefined;
+  const acpSession = acpAgent ? params.get("session") || undefined : undefined;
+  const newAcp = !!acpAgent && !acpSession && params.get("new") === "1";
+  const session = machine && !acpAgent ? params.get("thread") || undefined : undefined;
   const agent = session ? params.get("agent") || undefined : undefined;
-  const newThread = !!machine && !session && params.get("new") === "1";
+  const newThread = !!machine && !acpAgent && !session && params.get("new") === "1";
+  const scoped = !!(session || newThread || acpSession || newAcp);
   return {
-    ...(params.get("scope") === "all" && (session || newThread) ? { allMachines: true } : {}),
+    ...(params.get("scope") === "all" && scoped ? { allMachines: true } : {}),
     machine,
     newThread,
     session,
     agent: agent === "/root" ? undefined : agent,
+    ...(acpAgent ? { acpAgent } : {}),
+    ...(acpSession ? { acpSession } : {}),
+    ...(newAcp ? { newAcp: true } : {}),
   };
 }

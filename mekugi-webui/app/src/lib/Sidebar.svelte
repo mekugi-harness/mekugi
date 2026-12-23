@@ -4,6 +4,7 @@
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { SvelteSet } from "svelte/reactivity";
+  import { acp, type AcpListedRow } from "./acp.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import type { Listed } from "./protocol";
   import { projectLabels, threadName, workspaceGroups } from "./listings";
@@ -35,24 +36,105 @@
   } = $props();
 
   const machine = $derived(hub.selected);
+  const inThreadView = $derived(
+    !!(view.session || view.newThread || view.acpSession || view.newAcp),
+  );
   let now = $state(Date.now());
   $effect(() => {
-    if (!view.session && !view.newThread) return;
+    if (!inThreadView) return;
     now = Date.now();
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const threads = $derived(hub.threads);
+
+  type UnifiedRow = {
+    key: string;
+    stateId: string;
+    owner: Machine;
+    thread: Listed;
+    backend: { kind: "mekugi" | "agy" | "acp"; label: string };
+    acp?: AcpListedRow;
+  };
+
+  const threads = $derived.by((): UnifiedRow[] => {
+    const scopeMachines = hub.allMachines ? hub.machines : machine ? [machine] : [];
+    const nativeRows: UnifiedRow[] = hub.threads.map((row) => ({
+      key: row.key,
+      stateId: row.thread.id,
+      owner: row.owner,
+      thread: row.thread,
+      backend: { kind: "mekugi", label: "Mekugi" },
+    }));
+    const acpRows: UnifiedRow[] = acp.listedRows(scopeMachines).map((row) => ({
+      key: row.key,
+      stateId: row.stateId,
+      owner: row.owner,
+      thread: row.thread,
+      backend: { kind: row.agentKind, label: row.agentLabel },
+      acp: row,
+    }));
+    if (!acpRows.length) return nativeRows;
+    const all = nativeRows.concat(acpRows);
+    const pinned: UnifiedRow[] = [];
+    const others: UnifiedRow[] = [];
+    for (const item of all) {
+      (hub.isPinned(item.owner.id, item.stateId) ? pinned : others).push(item);
+    }
+    const byUpdate = (a: UnifiedRow, b: UnifiedRow) =>
+      (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
+    pinned.sort(byUpdate);
+    others.sort(byUpdate);
+    return pinned.concat(others);
+  });
+  const SIDEBAR_PAGE_SIZE = 50;
+  let visibleLimit = $state(SIDEBAR_PAGE_SIZE);
+  $effect(() => {
+    void machine?.id;
+    void hub.allMachines;
+    visibleLimit = SIDEBAR_PAGE_SIZE;
+  });
+
+  const visibleThreads = $derived.by((): UnifiedRow[] => {
+    if (threads.length <= visibleLimit) return threads;
+    const slice = threads.slice(0, visibleLimit);
+    const active = threads.find((item) =>
+      item.acp
+        ? machine === item.owner &&
+          view.acpAgent === item.acp.agentId &&
+          view.acpSession === item.acp.sessionId
+        : machine === item.owner && view.session === item.thread.id && !view.acpAgent,
+    );
+    if (active && !slice.includes(active)) slice.push(active);
+    return slice;
+  });
+  const hasMoreThreads = $derived(visibleThreads.length < threads.length);
+  function onSidebarScroll(event: Event & { currentTarget: HTMLElement }) {
+    if (!inThreadView || !hasMoreThreads) return;
+    const el = event.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+      visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE);
+    }
+  }
+
   const projects = $derived(
-    projectLabels(threads.flatMap(({ thread: { workspace } }) => (workspace ? [workspace] : []))),
+    projectLabels(
+      (inThreadView ? visibleThreads : threads).flatMap(({ thread: { workspace } }) =>
+        workspace ? [workspace] : [],
+      ),
+    ),
   );
-  const workspaces = $derived(workspaceGroups(threads.map((row) => row.thread)));
-  const workspaceLabels = $derived(projectLabels(workspaces.map((group) => group.path)));
+  const workspaces = $derived(
+    inThreadView ? [] : workspaceGroups(threads.map((row) => row.thread)),
+  );
+  const workspaceLabels = $derived(
+    inThreadView ? new Map<string, string>() : projectLabels(workspaces.map((group) => group.path)),
+  );
   const expandedWorkspaces = new SvelteSet<string>();
   let actionError = $state<string>();
   let pendingDelete = $state<{
     owner: Machine;
     thread: Listed;
+    acp?: AcpListedRow;
     pending?: boolean;
     error?: string;
   }>();
@@ -60,7 +142,11 @@
     if (!pendingDelete || pendingDelete.pending) return;
     const target = pendingDelete;
     pendingDelete = { ...target, pending: true, error: undefined };
-    const error = await hub.deleteThread(target.owner, target.thread.id);
+    const error = target.acp
+      ? await acp
+          .forMachine(target.owner.id)
+          ?.closeSession(target.acp.agentId, target.acp.sessionId)
+      : await hub.deleteThread(target.owner, target.thread.id);
     if (pendingDelete?.owner === target.owner && pendingDelete?.thread.id === target.thread.id) {
       if (error) pendingDelete = { ...target, pending: false, error };
       else pendingDelete = undefined;
@@ -120,7 +206,7 @@
       <button
         type="button"
         class="{row} navigation-row min-h-9 text-body text-(--mk-ink)"
-        aria-current={view.newThread ? "page" : undefined}
+        aria-current={view.newThread || view.newAcp ? "page" : undefined}
         title={machine ? `New thread on ${machine.label}` : "New thread"}
         onclick={() => {
           if (hub.allMachines) hub.composeFromFleet();
@@ -133,9 +219,12 @@
       </button>
     {/if}
   </div>
-  <div class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+  <div
+    class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
+    onscroll={onSidebarScroll}
+  >
     {#if machine || hub.allMachines}
-      {#if machine && (view.session || view.newThread)}
+      {#if machine && inThreadView}
         {@const scope = hub.allMachines ? "all machines" : machine.label}
         <button
           type="button"
@@ -158,9 +247,9 @@
             class="{row} min-h-8 text-small text-negative hover:bg-active/55"
             onclick={() => machine.refreshThreads()}>List failed · Retry</button
           >
-        {:else if machine.connection !== "open" && machine.sessions?.length}
+        {:else if machine.connection !== "open" && threads.length}
           <p class={heading}>Last known threads</p>
-        {:else if !machine.sessions?.length && machine.connection === "open"}
+        {:else if !threads.length && machine.connection === "open"}
           {#if machine.refreshing}
             <Skeleton class="mx-2.5 h-7" aria-label="Loading threads" />
           {:else}
@@ -168,37 +257,65 @@
           {/if}
         {/if}
         <ul class="grid gap-1">
-          {#each threads as row (row.key)}
-            {@const { owner, thread } = row}
+          {#each visibleThreads as row (row.key)}
+            {@const { owner, thread, stateId, backend, acp: acpRow } = row}
+            {@const current = acpRow
+              ? machine === owner &&
+                view.acpAgent === acpRow.agentId &&
+                view.acpSession === acpRow.sessionId
+              : machine === owner && view.session === thread.id && !view.acpAgent}
+            {@const href = acpRow
+              ? acp.isOpen(owner.id)
+                ? acp.sessionLink(owner.id, acpRow.agentId, acpRow.sessionId)
+                : undefined
+              : owner.connection === "open"
+                ? hub.threadLink(row)
+                : undefined}
             <li class="min-w-0">
               <ThreadCard
                 {thread}
+                {backend}
                 {now}
-                pinned={hub.isPinned(owner.id, thread.id)}
+                pinned={hub.isPinned(owner.id, stateId)}
                 unread={hub.isUnread(owner.id, thread)}
                 onnavigate={() => {
-                  hub.focusThread(owner.id, thread.id, thread);
+                  if (acpRow) acp.focusSession(owner.id, acpRow.agentId, acpRow.sessionId, thread);
+                  else hub.focusThread(owner.id, thread.id, thread);
                   onnavigate();
                 }}
-                onpin={() => void hub.togglePin(owner.id, thread.id)}
-                onarchive={() => {
-                  actionError = undefined;
-                  void hub.archiveThread(owner, thread.id).then((error) => {
-                    if (error) actionError = error;
-                  });
-                }}
-                ondelete={() => {
-                  actionError = undefined;
-                  pendingDelete = { owner, thread };
-                }}
+                onpin={() => void hub.togglePin(owner.id, stateId)}
+                onarchive={acpRow
+                  ? undefined
+                  : () => {
+                      actionError = undefined;
+                      void hub.archiveThread(owner, thread.id).then((error) => {
+                        if (error) actionError = error;
+                      });
+                    }}
+                ondelete={acpRow && !acpRow.canClose
+                  ? undefined
+                  : () => {
+                      actionError = undefined;
+                      pendingDelete = { owner, thread, acp: acpRow };
+                    }}
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
-                current={machine === owner && view.session === thread.id}
-                href={owner.connection === "open" ? hub.threadLink(row) : undefined}
+                {current}
+                {href}
               />
             </li>
           {/each}
         </ul>
+        {#if hasMoreThreads}
+          <button
+            type="button"
+            class="{row} mt-1 min-h-8 justify-center text-small text-muted hover:bg-active/55 hover:text-ink"
+            onclick={() =>
+              (visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE))}
+          >
+            Show more ({threads.length - visibleThreads.length} remaining)
+          </button>
+        {/if}
       {:else if workspaces.length}
         <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button

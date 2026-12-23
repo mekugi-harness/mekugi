@@ -121,8 +121,84 @@ export function outputLanguage(values: Value[], index: number): string | undefin
 }
 
 const limit = 64 * 1024;
+const MAX_CACHE_ENTRIES = 500;
 let core: Promise<HighlighterCore> | undefined;
 const loading = new Map<string, Promise<unknown>>();
+const htmlCache = new Map<string, string>();
+
+let visibilityObserver: IntersectionObserver | undefined;
+const visibilityCallbacks = new WeakMap<Element, Set<() => void>>();
+
+function getVisibilityObserver(): IntersectionObserver | undefined {
+  if (typeof IntersectionObserver === "undefined") return undefined;
+  visibilityObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const cbs = visibilityCallbacks.get(entry.target);
+        visibilityCallbacks.delete(entry.target);
+        visibilityObserver?.unobserve(entry.target);
+        if (cbs) {
+          for (const cb of cbs) cb();
+        }
+      }
+    },
+    { rootMargin: "300px 0px" },
+  );
+  return visibilityObserver;
+}
+
+// Invokes onVisible once element enters (or approaches within 300px of) the
+// viewport so syntax highlighting prioritizes visible blocks over off-screen
+// history above the scroll position.
+export function observeVisible(element: Element, onVisible: () => void): () => void {
+  const observer = getVisibilityObserver();
+  if (!observer) {
+    onVisible();
+    return () => {};
+  }
+  let cbs = visibilityCallbacks.get(element);
+  if (!cbs) {
+    cbs = new Set();
+    visibilityCallbacks.set(element, cbs);
+    observer.observe(element);
+  }
+  cbs.add(onVisible);
+  return () => {
+    const existing = visibilityCallbacks.get(element);
+    if (!existing) return;
+    existing.delete(onVisible);
+    if (existing.size === 0) {
+      visibilityCallbacks.delete(element);
+      observer.unobserve(element);
+    }
+  };
+}
+
+function cacheKey(id: string, code: string): string {
+  return `${id}\0${code}`;
+}
+
+export function cachedHighlight(
+  code: string,
+  lang: string | undefined,
+  wrap = false,
+): string | undefined {
+  if (code.length > limit) return undefined;
+  const id = language(lang);
+  if (!id) return undefined;
+  const hit = htmlCache.get(cacheKey(id, code));
+  if (!hit) return undefined;
+  return wrap ? breakable(hit) : hit;
+}
+
+function storeHighlightCache(id: string, code: string, html: string) {
+  if (htmlCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = htmlCache.keys().next().value;
+    if (oldest !== undefined) htmlCache.delete(oldest);
+  }
+  htmlCache.set(cacheKey(id, code), html);
+}
 
 export interface SyntaxToken {
   text: string;
@@ -185,6 +261,17 @@ async function grammarHighlighter(id: string) {
   return h;
 }
 
+// Prewarms Shiki core and common transcript grammars in parallel with network
+// loading so visible code blocks highlight immediately on first paint.
+export function prewarmHighlighter(langs: readonly string[] = ["shellscript", "javascript"]) {
+  if (typeof window === "undefined") return;
+  void highlighter().catch(() => {});
+  for (const lang of langs) {
+    const id = language(lang);
+    if (id) void grammarHighlighter(id).catch(() => {});
+  }
+}
+
 // Change statistics as `git diff --numstat` and `mchanges` print them: an
 // optional status, the added and removed line counts, and a path, separated
 // by tabs.
@@ -221,14 +308,18 @@ export async function highlight(code: string, lang: string | undefined) {
   if (code.length > limit) return undefined;
   const id = language(lang);
   if (!id) return diffstat(code);
+  const cached = htmlCache.get(cacheKey(id, code));
+  if (cached !== undefined) return cached;
   try {
     const h = await grammarHighlighter(id);
-    return h.codeToHtml(code, {
+    const html = h.codeToHtml(code, {
       lang: id,
       themes: { light: "github-light-default", dark: "github-dark-default" },
       defaultColor: false,
       structure: "inline",
     });
+    storeHighlightCache(id, code, html);
+    return html;
   } catch {
     return undefined;
   }
@@ -242,24 +333,45 @@ export const breakable = (html: string) =>
     .join("");
 
 // Highlights rendered code elements inside node, such as Markdown fences:
-// lang names each element's grammar. An element whose text changed meanwhile
-// is left alone, since its owner has re-rendered it.
+// lang names each element's grammar. Elements off-screen wait until they
+// approach the viewport so visible blocks highlight immediately. An element
+// whose text changed meanwhile is left alone, since its owner has re-rendered it.
 export function highlightWithin(
   node: HTMLElement,
   selector: string,
   lang: (element: Element) => string | undefined,
   wrap = false,
-) {
+): () => void {
+  const cleanups: (() => void)[] = [];
+  let cancelled = false;
   // After the current update, so the elements are the ones just rendered.
   queueMicrotask(() => {
+    if (cancelled) return;
     for (const element of node.querySelectorAll(selector)) {
       const text = element.textContent ?? "";
-      void highlight(text, lang(element)).then((html) => {
-        if (html && element.isConnected && element.textContent === text)
-          element.innerHTML = wrap ? breakable(html) : html;
-      });
+      const grammar = lang(element);
+      const cached = cachedHighlight(text, grammar, wrap);
+      if (cached) {
+        if (element.isConnected && element.textContent === text) element.innerHTML = cached;
+        continue;
+      }
+      const target = element.closest("pre") ?? element;
+      cleanups.push(
+        observeVisible(target, () => {
+          if (cancelled || !element.isConnected || element.textContent !== text) return;
+          void highlight(text, grammar).then((html) => {
+            if (!cancelled && html && element.isConnected && element.textContent === text)
+              element.innerHTML = wrap ? breakable(html) : html;
+          });
+        }),
+      );
     }
   });
+  return () => {
+    cancelled = true;
+    for (const cleanup of cleanups) cleanup();
+    cleanups.length = 0;
+  };
 }
 
 // Keep each hunk's before/after grammar state independent. Gaps are not source,

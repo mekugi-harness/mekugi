@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import AgentName from "./AgentName.svelte";
   import { followBottom } from "./follow-bottom";
   import Markdown from "./Markdown.svelte";
@@ -9,17 +10,28 @@
   import { editableRecoveryPart } from "./restored-input";
   import ResponseCopy from "./ResponseCopy.svelte";
   import { semantic } from "./semantic.svelte";
-  import { streams } from "./stream.svelte";
+  import { streams, type Stream } from "./stream.svelte";
 
-  const queued = $derived(semantic.queued);
-  const error = $derived(semantic.error);
-  const recoveries = $derived(semantic.recoveries);
-  const answer = $derived(semantic.sideAnswer);
-  let { onedit }: { onedit: (source: "queue" | "recovery", id: string) => void } = $props();
+  let {
+    onedit,
+    stream: boundStream,
+  }: {
+    onedit: (source: "queue" | "recovery", id: string) => void;
+    stream?: Stream | AcpStreamAdapter;
+  } = $props();
+  const current = $derived(boundStream ?? streams.current);
+  const isAcp = $derived("isAcp" in current);
+  const queued = $derived(isAcp ? [] : semantic.queued);
+  const error = $derived(isAcp ? undefined : semantic.error);
+  const recoveries = $derived(isAcp ? [] : semantic.recoveries);
+  const answer = $derived(isAcp ? undefined : semantic.sideAnswer);
   const disabled = $derived(
     semantic.connection !== "open" || semantic.pending > 0 || semantic.awaitingHookReview,
   );
-  const processes = $derived(streams.current.processes);
+  const processes = $derived(current.processes);
+  const connected = $derived(
+    isAcp ? current.connection === "open" : semantic.connection === "open",
+  );
   let processError = $state<string>();
   let stopping = $state.raw(new Set<string>());
   let queueScroller = $state<HTMLDivElement>();
@@ -57,7 +69,7 @@
     stopping = new Set(stopping).add(key);
     processError = undefined;
     try {
-      const failure = await streams.current.stopProcess(process);
+      const failure = await current.stopProcess(process);
       if (failure) processError = failure;
     } finally {
       stopping = new Set([...stopping].filter((pending) => pending !== key));
@@ -125,9 +137,10 @@
         <h2 class="mb-1 text-small font-semibold text-muted">Active processes</h2>
         <ul class="grid max-h-36 gap-1 overflow-y-auto">
           {#each processes as process (processKey(process))}
-            {@const owner = streams.current.roster.agents.find(
+            {@const owner = current.roster.agents.find(
               (agent) => agent.thread === process.threadId,
             )}
+            {@const canStop = !isAcp || (process.itemId === "stoppable" && !!process.turnId)}
             <li class="flex min-w-0 items-center gap-2">
               <div class="min-w-0 flex-1"><ProcessCommand command={process.command} /></div>
               {#if owner && owner.name !== "/root"}
@@ -135,16 +148,18 @@
                   <AgentName name={owner.name} current="" quiet />
                 </span>
               {/if}
-              <Button
-                variant="elevated"
-                shape="round"
-                size="sm"
-                disabled={semantic.connection !== "open" || stopping.has(processKey(process))}
-                label={`Stop ${process.command}`}
-                icon="stop"
-                tooltip
-                onclick={() => void stopProcess(process)}
-              />
+              {#if canStop}
+                <Button
+                  variant="elevated"
+                  shape="round"
+                  size="sm"
+                  disabled={!connected || stopping.has(processKey(process))}
+                  label={`Stop ${process.command}`}
+                  icon="stop"
+                  tooltip
+                  onclick={() => void stopProcess(process)}
+                />
+              {/if}
             </li>
           {/each}
         </ul>

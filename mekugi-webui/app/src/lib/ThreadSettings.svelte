@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type {
     Model,
     ModelListResponse,
@@ -15,11 +16,13 @@
   let {
     disabled = false,
     shellTarget,
+    acpStream,
     onerror,
     onmodels,
   }: {
     disabled?: boolean;
     shellTarget?: string;
+    acpStream?: AcpStreamAdapter;
     onerror: (message?: string) => void;
     onmodels?: (models: Model[], loaded: boolean) => void;
   } = $props();
@@ -39,6 +42,7 @@
   const catalogAttached = $derived(stream.attached);
 
   $effect(() => {
+    if (acpStream) return;
     const target = stream.machine;
     const threadId = catalogThread;
     if (!target || target.connection !== "open" || !threadId || !catalogAttached) return;
@@ -76,7 +80,13 @@
     return () => request.abort();
   });
 
-  const session = $derived(stream.session);
+  const session = $derived(acpStream ? acpStream.session : stream.session);
+  const acpCatalog = $derived(acpStream?.catalog);
+  const acpModeLabel = $derived(
+    acpCatalog?.modes.find((m) => m.id === acpCatalog.currentMode)?.name ??
+      acpCatalog?.currentMode ??
+      "",
+  );
   const currentModel = $derived(session?.model ?? "");
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
@@ -103,7 +113,43 @@
       busy = false;
     }
   }
+
+  async function updateAcp(fn: () => Promise<void>) {
+    if (busy || disabled) return;
+    busy = true;
+    updateError = undefined;
+    try {
+      await fn();
+    } catch (err) {
+      updateError = errorText(err);
+    } finally {
+      busy = false;
+    }
+  }
 </script>
+
+{#snippet acpModes()}
+  {#if acpStream && acpCatalog?.modes.length}
+    <Picker
+      label="Mode"
+      class="max-w-36"
+      confirmed
+      value={acpCatalog.currentMode}
+      text={acpModeLabel || "Mode"}
+      groups={[
+        {
+          choices: acpCatalog.modes.map((m) => ({
+            value: m.id,
+            label: m.name,
+            detail: m.description,
+          })),
+        },
+      ]}
+      disabled={disabled || busy}
+      onchange={(mode) => void updateAcp(() => acpStream.setMode(mode))}
+    />
+  {/if}
+{/snippet}
 
 {#snippet permissions()}
   <Picker
@@ -136,6 +182,20 @@
         >{shellTarget}</span
       >
     </span>
+  {:else if acpStream && acpCatalog}
+    <ModelControl
+      providerKind={acpStream.agentKind === "agy" ? "agy" : "mekugi"}
+      models={acpCatalog.models}
+      model={acpCatalog.currentModel}
+      effort={acpCatalog.currentEffort}
+      profile={acpModeLabel || undefined}
+      compact={available < 88}
+      showEffort={available >= 170}
+      disabled={disabled || busy}
+      onmodel={(model) => void updateAcp(() => acpStream.setModel(model))}
+      oneffort={(effort) => void updateAcp(() => acpStream.setEffort(effort))}
+      extra={acpCatalog.modes.length ? acpModes : undefined}
+    />
   {:else if session}
     {#if threadModels.some((item) => !item.hidden)}
       <ModelControl

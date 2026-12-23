@@ -8,7 +8,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import type { Approval, QuestionCall } from "./protocol";
   import { streams } from "./stream.svelte";
-  import { semantic, questionDraft, questionAnswers } from "./semantic.svelte";
+  import { semantic, questionDraft, questionAnswers, type QuestionAnswer } from "./semantic.svelte";
   import Tag from "./ui/Tag.svelte";
   import Button from "./ui/Button.svelte";
   import { input, type Variant } from "./ui/styles";
@@ -22,6 +22,7 @@
     total = 0,
     onprevious,
     onnext,
+    onanswer,
     unavailable = false,
   }: {
     item: Approval | QuestionCall;
@@ -32,6 +33,11 @@
     total?: number;
     onprevious?: () => void;
     onnext?: () => void;
+    onanswer?: (
+      call: QuestionCall,
+      answers: QuestionAnswer[],
+      signal: AbortSignal,
+    ) => Promise<string | undefined>;
     unavailable?: boolean;
   } = $props();
 
@@ -117,7 +123,9 @@
     const controller = new AbortController();
     imageRead = controller;
     try {
-      const error = await semantic.answerQuestions(target, answers, controller.signal);
+      const error = await (onanswer
+        ? onanswer(target, answers, controller.signal)
+        : semantic.answerQuestions(target, answers, controller.signal));
       pending.error = error;
       if (target.blocking) pending.accepted = !error;
       for (const draft of drafts) draft.accepted = !error;
@@ -176,13 +184,15 @@
       <h2 class="font-semibold">{approval.title}</h2>
       {#if count > 1}<span class="ml-auto whitespace-nowrap text-muted">1 of {count}</span>{/if}
     </div>
-    {#if approval.subject}<pre
+    {#if approval.subject}
+      <pre
         class="shell-syntax my-3 rounded-control border border-rule bg-surface p-2.5 text-code whitespace-pre-wrap wrap-anywhere"><code
           >{#if approval.method === "item/fileChange/requestApproval"}{approval.subject}{:else}<Code
             code={approval.subject}
             lang="bash"
           />{/if}</code
-        ></pre>{/if}
+        ></pre>
+    {/if}
     {#each approval.details as detail}<p class={text}>{detail}</p>{/each}
     {#if promptState.deny !== undefined}
       <form
@@ -191,8 +201,8 @@
           if (promptState.deny !== undefined) decide(promptState.deny);
         }}
       >
-        <label class={written}
-          >Reason for denial (optional)
+        <label class={written}>
+          Reason for denial (optional)
           <textarea
             class={answerBox}
             name="denial-reason"
@@ -203,8 +213,9 @@
         </label>
         <div class="mt-3 flex flex-wrap gap-2">
           <Button type="submit" variant="safe" size="lg" {disabled}>Deny</Button>
-          <Button size="lg" onclick={() => (promptState.deny = undefined)} {disabled}>Cancel</Button
-          >
+          <Button size="lg" onclick={() => (promptState.deny = undefined)} {disabled}>
+            Cancel
+          </Button>
         </div>
       </form>
     {:else}
@@ -218,8 +229,10 @@
               promptState.error = undefined;
               if (choice.deny) promptState.deny = choice.id;
               else decide(choice.id);
-            }}>{choice.label}</Button
+            }}
           >
+            {choice.label}
+          </Button>
         {/each}
       </div>
     {/if}
@@ -240,17 +253,21 @@
             variant="quiet"
             aria-label="Previous question"
             disabled={disabled || position === 0}
-            onclick={onprevious}>Previous</Button
+            onclick={onprevious}
           >
-          <span class="text-small text-muted" aria-live="polite"
-            >{position + 1} of {total || call.questions.length}</span
-          >
+            Previous
+          </Button>
+          <span class="text-small text-muted" aria-live="polite">
+            {position + 1} of {total || call.questions.length}
+          </span>
           <Button
             variant="quiet"
             aria-label="Next question"
             disabled={disabled || position + 1 >= (total || call.questions.length)}
-            onclick={onnext}>Next</Button
+            onclick={onnext}
           >
+            Next
+          </Button>
         </div>
       {/if}
       {#each call.questions.slice(questionIndex, questionIndex + 1) as question (question.id)}
@@ -265,14 +282,14 @@
               ? question.options?.[previewIndex]?.preview
               : undefined}
           <fieldset class="mb-2 min-w-0" disabled={questionDisabled}>
-            <legend class="font-semibold"
-              ><Markdown text={question.header || "Question"} inline /></legend
-            >
-            {#if question.question && question.question.trim() !== question.header?.trim()}<div
-                class="my-2"
-              >
+            <legend class="font-semibold">
+              <Markdown text={question.header || "Question"} inline />
+            </legend>
+            {#if question.question && question.question.trim() !== question.header?.trim()}
+              <div class="my-2">
                 <Markdown text={question.question} breaks />
-              </div>{/if}
+              </div>
+            {/if}
             <div
               class="question-layout"
               role="group"
@@ -296,15 +313,17 @@
                       }}
                       onblur={() => (focused[question.id] = undefined)}
                     />
-                    <span
-                      ><span class="flex flex-wrap items-center gap-2 font-medium"
-                        ><Markdown text={option_.label} inline />{#if option_.recommended}<Tag
-                            >Recommended</Tag
-                          >{/if}</span
-                      >{#if option_.description}<small class="mt-0.5 block text-body text-muted"
-                          ><Markdown text={option_.description} inline /></small
-                        >{/if}</span
-                    >
+                    <span>
+                      <span class="flex flex-wrap items-center gap-2 font-medium">
+                        <Markdown text={option_.label} inline />{#if option_.recommended}
+                          <Tag>Recommended</Tag>
+                        {/if}
+                      </span>{#if option_.description}
+                        <small class="mt-0.5 block text-body text-muted">
+                          <Markdown text={option_.description} inline />
+                        </small>
+                      {/if}
+                    </span>
                   </label>
                 {/each}
                 <label
@@ -327,7 +346,8 @@
                   <span>Other</span>
                 </label>
               </div>
-              {#if preview}<section class="question-preview min-w-0" aria-label="Option preview">
+              {#if preview}
+                <section class="question-preview min-w-0" aria-label="Option preview">
                   <h3 class="mb-2 text-small text-muted">Preview</h3>
                   {#if preview.kind === "figure"}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
@@ -357,22 +377,23 @@
                       aria-label="Preview text"
                       class="max-h-64 overflow-auto rounded-control border border-rule bg-surface p-3 text-code whitespace-pre-wrap wrap-anywhere">{preview.text}</pre>
                   {/if}
-                </section>{/if}
+                </section>
+              {/if}
             </div>
             {#if typeof draft.choice === "number" && draft.choice < (question.options?.length ?? 0)}
-              <label class={written}
-                >Note (optional)<textarea
+              <label class={written}>
+                Note (optional)<textarea
                   class={answerBox}
                   name={question.id + "-note"}
                   autocomplete="off"
                   bind:value={draft.note}
                   onpaste={pasteAnswerImages}
-                  rows="2"></textarea></label
-              >
+                  rows="2"></textarea>
+              </label>
             {/if}
             {#if promptState.drafts[question.id].choice === (question.options?.length ?? 0)}
-              <label class={written}
-                >Your answer
+              <label class={written}>
+                Your answer
                 <textarea
                   class={answerBox}
                   name={question.id + "-answer"}
@@ -406,12 +427,11 @@
               <span>Skip this question</span>
             </label>
           </fieldset>
-          {#if !call.blocking}<Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              disabled={questionDisabled}>Submit answer</Button
-            >{/if}
+          {#if !call.blocking}
+            <Button type="submit" variant="primary" size="lg" disabled={questionDisabled}>
+              Submit answer
+            </Button>
+          {/if}
         {/if}
       {/each}
       {#if call.blocking && !call.questions.some((q) => q.isSecret)}
@@ -419,16 +439,17 @@
       {/if}
     </form>
   {/if}
-  {#if promptState.error}<Alert class="my-2" tabindex={-1}>{promptState.error}</Alert>
-  {:else if unavailable}<p class={note} role="status">Not connected to the thread.</p>
-  {:else if promptState.sending || promptState.accepted || activeDraft?.sending || activeDraft?.accepted}<p
-      class={note}
-      role="status"
-    >
+  {#if promptState.error}
+    <Alert class="my-2" tabindex={-1}>{promptState.error}</Alert>
+  {:else if unavailable}
+    <p class={note} role="status">Not connected to the thread.</p>
+  {:else if promptState.sending || promptState.accepted || activeDraft?.sending || activeDraft?.accepted}
+    <p class={note} role="status">
       {promptState.accepted || activeDraft?.accepted
         ? "Submitted. Waiting for the session…"
         : "Sending…"}
-    </p>{/if}
+    </p>
+  {/if}
 </article>
 
 <style>

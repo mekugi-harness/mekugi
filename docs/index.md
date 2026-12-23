@@ -16,6 +16,8 @@ documented by their code and tests rather than standalone specs.
 
 - [ADR 0001: Client interaction parity](adr/0001-client-interaction-parity.md)
 - [ADR 0002: Native evidence and validation](adr/0002-native-evidence-and-validation.md)
+- [ADR 0003: WebUI ACP support via connector bridge](adr/0003-webui-acp-connector-bridge.md)
+- [ADR 0004: Antigravity (agy) ACP customization for Mekugi philosophy](adr/0004-agy-acp-mekugi-codemode.md)
 
 ## Shared boundary contracts
 

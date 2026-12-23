@@ -1,0 +1,1228 @@
+import { untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
+import {
+  AcpConnector,
+  type AcpAgentCatalog,
+  type AcpAgentInfo,
+  type AcpConfigOption,
+  type AcpConnection,
+  type AcpContentBlock,
+  type AcpModeState,
+  type AcpModelState,
+  type AcpNotification,
+  type AcpPromptResult,
+  type AcpSessionListResult,
+  type AcpSessionNewResult,
+  type AcpSessionProcess,
+  type AcpSessionSnapshotResult,
+  type AcpSessionSubagent,
+  type AcpSessionSummary,
+  type AcpTurnUsage,
+} from "./acp-transport";
+import {
+  appendAcpUserMessage,
+  applyAcpPermissionRequest,
+  applyAcpPermissionResolved,
+  applyAcpSessionUpdate,
+  createAcpProjectionState,
+  finalizeAcpStreaming,
+  snapshotItemsToProjectedItems,
+  type AcpProjectionState,
+  type AcpUserImage,
+} from "./acp-projection";
+import { hub, type Machine } from "./hub.svelte";
+import type { DeliveryState, Listed } from "./protocol";
+import { errorText, selectionHash } from "./transport";
+import { select, selectAcp, view } from "./view.svelte";
+
+export interface AcpDraftImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string;
+  previewUrl: string;
+}
+
+export interface AcpDraftTextAttachment {
+  name: string;
+  text: string;
+  source?: string;
+}
+
+export interface AcpListedRow {
+  key: string;
+  stateId: string;
+  owner: Machine;
+  agentId: string;
+  agentLabel: string;
+  agentKind: "agy" | "acp";
+  sessionId: string;
+  thread: Listed;
+  canClose: boolean;
+}
+
+export interface AcpFigureState {
+  status: "loading" | "ready" | "error";
+  raw?: string;
+  error?: string;
+}
+
+export function acpThreadStateId(agentId: string, sessionId: string): string {
+  return `acp:${agentId}:${sessionId}`;
+}
+
+export function acpSessionKey(agentId: string, sessionId: string): string {
+  return `${agentId}\0${sessionId}`;
+}
+
+export function parseAcpTimestamp(value: string | number | undefined): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+export async function readImageFileAsAcpDraft(file: File): Promise<AcpDraftImage> {
+  if (file.type && !file.type.startsWith("image/")) {
+    throw new Error("Only image files can be attached to ACP sessions.");
+  }
+  if (file.size > 16 * 1024 * 1024) {
+    throw new Error("Image exceeds the 16 MiB limit.");
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener(
+      "load",
+      () => {
+        if (typeof reader.result === "string") resolve(reader.result);
+        else reject(new Error("Could not read image."));
+      },
+      { once: true },
+    );
+    reader.addEventListener("error", () => reject(new Error("Could not read image.")), {
+      once: true,
+    });
+    reader.readAsDataURL(file);
+  });
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("Could not encode image.");
+  const header = dataUrl.slice(0, comma);
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
+  const mimeType = file.type || mimeMatch?.[1] || "image/png";
+  const data = dataUrl.slice(comma + 1);
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: file.name || "image",
+    mimeType,
+    data,
+    previewUrl: dataUrl,
+  };
+}
+
+function isAcpSessionFocused(machineId: string, agentId: string, sessionId: string): boolean {
+  if (typeof document === "undefined") return false;
+  const focused =
+    !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+  return (
+    focused &&
+    view.machine === machineId &&
+    view.acpAgent === agentId &&
+    view.acpSession === sessionId
+  );
+}
+
+function provisionalAcpTitle(text: string): string | undefined {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (!clean) return undefined;
+  return Array.from(clean).slice(0, 60).join("").trim() || undefined;
+}
+
+export class AcpSessionState {
+  readonly machineId: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+  title = $state<string | undefined>();
+  cwd = $state<string | undefined>();
+  updatedAt = $state<number | undefined>();
+  projection = $state.raw<AcpProjectionState>(createAcpProjectionState());
+  activeTurn = $state(false);
+  activeTurnId = $state<string | undefined>();
+  turnStartedAt = $state<number | undefined>();
+  lastActivityAt = $state<number | undefined>();
+  latestDelivery = $state.raw<
+    | {
+        itemId: string;
+        clientId?: string;
+        state: DeliveryState;
+        error?: string;
+      }
+    | undefined
+  >();
+  attached = $state(false);
+  loaded = $state(false);
+  loading = $state(false);
+  error = $state<string | undefined>();
+  stopReason = $state<string | undefined>();
+  turnUsage = $state.raw<AcpTurnUsage | undefined>();
+  totalItems = $state(0);
+  startIndex = $state(0);
+  hasEarlier = $state(false);
+  loadingEarlier = $state(false);
+  runtimeActivity = $state<string | undefined>();
+  runtimeWorking = $state(false);
+  subagents = $state.raw<AcpSessionSubagent[]>([]);
+  processes = $state.raw<AcpSessionProcess[]>([]);
+  draftText = $state("");
+  draftImages = $state.raw<AcpDraftImage[]>([]);
+
+  constructor(
+    machineId: string,
+    agentId: string,
+    sessionId: string,
+    initial?: { title?: string; cwd?: string; updatedAt?: number },
+  ) {
+    this.machineId = machineId;
+    this.agentId = agentId;
+    this.sessionId = sessionId;
+    this.title = initial?.title;
+    this.cwd = initial?.cwd;
+    this.updatedAt = initial?.updatedAt;
+  }
+}
+
+export class AcpMachineState {
+  readonly machine: Machine;
+  connection = $state<AcpConnection>("idle");
+  agents = $state.raw<AcpAgentInfo[]>([]);
+  rows = $state.raw<AcpListedRow[]>([]);
+  sessions = new SvelteMap<string, AcpSessionState>();
+  figures = new SvelteMap<string, AcpFigureState>();
+  // Remember latest advertised configOptions/models/modes per agent for NewThread pickers.
+  agentConfigHints = new SvelteMap<
+    string,
+    {
+      configOptions?: AcpConfigOption[];
+      modes?: AcpModeState;
+      models?: AcpModelState;
+    }
+  >();
+  #connector: AcpConnector;
+  #stopConnect?: () => void;
+  #stopNotifications?: () => void;
+  #figureInFlight = new Map<string, Promise<void>>();
+  #catalogInFlight = new Map<string, Promise<void>>();
+  #attachInFlight = new Map<string, Promise<AcpSessionState>>();
+  #attachRefs = new Map<string, number>();
+  #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
+  #lastListSync = 0;
+
+  constructor(machine: Machine) {
+    this.machine = machine;
+    this.#connector = new AcpConnector(machine.endpoint, machine.saved().token);
+  }
+
+  get token(): string {
+    return this.#connector.token;
+  }
+
+  get readyAgents(): AcpAgentInfo[] {
+    if (this.connection !== "open") return [];
+    return this.agents.filter((agent) => agent.ready);
+  }
+
+  agent(agentId: string): AcpAgentInfo | undefined {
+    return this.agents.find((agent) => agent.id === agentId);
+  }
+
+  start(): void {
+    this.#stopConnect?.();
+    this.#stopNotifications?.();
+    this.#stopNotifications = this.#connector.onNotification((notification) => {
+      this.#handleNotification(notification);
+    });
+    this.#stopConnect = this.#connector.connect(
+      (state) => {
+        this.connection = state;
+      },
+      (info) => {
+        this.agents = info.agents ?? [];
+        for (const agent of this.agents) {
+          if (agent.catalog) {
+            this.#recordConfigHints(agent.id, agent.catalog);
+          }
+        }
+        void this.refreshSessions(true);
+      },
+    );
+  }
+
+  async ensureCatalog(agentId: string, cwd?: string): Promise<AcpAgentCatalog | undefined> {
+    const existing = untrack(() => this.agentConfigHints.get(agentId));
+    if (existing?.configOptions?.length || existing?.models?.availableModels?.length) {
+      return existing;
+    }
+    const inflight = this.#catalogInFlight.get(agentId);
+    if (inflight) {
+      await inflight;
+      return untrack(() => this.agentConfigHints.get(agentId));
+    }
+    const req = this.#connector
+      .fetchAgentCatalog(agentId, cwd)
+      .then((catalog) => {
+        if (catalog) this.#recordConfigHints(agentId, catalog);
+      })
+      .catch(() => {
+        // Keep picker usable even if catalog probe fails.
+      })
+      .finally(() => {
+        this.#catalogInFlight.delete(agentId);
+      });
+    this.#catalogInFlight.set(agentId, req);
+    await req;
+    return untrack(() => this.agentConfigHints.get(agentId));
+  }
+
+  authorize(token: string): void {
+    this.#connector.authorize(token);
+  }
+
+  close(): void {
+    this.#stopConnect?.();
+    this.#stopNotifications?.();
+    this.#connector.close();
+    this.connection = "idle";
+  }
+
+  request<T>(method: string, params?: unknown, signal?: AbortSignal): Promise<T> {
+    return this.#connector.request<T>(method, params, { signal });
+  }
+
+  searchFiles(cwd: string, query: string, signal?: AbortSignal): Promise<string[]> {
+    return this.#connector.searchFiles(cwd, query, signal);
+  }
+
+  getOrCreateSession(
+    agentId: string,
+    sessionId: string,
+    initial?: { title?: string; cwd?: string; updatedAt?: number },
+  ): AcpSessionState {
+    const key = acpSessionKey(agentId, sessionId);
+    let session = this.sessions.get(key);
+    if (!session) {
+      const existingRow = this.rows.find((r) => r.agentId === agentId && r.sessionId === sessionId);
+      session = new AcpSessionState(this.machine.id, agentId, sessionId, {
+        title: initial?.title ?? existingRow?.thread.title,
+        cwd: initial?.cwd ?? existingRow?.thread.workspace,
+        updatedAt: initial?.updatedAt ?? existingRow?.thread.updated,
+      });
+      this.sessions.set(key, session);
+    } else {
+      if (initial?.title && !session.title) session.title = initial.title;
+      if (initial?.cwd && !session.cwd) session.cwd = initial.cwd;
+      if (initial?.updatedAt && (!session.updatedAt || initial.updatedAt > session.updatedAt)) {
+        session.updatedAt = initial.updatedAt;
+      }
+    }
+    return session;
+  }
+
+  async refreshSessions(force = false): Promise<void> {
+    if (this.connection !== "open") return;
+    if (!force && Date.now() - this.#lastListSync < 10_000) return;
+    this.#lastListSync = Date.now();
+    const ready = this.agents.filter((agent) => agent.ready);
+    if (!ready.length) {
+      this.rows = [];
+      return;
+    }
+
+    const nextRows: AcpListedRow[] = [];
+    const seen = new Set<string>();
+    const prevByKey = new Map(this.rows.map((row) => [row.key, row]));
+
+    await Promise.all(
+      ready.map(async (agent) => {
+        try {
+          const result = await this.#connector.request<AcpSessionListResult>("session/list", {
+            agentId: agent.id,
+          });
+          for (const summary of result?.sessions ?? []) {
+            const row = this.#summaryToRow(agent, summary, prevByKey);
+            if (!seen.has(row.key)) {
+              seen.add(row.key);
+              nextRows.push(row);
+            }
+          }
+        } catch {
+          // Preserve previous sessions for this agent if session/list fails transiently.
+          for (const prev of this.rows) {
+            if (prev.agentId === agent.id && !seen.has(prev.key)) {
+              seen.add(prev.key);
+              nextRows.push(prev);
+            }
+          }
+        }
+      }),
+    );
+
+    // Retain any locally-created active sessions not yet returned by session/list.
+    for (const session of this.sessions.values()) {
+      const agent = this.agent(session.agentId);
+      if (!agent) continue;
+      const rowKey = this.#rowKey(agent.id, session.sessionId);
+      if (seen.has(rowKey)) continue;
+      seen.add(rowKey);
+      nextRows.push(
+        this.#buildRow(agent, {
+          sessionId: session.sessionId,
+          cwd: session.cwd,
+          title: session.title,
+          updatedAt: session.updatedAt,
+        }),
+      );
+    }
+
+    this.rows = nextRows;
+  }
+
+  #rowKey(agentId: string, sessionId: string): string {
+    return `acp:${this.machine.id.length}:${this.machine.id}:${agentId}:${sessionId}`;
+  }
+
+  #summaryToRow(
+    agent: AcpAgentInfo,
+    summary: AcpSessionSummary,
+    prevByKey: Map<string, AcpListedRow>,
+  ): AcpListedRow {
+    const key = this.#rowKey(agent.id, summary.sessionId);
+    const prev = prevByKey.get(key);
+    const active = this.sessions.get(acpSessionKey(agent.id, summary.sessionId));
+    const parsedUpdated = parseAcpTimestamp(summary.updatedAt);
+    const updated = Math.max(parsedUpdated ?? 0, prev?.thread.updated ?? 0, active?.updatedAt ?? 0);
+    return this.#buildRow(agent, {
+      sessionId: summary.sessionId,
+      cwd: summary.cwd || active?.cwd || prev?.thread.workspace,
+      title: summary.title || active?.title || prev?.thread.title,
+      updatedAt: updated || undefined,
+    });
+  }
+
+  #buildRow(
+    agent: AcpAgentInfo,
+    summary: {
+      sessionId: string;
+      cwd?: string;
+      title?: string;
+      updatedAt?: number;
+      running?: boolean;
+      waiting?: number;
+    },
+  ): AcpListedRow {
+    const active = this.sessions.get(acpSessionKey(agent.id, summary.sessionId));
+    const waiting =
+      summary.waiting !== undefined
+        ? summary.waiting || undefined
+        : active?.projection.pendingPermissions.length || undefined;
+    const running = summary.running ?? !!active?.activeTurn;
+    const stateId = acpThreadStateId(agent.id, summary.sessionId);
+    return {
+      key: this.#rowKey(agent.id, summary.sessionId),
+      stateId,
+      owner: this.machine,
+      agentId: agent.id,
+      agentLabel: agent.label,
+      agentKind: agent.kind,
+      sessionId: summary.sessionId,
+      canClose: !!agent.agentCapabilities?.sessionCapabilities?.close,
+      thread: {
+        id: stateId,
+        title: summary.title || undefined,
+        workspace: summary.cwd || undefined,
+        updated: summary.updatedAt,
+        status: {
+          running,
+          text: waiting ? "Waiting for approval" : running ? "Working" : "Idle",
+        },
+        waiting,
+      },
+    };
+  }
+
+  upsertListing(
+    agentId: string,
+    sessionId: string,
+    patch?: {
+      title?: string;
+      cwd?: string;
+      updatedAt?: number;
+      running?: boolean;
+      waiting?: number;
+    },
+  ): AcpListedRow | undefined {
+    const agent = this.agent(agentId);
+    if (!agent) return undefined;
+    const key = this.#rowKey(agentId, sessionId);
+    const index = this.rows.findIndex((row) => row.key === key);
+    const existing = index >= 0 ? this.rows[index] : undefined;
+    const active = this.sessions.get(acpSessionKey(agentId, sessionId));
+    const updated = Math.max(
+      patch?.updatedAt ?? 0,
+      existing?.thread.updated ?? 0,
+      active?.updatedAt ?? 0,
+    );
+    const nextRow = this.#buildRow(agent, {
+      sessionId,
+      title: patch?.title ?? active?.title ?? existing?.thread.title,
+      cwd: patch?.cwd ?? active?.cwd ?? existing?.thread.workspace,
+      updatedAt: updated || undefined,
+      running: patch?.running ?? active?.activeTurn ?? existing?.thread.status.running ?? false,
+      waiting: patch?.waiting,
+    });
+    const next = this.rows.slice();
+    if (index >= 0) next[index] = nextRow;
+    else next.unshift(nextRow);
+    this.rows = next;
+    return nextRow;
+  }
+
+  #syncReadState(agentId: string, sessionId: string, row?: AcpListedRow): void {
+    if (!row) return;
+    if (isAcpSessionFocused(this.machine.id, agentId, sessionId)) {
+      void hub.markRead(this.machine.id, row.stateId, row.thread, true);
+    } else {
+      void hub.markUnread(this.machine.id, row.stateId);
+    }
+  }
+
+  #recordConfigHints(
+    agentId: string,
+    result: {
+      configOptions?: AcpConfigOption[];
+      modes?: AcpModeState;
+      models?: AcpModelState;
+    },
+  ): void {
+    const prev = this.agentConfigHints.get(agentId);
+    const next = {
+      configOptions: result.configOptions ?? prev?.configOptions,
+      modes: result.modes ?? prev?.modes,
+      models: result.models ?? prev?.models,
+    };
+    if (next.configOptions || next.modes || next.models) {
+      this.agentConfigHints.set(agentId, next);
+    }
+  }
+
+  #handleNotification(notification: AcpNotification): void {
+    switch (notification.method) {
+      case "bridge/agent/status": {
+        const incoming = notification.params?.agent;
+        if (!incoming) return;
+        const index = this.agents.findIndex((a) => a.id === incoming.id);
+        const next = this.agents.slice();
+        if (index >= 0) next[index] = incoming;
+        else next.push(incoming);
+        this.agents = next;
+        if (incoming.ready) void this.refreshSessions(true);
+        break;
+      }
+
+      case "session/update": {
+        const { agentId, sessionId, update } = notification.params ?? {};
+        if (!agentId || !sessionId || !update) return;
+        const session = this.getOrCreateSession(agentId, sessionId);
+        const nextProjection = applyAcpSessionUpdate(session.projection, update);
+        session.projection = nextProjection;
+        if (nextProjection.title && nextProjection.title !== session.title) {
+          session.title = nextProjection.title;
+        }
+        if (nextProjection.configOptions.length || nextProjection.modes) {
+          this.#recordConfigHints(agentId, {
+            configOptions: nextProjection.configOptions.length
+              ? nextProjection.configOptions
+              : undefined,
+            modes: nextProjection.modes,
+          });
+        }
+        const now = Date.now();
+        session.updatedAt = now;
+        session.lastActivityAt = now;
+        if (session.latestDelivery && session.latestDelivery.state !== "read") {
+          session.latestDelivery = { ...session.latestDelivery, state: "read" };
+        }
+        const hasLiveItem = nextProjection.items.some(
+          (it) =>
+            (it.kind === "tool_call" && (it.status === "in_progress" || it.status === "pending")) ||
+            ((it.kind === "thought" || it.kind === "assistant") && it.streaming),
+        );
+        const anyRunning =
+          session.activeTurn ||
+          session.runtimeWorking ||
+          hasLiveItem ||
+          session.subagents.some((s) => s.state === "working");
+        this.upsertListing(agentId, sessionId, {
+          title: session.title,
+          updatedAt: now,
+          running: anyRunning,
+        });
+        break;
+      }
+
+      case "bridge/permission/request": {
+        const { agentId, sessionId, requestId, params } = notification.params ?? {};
+        if (!agentId || !sessionId || !requestId || !params) return;
+        const session = this.getOrCreateSession(agentId, sessionId);
+        session.projection = applyAcpPermissionRequest(session.projection, {
+          requestId,
+          agentId,
+          sessionId,
+          params,
+        });
+        const row = this.upsertListing(agentId, sessionId, {
+          waiting: session.projection.pendingPermissions.length,
+        });
+        this.#syncReadState(agentId, sessionId, row);
+        break;
+      }
+
+      case "bridge/permission/resolved": {
+        const { agentId, sessionId, requestId } = notification.params ?? {};
+        if (!agentId || !sessionId || !requestId) return;
+        const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+        if (!session) return;
+        session.projection = applyAcpPermissionResolved(session.projection, requestId);
+        this.upsertListing(agentId, sessionId, {
+          waiting: session.projection.pendingPermissions.length,
+        });
+        break;
+      }
+
+      case "bridge/session/runtime": {
+        const { agentId, sessionId, activity, working, subagents, processes } =
+          notification.params ?? {};
+        if (!agentId || !sessionId) return;
+        const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+        if (!session) return;
+        session.runtimeActivity = activity || undefined;
+        session.runtimeWorking = !!working;
+        session.subagents = subagents ?? [];
+        session.processes = processes ?? [];
+        const anyWorking =
+          session.activeTurn ||
+          session.runtimeWorking ||
+          session.subagents.some((s) => s.state === "working");
+        if (anyWorking) {
+          session.lastActivityAt = Date.now();
+        }
+        this.upsertListing(agentId, sessionId, {
+          running: anyWorking,
+          waiting: session.projection.pendingPermissions.length,
+        });
+        break;
+      }
+    }
+  }
+
+  async attachSession(agentId: string, sessionId: string): Promise<AcpSessionState> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    if (this.connection !== "open") return session;
+
+    const loadKey = acpSessionKey(agentId, sessionId);
+    const pendingDetach = this.#pendingDetach.get(loadKey);
+    if (pendingDetach) {
+      clearTimeout(pendingDetach);
+      this.#pendingDetach.delete(loadKey);
+    }
+    this.#attachRefs.set(loadKey, (this.#attachRefs.get(loadKey) ?? 0) + 1);
+
+    const inFlight = this.#attachInFlight.get(loadKey);
+    if (inFlight) return inFlight;
+
+    const promise = this.#runAttachSession(agentId, sessionId, loadKey, session).finally(() => {
+      if (this.#attachInFlight.get(loadKey) === promise) {
+        this.#attachInFlight.delete(loadKey);
+      }
+    });
+    this.#attachInFlight.set(loadKey, promise);
+    return promise;
+  }
+
+  async #runAttachSession(
+    agentId: string,
+    sessionId: string,
+    _loadKey: string,
+    session: AcpSessionState,
+  ): Promise<AcpSessionState> {
+    session.loading = true;
+    session.error = undefined;
+    try {
+      const agent = this.agent(agentId);
+      const cwd = session.cwd || agent?.defaultCwd || "";
+      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
+        "bridge/session/snapshot",
+        {
+          agentId,
+          sessionId,
+          cwd,
+          limit: 40,
+        },
+      );
+      const snapItems = snapshotItemsToProjectedItems(snap?.items ?? []);
+      const preserveOptimistic =
+        snapItems.length === 0 && session.activeTurn && session.projection.items.length > 0;
+      session.attached = !!snap?.attached;
+      session.activeTurn = !!snap?.activeTurn || preserveOptimistic;
+      session.totalItems = snap?.totalItems ?? 0;
+      session.startIndex = snap?.startIndex ?? 0;
+      session.hasEarlier = !!snap?.hasEarlier;
+      session.runtimeActivity = snap?.activity || undefined;
+      session.runtimeWorking = !!snap?.working;
+      session.subagents = snap?.subagents ?? [];
+      session.processes = snap?.processes ?? [];
+
+      // Preserve an in-flight optimistic user message if bridge/session/snapshot
+      // raced ahead of session/prompt on a newly created session.
+      const items = preserveOptimistic ? session.projection.items : snapItems;
+      let proj: AcpProjectionState = {
+        ...createAcpProjectionState(),
+        items,
+        title: snap?.title ?? session.projection.title,
+        modes: snap?.modes ?? session.projection.modes,
+        models: snap?.models ?? session.projection.models,
+        configOptions: snap?.configOptions ?? session.projection.configOptions,
+        availableCommands: snap?.availableCommands ?? session.projection.availableCommands,
+        usage: snap?.usage ?? session.projection.usage,
+        runtimeFlags: snap?.runtimeFlags ?? session.projection.runtimeFlags,
+        seq: items.length,
+      };
+      for (const perm of snap?.pendingPermissions ?? []) {
+        proj = applyAcpPermissionRequest(proj, perm);
+      }
+      session.projection = session.activeTurn ? proj : finalizeAcpStreaming(proj);
+      if (proj.title && proj.title !== session.title) {
+        session.title = proj.title;
+        this.upsertListing(agentId, sessionId, { title: proj.title });
+      }
+      this.#recordConfigHints(agentId, {
+        configOptions: proj.configOptions.length ? proj.configOptions : undefined,
+        modes: proj.modes,
+        models: proj.models,
+      });
+      session.loaded = true;
+
+      const anyWorking =
+        session.activeTurn ||
+        session.runtimeWorking ||
+        session.subagents.some((s) => s.state === "working");
+      const row = this.upsertListing(agentId, sessionId, {
+        running: anyWorking,
+        waiting: session.projection.pendingPermissions.length,
+      });
+      if (row) void hub.markRead(this.machine.id, row.stateId, row.thread, true);
+    } catch (error) {
+      if (this.connection === "open") {
+        session.error = errorText(error);
+      }
+    } finally {
+      session.loading = false;
+    }
+    return session;
+  }
+
+  async loadEarlierSession(agentId: string, sessionId: string, limit = 40): Promise<boolean> {
+    const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+    if (!session || !session.hasEarlier || session.loadingEarlier || this.connection !== "open") {
+      return false;
+    }
+    session.loadingEarlier = true;
+    try {
+      const snap = await this.#connector.request<AcpSessionSnapshotResult>(
+        "bridge/session/snapshot",
+        {
+          agentId,
+          sessionId,
+          cwd: session.cwd,
+          limit,
+          before: session.startIndex,
+        },
+      );
+      const older = snapshotItemsToProjectedItems(snap?.items ?? []);
+      if (older.length > 0) {
+        // Deduplicate against any live tool_call_update that arrived for an
+        // unloaded historical toolCallId before pagination fetched it.
+        const existingTools = new Map<string, (typeof session.projection.items)[number]>();
+        const duplicateToolIds = new Set<string>();
+        for (const item of session.projection.items) {
+          if (item.kind === "tool_call") {
+            existingTools.set(item.toolCallId, item);
+          }
+        }
+        const mergedOlder = older.map((item) => {
+          if (item.kind === "tool_call" && existingTools.has(item.toolCallId)) {
+            duplicateToolIds.add(item.toolCallId);
+            return existingTools.get(item.toolCallId)!;
+          }
+          return item;
+        });
+        const remaining = duplicateToolIds.size
+          ? session.projection.items.filter(
+              (item) => !(item.kind === "tool_call" && duplicateToolIds.has(item.toolCallId)),
+            )
+          : session.projection.items;
+        session.projection = {
+          ...session.projection,
+          items: [...mergedOlder, ...remaining],
+        };
+      }
+      session.startIndex = snap?.startIndex ?? 0;
+      session.totalItems = snap?.totalItems ?? session.totalItems;
+      session.hasEarlier = !!snap?.hasEarlier;
+      return older.length > 0;
+    } catch (error) {
+      if (this.connection === "open") {
+        session.error = errorText(error);
+      }
+      return false;
+    } finally {
+      session.loadingEarlier = false;
+    }
+  }
+
+  detachSession(agentId: string, sessionId: string): void {
+    const key = acpSessionKey(agentId, sessionId);
+    const nextRefs = Math.max(0, (this.#attachRefs.get(key) ?? 0) - 1);
+    if (nextRefs > 0) {
+      this.#attachRefs.set(key, nextRefs);
+      return;
+    }
+    this.#attachRefs.delete(key);
+    const prev = this.#pendingDetach.get(key);
+    if (prev) clearTimeout(prev);
+    // Defer detach briefly so Svelte effect re-runs or {#key} remounts for the
+    // same session do not send a spurious detach while session/load is in flight.
+    const timer = setTimeout(() => {
+      this.#pendingDetach.delete(key);
+      if ((this.#attachRefs.get(key) ?? 0) > 0) return;
+      const session = this.sessions.get(key);
+      if (session) session.attached = false;
+      if (this.connection !== "open") return;
+      void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
+    }, 25);
+    this.#pendingDetach.set(key, timer);
+  }
+
+  async sendPrompt(
+    agentId: string,
+    sessionId: string,
+    text: string,
+    images: AcpDraftImage[] = [],
+    textAttachments: AcpDraftTextAttachment[] = [],
+  ): Promise<void> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    const trimmed = text.trim();
+    if (!trimmed && !images.length && !textAttachments.length) return;
+
+    const textParts: string[] = [];
+    if (trimmed) textParts.push(trimmed);
+    for (const att of textAttachments) {
+      const header =
+        att.source !== undefined
+          ? att.source
+            ? `Selected excerpt (${att.name} from ${att.source}):`
+            : `Selected excerpt (${att.name}):`
+          : `Attached file (${att.name}):`;
+      textParts.push(`${header}\n${att.text}`);
+    }
+    const blocks: AcpContentBlock[] = [];
+    if (textParts.length) {
+      blocks.push({ type: "text", text: textParts.join("\n\n") });
+    }
+    const userImages: AcpUserImage[] = [];
+    for (const img of images) {
+      blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
+      userImages.push({ data: img.data, mimeType: img.mimeType });
+    }
+
+    const displayText =
+      trimmed ||
+      (textAttachments.length ? textAttachments.map((a) => `[File ${a.name}]`).join(" ") : "");
+    session.projection = appendAcpUserMessage(session.projection, displayText, userImages);
+    if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
+    let lastUserId: string | undefined;
+    for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
+      const item = session.projection.items[idx];
+      if (item?.kind === "user") {
+        lastUserId = item.id;
+        break;
+      }
+    }
+    const turnId = lastUserId ?? "acp-turn-" + String(Date.now());
+    session.activeTurn = true;
+    session.activeTurnId = turnId;
+    session.turnStartedAt = Date.now();
+    session.lastActivityAt = session.turnStartedAt;
+    session.latestDelivery = { itemId: turnId, state: "sending" };
+    session.error = undefined;
+    session.stopReason = undefined;
+    const startedAt = Date.now();
+    session.updatedAt = startedAt;
+    this.upsertListing(agentId, sessionId, {
+      title: session.title,
+      updatedAt: startedAt,
+      running: true,
+    });
+
+    try {
+      if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
+        session.latestDelivery = { itemId: turnId, state: "delivered" };
+      }
+      const result = await this.#connector.request<AcpPromptResult>("session/prompt", {
+        agentId,
+        sessionId,
+        prompt: blocks,
+      });
+      session.projection = finalizeAcpStreaming(session.projection);
+      session.activeTurn = false;
+      session.activeTurnId = undefined;
+      session.turnStartedAt = undefined;
+      if (session.latestDelivery?.itemId === turnId) {
+        session.latestDelivery = { itemId: turnId, state: "read" };
+      }
+      session.stopReason = result?.stopReason;
+      const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
+      if (turnUsage) {
+        session.turnUsage = turnUsage;
+      }
+      const completedAt = Date.now();
+      session.updatedAt = completedAt;
+      const row = this.upsertListing(agentId, sessionId, {
+        title: session.title,
+        updatedAt: completedAt,
+        running: false,
+      });
+      this.#syncReadState(agentId, sessionId, row);
+    } catch (error) {
+      session.projection = finalizeAcpStreaming(session.projection);
+      session.activeTurn = false;
+      session.activeTurnId = undefined;
+      session.turnStartedAt = undefined;
+      session.error = errorText(error, true);
+      session.latestDelivery = {
+        itemId: turnId,
+        state: "failed",
+        error: session.error,
+      };
+      const row = this.upsertListing(agentId, sessionId, { running: false });
+      this.#syncReadState(agentId, sessionId, row);
+    }
+  }
+
+  async cancelTurn(agentId: string, sessionId: string): Promise<void> {
+    const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+    try {
+      await this.#connector.request("session/cancel", { agentId, sessionId });
+    } catch (error) {
+      if (session) session.error = errorText(error, true);
+    }
+  }
+
+  async setMode(agentId: string, sessionId: string, modeId: string): Promise<void> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    try {
+      await this.#connector.request("session/set_mode", {
+        agentId,
+        sessionId,
+        modeId,
+      });
+      const nextConfigOptions = session.projection.configOptions.map((opt) =>
+        opt.category === "mode" || opt.id === "mode" ? { ...opt, currentValue: modeId } : opt,
+      );
+      session.projection = {
+        ...session.projection,
+        modes: { ...session.projection.modes, currentModeId: modeId },
+        configOptions: nextConfigOptions,
+      };
+    } catch (error) {
+      session.error = errorText(error, true);
+    }
+  }
+
+  async setConfigOption(
+    agentId: string,
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<void> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    try {
+      const result = await this.#connector.request<{
+        configOptions?: AcpConfigOption[];
+      }>("session/set_config_option", { agentId, sessionId, configId, value });
+      const nextOptions = result?.configOptions?.length
+        ? result.configOptions
+        : session.projection.configOptions.map((opt) =>
+            opt.id === configId ? { ...opt, currentValue: value } : opt,
+          );
+      const modeOpt = nextOptions.find((opt) => opt.category === "mode" || opt.id === "mode");
+      session.projection = {
+        ...session.projection,
+        configOptions: nextOptions,
+        ...(modeOpt?.currentValue
+          ? {
+              modes: {
+                ...session.projection.modes,
+                currentModeId: modeOpt.currentValue,
+              },
+            }
+          : {}),
+      };
+      this.#recordConfigHints(agentId, { configOptions: nextOptions });
+    } catch (error) {
+      session.error = errorText(error, true);
+    }
+  }
+
+  async respondPermission(
+    agentId: string,
+    sessionId: string,
+    requestId: string,
+    optionId: string,
+  ): Promise<string | undefined> {
+    const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+    try {
+      await this.#connector.request("bridge/permission/respond", {
+        requestId,
+        outcome: { outcome: "selected", optionId },
+      });
+      if (session) {
+        session.projection = applyAcpPermissionResolved(session.projection, requestId);
+        this.upsertListing(agentId, sessionId, {
+          waiting: session.projection.pendingPermissions.length,
+        });
+      }
+      return undefined;
+    } catch (error) {
+      return errorText(error, true);
+    }
+  }
+
+  async createAndSend(
+    agentId: string,
+    cwd: string,
+    text: string,
+    images: AcpDraftImage[] = [],
+    options?: {
+      modeId?: string;
+      configSelections?: Record<string, string>;
+    },
+  ): Promise<{ sessionId: string } | { error: string }> {
+    try {
+      const created = await this.#connector.request<AcpSessionNewResult>("session/new", {
+        agentId,
+        cwd,
+        mcpServers: [],
+      });
+      if (!created?.sessionId) {
+        return { error: "ACP agent did not return a session ID." };
+      }
+      const sessionId = created.sessionId;
+      const now = Date.now();
+      const title = provisionalAcpTitle(text);
+      const session = this.getOrCreateSession(agentId, sessionId, {
+        title,
+        cwd,
+        updatedAt: now,
+      });
+      session.loaded = true;
+      session.attached = true;
+      session.hasEarlier = false;
+      session.startIndex = 0;
+      session.totalItems = 0;
+      session.projection = {
+        ...session.projection,
+        ...(created.modes ? { modes: created.modes } : {}),
+        ...(created.models ? { models: created.models } : {}),
+        ...(created.configOptions ? { configOptions: created.configOptions } : {}),
+        ...(created.runtimeFlags ? { runtimeFlags: created.runtimeFlags } : {}),
+      };
+      this.#recordConfigHints(agentId, created);
+
+      if (options?.modeId && options.modeId !== created.modes?.currentModeId) {
+        await this.setMode(agentId, sessionId, options.modeId);
+      }
+      if (options?.configSelections) {
+        for (const [configId, value] of Object.entries(options.configSelections)) {
+          if (!value) continue;
+          const current = session.projection.configOptions.find((o) => o.id === configId);
+          if (!current || current.currentValue !== value) {
+            await this.setConfigOption(agentId, sessionId, configId, value);
+          }
+        }
+      }
+
+      this.upsertListing(agentId, sessionId, {
+        title,
+        cwd,
+        updatedAt: now,
+        running: true,
+      });
+      void this.sendPrompt(agentId, sessionId, text, images);
+      selectAcp(this.machine.id, agentId, sessionId);
+      return { sessionId };
+    } catch (error) {
+      return { error: errorText(error, true) };
+    }
+  }
+
+  async closeSession(agentId: string, sessionId: string): Promise<string | undefined> {
+    try {
+      await this.#connector.request("session/close", { agentId, sessionId });
+      const key = acpSessionKey(agentId, sessionId);
+      this.sessions.delete(key);
+      const rowKey = this.#rowKey(agentId, sessionId);
+      this.rows = this.rows.filter((r) => r.key !== rowKey);
+      const stateId = acpThreadStateId(agentId, sessionId);
+      void hub.forgetThreadState(this.machine.id, stateId);
+      if (
+        view.machine === this.machine.id &&
+        view.acpAgent === agentId &&
+        view.acpSession === sessionId
+      ) {
+        select(hub.allMachines ? undefined : this.machine.id);
+      }
+      return undefined;
+    } catch (error) {
+      return errorText(error, true);
+    }
+  }
+
+  async stopProcess(
+    agentId: string,
+    sessionId: string,
+    mcpSessionId: string,
+    processId: string,
+  ): Promise<string | undefined> {
+    try {
+      await this.#connector.request("bridge/process/stop", {
+        agentId,
+        sessionId,
+        mcpSessionId,
+        processId,
+      });
+      return undefined;
+    } catch (error) {
+      return errorText(error, true);
+    }
+  }
+
+  loadFigure(figureId: string): void {
+    const shouldFetch = untrack(() => {
+      const existing = this.figures.get(figureId);
+      if (existing?.status === "ready" || this.#figureInFlight.has(figureId)) return false;
+      this.figures.set(figureId, { status: "loading" });
+      return true;
+    });
+    if (!shouldFetch) return;
+    const req = this.#connector
+      .fetchFigure(figureId)
+      .then((raw) => {
+        this.figures.set(figureId, { status: "ready", raw });
+      })
+      .catch((error) => {
+        this.figures.set(figureId, {
+          status: "error",
+          error: errorText(error),
+        });
+      })
+      .finally(() => {
+        this.#figureInFlight.delete(figureId);
+      });
+    this.#figureInFlight.set(figureId, req);
+  }
+}
+
+class AcpStore {
+  machines = new SvelteMap<string, AcpMachineState>();
+
+  syncMachines(machines: readonly Machine[]): void {
+    if (typeof WebSocket !== "function") return;
+    const snapshots = machines.map((machine) => ({
+      machine,
+      id: machine.id,
+      connection: machine.connection,
+      info: machine.info,
+    }));
+    untrack(() => {
+      const activeIds = new Set(snapshots.map((s) => s.id));
+      for (const [id, state] of this.machines) {
+        if (!activeIds.has(id)) {
+          state.close();
+          this.machines.delete(id);
+        }
+      }
+      for (const { machine, id, info } of snapshots) {
+        const existing = this.machines.get(id);
+        if (!info) continue;
+        if (!existing) {
+          const state = new AcpMachineState(machine);
+          this.machines.set(id, state);
+          state.start();
+        } else {
+          const token = machine.saved().token;
+          if (token && token !== existing.token) {
+            existing.authorize(token);
+          }
+        }
+      }
+    });
+  }
+
+  forMachine(machineId: string): AcpMachineState | undefined {
+    return this.machines.get(machineId);
+  }
+
+  isOpen(machineId: string): boolean {
+    return this.machines.get(machineId)?.connection === "open";
+  }
+
+  readyAgents(machineId: string): AcpAgentInfo[] {
+    return this.machines.get(machineId)?.readyAgents ?? [];
+  }
+
+  listedRows(machines: readonly Machine[]): AcpListedRow[] {
+    const out: AcpListedRow[] = [];
+    for (const machine of machines) {
+      const state = this.machines.get(machine.id);
+      if (state?.rows.length) out.push(...state.rows);
+    }
+    return out;
+  }
+
+  sessionLink(machineId: string, agentId: string, sessionId: string): string {
+    return selectionHash({
+      machine: machineId,
+      acpAgent: agentId,
+      acpSession: sessionId,
+      allMachines: hub.allMachines,
+    });
+  }
+
+  async syncSessions(force = false): Promise<void> {
+    await Promise.all(
+      [...this.machines.values()]
+        .filter((state) => state.connection === "open")
+        .map((state) => state.refreshSessions(force)),
+    );
+  }
+
+  focusSession(machineId: string, agentId: string, sessionId: string, listing?: Listed): void {
+    const stateId = acpThreadStateId(agentId, sessionId);
+    void hub.markRead(machineId, stateId, listing);
+  }
+}
+
+export const acp = new AcpStore();

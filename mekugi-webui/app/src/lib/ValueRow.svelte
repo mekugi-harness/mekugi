@@ -271,7 +271,7 @@
   // A Run label quotes its command as inline code.
   const commandLabel = (html: string) => (node: HTMLElement) => {
     if (html && (verb === "Run" || verb === "Ran" || verb === "Running"))
-      highlightWithin(node, "code", () => "bash", true);
+      return highlightWithin(node, "code", () => "bash", true);
   };
   const verbInk: Record<string, string> = {
     run: "text-kind-run",
@@ -365,8 +365,10 @@
                 onclick={() => openFileTarget(resolvedPath, read.path, only.parsed)}
               >
                 <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code><span
-                  class="shrink-0 whitespace-nowrap text-muted">:{only.raw}</span
+                  class="shrink-0 whitespace-nowrap text-muted"
                 >
+                  :{only.raw}
+                </span>
               </button>
             {:else}
               <button
@@ -390,8 +392,9 @@
                         aria-label={`${read.path} lines ${item.raw}`}
                         title={`Open ${resolvedPath} lines ${item.raw}`}
                         onclick={() => openFileTarget(resolvedPath, read.path, item.parsed)}
-                        >{item.raw}</button
                       >
+                        {item.raw}
+                      </button>
                     {:else}
                       <span class="shrink-0 whitespace-nowrap">{item.raw}</span>
                     {/if}
@@ -400,11 +403,11 @@
               {/if}
             {/if}
           {:else}
-            <span class="flex min-w-0 font-mono text-code"
-              ><Path path={read.path} />{#if read.ranges?.length}<span
-                  class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span
-                >{/if}</span
-            >
+            <span class="flex min-w-0 font-mono text-code">
+              <Path path={read.path} />{#if read.ranges?.length}
+                <span class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span>
+              {/if}
+            </span>
           {/if}
           {#if inSavedDiff && onchanges}
             <button
@@ -440,9 +443,9 @@
                     title={resolvedPath}
                     onclick={() => openFileTarget(resolvedPath, target)}
                   >
-                    <code class="tool-operand min-w-0"
-                      ><Path path={target} title={resolvedPath} /></code
-                    >
+                    <code class="tool-operand min-w-0">
+                      <Path path={target} title={resolvedPath} />
+                    </code>
                   </button>
                 {:else}
                   <code class="tool-operand">{target}</code>
@@ -469,40 +472,46 @@
       </span>
     {:else if value.path}
       <div class="flex min-w-0 items-baseline gap-2">
-        <span class="min-w-0 font-mono text-code"
-          ><Path path={displayPath!} title={value.path} /></span
-        >
-        {#if value.label}<span class="shrink-0 whitespace-nowrap text-muted">{@html label}</span
-          >{/if}
+        <span class="min-w-0 font-mono text-code">
+          <Path path={displayPath!} title={value.path} />
+        </span>
+        {#if value.label}
+          <span class="shrink-0 whitespace-nowrap text-muted">{@html label}</span>
+        {/if}
       </div>
     {:else if headline !== undefined}
-      <code
-        ><Code
-          code={headline}
-          lang={value.lang}
-          wrap
-        />{#if multiline || excerpt !== undefined}<span class="text-muted">{" …"}</span>{/if}</code
-      >{#if value.label}{" "}<span class="inline-block" {@attach commandLabel(label)}
-          >{#if annotates(value)}{"· "}{/if}{@html label}</span
-        >{/if}
+      <code>
+        <Code code={headline} lang={value.lang} wrap />{#if multiline || excerpt !== undefined}
+          <span class="text-muted">{" …"}</span>
+        {/if}
+      </code>{#if value.label}
+        {" "}<span class="inline-block" {@attach commandLabel(label)}>
+          {#if annotates(value)}{"· "}{/if}{@html label}
+        </span>
+      {/if}
     {:else if value.label}
       <span title={editPathTitle} {@attach commandLabel(label)}>{@html label}</span>
     {/if}
-    {#each value.sources ?? [] as source, i (i)}<Tag mono class="ml-1.5 align-[1px]">{source}</Tag
-      >{/each}
-    {#if value.autoReload}<span class="ml-2 inline-block whitespace-nowrap text-small text-muted"
-        >(auto reloaded)</span
-      >{/if}
-    {#if showWorkdir}<span class="ml-1 text-muted"
-        >{` in `}<span class="font-mono"
-          ><Path path={normalizedWorkdir} title={value.workdir} /></span
-        ></span
-      >{/if}
+    {#each value.sources ?? [] as source, i (i)}
+      <Tag mono class="ml-1.5 align-[1px]">{source}</Tag>
+    {/each}
+    {#if value.autoReload}
+      <span class="ml-2 inline-block whitespace-nowrap text-small text-muted">(auto reloaded)</span>
+    {/if}
+    {#if showWorkdir}
+      <span class="ml-1 text-muted">
+        {` in `}<span class="font-mono">
+          <Path path={normalizedWorkdir} title={value.workdir} />
+        </span>
+      </span>
+    {/if}
   </div>
-  {#if status}<span
+  {#if status}
+    <span
       class="flex min-h-5 items-center justify-end gap-2 font-mono text-small whitespace-nowrap tabular-nums"
     >
-      {#if fold}<button
+      {#if fold}
+        <button
           type="button"
           aria-expanded={scriptOpen}
           aria-label={`${fold.name}: ${fold.lines}`}
@@ -510,26 +519,29 @@
           class={toggle}
           onclick={() => (scriptOpen = !scriptOpen)}
         >
-          <span class={scriptOpen ? "rotate-0" : "-rotate-90"}
-            ><Icon name="chevron" size={12} /></span
-          >
-          <span class="max-sm:hidden"
-            >{fold.name} <span class="font-normal text-muted">{fold.lines}</span></span
-          ><span class="hidden max-sm:inline">{fold.short}</span>
-        </button>{/if}
-      {#if outputDisclosure}<Trace.CollapsibleTrigger
+          <span class={scriptOpen ? "rotate-0" : "-rotate-90"}>
+            <Icon name="chevron" size={12} />
+          </span>
+          <span class="max-sm:hidden">
+            {fold.name} <span class="font-normal text-muted">{fold.lines}</span>
+          </span><span class="hidden max-sm:inline">{fold.short}</span>
+        </button>
+      {/if}
+      {#if outputDisclosure}
+        <Trace.CollapsibleTrigger
           aria-label={`Output: ${output}`}
           title={`Output: ${output}`}
           class={toggle}
         >
-          <span class="max-sm:hidden"
-            >Output <span class="font-normal text-muted">{output}</span></span
-          ><span class="hidden max-sm:inline">{lines(tailLines)}</span>
-        </Trace.CollapsibleTrigger>{/if}
+          <span class="max-sm:hidden">
+            Output <span class="font-normal text-muted">{output}</span>
+          </span><span class="hidden max-sm:inline">{lines(tailLines)}</span>
+        </Trace.CollapsibleTrigger>
+      {/if}
       {#if value.running}
-        <span class="inline-flex items-center gap-1.5 text-working-ink"
-          ><Dot tone="running" size={6} />running</span
-        >
+        <span class="inline-flex items-center gap-1.5 text-working-ink">
+          <Dot tone="running" size={6} />running
+        </span>
       {:else if value.pending}
         <Tag>pending</Tag>
       {:else if exited}
@@ -538,11 +550,14 @@
         <Tag tone="negative">{value.hook?.status ?? "failed"}</Tag>
       {/if}
       {#if value.approval}<ApprovalBadge approval={value.approval} />{/if}
-      {#if value.editOutcome}<Tag tone={value.editOutcome === "failed" ? "negative" : "neutral"}
-          >{value.editOutcome}</Tag
-        >{/if}
+      {#if value.editOutcome}
+        <Tag tone={value.editOutcome === "failed" ? "negative" : "neutral"}>
+          {value.editOutcome}
+        </Tag>
+      {/if}
       {#if value.duration}<span class="text-muted">{duration(value.duration)}</span>{/if}
-    </span>{/if}
+    </span>
+  {/if}
 
   {#if fold ? scriptOpen : value.codeLines || (code && value.fenced && headline === undefined)}
     <div class={extra}>
@@ -571,18 +586,20 @@
         <ul class="mt-1 text-code leading-5">
           {#each changes as change, i (i)}
             <li class="grid grid-cols-[14px_minmax(0,1fr)_auto] gap-2">
-              <span class="font-mono {changeCodes[change.code ?? ''] ?? 'text-kind-write'}"
-                >{change.code ?? change.verb ?? ""}</span
-              >
-              <span class="min-w-0 font-mono"
-                >{#if change.code || change.verb}<Path path={change.label ?? ""} />{:else}<span
-                    class="block truncate">{change.label}</span
-                  >{/if}</span
-              >
+              <span class="font-mono {changeCodes[change.code ?? ''] ?? 'text-kind-write'}">
+                {change.code ?? change.verb ?? ""}
+              </span>
+              <span class="min-w-0 font-mono">
+                {#if change.code || change.verb}
+                  <Path path={change.label ?? ""} />
+                {:else}
+                  <span class="block truncate">{change.label}</span>
+                {/if}
+              </span>
               {#if change.added || change.removed}
-                <span class="font-mono tabular-nums"
-                  >{@html `${count("+", String(change.added ?? 0))} ${count("−", String(change.removed ?? 0))}`}</span
-                >
+                <span class="font-mono tabular-nums">
+                  {@html `${count("+", String(change.added ?? 0))} ${count("−", String(change.removed ?? 0))}`}
+                </span>
               {/if}
             </li>
           {/each}
@@ -592,9 +609,9 @@
         <div class="mt-0.5 flex flex-wrap gap-x-2 text-small text-muted">
           <span class="font-mono">{footer.label}</span>
           {#if footer.added || footer.removed}
-            <span class="font-mono tabular-nums"
-              >{@html `${count("+", String(footer.added ?? 0))} ${count("−", String(footer.removed ?? 0))}`}</span
-            >
+            <span class="font-mono tabular-nums">
+              {@html `${count("+", String(footer.added ?? 0))} ${count("−", String(footer.removed ?? 0))}`}
+            </span>
           {/if}
           {#each footer.note?.split(" · ") ?? [] as note, i (i)}<span>{note}</span>{/each}
         </div>
@@ -638,9 +655,11 @@
                   <Markdown text={answer} context={questionContext} inline={!blockAnswer} breaks />
                 </div>
               {/if}
-              {#if q.note}<div class="mt-1 text-muted">
+              {#if q.note}
+                <div class="mt-1 text-muted">
                   <Markdown text={q.note} context={questionContext} breaks />
-                </div>{/if}
+                </div>
+              {/if}
               {@render answerImages(q.images)}
             </li>
           {/each}
@@ -650,11 +669,13 @@
       {#if value.waits?.length}
         <div class="flex flex-wrap items-center gap-2 text-muted">
           <span>Waiting on</span>
-          {#each value.waits as wait}<Tag
-              >{streams.current.label(wait.name)}{#if wait.status}<span class="ml-1"
-                  >({wait.status})</span
-                >{/if}</Tag
-            >{/each}
+          {#each value.waits as wait}
+            <Tag>
+              {streams.current.label(wait.name)}{#if wait.status}
+                <span class="ml-1">({wait.status})</span>
+              {/if}
+            </Tag>
+          {/each}
         </div>
       {/if}
     </div>
@@ -669,9 +690,9 @@
           /></pre>
       {/snippet}
       {#if outputDisclosure}
-        <Trace.CollapsibleContent class="m-0 border-0 p-0 text-ink"
-          >{@render outputContent()}</Trace.CollapsibleContent
-        >
+        <Trace.CollapsibleContent class="m-0 border-0 p-0 text-ink">
+          {@render outputContent()}
+        </Trace.CollapsibleContent>
       {:else}
         {@render outputContent()}
       {/if}

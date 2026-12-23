@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgyMark from "./AgyMark.svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import Bell from "@lucide/svelte/icons/bell";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
@@ -10,6 +11,7 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { basename, date, statusText } from "./format";
   import { activity, threadName, updateAge } from "./listings";
+  import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import type { Listed } from "./protocol";
   import * as DropdownMenu from "./ui/dropdown-menu";
@@ -18,6 +20,7 @@
     thread,
     project,
     machine,
+    backend,
     href,
     current,
     now,
@@ -31,6 +34,7 @@
     thread: Listed;
     project?: string;
     machine: string;
+    backend?: { kind: "mekugi" | "agy" | "acp"; label?: string };
     href?: string;
     current: boolean;
     now: number;
@@ -56,6 +60,7 @@
     [
       name,
       thread.workspace || "No workspace",
+      backend && backend.kind !== "mekugi" ? backend.label || backend.kind : undefined,
       machine,
       updated,
       pinned ? "Pinned" : undefined,
@@ -105,7 +110,20 @@
     </span>
     <span class={["thread-title block truncate", unread && "pr-4"]}>{name}</span>
     <span class="metadata">
-      <Laptop aria-hidden="true" />
+      {#if backend && backend.kind !== "mekugi"}
+        <span
+          class="inline-flex shrink-0 items-center text-muted"
+          title={backend.label ?? (backend.kind === "agy" ? "Antigravity" : "ACP")}
+        >
+          <AgyMark size={14} kind={backend.kind} />
+        </span>
+      {:else if backend?.kind === "mekugi"}
+        <span class="inline-flex shrink-0 items-center" title={backend.label ?? "Mekugi"}>
+          <Mark size={14} />
+        </span>
+      {:else}
+        <Laptop aria-hidden="true" />
+      {/if}
       <span class="truncate">{machine}</span>
       {#if href && activity(thread) === "attention"}
         <Bell

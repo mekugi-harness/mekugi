@@ -164,7 +164,7 @@ impl DaemonRuntimeStatus {
     }
 }
 
-fn resolve_sibling_code_mode_host(server_path: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_sibling_code_mode_host(server_path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(server_path).unwrap_or_else(|_| server_path.to_path_buf());
     let parent = resolved.parent()?;
     [

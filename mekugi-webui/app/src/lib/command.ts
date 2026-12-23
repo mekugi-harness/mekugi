@@ -88,7 +88,7 @@ function isNonFileReadSegment(segment: string, verb: string): boolean {
 // each. Details reads the complete aggregate, including lines clipped here.
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-function commandTail(output: string): Pick<Value, "tail" | "tailOmitted" | "tailClipped"> {
+export function commandTail(output: string): Pick<Value, "tail" | "tailOmitted" | "tailClipped"> {
   const tail: string[] = [];
   let tailClipped = false;
   let end = output.length;

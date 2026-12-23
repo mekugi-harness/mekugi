@@ -1,4 +1,10 @@
 <script lang="ts">
+  import {
+    readImageFileAsAcpDraft,
+    type AcpDraftImage,
+    type AcpDraftTextAttachment,
+  } from "./acp.svelte";
+  import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Alert from "./ui/Alert.svelte";
@@ -6,7 +12,9 @@
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,
+    attachmentPlaceholder,
     attachmentRanges,
+    imageAttachment,
     prepareAttachments,
     referenceLabel,
     resolveDeferredPathAttachments,
@@ -59,6 +67,7 @@
     oncontext,
     asking = false,
     unavailable,
+    acpStream,
   }: {
     machine: Machine;
     thread: string;
@@ -75,14 +84,18 @@
     oncontext?: () => void;
     asking?: boolean;
     unavailable?: string;
+    acpStream?: AcpStreamAdapter;
   } = $props();
 
   const stream = $derived(streams.current);
+  const activeStream = $derived(acpStream ?? stream);
   const bound = $derived(
-    semantic.machine === machine &&
-      semantic.threadId === thread &&
-      stream.machine === machine &&
-      stream.threadId === thread,
+    acpStream
+      ? acpStream.machine === machine && acpStream.threadId === thread
+      : semantic.machine === machine &&
+          semantic.threadId === thread &&
+          stream.machine === machine &&
+          stream.threadId === thread,
   );
   let editor = $derived(semantic.editor(machine, thread));
   let text = $state("");
@@ -120,9 +133,11 @@
   let presetError = $state<string>();
   let readingPresets = $state(false);
   const touch = matchMedia("(pointer: coarse)").matches;
-  const shell = $derived(text.startsWith("!"));
+  const shell = $derived(!acpStream && text.startsWith("!"));
   const command = $derived(shell ? text.slice(1) : "");
-  const addressee = $derived(inOneOff ? "One-off" : stream.label(agent));
+  const addressee = $derived(
+    acpStream ? acpStream.agentLabel : inOneOff ? "One-off" : stream.label(agent),
+  );
 
   $effect(() => {
     const current = editor;
@@ -189,23 +204,30 @@
 
   const disabled = $derived(
     !bound ||
-      semantic.taking === editor ||
-      !!unavailable ||
-      sending ||
-      semantic.connection !== "open" ||
-      semantic.awaitingHookReview,
+      (acpStream
+        ? !!unavailable || sending || acpStream.connection !== "open"
+        : semantic.taking === editor ||
+          !!unavailable ||
+          sending ||
+          semantic.connection !== "open" ||
+          semantic.awaitingHookReview),
   );
-  const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
-  const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
+  const stoppable = $derived(
+    acpStream ? acpStream.activeTurn : !!input?.stoppable || !!stream.activeTurnId,
+  );
+  const notice = $derived(
+    unavailable ? undefined : (activeStream.retryNotice ?? activeStream.notice),
+  );
   let composing = $state(false);
   const prediction = $derived(
-    !inOneOff && !text && !composing && !disabled && !asking && !stoppable
+    !acpStream && !inOneOff && !text && !composing && !disabled && !asking && !stoppable
       ? semantic.prediction
       : undefined,
   );
   const activeItems = $derived(activeAttachments(text, items));
   const presetsAvailable = $derived(
-    !inOneOff &&
+    !acpStream &&
+      !inOneOff &&
       !asking &&
       agent === "/root" &&
       stream.session?.thread === thread &&
@@ -305,6 +327,19 @@
     return true;
   }
 
+  function stripAttachmentPlaceholder(src: string, placeholder: string | undefined): string {
+    if (!placeholder) return src;
+    const idx = src.indexOf(placeholder);
+    if (idx < 0) return src;
+    const before = src.slice(0, idx);
+    const after = src.slice(idx + placeholder.length);
+    if (before.endsWith(" ") && after.startsWith(" ")) return before + after.slice(1);
+    if ((!before || before.endsWith("\n")) && after.startsWith(" ")) return before + after.slice(1);
+    if (before.endsWith(" ") && (!after || after.startsWith("\n")))
+      return before.slice(0, -1) + after;
+    return before + after;
+  }
+
   async function send(
     queue = false,
     prepared?: Attachment[],
@@ -315,6 +350,73 @@
     let bodyText = text;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
+    if (acpStream) {
+      const pending = new AbortController();
+      controller = pending;
+      sending = true;
+      progress = "Sending…";
+      error = undefined;
+      const origin = editor;
+      const activeDraftItems = activeAttachments(bodyText, items);
+      try {
+        const images: AcpDraftImage[] = [];
+        const textAttachments: AcpDraftTextAttachment[] = [];
+        let cleanedText = bodyText;
+        const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+        for (const item of activeDraftItems) {
+          if (!("file" in item)) continue;
+          const placeholder = attachmentPlaceholder(item);
+          if (item.reference !== undefined) {
+            textAttachments.push({
+              name: item.file.name,
+              text: await item.file.text(),
+              source: item.reference,
+            });
+          } else if (imageAttachment(item)) {
+            images.push(await readImageFileAsAcpDraft(item.file));
+            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
+          } else {
+            if (item.file.size > 192 * 1024) {
+              throw new Error(`${item.file.name} exceeds the 192 KiB text attachment limit.`);
+            }
+            const buf = await item.file.arrayBuffer();
+            let decoded: string;
+            try {
+              decoded = utf8Decoder.decode(buf);
+              if (decoded.includes("\0")) throw new Error("NUL");
+            } catch {
+              throw new Error(
+                `${item.file.name}: only images and UTF-8 text files can be attached to ACP sessions.`,
+              );
+            }
+            textAttachments.push({ name: item.file.name, text: decoded });
+            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
+          }
+        }
+        cleanedText = cleanedText.trim();
+        if (!cleanedText && !images.length && !textAttachments.length) return;
+        origin.text = "";
+        origin.items = [];
+        origin.skills = [];
+        origin.restored = undefined;
+        if (editor === origin) {
+          text = "";
+          items = [];
+        }
+        await acpStream.send(cleanedText, images, textAttachments);
+        await tick();
+        if (editor === origin) field?.focus();
+      } catch (failure) {
+        if (!pending.signal.aborted && editor === origin) {
+          error = failure instanceof Error ? failure.message : "Could not send message.";
+        }
+      } finally {
+        sending = false;
+        controller = undefined;
+        progress = "";
+      }
+      return;
+    }
     const pending = new AbortController();
     controller = pending;
     sending = true;
@@ -461,6 +563,10 @@
   }
 
   async function stop() {
+    if (acpStream) {
+      await acpStream.cancel();
+      return;
+    }
     error = await semantic.interrupt();
   }
 
@@ -542,7 +648,13 @@
     if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
       if (canSend) void send();
-    } else if (event.key === "Tab" && !event.shiftKey && (shell || stoppable) && canSend) {
+    } else if (
+      !acpStream &&
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      (shell || stoppable) &&
+      canSend
+    ) {
       event.preventDefault();
       void send(true);
     }
@@ -560,14 +672,17 @@
     bind:caret
     bind:fileRequest
     bind:error
-    {thread}
+    thread={acpStream ? undefined : thread}
     {disabled}
     bind:wantsSkills
     {presetsAvailable}
     {presetSlots}
-    workspace={stream.session?.workspace}
-    effort={stream.session?.effort}
-    models={modelsLoaded ? threadModels : undefined}
+    acpMode={Boolean(acpStream)}
+    acpCommands={acpStream?.projection?.availableCommands}
+    acpSearchFiles={acpStream ? (q, signal) => acpStream.searchFiles(q, signal) : undefined}
+    workspace={acpStream ? acpStream.session.workspace : stream.session?.workspace}
+    effort={acpStream ? undefined : stream.session?.effort}
+    models={!acpStream && modelsLoaded ? threadModels : undefined}
     onskill={(replacement, skill) => {
       editor.skills = [...skillsAfterEdit(editor.text, replacement, editor.skills), skill];
       editor.text = replacement;
@@ -575,12 +690,14 @@
   />
   <p
     class="mb-1.5 truncate px-1 text-small text-muted"
-    class:sr-only={!semantic.away && !progress}
+    class:sr-only={(acpStream || !semantic.away) && !progress}
     role="status"
   >
-    {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
+    {!acpStream && semantic.away ? "Away" : ""}{!acpStream && semantic.away && progress
+      ? " · "
+      : ""}{progress}
   </p>
-  <ThreadActivity {stream} {machine} {now} {asking} />
+  <ThreadActivity stream={activeStream as never} {machine} {now} {asking} />
   <ComposerCard
     {shell}
     accepts={!disabled && !shell}
@@ -593,7 +710,7 @@
       bind:text
       bind:pathing
       machine={machine.label}
-      previewTarget={{ machine, thread }}
+      previewTarget={acpStream ? undefined : { machine, thread }}
       disabled={disabled || shell}
     />
     <InputGroup.Addon
@@ -683,32 +800,34 @@
               <MenuItem icon="attach" disabled={shell} onclick={() => tray?.pick()}
                 >Attach files</MenuItem
               >
-              <MenuItem icon="folder" disabled={shell} onclick={() => (pathing = true)}
-                >Attach path on {machine.label}</MenuItem
-              >
-              {#if presetsAvailable || !shell}<DropdownMenu.Separator />{/if}
-              {#if presetsAvailable}
-                <MenuItem
-                  icon="presets"
-                  onclick={() =>
-                    (presetDialog = {
-                      machine,
-                      thread,
-                      seed: activeItems.length || shell ? "" : text,
-                    })}
+              {#if !acpStream}
+                <MenuItem icon="folder" disabled={shell} onclick={() => (pathing = true)}
+                  >Attach path on {machine.label}</MenuItem
                 >
-                  Presets
-                </MenuItem>
-              {/if}
-              {#if !shell}
-                <MenuItem
-                  icon="terminal"
-                  disabled={!!activeItems.length}
-                  onclick={() => void rewrite("!" + text)}
-                >
-                  Shell on {machine.label}
-                  <DropdownMenu.Shortcut>!</DropdownMenu.Shortcut>
-                </MenuItem>
+                {#if presetsAvailable || !shell}<DropdownMenu.Separator />{/if}
+                {#if presetsAvailable}
+                  <MenuItem
+                    icon="presets"
+                    onclick={() =>
+                      (presetDialog = {
+                        machine,
+                        thread,
+                        seed: activeItems.length || shell ? "" : text,
+                      })}
+                  >
+                    Presets
+                  </MenuItem>
+                {/if}
+                {#if !shell}
+                  <MenuItem
+                    icon="terminal"
+                    disabled={!!activeItems.length}
+                    onclick={() => void rewrite("!" + text)}
+                  >
+                    Shell on {machine.label}
+                    <DropdownMenu.Shortcut>!</DropdownMenu.Shortcut>
+                  </MenuItem>
+                {/if}
               {/if}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
@@ -731,6 +850,7 @@
           {/if}
           <ThreadSettings
             {disabled}
+            {acpStream}
             shellTarget={shell ? machine.label : undefined}
             onerror={(message) => (settingsError = message)}
             onmodels={(models, loaded) => {
@@ -739,8 +859,8 @@
             }}
           />
           <ContextRing
-            agent={stream.roster.agents.find((a) => a.thread === thread) ??
-              stream.byName.get("/root")}
+            agent={activeStream.roster.agents.find((a) => a.thread === thread) ??
+              activeStream.byName.get("/root")}
           />
           {#if stoppable}
             <Button
@@ -750,7 +870,9 @@
               shape="round"
               size="lg"
               tooltip
-              disabled={semantic.connection !== "open"}
+              disabled={acpStream
+                ? acpStream.connection !== "open"
+                : semantic.connection !== "open"}
               onclick={() => void stop()}
             />
           {/if}
@@ -781,10 +903,10 @@
   {/if}
   <p
     class="mt-1.5 px-1 text-small text-muted"
-    class:sr-only={!notice || !!stream.retryNotice}
+    class:sr-only={!notice || !!activeStream.retryNotice}
     role="status"
   >
-    {stream.retryNotice ? "" : notice}
+    {activeStream.retryNotice ? "" : notice}
   </p>
 </div>
 

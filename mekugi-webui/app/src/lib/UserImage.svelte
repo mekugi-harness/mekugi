@@ -27,8 +27,17 @@
   // The read is keyed by the published image's identity, not the entry object,
   // which shared snapshots and window replacements recreate unchanged.
   const itemId = $derived(entry.itemId);
-  const attachment = $derived(streams.current.main.attachment);
+  const inlineDataUrl = $derived(
+    /^data:image\/[a-z0-9.+-]+;base64,/i.test(image) ? image : undefined,
+  );
+  const attachment = $derived(inlineDataUrl ? undefined : streams.current.main.attachment);
   $effect(() => {
+    if (inlineDataUrl) {
+      void retry;
+      error = undefined;
+      url = inlineDataUrl;
+      return;
+    }
     if (!element) return;
     const stream = streams.current;
     void attachment;

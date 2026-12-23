@@ -37,6 +37,37 @@ pub(crate) const SOURCE_REFERENCE_SYNTAX: &str = "Source references (used in `ne
      paths with spaces as `@\"path with spaces\"#L1-L20`), `$skill` or `$skill/references/file.md`, \
      and `mchanges:ID` or `mchanges:ID..ID`. Bare paths without `@` are invalid.";
 
+pub(crate) fn mcp_shell_guidance(path: &OsStr) -> String {
+    let directories: Vec<_> = std::env::split_paths(path)
+        .filter(|directory| directory.is_absolute())
+        .collect();
+    let available: Vec<_> = HELPERS
+        .iter()
+        .filter(|(name, _)| *name != "mchanges")
+        .filter(|(name, _)| {
+            directories
+                .iter()
+                .any(|directory| executable(&directory.join(name)))
+        })
+        .collect();
+    if available.is_empty() {
+        return String::new();
+    }
+
+    let mut description = String::from(
+        "\n\n### Session shell helpers\n\nShell commands on `PATH` (ordinary pipes work; options are per-command; run `<cmd> --help` for usage).",
+    );
+    for (_, summary) in available {
+        let _ = write!(description, "\n- {summary}");
+    }
+    if cfg!(target_os = "macos") {
+        description.push_str(
+            "\n- On macOS, set `shell` to `bash` unless the task requires another shell.",
+        );
+    }
+    description
+}
+
 pub(crate) fn shell_guidance(path: &OsStr) -> String {
     let directories: Vec<_> = std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
