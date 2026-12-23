@@ -3245,6 +3245,30 @@
             },
             "method": {
               "enum": [
+                "thread/context/read"
+              ],
+              "title": "Thread/context/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadContextReadParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/context/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/turns/list"
               ],
               "title": "Thread/turns/listRequestMethod",
@@ -7871,6 +7895,62 @@
           "type": "object"
         }
       ]
+    },
+    "ContextBreakdownCategory": {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ContextBreakdownCategoryId"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ContextBreakdownCategoryId": {
+      "enum": [
+        "systemInstructions",
+        "systemTools",
+        "mcpTools",
+        "skills",
+        "userMessages",
+        "agentResponses",
+        "toolActivity",
+        "runtimeNotices",
+        "freeSpace"
+      ],
+      "type": "string"
+    },
+    "ContextBreakdownItem": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "tokens"
+      ],
+      "type": "object"
     },
     "ContextCompactedNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -22874,6 +22954,104 @@
     "ThreadCompactStartResponse": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "ThreadCompactStartResponse",
+      "type": "object"
+    },
+    "ThreadContextReadParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "title": "ThreadContextReadParams",
+      "type": "object"
+    },
+    "ThreadContextReadResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "autoCompactLimit": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "categories": {
+          "items": {
+            "$ref": "#/definitions/ContextBreakdownCategory"
+          },
+          "type": "array"
+        },
+        "contextWindow": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "mcpServers": {
+          "items": {
+            "$ref": "#/definitions/ContextBreakdownItem"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningEffort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/definitions/ContextBreakdownItem"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/definitions/ContextBreakdownItem"
+          },
+          "type": "array"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "usageNoticePercent": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "usedTokens": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "categories",
+        "estimated",
+        "mcpServers",
+        "skills",
+        "sources",
+        "threadId",
+        "usageNoticePercent",
+        "usedTokens"
+      ],
+      "title": "ThreadContextReadResponse",
       "type": "object"
     },
     "ThreadDeleteParams": {

@@ -144,6 +144,9 @@ export type { ConnectorMetadata } from "./ConnectorMetadata";
 export type { ConsumeAccountRateLimitResetCreditOutcome } from "./ConsumeAccountRateLimitResetCreditOutcome";
 export type { ConsumeAccountRateLimitResetCreditParams } from "./ConsumeAccountRateLimitResetCreditParams";
 export type { ConsumeAccountRateLimitResetCreditResponse } from "./ConsumeAccountRateLimitResetCreditResponse";
+export type { ContextBreakdownCategory } from "./ContextBreakdownCategory";
+export type { ContextBreakdownCategoryId } from "./ContextBreakdownCategoryId";
+export type { ContextBreakdownItem } from "./ContextBreakdownItem";
 export type { ContextCompactedNotification } from "./ContextCompactedNotification";
 export type { CreditsSnapshot } from "./CreditsSnapshot";
 export type { CustomGatewaySettingsParams } from "./CustomGatewaySettingsParams";
@@ -585,6 +588,8 @@ export type { ThreadCompactCancelResponse } from "./ThreadCompactCancelResponse"
 export type { ThreadCompactMode } from "./ThreadCompactMode";
 export type { ThreadCompactStartParams } from "./ThreadCompactStartParams";
 export type { ThreadCompactStartResponse } from "./ThreadCompactStartResponse";
+export type { ThreadContextReadParams } from "./ThreadContextReadParams";
+export type { ThreadContextReadResponse } from "./ThreadContextReadResponse";
 export type { ThreadDeleteParams } from "./ThreadDeleteParams";
 export type { ThreadDeleteResponse } from "./ThreadDeleteResponse";
 export type { ThreadDeletedNotification } from "./ThreadDeletedNotification";
