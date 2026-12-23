@@ -106,7 +106,13 @@ func (b *Bridge) collectSessionRuntime(ctx context.Context, cfg AgentConfig, ses
 		if len(subs) > 0 {
 			payload.Subagents = subs
 		}
-		extWorking, extActivity, extTasks := inspectAgyMainTranscript(cfg, sessionID)
+		var suppressBefore time.Time
+		b.mu.Lock()
+		if sess, ok := b.sessions[sessionKey{agentID: cfg.ID, sessionID: sessionID}]; ok && !sess.activeTurn {
+			suppressBefore = sess.lastTurnEndedAt
+		}
+		b.mu.Unlock()
+		extWorking, extActivity, extTasks := inspectAgyMainTranscript(cfg, sessionID, suppressBefore)
 		if extWorking {
 			payload.Working = true
 			payload.Activity = extActivity
@@ -517,7 +523,7 @@ func sanitizeAgentSlug(s string) string {
 	return res
 }
 
-func inspectAgyMainTranscript(cfg AgentConfig, sessionID string) (working bool, activity string, tasks []SessionProcess) {
+func inspectAgyMainTranscript(cfg AgentConfig, sessionID string, notBefore time.Time) (working bool, activity string, tasks []SessionProcess) {
 	tPath, valid := resolveAgyTranscriptPath(cfg, sessionID)
 	if !valid {
 		return false, "", nil
@@ -527,7 +533,7 @@ func inspectAgyMainTranscript(cfg AgentConfig, sessionID string) (working bool, 
 		return false, "", nil
 	}
 
-	working, activity = classifyAgyTailActivity(rows)
+	working, activity = classifyAgyTailActivityAfter(rows, notBefore)
 
 	// Infer active background `run_command` tasks from recent transcript rows
 	// that started a task-<N> after any server restart/cancellation notice and
@@ -601,15 +607,28 @@ func inspectAgyMainTranscript(cfg AgentConfig, sessionID string) (working bool, 
 }
 
 func classifyAgyTailActivity(rows []agyTranscriptTailLine) (bool, string) {
+	return classifyAgyTailActivityAfter(rows, time.Time{})
+}
+
+func classifyAgyTailActivityAfter(rows []agyTranscriptTailLine, notBefore time.Time) (bool, string) {
 	if len(rows) == 0 {
 		return false, ""
 	}
 	last := rows[len(rows)-1]
+	switch last.Status {
+	case "CANCELED", "CANCELLED", "ERROR", "FAILED":
+		return false, ""
+	}
 	age := time.Duration(0)
 	hasTime := false
-	if ts, err := time.Parse(time.RFC3339Nano, last.CreatedAt); err == nil {
-		age = time.Since(ts)
+	var ts time.Time
+	if parsed, err := time.Parse(time.RFC3339Nano, last.CreatedAt); err == nil {
+		ts = parsed
+		age = time.Since(parsed)
 		hasTime = true
+	}
+	if !notBefore.IsZero() && hasTime && !ts.After(notBefore) {
+		return false, ""
 	}
 
 	if last.Status == "RUNNING" || last.Status == "PENDING" {

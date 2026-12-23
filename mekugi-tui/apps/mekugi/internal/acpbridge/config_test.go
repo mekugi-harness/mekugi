@@ -81,3 +81,46 @@ func TestAgyAdapterContextWindowAndFlags(t *testing.T) {
 		t.Fatalf("flags=%q, want %q", got, wantFlags)
 	}
 }
+
+func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+
+	agentPath := filepath.Join(stateHome, "mekugi", "acp-agent", ".agents", "agents", "mekugi.md")
+	if err := os.MkdirAll(filepath.Dir(agentPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentPath, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := ensureEmbeddedMekugiAgentDir()
+	if err != nil {
+		t.Fatalf("ensureEmbeddedMekugiAgentDir: %v", err)
+	}
+	if root != filepath.Join(stateHome, "mekugi", "acp-agent") {
+		t.Fatalf("unexpected agent root: %q", root)
+	}
+	got, err := os.ReadFile(agentPath)
+	if err != nil {
+		t.Fatalf("read refreshed agent file: %v", err)
+	}
+	if string(got) != agyEmbeddedMekugiAgentMD {
+		t.Fatalf("embedded agent file was not refreshed")
+	}
+
+	fallback := agyDefaultSystemPromptAppend()
+	if strings.HasPrefix(fallback, "---") {
+		t.Fatalf("fallback prompt should strip YAML frontmatter: %q", fallback)
+	}
+	for _, want := range []string{"mekugi-code-mode", "tools.exec_command", "figure(spec)", "mekugi:figure/"} {
+		if !strings.Contains(fallback, want) {
+			t.Fatalf("fallback prompt missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"fs.readFile(", "utils.replaceText("} {
+		if strings.Contains(fallback, unwanted) {
+			t.Fatalf("fallback prompt should not duplicate MCP tool docs %q", unwanted)
+		}
+	}
+}

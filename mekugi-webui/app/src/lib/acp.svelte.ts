@@ -907,55 +907,83 @@ export class AcpMachineState {
       running: true,
     });
 
-    try {
-      if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
-        session.latestDelivery = { itemId: turnId, state: "delivered" };
-      }
-      const result = await this.#connector.request<AcpPromptResult>("session/prompt", {
-        agentId,
-        sessionId,
-        prompt: blocks,
-      });
-      session.projection = projection.finalizeAcpStreaming(session.projection);
-      session.activeTurn = false;
-      session.activeTurnId = undefined;
-      session.turnStartedAt = undefined;
-      if (session.latestDelivery?.itemId === turnId) {
-        session.latestDelivery = { itemId: turnId, state: "read" };
-      }
-      session.stopReason = result?.stopReason;
-      const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
-      if (turnUsage) {
-        session.turnUsage = turnUsage;
-      }
-      const completedAt = Date.now();
-      session.updatedAt = completedAt;
-      const row = this.upsertListing(agentId, sessionId, {
-        title: session.title,
-        updatedAt: completedAt,
-        running: false,
-      });
-      this.#syncReadState(agentId, sessionId, row);
-    } catch (error) {
-      session.projection = projection.finalizeAcpStreaming(session.projection);
-      session.activeTurn = false;
-      session.activeTurnId = undefined;
-      session.turnStartedAt = undefined;
-      session.error = errorText(error, true);
-      session.latestDelivery = {
-        itemId: turnId,
-        state: "failed",
-        error: session.error,
-      };
-      const row = this.upsertListing(agentId, sessionId, { running: false });
-      this.#syncReadState(agentId, sessionId, row);
+    if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
+      session.latestDelivery = { itemId: turnId, state: "delivered" };
     }
+    // Dispatch session/prompt in the background so callers (such as Composer)
+    // do not stay stuck in a "Sending…" / disabled state for the entire turn.
+    const requestPromise = this.#connector.request<AcpPromptResult>("session/prompt", {
+      agentId,
+      sessionId,
+      prompt: blocks,
+    });
+    void requestPromise.then(
+      (result) => {
+        const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
+        if (turnUsage) {
+          session.turnUsage = turnUsage;
+        }
+        if (session.latestDelivery?.itemId === turnId) {
+          session.latestDelivery = { itemId: turnId, state: "read" };
+        }
+        if (session.activeTurnId !== turnId) return;
+        session.projection = projection.finalizeAcpStreaming(session.projection);
+        session.activeTurn = false;
+        session.activeTurnId = undefined;
+        session.turnStartedAt = undefined;
+        session.runtimeWorking = false;
+        session.runtimeActivity = undefined;
+        session.stopReason = result?.stopReason;
+        const completedAt = Date.now();
+        session.updatedAt = completedAt;
+        const row = this.upsertListing(agentId, sessionId, {
+          title: session.title,
+          updatedAt: completedAt,
+          running: session.subagents.some((s) => s.state === "working"),
+        });
+        this.#syncReadState(agentId, sessionId, row);
+      },
+      (error) => {
+        if (session.activeTurnId !== turnId) return;
+        session.projection = projection.finalizeAcpStreaming(session.projection);
+        session.activeTurn = false;
+        session.activeTurnId = undefined;
+        session.turnStartedAt = undefined;
+        session.runtimeWorking = false;
+        session.runtimeActivity = undefined;
+        session.error = errorText(error, true);
+        session.latestDelivery = {
+          itemId: turnId,
+          state: "failed",
+          error: session.error,
+        };
+        const row = this.upsertListing(agentId, sessionId, {
+          running: session.subagents.some((s) => s.state === "working"),
+        });
+        this.#syncReadState(agentId, sessionId, row);
+      },
+    );
   }
 
   async cancelTurn(agentId: string, sessionId: string): Promise<void> {
     const session = this.sessions.get(acpSessionKey(agentId, sessionId));
     try {
       await this.#connector.request("session/cancel", { agentId, sessionId });
+      if (session) {
+        const projection = acpProjection ?? (await loadAcpProjection());
+        session.projection = projection.finalizeAcpStreaming(session.projection);
+        session.activeTurn = false;
+        session.activeTurnId = undefined;
+        session.turnStartedAt = undefined;
+        session.runtimeWorking = false;
+        session.runtimeActivity = undefined;
+        session.stopReason = "cancelled";
+        const row = this.upsertListing(agentId, sessionId, {
+          running: session.subagents.some((s) => s.state === "working"),
+          waiting: session.projection.pendingPermissions.length,
+        });
+        this.#syncReadState(agentId, sessionId, row);
+      }
     } catch (error) {
       if (session) session.error = errorText(error, true);
     }

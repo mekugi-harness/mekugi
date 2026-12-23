@@ -69,6 +69,7 @@ type sessionState struct {
 	lastRuntimeJSON       []byte
 	runtimeRefreshPending bool
 	externalModTime       time.Time
+	lastTurnEndedAt       time.Time
 	lastAccessed          time.Time
 	bufferedUpdates       []jsontext.Value
 	subscribers           map[*wsClient]struct{}
@@ -679,6 +680,20 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			b.sendError(client, msg.ID, -32000, err.Error())
 			return
 		}
+		if sessionID != "" {
+			var cwd string
+			b.mu.Lock()
+			if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok {
+				sess.activeTurn = false
+				sess.lastTurnEndedAt = time.Now()
+				cwd = sess.cwd
+			}
+			b.mu.Unlock()
+			if cwd == "" {
+				cwd = agent.cfg.DefaultCwd
+			}
+			b.scheduleRuntimeRefresh(agent.cfg, sessionID, cwd)
+		}
 		b.sendRawResult(client, msg.ID, jsontext.Value(`{}`))
 		return
 	}
@@ -806,6 +821,7 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
 		sess.activeTurn = true
+		sess.lastTurnEndedAt = time.Time{}
 		sess.bufferedUpdates = nil
 		sess.recordUserPromptLocked(forwardParams)
 		b.mu.Unlock()
@@ -822,12 +838,19 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		defer b.turnWG.Done()
 		reply, err := proc.call(proc.ctx, "session/prompt", forwardParams)
 		if sessionID != "" {
+			var cwd string
 			b.mu.Lock()
 			if sess, ok := b.sessions[key]; ok {
 				sess.activeTurn = false
 				sess.recordedPromptPending = false
+				sess.lastTurnEndedAt = time.Now()
+				cwd = sess.cwd
 			}
 			b.mu.Unlock()
+			if cwd == "" {
+				cwd = agent.cfg.DefaultCwd
+			}
+			b.scheduleRuntimeRefresh(agent.cfg, sessionID, cwd)
 		}
 		done <- promptOutcome{reply: reply, err: err}
 	}()

@@ -18,10 +18,18 @@ const (
 	defaultAgyAutoCompactTokens = int64(350_000)
 )
 
-const agyDefaultSystemPromptAppend = "Batch workspace inspection, search, and edits in mekugi-code-mode exec cells using global fs/utils and tools.exec_command. For structured diagrams, tables, or reports, call figure(spec) inside exec; mekugi-code-mode saves each figure and prints [Figure: <title>](mekugi:figure/<id>) in the exec tool result. Include that link on its own line in your reply. Keep responses direct and avoid verbose tool narration."
-
 //go:embed mekugi_agent.md
 var agyEmbeddedMekugiAgentMD string
+
+func agyDefaultSystemPromptAppend() string {
+	body := strings.TrimSpace(agyEmbeddedMekugiAgentMD)
+	if strings.HasPrefix(body, "---\n") {
+		if _, rest, ok := strings.Cut(body[len("---\n"):], "\n---\n"); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return body
+}
 
 type MCPServerConfig struct {
 	Name    string       `json:"name"`
@@ -95,7 +103,7 @@ func AgyDefaultConfig(defaultCwd string, mcpURL string, mcpToken string) AgentCo
 		"--process-per-session",
 		"--include-default-customizations=false",
 	}
-	systemPromptAppend := agyDefaultSystemPromptAppend
+	systemPromptAppend := agyDefaultSystemPromptAppend()
 	if agentDir, err := ensureEmbeddedMekugiAgentDir(); err == nil && agentDir != "" {
 		args = append(args, "--add-dir", agentDir, "--agent", "mekugi")
 		// Embedded mekugi.md already supplies the Mekugi Code Mode prompt; omit

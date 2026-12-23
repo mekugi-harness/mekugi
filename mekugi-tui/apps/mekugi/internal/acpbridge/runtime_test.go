@@ -81,7 +81,7 @@ func TestDiscoverAgySubagentsAndMainTranscriptActivity(t *testing.T) {
 			`{"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"`+nowStr+`"}`+"\n",
 	)
 
-	working, activity, tasks := inspectAgyMainTranscript(cfg, parentID)
+	working, activity, tasks := inspectAgyMainTranscript(cfg, parentID, time.Time{})
 	if !working || activity != "Waiting for 1 background task" {
 		t.Fatalf("main activity = (%v, %q), want (true, Waiting for 1 background task)", working, activity)
 	}
@@ -151,5 +151,43 @@ func TestCodeModeMCPProcessListAndStop(t *testing.T) {
 	}
 	if after := b.fetchCodeModeMCPProcesses(t.Context(), "sess-a", "/repo"); len(after) != 0 {
 		t.Fatalf("expected 0 processes after stop, got %+v", after)
+	}
+}
+
+func TestClassifyAgyTailActivityCanceledAndSuppressed(t *testing.T) {
+	now := time.Now().UTC()
+	canceledRow := agyTranscriptTailLine{
+		Type:      "GENERIC",
+		Status:    "CANCELED",
+		CreatedAt: now.Format(time.RFC3339Nano),
+		Content:   "Step was canceled",
+	}
+	if working, act := classifyAgyTailActivity([]agyTranscriptTailLine{canceledRow}); working || act != "" {
+		t.Fatalf("canceled row = (%v, %q), want (false, empty)", working, act)
+	}
+
+	recentGeneric := agyTranscriptTailLine{
+		Type:      "GENERIC",
+		Status:    "DONE",
+		CreatedAt: now.Add(-5 * time.Second).Format(time.RFC3339Nano),
+		Content:   "Script completed",
+	}
+	// Without suppression, a recent GENERIC row indicates thinking.
+	if working, act := classifyAgyTailActivity([]agyTranscriptTailLine{recentGeneric}); !working || act != "Thinking" {
+		t.Fatalf("recent generic = (%v, %q), want (true, Thinking)", working, act)
+	}
+	// After the bridge cancelled or ended the turn at now, the older GENERIC row is suppressed.
+	if working, act := classifyAgyTailActivityAfter([]agyTranscriptTailLine{recentGeneric}, now); working || act != "" {
+		t.Fatalf("suppressed generic = (%v, %q), want (false, empty)", working, act)
+	}
+	// A newer external row appended after notBefore still reports activity.
+	newerGeneric := agyTranscriptTailLine{
+		Type:      "GENERIC",
+		Status:    "DONE",
+		CreatedAt: now.Add(2 * time.Second).Format(time.RFC3339Nano),
+		Content:   "New external step",
+	}
+	if working, act := classifyAgyTailActivityAfter([]agyTranscriptTailLine{newerGeneric}, now); !working || act != "Thinking" {
+		t.Fatalf("newer generic = (%v, %q), want (true, Thinking)", working, act)
 	}
 }
