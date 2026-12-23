@@ -1,13 +1,49 @@
+<script lang="ts" module>
+  import type { Model } from "./protocol";
+
+  export interface ModelProviderGroup {
+    id: string;
+    label: string;
+    kind: "mekugi" | "agy";
+    models: Model[];
+  }
+</script>
+
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
+  import Search from "@lucide/svelte/icons/search";
+  import Star from "@lucide/svelte/icons/star";
   import type { Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import Mark from "./Mark.svelte";
   import Button from "./ui/Button.svelte";
   import * as Dialog from "./ui/dialog";
   import RadioChoices from "./ui/RadioChoices.svelte";
-  import type { Model } from "./protocol";
   import { formatEffortLabel } from "./persistent";
   import Icon from "./ui/Icon.svelte";
   import * as Popover from "./ui/popover";
+
+  const FAVORITES_KEY = "mekugi:model-favorites";
+
+  function loadFavorites(): string[] {
+    if (typeof localStorage === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(FAVORITES_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveFavorites(ids: string[]) {
+    if (typeof localStorage === "undefined") return;
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(ids));
+    } catch {
+      // Ignore storage quota / privacy mode failures.
+    }
+  }
 
   let {
     open = $bindable(false),
@@ -20,6 +56,10 @@
     compact = false,
     showEffort = true,
     disabled = false,
+    providers,
+    activeProvider,
+    providerKind = "mekugi",
+    onprovider,
     onmodel,
     oneffort,
     onfast,
@@ -35,13 +75,56 @@
     compact?: boolean;
     showEffort?: boolean;
     disabled?: boolean;
-    onmodel: (model: string) => void;
+    providers?: ModelProviderGroup[];
+    activeProvider?: string;
+    providerKind?: "mekugi" | "agy";
+    onprovider?: (providerId: string) => void;
+    onmodel: (model: string, providerId?: string) => void;
     oneffort: (effort: string) => void;
     onfast?: () => void;
     extra?: Snippet;
   } = $props();
 
-  const current = $derived(models.find((item) => item.id === model || item.model === model));
+  let search = $state("");
+  let railTab = $state<string | undefined>(undefined);
+  let favorites = $state<string[]>(loadFavorites());
+
+  const groups = $derived<ModelProviderGroup[]>(
+    providers && providers.length > 0
+      ? providers
+      : [
+          {
+            id: activeProvider ?? providerKind,
+            label: providerKind === "agy" ? "Antigravity" : "Mekugi",
+            kind: providerKind,
+            models,
+          },
+        ],
+  );
+
+  const selectedProviderId = $derived(activeProvider ?? groups[0]?.id ?? "mekugi");
+  const activeRail = $derived(
+    railTab === "favorites"
+      ? "favorites"
+      : railTab && groups.some((g) => g.id === railTab)
+        ? railTab
+        : selectedProviderId,
+  );
+
+  $effect(() => {
+    if (!open) {
+      search = "";
+      railTab = undefined;
+    }
+  });
+
+  const activeGroup = $derived(groups.find((g) => g.id === selectedProviderId) ?? groups[0]);
+  const currentKind = $derived<"mekugi" | "agy">(activeGroup?.kind ?? providerKind);
+
+  const current = $derived(
+    (activeGroup?.models ?? models).find((item) => item.id === model || item.model === model) ??
+      models.find((item) => item.id === model || item.model === model),
+  );
   const name = $derived(current?.displayName || model || "Model");
   const levels = $derived(
     current?.supportedReasoningEfforts?.map((item) => item.reasoningEffort) ?? [],
@@ -54,26 +137,89 @@
   const mobile = new MediaQuery("(max-width: 39.999rem)");
   const speedLabel = $derived(onfast ? (fast ? ", Fast on" : ", Fast off") : "");
   const activeFast = $derived(!!onfast && fast);
-  const modelLabels = $derived(
-    new Map(
-      models.map((item) => [item.id || item.model, item.displayName || item.model || item.id]),
-    ),
-  );
   const efforts = $derived(implicitDefault ? ["Default", ...levels] : levels);
+
+  interface ModelRow {
+    providerId: string;
+    kind: "mekugi" | "agy";
+    id: string;
+    label: string;
+    favKey: string;
+  }
+
+  const railRows = $derived.by<ModelRow[]>(() => {
+    const query = search.trim().toLowerCase();
+    const list: ModelRow[] = [];
+    const sourceGroups =
+      activeRail === "favorites" ? groups : groups.filter((g) => g.id === activeRail);
+
+    for (const group of sourceGroups) {
+      for (const item of group.models) {
+        const id = item.id || item.model;
+        const label = item.displayName || item.model || item.id;
+        const favKey = group.id + ":" + id;
+        if (activeRail === "favorites" && !favorites.includes(favKey)) continue;
+        if (
+          query &&
+          !label.toLowerCase().includes(query) &&
+          !id.toLowerCase().includes(query) &&
+          !group.label.toLowerCase().includes(query)
+        ) {
+          continue;
+        }
+        list.push({ providerId: group.id, kind: group.kind, id, label, favKey });
+      }
+    }
+    return list;
+  });
+
+  function toggleFavorite(favKey: string, event: MouseEvent) {
+    event.stopPropagation();
+    const next = favorites.includes(favKey)
+      ? favorites.filter((k) => k !== favKey)
+      : [...favorites, favKey];
+    favorites = next;
+    saveFavorites(next);
+  }
+
+  function pickRow(row: ModelRow) {
+    if (disabled) return;
+    if (row.providerId !== selectedProviderId) {
+      onprovider?.(row.providerId);
+    }
+    onmodel(row.id, row.providerId);
+  }
+
+  function selectRail(id: string) {
+    railTab = id;
+    if (id !== "favorites" && id !== selectedProviderId && onprovider) {
+      onprovider(id);
+    }
+  }
+
   const trigger = $derived({
     title: "Model settings",
-    "aria-label": `Model settings: ${name}${levels.length && activeEffort ? ", " + activeEffort : ""}${speedLabel}${profile ? ", " + profile : ""}`,
+    "aria-label":
+      "Model settings: " +
+      name +
+      (levels.length && activeEffort ? ", " + activeEffort : "") +
+      speedLabel +
+      (profile ? ", " + profile : ""),
     class:
       "inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-control px-2.5 text-body font-medium text-(--mk-ink) hover:bg-ui-muted aria-expanded:bg-ui-accent max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1 pointer-coarse:min-h-11",
   });
-  const heading = "px-2.5 pb-1 text-small leading-[1.125rem] text-muted";
 </script>
+
+{#snippet providerIcon(_kind: "mekugi" | "agy", size = 15)}
+  <Mark {size} />
+{/snippet}
 
 {#snippet currentSettings()}
   {#if compact}
     <span class:text-warning-ink={activeFast}><Icon name={activeFast ? "flash" : "sliders"} /></span
     >
   {:else}
+    <span class="shrink-0 text-muted">{@render providerIcon(currentKind, 14)}</span>
     <span class="min-w-0 max-w-56 truncate">{name}</span>
     {#if showEffort && levels.length && activeEffort}
       <span class="shrink-0 font-normal text-muted capitalize"
@@ -91,73 +237,211 @@
 {/snippet}
 
 {#snippet choices()}
-  <div
-    class={[
-      "grid grid-cols-1",
-      (levels.length || onfast) && "sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]",
-    ]}
-  >
-    <div class="px-2.5 pb-2.5 max-sm:px-3">
-      <h2 class={heading}>Model</h2>
-      <div class="sm:max-h-56 sm:overflow-y-auto sm:overscroll-contain">
-        <RadioChoices
-          rows
-          label="Model"
-          options={[...modelLabels.keys()]}
-          value={current?.id || current?.model || ""}
-          {disabled}
-          onchange={onmodel}
+  <div class="flex min-h-[16.5rem] flex-col sm:flex-row">
+    <div
+      role="tablist"
+      aria-label="Model providers"
+      class="flex shrink-0 flex-row items-center gap-1 border-b border-(--mk-edge) px-2 py-1.5 sm:w-12 sm:flex-col sm:border-r sm:border-b-0 sm:px-0 sm:py-2"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeRail === "favorites"}
+        aria-label="Favorite models"
+        title="Favorites"
+        class={[
+          "relative flex size-9 items-center justify-center rounded-control transition-colors max-sm:size-11",
+          activeRail === "favorites"
+            ? "bg-ui-muted text-ink"
+            : "text-muted hover:bg-ui-muted/60 hover:text-ink",
+        ]}
+        onclick={() => selectRail("favorites")}
+      >
+        <Star
+          class="size-4"
+          fill={activeRail === "favorites" ? "currentColor" : "none"}
+          aria-hidden="true"
+        />
+        {#if activeRail === "favorites"}
+          <span
+            class="hidden sm:block absolute top-1.5 right-[-5px] bottom-1.5 w-0.5 rounded-full bg-accent"
+            aria-hidden="true"
+          ></span>
+        {/if}
+      </button>
+      <div class="hidden h-px w-6 bg-(--mk-edge) sm:my-0.5 sm:block" aria-hidden="true"></div>
+      {#each groups as group (group.id)}
+        {@const active = activeRail === group.id}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active}
+          aria-label={group.label}
+          title={group.label}
+          class={[
+            "relative flex size-9 items-center justify-center rounded-control transition-colors max-sm:size-11",
+            active ? "bg-ui-muted text-ink" : "text-muted hover:bg-ui-muted/60 hover:text-ink",
+          ]}
+          onclick={() => selectRail(group.id)}
         >
-          {#snippet children(id)}
-            <span class="min-w-0 truncate" title={modelLabels.get(id)}>{modelLabels.get(id)}</span>
-          {/snippet}
-        </RadioChoices>
+          {@render providerIcon(group.kind, 17)}
+          {#if active}
+            <span
+              class="hidden sm:block absolute top-1.5 right-[-5px] bottom-1.5 w-0.5 rounded-full bg-accent"
+              aria-hidden="true"
+            ></span>
+          {/if}
+        </button>
+      {/each}
+    </div>
+
+    <div class="flex min-w-0 flex-1 flex-col">
+      <div class="border-b border-(--mk-edge) px-3 py-2 focus-within:border-accent">
+        <div class="flex items-center gap-2 text-muted">
+          <Search class="size-3.5 shrink-0" aria-hidden="true" />
+          <input
+            type="text"
+            bind:value={search}
+            placeholder="Search models…"
+            aria-label="Search models"
+            class="w-full min-w-0 bg-transparent text-body text-ink outline-none placeholder:text-muted"
+          />
+        </div>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label="Model"
+        class="flex-1 overflow-y-auto overscroll-contain p-1.5 sm:max-h-60"
+      >
+        {#if railRows.length === 0}
+          <p class="px-2.5 py-4 text-small text-muted">
+            {activeRail === "favorites" ? "Star models to pin them here." : "No matching models."}
+          </p>
+        {:else}
+          {#each railRows as row, idx (row.favKey)}
+            {@const isSelected =
+              row.providerId === selectedProviderId &&
+              (row.id === current?.id || row.id === current?.model || row.id === model)}
+            {@const isFav = favorites.includes(row.favKey)}
+            <div
+              class={[
+                "group flex w-full items-center gap-1 rounded-control transition-colors",
+                isSelected
+                  ? "bg-ui-muted/80 font-medium text-ink"
+                  : "text-ink/90 hover:bg-ui-muted/60",
+                disabled && "pointer-events-none opacity-50",
+              ]}
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                {disabled}
+                class="flex min-w-0 flex-1 items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-body max-sm:min-h-11"
+                onclick={() => pickRow(row)}
+              >
+                <span class="shrink-0 text-muted" aria-hidden="true"
+                  >{@render providerIcon(row.kind, 15)}</span
+                >
+                <span class="min-w-0 flex-1 truncate" title={row.label}>{row.label}</span>
+                {#if isSelected}
+                  <Check class="size-3.5 shrink-0 text-ink" aria-hidden="true" />
+                {/if}
+              </button>
+              <button
+                type="button"
+                aria-label={isFav ? "Remove " + row.label + " from favorites" : "Star " + row.label}
+                title={isFav ? "Unstar" : "Star"}
+                class={[
+                  "flex size-6 shrink-0 items-center justify-center rounded text-muted transition-opacity hover:text-ink max-sm:size-11",
+                  isFav
+                    ? "opacity-100 text-warning-ink"
+                    : "opacity-0 group-hover:opacity-100 focus:opacity-100 max-sm:opacity-100",
+                ]}
+                onclick={(e) => toggleFavorite(row.favKey, e)}
+              >
+                <Star class="size-3" fill={isFav ? "currentColor" : "none"} aria-hidden="true" />
+              </button>
+              {#if idx < 9 && !mobile.current}
+                <kbd
+                  class="mr-2 hidden shrink-0 rounded border border-(--mk-edge) bg-raised px-1 py-0.5 font-mono text-[10px] leading-none text-muted sm:inline-block"
+                  >⌘{idx + 1}</kbd
+                >
+              {/if}
+            </div>
+          {/each}
+        {/if}
       </div>
     </div>
-    {#if levels.length || onfast}
+
+    {#if levels.length}
       <div
-        class="border-(--mk-edge) px-2.5 pb-2.5 max-sm:border-t max-sm:px-3 max-sm:pt-2 sm:border-l"
+        class="flex shrink-0 flex-col border-t border-(--mk-edge) sm:w-44 sm:border-t-0 sm:border-l"
       >
-        {#if levels.length}
-          <h2 class={heading}>Reasoning</h2>
-          <RadioChoices
-            rows
-            label="Reasoning effort"
-            options={efforts}
-            value={activeEffort}
-            {disabled}
-            onchange={(level) =>
-              oneffort(automatic && (level === defaultEffort || level === "Default") ? "" : level)}
-          >
-            {#snippet children(level)}<span class="capitalize">{formatEffortLabel(level)}</span
-              >{/snippet}
-          </RadioChoices>
-        {/if}
-        {#if onfast}
-          <div class="mx-1 mt-2.5">
-            <RadioChoices
-              label="Speed"
-              options={["Standard", "Fast"]}
-              value={fast ? "Fast" : "Standard"}
+        <div
+          class="flex items-center justify-between gap-2 border-b border-(--mk-edge) px-3 py-2 text-small text-muted"
+        >
+          <span class="font-medium">Reasoning</span>
+          <span class="min-w-0 truncate text-right" title={name}>{name}</span>
+        </div>
+        <div role="radiogroup" aria-label="Reasoning effort" class="flex flex-col gap-0.5 p-1.5">
+          {#each efforts as level (level)}
+            {@const isSelected = activeEffort === level}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isSelected}
               {disabled}
-              onchange={() => onfast?.()}
+              class={[
+                "flex w-full items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-body transition-colors max-sm:min-h-11",
+                isSelected
+                  ? "bg-ui-muted/80 font-medium text-ink"
+                  : "text-ink/90 hover:bg-ui-muted/60",
+              ]}
+              onclick={() =>
+                oneffort(
+                  automatic && (level === defaultEffort || level === "Default") ? "" : level,
+                )}
             >
-              {#snippet children(speed)}
-                {#if speed === "Fast"}<Icon name="flash" size={14} />{/if}
-                {speed}
-              {/snippet}
-            </RadioChoices>
-          </div>
-        {/if}
+              <span class="capitalize">{formatEffortLabel(level)}</span>
+              {#if isSelected}
+                <Check class="size-3.5 shrink-0 text-ink" aria-hidden="true" />
+              {/if}
+            </button>
+          {/each}
+        </div>
       </div>
     {/if}
   </div>
-  {#if extra}
+
+  {#if onfast || extra}
     <div
-      class="flex flex-wrap items-center justify-between gap-2 border-t border-(--mk-edge) px-3.5 py-2 text-body"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-(--mk-edge) px-3 py-2 text-body"
     >
-      <span class="text-muted">Permissions</span>
-      {@render extra()}
+      <div class="shrink-0 whitespace-nowrap">
+        {#if onfast}
+          <RadioChoices
+            label="Speed"
+            options={["Standard", "Fast"]}
+            value={fast ? "Fast" : "Standard"}
+            {disabled}
+            onchange={() => onfast?.()}
+          >
+            {#snippet children(speed)}
+              <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                {#if speed === "Fast"}<Icon name="flash" size={14} />{/if}
+                {speed}
+              </span>
+            {/snippet}
+          </RadioChoices>
+        {/if}
+      </div>
+      {#if extra}
+        <div class="flex items-center gap-1.5">
+          {@render extra()}
+        </div>
+      {/if}
     </div>
   {/if}
 {/snippet}
@@ -193,7 +477,7 @@
       sideOffset={8}
       collisionPadding={12}
       aria-label="Model settings"
-      class="max-h-(--bits-popover-content-available-height) w-[min(28.2rem,calc(100vw-24px))] gap-0 overflow-y-auto rounded-[0.9375rem] border border-(--mk-edge) p-0 pt-3 shadow-float ring-0"
+      class="max-h-(--bits-popover-content-available-height) w-[min(34rem,calc(100vw-24px))] gap-0 overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) p-0 shadow-float ring-0"
     >
       {@render choices()}
     </Popover.Content>

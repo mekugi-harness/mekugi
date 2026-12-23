@@ -339,7 +339,7 @@
     <div
       class="mb-7 grid justify-items-center gap-2 text-center max-sm:mb-0 max-sm:max-w-80 max-sm:place-self-center max-sm:py-6"
     >
-      <img src="/icon-64.png" alt="" class="mb-1 size-9 rounded-card" />
+      <img src="/icon-64.png" alt="" class="mb-1 size-9" />
       <h1
         id="new-heading"
         class="text-[2.38rem] leading-[1.16] font-[515] tracking-[-0.053em] text-ink focus:outline-none max-sm:text-[1.95rem]"
