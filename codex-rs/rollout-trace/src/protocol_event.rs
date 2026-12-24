@@ -401,6 +401,7 @@ pub(crate) fn tool_runtime_trace_event(event: &EventMsg) -> Option<ToolRuntimeTr
         | EventMsg::ImageGenerationEnd(_)
         | EventMsg::ViewImageToolCall(_)
         | EventMsg::ExecCommandBegin(_)
+        | EventMsg::McpToolCallProgress(_)
         | EventMsg::BackgroundTerminalRegistered
         | EventMsg::ExecCommandOutputDelta(_)
         | EventMsg::TerminalInteraction(_)
@@ -492,6 +493,7 @@ pub(crate) fn wrapped_protocol_event_type(event: &EventMsg) -> Option<&'static s
         | EventMsg::ImageGenerationEnd(_)
         | EventMsg::ViewImageToolCall(_)
         | EventMsg::ExecCommandBegin(_)
+        | EventMsg::McpToolCallProgress(_)
         | EventMsg::BackgroundTerminalRegistered
         | EventMsg::ExecCommandOutputDelta(_)
         | EventMsg::TerminalInteraction(_)

@@ -365,7 +365,7 @@ async fn releasing_lease_cancels_pending_call_before_release() {
         "wait".into(),
         /*arguments*/ None,
         |_| Ok(None),
-        /*timeout*/ None.into(),
+        /*options*/ None,
         || Ok(()),
     );
     tokio::pin!(call);
@@ -390,7 +390,7 @@ async fn releasing_lease_cancels_pending_call_before_release() {
             "test".into(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None.into(),
+            /*options*/ None,
             || Ok(()),
         ),
         async {
@@ -565,7 +565,7 @@ async fn shared_startup_survives_first_chat_cancellation_and_rejects_released_bi
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None.into(),
+            /*options*/ None,
             || Ok(()),
         )
         .await
@@ -672,7 +672,7 @@ async fn callback_during_startup_releases_waiting_chats_without_sharing_authorit
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None.into(),
+            /*options*/ None,
             || Ok(()),
         )
         .await
@@ -693,7 +693,7 @@ async fn callback_during_startup_releases_waiting_chats_without_sharing_authorit
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None.into(),
+            /*options*/ None,
             || Ok(()),
         )
         .await
@@ -815,7 +815,7 @@ async fn new_chat_relists_tools_without_invalidating_or_waiting_for_existing_cal
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None.into(),
+            /*options*/ None,
             || Ok(()),
         )
         .await
