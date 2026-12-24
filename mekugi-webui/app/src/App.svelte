@@ -72,6 +72,14 @@
     if (machine) hub.rememberMachine(machine.id);
   });
   const thread = $derived(view.session);
+  let sessionTitle = $state<string>();
+  const inThread = $derived(!!(machine && ((view.acpAgent && view.acpSession) || thread)));
+  $effect(() => {
+    if (!inThread) sessionTitle = undefined;
+  });
+  const pageTitle = $derived(
+    sessionTitle ? `${sessionTitle} · Mekugi` : machine ? `${machine.label} · Mekugi` : "Mekugi",
+  );
   function manage(trigger: HTMLElement, focus?: Machine) {
     openSettings("Machines", focus, trigger);
   }
@@ -174,7 +182,7 @@
 </script>
 
 <svelte:window {onkeydown} />
-<svelte:head><title>{machine ? machine.label + " · Mekugi" : "Mekugi"}</title></svelte:head>
+<svelte:head><title>{pageTitle}</title></svelte:head>
 
 <KeyboardFocus />
 <Tooltip.Provider delayDuration={300}>
@@ -212,6 +220,7 @@
             acpAgent={view.acpAgent}
             {sidebar}
             onsidebar={openSidebar}
+            ontitle={(value) => (sessionTitle = value)}
             oninitial={() => {}}
           />
         {/key}
@@ -222,6 +231,7 @@
             id={thread}
             {sidebar}
             onsidebar={openSidebar}
+            ontitle={(value) => (sessionTitle = value)}
             initial={firstInput?.machine === machine.id &&
             firstInput.input.started.thread.id === thread
               ? firstInput.input

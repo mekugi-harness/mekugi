@@ -50,6 +50,7 @@
     oninitial,
     sidebar,
     onsidebar,
+    ontitle,
   }: {
     machine: Machine;
     id: string;
@@ -60,6 +61,7 @@
     oninitial: () => void;
     sidebar: boolean;
     onsidebar: () => void;
+    ontitle?: (title: string) => void;
   } = $props();
 
   let selectedQuestion = $state<string>();
@@ -278,15 +280,17 @@
   });
 
   const session = $derived(acpStream ? acpStream.session : stream.session);
-  const title = $derived(
+  const sessionTitle = $derived(
     acpStream
       ? acpStream.session.title ||
           (acpStream.session.workspace ? basename(acpStream.session.workspace) : undefined) ||
           acpStream.agentLabel
-      : showingSide
-        ? "One-off"
-        : session?.title || (session?.workspace ? basename(session.workspace) : undefined) || id,
+      : session?.title || (session?.workspace ? basename(session.workspace) : undefined) || id,
   );
+  const title = $derived(showingSide ? "One-off" : sessionTitle);
+  $effect(() => {
+    ontitle?.(sessionTitle);
+  });
   const root = $derived(
     acpStream
       ? acpStream.rootAgent

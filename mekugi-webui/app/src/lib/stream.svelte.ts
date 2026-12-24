@@ -591,6 +591,7 @@ export function itemToEntry(
       });
       return {
         ...base,
+        content: undefined,
         kind: "reasoning",
         running: live || undefined,
         values,

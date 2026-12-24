@@ -2,6 +2,8 @@
   import { tick, untrack } from "svelte";
   import { preferredScrollBehavior } from "./diff";
   import EntryView from "./EntryView.svelte";
+  import InlineDetails from "./InlineDetails.svelte";
+  import { fitsInlineDetails, mustOpenDetailsPane } from "./inline-details";
   import { date } from "./format";
   import {
     editEntryPaths,
@@ -19,7 +21,8 @@
   import { preferences } from "./preferences.svelte";
   import ReferenceSelection from "./ReferenceSelection.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
-  import type { Entry } from "./protocol";
+  import type { Entry, ThreadItem } from "./protocol";
+  import { errorText } from "./transport";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type { Stream } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -35,7 +38,7 @@
         event.defaultPrevented ||
         !(event.target instanceof Element) ||
         event.target.closest(
-          "a,button,summary,input,textarea,select,audio,video,[role=button],[role=link]",
+          "a,button,summary,input,textarea,select,audio,video,[role=button],[role=link],[data-inline-details]",
         ) ||
         document.getSelection()?.isCollapsed === false
       )
@@ -94,6 +97,81 @@
   let focusedLive = $state<string>();
   let flashedId = $state<string>();
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let jumping = false;
+  let jumpGuardTimer: ReturnType<typeof setTimeout> | undefined;
+  let inlineOpen = $state<Record<string, { item?: ThreadItem; loading?: boolean; error?: string }>>(
+    {},
+  );
+  const inlineAborts = new Map<string, AbortController>();
+
+  function closeInline(rowId: string) {
+    inlineAborts.get(rowId)?.abort();
+    inlineAborts.delete(rowId);
+    if (rowId in inlineOpen) {
+      const next = { ...inlineOpen };
+      delete next[rowId];
+      inlineOpen = next;
+    }
+  }
+
+  function openInlineOrDetails(rowId: string, entry: Entry) {
+    if (rowId in inlineOpen) {
+      closeInline(rowId);
+      return;
+    }
+    if (mustOpenDetailsPane(entry)) {
+      onselect?.(entry);
+      return;
+    }
+    const source = transcript;
+    const ref = entry.content;
+    const live =
+      ref?.turnId && ref.itemId && source && "activityDetailsItem" in source
+        ? source.activityDetailsItem(ref.turnId, ref.itemId)
+        : undefined;
+    if (live !== undefined) {
+      if (fitsInlineDetails(entry, live)) {
+        inlineOpen = { ...inlineOpen, [rowId]: { item: live } };
+      } else {
+        onselect?.(entry);
+      }
+      return;
+    }
+    const attachmentDetails = entry.kind === "attachments" || !!entry.sourceReceipts?.length;
+    if (attachmentDetails || !ref?.itemId) {
+      if (fitsInlineDetails(entry)) {
+        inlineOpen = { ...inlineOpen, [rowId]: {} };
+      } else {
+        onselect?.(entry);
+      }
+      return;
+    }
+    if (!source || !("readContent" in source)) {
+      onselect?.(entry);
+      return;
+    }
+    const controller = new AbortController();
+    inlineAborts.get(rowId)?.abort();
+    inlineAborts.set(rowId, controller);
+    inlineOpen = { ...inlineOpen, [rowId]: { loading: true } };
+    void source
+      .readContent(ref, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted || transcript !== source) return;
+        inlineAborts.delete(rowId);
+        if (fitsInlineDetails(entry, res.item)) {
+          inlineOpen = { ...inlineOpen, [rowId]: { item: res.item } };
+        } else {
+          closeInline(rowId);
+          onselect?.(entry);
+        }
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted || transcript !== source) return;
+        inlineAborts.delete(rowId);
+        inlineOpen = { ...inlineOpen, [rowId]: { error: errorText(failure) } };
+      });
+  }
   const filtered = $derived.by(() => {
     let hiddenHooks = 0;
     const grouped: {
@@ -272,20 +350,92 @@
     return row?.closest<HTMLElement>("details.activity:not([open])") ?? row;
   }
 
-  function jumpToEntry(target: { turnId?: string; itemId?: string; seq: number }) {
-    if (!scroller) return;
+  function findJumpTarget(
+    viewport: HTMLElement,
+    target: { turnId?: string; itemId?: string; seq: number },
+  ): { id: string; row?: HTMLElement } {
     const id = JSON.stringify([target.turnId, target.itemId ?? target.seq]);
-    const row =
-      findRow(scroller, id) ??
-      scroller.querySelector<HTMLElement>('[data-entry="' + target.seq + '"]');
+    const byId = viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
+    if (byId) return { id, row: byId };
+    if (target.seq > 0) {
+      const bySeq = viewport.querySelector<HTMLElement>(`[data-entry="${target.seq}"]`);
+      if (bySeq) return { id: bySeq.dataset.entryId ?? id, row: bySeq };
+    }
+    return { id };
+  }
+
+  async function jumpToEntry(target: { turnId?: string; itemId?: string; seq: number }) {
+    const viewport = scroller;
+    const source = transcript;
+    if (!viewport) return;
+    let found = findJumpTarget(viewport, target);
+    if (source) {
+      for (let pages = 0; !found.row && pages < 20; pages++) {
+        if (!source.hasEarlier || !(await source.earlier())) break;
+        await tick();
+        if (scroller !== viewport || transcript !== source) return;
+        found = findJumpTarget(viewport, target);
+      }
+    }
+    const row = found.row;
     if (!row) return;
+    for (
+      let ancestor = row.parentElement?.closest<HTMLDetailsElement>("details");
+      ancestor && viewport.contains(ancestor);
+      ancestor = ancestor.parentElement?.closest<HTMLDetailsElement>("details")
+    ) {
+      ancestor.open = true;
+    }
+    row.setAttribute("data-anchor-layout", "");
     pinned = false;
-    row.scrollIntoView({ behavior: "smooth", block: "center" });
-    flashedId = row.dataset.entryId ?? id;
+    jumping = true;
+    clearTimeout(jumpGuardTimer);
+    const computeTop = () => {
+      const viewRect = viewport.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      return Math.max(
+        0,
+        viewport.scrollTop + rowRect.top - viewRect.top - (viewRect.height - rowRect.height) / 2,
+      );
+    };
+    const targetTop = computeTop();
+    const rowId = row.dataset.entryId ?? found.id;
+    if (source) {
+      source.scroll = {
+        top: targetTop,
+        pinned: false,
+        anchor: { id: rowId, offset: (viewport.clientHeight - row.offsetHeight) / 2 },
+      };
+    }
+    viewport.scrollTo({ top: targetTop, behavior: preferredScrollBehavior() });
+    const settle = () => {
+      jumping = false;
+      if (scroller === viewport && row.isConnected) {
+        // Deferred rows expanding during smooth scroll can shift the target;
+        // recenter once if it landed outside the visible band.
+        const viewRect = viewport.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        if (rowRect.top < viewRect.top + 24 || rowRect.bottom > viewRect.bottom - 24) {
+          viewport.scrollTop = computeTop();
+        }
+        if (source) source.scroll = readingPosition(viewport);
+      }
+      requestAnimationFrame(() => row.removeAttribute("data-anchor-layout"));
+    };
+    const onScrollEnd = () => {
+      clearTimeout(jumpGuardTimer);
+      settle();
+    };
+    viewport.addEventListener("scrollend", onScrollEnd, { once: true });
+    jumpGuardTimer = setTimeout(() => {
+      viewport.removeEventListener("scrollend", onScrollEnd);
+      settle();
+    }, 700);
+    flashedId = rowId;
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => {
       flashedId = undefined;
-    }, 900);
+    }, 1100);
   }
 
   function restorePosition(viewport: HTMLElement, position: ReadingPosition) {
@@ -345,7 +495,7 @@
     // is excluded from hit testing. Keep the last reading anchor while covered.
     if (viewport.closest("[inert]")) return;
     const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    pinned = distance < 48;
+    if (!jumping) pinned = distance < 48;
     transcript.scroll = readingPosition(viewport);
     void maybeEarlier(viewport);
   }
@@ -354,6 +504,11 @@
     const source = transcript;
     const viewport = scroller;
     if (!viewport) return;
+    if (mountedSource !== source) {
+      for (const controller of inlineAborts.values()) controller.abort();
+      inlineAborts.clear();
+      inlineOpen = {};
+    }
     mountedSource = source;
     mountedScroller = viewport;
     const position = source?.scroll ?? { top: 0, pinned: true };
@@ -462,7 +617,10 @@
     !entry.retainedFileChange &&
     isEditEntry(entry) &&
     (!hasSavedChange || (editPaths.length > 0 && hasSavedChange(editPaths)))}
-  {@const details = !!onselect && (!!entry.content?.itemId || hasDetails(entry, owner))}
+  {@const details =
+    !!onselect &&
+    entry.kind !== "reasoning" &&
+    (!!entry.content?.itemId || hasDetails(entry, owner))}
   {@const user = isUser(entry)}
   {@const latestDelivery = transcript?.latestDelivery}
   {@const delivery =
@@ -483,8 +641,11 @@
   {@const inspect = openChanges
     ? () => onchanges?.(editPaths)
     : details
-      ? () => onselect?.(entry)
+      ? row.work
+        ? () => openInlineOrDetails(row.id, entry)
+        : () => onselect?.(entry)
       : undefined}
+  {@const expanded = row.work ? inlineOpen[row.id] : undefined}
   {@const label = openChanges ? "View changes" : "Details"}
   <div
     {@attach row.work && inspect ? inspectRow : undefined}
@@ -585,6 +746,20 @@
           </button>
         {/if}
       </div>
+    {/if}
+    {#if expanded}
+      <InlineDetails
+        {entry}
+        item={expanded.item}
+        loading={expanded.loading}
+        error={expanded.error}
+        onopenpane={onselect
+          ? () => {
+              closeInline(row.id);
+              onselect(entry);
+            }
+          : undefined}
+      />
     {/if}
   </div>
 {/snippet}
