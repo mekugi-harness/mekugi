@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use super::super::RuntimeState;
 use super::super::value::v8_value_to_json;
+use super::evaluate_main_module;
 use super::resolve_tool_response;
 use crate::v8_init::ensure_v8_initialized;
 
@@ -69,4 +70,47 @@ fn discarded_tool_response_is_collectible_before_cell_ends() {
     scope.low_memory_notification();
 
     assert!(weak_result.is_empty(), "discarded response is still rooted");
+}
+
+#[test]
+fn compile_syntax_error_includes_line_column_excerpt_and_template_hint() {
+    ensure_v8_initialized().expect("initialize V8");
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+
+    let err = evaluate_main_module(scope, "const a = 1;\nconst s = `echo ${foo bar}`;\n")
+        .expect_err("expected template syntax error");
+    assert!(err.contains("SyntaxError:"), "missing SyntaxError: {err}");
+    assert!(err.contains("line 2, column"), "missing line/col: {err}");
+    assert!(
+        err.contains("2 | const s ="),
+        "missing source excerpt: {err}"
+    );
+    assert!(
+        err.contains("Tip: JS template literals interpolate"),
+        "missing template hint: {err}"
+    );
+}
+
+#[test]
+fn compile_syntax_error_without_backticks_omits_template_hint() {
+    ensure_v8_initialized().expect("initialize V8");
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+
+    let err = evaluate_main_module(scope, "const x = ;\n").expect_err("expected syntax error");
+    assert!(err.contains("SyntaxError:"), "missing SyntaxError: {err}");
+    assert!(err.contains("line 1, column"), "missing line/col: {err}");
+    assert!(
+        err.contains("1 | const x = ;"),
+        "missing source excerpt: {err}"
+    );
+    assert!(
+        !err.contains("Tip: JS template literals interpolate"),
+        "unexpected template hint: {err}"
+    );
 }

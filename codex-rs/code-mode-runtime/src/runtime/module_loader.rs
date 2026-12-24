@@ -16,9 +16,25 @@ pub(super) fn evaluate_main_module(
     let origin = script_origin(&mut tc, "exec_main.mjs")?;
     let mut source = v8::script_compiler::Source::new(source, Some(&origin));
     let module = v8::script_compiler::compile_module(&tc, &mut source).ok_or_else(|| {
-        tc.exception()
+        let base = tc
+            .exception()
             .map(|exception| value_to_error_text(&mut tc, exception))
-            .unwrap_or_else(|| "unknown code mode exception".to_string())
+            .unwrap_or_else(|| "unknown code mode exception".to_string());
+        let location = tc.message().and_then(|msg| {
+            let line = msg.get_line_number(&tc)?;
+            let col = msg.get_start_column() + 1;
+            let src_line = msg
+                .get_source_line(&tc)
+                .map(|s| s.to_rust_string_lossy(&tc))
+                .or_else(|| {
+                    source_text
+                        .lines()
+                        .nth(line.saturating_sub(1))
+                        .map(str::to_string)
+                });
+            Some((line, col, src_line))
+        });
+        format_compile_syntax_error(&base, location, source_text)
     })?;
     module
         .instantiate_module(&tc, resolve_module_callback)
@@ -219,3 +235,41 @@ fn resolve_module<'s>(
 #[cfg(test)]
 #[path = "module_loader_tests.rs"]
 mod tests;
+
+fn format_compile_syntax_error(
+    base: &str,
+    location: Option<(usize, usize, Option<String>)>,
+    source_text: &str,
+) -> String {
+    let mut out = String::new();
+    let mut matched_line: Option<String> = None;
+    if let Some((line, col, src_line)) = location {
+        out.push_str(&format!("{base} (line {line}, column {col})"));
+        if let Some(raw_line) = src_line {
+            let trimmed = raw_line.trim_end();
+            if !trimmed.is_empty() {
+                const MAX_EXCERPT_CHARS: usize = 160;
+                let excerpt: String = if trimmed.chars().count() > MAX_EXCERPT_CHARS {
+                    let mut s: String = trimmed.chars().take(MAX_EXCERPT_CHARS).collect();
+                    s.push('…');
+                    s
+                } else {
+                    trimmed.to_string()
+                };
+                out.push_str(&format!("\n  {line} | {excerpt}"));
+                matched_line = Some(raw_line);
+            }
+        }
+    } else {
+        out.push_str(base);
+    }
+    let mentions_template = base.to_ascii_lowercase().contains("template");
+    let has_backtick =
+        matched_line.as_deref().unwrap_or("").contains('`') || source_text.contains('`');
+    if base.starts_with("SyntaxError:") && (mentions_template || has_backtick) {
+        out.push_str(
+            "\nTip: JS template literals interpolate ${...} and end at unescaped backticks; escape \\${ and \\` or use quoted string arrays joined with \"\\n\".",
+        );
+    }
+    out
+}
