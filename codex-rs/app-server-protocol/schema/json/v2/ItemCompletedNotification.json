@@ -534,6 +534,13 @@
           },
           "type": "array"
         },
+        "skillReads": {
+          "description": "Skill names confirmed as read when this command exits with status 0.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "stepDetails": {
           "default": [],
           "description": "Structured typed operands aligned with step kinds when lossless boundaries are known.",
@@ -614,6 +621,9 @@
       "oneOf": [
         {
           "properties": {
+            "nonFile": {
+              "type": "boolean"
+            },
             "targets": {
               "items": {
                 "$ref": "#/definitions/CommandReadTarget"
@@ -637,6 +647,9 @@
         },
         {
           "properties": {
+            "exitOneIsNoMatch": {
+              "type": "boolean"
+            },
             "query": {
               "type": "string"
             },

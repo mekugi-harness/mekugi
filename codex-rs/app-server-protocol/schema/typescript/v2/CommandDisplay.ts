@@ -34,4 +34,8 @@ stepDetails: Array<CommandStepDetail | null>, effectiveCwd: LegacyAppPathString 
  * Whether clients should omit this command item from the transcript
  * (for example, standalone no-op true readiness probes).
  */
-omitFromTranscript?: boolean, };
+omitFromTranscript?: boolean,
+/**
+ * Skill names confirmed as read when this command exits with status 0.
+ */
+skillReads?: Array<string>, };
