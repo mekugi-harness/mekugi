@@ -84,7 +84,9 @@ async fn identical_user_and_generated_images_share_one_owner_entry() -> anyhow::
         let encoded_line = crate::encode_rollout_line(&line)?;
         assert!(!encoded_line.contains(IMAGE_REFERENCE_PREFIX));
         assert!(!encoded_line.contains(encoded));
-        let mut legacy_item = crate::parse_rollout_line(&encoded_line)?.item;
+        let mut legacy_value: serde_json::Value = serde_json::from_str(&encoded_line)?;
+        legacy_value.as_object_mut().unwrap().remove("images");
+        let mut legacy_item = crate::decode_rollout_line(legacy_value)?.item;
         let legacy_fields = rollout_images([&mut legacy_item]);
         assert_eq!(legacy_fields.len(), 1);
         assert!(
@@ -92,7 +94,7 @@ async fn identical_user_and_generated_images_share_one_owner_entry() -> anyhow::
                 .decode(legacy_fields[0].value.rsplit(',').next().unwrap())?
                 .starts_with(b"\x89PNG")
         );
-        *item = crate::decode_stored_rollout_line(serde_json::from_str(&encoded_line)?)?.item;
+        *item = crate::parse_rollout_line(&encoded_line)?.item;
     }
 
     let digest = blake3::hash(&STANDARD.decode(encoded)?)
@@ -293,9 +295,11 @@ async fn envelope_only_authorizes_typed_image_slots() -> anyhow::Result<()> {
     externalize_rollout_images(home.path(), owner, std::slice::from_mut(&mut line.item)).await?;
     let mut value: serde_json::Value = serde_json::from_str(&crate::encode_rollout_line(&line)?)?;
     value["payload"]["message"] = value["payload"]["images"][0].clone();
-    let expected = crate::parse_rollout_line(&value.to_string())?.item;
+    let mut expected_value = value.clone();
+    expected_value.as_object_mut().unwrap().remove("images");
+    let expected = crate::decode_rollout_line(expected_value)?.item;
     value["images"][0]["pointer"] = "/payload/message".into();
-    let actual = crate::decode_stored_rollout_line(value.clone())?;
+    let actual = crate::decode_rollout_line(value.clone())?;
     assert_eq!(
         serde_json::to_value(actual.item)?,
         serde_json::to_value(&expected)?
@@ -303,7 +307,7 @@ async fn envelope_only_authorizes_typed_image_slots() -> anyhow::Result<()> {
     value["images"][0]["pointer"] = "/payload/images/0".into();
     value["images"][0]["prefix"] = "data:text/plain;base64,".into();
     assert_eq!(
-        serde_json::to_value(crate::decode_stored_rollout_line(value)?.item)?,
+        serde_json::to_value(crate::decode_rollout_line(value)?.item)?,
         serde_json::to_value(expected)?
     );
     let untrusted = crate::parse_rollout_line(&serde_json::to_string(&line)?)?;

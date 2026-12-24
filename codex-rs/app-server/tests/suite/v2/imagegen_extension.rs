@@ -16,6 +16,7 @@ use codex_app_server_protocol::ImageGenerationItem;
 use codex_app_server_protocol::ImageReference as V2ImageReference;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::SandboxMode;
+use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
@@ -24,6 +25,7 @@ use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::Turn;
+use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput as V2UserInput;
@@ -372,7 +374,7 @@ async fn transparent_image_preserves_output_metadata_and_persisted_history(
         .with_env_overrides(&[("OPENAI_API_KEY", None)])
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
-    start_image_generation_turn(&mut mcp, ThreadStartParams::default()).await?;
+    start_image_generation_turn(&mut mcp, image_blob_thread_params()).await?;
 
     let completed = timeout(
         DEFAULT_READ_TIMEOUT,
@@ -1135,7 +1137,7 @@ async fn standalone_image_generation_is_exposed_in_code_mode_only() -> Result<()
         .with_env_overrides(&[("OPENAI_API_KEY", None)])
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
-    start_image_generation_turn(&mut mcp, ThreadStartParams::default()).await?;
+    start_image_generation_turn(&mut mcp, image_blob_thread_params()).await?;
     timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_stream_until_notification_message("turn/completed"),
@@ -1220,9 +1222,9 @@ generatedImage(result);
         },
     )
     .await?;
-    timeout(
+    let completed: TurnCompletedNotification = timeout(
         DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
+        mcp.read_notification("turn/completed"),
     )
     .await??;
 
@@ -1262,7 +1264,13 @@ generatedImage(result);
         })
     );
 
-    Ok(())
+    drop(mcp);
+    assert_image_blob_in_rollout(
+        codex_home.path(),
+        &completed.thread_id,
+        "custom_tool_call_output",
+    )
+    .await
 }
 
 #[cfg(not(windows))]
@@ -1441,6 +1449,38 @@ fn imagegen_arguments(prompt: &str, transparent_background: Option<bool>) -> ser
         arguments["transparent_background"] = json!(transparent_background);
     }
     arguments
+}
+
+fn image_blob_thread_params() -> ThreadStartParams {
+    ThreadStartParams {
+        history_mode: Some(ThreadHistoryMode::Paginated),
+        config: Some(std::collections::HashMap::from([(
+            "features.rollout_image_blobs".to_string(),
+            json!(true),
+        )])),
+        ..Default::default()
+    }
+}
+
+async fn assert_image_blob_in_rollout(
+    codex_home: &Path,
+    thread_id: &str,
+    item_type: &str,
+) -> Result<()> {
+    let path = codex_rollout::find_thread_path_by_id_str(
+        codex_home, thread_id, /*state_db_ctx*/ None,
+    )
+    .await?
+    .context("missing image rollout")?;
+    let rollout = std::fs::read_to_string(path)?;
+    let kind = format!(r#""type":"{item_type}""#);
+    assert!(
+        rollout.lines().any(|line| {
+            line.contains(&kind) && line.contains(r#""pointer":"#) && !line.contains(RESULT)
+        }),
+        "missing image reference in {item_type}"
+    );
+    Ok(())
 }
 
 async fn start_image_generation_turn(

@@ -204,6 +204,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use codex_protocol::mcp::CallToolResult as McpCallToolResult;
+use codex_rollout::RolloutImageMode;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde_json::json;
@@ -4109,6 +4110,7 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
                 } else {
                     ThreadMemoryMode::Disabled
                 },
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         },
     )
@@ -7185,6 +7187,7 @@ async fn shutdown_complete_does_not_append_to_thread_store_after_shutdown() {
                 } else {
                     ThreadMemoryMode::Disabled
                 },
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         },
     )
@@ -7325,6 +7328,7 @@ async fn submission_loop_channel_close_runs_full_thread_teardown() -> anyhow::Re
                 } else {
                     ThreadMemoryMode::Disabled
                 },
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         },
     )
@@ -10339,6 +10343,7 @@ async fn attach_in_memory_thread_store(
                 } else {
                     ThreadMemoryMode::Disabled
                 },
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         },
     )

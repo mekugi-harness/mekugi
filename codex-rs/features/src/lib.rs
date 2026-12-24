@@ -229,6 +229,9 @@ pub enum Feature {
     LocalThreadStoreCompression,
     /// Removed compatibility flag; local_thread_store_compression controls all rollout files.
     LocalThreadStoreSharedCompression,
+    /// Gate new blob writes until the app and TUI have adopted the shared history reader.
+    /// Reading existing references must work even when this is disabled.
+    RolloutImageBlobs,
     /// Migrate legacy local rollout files to paginated history in the background.
     BackgroundPaginatedRolloutMigration,
     /// Enroll paginated local threads in canonical realtime frame history.
@@ -1511,6 +1514,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::LocalThreadStoreSharedCompression,
         key: "local_thread_store_shared_compression",
         stage: Stage::Removed,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::RolloutImageBlobs,
+        key: "rollout_image_blobs",
+        stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {

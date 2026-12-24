@@ -382,7 +382,7 @@ impl ConfigManager {
                 items.push(ProfileSummary {
                     id: Some(profile.to_string()),
                     provider_id: config.model_provider_id,
-                    base_url: config.model_provider.base_url.clone(),
+                    base_url: config.model_provider.base_url,
                     is_default: false,
                 });
             }

@@ -116,13 +116,11 @@ fn json_numbers_equivalent(a: &serde_json::Number, b: &serde_json::Number) -> bo
     if a == b {
         return true;
     }
-    match (a.as_i64(), b.as_i64()) {
-        (Some(x), Some(y)) => return x == y,
-        _ => {}
+    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+        return x == y;
     }
-    match (a.as_u64(), b.as_u64()) {
-        (Some(x), Some(y)) => return x == y,
-        _ => {}
+    if let (Some(x), Some(y)) = (a.as_u64(), b.as_u64()) {
+        return x == y;
     }
     match (a.as_f64(), b.as_f64()) {
         (Some(x), Some(y)) => {

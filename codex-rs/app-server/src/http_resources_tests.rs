@@ -461,6 +461,7 @@ async fn handle_attachment_image_requires_admitted_workspace_when_thread_is_empt
                 cwd: Some(stored_workspace.clone()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await?;

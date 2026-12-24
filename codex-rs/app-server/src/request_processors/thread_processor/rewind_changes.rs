@@ -2,7 +2,6 @@ use super::THREAD_ITEMS_MAX_LIMIT;
 use super::ThreadRequestProcessor;
 use super::ensure_direct_input_allowed;
 use super::invalid_request;
-use super::stored_thread_item_to_api_item;
 use super::thread_store_mutation_error;
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::JSONRPCErrorError;
@@ -366,10 +365,7 @@ impl ThreadRequestProcessor {
                 .await
                 .map_err(change_error)?;
             for item in page.items {
-                if matches!(
-                    stored_thread_item_to_api_item(&item)?.payload,
-                    ThreadItemPayload::UserMessage { .. }
-                ) {
+                if matches!(item.payload, ThreadItemPayload::UserMessage { .. }) {
                     let time = item.created_at_ms;
                     return (time > 0).then_some(time).ok_or_else(|| {
                         invalid_request("The selected message has no recorded time")

@@ -204,7 +204,6 @@ impl SampleTask {
                 ended_with_compaction = page
                     .items
                     .iter()
-                    .filter_map(|s| serde_json::from_slice::<ThreadItem>(&s.item_json).ok())
                     .find_map(|item| compaction_or_message(&item.payload))
                     .unwrap_or(false);
             }
