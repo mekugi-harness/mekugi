@@ -136,10 +136,28 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 }
             });
             let (outcome, analytics, evidence) = if let Some(async_approval) = async_approval {
+                let validate = async || {
+                    if !self.host.cached_approval_is_current(&prepared).await
+                        || self.cancellation.is_cancelled()
+                    {
+                        return Some(GuardianReviewOutcome::Error(GuardianReviewError::Cancelled));
+                    }
+                    if deadline.is_elapsed() {
+                        return Some(GuardianReviewOutcome::Error(GuardianReviewError::Timeout));
+                    }
+                    // A model switch invalidates only the score. Let the original review finish.
+                    self.thread_store
+                        .is_current(&self.model)
+                        .then_some(GuardianReviewOutcome::CachedApproval)
+                };
+                let validated_approval = async {
+                    async_approval.await;
+                    validate().await
+                };
                 tokio::select! {
                     biased;
                     result = &mut review => result,
-                    () = async_approval => {
+                    Some(mut outcome) = validated_approval => {
                         cancellation.cancel();
                         let analytics = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
                             // Keep driving the same attempt: its pool reservation stays held
@@ -151,17 +169,14 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                                 ..GuardianReviewAnalyticsResult::without_session()
                             }
                         } else {
-                            // Hosts without a lifetime tracker must finish cleanup here.
+                            // Inline cleanup can invalidate a previously valid approval.
                             let (_, analytics, _) = review.await;
+                            if matches!(outcome, GuardianReviewOutcome::CachedApproval) {
+                                outcome = validate().await.unwrap_or(
+                                    GuardianReviewOutcome::Error(GuardianReviewError::Cancelled),
+                                );
+                            }
                             analytics
-                        };
-                        let outcome = if !self.host.cached_approval_is_current(&prepared).await
-                            || self.cancellation.is_cancelled() {
-                            GuardianReviewOutcome::Error(GuardianReviewError::Cancelled)
-                        } else if deadline.is_elapsed() {
-                            GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
-                        } else {
-                            GuardianReviewOutcome::CachedApproval
                         };
                         (outcome, analytics, None)
                     }
@@ -173,7 +188,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
             let cached_approval = matches!(outcome, GuardianReviewOutcome::CachedApproval);
             let completed = report.complete(
                 outcome,
-                self.model,
+                &self.model,
                 self.require_guardian,
                 analytics,
                 completed_at_ms.try_into().unwrap_or_default(),
@@ -187,7 +202,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 turn_id = self.turn_id,
                 call_id = self.tool_call_id,
                 review_id = self.approval_id,
-                model = self.sampling_model,
+                model = self.model.slug.as_str(),
                 guardian_context_mode = completed.analytics.guardian_context_mode.unwrap_or("not_reported"),
                 sync_outcome = if cached_approval { "async_approval" } else if completed.assessment_outcome.is_some() { "completed" } else { "failure" },
                 sync_decision = match completed.assessment_outcome {

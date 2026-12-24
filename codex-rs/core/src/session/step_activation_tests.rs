@@ -587,6 +587,14 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
         .await
         .expect("capture initial step");
+    let active_model = || {
+        session
+            .services
+            .thread_extension_data
+            .get::<CatalogModel>()
+            .expect("active model selection")
+    };
+    assert!(Arc::ptr_eq(&active_model(), &before.settings.model_info));
     let (submission, first_reply) = settings_submission(
         "activate-model",
         &turn.sub_id,
@@ -688,6 +696,7 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
         ]
     );
     assert!(Arc::ptr_eq(&before.turn, &after.turn));
+    assert!(Arc::ptr_eq(&active_model(), &after.settings.model_info));
     assert_eq!(
         after.settings.model_info.as_ref(),
         &CatalogModel {
@@ -1412,10 +1421,6 @@ async fn unchanged_explicit_reviewer_does_not_use_parent_policy() {
 }
 
 #[test_case(GuardianV2ModelConfig {
-    classifier_instructions: Some("Review the complete action.".to_string()),
-    ..Default::default()
-}; "classifier instructions")]
-#[test_case(GuardianV2ModelConfig {
     review_threshold_basis_points: Some(6_000),
     ..Default::default()
 }; "review threshold")]
@@ -1538,7 +1543,7 @@ async fn inactive_guardian_v2_does_not_restrict_model_defaults(
 #[test_case(None, Some(AsyncClassifierMode::Conversation); "legacy conversation")]
 #[test_case(Some(AsyncClassifierMode::Snapshot), Some(AsyncClassifierMode::Conversation); "change legacy mode")]
 #[tokio::test]
-async fn guardian_v2_empty_or_legacy_model_defaults_are_equivalent(
+async fn guardian_v2_allows_compatible_model_defaults(
     admitted_mode: Option<AsyncClassifierMode>,
     destination_mode: Option<AsyncClassifierMode>,
 ) {
@@ -1562,6 +1567,10 @@ async fn guardian_v2_empty_or_legacy_model_defaults_are_equivalent(
     destination.context_window = Some(123_456);
     for mut settings in [
         GuardianV2ModelConfig::default(),
+        GuardianV2ModelConfig {
+            classifier_instructions: Some("Review the complete action.".into()),
+            ..Default::default()
+        },
         GuardianV2ModelConfig {
             transcript: Some(GuardianV2TranscriptModelConfig::default()),
             ..Default::default()

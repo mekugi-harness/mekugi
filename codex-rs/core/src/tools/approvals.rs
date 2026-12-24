@@ -530,7 +530,7 @@ impl Session {
         }
         ApprovalResult {
             command_rejection,
-            result: resolution.into_tool_result(ctx.review_context.turn().model_info()),
+            result: resolution.into_tool_result(&ctx.review_context.model_info),
             source,
             cancellation_reason,
         }

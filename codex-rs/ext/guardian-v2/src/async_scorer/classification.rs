@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 use super::authorization::ScoreAuthorization;
 use super::config::GuardianV2Config;
+use super::conversation::ConversationBackend;
 use super::conversation::ConversationRequest;
 use super::conversation::Reservation;
 use super::metrics::record_classification;
@@ -45,7 +46,6 @@ use super::metrics::record_classification_risk;
 use super::metrics::sampler_failure_reason;
 use super::sampler::LunaSamplerError;
 use super::sampler::LunaSamplingRequest;
-use super::score::GuardianV2ScoreProgress;
 use super::score::PendingScore;
 use super::transcript::ContextInput;
 use super::truncation::ClassificationTruncations;
@@ -58,7 +58,8 @@ pub(super) struct Classification {
     pub(super) classification_started_at: Instant,
     pub(super) decisions_sampler: Option<Arc<super::decisions::DecisionsSampler>>,
     pub(super) guardian_config: GuardianV2Config,
-    pub(super) score_progress: Arc<GuardianV2ScoreProgress>,
+    // A delayed tool may have no other backend owner once another model owns the turn.
+    pub(super) conversation: Arc<ConversationBackend>,
     pub(super) parent_model: Option<Arc<ModelInfo>>,
     pub(super) metrics: Option<Arc<dyn ExtensionMetrics>>,
     pub(super) sampled_at: SystemTime,
@@ -113,7 +114,7 @@ impl Classification {
             classification_started_at,
             decisions_sampler,
             guardian_config,
-            score_progress,
+            conversation,
             parent_model,
             metrics,
             sampled_at,
@@ -141,10 +142,9 @@ impl Classification {
             root_snapshot,
             score_authorization,
         } = self;
-        let generation = reservation.generation.clone();
-        let active = Arc::clone(&reservation.active);
+        let score_progress = &conversation.progress;
         let pending_score = PendingScore {
-            progress: Arc::clone(&score_progress),
+            progress: Arc::clone(score_progress),
             index: tool_call_index,
             max_lag: guardian_config.max_tool_call_lag,
         };
@@ -206,7 +206,6 @@ impl Classification {
             review_context_revision,
             root: root_authorization_version,
             root_review_context_revision,
-            model: parent_model.clone(),
             ..score_authorization
         };
         let action_section = PlannedAction {
@@ -413,10 +412,7 @@ impl Classification {
                 ),
                 sampled_at: Some(sampled_at.into()),
             };
-            if !score_authorization.is_current(&thread).await
-                || !active.load(std::sync::atomic::Ordering::Acquire)
-                || generation.strong_count() == 0
-            {
+            if !conversation.is_active() || !score_authorization.is_current(&thread).await {
                 return Ok(ClassificationOutcome::Superseded);
             }
             let accepted =

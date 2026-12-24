@@ -9,6 +9,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::items::ModelInvocationContext;
+use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::GuardianScope;
 use codex_protocol::protocol::AskForApproval;
 use pretty_assertions::assert_eq;
@@ -148,7 +149,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
     .unwrap();
     let action = json!({});
     let request = ReviewRequest {
-        sampling_model: "test",
         turn_id: "turn",
         serving_assessment: None,
         host: host.clone(),
@@ -170,9 +170,13 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         full_access: false,
         cancellation: CancellationToken::new(),
         timeout: Some(crate::REVIEW_TIMEOUT),
-        model: &model,
+        model: Arc::new(CatalogModel {
+            model: Arc::new(model),
+            origin: codex_protocol::openai_models::ModelOrigin::ExplicitConfig,
+        }),
         metrics: None,
     };
+    store.insert_arc(Arc::clone(&request.model));
     let decision = request.review(
         GuardianReviewReason::MissingScore,
         Some(Box::pin(async {
