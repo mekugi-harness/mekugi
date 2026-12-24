@@ -11,7 +11,6 @@ mod fs_ops;
 mod pty;
 mod receipts;
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -44,10 +43,8 @@ use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS;
 use codex_code_mode::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
 use codex_code_mode::DEFAULT_WAIT_YIELD_TIME_MS;
-use codex_code_mode::DeferredToolDiscovery;
 use codex_code_mode::ExecuteRequest;
 use codex_code_mode::FunctionCallOutputContentItem;
-use codex_code_mode::ImageDetailVisibility;
 use codex_code_mode::NotificationFuture;
 use codex_code_mode::ProcessOwnedGrpcCodeModeSessionProvider;
 use codex_code_mode::RuntimeResponse;
@@ -57,11 +54,8 @@ use codex_code_mode::ToolDefinition;
 use codex_code_mode::ToolInvocationFuture;
 use codex_code_mode::WaitOutcome;
 use codex_code_mode::WaitRequest;
-use codex_code_mode::build_exec_tool_description_and_definitions;
 use codex_code_mode::parse_exec_source;
 use codex_core::code_mode_mcp_contract;
-use codex_protocol::openai_models::CodeModeToolMessages;
-use codex_protocol::openai_models::ToolMessage;
 use codex_tools::ToolSpec;
 use codex_utils_image::MAX_SANITIZED_IMAGE_BYTES;
 use codex_utils_image::PromptImageMode;
@@ -310,22 +304,7 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-const MCP_EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
-- Pass a JSON object `{ code, workdir?, yield_time_ms?, max_output_tokens? }`; `code` is an async JavaScript module in a fresh V8 isolate (no Node, network, console, or `process`; unawaited promises are discarded). Use `String.raw` for scripts and argv/stdin for data.
-- Call nested tools on `tools` by normalized name (e.g. `await tools.exec_command(...)`).
-- Locate symbols/outline before reading bodies; read only needed ranges (don't dump every matched file). Batch independent reads, edits, or short shell commands in one call (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
-- Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline.
-- Defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens (shell waits pause the cell timer).
-- Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
-
-- Global helpers:
-- `exit()`: End the script immediately.
-- `text(value)`: Append a text item (non-strings use `JSON.stringify`).
-- {{ image_helper }}
-- `figure(spec)`: diagrams, charts, timelines, tables, cards, status, PRs, reports. Prefer over Mermaid/ASCII/Markdown for visuals, comparisons, plans; call `text(figure.help())` first. Saved figures print `[Figure: <title>](mekugi:figure/<id>)`; include that link on its own line in your reply.
-- `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
-- `setTimeout(callback: () => void, delayMs?: number)` / `clearTimeout(timeoutId?: number)`: Schedule or cancel a timer (await a promise to keep `exec` alive).
-- `yield_control()`: Yield accumulated output immediately while the script continues."#;
+const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, figure, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image).";
 
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,
@@ -334,30 +313,9 @@ fn create_server_state(
     token: Option<String>,
 ) -> Arc<ServerState> {
     let nested_tools = nested_tool_definitions();
-    let mcp_messages = CodeModeToolMessages {
-        exec: Some(ToolMessage {
-            description: Some(MCP_EXEC_DESCRIPTION_TEMPLATE.to_string()),
-            parameters: None,
-        }),
-        wait: None,
-        deferred_nested_tools_guidance: Some(String::new()),
-        mcp_typescript_preamble: Some(String::new()),
-    };
-    let (exec_description, _) = build_exec_tool_description_and_definitions(
-        &nested_tools,
-        &[],
-        &BTreeMap::new(),
-        DEFAULT_EXEC_YIELD_TIME_MS,
-        /*code_mode_only*/ true,
-        ImageDetailVisibility::Hidden,
-        DeferredToolDiscovery::Catalog,
-        /*incremental_exec_enabled*/ false,
-        ToolCatalogFormat::Structured,
-        Some(&mcp_messages),
-    );
     let exec_mcp = json!({
         "name": codex_code_mode::PUBLIC_TOOL_NAME,
-        "description": exec_description,
+        "description": MCP_EXEC_DESCRIPTION,
         "inputSchema": {
             "type": "object",
             "properties": {

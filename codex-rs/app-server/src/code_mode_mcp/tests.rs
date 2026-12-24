@@ -126,17 +126,14 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
         ]
     );
     let exec_desc = tools[0]["description"].as_str().unwrap();
-    assert!(exec_desc.contains("Locate symbols/outline before reading bodies"));
-    assert!(exec_desc.contains("fs.readFile"));
-    assert!(exec_desc.contains("figure(spec)"));
-    assert!(exec_desc.contains("### `fs`"));
-    assert!(exec_desc.contains("wait_command"));
-    assert!(exec_desc.contains("view_image"));
-    assert!(!exec_desc.contains("Shared MCP Types"));
-    assert!(!exec_desc.contains("Some deferred nested tools"));
-    assert!(!exec_desc.contains("// @exec:"));
-    assert!(!exec_desc.contains("sandbox_permissions"));
-    assert!(!exec_desc.contains("SESSION_TMP"));
+    assert!(exec_desc.contains("Mekugi Code Mode"));
+    assert!(
+        exec_desc.len() < 300,
+        "exec MCP description should stay compact (contract lives in agent instructions), got {} bytes",
+        exec_desc.len()
+    );
+    assert!(!exec_desc.contains("### `fs`"));
+    assert!(!exec_desc.contains("exec tool declaration:"));
 
     // Write a tiny valid 1x1 PNG so tools.view_image + image() can be tested end-to-end.
     const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";

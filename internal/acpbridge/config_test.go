@@ -113,14 +113,26 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 	if strings.HasPrefix(fallback, "---") {
 		t.Fatalf("fallback prompt should strip YAML frontmatter: %q", fallback)
 	}
-	for _, want := range []string{"mekugi-code-mode", "tools.exec_command", "figure(spec)", "mekugi:figure/"} {
+	for _, want := range []string{
+		"mekugi-code-mode",
+		"text(value)",
+		"fs.readFile(",
+		"utils.replaceFile(",
+		"tools.exec_command(",
+		"tools.wait_command(",
+		"tools.view_image(",
+		"mfinspect [--json] PATH ...",
+		"mcat [--number] [-n N] [--tail]",
+		"msymbol [--workspace ROOT]",
+		"mrun (-n N|--max-tokens N)",
+		"cell_id: string",
+		"figure(spec)",
+		"mekugi:figure/",
+		"request_user_input_async",
+		"send_message_to_user_async",
+	} {
 		if !strings.Contains(fallback, want) {
 			t.Fatalf("fallback prompt missing %q", want)
-		}
-	}
-	for _, unwanted := range []string{"fs.readFile(", "utils.replaceText("} {
-		if strings.Contains(fallback, unwanted) {
-			t.Fatalf("fallback prompt should not duplicate MCP tool docs %q", unwanted)
 		}
 	}
 }
