@@ -135,7 +135,7 @@ func (s *sessionState) recordUserPromptLocked(forwardParams jsontext.Value) {
 func (s *sessionState) applyUpdateLocked(
 	update jsontext.Value,
 	cfg AgentConfig,
-	figureDir string,
+	canFetchReceipts bool,
 ) (enrichedUpdate jsontext.Value, sideEffect *updateSideEffect) {
 	if len(update) == 0 || update.Kind() != '{' {
 		return nil, nil
@@ -303,7 +303,7 @@ func (s *sessionState) applyUpdateLocked(
 			it.Meta = bytes.Clone(u.Meta)
 		}
 		shouldRefreshRuntime := isRuntimeRelevantTool(it.Name, it.Title)
-		if len(it.MekugiOps) == 0 && figureDir != "" {
+		if len(it.MekugiOps) == 0 && canFetchReceipts {
 			if code, ok := extractCodeModeExecCode(it.Name, it.RawInput); ok {
 				if outText := extractToolOutputText(it.RawOutput, it.Content); outText != "" {
 					return nil, &updateSideEffect{

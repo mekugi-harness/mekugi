@@ -22,6 +22,7 @@ const MAX_DIFF_FILE_BYTES: usize = 512 * 1024;
 const MAX_DIFF_OUTPUT_BYTES: usize = 32 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_OPS_PER_RECEIPT: usize = 256;
+const MAX_RECEIPT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -314,6 +315,25 @@ pub(crate) fn save_receipt(
     write_atomic_if_absent(&receipt_dir, &format!("{key}.json"), &payload)
         .map_err(|err| format!("write receipt {key} failed: {err}"))?;
     Ok(key)
+}
+
+/// Loads and validates a persisted structured execution receipt by `code` and `output_text`.
+pub(crate) fn load_receipt(figure_dir: &Path, raw_code: &str, output_text: &str) -> Option<String> {
+    if raw_code.is_empty() || output_text.is_empty() {
+        return None;
+    }
+    let key = receipt_key(raw_code, output_text);
+    let path = figure_dir.join("receipts").join(format!("{key}.json"));
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_RECEIPT_FILE_BYTES {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
+    let parsed: CodeModeReceipt = serde_json::from_str(&raw).ok()?;
+    if parsed.version != 1 || parsed.ops.is_empty() {
+        return None;
+    }
+    Some(raw)
 }
 
 fn non_empty_str<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {

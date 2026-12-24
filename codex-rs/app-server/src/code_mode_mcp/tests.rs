@@ -205,6 +205,53 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
     let fig_val: Value = fig_resp.json().await.unwrap();
     assert_eq!(fig_val["title"], "Built-in Check");
 
+    // Verify POST /receipts/lookup auth, miss, and structured ops hit.
+    let unauth_receipt = client
+        .post(format!("{base_url}/receipts/lookup"))
+        .json(&json!({ "code": code, "output": text }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_receipt.status(), StatusCode::UNAUTHORIZED);
+
+    let miss_receipt = client
+        .post(format!("{base_url}/receipts/lookup"))
+        .header("authorization", "Bearer secret-tok")
+        .json(&json!({ "code": "unknown();", "output": "none" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(miss_receipt.status(), StatusCode::NOT_FOUND);
+
+    let receipt_resp = client
+        .post(format!("{base_url}/receipts/lookup"))
+        .header("authorization", "Bearer secret-tok")
+        .json(&json!({ "code": code, "output": text }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(receipt_resp.status(), StatusCode::OK);
+    let receipt_val: Value = receipt_resp.json().await.unwrap();
+    assert_eq!(receipt_val["version"], 1);
+    let ops = receipt_val["ops"].as_array().unwrap();
+    assert!(
+        ops.iter()
+            .any(|op| op["kind"] == "read" && op["path"] == "hello.txt")
+    );
+    assert!(
+        ops.iter()
+            .any(|op| op["kind"] == "edit" && op["path"] == "hello.txt")
+    );
+    assert!(ops.iter().any(|op| op["kind"] == "run"));
+    assert!(
+        ops.iter()
+            .any(|op| op["kind"] == "image" && op["path"] == "dot.png")
+    );
+    assert!(
+        ops.iter()
+            .any(|op| op["kind"] == "figure" && op["id"] == fig_id)
+    );
+
     // request_user_input_async allocates session-unique IDs and validates preview_figure.
     let (status, _, ask_body) = post_mcp(
         &client,

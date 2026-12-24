@@ -915,18 +915,18 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		if ap, ok := b.agents[agentID]; ok {
 			agentCfg = ap.cfg
 		}
-		enrichedUpdate, sideEffect := sess.applyUpdateLocked(paramMap["update"], agentCfg, b.figureDir)
+		enrichedUpdate, sideEffect := sess.applyUpdateLocked(paramMap["update"], agentCfg, b.codeModeMCPBaseURL() != "")
 		isLoading := sess.loading
 		b.mu.Unlock()
 
-		// Run any disk-backed enrichment (Code Mode receipts or agy settings.json)
-		// outside b.mu so slow disk I/O never stalls other sessions or clients.
+		// Run external enrichment (Code Mode receipts via HTTP or agy settings.json)
+		// outside b.mu so slow I/O never stalls other sessions or clients.
 		if sideEffect != nil {
 			var receiptOps jsontext.Value
 			var reconciledOpts jsontext.Value
 			var reconciledFlags []string
-			if sideEffect.receiptCode != "" && sideEffect.receiptOutput != "" && b.figureDir != "" {
-				if ops, found := loadCodeModeReceipt(b.figureDir, sideEffect.receiptCode, sideEffect.receiptOutput); found {
+			if sideEffect.receiptCode != "" && sideEffect.receiptOutput != "" {
+				if ops, found := b.fetchCodeModeReceipt(b.ctx, sideEffect.receiptCode, sideEffect.receiptOutput); found {
 					receiptOps = ops
 				}
 			}

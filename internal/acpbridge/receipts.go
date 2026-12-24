@@ -1,12 +1,12 @@
 package acpbridge
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"os"
-	"path/filepath"
+	"io"
+	"net/http"
 	"strings"
 )
 
@@ -17,31 +17,48 @@ type storedCodeModeReceipt struct {
 	Ops     jsontext.Value `json:"ops"`
 }
 
-// codeModeReceiptKey matches codex-app-server's code_mode_mcp receipt key:
-// first 32 hex chars of sha256(rawCode + "\0" + rawOutput).
-func codeModeReceiptKey(rawCode, rawOutput string) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte(rawCode))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(rawOutput))
-	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:16])
+type receiptLookupRequest struct {
+	Code   string `json:"code"`
+	Output string `json:"output"`
 }
 
-// loadCodeModeReceipt loads the structured ops array persisted by
-// `mekugi-app-server --code-mode-mcp` for a completed `exec` call.
-func loadCodeModeReceipt(figureDir, rawCode, rawOutput string) (jsontext.Value, bool) {
-	if figureDir == "" || rawCode == "" || rawOutput == "" {
+// fetchCodeModeReceipt asks `mekugi-app-server --code-mode-mcp` for the
+// structured ops array persisted for a completed `exec` call.
+func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput string) (jsontext.Value, bool) {
+	base := b.codeModeMCPBaseURL()
+	if base == "" || rawCode == "" || rawOutput == "" {
 		return nil, false
 	}
-	key := codeModeReceiptKey(rawCode, rawOutput)
-	path := filepath.Join(figureDir, "receipts", key+".json")
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxReceiptFileBytes {
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
+	payload, err := json.Marshal(&receiptLookupRequest{
+		Code:   rawCode,
+		Output: rawOutput,
+	})
 	if err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(parent, figureUpstreamTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/receipts/lookup", bytes.NewReader(payload))
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if b.figureUpstreamToken != "" {
+		req.Header.Set("Authorization", "Bearer "+b.figureUpstreamToken)
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReceiptFileBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxReceiptFileBytes {
 		return nil, false
 	}
 	var rec storedCodeModeReceipt

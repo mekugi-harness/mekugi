@@ -76,6 +76,7 @@ use crate::code_mode_mcp::fs_ops::execute_fs_op;
 use crate::code_mode_mcp::pty::PtyManager;
 use crate::code_mode_mcp::receipts::CodeModeOp;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
+use crate::code_mode_mcp::receipts::load_receipt;
 use crate::code_mode_mcp::receipts::record_exec_command;
 use crate::code_mode_mcp::receipts::record_fs_op;
 use crate::code_mode_mcp::receipts::record_view_image;
@@ -296,6 +297,7 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .route("/mcp", post(handle_mcp_post).delete(handle_mcp_delete))
         .route("/health", get(handle_health))
         .route("/figures/{id}", get(handle_figure_get))
+        .route("/receipts/lookup", post(handle_receipt_lookup))
         .route("/processes", get(handle_processes_list))
         .route(
             "/processes/{mcp_session_id}/{process_id}/stop",
@@ -497,6 +499,43 @@ async fn handle_figure_get(
         .await
         .ok()
         .flatten();
+    match loaded {
+        Some(raw) => (
+            StatusCode::OK,
+            [(
+                axum::http::header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            )],
+            raw,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ReceiptLookupRequest {
+    code: String,
+    output: String,
+}
+
+async fn handle_receipt_lookup(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    axum::Json(req): axum::Json<ReceiptLookupRequest>,
+) -> Response {
+    if !check_auth(&headers, state.token.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if req.code.is_empty() || req.output.is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let figure_dir = state.figure_dir.clone();
+    let loaded =
+        tokio::task::spawn_blocking(move || load_receipt(&figure_dir, &req.code, &req.output))
+            .await
+            .ok()
+            .flatten();
     match loaded {
         Some(raw) => (
             StatusCode::OK,

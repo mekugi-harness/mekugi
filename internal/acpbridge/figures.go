@@ -71,7 +71,11 @@ func (b *Bridge) fetchUpstreamFigure(parent context.Context, figureID string) ([
 	ctx, cancel := context.WithTimeout(parent, figureUpstreamTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.figureUpstreamURL+"/figures/"+figureID, nil)
+	base := b.codeModeMCPBaseURL()
+	if base == "" {
+		return nil, false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/figures/"+figureID, nil)
 	if err != nil {
 		return nil, false
 	}

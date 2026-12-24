@@ -1205,27 +1205,39 @@ func TestSessionSnapshotPaginationAndReceiptEnrichment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pre-populate a structured receipt for the fake tool_call emitted on sessionID="snapshot-paginated".
+	// Serve the structured receipt over the Code Mode MCP HTTP endpoint for sessionID="snapshot-paginated".
 	const sampleCode = `fs.readFile("README.md");`
 	const sampleOut = "Wall time: 0.0100 seconds\nScript completed"
-	recDir := filepath.Join(figDir, "receipts")
-	if err := os.MkdirAll(recDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	recKey := codeModeReceiptKey(sampleCode, sampleOut)
-	if err := os.WriteFile(
-		filepath.Join(recDir, recKey+".json"),
-		[]byte(`{"version":1,"ops":[{"kind":"read","path":"README.md"}]}`),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
+	receiptSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/receipts/lookup" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer receipt-tok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var req receiptLookupRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if req.Code == sampleCode && req.Output == sampleOut {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":1,"ops":[{"kind":"read","path":"README.md"}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer receiptSrv.Close()
 
 	cfg := helperAgentConfig(t, "agy", "agy")
 	cfg.ContextWindow = 350_000
 	b, err := New(Config{
-		Agents:    []AgentConfig{cfg},
-		FigureDir: figDir,
+		Agents:              []AgentConfig{cfg},
+		FigureDir:           figDir,
+		FigureUpstreamURL:   receiptSrv.URL + "/mcp",
+		FigureUpstreamToken: "receipt-tok",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1331,7 +1343,7 @@ func TestSessionRecordUserPromptAndDedupEcho(t *testing.T) {
 	// Live user_message_chunk echo should not duplicate while recordedPromptPending is true.
 	sess.applyUpdateLocked(
 		jsontext.Value(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello world"}}`),
-		AgentConfig{}, "",
+		AgentConfig{}, false,
 	)
 	if len(sess.items) != 1 || sess.items[0].Text != "hello world" {
 		t.Fatalf("live echo duplicated user message: %+v", sess.items)
@@ -1339,7 +1351,7 @@ func TestSessionRecordUserPromptAndDedupEcho(t *testing.T) {
 	// Agent response clears recordedPromptPending so later turns or replay work normally.
 	sess.applyUpdateLocked(
 		jsontext.Value(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`),
-		AgentConfig{}, "",
+		AgentConfig{}, false,
 	)
 	if len(sess.items) != 2 || sess.items[1].Kind != "assistant" || sess.items[1].Text != "hi" {
 		t.Fatalf("after assistant chunk: got %+v", sess.items)
