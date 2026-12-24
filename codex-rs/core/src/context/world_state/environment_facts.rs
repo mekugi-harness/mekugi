@@ -105,6 +105,26 @@ impl EnvironmentFacts {
     }
 }
 
+/// Acquire host and read-only Git facts for `cwd` and render a standalone
+/// `<environment_facts>` XML block without outer `<environment_context>` indentation.
+pub async fn render_standalone_environment_facts(cwd: &std::path::Path) -> std::io::Result<String> {
+    let resolved = if cwd.is_absolute() {
+        cwd.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(cwd)
+    };
+    let abs_cwd = AbsolutePathBuf::from_absolute_path(resolved)?;
+    let facts = EnvironmentFacts::acquire(&abs_cwd).await;
+    let mut rendered = String::new();
+    facts.render(&mut rendered);
+    let mut out = String::with_capacity(rendered.len());
+    for line in rendered.lines() {
+        out.push_str(line.strip_prefix("  ").unwrap_or(line));
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 impl CapturedEnvironmentFacts {
     fn render_git(&self, out: &mut String, restricted_reads: bool) {
         let git = match &self.git {

@@ -147,11 +147,13 @@ func runFakeACPServer() {
 					sid := fmt.Sprintf("sess-%d", sessionSeq)
 					mu.Unlock()
 					res, _ := json.Marshal(&struct {
-						SessionID  string         `json:"sessionId"`
-						EchoParams jsontext.Value `json:"echoParams"`
+						SessionID    string         `json:"sessionId"`
+						EchoParams   jsontext.Value `json:"echoParams"`
+						EnvFactsFlag string         `json:"envFactsFlag"`
 					}{
-						SessionID:  sid,
-						EchoParams: msg.Params,
+						SessionID:    sid,
+						EchoParams:   msg.Params,
+						EnvFactsFlag: os.Getenv(agyEnvironmentFactsEnv),
 					})
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 
@@ -573,7 +575,18 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 }
 
 func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
-	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	envBin := writeFakeEnvironmentFactsBin(t, `
+cat <<'EOF'
+<environment_facts>
+  <platform>linux</platform>
+  <git_repository status="absent" />
+</environment_facts>
+EOF
+`)
+	b, err := New(Config{
+		Agents:              []AgentConfig{helperAgentConfig(t, "agy", "agy")},
+		EnvironmentFactsBin: envBin,
+	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -608,8 +621,9 @@ func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
 		t.Fatalf("session/new error: %+v", newResp.Error)
 	}
 	var newOut struct {
-		SessionID  string `json:"sessionId"`
-		EchoParams struct {
+		SessionID    string `json:"sessionId"`
+		EnvFactsFlag string `json:"envFactsFlag"`
+		EchoParams   struct {
 			AgentID    string            `json:"agentId"`
 			Cwd        string            `json:"cwd"`
 			MCPServers []MCPServerConfig `json:"mcpServers"`
@@ -638,8 +652,14 @@ func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
 	if len(newOut.EchoParams.MCPServers) != 2 || newOut.EchoParams.MCPServers[0].Name != "custom-mcp" || newOut.EchoParams.MCPServers[1].Name != "mekugi-devbox" {
 		t.Fatalf("unexpected merged mcpServers: %+v", newOut.EchoParams.MCPServers)
 	}
-	if newOut.EchoParams.Meta.Antigravity.SystemPrompt.Append != "Use mekugi-mcp exec cells and figure(spec)." {
-		t.Fatalf("unexpected systemPrompt.append: %q", newOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
+	appendText := newOut.EchoParams.Meta.Antigravity.SystemPrompt.Append
+	if !strings.HasPrefix(appendText, "Use mekugi-mcp exec cells and figure(spec).\n\n<environment_facts>\n") ||
+		!strings.Contains(appendText, "<git_repository status=\"absent\" />") ||
+		!strings.HasSuffix(appendText, "\n</environment_facts>") {
+		t.Fatalf("unexpected systemPrompt.append: %q", appendText)
+	}
+	if newOut.EnvFactsFlag != "1" {
+		t.Fatalf("expected %s=1 in agy process env, got %q", agyEnvironmentFactsEnv, newOut.EnvFactsFlag)
 	}
 	if newOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*newOut.EchoParams.Meta.Antigravity.AutoReview {
 		t.Fatalf("expected autoReview=true, got %+v", newOut.EchoParams.Meta.Antigravity.AutoReview)
@@ -660,6 +680,9 @@ func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
 			MCPServers []MCPServerConfig `json:"mcpServers"`
 			Meta       struct {
 				Antigravity struct {
+					SystemPrompt struct {
+						Append string `json:"append"`
+					} `json:"systemPrompt"`
 					AutoReview *bool `json:"autoReview"`
 				} `json:"antigravity"`
 			} `json:"_meta"`
@@ -671,6 +694,9 @@ func TestSessionListNewLoadAndPromptStreaming(t *testing.T) {
 	if !loadOut.Loaded || len(loadOut.EchoParams.MCPServers) != 1 || loadOut.EchoParams.MCPServers[0].Name != "mekugi-devbox" ||
 		loadOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*loadOut.EchoParams.Meta.Antigravity.AutoReview {
 		t.Fatalf("unexpected session/load merge: %+v", loadOut)
+	}
+	if strings.Contains(loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append, "<environment_facts>") {
+		t.Fatalf("session/load should not inject environment_facts: %q", loadOut.EchoParams.Meta.Antigravity.SystemPrompt.Append)
 	}
 
 	// session/prompt streaming session/update notifications with agentId injected

@@ -229,21 +229,31 @@ func (a *agentProcess) ensureProcess(ctx context.Context, retryAfterInitFailure 
 func (a *agentProcess) spawnAndInit() (*runningProc, error) {
 	procCtx, procCancel := context.WithCancel(a.bridge.ctx)
 	cmd := exec.CommandContext(procCtx, a.cfg.Command, a.cfg.Args...)
-	if a.cfg.Kind == "agy" && (a.cfg.ContextWindow > 0 || a.cfg.ContextWindowPercent > 0) {
+	if a.cfg.Kind == "agy" {
 		var overrideVal string
 		if a.cfg.ContextWindow > 0 {
 			overrideVal = strconv.FormatInt(a.cfg.ContextWindow, 10)
-		} else {
+		} else if a.cfg.ContextWindowPercent > 0 {
 			overrideVal = strconv.FormatFloat(a.cfg.ContextWindowPercent, 'f', -1, 64) + "%"
 		}
-		prefix := agyAutoCompactOverrideEnv + "="
-		env := make([]string, 0, len(os.Environ())+1)
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, prefix) {
-				env = append(env, kv)
+		overridePrefix := agyAutoCompactOverrideEnv + "="
+		envFactsPrefix := agyEnvironmentFactsEnv + "="
+		baseEnv := os.Environ()
+		env := make([]string, 0, len(baseEnv)+2)
+		for _, kv := range baseEnv {
+			if strings.HasPrefix(kv, envFactsPrefix) {
+				continue
 			}
+			if overrideVal != "" && strings.HasPrefix(kv, overridePrefix) {
+				continue
+			}
+			env = append(env, kv)
 		}
-		cmd.Env = append(env, prefix+overrideVal)
+		env = append(env, envFactsPrefix+"1")
+		if overrideVal != "" {
+			env = append(env, overridePrefix+overrideVal)
+		}
+		cmd.Env = env
 	}
 	if a.cfg.DefaultCwd != "" {
 		cmd.Dir = a.cfg.DefaultCwd

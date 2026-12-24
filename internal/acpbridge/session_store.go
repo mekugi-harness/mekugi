@@ -751,7 +751,7 @@ func (b *Bridge) runServerSideSessionLoad(
 		paramMap["cwd"] = enc
 	}
 	paramMap["mcpServers"] = jsontext.Value(`[]`)
-	if err := mergeSessionParams(paramMap, agent.cfg, false); err != nil {
+	if err := mergeSessionParams(ctx, paramMap, agent.cfg, false, b.environmentFactsBin); err != nil {
 		return err
 	}
 	enriched, err := json.Marshal(paramMap)

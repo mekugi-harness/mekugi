@@ -52,6 +52,7 @@ pub(crate) use context_window_guidance::ContextWindowGuidanceState;
 pub(crate) use environment::EnvironmentsState;
 use environment::RenderedEnvironments;
 pub(crate) use environment::format_agent_paths;
+pub use environment_facts::render_standalone_environment_facts;
 pub(crate) use environments_instructions::EnvironmentsInstructionsState;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructions;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructionsState;

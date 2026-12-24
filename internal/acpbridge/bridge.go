@@ -184,6 +184,7 @@ type Bridge struct {
 	figureDir           string
 	figureUpstreamURL   string
 	figureUpstreamToken string
+	environmentFactsBin string
 	onClose             func() error
 	httpClient          *http.Client
 
@@ -211,6 +212,7 @@ func New(cfg Config) (*Bridge, error) {
 		figureDir:           figureDir,
 		figureUpstreamURL:   strings.TrimRight(strings.TrimSpace(cfg.FigureUpstreamURL), "/"),
 		figureUpstreamToken: strings.TrimSpace(cfg.FigureUpstreamToken),
+		environmentFactsBin: strings.TrimSpace(cfg.EnvironmentFactsBin),
 		onClose:             cfg.OnClose,
 		httpClient:          &http.Client{Timeout: figureUpstreamTimeout},
 		clients:             make(map[*wsClient]struct{}),
@@ -656,7 +658,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	}
 
 	if msg.Method == "session/new" || msg.Method == "session/load" {
-		if err := mergeSessionParams(paramMap, agent.cfg, msg.Method == "session/new"); err != nil {
+		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, msg.Method == "session/new", b.environmentFactsBin); err != nil {
 			b.sendError(client, msg.ID, -32602, err.Error())
 			return
 		}
@@ -1320,7 +1322,7 @@ func extractSessionID(result jsontext.Value, fallback string) string {
 	return fallback
 }
 
-func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew bool) error {
+func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, cfg AgentConfig, isNew bool, envFactsBin string) error {
 	// Fill defaultCwd on session/new when omitted.
 	if isNew && cfg.DefaultCwd != "" {
 		if rawCwd, ok := params["cwd"]; !ok || len(rawCwd) == 0 || string(rawCwd) == "null" || string(rawCwd) == `""` {
@@ -1330,6 +1332,14 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 			}
 			params["cwd"] = encoded
 		}
+	}
+
+	var resolvedCwd string
+	if rawCwd, ok := params["cwd"]; ok && len(rawCwd) > 0 && string(rawCwd) != "null" {
+		_ = json.Unmarshal(rawCwd, &resolvedCwd)
+	}
+	if resolvedCwd == "" {
+		resolvedCwd = cfg.DefaultCwd
 	}
 
 	// Merge configured mcpServers if not already present by name.
@@ -1349,13 +1359,6 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 				seen[named.Name] = true
 			}
 		}
-		var sessionCwd string
-		if rawCwd, ok := params["cwd"]; ok && len(rawCwd) > 0 && string(rawCwd) != "null" {
-			_ = json.Unmarshal(rawCwd, &sessionCwd)
-		}
-		if sessionCwd == "" {
-			sessionCwd = cfg.DefaultCwd
-		}
 		var acpSessionID string
 		if rawSID, ok := params["sessionId"]; ok && len(rawSID) > 0 && string(rawSID) != "null" {
 			_ = json.Unmarshal(rawSID, &acpSessionID)
@@ -1365,7 +1368,7 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 				continue
 			}
 			injected := srv
-			if srv.Name == "mekugi-code-mode" && (sessionCwd != "" || acpSessionID != "") {
+			if srv.Name == "mekugi-code-mode" && (resolvedCwd != "" || acpSessionID != "") {
 				hasWorkdir := false
 				hasSession := false
 				for _, h := range srv.Headers {
@@ -1376,11 +1379,11 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 						hasSession = true
 					}
 				}
-				if (sessionCwd != "" && !hasWorkdir) || (acpSessionID != "" && !hasSession) {
+				if (resolvedCwd != "" && !hasWorkdir) || (acpSessionID != "" && !hasSession) {
 					headers := make([]HTTPHeader, len(srv.Headers), len(srv.Headers)+2)
 					copy(headers, srv.Headers)
-					if sessionCwd != "" && !hasWorkdir {
-						headers = append(headers, HTTPHeader{Name: "X-Mekugi-Workdir", Value: sessionCwd})
+					if resolvedCwd != "" && !hasWorkdir {
+						headers = append(headers, HTTPHeader{Name: "X-Mekugi-Workdir", Value: resolvedCwd})
 					}
 					if acpSessionID != "" && !hasSession {
 						headers = append(headers, HTTPHeader{Name: "X-Mekugi-Acp-Session", Value: acpSessionID})
@@ -1406,7 +1409,20 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 	}
 
 	// For agy agents, merge _meta.antigravity.{systemPrompt: {append}, autoReview}.
-	if cfg.Kind == "agy" && (cfg.SystemPromptAppend != "" || cfg.AutoReview != nil) {
+	var agyAppend string
+	if cfg.Kind == "agy" {
+		var parts []string
+		if cfg.SystemPromptAppend != "" {
+			parts = append(parts, cfg.SystemPromptAppend)
+		}
+		if isNew && resolvedCwd != "" {
+			if envFacts := collectEnvironmentFacts(ctx, envFactsBin, resolvedCwd); envFacts != "" {
+				parts = append(parts, envFacts)
+			}
+		}
+		agyAppend = strings.Join(parts, "\n\n")
+	}
+	if cfg.Kind == "agy" && (agyAppend != "" || cfg.AutoReview != nil) {
 		meta := make(map[string]jsontext.Value)
 		if rawMeta, ok := params["_meta"]; ok && len(rawMeta) > 0 && string(rawMeta) != "null" {
 			if err := json.Unmarshal(rawMeta, &meta); err != nil {
@@ -1420,19 +1436,19 @@ func mergeSessionParams(params map[string]jsontext.Value, cfg AgentConfig, isNew
 			}
 		}
 
-		if cfg.SystemPromptAppend != "" {
+		if agyAppend != "" {
 			sysPrompt := make(map[string]jsontext.Value)
 			if rawSP, ok := agyMeta["systemPrompt"]; ok && len(rawSP) > 0 && string(rawSP) != "null" {
 				if err := json.Unmarshal(rawSP, &sysPrompt); err != nil {
 					return fmt.Errorf("invalid _meta.antigravity.systemPrompt parameter: %w", err)
 				}
 			}
-			combined := cfg.SystemPromptAppend
+			combined := agyAppend
 			if rawAppend, ok := sysPrompt["append"]; ok && len(rawAppend) > 0 && string(rawAppend) != "null" {
 				var existingAppend string
 				if err := json.Unmarshal(rawAppend, &existingAppend); err == nil && existingAppend != "" {
-					if !strings.Contains(existingAppend, cfg.SystemPromptAppend) {
-						combined = cfg.SystemPromptAppend + "\n\n" + existingAppend
+					if !strings.Contains(existingAppend, agyAppend) {
+						combined = agyAppend + "\n\n" + existingAppend
 					} else {
 						combined = existingAppend
 					}

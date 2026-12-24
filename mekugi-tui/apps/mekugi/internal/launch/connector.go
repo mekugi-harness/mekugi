@@ -185,6 +185,11 @@ func buildACPBridge(configPath string, enableAgy bool, explicitAgy bool, mcpURL,
 			cfg.FigureUpstreamToken = mcpToken
 		}
 	}
+	if cfg.EnvironmentFactsBin == "" {
+		if bin, err := invocationExecutable("mekugi-app-server", os.Environ(), ""); err == nil {
+			cfg.EnvironmentFactsBin = bin
+		}
+	}
 	bridge, err := acpbridge.New(cfg)
 	if err != nil {
 		if cfg.OnClose != nil {

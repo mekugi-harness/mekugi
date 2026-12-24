@@ -63,6 +63,7 @@ type Config struct {
 	FigureDir           string        `json:"figureDir,omitempty"`
 	FigureUpstreamURL   string        `json:"figureUpstreamUrl,omitempty"`
 	FigureUpstreamToken string        `json:"figureUpstreamToken,omitempty"`
+	EnvironmentFactsBin string        `json:"-"`
 	OnClose             func() error  `json:"-"`
 }
 

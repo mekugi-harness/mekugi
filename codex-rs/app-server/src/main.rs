@@ -117,6 +117,14 @@ struct AppServerArgs {
     /// Default workspace directory for `--code-mode-mcp` calls.
     #[arg(long = "code-mode-mcp-workdir", value_name = "DIR", hide = true)]
     code_mode_mcp_workdir: Option<PathBuf>,
+
+    /// Print standalone `<environment_facts>` XML for `--cwd` (or current dir) and exit.
+    #[arg(long = "environment-facts", hide = true)]
+    environment_facts: bool,
+
+    /// Working directory for `--environment-facts` (defaults to current directory).
+    #[arg(long = "cwd", value_name = "DIR", hide = true)]
+    cwd: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -139,7 +147,18 @@ fn main() -> anyhow::Result<()> {
             code_mode_mcp_listen,
             code_mode_mcp_figure_dir,
             code_mode_mcp_workdir,
+            environment_facts,
+            cwd,
         } = AppServerArgs::parse();
+        if environment_facts {
+            let target_cwd = match cwd {
+                Some(dir) => dir,
+                None => std::env::current_dir()?,
+            };
+            let xml = codex_core::context::render_standalone_environment_facts(&target_cwd).await?;
+            print!("{xml}");
+            return Ok(());
+        }
         if code_mode_mcp {
             let default_workdir = code_mode_mcp_workdir
                 .or_else(|| std::env::current_dir().ok())

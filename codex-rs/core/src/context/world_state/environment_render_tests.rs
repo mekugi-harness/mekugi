@@ -635,3 +635,20 @@ fn current_date_diff_clears_once_and_recovers(current_date_is_utc: bool) {
         format!("<environment_context>\n  <{tag}>2026-06-17</{tag}>\n</environment_context>")
     );
 }
+
+#[tokio::test]
+async fn standalone_environment_facts_renders_without_outer_indent() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let rendered =
+        super::super::environment_facts::render_standalone_environment_facts(temp.path())
+            .await
+            .expect("render standalone environment facts");
+    assert!(
+        rendered.starts_with("<environment_facts>\n  <platform>"),
+        "unexpected prefix: {rendered:?}"
+    );
+    assert!(
+        rendered.contains("  <git_repository status=\"absent\" />\n</environment_facts>\n"),
+        "unexpected body: {rendered:?}"
+    );
+}
