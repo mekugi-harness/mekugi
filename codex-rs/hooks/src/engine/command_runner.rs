@@ -57,6 +57,7 @@ const MAX_CONCURRENT_ASYNC_HOOKS: usize = 8;
 /// Owns command execution and bounded asynchronous work for one session.
 #[derive(Clone)]
 pub(crate) struct CommandHookRuntime {
+    pub(super) thread_id: ThreadId,
     pub(crate) environment_executor: Option<Arc<dyn crate::HookEnvironmentExecutor>>,
     shell: CommandShell,
     environment: Arc<Vec<(OsString, OsString)>>,
@@ -88,6 +89,7 @@ impl CommandHookRuntime {
     ) -> Self {
         Self {
             environment_executor: None,
+            thread_id,
             shell,
             environment,
             result_sender,
@@ -105,6 +107,7 @@ impl CommandHookRuntime {
     pub(crate) fn reconfigured(&self, shell: CommandShell) -> Self {
         Self {
             environment_executor: self.environment_executor.clone(),
+            thread_id: self.thread_id,
             shell,
             environment: Arc::clone(&self.environment),
             result_sender: self.result_sender.clone(),
