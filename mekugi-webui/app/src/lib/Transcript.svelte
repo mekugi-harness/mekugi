@@ -672,9 +672,11 @@
   .work:has(> .inspect) {
     cursor: pointer;
   }
-  .work:has(> .inspect):hover {
-    background: var(--mk-hover);
-    border-radius: var(--radius-control);
+  @media (hover: hover) and (pointer: fine) {
+    .work:has(> .inspect):hover {
+      background: var(--mk-hover);
+      border-radius: var(--radius-control);
+    }
   }
   .work {
     --center: 18px;
