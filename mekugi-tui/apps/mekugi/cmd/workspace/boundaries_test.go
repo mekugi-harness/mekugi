@@ -23,7 +23,17 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 		owner, pkg, target string
 		allowed            bool
 	}{
-		{"mekugi-tui/libraries/persistence", ".", "mekugi-tui/contracts/observation", false},
+		{"internal/persistence", ".", "mekugi-tui/contracts/observation", false},
+		{"internal/controlapi", ".", "mekugi-tui/apps/mekugi/internal/sessionpresentation", false},
+		{"internal/acpbridge", ".", "internal/controlapi", true},
+		{"internal/acpbridge", ".", "mekugi-tui/apps/mekugi/internal/launch", false},
+		{"internal/connector", ".", "internal/acpbridge", true},
+		{"internal/connector", ".", "internal/controlapi", true},
+		{"internal/connector", ".", "internal/persistence", true},
+		{"internal/connector", ".", "mekugi-tui/apps/mekugi/internal/terminalsession", false},
+		{"internal/headless", ".", "mekugi-tui/backends/codex/appserver", true},
+		{"internal/headless", ".", "mekugi-tui/apps/mekugi/internal/sessionpresentation", false},
+		{"internal/headless", ".", "mekugi-tui/libraries/diffrender", false},
 		{"mekugi-tui/libraries/terminalui", ".", "mekugi-tui/libraries/sourceanalysis/markdownsyntax", true},
 		{"mekugi-tui/libraries/sourceanalysis", "markdownsyntax", "mekugi-tui/libraries/terminalui", false},
 		{"mekugi-tui/libraries/diffrender", ".", "mekugi-tui/libraries/textsanitize", true},
@@ -32,7 +42,7 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 		{"mekugi-tui/libraries/terminalui", ".", "mekugi-tui/libraries/textsanitize", true},
 		{"mekugi-tui/libraries/textsanitize", ".", "mekugi-tui/libraries/diffrender", false},
 		{"mekugi-tui/modules/activity", "presentation", "mekugi-tui/libraries/textsanitize", true},
-		{"mekugi-tui/libraries/pathdisplay", ".", "mekugi-tui/libraries/persistence", false},
+		{"mekugi-tui/libraries/pathdisplay", ".", "internal/persistence", false},
 		{"mekugi-tui/backends/codex", "binding", "mekugi-tui/contracts/observation", true},
 		{"mekugi-tui/contracts", "observation", "mekugi-tui/modules/reader", false},
 		{"mekugi-tui/testsupport/uisnapshot", ".", "mekugi-tui/backends/codex/binding", true},
@@ -45,9 +55,6 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 		{"mekugi-tui/apps/mekugi", "internal/sessionpresentation", "mekugi-tui/backends/codex/appserver", false},
 		{"mekugi-tui/apps/mekugi", "internal/sessionpresentation", "mekugi-tui/modules/activity/presentation", true},
 		{"mekugi-tui/apps/mekugi", "internal/sessionpresentation/model", "mekugi-tui/apps/mekugi/internal/terminalsession", false},
-		{"mekugi-tui/apps/mekugi", "internal/headless", "mekugi-tui/apps/mekugi/internal/sessioncontrol", true},
-		{"mekugi-tui/apps/mekugi", "internal/headless", "mekugi-tui/apps/mekugi/internal/sessionpresentation", false},
-		{"mekugi-tui/apps/mekugi", "internal/headless", "mekugi-tui/libraries/diffrender", false},
 		{"mekugi-webui", ".", "mekugi-tui/apps/mekugi/internal/sessionapi", false},
 		{"mekugi-tui/apps/mekugi", "internal/sessionapi", "mekugi-tui/apps/mekugi/internal/sessionpresentation", true},
 		{"mekugi-tui/apps/mekugi", "internal/sessionapi", "mekugi-webui", false},
@@ -86,11 +93,20 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 }
 
 func TestRendererNeutralApplicationImports(t *testing.T) {
-	for _, pkg := range []string{"internal/sessioncontrol", "internal/sessionpresentation", "internal/headless", "internal/sessionapi"} {
+	for _, pkg := range []string{"internal/sessioncontrol", "internal/sessionpresentation", "internal/sessionapi"} {
 		for _, target := range []string{"github.com/charmbracelet/ultraviolet", "golang.org/x/term"} {
 			t.Run(pkg+"/"+target, func(t *testing.T) {
 				if err := allowedImport("mekugi-tui/apps/mekugi", pkg, target); err == nil {
 					t.Fatalf("renderer-neutral %s imported %s", pkg, target)
+				}
+			})
+		}
+	}
+	for _, owner := range []string{"internal/acpbridge", "internal/connector", "internal/controlapi", "internal/headless", "internal/persistence"} {
+		for _, target := range []string{"github.com/charmbracelet/ultraviolet", "golang.org/x/term"} {
+			t.Run(owner+"/"+target, func(t *testing.T) {
+				if err := allowedImport(owner, ".", target); err == nil {
+					t.Fatalf("non-TUI %s imported %s", owner, target)
 				}
 			})
 		}

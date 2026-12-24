@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 func TestConnectorResourceAdmissionAndForwarding(t *testing.T) {
@@ -23,7 +23,7 @@ func TestConnectorResourceAdmissionAndForwarding(t *testing.T) {
 			}
 		}
 		data, _ := io.ReadAll(r.Body)
-		if r.Method != http.MethodPost || r.URL.Path != sessionapi.ResourcePath+"image" || string(data) != `{"thread":"selected","body":{"image":"bound"}}` {
+		if r.Method != http.MethodPost || r.URL.Path != controlapi.ResourcePath+"image" || string(data) != `{"thread":"selected","body":{"image":"bound"}}` {
 			t.Error("resource request changed")
 		}
 		w.Header().Set("Content-Type", "image/png")
@@ -36,26 +36,26 @@ func TestConnectorResourceAdmissionAndForwarding(t *testing.T) {
 		status                                          int
 	}{
 		{"preflight", "OPTIONS", "image", "https://ui.test", "", "", 204},
-		{"image", "POST", "image", "https://ui.test", token, sessionapi.ProtocolVersion, 200},
-		{"non-browser", "POST", "image", "", token, sessionapi.ProtocolVersion, 200},
-		{"no token", "POST", "image", "https://ui.test", "", sessionapi.ProtocolVersion, 401},
-		{"bad token", "POST", "image", "https://ui.test", "wrong", sessionapi.ProtocolVersion, 401},
-		{"bad origin", "POST", "image", "https://other.test", token, sessionapi.ProtocolVersion, 403},
+		{"image", "POST", "image", "https://ui.test", token, controlapi.ProtocolVersion, 200},
+		{"non-browser", "POST", "image", "", token, controlapi.ProtocolVersion, 200},
+		{"no token", "POST", "image", "https://ui.test", "", controlapi.ProtocolVersion, 401},
+		{"bad token", "POST", "image", "https://ui.test", "wrong", controlapi.ProtocolVersion, 401},
+		{"bad origin", "POST", "image", "https://other.test", token, controlapi.ProtocolVersion, 403},
 		{"bad preflight", "OPTIONS", "image", "https://other.test", "", "", 403},
 		{"version", "POST", "image", "https://ui.test", token, "wrong", 409},
-		{"query credential", "POST", "image?token=x", "https://ui.test", token, sessionapi.ProtocolVersion, 400},
-		{"GET", "GET", "image", "https://ui.test", token, sessionapi.ProtocolVersion, 404},
+		{"query credential", "POST", "image?token=x", "https://ui.test", token, controlapi.ProtocolVersion, 400},
+		{"GET", "GET", "image", "https://ui.test", token, controlapi.ProtocolVersion, 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := calls.Load()
-			request := httptest.NewRequest(tc.method, sessionapi.ResourcePath+tc.path, strings.NewReader(`{"thread":"selected","body":{"image":"bound"}}`))
+			request := httptest.NewRequest(tc.method, controlapi.ResourcePath+tc.path, strings.NewReader(`{"thread":"selected","body":{"image":"bound"}}`))
 			if tc.origin != "" {
 				request.Header.Set("Origin", tc.origin)
 			}
 			if tc.credential != "" {
 				request.Header.Set("Authorization", "Bearer "+tc.credential)
 			}
-			request.Header.Set(sessionapi.ProtocolHeader, tc.version)
+			request.Header.Set(controlapi.ProtocolHeader, tc.version)
 			request.Header.Set("Cookie", "ignored=secret")
 			request.Header.Set("X-Mekugi-Authority", "native")
 			response := httptest.NewRecorder()
@@ -91,9 +91,9 @@ func TestConnectorRotationCancelsResourceTransfers(t *testing.T) {
 	token := readToken(t, tokenFile)
 	remote := httptest.NewServer(connector)
 	defer remote.Close()
-	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+sessionapi.ResourcePath+"image", strings.NewReader(`{}`))
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+controlapi.ResourcePath+"image", strings.NewReader(`{}`))
 	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set(sessionapi.ProtocolHeader, sessionapi.ProtocolVersion)
+	request.Header.Set(controlapi.ProtocolHeader, controlapi.ProtocolVersion)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -109,7 +109,7 @@ func TestConnectorRotationCancelsResourceTransfers(t *testing.T) {
 	}
 	<-canceled
 	<-done
-	request = httptest.NewRequest(http.MethodPost, sessionapi.ResourcePath+"image", strings.NewReader(`{}`))
+	request = httptest.NewRequest(http.MethodPost, controlapi.ResourcePath+"image", strings.NewReader(`{}`))
 	request.Header.Set("Authorization", "Bearer "+token)
 	response := httptest.NewRecorder()
 	connector.ServeHTTP(response, request)
@@ -128,9 +128,9 @@ func TestConnectorTruncatedResourceFails(t *testing.T) {
 	c, tokenFile := connect(t, socket)
 	remote := httptest.NewServer(c)
 	defer remote.Close()
-	request, _ := http.NewRequestWithContext(t.Context(), "POST", remote.URL+sessionapi.ResourcePath+"image", strings.NewReader(`{}`))
+	request, _ := http.NewRequestWithContext(t.Context(), "POST", remote.URL+controlapi.ResourcePath+"image", strings.NewReader(`{}`))
 	request.Header.Set("Authorization", "Bearer "+readToken(t, tokenFile))
-	request.Header.Set(sessionapi.ProtocolHeader, sessionapi.ProtocolVersion)
+	request.Header.Set(controlapi.ProtocolHeader, controlapi.ProtocolVersion)
 	response, err := remote.Client().Do(request)
 	if err != nil {
 		return
@@ -156,7 +156,7 @@ func TestConnectorRotationRetiresIncompleteResourceBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, err = io.WriteString(conn, "POST /api/resources/image HTTP/1.1\r\nHost: fixture\r\nAuthorization: Bearer "+readToken(t, tokenFile)+"\r\nMekugi-Protocol: "+sessionapi.ProtocolVersion+"\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n")
+	_, err = io.WriteString(conn, "POST /api/resources/image HTTP/1.1\r\nHost: fixture\r\nAuthorization: Bearer "+readToken(t, tokenFile)+"\r\nMekugi-Protocol: "+controlapi.ProtocolVersion+"\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,9 +200,9 @@ func TestConnectorResourceLimitsRetainSemanticStatus(t *testing.T) {
 		{"content", `{"body":{"padding":"` + strings.Repeat("x", 2<<10) + `"}}`, 413},
 		{"content", `{"body":`, 400},
 	} {
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+sessionapi.ResourcePath+tc.kind, strings.NewReader(tc.body))
+		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+controlapi.ResourcePath+tc.kind, strings.NewReader(tc.body))
 		request.Header.Set("Authorization", "Bearer "+readToken(t, tokenFile))
-		request.Header.Set(sessionapi.ProtocolHeader, sessionapi.ProtocolVersion)
+		request.Header.Set(controlapi.ProtocolHeader, controlapi.ProtocolVersion)
 		response, err := remote.Client().Do(request)
 		if err != nil {
 			t.Fatal(err)

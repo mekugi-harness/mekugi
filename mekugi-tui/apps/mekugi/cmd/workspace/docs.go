@@ -39,6 +39,7 @@ var placeholderHostUsers = map[string]bool{
 }
 
 var checkedRepoPathPrefixes = []string{
+	"internal/",
 	"mekugi-tui/",
 	"mekugi-webui/",
 	"codex-rs/",

@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/sourceparse"
 )
 
@@ -22,18 +22,18 @@ func snapshotNativeImage(ctx context.Context, path string) (_ string, err error)
 	}
 	source, err := sourceparse.Open(path)
 	if err != nil {
-		return "", &sessionapi.InputError{Message: "The native image source could not be opened."}
+		return "", &controlapi.InputError{Message: "The native image source could not be opened."}
 	}
 	defer source.Close()
 	stop := context.AfterFunc(ctx, func() { _ = source.Close() })
 	defer stop()
 	info, err := source.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return "", &sessionapi.InputError{Message: "A native image source must be a regular file."}
+		return "", &controlapi.InputError{Message: "A native image source must be a regular file."}
 	}
 	_, format, err := image.DecodeConfig(source)
 	if err != nil {
-		return "", &sessionapi.InputError{Message: "The native image source is not a supported image."}
+		return "", &controlapi.InputError{Message: "The native image source is not a supported image."}
 	}
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return "", err
@@ -58,14 +58,14 @@ func snapshotNativeImage(ctx context.Context, path string) (_ string, err error)
 func snapshotQueuedImage(ctx context.Context, url string) (_ string, err error) {
 	meta, encoded, ok := strings.Cut(url, ",")
 	if !ok || !strings.HasSuffix(meta, ";base64") {
-		return "", &sessionapi.InputError{Message: "The queued image has invalid data."}
+		return "", &controlapi.InputError{Message: "The queued image has invalid data."}
 	}
 	decode := func() io.Reader {
 		return base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded))
 	}
 	_, format, err := image.DecodeConfig(decode())
 	if err != nil {
-		return "", &sessionapi.InputError{Message: "The queued image is not a supported image."}
+		return "", &controlapi.InputError{Message: "The queued image is not a supported image."}
 	}
 	file, err := os.CreateTemp("", "mekugi-upload-*."+format)
 	if err != nil {

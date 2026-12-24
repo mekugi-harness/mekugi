@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/vt"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/connector"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 )
 

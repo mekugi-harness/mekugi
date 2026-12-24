@@ -18,7 +18,7 @@ do not grant endpoint authority.
 - **Endpoints**:
   - Local native: `/api/native/control` over private Unix socket with kernel-confirmed same-user
     peer admission.
-  - Remote human: `/api/control` via [Connector](../connector/SPEC.md).
+  - Remote human: `/api/control` via [Connector](../../../../../internal/connector/SPEC.md).
   - Readiness: `GET /api/version` requiring `Mekugi-Protocol: 9` on request and response (409 on
     mismatch; never spawns a competing server).
 - **Initialization**: first WS message must be `initialize` with `{"version":"9"}` (plus `token` on

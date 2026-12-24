@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 type rpcInitialize struct {
@@ -78,8 +78,8 @@ func dial(t *testing.T, base string, headers http.Header) *websocket.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, base+sessionapi.RPCPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.RPCSubprotocol}, HTTPHeader: headers,
+	conn, _, err := websocket.Dial(ctx, base+controlapi.RPCPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.RPCSubprotocol}, HTTPHeader: headers,
 		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
 	if err != nil {
@@ -89,13 +89,13 @@ func dial(t *testing.T, base string, headers http.Header) *websocket.Conn {
 	return conn
 }
 
-func initialize(t *testing.T, conn *websocket.Conn, token string) sessionapi.RPCMessage {
+func initialize(t *testing.T, conn *websocket.Conn, token string) controlapi.RPCMessage {
 	t.Helper()
-	params, err := json.Marshal(&rpcInitialize{Version: sessionapi.ProtocolVersion, Token: token})
+	params, err := json.Marshal(&rpcInitialize{Version: controlapi.ProtocolVersion, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := json.Marshal(&sessionapi.RPCMessage{JSONRPC: "2.0", ID: []byte(`"init"`), Method: "initialize", Params: params})
+	message, err := json.Marshal(&controlapi.RPCMessage{JSONRPC: "2.0", ID: []byte(`"init"`), Method: "initialize", Params: params})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func initialize(t *testing.T, conn *websocket.Conn, token string) sessionapi.RPC
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reply sessionapi.RPCMessage
+	var reply controlapi.RPCMessage
 	if err := json.Unmarshal(data, &reply); err != nil || string(reply.ID) != `"init"` {
 		t.Fatalf("initialization response = %s, %v", data, err)
 	}
@@ -132,33 +132,33 @@ func initializeFailure(t *testing.T, c *Connector, token string, status int) {
 func rpcUpstream(t *testing.T, operation func(*websocket.Conn)) string {
 	t.Helper()
 	socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RequestURI() != sessionapi.RPCPath || r.Header.Get(sessionapi.ProtocolHeader) != sessionapi.ProtocolVersion {
-			t.Errorf("incorrect upstream endpoint or version: %s %q", r.URL.RequestURI(), r.Header.Get(sessionapi.ProtocolHeader))
+		if r.URL.RequestURI() != controlapi.RPCPath || r.Header.Get(controlapi.ProtocolHeader) != controlapi.ProtocolVersion {
+			t.Errorf("incorrect upstream endpoint or version: %s %q", r.URL.RequestURI(), r.Header.Get(controlapi.ProtocolHeader))
 		}
 		for _, key := range []string{"Authorization", "Cookie", "Proxy-Authorization", "Origin", "X-Mekugi-Thread", "X-Mekugi-Authority", "Forwarded", "X-Forwarded-For", "Idempotency-Key", "Sec-WebSocket-Extensions"} {
 			if r.Header.Get(key) != "" {
 				t.Errorf("forwarded caller header %s", key)
 			}
 		}
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}})
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlapi.RPCSubprotocol}})
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		defer conn.CloseNow()
-		conn.SetReadLimit(sessionapi.RPCMessageLimit)
+		conn.SetReadLimit(controlapi.RPCMessageLimit)
 		_, data, err := conn.Read(t.Context())
-		var init sessionapi.RPCMessage
+		var init controlapi.RPCMessage
 		var params rpcInitialize
 		if err != nil || json.Unmarshal(data, &init) != nil || json.Unmarshal(init.Params, &params) != nil || init.Method != "initialize" || params.Token != "" {
 			t.Error("private initialization was not sanitized")
 			return
 		}
-		result, _ := json.Marshal(&rpcInitialize{Version: sessionapi.ProtocolVersion, ServerTime: time.Now().UnixMilli()})
-		message := sessionapi.RPCMessage{JSONRPC: "2.0", ID: init.ID, Result: result}
-		if params.Version != sessionapi.ProtocolVersion {
+		result, _ := json.Marshal(&rpcInitialize{Version: controlapi.ProtocolVersion, ServerTime: time.Now().UnixMilli()})
+		message := controlapi.RPCMessage{JSONRPC: "2.0", ID: init.ID, Result: result}
+		if params.Version != controlapi.ProtocolVersion {
 			message.Result = nil
-			message.Error = &sessionapi.RPCError{Code: -32000, Message: "incompatible version", Data: &sessionapi.RPCErrorData{Status: 409, Outcome: "not_admitted"}}
+			message.Error = &controlapi.RPCError{Code: -32000, Message: "incompatible version", Data: &controlapi.RPCErrorData{Status: 409, Outcome: "not_admitted"}}
 		}
 		data, _ = json.Marshal(&message)
 		if err := conn.Write(t.Context(), websocket.MessageText, data); err != nil {
@@ -248,7 +248,7 @@ func TestConnectorCompressionNegotiation(t *testing.T) {
 			bridge, path := connect(t, socket)
 			server := httptest.NewServer(bridge)
 			defer server.Close()
-			conn, response, err := websocket.Dial(t.Context(), server.URL+sessionapi.RPCPath, &websocket.DialOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}, CompressionMode: mode})
+			conn, response, err := websocket.Dial(t.Context(), server.URL+controlapi.RPCPath, &websocket.DialOptions{Subprotocols: []string{controlapi.RPCSubprotocol}, CompressionMode: mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +259,7 @@ func TestConnectorCompressionNegotiation(t *testing.T) {
 			if reply := initialize(t, conn, readToken(t, path)); reply.Error != nil {
 				t.Fatal(reply.Error)
 			}
-			conn.SetReadLimit(sessionapi.RPCPublicationLimit)
+			conn.SetReadLimit(controlapi.RPCPublicationLimit)
 			payload := []byte(strings.Repeat(`{"entry":"retained authored content","revision":1}`+"\n", 2000))
 			for range 2 {
 				if err := conn.Write(t.Context(), websocket.MessageText, payload); err != nil {
@@ -497,7 +497,7 @@ func TestConnectorForwardsExactMessagesWithoutAuthority(t *testing.T) {
 	remote := httptest.NewServer(c)
 	defer remote.Close()
 	headers := http.Header{"Origin": []string{"https://ui.example"}}
-	for _, key := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Mekugi-Thread", "X-Mekugi-Authority", "Forwarded", "X-Forwarded-For", "Idempotency-Key", sessionapi.ProtocolHeader} {
+	for _, key := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Mekugi-Thread", "X-Mekugi-Authority", "Forwarded", "X-Forwarded-For", "Idempotency-Key", controlapi.ProtocolHeader} {
 		headers.Set(key, "caller-claim")
 	}
 	conn := dial(t, remote.URL, headers)
@@ -519,18 +519,18 @@ func TestConnectorOriginAndEndpointAdmission(t *testing.T) {
 		origins                      []string
 		want                         int
 	}{
-		{"other origin", "GET", sessionapi.RPCPath, sessionapi.RPCSubprotocol, []string{"https://other.example"}, 403},
-		{"null origin", "GET", sessionapi.RPCPath, sessionapi.RPCSubprotocol, []string{"null"}, 403},
-		{"empty origin", "GET", sessionapi.RPCPath, sessionapi.RPCSubprotocol, []string{""}, 403},
-		{"multiple origins", "GET", sessionapi.RPCPath, sessionapi.RPCSubprotocol, []string{"https://ui.example", "https://ui.example"}, 403},
-		{"preflight", "OPTIONS", sessionapi.RPCPath, sessionapi.RPCSubprotocol, []string{"https://ui.example"}, 404},
-		{"query token", "GET", sessionapi.RPCPath + "?token=credential", sessionapi.RPCSubprotocol, nil, 400},
-		{"empty query", "GET", sessionapi.RPCPath + "?", sessionapi.RPCSubprotocol, nil, 400},
-		{"encoded path", "GET", "/api/%63ontrol", sessionapi.RPCSubprotocol, nil, 400},
-		{"native endpoint", "GET", "/api/native/control", sessionapi.RPCSubprotocol, nil, 404},
-		{"wrong method", "POST", sessionapi.RPCPath, sessionapi.RPCSubprotocol, nil, 404},
-		{"missing protocol", "GET", sessionapi.RPCPath, "", nil, 426},
-		{"incompatible protocol", "GET", sessionapi.RPCPath, "mekugi.control.v1", nil, 426},
+		{"other origin", "GET", controlapi.RPCPath, controlapi.RPCSubprotocol, []string{"https://other.example"}, 403},
+		{"null origin", "GET", controlapi.RPCPath, controlapi.RPCSubprotocol, []string{"null"}, 403},
+		{"empty origin", "GET", controlapi.RPCPath, controlapi.RPCSubprotocol, []string{""}, 403},
+		{"multiple origins", "GET", controlapi.RPCPath, controlapi.RPCSubprotocol, []string{"https://ui.example", "https://ui.example"}, 403},
+		{"preflight", "OPTIONS", controlapi.RPCPath, controlapi.RPCSubprotocol, []string{"https://ui.example"}, 404},
+		{"query token", "GET", controlapi.RPCPath + "?token=credential", controlapi.RPCSubprotocol, nil, 400},
+		{"empty query", "GET", controlapi.RPCPath + "?", controlapi.RPCSubprotocol, nil, 400},
+		{"encoded path", "GET", "/api/%63ontrol", controlapi.RPCSubprotocol, nil, 400},
+		{"native endpoint", "GET", "/api/native/control", controlapi.RPCSubprotocol, nil, 404},
+		{"wrong method", "POST", controlapi.RPCPath, controlapi.RPCSubprotocol, nil, 404},
+		{"missing protocol", "GET", controlapi.RPCPath, "", nil, 426},
+		{"incompatible protocol", "GET", controlapi.RPCPath, "mekugi.control.v1", nil, 426},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
@@ -582,8 +582,8 @@ func TestConnectorAuthenticationBeforeUpstream(t *testing.T) {
 
 func testVersioned(handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(sessionapi.ProtocolHeader, sessionapi.ProtocolVersion)
-		if r.Header.Get(sessionapi.ProtocolHeader) != sessionapi.ProtocolVersion {
+		w.Header().Set(controlapi.ProtocolHeader, controlapi.ProtocolVersion)
+		if r.Header.Get(controlapi.ProtocolHeader) != controlapi.ProtocolVersion {
 			http.Error(w, "incompatible protocol", http.StatusConflict)
 			return
 		}
@@ -600,8 +600,8 @@ func TestConnectorUsesServerVersionAdmission(t *testing.T) {
 	for _, version := range []string{"", "incompatible"} {
 		conn := dial(t, remote.URL, nil)
 		params, _ := json.Marshal(&rpcInitialize{Version: version, Token: readToken(t, path)})
-		message, _ := json.Marshal(&sessionapi.RPCMessage{JSONRPC: "2.0", ID: []byte("91"), Method: "initialize", Params: params})
-		var reply sessionapi.RPCMessage
+		message, _ := json.Marshal(&controlapi.RPCMessage{JSONRPC: "2.0", ID: []byte("91"), Method: "initialize", Params: params})
+		var reply controlapi.RPCMessage
 		if err := json.Unmarshal([]byte(exchange(t, conn, string(message))), &reply); err != nil || reply.Error == nil || reply.Error.Data.Status != 409 || string(reply.ID) != "91" {
 			t.Fatalf("version %q: response %+v, %v", version, reply, err)
 		}
@@ -737,7 +737,7 @@ func TestConnectorLargeMessageAndClientDisconnect(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	message := []byte(`{"jsonrpc":"2.0","id":2,"method":"session/input","params":{"thread":"one","body":{"text":"` + strings.Repeat("x", sessionapi.InputBodyLimit-200) + `"}}}`)
+	message := []byte(`{"jsonrpc":"2.0","id":2,"method":"session/input","params":{"thread":"one","body":{"text":"` + strings.Repeat("x", controlapi.InputBodyLimit-200) + `"}}}`)
 	if err := conn.Write(ctx, websocket.MessageText, message); err != nil {
 		t.Fatal(err)
 	}
@@ -761,10 +761,10 @@ func TestConnectorNativeInitializePreservesClientInfoAndStripsToken(t *testing.T
 	t.Parallel()
 	var receivedParams map[string]any
 	socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RequestURI() != sessionapi.RPCPath {
-			t.Errorf("upstream path = %q, want %q", r.URL.RequestURI(), sessionapi.RPCPath)
+		if r.URL.RequestURI() != controlapi.RPCPath {
+			t.Errorf("upstream path = %q, want %q", r.URL.RequestURI(), controlapi.RPCPath)
 		}
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}})
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlapi.RPCSubprotocol}})
 		if err != nil {
 			t.Error(err)
 			return

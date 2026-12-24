@@ -2,11 +2,9 @@ package connector_test
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,10 +14,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/acpbridge"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/acpbridge"
+	"github.com/mekugi-harness/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 const connectorACPHelperEnv = "MEKUGI_CONNECTOR_ACP_HELPER"
@@ -33,7 +30,7 @@ func TestHelperProcess(t *testing.T) {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			var msg sessionapi.RPCMessage
+			var msg controlapi.RPCMessage
 			if json.Unmarshal(line, &msg) == nil && msg.Method != "" {
 				var result jsontext.Value
 				switch msg.Method {
@@ -44,7 +41,7 @@ func TestHelperProcess(t *testing.T) {
 				default:
 					result = jsontext.Value(`{}`)
 				}
-				reply, _ := json.Marshal(&sessionapi.RPCMessage{
+				reply, _ := json.Marshal(&controlapi.RPCMessage{
 					JSONRPC: "2.0",
 					ID:      msg.ID,
 					Result:  result,
@@ -118,13 +115,13 @@ func TestConnectorACPUnconfiguredReturns404(t *testing.T) {
 	defer func() { _ = c.Close() }()
 
 	rec := httptest.NewRecorder()
-	c.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sessionapi.ACPPath, nil))
+	c.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, controlapi.ACPPath, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unconfigured /api/acp status = %d, want 404", rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	c.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sessionapi.ACPFiguresPath+"fig_1234", nil))
+	c.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, controlapi.ACPFiguresPath+"fig_1234", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unconfigured /api/acp/figures/ status = %d, want 404", rec.Code)
 	}
@@ -139,8 +136,8 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	defer cancel()
 
 	// Disallowed origin -> 403
-	_, resp, err := websocket.Dial(ctx, srv.URL+sessionapi.ACPPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.ACPSubprotocol},
+	_, resp, err := websocket.Dial(ctx, srv.URL+controlapi.ACPPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.ACPSubprotocol},
 		HTTPHeader:   http.Header{"Origin": []string{"https://evil.example"}},
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
@@ -148,8 +145,8 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	}
 
 	// Wrong subprotocol -> 426
-	_, resp, err = websocket.Dial(ctx, srv.URL+sessionapi.ACPPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.RPCSubprotocol},
+	_, resp, err = websocket.Dial(ctx, srv.URL+controlapi.ACPPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.RPCSubprotocol},
 		HTTPHeader:   http.Header{"Origin": []string{"https://ui.example"}},
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusUpgradeRequired {
@@ -157,8 +154,8 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	}
 
 	// Query parameter rejected -> 400
-	_, resp, err = websocket.Dial(ctx, srv.URL+sessionapi.ACPPath+"?token="+token, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.ACPSubprotocol},
+	_, resp, err = websocket.Dial(ctx, srv.URL+controlapi.ACPPath+"?token="+token, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.ACPSubprotocol},
 		HTTPHeader:   http.Header{"Origin": []string{"https://ui.example"}},
 	})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
@@ -166,15 +163,15 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	}
 
 	// Invalid token in initialize -> JSON-RPC 401 refusal
-	badConn, _, err := websocket.Dial(ctx, srv.URL+sessionapi.ACPPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.ACPSubprotocol},
+	badConn, _, err := websocket.Dial(ctx, srv.URL+controlapi.ACPPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.ACPSubprotocol},
 		HTTPHeader:   http.Header{"Origin": []string{"https://ui.example"}},
 	})
 	if err != nil {
 		t.Fatalf("dial bad token conn: %v", err)
 	}
 	defer badConn.CloseNow()
-	initBad, _ := json.Marshal(&sessionapi.RPCMessage{
+	initBad, _ := json.Marshal(&controlapi.RPCMessage{
 		JSONRPC: "2.0",
 		ID:      jsontext.Value(`"init-bad"`),
 		Method:  "initialize",
@@ -187,14 +184,14 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var badReply sessionapi.RPCMessage
+	var badReply controlapi.RPCMessage
 	if err := json.Unmarshal(badReplyData, &badReply); err != nil || badReply.Error == nil || badReply.Error.Data == nil || badReply.Error.Data.Status != http.StatusUnauthorized {
 		t.Fatalf("invalid token reply = %s, err=%v, want 401", badReplyData, err)
 	}
 
 	// Valid origin + subprotocol + token -> initialize succeeds with agents and RPC works
-	conn, _, err := websocket.Dial(ctx, srv.URL+sessionapi.ACPPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.ACPSubprotocol},
+	conn, _, err := websocket.Dial(ctx, srv.URL+controlapi.ACPPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.ACPSubprotocol},
 		HTTPHeader:   http.Header{"Origin": []string{"https://ui.example"}},
 	})
 	if err != nil {
@@ -204,7 +201,7 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	initParams, _ := json.Marshal(&struct {
 		Token string `json:"token"`
 	}{Token: token})
-	initReq, _ := json.Marshal(&sessionapi.RPCMessage{
+	initReq, _ := json.Marshal(&controlapi.RPCMessage{
 		JSONRPC: "2.0",
 		ID:      jsontext.Value(`"init-ok"`),
 		Method:  "initialize",
@@ -217,7 +214,7 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var initResp sessionapi.RPCMessage
+	var initResp controlapi.RPCMessage
 	if err := json.Unmarshal(initData, &initResp); err != nil || initResp.Error != nil {
 		t.Fatalf("initialize failed: %s (%v)", initData, err)
 	}
@@ -233,7 +230,7 @@ func TestConnectorACPAdmissionOriginTokenAndSubprotocol(t *testing.T) {
 	}
 
 	// Proxied RPC works after initialize
-	listReq, _ := json.Marshal(&sessionapi.RPCMessage{
+	listReq, _ := json.Marshal(&controlapi.RPCMessage{
 		JSONRPC: "2.0",
 		ID:      jsontext.Value(`"list-1"`),
 		Method:  "session/list",
@@ -282,7 +279,7 @@ func TestConnectorACPFiguresAuthTraversalAnd404(t *testing.T) {
 		{"post rejected", http.MethodPost, "fig_ok_01", "https://ui.example", token, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, sessionapi.ACPFiguresPath+tc.path, nil)
+			req := httptest.NewRequest(tc.method, controlapi.ACPFiguresPath+tc.path, nil)
 			if tc.origin != "" {
 				req.Header.Set("Origin", tc.origin)
 			}
@@ -309,84 +306,3 @@ func TestConnectorACPFiguresAuthTraversalAnd404(t *testing.T) {
 	}
 }
 
-func TestConnectorCLIWithACPConfigFlag(t *testing.T) {
-	t.Setenv(connectorACPHelperEnv, "1")
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	figDir := filepath.Join(dir, "figures")
-	if err := os.MkdirAll(figDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(figDir, "fig_cli_1.json"), []byte(`{"ok":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfgBytes, err := json.Marshal(&acpbridge.Config{
-		Agents: []acpbridge.AgentConfig{{
-			ID:      "cli-fake",
-			Label:   "CLI Fake",
-			Kind:    "acp",
-			Command: os.Args[0],
-			Args:    []string{"-test.run=^TestHelperProcess$"},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfgPath := filepath.Join(dir, "acp.json")
-	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	diagnostics, done := make(diagnosticLines, 8), make(chan int, 1)
-	socket := filepath.Join(dir, "s")
-	go func() {
-		done <- launch.RunConnector(ctx, []string{
-			"--listen", "127.0.0.1:0",
-			"--socket", socket,
-			"--acp-agy=false",
-			"--acp-config", cfgPath,
-			"--acp-figure-dir", figDir,
-		}, diagnostics)
-	}()
-
-	var ready string
-	select {
-	case ready = <-diagnostics:
-	case code := <-done:
-		t.Fatalf("connector exited early: %d", code)
-	case <-time.After(5 * time.Second):
-		t.Fatal("connector startup timed out")
-	}
-	address, _, _ := strings.Cut(strings.TrimPrefix(ready, "Connector listening on "), ". Token file:")
-	tokenBytes, err := os.ReadFile(filepath.Join(dir, "connector", "token"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := strings.TrimSpace(string(tokenBytes))
-
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+sessionapi.ACPFiguresPath+"fig_cli_1", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("figure request failed: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, []byte(`{"ok":true}`)) {
-		t.Fatalf("unexpected figure response: status=%d body=%q", resp.StatusCode, body)
-	}
-
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0", code)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("connector did not stop")
-	}
-}

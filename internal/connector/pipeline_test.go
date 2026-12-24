@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 // refusalWriteConn models the upstream refusing further writes after reading
@@ -52,7 +52,7 @@ func TestPipelinedRefusalSurvivesUpstreamWriteFailure(t *testing.T) {
 	releaseRefusal := sync.OnceFunc(func() { close(release) })
 	const refusal = `{"jsonrpc":"2.0","id":"init","error":{"code":-32000,"message":"incompatible version","data":{"status":409,"outcome":"not_admitted"}}}`
 	socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}})
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlapi.RPCSubprotocol}})
 		if err != nil {
 			t.Error(err)
 			return
@@ -122,14 +122,14 @@ func TestPipelinedObservationRetainsInitializationAdmission(t *testing.T) {
 					if err != nil {
 						return
 					}
-					var req sessionapi.RPCMessage
+					var req controlapi.RPCMessage
 					if json.Unmarshal(data, &req) != nil {
 						return
 					}
 					if req.Method == "session/subscribe" {
-						resp, _ := json.Marshal(sessionapi.RPCMessage{JSONRPC: "2.0", ID: req.ID, Result: []byte("{}")})
+						resp, _ := json.Marshal(controlapi.RPCMessage{JSONRPC: "2.0", ID: req.ID, Result: []byte("{}")})
 						_ = conn.Write(ctx, websocket.MessageText, resp)
-						ev, _ := json.Marshal(sessionapi.RPCMessage{JSONRPC: "2.0", Method: "subscription/event", Params: []byte("{}")})
+						ev, _ := json.Marshal(controlapi.RPCMessage{JSONRPC: "2.0", Method: "subscription/event", Params: []byte("{}")})
 						_ = conn.Write(ctx, websocket.MessageText, ev)
 					}
 				}
@@ -138,7 +138,7 @@ func TestPipelinedObservationRetainsInitializationAdmission(t *testing.T) {
 			server := httptest.NewServer(bridge)
 			defer server.Close()
 			conn := dial(t, server.URL, nil)
-			version, token := sessionapi.ProtocolVersion, readToken(t, tokenPath)
+			version, token := controlapi.ProtocolVersion, readToken(t, tokenPath)
 			if admission == "token" {
 				token = "refused"
 			}
@@ -155,10 +155,10 @@ func TestPipelinedObservationRetainsInitializationAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			read := func() sessionapi.RPCMessage {
+			read := func() controlapi.RPCMessage {
 				t.Helper()
 				_, data, err := conn.Read(ctx)
-				var message sessionapi.RPCMessage
+				var message controlapi.RPCMessage
 				if err != nil || json.Unmarshal(data, &message) != nil {
 					t.Fatalf("control reply: %v", err)
 				}

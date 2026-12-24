@@ -32,9 +32,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   (`context_sources*.rs`, `compact_token_budget.rs`, `ext/skills`), OS/Git environment facts
   (`environment_facts.rs`), `SESSION_TMP` (`exec_env.rs`), and detached model-input projection
   (`context_manager/{output_deduplication,request_input}.rs`).
-- **Go (`mekugi-tui/`)**: terminal UI renderer (keys, local editing, geometry, painting),
-  direct native `mekugi-app-server` Unix-socket client, headless client,
-  and remote connector/WebUI assets host (`connector`, `web`).
+- **Go (`internal/`, `mekugi-tui/`)**: non-TUI services and shared transport/persistence live
+  under root `internal/` (`acpbridge`, `connector`, `controlapi`, `headless`, `persistence`);
+  `mekugi-tui/` owns the terminal UI renderer (keys, local editing, geometry, painting),
+  direct native `mekugi-app-server` client, and CLI dispatch (`launch`, `web`).
 - **Browser (`mekugi-webui/`)**: Svelte renderer, native protocol types imported from
   `codex-rs/app-server-protocol/schema/typescript`, and
   assets-only Go host. In `app/src/lib/`, `hub.svelte.ts` owns machine connections and lists,
@@ -48,11 +49,19 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 | --- | --- |
 | `contracts` | Shared presentation, observation, activity-detail, and inference boundary types |
 | `launch` | CLI dispatch, profile selection, socket-scoped daemon lifecycle and native attachment, connector, web, and headless |
-| `headless` | Noninteractive automation client and JSONL host evidence |
 | `sessioncontrol` | Minimal headless request correlation and shared interrupt/thread types |
 | `sessionpresentation` | Detached presentation view and intent types |
-| `sessionapi` | Wire protocol constants and peer-checked Unix control transport |
-| `connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
+| `sessionapi` | Local TUI publication and native client adapter types |
+
+Non-TUI Go owners under root `internal/`:
+
+| Owner | Responsibility |
+| --- | --- |
+| `internal/acpbridge` | Stdio ACP agent lifecycle, session caching, and `/api/acp` bridge |
+| `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
+| `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
+| `internal/headless` | Noninteractive automation client and JSONL host evidence |
+| `internal/persistence` | Private directory and atomic file persistence helpers |
 | `terminalsession` | Terminal attachment, input precedence, geometry, frozen selection, detached views, and frame delivery |
 
 ## Figure owners

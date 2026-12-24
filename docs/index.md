@@ -38,12 +38,12 @@ documented by their code and tests rather than standalone specs.
 
 - [Launch](../mekugi-tui/apps/mekugi/internal/launch/SPEC.md): CLI invocation, profiles, server lifecycle,
   and host wiring.
-- [Headless client](../mekugi-tui/apps/mekugi/internal/headless/SPEC.md): noninteractive automation and JSONL
+- [Headless client](../internal/headless/SPEC.md): noninteractive automation and JSONL
   output.
 - [Session API](../mekugi-tui/apps/mekugi/internal/sessionapi/SPEC.md) and
   [wire contract](../mekugi-tui/apps/mekugi/internal/sessionapi/CONTRACT.md): server-owned runtime control,
   JSON-RPC/WebSocket protocol, and HTTP resources.
-- [Connector](../mekugi-tui/apps/mekugi/internal/connector/SPEC.md): authenticated remote forwarding.
+- [Connector](../internal/connector/SPEC.md): authenticated remote forwarding.
 - [Terminal session](../mekugi-tui/apps/mekugi/internal/terminalsession/SPEC.md): interactive terminal UI.
 - [Web UI](../mekugi-webui/SPEC.md) and
   [contract](../mekugi-webui/CONTRACT.md): browser client and asset host.

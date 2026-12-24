@@ -3,7 +3,7 @@
 Run connector tests from the repository root:
 
 ```sh
-just test ./mekugi-tui/apps/mekugi/internal/connector
+just test ./internal/connector
 ```
 
 For affected transport behavior, verify through the real browser, connector,

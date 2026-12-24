@@ -22,7 +22,7 @@ import (
 const prefix = "github.com/mekugi-harness/mekugi"
 const tuiPrefix = prefix + "/mekugi-tui"
 
-var goRoots = []string{"mekugi-tui", "mekugi-webui"}
+var goRoots = []string{"internal", "mekugi-tui", "mekugi-webui"}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -198,7 +198,9 @@ func checkImports() error {
 				}
 				parts := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
 				count := 1
-				if root == "mekugi-tui" && len(parts) >= 2 {
+				if root == "internal" && len(parts) >= 2 {
+					count = 2
+				} else if root == "mekugi-tui" && len(parts) >= 2 {
 					count = 2
 					if parts[1] != "contracts" && len(parts) >= 3 {
 						count = 3
@@ -228,9 +230,33 @@ func allowedImport(directory, pkg, imported string) error {
 	if strings.HasPrefix(target, "testsupport/") && !strings.HasPrefix(owner, "testsupport/") {
 		return deny()
 	}
+	if strings.HasPrefix(owner, "internal/") {
+		if terminalImport(imported) {
+			return deny()
+		}
+		if !local || target == owner || strings.HasPrefix(target, owner+"/") {
+			return nil
+		}
+		allowed := map[string][]string{
+			"internal/persistence": {},
+			"internal/controlapi":  {},
+			"internal/acpbridge":   {"internal/controlapi"},
+			"internal/connector":   {"internal/acpbridge", "internal/controlapi", "internal/persistence"},
+			"internal/headless":    {"internal/controlapi", "internal/persistence", "backends/codex/appserver"},
+		}
+		if deps, ok := allowed[owner]; ok {
+			for _, dep := range deps {
+				if target == dep || strings.HasPrefix(target, dep+"/") {
+					return nil
+				}
+			}
+			return deny()
+		}
+		return fmt.Errorf("unrecognized internal workspace owner %q", owner)
+	}
 	if owner == "apps/mekugi" {
 		area, _, _ := strings.Cut(strings.TrimPrefix(pkg, "internal/"), "/")
-		neutral := area == "sessioncontrol" || area == "sessionpresentation" || area == "headless" || area == "sessionapi"
+		neutral := area == "sessioncontrol" || area == "sessionpresentation" || area == "sessionapi"
 		if neutral && (terminalImport(imported) || strings.HasPrefix(target, "modules/") && strings.Contains(target, "/terminalview")) {
 			return deny()
 		}

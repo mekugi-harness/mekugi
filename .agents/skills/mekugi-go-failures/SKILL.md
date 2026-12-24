@@ -36,7 +36,7 @@ Paths below are relative to `mekugi-tui/apps/mekugi/`.
 | Startup | `internal/launch/direct_native_connection_test.go` |
 | Reconnect | `internal/launch/direct_native_recovery_resume_test.go` |
 | Client reads | `internal/launch/native_app_server_wire.go` |
-| Forwarding | `internal/connector/connector.go` · `ServeHTTP` |
+| Forwarding | `internal/connector/connector.go` (repo root) · `ServeHTTP` |
 
 Startup and reconnect share `startMockNativeAppServer` in the startup
 fixture. Compare its request reads with `local_control_websocket_handler`

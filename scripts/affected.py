@@ -357,10 +357,11 @@ def plan_affected(
                 go_packages.add("./mekugi-webui")
             continue
 
-        if rel_path.startswith("mekugi-tui/"):
+        if rel_path.startswith(("internal/", "mekugi-tui/")):
             if go_workspace:
                 continue
-            pkg = resolve_go_package(rel_path, repo_root, root_dir="mekugi-tui")
+            root_dir = "internal" if rel_path.startswith("internal/") else "mekugi-tui"
+            pkg = resolve_go_package(rel_path, repo_root, root_dir=root_dir)
             if pkg is None:
                 go_workspace = True
             else:

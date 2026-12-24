@@ -35,6 +35,8 @@ def make_fixture_repo(root: Path) -> None:
     (root / "mekugi-webui/app/src/App.svelte").write_text("<div/>\n")
     (root / "mekugi-webui/assets.go").write_text("package webui\n")
 
+    (root / "internal/connector").mkdir(parents=True)
+    (root / "internal/connector/connector.go").write_text("package connector\n")
     (root / "mekugi-tui").mkdir(parents=True)
     (root / "go.mod").write_text("module example.com/mekugi\n\ngo 1.27.0\n")
     (root / "mekugi-tui/modules/usage").mkdir(parents=True)
@@ -96,6 +98,7 @@ class AffectedPlanTests(unittest.TestCase):
     def test_tui_scoped_packages_skip_cargo_and_webui(self):
         plan = AFFECTED.plan_affected(
             [
+                "internal/connector/connector.go",
                 "mekugi-tui/modules/usage/usage.go",
                 "mekugi-tui/apps/mekugi/internal/launch/testdata/snap.txt",
             ],
@@ -110,6 +113,7 @@ class AffectedPlanTests(unittest.TestCase):
                 [
                     "just",
                     "test",
+                    "./internal/connector",
                     "./mekugi-tui/apps/mekugi/internal/launch",
                     "./mekugi-tui/modules/usage",
                 ]

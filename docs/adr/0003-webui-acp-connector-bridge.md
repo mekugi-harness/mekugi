@@ -28,7 +28,7 @@ agent-to-client `session/request_permission` calls.
 
 ### Host the ACP bridge inside `mekugi connector`
 
-Add an internal Go package `mekugi-tui/apps/mekugi/internal/acpbridge/` and
+Add an internal Go package `internal/acpbridge/` and
 mount it opt-in on `mekugi connector` alongside `/api/control` and
 `/api/resources/*`:
 

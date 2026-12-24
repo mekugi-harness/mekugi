@@ -1,6 +1,6 @@
-// Package sessionapi defines wire protocol constants, local TUI publication types,
-// and peer-checked local Unix socket transport for the connector and TUI client.
-package sessionapi
+// Package controlapi defines wire protocol constants, RPC envelopes,
+// and peer-checked local Unix socket transport shared by the connector, ACP bridge, and TUI client.
+package controlapi
 
 import (
 	"context"

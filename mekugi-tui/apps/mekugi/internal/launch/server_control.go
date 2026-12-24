@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 const (
@@ -79,7 +79,7 @@ func queryDaemonStatus(ctx context.Context, path string) (*daemonStatusResponse,
 		return nil, daemonStopped, errors.New("native app-server socket path exists and is not a socket")
 	}
 
-	transport := sessionapi.ControlTransport(path)
+	transport := controlapi.ControlTransport(path)
 	defer transport.CloseIdleConnections()
 	probeCtx, cancel := context.WithTimeout(ctx, daemonStatusRequestTimeout)
 	defer cancel()
@@ -129,7 +129,7 @@ type daemonTarget struct {
 }
 
 func resolveDaemonTarget(ctx context.Context, socket string) (*daemonTarget, error) {
-	pid, err := sessionapi.ControlPeerPID(ctx, socket)
+	pid, err := controlapi.ControlPeerPID(ctx, socket)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		// A draining process may have already closed its listener.
 		record, err := readDaemonPIDRecord(socket)
@@ -169,7 +169,7 @@ func resolveDaemonTarget(ctx context.Context, socket string) (*daemonTarget, err
 	if err != nil || link != protected {
 		return nil, errors.New("cannot verify local app-server: socket is not a native daemon endpoint")
 	}
-	peerPID, err := sessionapi.ControlPeerPID(ctx, protected)
+	peerPID, err := controlapi.ControlPeerPID(ctx, protected)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func restartIfIdleLocked(ctx context.Context, socket string, lock *os.File, expe
 	if err != nil || target == nil || target.pid != expectedPID {
 		return 0, err
 	}
-	transport := sessionapi.ControlTransport(socket)
+	transport := controlapi.ControlTransport(socket)
 	defer transport.CloseIdleConnections()
 	url := fmt.Sprintf("http://mekugi/daemon/drain-if-idle/%d", expectedPID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)

@@ -15,7 +15,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/persistence"
+	"github.com/mekugi-harness/mekugi/internal/persistence"
 )
 
 const terminalPreferenceLimit = 4096

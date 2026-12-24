@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/acpbridge"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/acpbridge"
+	"github.com/mekugi-harness/mekugi/internal/connector"
 )
 
 // RunConnector serves remote human control without acquiring session ownership.

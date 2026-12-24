@@ -19,7 +19,10 @@ means, not proof of better cost or quality.
     feature modules (never another module's root, `internal`, `codexbinding`,
     `terminalview`, or `presentation`). Only a feature's `codexbinding` imports
     `backends/codex/binding`.
-  - Application `sessioncontrol`, `sessionpresentation`, `sessionapi`, and `headless`
+  - Root `internal/` non-TUI packages (`internal/acpbridge`, `internal/connector`,
+    `internal/controlapi`, `internal/headless`, `internal/persistence`) never import
+    terminal libraries, feature terminal views, TUI application packages, or `mekugi-webui`.
+  - Application `sessioncontrol`, `sessionpresentation`, and `sessionapi`
     never import terminal libraries, feature terminal views, or `terminalsession`. The
     Web UI asset host does not depend on Go application code. `sessionapi` does
     not depend on the asset host; `frontends` never depends on `launch` or

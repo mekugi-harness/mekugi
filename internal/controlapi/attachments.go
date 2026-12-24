@@ -1,4 +1,4 @@
-package sessionapi
+package controlapi
 
 const (
 	inputLimit     = 1 << 20

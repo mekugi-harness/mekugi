@@ -30,7 +30,7 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   unbuilt) and stores configured machines server-side via `/api/machines`. It
   holds no runtimes or proxy routes.
   Browser connections go directly to each machine's
-  [Connector](../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
+  [Connector](../internal/connector/SPEC.md)
   over the [Web UI contract](CONTRACT.md).
 - **Machines & PWA**: machine names, connector URLs, and bearer tokens store on the `mekugi web`
   server in a private JSON file (`--machines-file`, defaulting to

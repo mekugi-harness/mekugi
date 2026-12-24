@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 )
 
@@ -111,7 +111,7 @@ func probeNativeAppServer(ctx context.Context, path string) (bool, error) {
 	if info.Mode()&os.ModeSocket == 0 {
 		return false, errors.New("native app-server socket path exists and is not a socket")
 	}
-	transport := sessionapi.ControlTransport(path)
+	transport := controlapi.ControlTransport(path)
 	defer transport.CloseIdleConnections()
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -168,7 +168,7 @@ type nativeAppServerWire struct {
 }
 
 func dialNativeAppServer(ctx context.Context, socket string) (*nativeAppServerWire, error) {
-	transport := sessionapi.ControlTransport(socket)
+	transport := controlapi.ControlTransport(socket)
 	conn, _, err := websocket.Dial(ctx, "ws://mekugi/", &websocket.DialOptions{
 		HTTPClient:      &http.Client{Transport: transport},
 		CompressionMode: websocket.CompressionDisabled,
@@ -287,7 +287,7 @@ func (w *nativeAppServerWire) writeJSON(ctx context.Context, payload any) error 
 		return err
 	}
 	// Isolate per-RPC cancellation from in-flight frames while bounding stalled writes.
-	return sessionapi.WriteMessage(w.ctx, w.conn, websocket.MessageText, bytes.NewReader(data), nativeAppServerWriteStall)
+	return controlapi.WriteMessage(w.ctx, w.conn, websocket.MessageText, bytes.NewReader(data), nativeAppServerWriteStall)
 }
 
 func (w *nativeAppServerWire) Call(ctx context.Context, method string, params any, out any) error {

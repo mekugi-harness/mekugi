@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -148,7 +149,7 @@ func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
 		c.restorationResult(*message.restoration)
 	case message.err != nil:
 		err := message.err
-		if !c.reconnecting && !c.quit && r.ctx.Err() == nil && sessionapi.NativeServerDisconnected(err) {
+		if !c.reconnecting && !c.quit && r.ctx.Err() == nil && controlapi.NativeServerDisconnected(err) {
 			c.reconnecting = true
 			c.refresh(time.Now())
 			c.workers.Go(func() {

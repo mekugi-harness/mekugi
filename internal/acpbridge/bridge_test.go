@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 const helperEnvVar = "MEKUGI_ACP_BRIDGE_TEST_HELPER"
@@ -407,7 +407,7 @@ func connectBridgeWS(t *testing.T, b *Bridge) *testWSClient {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-			Subprotocols:       []string{sessionapi.ACPSubprotocol},
+			Subprotocols:       []string{controlapi.ACPSubprotocol},
 			InsecureSkipVerify: true,
 		})
 		if err != nil {
@@ -421,7 +421,7 @@ func connectBridgeWS(t *testing.T, b *Bridge) *testWSClient {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.ACPSubprotocol},
+		Subprotocols: []string{controlapi.ACPSubprotocol},
 	})
 	if err != nil {
 		t.Fatalf("dial bridge ws: %v", err)

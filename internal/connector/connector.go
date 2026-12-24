@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/acpbridge"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/persistence"
+	"github.com/mekugi-harness/mekugi/internal/acpbridge"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
+	"github.com/mekugi-harness/mekugi/internal/persistence"
 )
 
 const (
@@ -109,7 +109,7 @@ func New(options Options) (*Connector, error) {
 		return nil, errors.Join(err, c.releaseTokenLock())
 	}
 	c.generation, c.cancel = context.WithCancel(context.Background())
-	c.transport = sessionapi.ControlTransport(options.SocketPath)
+	c.transport = controlapi.ControlTransport(options.SocketPath)
 	c.ensureServer = options.EnsureServer
 	c.acp = options.ACPBridge
 	return c, nil
@@ -261,11 +261,11 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Only exact API endpoints are supported.", http.StatusBadRequest)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, sessionapi.ResourcePath) {
+	if strings.HasPrefix(r.URL.Path, controlapi.ResourcePath) {
 		c.resource(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, sessionapi.ACPFiguresPath) {
+	if strings.HasPrefix(r.URL.Path, controlapi.ACPFiguresPath) {
 		if c.acp == nil {
 			http.NotFound(w, r)
 			return
@@ -273,7 +273,7 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.acpFigure(w, r)
 		return
 	}
-	if r.URL.Path == sessionapi.ACPPath {
+	if r.URL.Path == controlapi.ACPPath {
 		if c.acp == nil {
 			http.NotFound(w, r)
 			return
@@ -281,15 +281,15 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.acpWS(w, r)
 		return
 	}
-	if r.Method != http.MethodGet || r.URL.Path != sessionapi.RPCPath {
+	if r.Method != http.MethodGet || r.URL.Path != controlapi.RPCPath {
 		http.NotFound(w, r)
 		return
 	}
-	if !hasSubprotocol(r, sessionapi.RPCSubprotocol) {
+	if !hasSubprotocol(r, controlapi.RPCSubprotocol) {
 		http.Error(w, "The control WebSocket subprotocol is required.", http.StatusUpgradeRequired)
 		return
 	}
-	ws, ok := c.admitWebSocket(w, r, sessionapi.RPCSubprotocol)
+	ws, ok := c.admitWebSocket(w, r, controlapi.RPCSubprotocol)
 	if !ok {
 		return
 	}
@@ -304,11 +304,11 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Origin and authority headers never reach the private socket.
 	dialOptions := &websocket.DialOptions{
 		HTTPClient:      &http.Client{Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		HTTPHeader:      http.Header{sessionapi.ProtocolHeader: []string{sessionapi.ProtocolVersion}},
-		Subprotocols:    []string{sessionapi.RPCSubprotocol},
+		HTTPHeader:      http.Header{controlapi.ProtocolHeader: []string{controlapi.ProtocolVersion}},
+		Subprotocols:    []string{controlapi.RPCSubprotocol},
 		CompressionMode: websocket.CompressionDisabled,
 	}
-	upstream, response, err := websocket.Dial(initializeCtx, "ws://session"+sessionapi.RPCPath, dialOptions)
+	upstream, response, err := websocket.Dial(initializeCtx, "ws://session"+controlapi.RPCPath, dialOptions)
 	if c.ensureServer != nil && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
 		// Only restore a previously attached server, after bearer admission.
 		// Fresh connections cannot start one on a remote caller's behalf.
@@ -316,7 +316,7 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		recovering := time.Now().Before(c.recoverUntil)
 		c.mu.Unlock()
 		if recovering && c.ensureServer(initializeCtx) == nil {
-			upstream, response, err = websocket.Dial(initializeCtx, "ws://session"+sessionapi.RPCPath, dialOptions)
+			upstream, response, err = websocket.Dial(initializeCtx, "ws://session"+controlapi.RPCPath, dialOptions)
 		}
 	}
 	if err != nil {
@@ -327,14 +327,14 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upstream.CloseNow()
-	if upstream.Subprotocol() != sessionapi.RPCSubprotocol {
+	if upstream.Subprotocol() != controlapi.RPCSubprotocol {
 		refuse(initializeCtx, downstream, request, http.StatusBadGateway, "The session server protocol is incompatible.")
 		return
 	}
 	if err := upstream.Write(initializeCtx, websocket.MessageText, data); err != nil {
 		return
 	}
-	upstream.SetReadLimit(sessionapi.RPCPublicationLimit)
+	upstream.SetReadLimit(controlapi.RPCPublicationLimit)
 	// Deliver initialization before a queued downstream write can fail and
 	// cancel the opposite relay. In particular, refusal may close upstream
 	// while its response is still waiting to be forwarded to the caller.
@@ -342,14 +342,14 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || typ != websocket.MessageText {
 		return
 	}
-	if sessionapi.WriteMessage(initializeCtx, downstream, typ, reader, writeTimeout) != nil {
+	if controlapi.WriteMessage(initializeCtx, downstream, typ, reader, writeTimeout) != nil {
 		return
 	}
 	c.mu.Lock()
 	c.recoverUntil = time.Time{}
 	c.mu.Unlock()
 	stopInitialize()
-	downstream.SetReadLimit(sessionapi.RPCMessageLimit)
+	downstream.SetReadLimit(controlapi.RPCMessageLimit)
 	// Each direction has one reader and writer. Cancellation releases blocked
 	// reads/writes, and both loops are joined before this connection retires.
 	done := make(chan struct{}, 2)
@@ -359,7 +359,7 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer func() { cancel(); done <- struct{}{} }()
 			failed, err := relay(ctx, link.src, link.dst)
-			if failed == upstream && ctx.Err() == nil && sessionapi.NativeServerDisconnected(err) {
+			if failed == upstream && ctx.Err() == nil && controlapi.NativeServerDisconnected(err) {
 				c.mu.Lock()
 				c.recoverUntil = time.Now().Add(15 * time.Second)
 				c.mu.Unlock()
@@ -387,7 +387,7 @@ type admittedWS struct {
 	initializeCtx  context.Context
 	stopInitialize context.CancelFunc
 	conn           *websocket.Conn
-	request        sessionapi.RPCMessage
+	request        controlapi.RPCMessage
 	params         map[string]jsontext.Value
 	release        func()
 }
@@ -446,7 +446,7 @@ func (c *Connector) admitWebSocket(w http.ResponseWriter, r *http.Request, subpr
 		release()
 		return nil, false
 	}
-	var request sessionapi.RPCMessage
+	var request controlapi.RPCMessage
 	var params map[string]jsontext.Value
 	if json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil || request.JSONRPC != "2.0" || request.Method != "initialize" ||
 		len(request.ID) == 0 || (request.ID.Kind() != '"' && request.ID.Kind() != '0') ||
@@ -498,11 +498,11 @@ func (c *Connector) acpWS(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !hasSubprotocol(r, sessionapi.ACPSubprotocol) {
+	if !hasSubprotocol(r, controlapi.ACPSubprotocol) {
 		http.Error(w, "The ACP WebSocket subprotocol is required.", http.StatusUpgradeRequired)
 		return
 	}
-	ws, ok := c.admitWebSocket(w, r, sessionapi.ACPSubprotocol)
+	ws, ok := c.admitWebSocket(w, r, controlapi.ACPSubprotocol)
 	if !ok {
 		return
 	}
@@ -519,7 +519,7 @@ func (c *Connector) acpWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	replyBytes, err := json.Marshal(&sessionapi.RPCMessage{
+	replyBytes, err := json.Marshal(&controlapi.RPCMessage{
 		JSONRPC: "2.0",
 		ID:      ws.request.ID,
 		Result:  resultBytes,
@@ -531,18 +531,18 @@ func (c *Connector) acpWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.stopInitialize()
-	ws.conn.SetReadLimit(sessionapi.RPCMessageLimit)
+	ws.conn.SetReadLimit(controlapi.RPCMessageLimit)
 	c.acp.ServeWS(ws.ctx, ws.conn)
 }
 
-func refuse(ctx context.Context, conn *websocket.Conn, request sessionapi.RPCMessage, status int, message string) {
+func refuse(ctx context.Context, conn *websocket.Conn, request controlapi.RPCMessage, status int, message string) {
 	// Cancellation retires the transport, rather than reporting a new admission
 	// failure. An immediately writable WebSocket can outpace context cancellation.
 	if ctx.Err() != nil {
 		return
 	}
-	response := sessionapi.RPCMessage{JSONRPC: "2.0", ID: request.ID, Error: &sessionapi.RPCError{
-		Code: -32000, Message: message, Data: &sessionapi.RPCErrorData{Status: status, Outcome: "not_admitted"},
+	response := controlapi.RPCMessage{JSONRPC: "2.0", ID: request.ID, Error: &controlapi.RPCError{
+		Code: -32000, Message: message, Data: &controlapi.RPCErrorData{Status: status, Outcome: "not_admitted"},
 	}}
 	data, _ := json.Marshal(&response)
 	_ = conn.Write(ctx, websocket.MessageText, data)
@@ -568,7 +568,7 @@ func relay(ctx context.Context, source, destination *websocket.Conn) (*websocket
 			return source, err
 		}
 		message = relayReader{Reader: reader}
-		if err := sessionapi.WriteMessage(ctx, destination, typ, &message, writeTimeout); err != nil {
+		if err := controlapi.WriteMessage(ctx, destination, typ, &message, writeTimeout); err != nil {
 			if message.err != nil && message.err != io.EOF {
 				return source, err
 			}

@@ -10,7 +10,7 @@ on:
       - go.sum
       - mekugi-tui/apps/mekugi/cmd/mekugi/**
       - mekugi-tui/apps/mekugi/internal/launch/**
-      - mekugi-tui/apps/mekugi/internal/headless/**
+      - internal/headless/**
       - runtime/**
       - codex-rs/app-server/Cargo.toml
       - codex-rs/code-mode-host/Cargo.toml

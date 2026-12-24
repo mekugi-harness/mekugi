@@ -59,7 +59,7 @@ The connector can relaunch its configured server on the execution machine.
 A socket-only container needs the host to bring the server back. If recovery
 ends at “Disconnected”, bring the server up, select the machine and choose **Retry now**.
 Restart never automatically replays requests or restarts work. See the
-[connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
+[connector contract](../../internal/connector/SPEC.md)
 for admission and deployment details.
 
 ## Browser UI

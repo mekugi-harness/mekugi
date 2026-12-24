@@ -20,7 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/creack/pty/v2"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/connector"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandargs"
 	"golang.org/x/term"
 )

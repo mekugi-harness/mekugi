@@ -20,7 +20,7 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
 
 - Serves JSON-RPC 2.0 over WebSocket (private Unix socket `mekugi/server/control.sock` with
   kernel-confirmed same-user peer checks for local native clients; forwarded via
-  [Connector](../connector/SPEC.md) for remote clients) plus authenticated HTTP resource endpoints
+  [Connector](../../../../../internal/connector/SPEC.md) for remote clients) plus authenticated HTTP resource endpoints
   for full content and images.
 - Tracks runtimes by confirmed logical thread ID (never PIDs). Native children register under the
   same managed invocation; each runtime publishes detached snapshot/patch streams and shared family

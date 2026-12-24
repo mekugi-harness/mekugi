@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -166,7 +167,7 @@ func TestNativeReconnectRespectsServerCommand(t *testing.T) {
 	if _, err := ensureNativeServer(ctx, h.socket); err != nil {
 		t.Fatal(err)
 	}
-	transport := sessionapi.ControlTransport(h.socket)
+	transport := controlapi.ControlTransport(h.socket)
 	defer transport.CloseIdleConnections()
 	for _, command := range []string{"restart", "stop"} {
 		conn, _, err := websocket.Dial(ctx, "ws://mekugi/", &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
@@ -177,7 +178,7 @@ func TestNativeReconnectRespectsServerCommand(t *testing.T) {
 		go func() {
 			defer conn.CloseNow()
 			_, _, err := conn.Read(ctx)
-			if !sessionapi.NativeServerDisconnected(err) {
+			if !controlapi.NativeServerDisconnected(err) {
 				recovered <- fmt.Errorf("expected native disconnect: %w", err)
 				return
 			}

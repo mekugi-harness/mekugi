@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 func (c *Connector) admitBearer(w http.ResponseWriter, r *http.Request) (context.Context, func(), bool) {
@@ -54,7 +54,7 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Allow-Methods", "POST")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+sessionapi.ProtocolHeader)
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+controlapi.ProtocolHeader)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -75,7 +75,7 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstream.Header.Set("Content-Type", "application/json")
-	upstream.Header[sessionapi.ProtocolHeader] = r.Header.Values(sessionapi.ProtocolHeader)
+	upstream.Header[controlapi.ProtocolHeader] = r.Header.Values(controlapi.ProtocolHeader)
 	response, err := c.transport.RoundTrip(upstream)
 	if err != nil {
 		if _, oversized := errors.AsType[*http.MaxBytesError](err); oversized {
@@ -86,7 +86,7 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
-	for _, name := range []string{"Content-Type", "Content-Length", sessionapi.ProtocolHeader, "X-Content-Type-Options"} {
+	for _, name := range []string{"Content-Type", "Content-Length", controlapi.ProtocolHeader, "X-Content-Type-Options"} {
 		if value := response.Header.Get(name); value != "" {
 			w.Header().Set(name, value)
 		}
@@ -116,6 +116,6 @@ func (c *Connector) acpFigure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	figureID := strings.TrimPrefix(r.URL.Path, sessionapi.ACPFiguresPath)
+	figureID := strings.TrimPrefix(r.URL.Path, controlapi.ACPFiguresPath)
 	c.acp.ServeFigure(w, r.WithContext(ctx), figureID)
 }

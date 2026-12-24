@@ -11,6 +11,7 @@ RUN bun run --bun build
 FROM golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY internal/ internal/
 COPY mekugi-tui/ mekugi-tui/
 COPY mekugi-webui/ mekugi-webui/
 COPY --from=web-build /src/mekugi-webui/dist/app/ mekugi-webui/dist/app/

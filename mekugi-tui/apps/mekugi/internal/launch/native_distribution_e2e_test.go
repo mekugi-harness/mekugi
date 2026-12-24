@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/connector"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 func TestNativeDistributionSharedSocketTerminalConnectorAndHeadless(t *testing.T) {
@@ -70,14 +70,14 @@ func TestNativeDistributionSharedSocketTerminalConnectorAndHeadless(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, _, err := websocket.Dial(ctx, strings.Replace(remote.URL, "http://", "ws://", 1)+sessionapi.RPCPath, &websocket.DialOptions{
-		Subprotocols: []string{sessionapi.RPCSubprotocol},
+	ws, _, err := websocket.Dial(ctx, strings.Replace(remote.URL, "http://", "ws://", 1)+controlapi.RPCPath, &websocket.DialOptions{
+		Subprotocols: []string{controlapi.RPCSubprotocol},
 	})
 	if err != nil {
 		t.Fatalf("connector websocket dial: %v", err)
 	}
 	defer ws.CloseNow()
-	initMsg := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + sessionapi.ProtocolVersion + `","token":"` + strings.TrimSpace(string(tokenBytes)) + `"}}`
+	initMsg := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + controlapi.ProtocolVersion + `","token":"` + strings.TrimSpace(string(tokenBytes)) + `"}}`
 	if err := ws.Write(ctx, websocket.MessageText, []byte(initMsg)); err != nil {
 		t.Fatalf("connector write initialize: %v", err)
 	}

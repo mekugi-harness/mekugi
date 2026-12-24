@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package sessionapi
+package controlapi
 
 import (
 	"errors"

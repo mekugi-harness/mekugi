@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 const (
@@ -348,7 +348,7 @@ func (b *Bridge) ServeWS(ctx context.Context, conn *websocket.Conn) {
 				if wsCtx.Err() != nil {
 					return
 				}
-				err := sessionapi.WriteMessage(wsCtx, conn, websocket.MessageText, bytes.NewReader(payload), wsWriteTimeout)
+				err := controlapi.WriteMessage(wsCtx, conn, websocket.MessageText, bytes.NewReader(payload), wsWriteTimeout)
 				if err != nil {
 					cancel()
 					return

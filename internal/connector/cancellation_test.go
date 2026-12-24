@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 )
 
 func TestConnectorCancellationReleasesBlockedRelay(t *testing.T) {
@@ -47,8 +47,8 @@ func TestConnectorCancellationReleasesBlockedRelay(t *testing.T) {
 				return conn, err
 			}}
 			defer transport.CloseIdleConnections()
-			conn, _, err := websocket.Dial(t.Context(), remote.URL+sessionapi.RPCPath, &websocket.DialOptions{
-				HTTPClient: &http.Client{Transport: transport}, Subprotocols: []string{sessionapi.RPCSubprotocol},
+			conn, _, err := websocket.Dial(t.Context(), remote.URL+controlapi.RPCPath, &websocket.DialOptions{
+				HTTPClient: &http.Client{Transport: transport}, Subprotocols: []string{controlapi.RPCSubprotocol},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -95,7 +95,7 @@ func TestConnectorInitializationAndConnectionBounds(t *testing.T) {
 	}
 	refused := func() {
 		t.Helper()
-		conn, response, err := websocket.Dial(t.Context(), remote.URL+sessionapi.RPCPath, &websocket.DialOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}})
+		conn, response, err := websocket.Dial(t.Context(), remote.URL+controlapi.RPCPath, &websocket.DialOptions{Subprotocols: []string{controlapi.RPCSubprotocol}})
 		if conn != nil {
 			conn.CloseNow()
 		}
@@ -169,7 +169,7 @@ func TestConnectorRotationCancelsPendingUpstreamHandshake(t *testing.T) {
 	defer conn.CloseNow()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	message := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + sessionapi.ProtocolVersion + `","token":"` + readToken(t, path) + `"}}`
+	message := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + controlapi.ProtocolVersion + `","token":"` + readToken(t, path) + `"}}`
 	if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestConnectorCancellationWhileAwaitingInitializationResponse(t *testing.T) 
 			started, upstreamDone, handlerDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(upstreamDone)
-				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{sessionapi.RPCSubprotocol}})
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlapi.RPCSubprotocol}})
 				if err != nil {
 					t.Error(err)
 					return
@@ -222,7 +222,7 @@ func TestConnectorCancellationWhileAwaitingInitializationResponse(t *testing.T) 
 			}))
 			defer remote.Close()
 			conn := dial(t, remote.URL, nil)
-			message := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + sessionapi.ProtocolVersion + `","token":"` + readToken(t, path) + `"}}`
+			message := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"version":"` + controlapi.ProtocolVersion + `","token":"` + readToken(t, path) + `"}}`
 			if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
 				t.Fatal(err)
 			}

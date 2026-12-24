@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandargs"
 )
 
@@ -136,7 +136,7 @@ func runLifecycleServerFixture() {
 	if cfg.RelaySocket != "" {
 		proxy := &httputil.ReverseProxy{
 			Rewrite:   func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "mekugi" },
-			Transport: sessionapi.ControlTransport(cfg.RelaySocket),
+			Transport: controlapi.ControlTransport(cfg.RelaySocket),
 		}
 		_ = http.Serve(listener, proxy)
 		os.Exit(0)
