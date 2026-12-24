@@ -140,6 +140,35 @@ test("workbench and composition routes never infer a target", () => {
   assert.equal(parseSelection("#thread=b").session, undefined);
 });
 
+test("parseSelection extracts message prefill on scoped routes and selectionHash omits it", () => {
+  const threadSel = parseSelection("#machine=arch-dev&thread=t1&message=Continue+work%0Awith+context");
+  assert.equal(threadSel.machine, "arch-dev");
+  assert.equal(threadSel.session, "t1");
+  assert.equal(threadSel.message, "Continue work\nwith context");
+  assert.equal(selectionHash(threadSel), "#machine=arch-dev&thread=t1");
+
+  const newSel = parseSelection(
+    "#machine=arch-dev&new=1&from=t0&model=gpt-5&effort=high&profile=work&cwd=%2Fsrv%2Fapp&message=Check+failed+backup",
+  );
+  assert.equal(newSel.newThread, true);
+  assert.equal(newSel.fromThread, "t0");
+  assert.equal(newSel.model, "gpt-5");
+  assert.equal(newSel.effort, "high");
+  assert.equal(newSel.profile, "work");
+  assert.equal(newSel.cwd, "/srv/app");
+  assert.equal(newSel.message, "Check failed backup");
+  assert.equal(selectionHash(newSel), "#machine=arch-dev&new=1");
+
+  const acpSel = parseSelection("#machine=arch-dev&acp=claude&session=s1&message=Continue+ACP");
+  assert.equal(acpSel.acpAgent, "claude");
+  assert.equal(acpSel.acpSession, "s1");
+  assert.equal(acpSel.message, "Continue ACP");
+  assert.equal(selectionHash(acpSel), "#machine=arch-dev&acp=claude&session=s1");
+
+  assert.equal(parseSelection("#message=orphan").message, undefined);
+  assert.equal(parseSelection("#machine=pve&message=unscoped").message, undefined);
+});
+
 test("native handshake sends initialize with token + capabilities and follows with initialized notification", async () => {
   globalThis.WebSocket = FakeSocket;
   const connector = new Connector("https://box.example", "secret-token");

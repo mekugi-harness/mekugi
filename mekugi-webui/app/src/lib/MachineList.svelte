@@ -23,7 +23,20 @@
     return counts?.working ? `${state.text} · ${counts.working} working` : state.text;
   }
 
-  let { onnavigate, details = false }: { onnavigate: () => void; details?: boolean } = $props();
+  let {
+    onnavigate,
+    onselect,
+    details = false,
+  }: {
+    onnavigate: () => void;
+    onselect?: (machineId: string) => void;
+    details?: boolean;
+  } = $props();
+  function pick(machineId: string) {
+    if (onselect) onselect(machineId);
+    else select(machineId);
+    onnavigate();
+  }
   const useDropdown = $derived(!details && hub.machines.length > 1);
   const activeMachine = $derived(hub.allMachines ? undefined : hub.selected);
   const label = $derived(
@@ -121,10 +134,7 @@
           <DropdownMenu.Item
             class="gap-2 px-2 py-1.5"
             aria-current={current || undefined}
-            onSelect={() => {
-              select(machine.id);
-              onnavigate();
-            }}
+            onSelect={() => pick(machine.id)}
           >
             {@render summary(machine, current)}
             {#if current}<Icon name="check" size={14} />{/if}
@@ -154,10 +164,7 @@
           aria-current={current ? "location" : undefined}
           {@attach current && !details ? revealSelection : undefined}
           title={`View threads on ${machine.label}\n${machine.endpoint}`}
-          onclick={() => {
-            select(machine.id);
-            onnavigate();
-          }}
+          onclick={() => pick(machine.id)}
         >
           <span class="relative flex w-4 flex-none justify-center">
             {#if details}<Icon name="monitor" />{:else}<Laptop

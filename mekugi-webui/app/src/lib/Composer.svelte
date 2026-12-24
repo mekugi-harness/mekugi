@@ -37,6 +37,7 @@
   import Rewind from "./Rewind.svelte";
   import { semantic, skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
+  import { consumeMessage, view } from "./view.svelte";
   import { errorText, newIdentity } from "./transport";
   import ContextRing from "./ContextRing.svelte";
   import ThreadActivity from "./ThreadActivity.svelte";
@@ -153,6 +154,21 @@
       presetDialog = undefined;
       fileRequest?.abort();
       fileRequest = undefined;
+    });
+  });
+
+  $effect(() => {
+    if (!view.message || view.machine !== machine.id) return;
+    const matchesTarget = acpStream
+      ? view.acpAgent === acpStream.agentId && view.acpSession === thread
+      : view.session === thread;
+    if (!matchesTarget) return;
+    untrack(() => {
+      const prefill = consumeMessage();
+      if (prefill && !text.trim()) {
+        text = prefill;
+        editor.text = prefill;
+      }
     });
   });
 

@@ -38,7 +38,12 @@ across coordinated updates while preserving those requirements.
   Unreadable or failed storage shows a persistent warning while keeping current-page connections
   usable.
 - **Target selection**: `#machine=<id>` opens the machine workbench. Add `&new=1` for the
-  composer or `&thread=<id>` for a thread. A thread takes precedence over `new`. Missing,
+  composer or `&thread=<id>` for a thread (or `&acp=<agent>&session=<id>` / `&acp=<agent>&new=1` for an ACP
+  target). A thread takes precedence over `new`. Optional `&message=<text>` is read on scoped
+  routes (ignored on bare `#machine=<id>`), and `&new=1` also accepts optional `&from=<threadId>`,
+  `&model=<id>`, `&effort=<level>`, `&profile=<id>`, and `&cwd=<path>` to prefill editable
+  composer settings (inheriting model, effort, and cwd from `from` via `thread/read`), prefills an empty composer without sending or
+  overwriting a non-empty draft, and is stripped from the URL once consumed. Missing,
   removed and unknown machine IDs never route to another machine. Drafts and attachments
   stay in memory on their originating machine and thread. Offline lists are last-known data.
 - **Delivery & navigation**: session state/snapshots always load fresh from the server (never

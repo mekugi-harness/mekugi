@@ -16,7 +16,7 @@
   import Button from "./lib/ui/Button.svelte";
   import Notice from "./lib/ui/Notice.svelte";
   import * as Tooltip from "./lib/ui/tooltip";
-  import { view } from "./lib/view.svelte";
+  import { compose, composeAcp, select, view } from "./lib/view.svelte";
   import type QuickSwitcherComponent from "./lib/QuickSwitcher.svelte";
   import type SettingsComponent from "./lib/Settings.svelte";
 
@@ -271,10 +271,30 @@
               Choose a machine
             </h1>
             {#if view.machine}<Notice role="alert"
-                >This link’s machine isn’t configured on this server. Select a machine to view its
-                own threads.</Notice
+                >This link’s machine isn’t configured on this server. {view.message
+                  ? "Select a machine to continue with your message."
+                  : "Select a machine to view its own threads."}</Notice
               >{/if}
-            <MachineList details onnavigate={hide} />
+            <MachineList
+              details
+              onselect={(id) => {
+                if (view.newAcp && view.acpAgent) {
+                  composeAcp(id, view.acpAgent, view.allMachines, view.message);
+                } else if (view.newThread || view.message || view.fromThread) {
+                  compose(id, view.allMachines, {
+                    message: view.message,
+                    fromThread: view.fromThread,
+                    model: view.model,
+                    effort: view.effort,
+                    profile: view.profile,
+                    cwd: view.cwd,
+                  });
+                } else {
+                  select(id);
+                }
+              }}
+              onnavigate={hide}
+            />
             <Button
               class="justify-self-start"
               icon="sliders"

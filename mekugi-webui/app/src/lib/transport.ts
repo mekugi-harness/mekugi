@@ -715,6 +715,12 @@ export interface Selection {
   acpAgent?: string;
   acpSession?: string;
   newAcp?: boolean;
+  message?: string;
+  fromThread?: string;
+  model?: string;
+  effort?: string;
+  profile?: string;
+  cwd?: string;
 }
 
 export const EMPTY_SELECTION: Selection = {
@@ -726,6 +732,12 @@ export const EMPTY_SELECTION: Selection = {
   acpAgent: undefined,
   acpSession: undefined,
   newAcp: false,
+  message: undefined,
+  fromThread: undefined,
+  model: undefined,
+  effort: undefined,
+  profile: undefined,
+  cwd: undefined,
 };
 
 export function selectionHash(selection: Selection): string {
@@ -758,6 +770,13 @@ export function parseSelection(hash: string): Selection {
   const agent = session ? params.get("agent") || undefined : undefined;
   const newThread = !!machine && !acpAgent && !session && params.get("new") === "1";
   const scoped = !!(session || newThread || acpSession || newAcp);
+  const composing = !!(newThread || newAcp);
+  const message = scoped ? params.get("message") || undefined : undefined;
+  const fromThread = newThread ? params.get("from") || undefined : undefined;
+  const model = composing ? params.get("model") || undefined : undefined;
+  const effort = composing ? params.get("effort") || undefined : undefined;
+  const profile = newThread ? params.get("profile") || undefined : undefined;
+  const cwd = composing ? params.get("cwd") || undefined : undefined;
   return {
     ...(params.get("scope") === "all" && scoped ? { allMachines: true } : {}),
     machine,
@@ -767,5 +786,11 @@ export function parseSelection(hash: string): Selection {
     ...(acpAgent ? { acpAgent } : {}),
     ...(acpSession ? { acpSession } : {}),
     ...(newAcp ? { newAcp: true } : {}),
+    ...(message ? { message } : {}),
+    ...(fromThread ? { fromThread } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(profile ? { profile } : {}),
+    ...(cwd ? { cwd } : {}),
   };
 }

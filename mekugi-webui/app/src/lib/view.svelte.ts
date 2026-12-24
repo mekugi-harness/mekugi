@@ -38,10 +38,50 @@ export function select(machine: string | undefined, session?: string): void {
     );
 }
 
-export function compose(machine: string, allMachines = view.allMachines): void {
-  if (machine !== view.machine || !view.newThread || view.acpAgent || view.newAcp) {
+export interface NewThreadPrefill {
+  message?: string;
+  fromThread?: string;
+  model?: string;
+  effort?: string;
+  profile?: string;
+  cwd?: string;
+}
+
+export function compose(
+  machine: string,
+  allMachines = view.allMachines,
+  prefill?: NewThreadPrefill,
+): void {
+  const hasPrefill = !!(
+    prefill?.message ||
+    prefill?.fromThread ||
+    prefill?.model ||
+    prefill?.effort ||
+    prefill?.profile ||
+    prefill?.cwd
+  );
+  if (
+    machine !== view.machine ||
+    !view.newThread ||
+    view.acpAgent ||
+    view.newAcp ||
+    hasPrefill
+  ) {
     const workspace = machine === view.machine ? view.workspace : undefined;
-    go({ machine, newThread: true, allMachines }, false);
+    go(
+      {
+        machine,
+        newThread: true,
+        allMachines,
+        ...(prefill?.message ? { message: prefill.message } : {}),
+        ...(prefill?.fromThread ? { fromThread: prefill.fromThread } : {}),
+        ...(prefill?.model ? { model: prefill.model } : {}),
+        ...(prefill?.effort ? { effort: prefill.effort } : {}),
+        ...(prefill?.profile ? { profile: prefill.profile } : {}),
+        ...(prefill?.cwd ? { cwd: prefill.cwd } : {}),
+      },
+      false,
+    );
     view.workspace = workspace;
   }
   if (typeof document !== "undefined")
@@ -78,10 +118,20 @@ export function composeAcp(
   machineId: string,
   agentId: string,
   allMachines = view.allMachines,
+  message?: string,
 ): void {
-  if (machineId !== view.machine || agentId !== view.acpAgent || !view.newAcp || view.acpSession) {
+  if (
+    machineId !== view.machine ||
+    agentId !== view.acpAgent ||
+    !view.newAcp ||
+    view.acpSession ||
+    (message !== undefined && message !== view.message)
+  ) {
     const workspace = machineId === view.machine ? view.workspace : undefined;
-    go({ machine: machineId, acpAgent: agentId, newAcp: true, allMachines }, false);
+    go(
+      { machine: machineId, acpAgent: agentId, newAcp: true, allMachines, ...(message ? { message } : {}) },
+      false,
+    );
     view.workspace = workspace;
   }
   if (typeof document !== "undefined")
@@ -106,4 +156,34 @@ export function open(session: string | undefined, replace = false): void {
       },
       replace,
     );
+}
+
+export function consumeMessage(): string | undefined {
+  const message = view.message;
+  if (!message) return undefined;
+  view.message = undefined;
+  const url = selectionHash(view) || location.pathname + location.search;
+  history.replaceState(null, "", url);
+  return message;
+}
+
+export function consumeNewThreadConfig(): NewThreadPrefill | undefined {
+  const config: NewThreadPrefill = {
+    fromThread: view.fromThread,
+    model: view.model,
+    effort: view.effort,
+    profile: view.profile,
+    cwd: view.cwd,
+  };
+  if (!config.fromThread && !config.model && !config.effort && !config.profile && !config.cwd) {
+    return undefined;
+  }
+  view.fromThread = undefined;
+  view.model = undefined;
+  view.effort = undefined;
+  view.profile = undefined;
+  view.cwd = undefined;
+  const url = selectionHash(view) || location.pathname + location.search;
+  history.replaceState(null, "", url);
+  return config;
 }

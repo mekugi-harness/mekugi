@@ -22,7 +22,13 @@
   import Mark from "./Mark.svelte";
   import ModelControl, { type ModelProviderGroup } from "./ModelControl.svelte";
   import PromptBubble from "./PromptBubble.svelte";
-  import type { Model, ProfileSummary, Start, ThreadPresetsListResponse } from "./protocol";
+  import type {
+    Model,
+    ProfileSummary,
+    Start,
+    ThreadPresetsListResponse,
+    ThreadReadResponse,
+  } from "./protocol";
   import { skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
@@ -33,7 +39,14 @@
   import MenuItem from "./ui/MenuItem.svelte";
   import Picker, { type ChoiceGroup } from "./ui/Picker.svelte";
   import { chip, composerText, composerTools } from "./ui/styles";
-  import { compose, composeAcp, select, view } from "./view.svelte";
+  import {
+    compose,
+    composeAcp,
+    select,
+    view,
+    consumeMessage,
+    consumeNewThreadConfig,
+  } from "./view.svelte";
 
   // A new thread starts from its first message. The toolbar picks where it
   // runs and with which model.
@@ -172,6 +185,106 @@
   let presetError = $state<string>();
   let skillText = savedDraft.text;
   let skills = $state<SelectedSkill[]>(savedDraft.skills ?? []);
+  let userEditedModel = false;
+  let userEditedEffort = false;
+  let userEditedProfile = false;
+  let userEditedWorkspace = false;
+  let explicitCwd = false;
+  let desiredModel = $state<string>();
+  let desiredEffort = $state<string>();
+  let desiredProfile = $state<string>();
+  let pendingFromThread = $state<string>();
+
+  $effect(() => {
+    if (view.machine !== machine.id || (!view.newThread && !view.newAcp)) return;
+    const hasMessage = !!view.message;
+    const hasConfig = !!(
+      view.fromThread ||
+      view.model ||
+      view.effort ||
+      view.profile ||
+      view.cwd
+    );
+    if (!hasMessage && !hasConfig) return;
+    untrack(() => {
+      if (hasMessage) {
+        const prefill = consumeMessage();
+        if (prefill && !text.trim()) {
+          text = prefill;
+          queueMicrotask(() => document.getElementById("new-text")?.focus());
+        }
+      }
+      if (hasConfig) {
+        const cfg = consumeNewThreadConfig();
+        if (cfg) {
+          if (cfg.cwd && !userEditedWorkspace) {
+            explicitCwd = true;
+            selectedWorkspace = cfg.cwd;
+          }
+          if (cfg.profile && !userEditedProfile) {
+            desiredProfile = cfg.profile;
+            if (profiles?.some((p) => (p.id ?? "") === cfg.profile)) {
+              void load(cfg.profile);
+            }
+          }
+          if (cfg.model && !userEditedModel) {
+            desiredModel = cfg.model;
+            if (!models || models.some((c) => modelId(c) === cfg.model)) {
+              model = cfg.model;
+            }
+          }
+          if (cfg.effort && !userEditedEffort) {
+            desiredEffort = cfg.effort;
+            effort = cfg.effort;
+          }
+          if (cfg.fromThread) {
+            pendingFromThread = cfg.fromThread;
+          }
+        }
+      }
+    });
+  });
+
+  $effect(() => {
+    const threadId = pendingFromThread;
+    if (!threadId || owner.connection !== "open") return;
+    pendingFromThread = undefined;
+    const request = new AbortController();
+    void owner
+      .request<ThreadReadResponse>(
+        "thread/read",
+        { threadId, includeTurns: false },
+        { signal: request.signal },
+      )
+      .then(({ thread }) => {
+        if (request.signal.aborted || disposed) return;
+        if (thread.cwd && !userEditedWorkspace && !explicitCwd) {
+          selectedWorkspace = thread.cwd;
+        }
+        if (thread.model && !userEditedModel && !desiredModel) {
+          desiredModel = thread.model;
+          if (!models || models.some((c) => modelId(c) === thread.model)) {
+            model = thread.model;
+          }
+        }
+        if (thread.reasoningEffort && !userEditedEffort && !desiredEffort) {
+          desiredEffort = thread.reasoningEffort;
+          effort = thread.reasoningEffort;
+        }
+        if (thread.modelProvider && !userEditedProfile && !desiredProfile && profiles?.length) {
+          const match = profiles.find((p) => p.providerId === thread.modelProvider);
+          if (match && (match.id ?? "") !== profile) {
+            desiredProfile = match.id ?? "";
+            void load(desiredProfile);
+          }
+        }
+      })
+      .catch(() => {
+        // Original thread may not exist on this machine; fall back silently to defaults.
+      });
+    return () => request.abort();
+  });
+
   $effect(() => {
     skills = skillsAfterEdit(skillText, text, skills);
     skillText = text;
@@ -279,7 +392,7 @@
       loadingCatalog = true;
     }
     if (!switching) {
-      const preferred = profiles ? profile : savedDraft.profile;
+      const preferred = desiredProfile ?? (profiles ? profile : savedDraft.profile);
       const result = await hub.startProfiles(owner, preferred, pending.signal);
       if (pending.signal.aborted) return;
       if ("error" in result) {
@@ -319,7 +432,12 @@
       return;
     }
     models = result.models;
-    if (model && models.some((candidate) => modelId(candidate) === model)) return;
+    const preferredModel = !userEditedModel && desiredModel ? desiredModel : model;
+    if (preferredModel && models.some((candidate) => modelId(candidate) === preferredModel)) {
+      model = preferredModel;
+      if (!userEditedEffort && desiredEffort) effort = desiredEffort;
+      return;
+    }
     model = result.defaultModel;
     effort = "";
   }
@@ -605,7 +723,13 @@
             entry="Workspace path"
             path
             text={basename(workspace) || "Choose a workspace"}
-            bind:value={() => workspace, (path) => (selectedWorkspace = path)}
+            bind:value={
+              () => workspace,
+              (path) => {
+                userEditedWorkspace = true;
+                selectedWorkspace = path;
+              }
+            }
             groups={[
               {
                 choices: workspaces.map((path) => ({
@@ -802,7 +926,10 @@
                   groups={[{ choices: profileChoices(profiles) }]}
                   disabled={busy}
                   confirmed
-                  onchange={(next) => void load(next)}
+                  onchange={(next) => {
+                    userEditedProfile = true;
+                    void load(next);
+                  }}
                 />
               {/if}
               {#if models || acpAgents.length}
@@ -817,6 +944,7 @@
                   disabled={busy || (!activeAcpAgent && loadingCatalog)}
                   onprovider={(nextProvider) => selectBackend(nextProvider)}
                   onmodel={(value, providerId) => {
+                    userEditedModel = true;
                     const target = providerId ?? (activeAcpAgent ? activeAcpAgent.id : "mekugi");
                     if (target !== "mekugi") {
                       if (activeAcpAgent?.id !== target) selectBackend(target);
@@ -831,6 +959,7 @@
                     }
                   }}
                   oneffort={(value) => {
+                    userEditedEffort = true;
                     if (activeAcpAgent) {
                       if (activeAcpCatalog.effortConfigId) {
                         acpConfigs = { ...acpConfigs, [activeAcpCatalog.effortConfigId]: value };
