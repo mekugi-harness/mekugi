@@ -15,7 +15,6 @@ import (
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presets"
 )
 
 type nativeEditorHandoff struct {
@@ -326,9 +325,6 @@ wait:
 		var data []byte
 		if err == nil {
 			data, err = os.ReadFile(path)
-		}
-		if err == nil {
-			err = presets.Validate(string(data))
 		}
 		if err != nil {
 			runtime.active.notice = fmt.Sprintf("Editor: %v · preset preserved at %s", err, path)

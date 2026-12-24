@@ -102,13 +102,7 @@ func (c *directNativeConnection) handlePresetMenuLocked(ctx context.Context, act
 	}
 	stage, thread := f.Stage, c.mainThread
 	f.Problem = ""
-	recall, write, err := f.Choose(action.Choice, action.Query)
-	if err != nil {
-		f.Problem = err.Error()
-		c.publishPresetMenuLocked(false)
-		c.mu.Unlock()
-		return err
-	}
+	recall, write := f.Choose(action.Choice, action.Query)
 	if recall != "" {
 		c.clearMenuLocked()
 		c.effectSeq++

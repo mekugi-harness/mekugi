@@ -82,10 +82,10 @@ func (f *Flow) View() (title, explanation, query string, choices []completion.Ch
 
 // Choose advances the workflow or returns the slot to recall or write.
 // A zero-value slot to write deletes the selected slot.
-func (f *Flow) Choose(choice completion.ChoiceID, query string) (recall string, write *Slot, err error) {
+func (f *Flow) Choose(choice completion.ChoiceID, query string) (recall string, write *Slot) {
 	if choice.Name == "cancel" {
 		f.Stage = Quick
-		return "", nil, nil
+		return "", nil
 	}
 	if choice.ID > 0 {
 		f.Slot = int(choice.ID) - 1
@@ -100,31 +100,24 @@ func (f *Flow) Choose(choice completion.ChoiceID, query string) (recall string, 
 			f.Mode = map[string]string{"e": "edit", "r": "rename", "d": "delete"}[choice.Name]
 		default:
 			if stored := f.Slots[f.Slot]; stored.Input != "" {
-				return stored.Input, nil, nil
+				return stored.Input, nil
 			}
 			f.Stage, f.Mode, f.Input = Edit, "save", f.Seed
 		}
 	case Edit:
-		if err := Validate(query); err != nil {
-			return "", nil, err
-		}
 		f.Stage, f.Input, f.Label = Label, query, ""
 		if f.Slot >= 0 {
 			f.Label = f.Slots[f.Slot].Label
 		}
 	case Label:
-		label := strings.TrimSpace(query)
-		if err := ValidateLabel(label); err != nil {
-			return "", nil, err
-		}
-		f.Label = label
+		f.Label = strings.TrimSpace(query)
 		switch {
 		case f.Slot < 0:
 			f.Stage = Slots
 		case f.Mode != "rename" && f.Slots[f.Slot].Input != "":
 			f.Stage = Confirm
 		default:
-			return "", &Slot{Input: f.Input, Label: f.Label}, nil
+			return "", &Slot{Input: f.Input, Label: f.Label}
 		}
 	case Slots:
 		saved := f.Slots[f.Slot]
@@ -139,11 +132,11 @@ func (f *Flow) Choose(choice completion.ChoiceID, query string) (recall string, 
 			if saved.Input != "" {
 				f.Stage = Confirm
 			} else {
-				return "", &Slot{Input: f.Input, Label: f.Label}, nil
+				return "", &Slot{Input: f.Input, Label: f.Label}
 			}
 		}
 	case Confirm:
-		return "", &Slot{Input: f.Input, Label: f.Label}, nil
+		return "", &Slot{Input: f.Input, Label: f.Label}
 	}
-	return "", nil, nil
+	return "", nil
 }
