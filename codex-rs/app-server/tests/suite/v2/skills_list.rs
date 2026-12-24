@@ -684,6 +684,7 @@ async fn config_reads_complete_alongside_skills_list_request() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;

@@ -132,6 +132,7 @@ impl ConfigManager {
     ) -> Result<ConfigReadResponse, ConfigManagerError> {
         let cwd = params
             .cwd
+            .as_deref()
             .map(|cwd| {
                 AbsolutePathBuf::try_from(PathBuf::from(cwd)).map_err(|err| {
                     ConfigManagerError::io("failed to resolve config cwd to an absolute path", err)
@@ -142,25 +143,29 @@ impl ConfigManager {
             .load_config_layers(cwd)
             .await
             .map_err(|err| ConfigManagerError::io("failed to read configuration layers", err))?;
-        Self::config_read_response(&layers, params.include_layers)
+        Self::config_read_response(&layers, &params)
     }
 
     pub(super) fn config_read_response(
         layers: &ConfigLayerStack,
-        include_layers: bool,
+        params: &ConfigReadParams,
     ) -> Result<ConfigReadResponse, ConfigManagerError> {
         let effective = layers.effective_config();
-        let mut origins = layers.origins_with_path_filter(|segments| {
-            // Clearing omit_tools_from also removes the lower layer's list entries.
-            let app_field = matches!(segments, [root, ..] if root == "apps")
-                || matches!(segments, [root, _, table, ..] if root == "plugins" && table == "apps");
-            (!app_field || value_at_path(&effective, segments).is_some())
-                && layers
-                    .requirements_toml()
-                    .exact_requirement_for_config_path(segments)
-                    .is_none()
-        });
-        let mut effective_config_toml = config_with_plugin_apps(effective, &mut origins)
+        let mut origins = if params.exclude_origins == Some(true) {
+            None
+        } else {
+            Some(layers.origins_with_path_filter(|segments| {
+                // Clearing omit_tools_from also removes the lower layer's list entries.
+                let app_field = matches!(segments, [root, ..] if root == "apps")
+                    || matches!(segments, [root, _, table, ..] if root == "plugins" && table == "apps");
+                (!app_field || value_at_path(&effective, segments).is_some())
+                    && layers
+                        .requirements_toml()
+                        .exact_requirement_for_config_path(segments)
+                        .is_none()
+            }))
+        };
+        let mut effective_config_toml = config_with_plugin_apps(effective, origins.as_mut())
             .map_err(|err| ConfigManagerError::toml("invalid configuration", err))?;
         layers
             .requirements_toml()
@@ -172,17 +177,23 @@ impl ConfigManager {
         let config: ApiConfig = serde_json::from_value(json_value)
             .map_err(|err| ConfigManagerError::json("failed to deserialize configuration", err))?;
 
-        origins.retain(|_, metadata| {
-            !matches!(&metadata.name, ConfigLayerSource::PackagedDefaults { .. })
-        });
+        let origins = match origins {
+            None => HashMap::new(),
+            Some(mut origins) => {
+                origins.retain(|_, metadata| {
+                    !matches!(&metadata.name, ConfigLayerSource::PackagedDefaults { .. })
+                });
+                origins
+                    .into_iter()
+                    .map(|(path, metadata)| (path, config_layer_metadata_to_api(metadata)))
+                    .collect()
+            }
+        };
 
         let response = ConfigReadResponse {
             config,
-            origins: origins
-                .into_iter()
-                .map(|(path, metadata)| (path, config_layer_metadata_to_api(metadata)))
-                .collect(),
-            layers: include_layers.then(|| {
+            origins,
+            layers: params.include_layers.then(|| {
                 layers
                     .all_layers_high_to_low()
                     .filter(|layer| {
@@ -594,7 +605,7 @@ impl ConfigManager {
 
 fn config_with_plugin_apps(
     mut effective: TomlValue,
-    origins: &mut HashMap<String, ConfigLayerMetadata>,
+    origins: Option<&mut HashMap<String, ConfigLayerMetadata>>,
 ) -> Result<ConfigToml, toml::de::Error> {
     // Only supplied fields can override a plugin. In particular, decoding an
     // app before the merge would turn an omitted `enabled` into explicit true.
@@ -634,8 +645,10 @@ fn config_with_plugin_apps(
     } else if overlays.is_empty() {
         return Ok(config);
     }
-    for (name, overlay) in overlays {
-        inherit_app_origins(&apps, &overlay, "apps", &name, origins);
+    if let Some(origins) = origins {
+        for (name, overlay) in overlays {
+            inherit_app_origins(&apps, &overlay, "apps", &name, origins);
+        }
     }
     config.apps = Some(apps.try_into()?);
     Ok(config)

@@ -67,6 +67,7 @@ X-Local = "no"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -172,6 +173,7 @@ async fn dotted_managed_provider_id_hides_exact_origins() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;

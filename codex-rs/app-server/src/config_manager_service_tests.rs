@@ -342,6 +342,7 @@ async fn write_value_supports_nested_app_paths() -> Result<()> {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -413,6 +414,7 @@ tools.list.approval_mode = "prompt"
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -465,6 +467,7 @@ enabled = false
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -505,6 +508,7 @@ async fn write_value_supports_custom_mcp_server_default_tool_approval_mode() -> 
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -544,6 +548,7 @@ async fn read_includes_origins_and_layers() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -675,6 +680,7 @@ async fn write_value_reports_override() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1490,6 +1496,7 @@ enabled = false
             .read(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await
@@ -1524,6 +1531,7 @@ async fn read_materializes_default_allow_login_shell() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1597,6 +1605,7 @@ async fn read_reports_managed_overrides_user_and_session_flags() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1698,6 +1707,7 @@ async fn multi_agent_v2_boolean_layer_owns_enabled_origin_and_overrides() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1782,6 +1792,7 @@ async fn structured_feature_toggle_ignores_unrelated_managed_settings() -> Resul
             .read(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -1842,6 +1853,7 @@ async fn clearing_a_structured_feature_in_a_profile_inherits_the_base_settings()
             .read(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -2140,6 +2152,7 @@ custom = true
             .read(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -2183,6 +2196,7 @@ async fn clear_shell_environment_filter_ignores_ascii_case() -> Result<()> {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2257,6 +2271,7 @@ set = { KEEP = "1", OTHER = "2", GH_HOST = "github.stale.example" } # keep this 
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2313,6 +2328,7 @@ set = { KEEP = "1", OTHER = "2" } # keep this inline table
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2445,6 +2461,7 @@ exclude = ["AWS_*"]
             .read(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -2576,6 +2593,7 @@ async fn cloud_desktop_storage_requirements_control_reads_and_writes() {
         .read(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
