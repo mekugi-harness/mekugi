@@ -9,6 +9,8 @@
   import type { Listed } from "./protocol";
   import { projectLabels, threadName, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
+  import SidebarUsage from "./SidebarUsage.svelte";
+  import { buildSidebarUsageState, type SidebarUsageState } from "./usage";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
@@ -28,20 +30,38 @@
     onmachines,
     onswitcher,
     onnavigate,
+    usage,
   }: {
     onhide: () => void;
     onmachines: (trigger: HTMLElement) => void;
     onswitcher: (trigger: HTMLElement) => void;
     onnavigate: () => void;
+    usage?: SidebarUsageState;
   } = $props();
 
   const machine = $derived(hub.selected);
+  const liveUsage = $derived.by(() =>
+    buildSidebarUsageState(
+      hub.machines,
+      hub.allMachines,
+      hub.selected,
+      acp.usageSources(hub.machines),
+    ),
+  );
+  const effectiveUsage = $derived(usage ?? liveUsage);
+  const hasUsageCountdown = $derived(
+    Boolean(
+      effectiveUsage?.providers?.some((provider) =>
+        provider.windows.some((win) => win.resetsAt != null && Number.isFinite(win.resetsAt)),
+      ),
+    ),
+  );
   const inThreadView = $derived(
     !!(view.session || view.newThread || view.acpSession || view.newAcp),
   );
   let now = $state(Date.now());
   $effect(() => {
-    if (!inThreadView) return;
+    if (!inThreadView && !hasUsageCountdown) return;
     now = Date.now();
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
@@ -422,8 +442,14 @@
       {/if}
     {/if}
   </div>
+  {#if effectiveUsage}
+    <SidebarUsage usage={effectiveUsage} {now} />
+  {/if}
   <div
-    class="navigation-divider mt-2 -mx-2 flex max-h-[30%] shrink-0 items-center gap-1 border-t px-2 py-2 text-muted"
+    class={[
+      "navigation-divider -mx-2 flex max-h-[30%] shrink-0 items-center gap-1 border-t px-2 py-2 text-muted",
+      !effectiveUsage && "mt-2",
+    ]}
   >
     <div class="min-w-0 flex-1 self-stretch overflow-y-auto overscroll-contain">
       {#if hub.machines.length}

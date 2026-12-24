@@ -1,11 +1,13 @@
 import { SvelteMap } from "svelte/reactivity";
 import type {
+  GetAccountRateLimitsResponse,
   InitializeResponse,
   Listed,
   Model,
   ModelListResponse,
   ProfileListResponse,
   ProfileSummary,
+  RateLimitSnapshot,
   RemoteHumanMethod,
   RequestId,
   ResourceRequest,
@@ -31,6 +33,12 @@ import {
   type ResourceKind,
 } from "./transport";
 import type { InitialInput, PendingAttachment } from "./attachments";
+import {
+  extractRateLimitSnapshot,
+  isRateLimitsUnsupportedError,
+  mergeRateLimitSnapshot,
+  RATE_LIMIT_POLL_INTERVAL_MS,
+} from "./usage";
 import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
@@ -242,11 +250,18 @@ export class Machine {
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
+  rateLimits = $state.raw<RateLimitSnapshot | undefined>();
+  rateLimitsLoading = $state(false);
+  rateLimitsUpdatedAt = $state<number | undefined>();
   #connector: Connector;
   #token: string;
   #stop?: () => void;
   #stopNotifications?: () => void;
   #threadRefresh?: { controller: AbortController; changes: Map<string, ListingChange> };
+  #rateLimitsController?: AbortController;
+  #rateLimitsPollTimer?: ReturnType<typeof setInterval>;
+  #rateLimitsUnsupported = false;
+  #rateLimitsPushed = false;
   #unarchiveReads = new Map<string, AbortController>();
   #liveUnpersisted = new Set<string>();
   #hasFullList = false;
@@ -602,12 +617,19 @@ export class Machine {
         if (connection === "connecting" && this.connection === "lost") return;
         this.connection = connection;
         this.error = error?.message;
+        if (connection !== "open") {
+          this.#stopRateLimitsPolling();
+        }
       },
       (info) => {
         this.info = info;
         this.cachedProfiles = undefined;
         this.cachedModels.clear();
+        this.#rateLimitsUnsupported = false;
+        this.#rateLimitsPushed = false;
         void this.#syncThreadsOnOpen();
+        void this.#refreshRateLimits(true);
+        this.#startRateLimitsPolling();
         for (const listener of this.#openListeners) listener(info);
       },
     );
@@ -729,6 +751,16 @@ export class Machine {
         void this.#reconcileUnarchived(notification.params.threadId);
         break;
       }
+      case "account/rateLimits/updated": {
+        const merged = mergeRateLimitSnapshot(this.rateLimits, notification.params.rateLimits);
+        if (merged) {
+          this.#rateLimitsPushed = true;
+          this.#stopRateLimitsPolling();
+          this.rateLimits = merged;
+          this.rateLimitsUpdatedAt = Date.now();
+        }
+        break;
+      }
       default:
         break;
     }
@@ -754,15 +786,79 @@ export class Machine {
     }
   }
 
+  #clearRateLimitsPollTimer(): void {
+    if (this.#rateLimitsPollTimer !== undefined) {
+      clearInterval(this.#rateLimitsPollTimer);
+      this.#rateLimitsPollTimer = undefined;
+    }
+  }
+
+  #startRateLimitsPolling(): void {
+    this.#clearRateLimitsPollTimer();
+    if (this.#rateLimitsUnsupported || this.#rateLimitsPushed) return;
+    this.#rateLimitsPollTimer = setInterval(() => {
+      if (this.connection !== "open" || this.#rateLimitsUnsupported || this.#rateLimitsPushed) {
+        this.#stopRateLimitsPolling();
+        return;
+      }
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void this.#refreshRateLimits(false);
+    }, RATE_LIMIT_POLL_INTERVAL_MS);
+  }
+
+  #stopRateLimitsPolling(): void {
+    this.#clearRateLimitsPollTimer();
+    this.#rateLimitsController?.abort();
+    this.#rateLimitsController = undefined;
+    this.rateLimitsLoading = false;
+  }
+
+  async #refreshRateLimits(showLoading: boolean): Promise<void> {
+    if (this.#rateLimitsUnsupported || this.connection !== "open") return;
+    this.#rateLimitsController?.abort();
+    const controller = new AbortController();
+    this.#rateLimitsController = controller;
+    if (showLoading && !this.rateLimits) this.rateLimitsLoading = true;
+    try {
+      const response = await this.request<GetAccountRateLimitsResponse>(
+        "account/rateLimits/read",
+        {},
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      const snapshot = extractRateLimitSnapshot(response);
+      if (snapshot) {
+        this.rateLimits = mergeRateLimitSnapshot(this.rateLimits, snapshot) ?? snapshot;
+        this.rateLimitsUpdatedAt = Date.now();
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (isRateLimitsUnsupportedError(error)) {
+        this.#rateLimitsUnsupported = true;
+        this.#stopRateLimitsPolling();
+      }
+    } finally {
+      if (this.#rateLimitsController === controller) {
+        this.#rateLimitsController = undefined;
+        this.rateLimitsLoading = false;
+      }
+    }
+  }
+
   authorize(token: string): void {
     this.#connector.authorize(token);
     this.#threadRefresh?.controller.abort();
+    this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
     this.#liveUnpersisted.clear();
     this.#hasFullList = false;
     this.#lastUpdatedAt = undefined;
     this.#lastSyncedAt = 0;
+    this.rateLimits = undefined;
+    this.rateLimitsUpdatedAt = undefined;
+    this.#rateLimitsUnsupported = false;
+    this.#rateLimitsPushed = false;
     this.#token = token.trim();
     this.connection = "connecting";
     this.error = undefined;
@@ -770,6 +866,7 @@ export class Machine {
 
   close(): void {
     this.#threadRefresh?.controller.abort();
+    this.#stopRateLimitsPolling();
     for (const controller of this.#unarchiveReads.values()) controller.abort();
     this.#unarchiveReads.clear();
     this.#liveUnpersisted.clear();

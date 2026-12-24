@@ -4,6 +4,7 @@ import {
   AcpConnector,
   type AcpAgentCatalog,
   type AcpAgentInfo,
+  type AcpAgentQuotaSnapshot,
   type AcpConfigOption,
   type AcpConnection,
   type AcpContentBlock,
@@ -23,7 +24,8 @@ import { createAcpProjectionState } from "./acp-catalog";
 import type { AcpProjectionState, AcpUserImage } from "./acp-projection";
 import { hub, type Machine } from "./hub.svelte";
 import type { DeliveryState, Listed } from "./protocol";
-import { errorText, selectionHash } from "./transport";
+import { errorText, selectionHash, TransportError } from "./transport";
+import { RATE_LIMIT_POLL_INTERVAL_MS, type AcpMachineUsageSource } from "./usage";
 import { select, selectAcp, view } from "./view.svelte";
 
 type AcpProjectionModule = typeof import("./acp-projection");
@@ -231,6 +233,8 @@ export class AcpMachineState {
   rows = $state.raw<AcpListedRow[]>([]);
   sessions = new SvelteMap<string, AcpSessionState>();
   figures = new SvelteMap<string, AcpFigureState>();
+  agentUsage = new SvelteMap<string, AcpAgentQuotaSnapshot>();
+  agentUsageLoading = $state(false);
   // Remember latest advertised configOptions/models/modes per agent for NewThread pickers.
   agentConfigHints = new SvelteMap<
     string,
@@ -250,6 +254,9 @@ export class AcpMachineState {
   #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
   #pendingNotifications: AcpNotification[] = [];
   #lastListSync = 0;
+  #usageController?: AbortController;
+  #usagePollTimer?: ReturnType<typeof setInterval>;
+  #usageUnsupported = false;
 
   constructor(machine: Machine) {
     this.machine = machine;
@@ -278,6 +285,9 @@ export class AcpMachineState {
     this.#stopConnect = this.#connector.connect(
       (state) => {
         this.connection = state;
+        if (state !== "open") {
+          this.#stopUsagePolling();
+        }
       },
       (info) => {
         this.agents = info.agents ?? [];
@@ -287,7 +297,12 @@ export class AcpMachineState {
             this.#recordConfigHints(agent.id, agent.catalog);
           }
         }
+        this.#usageUnsupported = false;
         void this.refreshSessions(true);
+        if (this.#hasQuotaAgents()) {
+          void this.refreshUsage(false);
+          this.#startUsagePolling();
+        }
       },
     );
   }
@@ -318,11 +333,82 @@ export class AcpMachineState {
     return untrack(() => this.agentConfigHints.get(agentId));
   }
 
+  #hasQuotaAgents(): boolean {
+    return this.agents.some((agent) => agent.kind === "agy");
+  }
+
+  #clearUsagePollTimer(): void {
+    if (this.#usagePollTimer !== undefined) {
+      clearInterval(this.#usagePollTimer);
+      this.#usagePollTimer = undefined;
+    }
+  }
+
+  #startUsagePolling(): void {
+    this.#clearUsagePollTimer();
+    if (this.#usageUnsupported || !this.#hasQuotaAgents()) return;
+    this.#usagePollTimer = setInterval(() => {
+      if (this.connection !== "open" || this.#usageUnsupported || !this.#hasQuotaAgents()) {
+        this.#stopUsagePolling();
+        return;
+      }
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void this.refreshUsage(false);
+    }, RATE_LIMIT_POLL_INTERVAL_MS);
+  }
+
+  #stopUsagePolling(): void {
+    this.#clearUsagePollTimer();
+    this.#usageController?.abort();
+    this.#usageController = undefined;
+    this.agentUsageLoading = false;
+  }
+
+  async refreshUsage(forceRefresh = false): Promise<void> {
+    if (this.#usageUnsupported || this.connection !== "open" || !this.#hasQuotaAgents()) return;
+    this.#usageController?.abort();
+    const controller = new AbortController();
+    this.#usageController = controller;
+    if (!this.agentUsage.size) this.agentUsageLoading = true;
+    try {
+      const result = await this.#connector.fetchAgentUsage(
+        undefined,
+        forceRefresh,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      for (const snap of result?.agents ?? []) {
+        if (snap?.agentId && snap.groups?.length) {
+          this.agentUsage.set(snap.agentId, snap);
+        }
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (
+        error instanceof TransportError &&
+        error.kind === "refused" &&
+        error.rpcError?.code === -32601
+      ) {
+        this.#usageUnsupported = true;
+        this.#stopUsagePolling();
+      }
+    } finally {
+      if (this.#usageController === controller) {
+        this.#usageController = undefined;
+        this.agentUsageLoading = false;
+      }
+    }
+  }
+
   authorize(token: string): void {
+    this.#stopUsagePolling();
+    this.agentUsage.clear();
+    this.#usageUnsupported = false;
     this.#connector.authorize(token);
   }
 
   close(): void {
+    this.#stopUsagePolling();
     this.#stopConnect?.();
     this.#stopNotifications?.();
     this.#connector.close();
@@ -578,7 +664,22 @@ export class AcpMachineState {
         else next.push(incoming);
         this.agents = next;
         void loadAcpProjection();
-        if (incoming.ready) void this.refreshSessions(true);
+        if (incoming.ready) {
+          void this.refreshSessions(true);
+          if (incoming.kind === "agy") {
+            void this.refreshUsage(false);
+            this.#startUsagePolling();
+          }
+        }
+        break;
+      }
+
+      case "bridge/agent/usage": {
+        const snap = notification.params;
+        if (snap?.agentId && snap.groups?.length) {
+          this.agentUsage.set(snap.agentId, snap);
+          this.agentUsageLoading = false;
+        }
         break;
       }
 
@@ -1277,6 +1378,21 @@ class AcpStore {
 
   readyAgents(machineId: string): AcpAgentInfo[] {
     return this.machines.get(machineId)?.readyAgents ?? [];
+  }
+
+  usageSources(machines: readonly Machine[]): AcpMachineUsageSource[] {
+    const out: AcpMachineUsageSource[] = [];
+    for (const machine of machines) {
+      const state = this.machines.get(machine.id);
+      if (!state) continue;
+      out.push({
+        machineId: machine.id,
+        open: state.connection === "open",
+        loading: state.agentUsageLoading,
+        agents: [...state.agentUsage.values()],
+      });
+    }
+    return out;
   }
 
   listedRows(machines: readonly Machine[]): AcpListedRow[] {

@@ -412,6 +412,8 @@ func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
 		b.handleAgentsList(client, msg)
 	case "bridge/agent/catalog":
 		b.handleAgentCatalog(client, msg)
+	case "bridge/agent/usage":
+		b.handleAgentUsage(client, msg)
 	case "bridge/files/search":
 		b.handleFilesSearch(client, msg)
 	case "bridge/session/attach":
@@ -514,6 +516,80 @@ func (b *Bridge) handleAgentCatalog(client *wsClient, msg rpcMessage) {
 		catalog = jsontext.Value(`{}`)
 	}
 	b.sendRawResult(client, msg.ID, catalog)
+}
+
+func (b *Bridge) handleAgentUsage(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID string `json:"agentId,omitempty"`
+		Refresh bool   `json:"refresh,omitempty"`
+	}
+	if len(msg.Params) > 0 {
+		_ = json.Unmarshal(msg.Params, &params)
+	}
+	var targets []*agentProcess
+	if params.AgentID != "" {
+		agent, ok := b.agents[params.AgentID]
+		if !ok {
+			b.sendError(client, msg.ID, -32602, fmt.Sprintf("unknown agentId %q", params.AgentID))
+			return
+		}
+		targets = []*agentProcess{agent}
+	} else {
+		for _, id := range b.agentOrder {
+			if ap := b.agents[id]; ap != nil {
+				targets = append(targets, ap)
+			}
+		}
+	}
+	type agentUsageResult struct {
+		Agents []AgentQuotaSnapshot `json:"agents"`
+	}
+	results := make([]*AgentQuotaSnapshot, len(targets))
+	var wg sync.WaitGroup
+	for i, agent := range targets {
+		wg.Add(1)
+		go func(idx int, ap *agentProcess) {
+			defer wg.Done()
+			snap, supported, err := ap.getQuota(client.ctx, params.Refresh)
+			if err == nil && supported && snap != nil {
+				results[idx] = snap
+			}
+		}(i, agent)
+	}
+	wg.Wait()
+	if len(msg.ID) == 0 {
+		return
+	}
+	out := make([]AgentQuotaSnapshot, 0, len(results))
+	for _, snap := range results {
+		if snap != nil {
+			out = append(out, *snap)
+		}
+	}
+	b.sendResult(client, msg.ID, &agentUsageResult{Agents: out})
+}
+
+func (b *Bridge) broadcastAgentUsage(snap *AgentQuotaSnapshot) {
+	if snap == nil {
+		return
+	}
+	paramsBytes, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	wireMsg, err := json.Marshal(&rpcMessage{
+		JSONRPC: "2.0",
+		Method:  "bridge/agent/usage",
+		Params:  paramsBytes,
+	})
+	if err != nil {
+		return
+	}
+	b.mu.Lock()
+	for client := range b.clients {
+		client.trySend(wireMsg)
+	}
+	b.mu.Unlock()
 }
 
 func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
@@ -854,6 +930,7 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 			}
 			b.scheduleRuntimeRefresh(agent.cfg, sessionID, cwd)
 		}
+		agent.refreshQuotaAsync()
 		done <- promptOutcome{reply: reply, err: err}
 	}()
 

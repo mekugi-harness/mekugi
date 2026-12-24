@@ -1,5 +1,6 @@
 <script lang="ts">
   import Sidebar from "../src/lib/Sidebar.svelte";
+  import type { SidebarUsageState } from "../src/lib/usage";
   import { provideSettings } from "../src/lib/Settings.svelte";
   import { hub, Machine, threadStateId, type ThreadCardState } from "../src/lib/hub.svelte";
   import type { Listed } from "../src/lib/protocol";
@@ -14,6 +15,7 @@
     workspaceList = false,
     pinnedIds = [],
     unreadIds = [],
+    usage,
   }: {
     machine: string;
     extraMachines?: string[];
@@ -23,6 +25,7 @@
     workspaceList?: boolean;
     pinnedIds?: string[];
     unreadIds?: string[];
+    usage?: SidebarUsageState;
   } = $props();
 
   const noop = () => {};
@@ -71,5 +74,5 @@
 </script>
 
 <div style="width: min(17rem, 100%); height: 100dvh;">
-  <Sidebar onhide={noop} onmachines={noop} onswitcher={noop} onnavigate={noop} />
+  <Sidebar onhide={noop} onmachines={noop} onswitcher={noop} onnavigate={noop} {usage} />
 </div>

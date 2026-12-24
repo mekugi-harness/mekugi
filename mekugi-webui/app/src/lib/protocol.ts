@@ -26,6 +26,7 @@ export type { ServerNotification } from "@codex-protocol/ServerNotification";
 export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2/CommandExecutionRequestApprovalResponse";
 export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
 export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
+export type { GetAccountRateLimitsResponse } from "@codex-protocol/v2/GetAccountRateLimitsResponse";
 export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
 export type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
@@ -34,6 +35,8 @@ export type { ModelListResponse } from "@codex-protocol/v2/ModelListResponse";
 export type { PermissionProfileListResponse } from "@codex-protocol/v2/PermissionProfileListResponse";
 export type { ProfileListResponse } from "@codex-protocol/v2/ProfileListResponse";
 export type { ProfileSummary } from "@codex-protocol/v2/ProfileSummary";
+export type { RateLimitSnapshot } from "@codex-protocol/v2/RateLimitSnapshot";
+export type { RateLimitWindow } from "@codex-protocol/v2/RateLimitWindow";
 export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
 export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
 export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
@@ -103,6 +106,7 @@ export type BackgroundTerminalsPage = {
 // (is_allowed_for_remote_human).
 export type RemoteHumanMethod =
   | "initialize"
+  | "account/rateLimits/read"
   | "model/list"
   | "permissionProfile/list"
   | "profile/list"

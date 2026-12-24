@@ -296,6 +296,30 @@ export interface AcpTurnUsage {
   [key: string]: unknown;
 }
 
+export interface AcpAgentQuotaWindow {
+  label: string;
+  usedPercent: number;
+  resetsAt?: number | null;
+}
+
+export interface AcpAgentQuotaGroup {
+  id: string;
+  name: string;
+  windows: AcpAgentQuotaWindow[];
+}
+
+export interface AcpAgentQuotaSnapshot {
+  agentId: string;
+  label: string;
+  kind: "agy" | "acp";
+  groups: AcpAgentQuotaGroup[];
+  updatedAt: number;
+}
+
+export interface AcpAgentUsageResult {
+  agents: AcpAgentQuotaSnapshot[];
+}
+
 export interface AcpPromptResult {
   stopReason?: string;
   _meta?: {
@@ -332,6 +356,10 @@ export type AcpNotification =
   | {
       method: "bridge/session/runtime";
       params: AcpSessionRuntimeNotification;
+    }
+  | {
+      method: "bridge/agent/usage";
+      params: AcpAgentQuotaSnapshot;
     };
 
 export interface AcpRequestOptions {
@@ -750,6 +778,21 @@ export class AcpConnector {
       if (error instanceof TransportError) throw error;
       throw new TransportError(acpUnreachable, "network");
     }
+  }
+
+  async fetchAgentUsage(
+    agentId?: string,
+    refresh = false,
+    signal?: AbortSignal,
+  ): Promise<AcpAgentUsageResult> {
+    return await this.request<AcpAgentUsageResult>(
+      "bridge/agent/usage",
+      {
+        ...(agentId ? { agentId } : {}),
+        ...(refresh ? { refresh: true } : {}),
+      },
+      { signal, timeoutMs: 35_000 },
+    );
   }
 
   async fetchAgentCatalog(

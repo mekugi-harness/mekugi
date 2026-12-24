@@ -95,6 +95,8 @@ globalThis.history = { pushState: (_state, _title, url) => (location.hash = url)
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select } = await import("./view.svelte.ts");
+const { AcpMachineState } = await import("./acp.svelte.ts");
+const { AcpConnector } = await import("./acp-transport.ts");
 const { Connector, TransportError } = await import("./transport.ts");
 const Hub = hub.constructor;
 const owners = [];
@@ -1183,6 +1185,243 @@ test("full refresh retains live unmaterialized threads started on an empty machi
     await machine.syncThreads(0);
     assert.deepEqual(machine.sessions, []);
   } finally {
+    machine.close();
+  }
+});
+
+test("connecting a machine fetches initial rate limits without aborting itself and clears loading", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  let onState;
+  let onOpen;
+  t.mock.method(Connector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  let rateLimitCalls = 0;
+  let abortedDuringCall = false;
+  const responseGate = Promise.withResolvers();
+  machine.request = async (method, _params, options) => {
+    if (method === "thread/list") return { data: [], nextCursor: null };
+    if (method === "account/rateLimits/read") {
+      rateLimitCalls += 1;
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        abortedDuringCall = true;
+        throw new TransportError("Canceled", "canceled");
+      }
+      return await new Promise((resolve, reject) => {
+        const onAbort = () => {
+          abortedDuringCall = true;
+          reject(new TransportError("Canceled", "canceled"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        responseGate.promise.then((value) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(value);
+        }, reject);
+      });
+    }
+    throw new Error(`unexpected method: ${method}`);
+  };
+  try {
+    startMachine.call(machine);
+    onState("open");
+    onOpen({});
+    assert.equal(rateLimitCalls, 1);
+    assert.equal(
+      abortedDuringCall,
+      false,
+      "initial account/rateLimits/read must not be aborted by startRateLimitsPolling",
+    );
+    assert.equal(machine.rateLimitsLoading, true);
+
+    responseGate.resolve({
+      rateLimits: {
+        limitId: "codex",
+        limitName: "Codex",
+        normalModelSlug: null,
+        primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: 1_770_000_000 },
+        secondary: null,
+        credits: null,
+        individualLimit: null,
+        spendControlReached: null,
+        planType: null,
+        rateLimitReachedType: null,
+      },
+      rateLimitsByLimitId: null,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(machine.rateLimitsLoading, false);
+    assert.equal(machine.rateLimits?.primary?.usedPercent, 20);
+  } finally {
+    machine.close();
+  }
+});
+
+test("unsupported account/rateLimits/read clears loading instead of leaving skeleton stuck", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  let onState;
+  let onOpen;
+  t.mock.method(Connector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  let rejectedAsUnsupported = false;
+  machine.request = async (method, _params, options) => {
+    if (method === "thread/list") return { data: [], nextCursor: null };
+    if (method === "account/rateLimits/read") {
+      await Promise.resolve();
+      if (options?.signal?.aborted) throw new TransportError("Canceled", "canceled");
+      rejectedAsUnsupported = true;
+      throw new TransportError("Method not found", "refused", undefined, {
+        code: -32601,
+        message: "Method not found",
+      });
+    }
+    throw new Error(`unexpected method: ${method}`);
+  };
+  try {
+    startMachine.call(machine);
+    onState("open");
+    onOpen({});
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rejectedAsUnsupported, true);
+    assert.equal(machine.rateLimitsLoading, false);
+    assert.equal(machine.rateLimits, undefined);
+  } finally {
+    machine.close();
+  }
+});
+
+test("ACP quota fetch on connect and agent ready is not aborted by polling and clears loading", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  let onState;
+  let onOpen;
+  let onNotification;
+  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    onNotification = listener;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "request", async () => ({ sessions: [] }));
+  let usageCalls = 0;
+  let abortedDuringCall = false;
+  let gate = Promise.withResolvers();
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async (_agentId, _refresh, signal) => {
+    usageCalls += 1;
+    const currentGate = gate;
+    if (signal?.aborted) {
+      abortedDuringCall = true;
+      throw new TransportError("Canceled", "canceled");
+    }
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        abortedDuringCall = true;
+        reject(new TransportError("Canceled", "canceled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      currentGate.promise.then((value) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(value);
+      }, reject);
+    });
+  });
+
+  const acpState = new AcpMachineState(machine);
+  try {
+    acpState.start();
+    onState("open");
+    onOpen({ agents: [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }] });
+    assert.equal(usageCalls, 1);
+    assert.equal(
+      abortedDuringCall,
+      false,
+      "initial bridge/agent/usage must not be aborted by startUsagePolling",
+    );
+    assert.equal(acpState.agentUsageLoading, true);
+
+    gate.resolve({
+      agents: [
+        {
+          agentId: "agy",
+          label: "Antigravity",
+          kind: "agy",
+          updatedAt: 1_000,
+          groups: [
+            {
+              id: "gemini-models",
+              name: "Gemini Models",
+              windows: [{ label: "5h", usedPercent: 43, resetsAt: 1_770_000_000 }],
+            },
+          ],
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(acpState.agentUsageLoading, false);
+    assert.equal(acpState.agentUsage.get("agy")?.groups[0]?.windows[0]?.usedPercent, 43);
+
+    // Agent becoming ready via bridge/agent/status should also fetch without aborting itself.
+    gate = Promise.withResolvers();
+    acpState.agentUsage.clear();
+    onNotification({
+      method: "bridge/agent/status",
+      params: { agent: { id: "agy", label: "Antigravity", kind: "agy", ready: true } },
+    });
+    assert.equal(usageCalls, 2);
+    assert.equal(
+      abortedDuringCall,
+      false,
+      "status-triggered bridge/agent/usage must not be aborted by startUsagePolling",
+    );
+    gate.resolve({ agents: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(acpState.agentUsageLoading, false);
+  } finally {
+    acpState.close();
+    machine.close();
+  }
+});
+
+test("unsupported ACP bridge/agent/usage clears loading instead of leaving skeleton stuck", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  let onState;
+  let onOpen;
+  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", () => () => {});
+  t.mock.method(AcpConnector.prototype, "request", async () => ({ sessions: [] }));
+  let rejectedAsUnsupported = false;
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async (_agentId, _refresh, signal) => {
+    await Promise.resolve();
+    if (signal?.aborted) throw new TransportError("Canceled", "canceled");
+    rejectedAsUnsupported = true;
+    throw new TransportError("Method not found", "refused", undefined, {
+      code: -32601,
+      message: "Method not found",
+    });
+  });
+
+  const acpState = new AcpMachineState(machine);
+  try {
+    acpState.start();
+    onState("open");
+    onOpen({ agents: [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rejectedAsUnsupported, true);
+    assert.equal(acpState.agentUsageLoading, false);
+    assert.equal(acpState.agentUsage.size, 0);
+  } finally {
+    acpState.close();
     machine.close();
   }
 });

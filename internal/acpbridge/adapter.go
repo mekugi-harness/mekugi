@@ -1,6 +1,7 @@
 package acpbridge
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -18,6 +19,8 @@ type agentAdapter interface {
 	RecoverLoadedUsage(cfg AgentConfig, sessionID string) (used int64, modelID string, ok bool)
 	ExternalModTime(cfg AgentConfig, sessionID string) (time.Time, bool)
 	ReconcileSessionState(cfg AgentConfig, modes jsontext.Value, configOptions jsontext.Value, startedByBridge bool, effectiveWindow int64) (jsontext.Value, jsontext.Value, []string)
+	SupportsQuota() bool
+	FetchQuota(ctx context.Context, cfg AgentConfig) ([]AgentQuotaGroup, error)
 }
 
 func adapterForKind(kind string) agentAdapter {
@@ -55,6 +58,14 @@ func (defaultAdapter) ExternalModTime(AgentConfig, string) (time.Time, bool) {
 
 func (defaultAdapter) ReconcileSessionState(_ AgentConfig, modes jsontext.Value, configOptions jsontext.Value, _ bool, _ int64) (jsontext.Value, jsontext.Value, []string) {
 	return modes, configOptions, nil
+}
+
+func (defaultAdapter) SupportsQuota() bool {
+	return false
+}
+
+func (defaultAdapter) FetchQuota(context.Context, AgentConfig) ([]AgentQuotaGroup, error) {
+	return nil, nil
 }
 
 type agyAdapter struct{}
@@ -181,6 +192,14 @@ func (agyAdapter) ResolveSessionContextWindow(cfg AgentConfig, modelID string, r
 
 func (agyAdapter) RecoverLoadedUsage(cfg AgentConfig, sessionID string) (int64, string, bool) {
 	return readAgyTranscriptUsageWithModel(cfg, sessionID)
+}
+
+func (agyAdapter) SupportsQuota() bool {
+	return true
+}
+
+func (agyAdapter) FetchQuota(ctx context.Context, cfg AgentConfig) ([]AgentQuotaGroup, error) {
+	return fetchAgyQuota(ctx, cfg)
 }
 
 func (agyAdapter) ExternalModTime(cfg AgentConfig, sessionID string) (time.Time, bool) {

@@ -2236,6 +2236,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
     matches!(
         method,
         "initialize"
+            | "account/rateLimits/read"
             | "model/list"
             | "skills/list"
             | "hooks/list"
@@ -2392,6 +2393,7 @@ mod remote_human_authority_tests {
         }
         for allowed in [
             "initialize",
+            "account/rateLimits/read",
             "model/list",
             "permissionProfile/list",
             "profile/list",

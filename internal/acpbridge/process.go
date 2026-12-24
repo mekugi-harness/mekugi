@@ -89,9 +89,12 @@ type agentProcess struct {
 	lastErr       string
 	agentInfo     jsontext.Value
 	agentCaps     jsontext.Value
-	authMethods   jsontext.Value
-	catalog       jsontext.Value
-	closed        bool
+	authMethods    jsontext.Value
+	catalog        jsontext.Value
+	quota          *AgentQuotaSnapshot
+	quotaFetchedAt time.Time
+	quotaFetching  chan struct{}
+	closed         bool
 }
 
 type runningProc struct {
