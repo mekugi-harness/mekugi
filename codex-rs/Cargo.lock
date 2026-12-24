@@ -1482,7 +1482,6 @@ dependencies = [
  "flate2",
  "futures",
  "http",
- "image",
  "insta",
  "keyring",
  "libc",
