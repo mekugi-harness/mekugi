@@ -48,7 +48,7 @@ impl<'a> PreparedSkillCatalog<'a> {
             .filter(|entry| entry.is_model_visible())
             .collect::<Vec<_>>();
         policy.order_entries(&mut entries);
-        let alias_plan = if policy.pathless_host_skills {
+        let alias_plan = if policy.pathless_host_skills || policy.omit_package_paths {
             None
         } else {
             alias_plan
@@ -171,7 +171,7 @@ impl<'a> PreparedSkillCatalog<'a> {
                         line: line.render_full(),
                         host_path_line: (shown
                             && entry.authority.kind == SkillSourceKind::Host
-                            && !line.host_name_only)
+                            && !line.name_only)
                             .then(|| line.child_route(true)),
                         root,
                     },

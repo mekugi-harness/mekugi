@@ -1,9 +1,30 @@
+use crate::JsonSchema;
 use crate::ResponsesApiNamespaceTool;
 use crate::ToolName;
 use crate::ToolOutputSchema;
 use crate::ToolSpec;
 use codex_code_mode::CodeModeToolKind;
 use codex_code_mode::ToolDefinition as CodeModeToolDefinition;
+use serde_json::Value as JsonValue;
+
+fn code_mode_input_schema(parameters: &JsonSchema) -> Option<JsonValue> {
+    let mut schema = serde_json::to_value(parameters).ok()?;
+    for hint in &parameters.code_mode_hints {
+        let Some(node) = schema
+            .pointer_mut(hint.path.as_str())
+            .and_then(JsonValue::as_object_mut)
+        else {
+            continue;
+        };
+        if let Some(minimum) = &hint.minimum {
+            node.insert("minimum".into(), JsonValue::Number(minimum.clone()));
+        }
+        if let Some(maximum) = &hint.maximum {
+            node.insert("maximum".into(), JsonValue::Number(maximum.clone()));
+        }
+    }
+    Some(schema)
+}
 
 /// Augment tool descriptions with code-mode-specific exec samples.
 pub fn augment_tool_spec_for_code_mode(
@@ -42,7 +63,7 @@ pub fn augment_tool_spec_for_code_mode(
                             tool_name,
                             description: tool.description.clone(),
                             kind: CodeModeToolKind::Function,
-                            input_schema: serde_json::to_value(&tool.parameters).ok(),
+                            input_schema: code_mode_input_schema(&tool.parameters),
                             pauses_cell_deadline: false,
                             signature: None,
                             input_schema_max_bytes: Some(effective_input_schema_max_bytes(
@@ -184,7 +205,7 @@ fn code_mode_tool_definitions_for_spec(
                 name,
                 description: tool.description.clone(),
                 kind: CodeModeToolKind::Function,
-                input_schema: serde_json::to_value(&tool.parameters).ok(),
+                input_schema: code_mode_input_schema(&tool.parameters),
                 pauses_cell_deadline: false,
                 signature: None,
                 input_schema_max_bytes: Some(effective_input_schema_max_bytes(
@@ -219,7 +240,7 @@ fn code_mode_tool_definitions_for_spec(
                         tool_name,
                         description: tool.description.clone(),
                         kind: CodeModeToolKind::Function,
-                        input_schema: serde_json::to_value(&tool.parameters).ok(),
+                        input_schema: code_mode_input_schema(&tool.parameters),
                         pauses_cell_deadline: false,
                         signature: None,
                         input_schema_max_bytes: Some(effective_input_schema_max_bytes(

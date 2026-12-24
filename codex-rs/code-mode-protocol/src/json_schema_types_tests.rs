@@ -198,3 +198,30 @@ fn rendered_schema_has_a_hard_size_cap() {
 
     assert_eq!(render_json_schema_to_typescript(&schema), "unknown");
 }
+
+#[test]
+fn renders_numeric_bounds_only_when_enabled() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "min_only": { "type": "number", "minimum": 0 },
+            "max_only": { "type": "integer", "maximum": 10 },
+            "plain": { "type": "number" }
+        },
+        "required": ["limit"]
+    });
+
+    assert_eq!(
+        render_json_schema_to_typescript_with_budget(
+            &schema,
+            DEFAULT_INPUT_SCHEMA_MAX_BYTES,
+            /*show_numeric_bounds*/ true,
+        ),
+        "{ limit: number /* minimum: 1, maximum: 100 */; max_only?: number /* maximum: 10 */; min_only?: number /* minimum: 0 */; plain?: number; }"
+    );
+    assert_eq!(
+        render_json_schema_to_typescript(&schema),
+        "{ limit: number; max_only?: number; min_only?: number; plain?: number; }"
+    );
+}

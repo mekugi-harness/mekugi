@@ -238,7 +238,16 @@ fn parse_tool_input_schema_infers_number_from_numeric_keywords() {
     }))
     .expect("parse schema");
 
-    assert_eq!(schema, JsonSchema::number(/*description*/ None));
+    assert_eq!(
+        schema,
+        JsonSchema {
+            code_mode_hints: Box::new([super::CodeModeSchemaHint {
+                minimum: Some(serde_json::Number::from(1)),
+                ..Default::default()
+            }]),
+            ..JsonSchema::number(/*description*/ None)
+        }
+    );
 }
 
 #[test]

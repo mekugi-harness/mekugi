@@ -16,14 +16,21 @@ pub const DEFAULT_INPUT_SCHEMA_MAX_BYTES: usize = 16_000;
 const RENDER_WORK_MULTIPLIER: usize = 4;
 
 pub fn render_json_schema_to_typescript(schema: &JsonValue) -> String {
-    render_json_schema_to_typescript_with_budget(schema, DEFAULT_INPUT_SCHEMA_MAX_BYTES)
+    render_json_schema_to_typescript_with_budget(
+        schema,
+        DEFAULT_INPUT_SCHEMA_MAX_BYTES,
+        /*show_numeric_bounds*/ false,
+    )
 }
 
 pub(crate) fn render_json_schema_to_typescript_with_budget(
     schema: &JsonValue,
     max_bytes: usize,
+    show_numeric_bounds: bool,
 ) -> String {
-    let rendered = JsonSchemaTypeRenderer::new(schema, max_bytes).render(schema);
+    let mut renderer = JsonSchemaTypeRenderer::new(schema, max_bytes);
+    renderer.show_numeric_bounds = show_numeric_bounds;
+    let rendered = renderer.render(schema);
     if rendered.len() > max_bytes {
         "unknown".to_string()
     } else {
@@ -38,6 +45,7 @@ struct JsonSchemaTypeRenderer<'a> {
     remaining_local_ref_expansions: usize,
     remaining_render_work_bytes: usize,
     render_work_budget_exhausted: bool,
+    show_numeric_bounds: bool,
 }
 
 impl<'a> JsonSchemaTypeRenderer<'a> {
@@ -49,6 +57,7 @@ impl<'a> JsonSchemaTypeRenderer<'a> {
             remaining_local_ref_expansions: MAX_TOTAL_LOCAL_REF_EXPANSIONS,
             remaining_render_work_bytes: max_bytes.saturating_mul(RENDER_WORK_MULTIPLIER),
             render_work_budget_exhausted: false,
+            show_numeric_bounds: false,
         }
     }
 
@@ -239,6 +248,18 @@ impl<'a> JsonSchemaTypeRenderer<'a> {
     ) -> String {
         match schema_type {
             "string" => "string".to_string(),
+            "number" | "integer" if self.show_numeric_bounds => {
+                let minimum = map.get("minimum").and_then(JsonValue::as_number);
+                let maximum = map.get("maximum").and_then(JsonValue::as_number);
+                match (minimum, maximum) {
+                    (Some(min), Some(max)) => {
+                        format!("number /* minimum: {min}, maximum: {max} */")
+                    }
+                    (Some(min), None) => format!("number /* minimum: {min} */"),
+                    (None, Some(max)) => format!("number /* maximum: {max} */"),
+                    (None, None) => "number".to_string(),
+                }
+            }
             "number" | "integer" => "number".to_string(),
             "boolean" => "boolean".to_string(),
             "null" => "null".to_string(),
