@@ -108,7 +108,9 @@ async fn replay_regenerates_the_recorded_jpeg_from_its_original() {
         id: None,
         role: "user".to_string(),
         content: vec![ContentItem::InputImage {
-            image: ImageReference::Inline { image_url: source },
+            image: ImageReference::Inline {
+                image_url: source.into(),
+            },
             detail: Some(ImageDetail::High),
         }],
         phase: None,
@@ -156,13 +158,13 @@ async fn preparation_preserves_small_image_bytes_and_replaces_remote_urls() {
         content: vec![
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: data_url,
+                    image_url: Arc::from(data_url),
                 },
                 detail: Some(ImageDetail::High),
             },
             ContentItem::InputImage {
                 image: ImageReference::Inline {
-                    image_url: "https://example.com/image.png".to_string(),
+                    image_url: Arc::from("https://example.com/image.png"),
                 },
                 detail: Some(ImageDetail::Low),
             },
@@ -177,7 +179,7 @@ async fn preparation_preserves_small_image_bytes_and_replaces_remote_urls() {
         role: "developer".to_string(),
         content: vec![ContentItem::InputImage {
             image: ImageReference::Inline {
-                image_url: "https://example.com/developer-image.png".to_string(),
+                image_url: Arc::from("https://example.com/developer-image.png"),
             },
             detail: Some(ImageDetail::High),
         }],
@@ -250,7 +252,9 @@ async fn detail_policies_apply_the_expected_budgets() {
             id: None,
             role: "user".to_string(),
             content: vec![ContentItem::InputImage {
-                image: ImageReference::Inline { image_url },
+                image: ImageReference::Inline {
+                    image_url: Arc::from(image_url),
+                },
                 detail,
             }],
             phase: None,
@@ -292,7 +296,9 @@ async fn upload_failure_keeps_resized_image_inline() {
         id: None,
         role: "user".to_string(),
         content: vec![ContentItem::InputImage {
-            image: ImageReference::Inline { image_url },
+            image: ImageReference::Inline {
+                image_url: Arc::from(image_url),
+            },
             detail: Some(ImageDetail::High),
         }],
         phase: None,
@@ -344,19 +350,19 @@ async fn resize_notices_count_file_backed_images_and_skip_failed_images() {
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: small_image_url,
+                        image_url: Arc::from(small_image_url),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,%%%".to_string(),
+                        image_url: Arc::from("data:image/png;base64,%%%"),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: large_image_url.clone(),
+                        image_url: Arc::from(large_image_url.as_str()),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -388,13 +394,13 @@ async fn resize_notices_count_file_backed_images_and_skip_failed_images() {
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,%%%".to_string(),
+                        image_url: Arc::from("data:image/png;base64,%%%"),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: large_image_url,
+                        image_url: Arc::from(large_image_url),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -572,25 +578,25 @@ async fn preparation_replaces_only_failed_tool_images_and_preserves_metadata() {
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,%%%".to_string(),
+                        image_url: Arc::from("data:image/png;base64,%%%"),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: data_url_from_bytes("image/png", b"not an image"),
+                        image_url: Arc::from(data_url_from_bytes("image/png", b"not an image")),
                     },
                     detail: Some(ImageDetail::High),
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: valid_image_url.clone(),
+                        image_url: Arc::from(valid_image_url.as_str()),
                     },
                     detail: Some(ImageDetail::Low),
                 },
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: valid_image_url,
+                        image_url: Arc::from(valid_image_url),
                     },
                     detail: Some(ImageDetail::High),
                 },
@@ -632,7 +638,7 @@ async fn preparation_replaces_only_failed_tool_images_and_preserves_metadata() {
                     },
                     FunctionCallOutputContentItem::InputImage {
                         image: ImageReference::Inline {
-                            image_url: expected_valid_image_url
+                            image_url: Arc::from(expected_valid_image_url)
                         },
                         detail: Some(ImageDetail::High),
                     },

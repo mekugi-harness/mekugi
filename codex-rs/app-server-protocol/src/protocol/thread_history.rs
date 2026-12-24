@@ -76,6 +76,7 @@ use codex_rollout::CompactedItem;
 use codex_rollout::RolloutItem;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -1180,7 +1181,7 @@ impl ThreadHistoryBuilder {
             status: String::new(),
             revised_prompt: None,
             image: GeneratedImageRef::Inline {
-                result: String::new(),
+                result: Arc::default(),
             },
             transparent_background: None,
             failure: None,

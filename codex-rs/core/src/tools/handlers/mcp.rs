@@ -501,7 +501,9 @@ impl CoreToolRuntime for McpHandler {
                         .ok()?;
                         captured_image_bytes = next_image_bytes;
                         Some(UserInput::Image {
-                            image: codex_protocol::models::ImageReference::Inline { image_url },
+                            image: codex_protocol::models::ImageReference::Inline {
+                                image_url: Arc::from(image_url),
+                            },
                             detail,
                         })
                     }

@@ -2124,13 +2124,13 @@ async fn thread_history_defers_saved_images_only_when_requested() -> Result<()> 
             },
             Input::Image {
                 image: CoreImage::Inline {
-                    image_url: "https://example.com/photo.png".to_string(),
+                    image_url: "https://example.com/photo.png".into(),
                 },
                 detail: None,
             },
             Input::Image {
                 image: CoreImage::Inline {
-                    image_url: url.clone(),
+                    image_url: url.clone().into(),
                 },
                 detail: Some(ImageDetail::High),
             },
@@ -2140,7 +2140,7 @@ async fn thread_history_defers_saved_images_only_when_requested() -> Result<()> 
         id: "generated".to_string(),
         status: "completed".to_string(),
         revised_prompt: Some("Generate a pixel".to_string()),
-        result: png.to_string(),
+        result: png.into(),
         saved_path: None,
     });
 

@@ -740,7 +740,7 @@ fn finds_published_user_and_generated_and_tool_images() {
                 spilled_path: None,
                 content: vec![UserInput::Image {
                     image: ImageReference::Inline {
-                        url: user_url.clone(),
+                        url: user_url.clone().into(),
                     },
                     detail: None,
                 }],
@@ -749,7 +749,9 @@ fn finds_published_user_and_generated_and_tool_images() {
                 id: "gen-1".to_string(),
                 status: "completed".to_string(),
                 revised_prompt: None,
-                image: GeneratedImageRef::Inline { result: gen_b64 },
+                image: GeneratedImageRef::Inline {
+                    result: gen_b64.into(),
+                },
                 transparent_background: None,
                 failure: None,
                 saved_path: None,

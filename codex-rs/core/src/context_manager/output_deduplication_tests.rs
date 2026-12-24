@@ -400,7 +400,7 @@ async fn user_text_assistant_prose_and_images_are_never_deduplicated() {
         let parts = output.content_items().unwrap();
         assert!(
             matches!(&parts[1], FunctionCallOutputContentItem::InputImage { image, .. }
-            if *image == codex_protocol::models::ImageReference::Inline { image_url: "data:image/png;base64,aW1hZ2U=".to_owned() })
+            if *image == codex_protocol::models::ImageReference::Inline { image_url: "data:image/png;base64,aW1hZ2U=".into() })
         );
     }
     let ResponseItem::FunctionCallOutput { output: first, .. } = &items[3] else {
