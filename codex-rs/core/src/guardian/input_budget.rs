@@ -209,8 +209,7 @@ pub(crate) async fn finalize(
     let prompt = build_prompt(
         history.into_items(),
         step,
-        session.get_prompt_base_instructions().await,
-        session.current_window_uses_incremental_tools(step).await,
+        session.top_level_instructions(step).await,
     );
     let request = session.services.model_client.build_responses_request(
         &prompt,

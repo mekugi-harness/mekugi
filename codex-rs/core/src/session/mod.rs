@@ -1547,6 +1547,18 @@ impl Session {
         }
     }
 
+    /// Incremental windows carry both instructions and tool declarations in history.
+    pub(crate) async fn top_level_instructions(
+        &self,
+        step: &StepContext,
+    ) -> Option<BaseInstructions> {
+        if self.current_window_uses_incremental_tools(step).await {
+            None
+        } else {
+            Some(self.get_step_prompt_base_instructions(step).await)
+        }
+    }
+
     /// Render the request copy without changing instructions persisted or inherited by forks.
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
         self.get_base_instructions().await

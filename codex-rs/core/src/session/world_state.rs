@@ -48,7 +48,6 @@ use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::WorldStateItem;
 use codex_skills_extension::ManagedSkills;
 use codex_tools::ToolName;
-use codex_tools::ToolSpec;
 
 /// The rendered user-instruction message and only its checkpoint changes.
 /// A blocked prompt must not advance these sections ahead of their delivery.
@@ -304,22 +303,12 @@ impl Session {
         let preserve_parent_tool_declarations =
             !new_window && self.preserve_parent_tool_declarations();
         if incremental_tools && !preserve_parent_tool_declarations {
-            let specs = step_context.tool_router.model_visible_specs();
-            let definitions = codex_tools::create_tools_json_for_responses_lite(
-                specs
-                    .iter()
-                    .filter(|tool| !matches!(tool, ToolSpec::WebSearch { .. })),
-            )?;
-            let mut top_level =
-                TopLevelToolsState::new(model_messages.incremental_tools(), definitions)?
-                    .with_tool_router(
-                        Arc::clone(&step_context.tool_router),
-                        turn_context.code_mode_available,
-                    );
-            if let Some(entries) = step_context.tool_router.exec_definitions() {
-                top_level = top_level.with_incremental_exec_tools(Some(entries));
-            }
-            world_state.add_section(top_level);
+            world_state.add_section(TopLevelToolsState::for_router(
+                model_messages.incremental_tools(),
+                Arc::clone(&step_context.tool_router),
+                turn_context.code_mode_available,
+                &turn_context.extension_data,
+            )?);
         }
         world_state.add_section(model_state);
         let token_budget_enabled = turn_context.config.features.enabled(Feature::TokenBudget)
