@@ -475,6 +475,7 @@ pub trait ToolLifecycleContributor: Send + Sync {
         _thread_store: &ExtensionData,
         _turn_store: &ExtensionData,
         _mcp_tool: &McpToolContext,
+        _conversation_history: &dyn crate::ConversationHistorySnapshot,
     ) -> Option<(&'static str, serde_json::Value)> {
         None
     }

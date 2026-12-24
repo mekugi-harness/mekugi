@@ -614,6 +614,7 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
         },
         result: Box::new(PostToolUseFeedbackOutput {
             original: Box::new(crate::tools::context::McpToolOutput {
+                output_mode: Default::default(),
                 result: codex_protocol::mcp::CallToolResult {
                     content: Vec::new(),
                     structured_content: None,
@@ -660,6 +661,7 @@ fn mcp_audio_producer_limit_is_transient_until_history_admission(file_backed_too
             arguments: "{}".into(),
         },
         result: Box::new(crate::tools::context::McpToolOutput {
+            output_mode: Default::default(),
             result: codex_protocol::mcp::CallToolResult {
                 content: vec![serde_json::json!({
                     "type": "audio",
@@ -756,6 +758,7 @@ fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool)
     });
     let result = PostToolUseFeedbackOutput {
         original: Box::new(crate::tools::context::McpToolOutput {
+            output_mode: Default::default(),
             result: codex_protocol::mcp::CallToolResult {
                 content: vec![serde_json::json!({
                     "type": "text",

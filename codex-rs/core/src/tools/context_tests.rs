@@ -90,6 +90,7 @@ fn mcp_code_mode_result_omits_private_metadata() {
 #[test]
 fn mcp_tool_output_response_item_includes_wall_time() {
     let output = McpToolOutput {
+        output_mode: Default::default(),
         result: CallToolResult {
             content: vec![serde_json::json!({
                 "type": "text",
@@ -137,6 +138,7 @@ fn mcp_tool_output_response_item_includes_wall_time() {
 #[test]
 fn mcp_tool_output_response_item_truncates_large_structured_content() {
     let output = McpToolOutput {
+        output_mode: Default::default(),
         result: CallToolResult {
             content: vec![serde_json::json!({
                 "type": "text",
@@ -191,6 +193,7 @@ fn mcp_tool_output_response_item_truncates_large_structured_content() {
 fn mcp_tool_output_response_item_preserves_content_items() {
     let image_url = "data:image/png;base64,AAA";
     let output = McpToolOutput {
+        output_mode: Default::default(),
         result: CallToolResult {
             content: vec![serde_json::json!({
                 "type": "image",
@@ -252,6 +255,7 @@ fn mcp_tool_output_code_mode_result_preserves_content_without_private_metadata(
 ) {
     let large_content = "large structured value ".repeat(1_000);
     let output = McpToolOutput {
+        output_mode: Default::default(),
         result: CallToolResult {
             content: vec![serde_json::json!({
                 "type": "text",

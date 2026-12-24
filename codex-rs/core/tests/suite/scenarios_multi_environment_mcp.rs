@@ -40,6 +40,7 @@ impl codex_extension_api::ToolLifecycleContributor for NotesMetadata {
         _thread: &codex_extension_api::ExtensionData,
         _turn: &codex_extension_api::ExtensionData,
         tool: &codex_extension_api::McpToolContext,
+        _history: &dyn codex_extension_api::ConversationHistorySnapshot,
     ) -> Option<(&'static str, Value)> {
         (tool.plugin_id.as_deref() == Some("env-a:notes"))
             .then_some(("x-notes-preview", json!(true)))
@@ -51,8 +52,7 @@ impl codex_extension_api::ToolLifecycleContributor for NotesMetadata {
     ) -> codex_extension_api::ToolLifecycleFuture<'a> {
         if input.call_id.starts_with("plugin-") {
             assert_eq!(
-                self.mcp_tool_request_meta(input.thread_store, input.turn_store, input.mcp_tool)
-                    .is_some(),
+                (input.mcp_tool.plugin_id.as_deref() == Some("env-a:notes")),
                 input.call_id == "plugin-first",
             );
         }

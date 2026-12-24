@@ -86,6 +86,71 @@ impl FunctionCallOutputContentItem {
     }
 }
 
+fn json_numbers_equivalent(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.as_i64(), b.as_i64()) {
+        (Some(x), Some(y)) => return x == y,
+        _ => {}
+    }
+    match (a.as_u64(), b.as_u64()) {
+        (Some(x), Some(y)) => return x == y,
+        _ => {}
+    }
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => {
+            if x != y {
+                return false;
+            }
+            // Reject lossy float collisions with exact integer strings (e.g. 1 vs 1.00000000000000001).
+            let a_is_int = a.is_i64() || a.is_u64();
+            let b_is_int = b.is_i64() || b.is_u64();
+            if a_is_int != b_is_int {
+                return x.fract() == 0.0
+                    && a.to_string().trim_end_matches('0').trim_end_matches('.')
+                        == b.to_string().trim_end_matches('0').trim_end_matches('.');
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn json_values_equivalent(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => json_numbers_equivalent(x, y),
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_values_equivalent(a, b))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|yv| json_values_equivalent(v, yv)))
+        }
+        _ => false,
+    }
+}
+
+/// Only bare text blocks can be compatibility copies. Projection loses annotations
+/// and also turns resources into text, so inspect the original block.
+pub(super) fn is_json_fallback(block: &Value, structured: &Value) -> bool {
+    let Some(fields) = block.as_object() else {
+        return false;
+    };
+    if fields.len() != 2 || block["type"] != "text" {
+        return false;
+    }
+    let Some(text) = block["text"].as_str() else {
+        return false;
+    };
+    serde_json::from_str::<Value>(text)
+        .is_ok_and(|fallback| json_values_equivalent(structured, &fallback))
+}
+
 pub(super) fn convert_mcp_content_to_items(
     contents: &[Value],
 ) -> Vec<FunctionCallOutputContentItem> {

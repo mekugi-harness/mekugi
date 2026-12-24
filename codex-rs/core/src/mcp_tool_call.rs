@@ -30,6 +30,7 @@ use codex_api::HostedFileUploadContext;
 use codex_config::ConfigLayerSource;
 use codex_config::types::AppToolApproval;
 use codex_config::types::ApprovalsReviewer;
+use codex_extension_api::ConversationHistorySnapshot;
 use codex_extension_api::McpToolContext;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
@@ -152,6 +153,7 @@ pub(crate) async fn handle_mcp_tool_call(
     originating_call: Option<ToolCallOrigin>,
     advertised_tool: &ToolInfo,
     prepared_call: anyhow::Result<PreparedMcpCall>,
+    conversation_history: Option<Arc<dyn ConversationHistorySnapshot>>,
     hook_tool_name: HookToolName,
     source: &crate::tools::context::ToolCallSource,
     arguments: String,
@@ -293,6 +295,7 @@ pub(crate) async fn handle_mcp_tool_call(
                     originating_call.as_ref(),
                     invocation,
                     prepared_call,
+                    conversation_history,
                     metadata,
                     item_metadata,
                     source,
@@ -372,6 +375,7 @@ pub(crate) async fn handle_mcp_tool_call(
         originating_call.as_ref(),
         invocation,
         prepared_call,
+        conversation_history,
         metadata,
         item_metadata,
         source,
@@ -468,6 +472,7 @@ async fn handle_approved_mcp_tool_call(
     originating_call: Option<&ToolCallOrigin>,
     invocation: McpInvocation,
     prepared_call: PreparedMcpCall,
+    conversation_history: Option<Arc<dyn ConversationHistorySnapshot>>,
     metadata: &McpToolApprovalMetadata,
     item_metadata: McpToolCallItemMetadata,
     source: &crate::tools::context::ToolCallSource,
@@ -630,23 +635,26 @@ async fn handle_approved_mcp_tool_call(
                         )
                         .await?;
                     }
-                    for contributor in sess.services.extensions.tool_lifecycle_contributors() {
-                        if let Some((key, value)) = contributor.mcp_tool_request_meta(
-                            &sess.services.thread_extension_data,
-                            &turn_context.extension_data,
-                            &mcp_tool,
-                        ) {
-                            let meta = request_meta
-                                .get_or_insert_with(|| serde_json::json!({}))
-                                .as_object_mut()
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!("missing MCP request metadata object")
-                                })?;
-                            anyhow::ensure!(
-                                !meta.contains_key(key),
-                                "MCP request metadata already contains {key}"
-                            );
-                            meta.insert(key.to_owned(), value);
+                    if let Some(history) = conversation_history {
+                        for contributor in sess.services.extensions.tool_lifecycle_contributors() {
+                            if let Some((key, value)) = contributor.mcp_tool_request_meta(
+                                &sess.services.thread_extension_data,
+                                &turn_context.extension_data,
+                                &mcp_tool,
+                                history.as_ref(),
+                            ) {
+                                let meta = request_meta
+                                    .get_or_insert_with(|| serde_json::json!({}))
+                                    .as_object_mut()
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("missing MCP request metadata object")
+                                    })?;
+                                anyhow::ensure!(
+                                    !meta.contains_key(key),
+                                    "MCP request metadata already contains {key}"
+                                );
+                                meta.insert(key.to_owned(), value);
+                            }
                         }
                     }
                     Ok((rewritten_arguments, request_meta))
