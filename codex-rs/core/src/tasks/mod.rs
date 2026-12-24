@@ -557,6 +557,10 @@ impl Session {
             done_clone.notify_waiters();
         }
         .instrument(task_span);
+        // Publish selection identity under the same active-turn lock as live changes.
+        self.services
+            .thread_extension_data
+            .insert_arc(turn_context.capture_current_model_info());
         let handle = tokio::spawn(task_future);
         let running_task = RunningTask {
             done,

@@ -584,7 +584,7 @@ fn extract_item_image_sources(payload: &ThreadItemPayload) -> Vec<String> {
                         image: ImageReference::Inline { url },
                         ..
                     } => {
-                        sources.push(url.clone());
+                        sources.push(url.to_string());
                     }
                     _ => {}
                 }
@@ -601,7 +601,7 @@ fn extract_item_image_sources(payload: &ThreadItemPayload) -> Vec<String> {
                 && !result.is_empty()
             {
                 if result.starts_with("data:") {
-                    sources.push(result.clone());
+                    sources.push(result.to_string());
                 } else {
                     sources.push(format!("data:image/png;base64,{result}"));
                 }
@@ -613,7 +613,7 @@ fn extract_item_image_sources(payload: &ThreadItemPayload) -> Vec<String> {
         } => {
             for item in items {
                 if let DynamicToolCallOutputContentItem::InputImage { image_url } = item {
-                    sources.push(image_url.clone());
+                    sources.push(image_url.to_string());
                 }
             }
         }

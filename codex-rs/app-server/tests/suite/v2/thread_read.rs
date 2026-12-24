@@ -83,6 +83,7 @@ use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageEvent;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
+use codex_rollout::RolloutImageMode;
 use codex_rollout::RolloutItem;
 use codex_thread_store::AppendThreadItemsParams;
 use codex_thread_store::CreateThreadParams;
@@ -755,6 +756,7 @@ async fn thread_search_occurrences_reads_paginated_projection() -> Result<()> {
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -2124,13 +2126,13 @@ async fn thread_history_defers_saved_images_only_when_requested() -> Result<()> 
             },
             Input::Image {
                 image: CoreImage::Inline {
-                    image_url: "https://example.com/photo.png".to_string(),
+                    image_url: "https://example.com/photo.png".into(),
                 },
                 detail: None,
             },
             Input::Image {
                 image: CoreImage::Inline {
-                    image_url: url.clone(),
+                    image_url: url.clone().into(),
                 },
                 detail: Some(ImageDetail::High),
             },
@@ -2140,7 +2142,7 @@ async fn thread_history_defers_saved_images_only_when_requested() -> Result<()> 
         id: "generated".to_string(),
         status: "completed".to_string(),
         revised_prompt: Some("Generate a pixel".to_string()),
-        result: png.to_string(),
+        result: png.into(),
         saved_path: None,
     });
 
@@ -3566,6 +3568,14 @@ async fn create_paginated_thread(
     codex_home: &Path,
     thread_id: codex_protocol::ThreadId,
 ) -> Result<LocalThreadStore> {
+    create_paginated_thread_with_images(codex_home, thread_id, RolloutImageMode::Inline).await
+}
+
+async fn create_paginated_thread_with_images(
+    codex_home: &Path,
+    thread_id: codex_protocol::ThreadId,
+    rollout_image_mode: RolloutImageMode,
+) -> Result<LocalThreadStore> {
     let sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.abs());
     let state_db =
         codex_state::StateRuntime::init(sqlite.clone(), "mock_provider".to_string()).await?;
@@ -3604,6 +3614,7 @@ async fn create_paginated_thread(
                 cwd: Some(codex_home.to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode,
             },
         })
         .await?;
@@ -3722,6 +3733,7 @@ async fn seed_pathless_store_thread(
                 cwd: None,
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Disabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -3757,4 +3769,119 @@ fn store_history_items() -> Vec<RolloutItem> {
             ..Default::default()
         },
     ))]
+}
+
+#[tokio::test]
+async fn paginated_history_defers_and_reads_blob_backed_user_images() -> Result<()> {
+    use codex_protocol::models::ImageReference as CoreImageReference;
+    use codex_protocol::user_input::UserInput as CoreUserInput;
+
+    let home = TempDir::new()?;
+    let thread_id = codex_protocol::ThreadId::new();
+    let store = create_paginated_thread_with_images(
+        home.path(),
+        thread_id,
+        RolloutImageMode::BlobReferences,
+    )
+    .await?;
+    let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=";
+    let image = |image| CoreUserInput::Image {
+        image,
+        detail: None,
+    };
+    let message = CoreTurnItem::UserMessage(UserMessageItem {
+        id: "user".into(),
+        client_id: Some("upload".into()),
+        spilled_path: None,
+        content: vec![
+            CoreUserInput::Text {
+                text: "Compare these".into(),
+                text_elements: Vec::new(),
+            },
+            image(CoreImageReference::File {
+                file_id: "file_123".into(),
+            }),
+            // The missing blob must still count toward the next image's source key.
+            image(CoreImageReference::Inline {
+                image_url: "data:image/png;base64,YQ==".into(),
+            }),
+            image(CoreImageReference::Inline {
+                image_url: url.into(),
+            }),
+        ],
+    });
+    let items = vec![
+        paginated_turn_started("turn"),
+        paginated_completed_item(thread_id, "turn", message),
+        paginated_turn_completed("turn"),
+    ];
+    store
+        .append_items(AppendThreadItemsParams { thread_id, items })
+        .await?;
+    store.shutdown_thread(thread_id).await?;
+
+    let db_path = codex_rollout::image_db_path(home.path());
+    let pool = codex_state::SqliteConfig::new_for_testing(home.path().abs())
+        .open_read_write_pool(&db_path)
+        .await?;
+    let removed = sqlx::query(
+        "DELETE FROM image_owners WHERE digest IN (SELECT digest FROM images WHERE bytes = X'61')",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(removed.rows_affected(), 1);
+    pool.close().await;
+
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    // Listing must not need the blob. On Unix we can move the database even if
+    // SQLite is still closing the writer. Restore it only for the targeted read.
+    #[cfg(unix)]
+    let (image_db, offline) = {
+        let image_db = codex_rollout::image_db_path(home.path());
+        let offline = home.path().join("offline.sqlite");
+        std::fs::rename(&image_db, &offline)?;
+        (image_db, offline)
+    };
+    // The text takes a content slot. The file and missing image each take an attachment slot.
+    let expected = json!({
+        "type": "image",
+        "detail": null,
+        "imageRef": {
+            "turnId": "turn", "itemId": "user", "index": 3,
+            "width": 3, "height": 2, "sourceKey": "upload:2",
+        }
+    });
+    for (method, path) in [
+        ("thread/items/list", "/data/0/item/content/3"),
+        ("thread/items/read", "/data/0/item/content/3"),
+        ("thread/turns/list", "/data/0/items/0/content/3"),
+    ] {
+        let mut params = json!({"threadId": thread_id, "deferImages": true});
+        if method == "thread/items/read" {
+            params["turnId"] = "turn".into();
+            params["itemIds"] = json!(["user"]);
+        }
+        let id = app.send_request(method, Some(params)).await?;
+        let page: Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+        assert_eq!(page.pointer(path), Some(&expected), "{method}");
+    }
+    #[cfg(unix)]
+    std::fs::rename(offline, image_db)?;
+
+    let id = app
+        .send_request(
+            "thread/images/read",
+            Some(json!({
+                "threadId": thread_id, "turnId": "turn", "itemId": "user",
+                "index": 3, "sourceKey": "upload:2",
+            })),
+        )
+        .await?;
+    let image: Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    assert_eq!(image, json!({"url": url}));
+    Ok(())
 }

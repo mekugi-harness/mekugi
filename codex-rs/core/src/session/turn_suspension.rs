@@ -47,9 +47,13 @@ pub(super) async fn suspend_turn_and_shutdown(
         if task.kind != TaskKind::Regular {
             return Ok(SuspendTurnOutcome::UnsupportedTask);
         }
-        active.take().ok_or_else(|| {
+        let turn = active.take().ok_or_else(|| {
             CodexErr::Fatal("accepted root turn suspension had no running turn".to_string())
-        })?
+        })?;
+        // A late reply can wake an idle root while we save the suspended prompt.
+        // Close admission before anyone can observe the empty slot.
+        session.shutting_down.cancel();
+        turn
     };
 
     let task = turn.task.take().ok_or_else(|| {

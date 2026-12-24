@@ -7,12 +7,14 @@ use anyhow::anyhow;
 use codex_exec_server::ExecServerError;
 use futures::future::BoxFuture;
 use http::StatusCode;
+use rmcp::service::ServiceError;
 use rmcp::transport::streamable_http_client::StreamableHttpError;
 use tokio::time;
 use tracing::warn;
 
 use crate::http_client_adapter::StreamableHttpClientAdapterError;
 
+use super::ClientOperationError;
 use super::InitializeContext;
 use super::InitializeMode;
 use super::PendingTransport;
@@ -163,10 +165,36 @@ impl RmcpClient {
         }
     }
 
+    pub(crate) fn task_poll_retry_delay(
+        error: &ClientOperationError,
+        attempt: usize,
+    ) -> Option<Duration> {
+        let delay = Duration::from_millis(*STREAMABLE_HTTP_RETRY_DELAYS_MS.get(attempt)?);
+        let ClientOperationError::Service(ServiceError::TransportSend(transport)) = error else {
+            return None;
+        };
+        let error = transport.error.downcast_ref()?;
+        if !Self::is_retryable_streamable_http_error(error) {
+            return None;
+        }
+        if let StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpStatus {
+            retry_after: Some(hint),
+            ..
+        }) = error
+        {
+            return Some(delay.max(hint.remaining_delay()));
+        }
+        Some(delay)
+    }
+
     pub(super) fn is_retryable_streamable_http_error(
         error: &StreamableHttpError<StreamableHttpClientAdapterError>,
     ) -> bool {
         match error {
+            StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpStatus {
+                retryable,
+                ..
+            }) => *retryable,
             StreamableHttpError::Client(StreamableHttpClientAdapterError::Auth(
                 codex_api::AuthError::Transient(_),
             )) => true,

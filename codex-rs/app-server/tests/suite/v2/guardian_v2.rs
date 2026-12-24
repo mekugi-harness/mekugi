@@ -1039,7 +1039,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
     if mixed_evidence {
         turn_input.push(UserInput::Image {
             image: ImageReference::Inline {
-                url: EVIDENCE_IMAGE.to_owned(),
+                url: Arc::from(EVIDENCE_IMAGE),
             },
             detail: None,
         });

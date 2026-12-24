@@ -41,21 +41,29 @@ fn unified_exec_env_overrides_existing_values() {
 #[tokio::test]
 async fn deterministic_process_ids_are_not_reused_after_release() {
     let manager = UnifiedExecProcessManager::default();
-    let first = manager.allocate_process_id().await;
-    manager.release_process_id(first).await;
-    let second = manager.allocate_process_id().await;
+    let first = manager.reserve_process_id().await;
+    let first_id = first.id();
+    drop(first);
+    let second = manager.reserve_process_id().await;
 
-    assert_eq!((first, second), (1000, 1001));
+    assert_eq!((first_id, second.id()), (1000, 1001));
 }
 
 #[tokio::test]
 async fn deterministic_process_ids_are_not_reused_after_removal() {
     let manager = UnifiedExecProcessManager::default();
-    let first = manager.allocate_process_id().await;
-    let _removed = manager.process_store.lock().await.remove(first);
-    let second = manager.allocate_process_id().await;
+    let first = manager.reserve_process_id().await;
+    let first_id = first.id();
+    let _removed = manager
+        .process_store
+        .lock()
+        .await
+        .processes
+        .remove(&first_id);
+    drop(first);
+    let second = manager.reserve_process_id().await;
 
-    assert_eq!((first, second), (1000, 1001));
+    assert_eq!((first_id, second.id()), (1000, 1001));
 }
 
 #[test]
@@ -280,9 +288,17 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         .expect("parse command")
         .prepare(&context.step_context, ExecCommandLifetime::Interactive)
         .expect("prepare command");
+    let reservation = session
+        .services
+        .unified_exec_manager
+        .process_store
+        .lock()
+        .await
+        .try_reserve(123)
+        .expect("reserve 123");
     let request = ExecCommandRequest {
         prepared,
-        process_id: 123,
+        reservation,
     };
 
     let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::default()));

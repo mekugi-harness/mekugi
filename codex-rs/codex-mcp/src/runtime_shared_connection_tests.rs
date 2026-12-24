@@ -123,7 +123,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None,
+            /*options*/ None,
+            || Ok(()),
         )
         .await
         .unwrap();
@@ -156,7 +157,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
             "test".to_string(),
             /*arguments*/ None,
             |_| Ok(None),
-            /*timeout*/ None,
+            /*options*/ None,
+            || Ok(()),
         )
         .await
         .unwrap();

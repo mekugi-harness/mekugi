@@ -387,6 +387,7 @@ chatgpt_base_url = "https://managed.example/backend-api/"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -751,6 +752,7 @@ service_tier = "fast"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -787,6 +789,7 @@ async fn config_read_disables_guardian_v2_when_managed_config_requires_guardian_
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -834,6 +837,7 @@ metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/metrics", p
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -979,6 +983,7 @@ async fn config_read_with_relative_cwd_picks_up_external_edits() -> Result<()> {
             .send_config_read_request(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: Some(".".into()),
             })
             .await?;
@@ -1013,6 +1018,7 @@ sandbox_mode = "workspace-write"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1038,6 +1044,72 @@ sandbox_mode = "workspace-write"
     let layers = layers.expect("layers present");
     assert_config_layers(&layers, user_file, /*managed_file*/ None);
 
+    let request_id = mcp
+        .send_config_read_request(ConfigReadParams {
+            thread_id: None,
+            include_layers: true,
+            exclude_origins: Some(true),
+            cwd: None,
+        })
+        .await?;
+    let compact: ConfigReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert_eq!(
+        compact,
+        ConfigReadResponse {
+            config,
+            origins: std::collections::HashMap::new(),
+            layers: Some(layers),
+        }
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_read_excludes_origins_when_requested() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    let user_config = r#"
+model = "gpt-user"
+sandbox_mode = "workspace-write"
+"#;
+    std::fs::write(codex_home.path().join("config.toml"), user_config)?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+
+    let request_id = mcp
+        .send_config_read_request(ConfigReadParams {
+            thread_id: None,
+            include_layers: true,
+            exclude_origins: None,
+            cwd: None,
+        })
+        .await?;
+    let full: ConfigReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert!(!full.origins.is_empty());
+
+    let request_id = mcp
+        .send_config_read_request(ConfigReadParams {
+            thread_id: None,
+            include_layers: true,
+            exclude_origins: Some(true),
+            cwd: None,
+        })
+        .await?;
+    let compact: ConfigReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert_eq!(
+        compact,
+        ConfigReadResponse {
+            config: full.config,
+            origins: std::collections::HashMap::new(),
+            layers: full.layers,
+        }
+    );
     Ok(())
 }
 
@@ -1067,6 +1139,7 @@ allowed_domains = ["example.com"]
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1205,6 +1278,7 @@ access = "deny"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: Some(workspace.path().to_string_lossy().into_owned()),
         })
         .await?;
@@ -1370,6 +1444,7 @@ forced_chatgpt_workspace_id = "{WORKSPACE_ID}"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1409,6 +1484,7 @@ forced_chatgpt_workspace_id = ["{WORKSPACE_ID_A}", "{WORKSPACE_ID_B}"]
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1451,6 +1527,7 @@ location = { country = "US", city = "New York", timezone = "America/New_York" }
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1495,6 +1572,7 @@ web_search = true
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1558,6 +1636,7 @@ enabled = false
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1756,6 +1835,7 @@ links.work.approvals_reviewer = "user"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1854,6 +1934,7 @@ width = 320
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -1901,6 +1982,7 @@ model_reasoning_effort = "high"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: Some(workspace.path().to_string_lossy().into_owned()),
         })
         .await?;
@@ -1958,6 +2040,7 @@ async fn config_read_respects_managed_project_root_markers() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: Some(child.to_string_lossy().into_owned()),
         })
         .await?;
@@ -2049,6 +2132,7 @@ writable_roots = [{}]
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2143,6 +2227,7 @@ daemon_updates = true
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2171,6 +2256,7 @@ daemon_updates = true
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2226,6 +2312,7 @@ subagent_usage_hint_text = "keep"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2310,6 +2397,7 @@ subagent_usage_hint_text = "original"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2355,6 +2443,7 @@ async fn config_value_write_updates_desktop_settings() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2396,6 +2485,7 @@ model = "gpt-old"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2460,6 +2550,7 @@ async fn config_expected_version_serializes_independent_stdio_servers() -> Resul
             .send_config_read_request(ConfigReadParams {
                 thread_id: None,
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -2651,6 +2742,7 @@ async fn config_batch_write_applies_multiple_edits() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -2839,6 +2931,7 @@ access = "deny"
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -3008,6 +3101,7 @@ async fn config_batch_write_updates_multiple_desktop_settings() -> Result<()> {
         .send_config_read_request(ConfigReadParams {
             thread_id: None,
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;

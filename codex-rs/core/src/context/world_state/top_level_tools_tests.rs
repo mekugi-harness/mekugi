@@ -9,6 +9,73 @@ use codex_prompts::ResolvedModelMessages;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+impl TopLevelToolsState {
+    fn new(messages: ResolvedIncrementalToolMessages, definitions: Vec<Value>) -> Result<Self> {
+        let declarations = ToolDeclarations::new(Arc::from([]), definitions)?;
+        Ok(Self {
+            messages,
+            declarations: Arc::new(declarations),
+            tool_router: None,
+            code_mode_available: false,
+            incremental_exec_tools: false,
+            exec_definitions: None,
+        })
+    }
+
+    fn with_tool_router(mut self, router: Arc<ToolRouter>, code_mode_available: bool) -> Self {
+        self.tool_router = Some(router);
+        self.code_mode_available = code_mode_available;
+        self
+    }
+
+    fn with_incremental_exec_tools(
+        mut self,
+        exec_definitions: Option<Arc<Vec<ExecDefinition>>>,
+    ) -> Self {
+        self.incremental_exec_tools = true;
+        self.exec_definitions = exec_definitions;
+        self
+    }
+}
+
+#[test]
+fn reuse_requires_the_same_ordered_tool_specs_within_a_turn() {
+    let turn = ExtensionData::new("turn");
+    let search = |parameters| ToolSpec::ToolSearch {
+        execution: "client".into(),
+        description: "Search tools.".into(),
+        parameters,
+    };
+    let namespace = ToolSpec::Namespace(codex_tools::ResponsesApiNamespace {
+        name: "files".into(),
+        description: "File tools.".into(),
+        tools: vec![],
+    });
+    let original = search(codex_tools::JsonSchema::default());
+    let specs = [original.clone(), namespace.clone()];
+    let first = ToolDeclarations::for_specs(Arc::from(specs.clone()), &turn).unwrap();
+    let same = ToolDeclarations::for_specs(Arc::from(specs.clone()), &turn).unwrap();
+    assert!(Arc::ptr_eq(&first, &same));
+    let other =
+        ToolDeclarations::for_specs(Arc::from(specs), &ExtensionData::new("other")).unwrap();
+    assert!(!Arc::ptr_eq(&first, &other));
+
+    let reversed =
+        ToolDeclarations::for_specs(Arc::from([namespace.clone(), original]), &turn).unwrap();
+    assert_eq!(
+        reversed.definitions,
+        first.definitions.iter().rev().cloned().collect::<Vec<_>>()
+    );
+
+    let changed = search(codex_tools::JsonSchema::string(/*description*/ None));
+    let updated =
+        ToolDeclarations::for_specs(Arc::from([namespace.clone(), changed]), &turn).unwrap();
+    assert_ne!(updated.hashes, reversed.hashes);
+    assert!(ToolDeclarations::for_specs(Arc::from([namespace.clone(), namespace]), &turn).is_err());
+    let restored = ToolDeclarations::for_specs(Arc::clone(&updated.specs), &turn).unwrap();
+    assert!(Arc::ptr_eq(&updated, &restored));
+}
+
 fn declaration(name: &str) -> Value {
     json!({"type": "function", "name": name, "description": "Look up a value.",
         "parameters": {"type": "object", "properties": {}}})

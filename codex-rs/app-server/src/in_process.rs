@@ -66,6 +66,7 @@ use crate::outgoing_message::OutgoingMessageSender;
 use crate::outgoing_message::QueuedOutgoingMessage;
 use crate::plugin_config_reload::PluginStartupConfig;
 use crate::transport::CHANNEL_CAPACITY;
+use crate::transport::MCP_INPUT_SLOTS;
 use crate::transport::OutboundConnectionState;
 use crate::transport::route_outgoing_envelope;
 pub use bootstrap::EmbeddedNetworkPolicy;
@@ -864,6 +865,11 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                         }
                         OutgoingMessage::AppServerNotification(envelope) => {
                             let notification = envelope.notification;
+                            if matches!(notification, ServerNotification::McpToolCallProgress(_))
+                                && event_tx.capacity() <= MCP_INPUT_SLOTS
+                            {
+                                continue;
+                            }
                             if server_notification_requires_delivery(&notification) {
                                 pending_event = Some((
                                     InProcessServerEvent::ServerNotification(Box::new(notification)),

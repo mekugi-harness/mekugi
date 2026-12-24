@@ -14,6 +14,9 @@ use codex_exec_server::FileSystemSandboxContext;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::PermissionProfile;
+use codex_rmcp_client::TaskProgress;
+use codex_rmcp_client::ToolCallOptions;
+use codex_rmcp_client::ToolCallTimeout;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use rmcp::model::ListResourceTemplatesResult;
 use rmcp::model::ListResourcesResult;
@@ -450,15 +453,21 @@ impl PreparedMcpCall {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<(Option<JsonValue>, Option<JsonValue>)>>,
     {
-        self.call_with_admission(requested_timeout, || Ok(()), prepare)
-            .await
+        self.call_with_admission(
+            requested_timeout,
+            /*on_progress*/ None,
+            || Ok(()),
+            prepare,
+        )
+        .await
     }
 
     /// Checks admission on the negotiated session immediately before handing a tool request
     /// to the peer. An in-flight request can complete even if new work is stopped.
-    pub async fn call_with_admission<F, Fut>(
+    pub async fn call_with_admission<'a, F, Fut>(
         &self,
         requested_timeout: Option<Duration>,
+        on_progress: Option<&'a TaskProgress<'a>>,
         admit: impl Fn() -> Result<()> + Send + Sync,
         prepare: F,
     ) -> Result<CallToolResult>
@@ -477,7 +486,7 @@ impl PreparedMcpCall {
         let operation =
             self.client
                 .tool_catalog
-                .run_with_snapshot(&self.catalog_snapshot, || async {
+                .run_with_snapshot(&self.catalog_snapshot, |permit| async {
                     let (arguments, meta) = prepare().await?;
                     let timeout_deadline =
                         effective_timeout.map(|timeout| tokio::time::Instant::now() + timeout);
@@ -497,7 +506,7 @@ impl PreparedMcpCall {
                         }
                         None => add_trusted_access_context.await,
                     };
-                    let remaining_timeout = match effective_timeout.zip(timeout_deadline) {
+                    let timeout = match effective_timeout.zip(timeout_deadline) {
                         Some((timeout, deadline)) => {
                             let remaining =
                                 deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -507,19 +516,35 @@ impl PreparedMcpCall {
                                     timeout,
                                 ));
                             }
-                            Some(remaining)
+                            if requested_timeout.is_some() {
+                                ToolCallTimeout::Overall(Some(remaining))
+                            } else {
+                                // Trusted access preparation counts only against tools/call.
+                                ToolCallTimeout::PerRequest {
+                                    initial: remaining,
+                                    follow_up: timeout,
+                                }
+                            }
                         }
-                        None => None,
+                        None => ToolCallTimeout::Overall(None),
+                    };
+                    // Keep the catalog pinned through every tools/call attempt. Once the
+                    // server accepts a task, polling by ID no longer uses its tool definition.
+                    let admit = move || {
+                        let _catalog_permit = &permit;
+                        admit()
+                    };
+                    let options = ToolCallOptions {
+                        timeout,
+                        on_progress,
                     };
                     self.client
                         .call_tool(
                             tool_name.clone(),
                             arguments,
-                            |_| {
-                                admit()?;
-                                Ok(meta.clone())
-                            },
-                            remaining_timeout,
+                            move |_| Ok(meta.clone()),
+                            options,
+                            admit,
                         )
                         .await
                         .with_context(|| {

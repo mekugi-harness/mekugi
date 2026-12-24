@@ -5,6 +5,7 @@ mod traversal;
 mod types;
 
 pub use types::AdditionalProperties;
+pub(crate) use types::CodeModeSchemaHint;
 pub use types::JsonSchema;
 pub use types::JsonSchemaPrimitiveType;
 pub use types::JsonSchemaType;
@@ -43,7 +44,10 @@ pub(crate) fn parse_tool_input_schema_with_max_bytes(
     input_schema: &JsonValue,
     max_bytes: usize,
 ) -> Result<JsonSchema, serde_json::Error> {
-    let schema = compact_large_tool_schema(prepare_tool_input_schema(input_schema), max_bytes)?;
+    let (mut value, mut hints) = prepare_tool_input_schema(input_schema);
+    let mut schema = compact_large_tool_schema(&mut value, max_bytes)?;
+    retain_live_code_mode_hints(&value, &mut hints);
+    schema.code_mode_hints = hints.into_boxed_slice();
     validate_tool_input_schema(schema)
 }
 
@@ -51,15 +55,28 @@ pub(crate) fn parse_tool_input_schema_with_max_bytes(
 pub fn parse_tool_input_schema_without_compaction(
     input_schema: &JsonValue,
 ) -> Result<JsonSchema, serde_json::Error> {
-    let schema = serde_json::from_value(prepare_tool_input_schema(input_schema))?;
+    let (value, mut hints) = prepare_tool_input_schema(input_schema);
+    let mut schema: JsonSchema = serde_json::from_value(value.clone())?;
+    retain_live_code_mode_hints(&value, &mut hints);
+    schema.code_mode_hints = hints.into_boxed_slice();
     validate_tool_input_schema(schema)
 }
 
-fn prepare_tool_input_schema(input_schema: &JsonValue) -> JsonValue {
+fn retain_live_code_mode_hints(value: &JsonValue, hints: &mut Vec<CodeModeSchemaHint>) {
+    // Compaction and definition pruning can discard a whole subtree, but never move one.
+    hints.retain(|hint| {
+        value
+            .pointer(hint.path.as_str())
+            .and_then(JsonValue::as_object)
+            .is_some_and(|node| !node.is_empty())
+    });
+}
+
+fn prepare_tool_input_schema(input_schema: &JsonValue) -> (JsonValue, Vec<CodeModeSchemaHint>) {
     let mut input_schema = input_schema.clone();
-    sanitize_json_schema(&mut input_schema);
+    let hints = sanitize_json_schema(&mut input_schema);
     prune_unreachable_definitions(&mut input_schema);
-    input_schema
+    (input_schema, hints)
 }
 
 fn validate_tool_input_schema(schema: JsonSchema) -> Result<JsonSchema, serde_json::Error> {
@@ -87,43 +104,64 @@ fn has_composition_keyword(map: &serde_json::Map<String, JsonValue>) -> bool {
 /// - Fills required child fields for object/array schema types, including
 ///   nullable unions, with permissive defaults when absent.
 /// - Coerces object schemas with no recognized schema hints into `{}`.
-fn sanitize_json_schema(value: &mut JsonValue) {
+fn sanitize_json_schema(value: &mut JsonValue) -> Vec<CodeModeSchemaHint> {
+    // Build pointers on the way out, allocating paths only for nodes with hints.
+    let mut hints = Vec::new();
     match value {
         JsonValue::Bool(_) => {
             // JSON Schema boolean form: true/false. Coerce to an accept-all string.
             *value = json!({ "type": "string" });
         }
         JsonValue::Array(values) => {
-            for value in values {
-                sanitize_json_schema(value);
+            for (index, value) in values.iter_mut().enumerate() {
+                for mut hint in sanitize_json_schema(value) {
+                    hint.path.push_front(index);
+                    hints.push(hint);
+                }
             }
         }
         JsonValue::Object(map) => {
             if let Some(properties) = map.get_mut("properties")
                 && let Some(properties_map) = properties.as_object_mut()
             {
-                for value in properties_map.values_mut() {
-                    sanitize_json_schema(value);
+                for (name, value) in properties_map {
+                    for mut hint in sanitize_json_schema(value) {
+                        hint.path.push_front(name.as_str());
+                        hint.path.push_front("properties");
+                        hints.push(hint);
+                    }
                 }
             }
             if let Some(items) = map.get_mut("items") {
-                sanitize_json_schema(items);
+                for mut hint in sanitize_json_schema(items) {
+                    hint.path.push_front("items");
+                    hints.push(hint);
+                }
             }
             if let Some(additional_properties) = map.get_mut("additionalProperties")
                 && !matches!(additional_properties, JsonValue::Bool(_))
             {
-                sanitize_json_schema(additional_properties);
+                for mut hint in sanitize_json_schema(additional_properties) {
+                    hint.path.push_front("additionalProperties");
+                    hints.push(hint);
+                }
             }
             if let Some(value) = map.get_mut("prefixItems") {
-                sanitize_json_schema(value);
+                for mut hint in sanitize_json_schema(value) {
+                    hint.path.push_front("prefixItems");
+                    hints.push(hint);
+                }
             }
             for key in COMPOSITION_SCHEMA_KEYS {
                 if let Some(value) = map.get_mut(key) {
-                    sanitize_json_schema(value);
+                    for mut hint in sanitize_json_schema(value) {
+                        hint.path.push_front(key);
+                        hints.push(hint);
+                    }
                 }
             }
             for table in DEFINITION_TABLE_KEYS {
-                sanitize_schema_table(map, table);
+                hints.extend(sanitize_schema_table(map, table));
             }
 
             if let Some(const_value) = map.remove("const") {
@@ -134,7 +172,7 @@ fn sanitize_json_schema(value: &mut JsonValue) {
 
             if schema_types.is_empty() && (map.contains_key("$ref") || has_composition_keyword(map))
             {
-                return;
+                return hints;
             }
 
             if schema_types.is_empty() {
@@ -156,8 +194,18 @@ fn sanitize_json_schema(value: &mut JsonValue) {
                     schema_types.push(JsonSchemaPrimitiveType::Number);
                 } else {
                     map.clear();
-                    return;
+                    return hints;
                 }
+            }
+
+            let minimum = map.get("minimum").and_then(JsonValue::as_number);
+            let maximum = map.get("maximum").and_then(JsonValue::as_number);
+            if minimum.is_some() || maximum.is_some() {
+                hints.push(CodeModeSchemaHint {
+                    minimum: minimum.cloned(),
+                    maximum: maximum.cloned(),
+                    ..Default::default()
+                });
             }
 
             write_schema_types(map, &schema_types);
@@ -165,6 +213,7 @@ fn sanitize_json_schema(value: &mut JsonValue) {
         }
         _ => {}
     }
+    hints
 }
 
 /// Sanitize a schema definition table before deserializing into `JsonSchema`.
@@ -173,11 +222,19 @@ fn sanitize_json_schema(value: &mut JsonValue) {
 /// recursively applies the same compatibility lowering used for inline schemas,
 /// but drops malformed tables so `strict: false` tool registration degrades
 /// gracefully instead of failing on an unreachable or invalid definition table.
-fn sanitize_schema_table(map: &mut serde_json::Map<String, JsonValue>, key: &str) {
+fn sanitize_schema_table(
+    map: &mut serde_json::Map<String, JsonValue>,
+    key: &str,
+) -> Vec<CodeModeSchemaHint> {
+    let mut hints = Vec::new();
     let should_remove = match map.get_mut(key) {
         Some(JsonValue::Object(definitions)) => {
-            for definition in definitions.values_mut() {
-                sanitize_json_schema(definition);
+            for (name, definition) in definitions {
+                for mut hint in sanitize_json_schema(definition) {
+                    hint.path.push_front(name.as_str());
+                    hint.path.push_front(key);
+                    hints.push(hint);
+                }
             }
             false
         }
@@ -188,6 +245,7 @@ fn sanitize_schema_table(map: &mut serde_json::Map<String, JsonValue>, key: &str
     if should_remove {
         map.remove(key);
     }
+    hints
 }
 
 fn ensure_default_children_for_schema_types(

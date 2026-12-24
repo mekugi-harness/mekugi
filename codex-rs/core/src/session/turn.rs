@@ -393,6 +393,7 @@ pub(crate) async fn run_turn(
     else {
         return Ok(None);
     };
+    drop(user_input);
 
     // Only speculate after hooks accept the turn, using its finalized tools and permissions.
     {
@@ -420,6 +421,8 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
+    // Sampling reads history, so the original input need not stay alive across model calls.
+    drop(input);
 
     let mut last_agent_message: Option<String> = None;
     let mut work = TurnWork::new(
@@ -434,7 +437,7 @@ pub(crate) async fn run_turn(
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
     // However, we defer that drain until after sampling in two cases:
-    // 1. At the start of a turn, so the fresh turn input in `input` gets sampled first.
+    // 1. At the start of a turn, so the recorded initial input gets sampled first.
     // 2. After reset, while a continuation is pending without preemption or an instant steer.
 
     let mut next_step_context = Some(first_step_context);
@@ -1652,13 +1655,12 @@ async fn run_auto_compact(
 pub(crate) fn build_prompt(
     input: Vec<ResponseItem>,
     step_context: &StepContext,
-    base_instructions: BaseInstructions,
-    incremental_tools: bool,
+    top_level_instructions: Option<BaseInstructions>,
 ) -> Prompt {
     let turn_context = &step_context.turn;
     Prompt {
         input,
-        tools: if incremental_tools {
+        tools: if top_level_instructions.is_none() {
             // Hosted tools still require top-level Responses configuration.
             step_context
                 .tool_router
@@ -1671,14 +1673,10 @@ pub(crate) fn build_prompt(
             step_context.tool_router.model_visible_specs()
         },
         parallel_tool_calls: true,
-        base_instructions: if incremental_tools {
-            BaseInstructions {
-                text: String::new(),
-                provenance: None,
-            }
-        } else {
-            base_instructions
-        },
+        base_instructions: top_level_instructions.unwrap_or_else(|| BaseInstructions {
+            text: String::new(),
+            provenance: None,
+        }),
         output_schema: turn_context.final_output_json_schema.clone(),
         output_schema_strict: !crate::guardian::is_basic_session_source(
             &turn_context.session_source,
@@ -1715,7 +1713,6 @@ async fn run_sampling_request(
     } else {
         None
     };
-    let base_instructions = sess.get_step_prompt_base_instructions(&step_context).await;
 
     let tool_runtime = ToolCallRuntime::new(Arc::clone(&sess), Arc::clone(&step_context));
     let _code_mode_worker = sess
@@ -1723,9 +1720,7 @@ async fn run_sampling_request(
         .code_mode_service
         .start_turn_worker(&sess, Arc::clone(&step_context));
     let max_retries = turn_context.provider.info().stream_max_retries();
-    let incremental_tools = sess
-        .current_window_uses_incremental_tools(&step_context)
-        .await;
+    let top_level_instructions = sess.top_level_instructions(&step_context).await;
     let mut retry_state = ResponsesStreamRetryState::default();
     let mut initial_input = Some(input);
     let mut notify_messages = Vec::new();
@@ -1771,8 +1766,7 @@ async fn run_sampling_request(
         let mut prompt = build_prompt(
             prompt_input,
             step_context.as_ref(),
-            base_instructions.clone(),
-            incremental_tools,
+            top_level_instructions.clone(),
         );
         let responses_metadata = sess
             .responses_metadata(step_context.as_ref(), CodexResponsesRequestKind::Turn)
@@ -2187,6 +2181,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::McpStartupUpdate(_)
         | EventMsg::McpStartupComplete(_)
         | EventMsg::McpToolCallBegin(_)
+        | EventMsg::McpToolCallProgress(_)
         | EventMsg::McpToolCallEnd(_)
         | EventMsg::ElicitationAbandoned(_)
         | EventMsg::ApprovalPromptResolved { .. }

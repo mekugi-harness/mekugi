@@ -32,16 +32,16 @@ fn stored_command_display_recovers_authored_shell_text() {
         if let Some(display) = old_display {
             old["display"] = display;
         }
-        let item = super::stored_thread_item_to_api_item(&StoredThreadItem {
+        let item = super::stored_thread_item_to_api_item(StoredThreadItem {
             turn_id: "turn".into(),
             item_id: "c".into(),
             updated_at_ordinal: 0,
             created_at_ms: 0,
             started_at_ms: None,
             completed_at_ms: None,
-            item_json: serde_json::to_vec(&old).unwrap(),
-        })
-        .unwrap();
+            approval: None,
+            payload: serde_json::from_value(old.clone()).unwrap(),
+        });
         let wire = serde_json::to_value(item).unwrap();
         assert_eq!(wire["display"]["script"], script);
         assert_eq!(wire["display"]["segments"], steps);

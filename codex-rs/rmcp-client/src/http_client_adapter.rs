@@ -23,6 +23,7 @@ use codex_exec_server::HttpHeader;
 use codex_exec_server::HttpRedirectPolicy;
 use codex_exec_server::HttpRequestParams;
 use codex_exec_server::HttpResponseBodyStream;
+use codex_http_client::RetryAfter;
 use futures::StreamExt;
 use futures::stream;
 use futures::stream::BoxStream;
@@ -33,6 +34,7 @@ use http::StatusCode;
 use http::header::ACCEPT;
 use http::header::AUTHORIZATION;
 use http::header::CONTENT_TYPE;
+use http::header::RETRY_AFTER;
 use http::header::WWW_AUTHENTICATE;
 use rmcp::model::ClientJsonRpcMessage;
 use rmcp::model::ClientNotification;
@@ -122,6 +124,13 @@ pub(crate) enum StreamableHttpClientAdapterError {
     SessionExpired404,
     #[error(transparent)]
     HttpRequest(#[from] ExecServerError),
+    #[error("HTTP {status}: {body}")]
+    HttpStatus {
+        status: u16,
+        body: String,
+        retryable: bool,
+        retry_after: Option<RetryAfter>,
+    },
     #[error("invalid HTTP header: {0}")]
     Header(String),
     #[error("MCP response body exceeds {maximum_bytes} bytes")]
@@ -494,10 +503,62 @@ impl StreamableHttpClientAdapter {
             ));
         }
 
+        let is_task_poll = mcp_method.as_deref() == Some("tasks/get");
+        let task_request = is_task_poll || mcp_method.as_deref() == Some("tasks/update");
         let content_type = response_header(&response.headers, CONTENT_TYPE);
         let session_id = response_header(&response.headers, HEADER_SESSION_ID);
         if !status_is_success(response.status) {
-            let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
+            let status = response.status;
+            let is_json = content_type
+                .as_deref()
+                .is_some_and(|content_type| content_type.starts_with(JSON_MIME_TYPE));
+            let transient = matches!(status, 408 | 429 | 500 | 502 | 503 | 504);
+            let retry_after = response_header(&response.headers, RETRY_AFTER)
+                .as_deref()
+                .and_then(RetryAfter::from_header);
+            // An interrupted poll body must not erase a permanent HTTP
+            // rejection or the Retry-After hint on a transient response.
+            let body = match collect_body(&mut body_stream, maximum_response_bytes).await {
+                Ok(body) => body,
+                Err(StreamableHttpError::Client(
+                    StreamableHttpClientAdapterError::HttpRequest(_),
+                )) if is_task_poll => Vec::new(),
+                Err(error) => return Err(error),
+            };
+            // A correlated MCP error answers this poll even when the HTTP
+            // status alone would have indicated a retryable gateway failure.
+            if is_task_poll
+                && transient
+                && is_json
+                && let JsonRpcMessage::Request(request) = &message
+                && let Some(JsonRpcMessage::Error(error)) = parse_json_rpc_error(&body)
+                && error.id.as_ref().is_some_and(|id| id == &request.id)
+            {
+                return Ok(StreamableHttpPostResponse::Json(
+                    JsonRpcMessage::Error(error),
+                    session_id,
+                ));
+            }
+            if task_request {
+                if !transient
+                    && is_json
+                    && let Some(response_message) = parse_json_rpc_error(&body)
+                {
+                    return Ok(StreamableHttpPostResponse::Json(
+                        response_message,
+                        session_id,
+                    ));
+                }
+                let retryable = is_task_poll && transient;
+                return Err(StreamableHttpError::Client(
+                    StreamableHttpClientAdapterError::HttpStatus {
+                        status,
+                        body: "MCP task request failed".to_string(),
+                        retryable,
+                        retry_after: retryable.then_some(retry_after).flatten(),
+                    },
+                ));
+            }
             if !retryable_post_response_status(mcp_method.as_deref(), response.status)
                 && (content_type
                     .as_deref()
@@ -624,6 +685,11 @@ impl StreamableHttpClientAdapter {
                 ))
             }
             _ => {
+                if task_request {
+                    return Err(StreamableHttpError::UnexpectedContentType(Some(
+                        "unexpected content type for MCP task request".to_string(),
+                    )));
+                }
                 let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
                 let content_type = content_type.unwrap_or_else(|| "missing-content-type".into());
                 Err(StreamableHttpError::UnexpectedContentType(Some(format!(

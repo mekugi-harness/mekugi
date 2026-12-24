@@ -87,6 +87,46 @@ async fn thread_delete_rejects_paginated_writer_owned_by_another_process() -> Re
     Ok(())
 }
 
+fn delete_params(thread_id: &str) -> ThreadDeleteParams {
+    ThreadDeleteParams {
+        thread_id: thread_id.to_owned(),
+    }
+}
+
+async fn delete_error(app: &mut TestAppServer, params: ThreadDeleteParams) -> Result<JSONRPCError> {
+    let request = app.send_thread_delete_request(params).await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await?
+}
+
+async fn loaded_thread_ids(app: &mut TestAppServer) -> Result<Vec<String>> {
+    let loaded: ThreadLoadedListResponse = app
+        .request(|request_id| ClientRequest::ThreadLoadedList {
+            request_id,
+            params: ThreadLoadedListParams::default(),
+        })
+        .await?;
+    Ok(loaded.data)
+}
+
+#[tokio::test]
+async fn thread_delete_image_preflight_failure_preserves_loaded_thread() -> Result<()> {
+    let home = TempDir::new()?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let thread = app.start_thread(ThreadStartParams::default()).await?.thread;
+    std::fs::write(home.path().join("rollout-images"), b"not a directory")?;
+    let error = delete_error(&mut app, delete_params(&thread.id)).await?;
+    assert!(error.error.message.contains("image"));
+    assert_eq!(loaded_thread_ids(&mut app).await?, vec![thread.id]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
     let codex_home = TempDir::new()?;
@@ -103,7 +143,6 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
     let parent_thread_id = ThreadId::from_string(&parent_id)?;
     let child_thread_id = ThreadId::from_string(&child_id)?;
     let grandchild_thread_id = ThreadId::from_string(&grandchild_id)?;
-
     for (parent, child, status) in [
         (
             parent_thread_id,

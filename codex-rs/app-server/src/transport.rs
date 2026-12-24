@@ -39,6 +39,9 @@ pub(crate) use codex_app_server_transport::start_websocket_acceptor;
 pub use codex_app_server_transport::take_remote_control_disabled_env;
 pub use codex_app_server_transport::verified_local_daemon_socket;
 
+/// The first elicitation can publish both a thread status change and the input request.
+pub(crate) const MCP_INPUT_SLOTS: usize = 2;
+
 pub(crate) struct ConnectionState {
     pub(crate) origin: ConnectionOrigin,
     pub(crate) outbound_initialized: Arc<AtomicBool>,
@@ -170,21 +173,21 @@ async fn send_message_to_connection(
     }
 
     let writer = connection_state.writer.clone();
-    let optional_notification = matches!(
-        &message,
-        OutgoingMessage::AppServerNotification(envelope)
-            if matches!(
-                &envelope.notification,
-                ServerNotification::ThreadSearchPartial(_)
-            )
-    );
+    let reserved_slots = match &message {
+        OutgoingMessage::AppServerNotification(envelope) => match &envelope.notification {
+            ServerNotification::ThreadSearchPartial(_) => Some(1),
+            ServerNotification::McpToolCallProgress(_) => Some(MCP_INPUT_SLOTS),
+            _ => None,
+        },
+        _ => None,
+    };
     let queued_message = QueuedOutgoingMessage {
         message,
         write_complete_tx,
     };
-    if optional_notification {
+    if let Some(slots) = reserved_slots {
         // Keep room for required messages even if optional updates pile up.
-        if writer.capacity() <= 1 {
+        if writer.capacity() <= slots {
             return false;
         }
         if let Err(mpsc::error::TrySendError::Closed(_)) = writer.try_send(queued_message) {

@@ -483,6 +483,7 @@ web_search = true
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: None,
+            image_generation: None,
         })
     );
 }
@@ -502,6 +503,7 @@ web_search = false
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: None,
+            image_generation: None,
         })
     );
 }
@@ -520,6 +522,7 @@ fn tools_experimental_request_user_input_defaults_to_enabled() {
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: true }),
+            image_generation: None,
         })
     );
 }
@@ -539,6 +542,7 @@ enabled = false
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: false }),
+            image_generation: None,
         })
     );
 }
@@ -553,6 +557,7 @@ async fn load_config_resolves_experimental_request_user_input_enabled() -> std::
                 experimental_request_user_input: Some(ExperimentalRequestUserInput {
                     enabled: false,
                 }),
+                image_generation: None,
             }),
             ..ConfigToml::default()
         },
@@ -562,6 +567,37 @@ async fn load_config_resolves_experimental_request_user_input_enabled() -> std::
     .await?;
 
     assert!(!config.experimental_request_user_input_enabled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn load_config_resolves_image_generation_storage() -> std::io::Result<()> {
+    let home = tempdir()?;
+    for (toml_str, expected) in [
+        ("", ImageGenerationStorage::CodexHome),
+        (
+            "[tools.image_generation]",
+            ImageGenerationStorage::CodexHome,
+        ),
+        (
+            r#"tools.image_generation.storage = "codex_home""#,
+            ImageGenerationStorage::CodexHome,
+        ),
+        (
+            r#"tools.image_generation.storage = "workspace""#,
+            ImageGenerationStorage::Workspace,
+        ),
+    ] {
+        let cfg: ConfigToml = toml::from_str(toml_str).expect("valid toml");
+        let config = Config::load_from_base_config_with_overrides(
+            cfg,
+            ConfigOverrides::default(),
+            home.abs(),
+        )
+        .await?;
+
+        assert_eq!(config.image_generation_storage, expected, "{toml_str}");
+    }
     Ok(())
 }
 
@@ -5130,6 +5166,31 @@ async fn log_dir_routes_logs_without_moving_state() -> std::io::Result<()> {
             Some(diagnostics.as_path())
         ),
     );
+    let state = config.sqlite.state_db_path();
+    let db_dir = home.path().join("missing");
+    let name = state.file_name().unwrap();
+    #[cfg(unix)]
+    let alias = TempDir::new()?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.path(), alias.path().join("home"))?;
+    for path in [
+        db_dir.join(name),
+        db_dir.join(name).with_extension("sqlite-wal"),
+        #[cfg(unix)]
+        alias.path().join("home/missing").join(name),
+    ] {
+        std::fs::write(
+            home.path().join(CONFIG_TOML_FILE),
+            format!("sqlite_home = {db_dir:?}\nlog_dir = {path:?}\n"),
+        )?;
+        let error = ConfigBuilder::without_managed_config_for_tests()
+            .codex_home(home.path().to_path_buf())
+            .fallback_cwd(Some(home.path().to_path_buf()))
+            .build()
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
     Ok(())
 }
 

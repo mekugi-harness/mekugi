@@ -229,6 +229,9 @@ pub enum Feature {
     LocalThreadStoreCompression,
     /// Removed compatibility flag; local_thread_store_compression controls all rollout files.
     LocalThreadStoreSharedCompression,
+    /// Gate new blob writes until the app and TUI have adopted the shared history reader.
+    /// Reading existing references must work even when this is disabled.
+    RolloutImageBlobs,
     /// Migrate legacy local rollout files to paginated history in the background.
     BackgroundPaginatedRolloutMigration,
     /// Enroll paginated local threads in canonical realtime frame history.
@@ -286,6 +289,8 @@ pub enum Feature {
     Mcp20260728,
     /// Honor ordinary MCP server tool-list notifications within a turn.
     McpToolListChanged,
+    /// Preserve content blocks alongside structured JSON in direct MCP tool outputs.
+    McpDirectCallMixedOutput,
     /// Discover and share eligible local stdio connections across chats.
     McpConnectionSharing,
     /// Use the app server's fixed launch directories for shared REPL servers.
@@ -1512,6 +1517,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::RolloutImageBlobs,
+        key: "rollout_image_blobs",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::BackgroundPaginatedRolloutMigration,
         key: "background_paginated_rollout_migration",
         stage: Stage::UnderDevelopment,
@@ -1768,6 +1779,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::McpDirectCallMixedOutput,
+        key: "mcp_direct_call_mixed_output",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::McpConnectionSharing,
         key: "mcp_connection_sharing",
         stage: Stage::Stable,
@@ -1896,8 +1913,8 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::IncrementalExecTools,
         key: "incremental_exec_tools",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
+        stage: Stage::Stable,
+        default_enabled: true,
     },
     FeatureSpec {
         id: Feature::NonPrefixedMcpToolNames,

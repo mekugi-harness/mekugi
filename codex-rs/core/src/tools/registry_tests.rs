@@ -614,6 +614,7 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
         },
         result: Box::new(PostToolUseFeedbackOutput {
             original: Box::new(crate::tools::context::McpToolOutput {
+                output_mode: Default::default(),
                 result: codex_protocol::mcp::CallToolResult {
                     content: Vec::new(),
                     structured_content: None,
@@ -660,6 +661,7 @@ fn mcp_audio_producer_limit_is_transient_until_history_admission(file_backed_too
             arguments: "{}".into(),
         },
         result: Box::new(crate::tools::context::McpToolOutput {
+            output_mode: Default::default(),
             result: codex_protocol::mcp::CallToolResult {
                 content: vec![serde_json::json!({
                     "type": "audio",
@@ -754,8 +756,11 @@ fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool)
         "openai/resource_access": { "resources": [] },
         "provider/custom": { "items": [1, null, { "value": true }] },
     });
+    let mut live_metadata = metadata.clone();
+    live_metadata["mcp/www_authenticate"] = serde_json::json!(["Bearer challenge"]);
     let result = PostToolUseFeedbackOutput {
         original: Box::new(crate::tools::context::McpToolOutput {
+            output_mode: Default::default(),
             result: codex_protocol::mcp::CallToolResult {
                 content: vec![serde_json::json!({
                     "type": "text",
@@ -763,7 +768,7 @@ fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool)
                 })],
                 structured_content: None,
                 is_error: Some(tool_error),
-                meta: Some(metadata.clone()),
+                meta: Some(live_metadata.clone()),
             },
             tool_input: serde_json::json!({ "query": "rewritten query" }),
             result_metadata_capture_allowed: true,
@@ -784,6 +789,13 @@ fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool)
     assert_eq!(
         result.tool_result_metadata(),
         ToolResultMetadata::new(&metadata)
+    );
+    assert_eq!(
+        result.original.code_mode_result(&payload),
+        CodeModeToolResult::McpCallToolResult(serde_json::json!({
+            "content": [{"type": "text", "text": "original result"}],
+            "isError": tool_error,
+        }))
     );
     assert_eq!(
         result.code_mode_result(&payload),

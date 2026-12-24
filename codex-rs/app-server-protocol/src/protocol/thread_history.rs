@@ -76,6 +76,7 @@ use codex_rollout::CompactedItem;
 use codex_rollout::RolloutItem;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -1180,7 +1181,7 @@ impl ThreadHistoryBuilder {
             status: String::new(),
             revised_prompt: None,
             image: GeneratedImageRef::Inline {
-                result: String::new(),
+                result: Arc::default(),
             },
             transparent_background: None,
             failure: None,
@@ -2915,7 +2916,7 @@ mod tests {
                         status: "completed".to_string(),
                         revised_prompt: Some("A blue square".to_string()),
                         image: GeneratedImageRef::Inline {
-                            result: "cG5n".to_string(),
+                            result: "cG5n".into(),
                         },
                         transparent_background: Some(true),
                         failure: None,
@@ -2957,7 +2958,7 @@ mod tests {
                 status: "completed".to_string(),
                 revised_prompt: Some("A blue square".to_string()),
                 image: GeneratedImageRef::Inline {
-                    result: "cG5n".to_string(),
+                    result: "cG5n".into(),
                 },
                 transparent_background: Some(true),
                 failure: None,

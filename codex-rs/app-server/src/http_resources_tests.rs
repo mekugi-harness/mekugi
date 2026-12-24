@@ -461,6 +461,7 @@ async fn handle_attachment_image_requires_admitted_workspace_when_thread_is_empt
                 cwd: Some(stored_workspace.clone()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -740,7 +741,7 @@ fn finds_published_user_and_generated_and_tool_images() {
                 spilled_path: None,
                 content: vec![UserInput::Image {
                     image: ImageReference::Inline {
-                        url: user_url.clone(),
+                        url: user_url.clone().into(),
                     },
                     detail: None,
                 }],
@@ -749,7 +750,9 @@ fn finds_published_user_and_generated_and_tool_images() {
                 id: "gen-1".to_string(),
                 status: "completed".to_string(),
                 revised_prompt: None,
-                image: GeneratedImageRef::Inline { result: gen_b64 },
+                image: GeneratedImageRef::Inline {
+                    result: gen_b64.into(),
+                },
                 transparent_background: None,
                 failure: None,
                 saved_path: None,

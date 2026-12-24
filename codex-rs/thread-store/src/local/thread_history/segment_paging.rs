@@ -3,6 +3,7 @@ use sqlx::FromRow;
 use sqlx::QueryBuilder;
 use sqlx::Row;
 use sqlx::Sqlite;
+use sqlx::sqlite::SqliteRow;
 
 use super::super::rollout_lineage::LineageWalk;
 use super::super::rollout_lineage::RolloutLineageSegment;
@@ -305,24 +306,26 @@ LEFT JOIN thread_items AS final_agent
         if read_revision && let Some(row) = segment_rows.first() {
             items_revision = row.try_get("items_revision")?;
         }
-        rows.extend(
-            segment_rows
-                .into_iter()
-                .map(|row| {
-                    let summary_items = if matches!(items_view, StoredTurnItemsView::Summary) {
-                        StoredSummaryColumns::from_row(&row)?.into_stored_items()?
-                    } else {
-                        Vec::new()
-                    };
-                    let mut turn = stored_turn_row(row)?;
-                    turn.summary_items = summary_items;
-                    Ok(turn)
-                })
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
-        );
+        rows.extend(segment_rows);
     }
+    let page = finish_page(
+        requested_thread_id,
+        CursorScope::Turns,
+        rows,
+        page_size,
+        |row| {
+            let summary_items = if matches!(items_view, StoredTurnItemsView::Summary) {
+                StoredSummaryColumns::from_row(&row)?.into_stored_items()?
+            } else {
+                Vec::new()
+            };
+            let mut turn = stored_turn_row(row)?;
+            turn.summary_items = summary_items;
+            Ok(turn)
+        },
+    )?;
     Ok((
-        finish_page(requested_thread_id, CursorScope::Turns, rows, page_size)?,
+        page,
         items_revision.filter(|_| lineage.leaf_covers_history()),
     ))
 }
@@ -495,10 +498,7 @@ SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, sta
                 .build()
                 .fetch_all(pool)
                 .await
-                .map_err(thread_history_error)?
-                .into_iter()
-                .map(stored_thread_item_row)
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
+                .map_err(thread_history_error)?,
         );
     }
     finish_page(
@@ -506,6 +506,7 @@ SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, sta
         CursorScope::ItemsByCreatedAtOrdinal,
         rows,
         params.page_size,
+        stored_thread_item_row,
     )
 }
 
@@ -554,10 +555,7 @@ SELECT turn_id, item_id, updated_at_ordinal AS rollout_ordinal, updated_at_ordin
                 .build()
                 .fetch_all(pool)
                 .await
-                .map_err(thread_history_error)?
-                .into_iter()
-                .map(stored_thread_item_row)
-                .collect::<ThreadStoreResult<Vec<_>>>()?,
+                .map_err(thread_history_error)?,
         );
     }
     finish_page(
@@ -565,6 +563,7 @@ SELECT turn_id, item_id, updated_at_ordinal AS rollout_ordinal, updated_at_ordin
         CursorScope::ItemsByUpdatedAtOrdinal,
         rows,
         params.page_size,
+        stored_thread_item_row,
     )
 }
 
@@ -636,11 +635,17 @@ fn remaining_limit(page_size: usize, row_count: usize) -> ThreadStoreResult<i64>
 fn finish_page<T: HasPosition>(
     requested_thread_id: ThreadId,
     scope: CursorScope,
-    mut rows: Vec<T>,
+    mut rows: Vec<SqliteRow>,
     page_size: usize,
+    decode: impl Fn(SqliteRow) -> ThreadStoreResult<T>,
 ) -> ThreadStoreResult<SegmentPage<T>> {
     let has_more = rows.len() > page_size;
+    // A lookahead payload can use a newer schema than the requested page.
     rows.truncate(page_size);
+    let rows = rows
+        .into_iter()
+        .map(decode)
+        .collect::<ThreadStoreResult<Vec<_>>>()?;
     let backwards_cursor = rows
         .first()
         .map(|row| {

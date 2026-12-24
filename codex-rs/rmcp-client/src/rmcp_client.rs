@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use crate::AuthProviderResolver;
 use crate::local_stdio_transport::DiscoveryOutcome;
+use crate::tool_task::ToolResponse;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
@@ -361,15 +362,58 @@ where
     }
 }
 
+/// A caller deadline spans the whole operation. A server request timeout applies
+/// separately to the initial call and each follow-up request for an accepted task.
+#[derive(Clone, Copy, Debug)]
+pub enum ToolCallTimeout {
+    Overall(Option<Duration>),
+    PerRequest {
+        initial: Duration,
+        follow_up: Duration,
+    },
+}
+
+impl From<Option<Duration>> for ToolCallTimeout {
+    fn from(timeout: Option<Duration>) -> Self {
+        Self::Overall(timeout)
+    }
+}
+
+/// The caller awaits each update before the next task request or final result.
+pub type TaskProgress<'a> = dyn Fn(String) -> BoxFuture<'a, ()> + Send + Sync + 'a;
+
+/// Per-invocation settings, including on connections shared by multiple chats.
+pub struct ToolCallOptions<'a> {
+    pub timeout: ToolCallTimeout,
+    pub on_progress: Option<&'a TaskProgress<'a>>,
+}
+
+impl From<ToolCallTimeout> for ToolCallOptions<'_> {
+    fn from(timeout: ToolCallTimeout) -> Self {
+        Self {
+            timeout,
+            on_progress: None,
+        }
+    }
+}
+
+impl From<Option<Duration>> for ToolCallOptions<'_> {
+    fn from(timeout: Option<Duration>) -> Self {
+        ToolCallTimeout::from(timeout).into()
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ClientOperationError {
     #[error(transparent)]
     Service(#[from] rmcp::service::ServiceError),
+    #[error("MCP task request failed with code {0:?}")]
+    Task(crate::service_error::TaskError),
     #[error("timed out awaiting {label} after {duration:.0?}")]
     Timeout { label: String, duration: Duration },
 }
 
-fn remaining_operation_timeout(
+pub(crate) fn remaining_operation_timeout(
     label: &str,
     timeout: Option<Duration>,
     deadline: Option<Instant>,
@@ -483,6 +527,7 @@ pub struct RmcpClient {
     // Drop our interest in retrying before the SDK transport uses its ordinary shutdown grace.
     stdio_process: Option<StdioProcessSlot>,
     state: Mutex<ClientState>,
+    task_shutdown: CancellationToken,
     transport_recipe: TransportRecipe,
     protocol_mode: McpProtocolMode,
     requires_read_only_tools: bool,
@@ -582,6 +627,7 @@ impl RmcpClient {
             .map_err(io::Error::other)?;
 
         Ok(Self {
+            task_shutdown: CancellationToken::new(),
             state: Mutex::new(ClientState::Connecting {
                 transport: Some(transport),
             }),
@@ -658,6 +704,7 @@ impl RmcpClient {
         };
 
         Ok(Self {
+            task_shutdown: CancellationToken::new(),
             state: Mutex::new(ClientState::Connecting {
                 transport: Some(transport),
             }),
@@ -766,6 +813,7 @@ impl RmcpClient {
         };
         let transport = Self::create_pending_transport(&transport_recipe).await?;
         Ok(Self {
+            task_shutdown: CancellationToken::new(),
             state: Mutex::new(ClientState::Connecting {
                 transport: Some(transport),
             }),
@@ -1115,7 +1163,8 @@ impl RmcpClient {
                 "resources/read",
                 timeout,
                 pause_state.clone(),
-                move |service| {
+                move |session| {
+                    let service = Arc::clone(&session.service);
                     let params = params.clone();
                     let input_service = service
                         .service()
@@ -1157,12 +1206,13 @@ impl RmcpClient {
     where
         F: Fn(&rmcp::model::ServerCapabilities) -> Result<Option<Value>> + Send + Sync,
     {
-        self.call_tool_inner(
+        self.call_tool_with_admission(
             name,
             arguments,
             meta_for_session,
-            timeout,
+            ToolCallTimeout::from(timeout),
             /*send_elicitation*/ None,
+            || Ok(()),
         )
         .await
     }
@@ -1180,23 +1230,27 @@ impl RmcpClient {
     where
         F: Fn(&rmcp::model::ServerCapabilities) -> Result<Option<Value>> + Send + Sync,
     {
-        self.call_tool_inner(
+        self.call_tool_with_admission(
             name,
             arguments,
             meta_for_session,
-            timeout,
+            ToolCallTimeout::from(timeout),
             Some(send_elicitation),
+            || Ok(()),
         )
         .await
     }
 
-    async fn call_tool_inner<F>(
+    /// Calls a tool with explicit admission control and per-request or overall timeout policy.
+    /// Admission is dropped as soon as the server accepts an asynchronous task.
+    pub async fn call_tool_with_admission<'a, F>(
         &self,
         name: String,
         arguments: Option<Value>,
         meta_for_session: F,
-        timeout: Option<Duration>,
+        options: impl Into<ToolCallOptions<'a>>,
         send_elicitation: Option<Arc<SendElicitation>>,
+        admit: impl Fn() -> Result<()> + Send + Sync,
     ) -> Result<CallToolResult>
     where
         F: Fn(&rmcp::model::ServerCapabilities) -> Result<Option<Value>> + Send + Sync,
@@ -1235,18 +1289,31 @@ impl RmcpClient {
         rmcp_params.arguments = arguments;
         let requested_modern = self.protocol_mode != McpProtocolMode::Legacy;
         let meta_for_session = &meta_for_session;
+        // Recovery can repeat admission, but no attempt may follow task acceptance.
+        let admit = &StdMutex::new(Some(admit));
         let pause_state = if send_elicitation.is_some() {
             ElicitationPauseState::new()
         } else {
             self.elicitation_pause_state.clone()
         };
-        match self
+        let ToolCallOptions {
+            timeout,
+            on_progress,
+        } = options.into();
+        let (initial_timeout, follow_up_timeout) = match timeout {
+            ToolCallTimeout::Overall(duration) => (duration, None),
+            ToolCallTimeout::PerRequest { initial, follow_up } => (Some(initial), Some(follow_up)),
+        };
+        let shutdown = &self.task_shutdown;
+        let result = match self
             .run_service_operation_with_pause_state(
                 "tools/call",
-                timeout,
+                initial_timeout,
                 pause_state.clone(),
-                move |service| {
-                    let mut rmcp_params = rmcp_params.clone();
+                move |session| {
+                    let service = Arc::clone(&session.service);
+                    let oauth = session.oauth.clone();
+                    let rmcp_params = rmcp_params.clone();
                     let send_elicitation = send_elicitation.clone();
                     let pause_state = pause_state.clone();
                     async move {
@@ -1277,17 +1344,38 @@ impl RmcpClient {
                             && service.peer().peer_info().is_some_and(|info| {
                                 info.protocol_version == ProtocolVersion::V_2026_07_28
                             });
+                        let mut request = rmcp::model::CallToolRequest::new(rmcp_params);
+                        let task_meta = if modern_session { meta.clone() } else { None };
+                        {
+                            let admission = admit.lock().unwrap_or_else(PoisonError::into_inner);
+                            let check =
+                                admission.as_ref().ok_or(ServiceError::UnexpectedResponse)?;
+                            if let Err(error) = check() {
+                                return Ok(Err(error));
+                            }
+                        }
                         if modern_session {
-                            rmcp_params.meta = meta;
+                            request.params.meta = meta;
                             let input_service = send_elicitation
                                 .map(|sender| service.service().for_request(sender, pause_state));
-                            return crate::request_input::call_tool(
-                                &service,
-                                input_service.as_ref().unwrap_or_else(|| service.service()),
-                                rmcp_params,
-                            )
-                            .await
-                            .map(Ok);
+                            let inputs = input_service.unwrap_or_else(|| service.service().clone());
+                            let response =
+                                crate::tool_task::call(service, inputs, request, task_meta, oauth)
+                                    .await?;
+                            if matches!(&response, ToolResponse::Pending(_)) {
+                                admit.lock().unwrap_or_else(PoisonError::into_inner).take();
+                            }
+                            // Keep explicit deadlines on the existing pause-aware timer. Poll
+                            // failures are final tool errors, never retryable session errors.
+                            return match (follow_up_timeout, response) {
+                                (None, ToolResponse::Pending(task)) => {
+                                    Ok(task
+                                        .finish(/*timeout*/ None, shutdown, on_progress)
+                                        .await
+                                        .map(ToolResponse::Complete))
+                                }
+                                (_, response) => Ok(Ok(response)),
+                            };
                         }
                         if send_elicitation.is_some() {
                             return Err(ServiceError::McpError(rmcp::ErrorData::invalid_request(
@@ -1300,13 +1388,13 @@ impl RmcpClient {
                         let result = RequestCancellation::OnDrop
                             .send(
                                 service.peer(),
-                                ClientRequest::CallToolRequest(rmcp::model::CallToolRequest::new(
-                                    rmcp_params,
-                                )),
+                                ClientRequest::CallToolRequest(request),
                                 options,
                             )
                             .await?;
-                        crate::request_input::complete_tool_result(result).map(Ok)
+                        crate::request_input::complete_tool_result(result)
+                            .map(ToolResponse::Complete)
+                            .map(Ok)
                     }
                     .boxed()
                 },
@@ -1314,10 +1402,19 @@ impl RmcpClient {
             .await
         {
             Ok(Ok(result)) => {
+                let result = match result {
+                    ToolResponse::Complete(result) => Ok(result),
+                    ToolResponse::Pending(task) => {
+                        task.finish(follow_up_timeout, shutdown, on_progress).await
+                    }
+                };
                 self.persist_oauth_tokens().await;
-                Ok(result)
+                result
             }
-            Ok(Err(error)) => Err(error),
+            Ok(Err(error)) | Err(error) => Err(error),
+        };
+        match result {
+            Ok(result) => Ok(result),
             Err(error) => {
                 let Some(ClientOperationError::Service(ServiceError::TransportSend(transport))) =
                     error.downcast_ref()
@@ -1510,6 +1607,8 @@ impl RmcpClient {
     }
 
     async fn shutdown_for(&self, reason: StdioTermination) -> io::Result<()> {
+        // Accepted tasks can still hold an earlier generation after session recovery.
+        self.task_shutdown.cancel();
         let previous_state = {
             let mut guard = self.state.lock().await;
             std::mem::replace(&mut *guard, ClientState::Closed)
@@ -2004,7 +2103,7 @@ impl RmcpClient {
             label,
             timeout,
             self.elicitation_pause_state.clone(),
-            operation,
+            |session| operation(Arc::clone(&session.service)),
         )
         .await
     }
@@ -2017,7 +2116,7 @@ impl RmcpClient {
         operation: F,
     ) -> Result<T>
     where
-        F: Fn(Arc<RunningService<RoleClient, ElicitationClientService>>) -> Fut,
+        F: Fn(&ReadySession) -> Fut,
         Fut: std::future::Future<Output = std::result::Result<T, rmcp::service::ServiceError>>,
     {
         let mut session = self.current_session().await?;
@@ -2058,11 +2157,10 @@ impl RmcpClient {
         };
 
         match Self::run_service_operation_with_transient_retries(
-            Arc::clone(&session.service),
             label,
             operation_timeout,
             pause_state.clone(),
-            &operation,
+            &|| operation(&session),
         )
         .await
         {
@@ -2080,11 +2178,10 @@ impl RmcpClient {
                 session.ensure_active()?;
                 recovered.ensure_active()?;
                 Self::run_service_operation_with_transient_retries(
-                    Arc::clone(&recovered.service),
                     label,
                     timeout,
                     pause_state,
-                    &operation,
+                    &|| operation(&recovered),
                 )
                 .await
                 .map_err(Into::into)
@@ -2094,14 +2191,13 @@ impl RmcpClient {
     }
 
     async fn run_service_operation_with_transient_retries<T, F, Fut>(
-        service: Arc<RunningService<RoleClient, ElicitationClientService>>,
         label: &str,
         timeout: Option<Duration>,
         pause_state: ElicitationPauseState,
         operation: &F,
     ) -> std::result::Result<T, ClientOperationError>
     where
-        F: Fn(Arc<RunningService<RoleClient, ElicitationClientService>>) -> Fut,
+        F: Fn() -> Fut,
         Fut: std::future::Future<Output = std::result::Result<T, rmcp::service::ServiceError>>,
     {
         let retry_deadline = timeout.map(|duration| Instant::now() + duration);
@@ -2114,7 +2210,6 @@ impl RmcpClient {
         {
             let attempt_timeout = remaining_operation_timeout(label, timeout, retry_deadline)?;
             match Self::run_service_operation_once(
-                Arc::clone(&service),
                 label,
                 attempt_timeout,
                 pause_state.clone(),
@@ -2150,27 +2245,24 @@ impl RmcpClient {
     }
 
     async fn run_service_operation_once<T, F, Fut>(
-        service: Arc<RunningService<RoleClient, ElicitationClientService>>,
         label: &str,
         timeout: Option<Duration>,
         pause_state: ElicitationPauseState,
         operation: &F,
     ) -> std::result::Result<T, ClientOperationError>
     where
-        F: Fn(Arc<RunningService<RoleClient, ElicitationClientService>>) -> Fut,
+        F: Fn() -> Fut,
         Fut: std::future::Future<Output = std::result::Result<T, rmcp::service::ServiceError>>,
     {
         match timeout {
-            Some(duration) => {
-                active_time_timeout(duration, pause_state.subscribe(), operation(service))
-                    .await
-                    .map_err(|_| ClientOperationError::Timeout {
-                        label: label.to_string(),
-                        duration,
-                    })?
-                    .map_err(ClientOperationError::from)
-            }
-            None => operation(service).await.map_err(ClientOperationError::from),
+            Some(duration) => active_time_timeout(duration, pause_state.subscribe(), operation())
+                .await
+                .map_err(|_| ClientOperationError::Timeout {
+                    label: label.to_string(),
+                    duration,
+                })?
+                .map_err(ClientOperationError::from),
+            None => operation().await.map_err(ClientOperationError::from),
         }
     }
 

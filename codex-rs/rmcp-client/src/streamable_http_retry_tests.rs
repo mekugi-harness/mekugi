@@ -55,6 +55,12 @@ fn streamable_http_retry_classifies_transport_and_auth_errors() {
             ),
         )),
         StreamableHttpError::UnexpectedServerResponse("HTTP 502: upstream failure".into()),
+        StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpStatus {
+            status: 502,
+            retryable: true,
+            retry_after: None,
+            body: "upstream failure".to_string(),
+        }),
         StreamableHttpError::UnexpectedServerResponse("HTTP 400: bad request".into()),
         StreamableHttpError::Client(StreamableHttpClientAdapterError::Auth(
             codex_api::AuthError::Transient("credential refresh unavailable".to_string()),
@@ -70,7 +76,7 @@ fn streamable_http_retry_classifies_transport_and_auth_errors() {
     assert_eq!(
         errors.map(|error| RmcpClient::is_retryable_streamable_http_error(&error)),
         [
-            false, true, true, true, false, true, false, true, false, false
+            false, true, true, true, false, true, true, false, true, false, false
         ],
     );
 }

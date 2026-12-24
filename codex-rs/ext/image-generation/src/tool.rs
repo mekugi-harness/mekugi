@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -14,6 +15,7 @@ use codex_attachment_store::UploadRequest;
 use codex_attachment_store::UploadResult;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::LOCAL_FS;
+use codex_extension_api::ConversationHistory;
 use codex_extension_api::ExtensionTurnItem;
 use codex_extension_api::FunctionCallError;
 use codex_extension_api::ToolCall;
@@ -175,8 +177,7 @@ impl ImageGenerationTool {
         let PreparedImageRequest {
             request,
             input_images,
-        } = request_for_call_args(&args, call.conversation_history.items(), &call.environments)
-            .await?;
+        } = request_for_call_args(&args, call.conversation_history, &call.environments).await?;
         call.turn_item_emitter
             .emit_started(extension_turn_item(
                 ImageGenerationItem {
@@ -184,7 +185,7 @@ impl ImageGenerationTool {
                     status: "in_progress".to_string(),
                     revised_prompt: None,
                     image: GeneratedImageRef::Inline {
-                        result: String::new(),
+                        result: Arc::default(),
                     },
                     transparent_background: None,
                     failure: None,
@@ -245,7 +246,7 @@ impl ImageGenerationTool {
                     status: "failed".to_string(),
                     revised_prompt: Some(args.prompt),
                     image: GeneratedImageRef::Inline {
-                        result: String::new(),
+                        result: Arc::default(),
                     },
                     transparent_background: None,
                     failure,
@@ -261,6 +262,7 @@ impl ImageGenerationTool {
                 return Err(FunctionCallError::RespondToModel(message));
             }
         };
+        let result = Arc::<str>::from(result);
         // TODO(anp): Migrate image tool path arguments and saved-path events to PathUri so image
         // operations can use the primary environment even when its paths are foreign to the host.
         let saved_path = save_image_generation_result(
@@ -275,7 +277,8 @@ impl ImageGenerationTool {
         .await;
         // The UI item retains its attachment-store reference, while the model-facing output keeps
         // the original image so Core can prepare and upload it separately.
-        let image = match BASE64_STANDARD.decode(result.trim().as_bytes()) {
+        let encoded = result.trim();
+        let image = match BASE64_STANDARD.decode(encoded) {
             Ok(data) => {
                 let request = UploadRequest {
                     thread_id: self.thread_id.clone(),
@@ -288,8 +291,13 @@ impl ImageGenerationTool {
                 };
                 match call.attachment_store.upload(request).await {
                     Ok(UploadResult::File { file_id }) => GeneratedImageRef::File { file_id },
-                    Ok(UploadResult::Inline { bytes }) => GeneratedImageRef::Inline {
-                        result: BASE64_STANDARD.encode(bytes),
+                    Ok(UploadResult::Inline { .. }) => GeneratedImageRef::Inline {
+                        // Inline uploads return the original bytes. Preserve the normalized base64.
+                        result: if encoded.len() == result.len() {
+                            Arc::clone(&result)
+                        } else {
+                            Arc::from(encoded)
+                        },
                     },
                     Err(error) => {
                         tracing::warn!(
@@ -297,7 +305,7 @@ impl ImageGenerationTool {
                             "failed to upload generated image"
                         );
                         GeneratedImageRef::Inline {
-                            result: result.clone(),
+                            result: Arc::clone(&result),
                         }
                     }
                 }
@@ -305,7 +313,7 @@ impl ImageGenerationTool {
             Err(error) => {
                 tracing::warn!("failed to decode generated image for upload: {error}");
                 GeneratedImageRef::Inline {
-                    result: result.clone(),
+                    result: Arc::clone(&result),
                 }
             }
         };
@@ -512,7 +520,7 @@ struct LoadedInputImage {
 
 async fn request_for_call_args(
     args: &ImagegenArgs,
-    history: &[ResponseItem],
+    history: ConversationHistory,
     environments: &[ToolEnvironment<'_>],
 ) -> Result<PreparedImageRequest, FunctionCallError> {
     let background = if args.transparent_background {
@@ -543,6 +551,8 @@ async fn request_for_call_args(
             });
         }
         (false, None) => {
+            // Don't pin the snapshot while reading files from the executor.
+            drop(history);
             let Some(environment) = environments
                 .iter()
                 .find(|environment| environment.cwd.to_abs_path().is_ok())
@@ -567,7 +577,7 @@ async fn request_for_call_args(
             }
             // Pathless images have no stable reference, so this bounded window may include newer
             // unrelated images. This remains best-effort until the harness provides stable refs.
-            recent_images(history, count)?
+            recent_images(history.items(), count)?
         }
         (false, Some(_)) => {
             return Err(FunctionCallError::RespondToModel(
@@ -615,7 +625,7 @@ fn recent_images(
             }
             ResponseItem::ImageGenerationCall { result, .. } if !result.is_empty() => {
                 image_references.push(ImageReference::Inline {
-                    image_url: format!("data:image/png;base64,{result}"),
+                    image_url: Arc::from(format!("data:image/png;base64,{result}")),
                 });
             }
             ResponseItem::AdditionalTools { .. }
@@ -692,7 +702,7 @@ async fn load_input_image(
     )?;
     Ok(LoadedInputImage {
         image: ImageReference::Inline {
-            image_url: image.into_data_url(),
+            image_url: Arc::from(image.into_data_url()),
         },
         identity: ImageGenerationInputImage {
             path: path.clone(),
@@ -759,7 +769,7 @@ fn imagegen_tool_spec(gif_enabled: bool) -> ToolSpec {
 }
 
 struct GeneratedImageOutput {
-    result: String,
+    result: Arc<str>,
     output_hint: Option<String>,
 }
 
@@ -797,11 +807,11 @@ impl ToolOutput for GeneratedImageOutput {
     fn to_response_item(&self, call_id: &str, _payload: &ToolPayload) -> ResponseInputItem {
         let mut content = vec![FunctionCallOutputContentItem::InputImage {
             image: ImageReference::Inline {
-                image_url: format!(
+                image_url: Arc::from(format!(
                     "data:{};base64,{}",
                     GeneratedImageFormat::from_base64(&self.result).mime_type(),
                     self.result
-                ),
+                )),
             },
             detail: Some(DEFAULT_IMAGE_DETAIL),
         }];

@@ -25,6 +25,7 @@ use codex_tools::DiscoverableTool;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -261,19 +262,18 @@ impl ToolRouter {
     #[instrument(level = "trace", skip_all, err)]
     pub fn build_tool_call(
         &self,
-        mut item: ResponseItem,
+        item: &ResponseItem,
     ) -> Result<Option<ToolCall>, FunctionCallError> {
         match item {
             ResponseItem::FunctionCall {
-                ref name,
-                ref namespace,
-                ref mut arguments,
-                ref call_id,
-                ref mut encrypted_function_args,
+                name,
+                namespace,
+                arguments,
+                call_id,
+                encrypted_function_args,
                 ..
             } => {
-                let mut tool_name =
-                    ToolName::new(namespace.clone(), name.clone()).with_default_namespace();
+                let mut tool_name = ToolName::new(namespace.clone(), name).with_default_namespace();
                 // Older conversations can still reference the default namespace.
                 if tool_name.is_default_namespace()
                     && let Some(namespace) = request_tool_namespace(name)
@@ -292,18 +292,14 @@ impl ToolRouter {
                     .registry
                     .registered_tool(&tool_name)
                     .is_some_and(|tool| tool.native_review == NativeReview::Required);
-                let (arguments, encrypted_function_args) = if retain_native_call {
-                    (arguments.clone(), encrypted_function_args.clone())
-                } else {
-                    (std::mem::take(arguments), encrypted_function_args.take())
-                };
-                let call_id = call_id.clone();
                 Ok(Some(ToolCall {
                     tool_name,
-                    call_id,
-                    payload: ToolPayload::Function { arguments },
-                    encrypted_function_args,
-                    native_call: retain_native_call.then(|| Arc::new(item)),
+                    call_id: call_id.clone(),
+                    payload: ToolPayload::Function {
+                        arguments: arguments.clone(),
+                    },
+                    encrypted_function_args: encrypted_function_args.clone(),
+                    native_call: retain_native_call.then(|| Arc::new(item.clone())),
                 }))
             }
             ResponseItem::ToolSearchCall {
@@ -312,15 +308,14 @@ impl ToolRouter {
                 arguments,
                 ..
             } if execution == "client" => {
-                let arguments: SearchToolCallParams =
-                    serde_json::from_value(arguments).map_err(|err| {
-                        FunctionCallError::RespondToModel(format!(
-                            "failed to parse tool_search arguments: {err}"
-                        ))
-                    })?;
+                let arguments = SearchToolCallParams::deserialize(arguments).map_err(|err| {
+                    FunctionCallError::RespondToModel(format!(
+                        "failed to parse tool_search arguments: {err}"
+                    ))
+                })?;
                 Ok(Some(ToolCall {
                     tool_name: ToolName::plain("tool_search"),
-                    call_id,
+                    call_id: call_id.clone(),
                     payload: ToolPayload::ToolSearch { arguments },
                     encrypted_function_args: None,
                     native_call: None,
@@ -334,9 +329,11 @@ impl ToolRouter {
                 call_id,
                 ..
             } => Ok(Some(ToolCall {
-                tool_name: ToolName::new(namespace, name).with_default_namespace(),
-                call_id,
-                payload: ToolPayload::Custom { input },
+                tool_name: ToolName::new(namespace.clone(), name).with_default_namespace(),
+                call_id: call_id.clone(),
+                payload: ToolPayload::Custom {
+                    input: input.clone(),
+                },
                 encrypted_function_args: None,
                 native_call: None,
             })),

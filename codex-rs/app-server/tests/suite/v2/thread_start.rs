@@ -433,6 +433,7 @@ tui.notifications = false
             params: codex_app_server_protocol::ConfigReadParams {
                 thread_id: Some(first.thread.id.clone()),
                 include_layers: true,
+                exclude_origins: None,
                 cwd: None,
             },
         })

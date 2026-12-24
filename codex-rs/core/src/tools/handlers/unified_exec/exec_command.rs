@@ -195,13 +195,13 @@ impl ExecCommandHandler {
         )
         .await;
         // Preparation can be cancelled. Reserve a process only once it is done.
-        let process_id = manager.allocate_process_id().await;
+        let reservation = manager.reserve_process_id().await;
         let hook_command = prepared.hook_command.clone();
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
         let request = ExecCommandRequest {
             prepared,
-            process_id,
+            reservation,
         };
         let result = match request.prepared.completion_timeout {
             Some(timeout) => {

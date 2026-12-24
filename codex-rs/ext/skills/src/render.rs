@@ -48,6 +48,7 @@ pub(crate) struct SkillCatalogRenderPolicy {
     pub(crate) layout: SkillCatalogLayout,
     style: SkillCatalogRenderStyle,
     pathless_host_skills: bool,
+    pub(crate) omit_package_paths: bool,
     omit_descriptions: bool,
 }
 
@@ -56,18 +57,21 @@ impl SkillCatalogRenderPolicy {
         layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::CoreCompatible,
         pathless_host_skills: false,
+        omit_package_paths: false,
         omit_descriptions: false,
     };
     pub(crate) const EXTENSION_COMPATIBLE: Self = Self {
         layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::ExtensionCompatible,
         pathless_host_skills: false,
+        omit_package_paths: false,
         omit_descriptions: false,
     };
     pub(crate) const DISCOVERY_V2: Self = Self {
         layout: SkillCatalogLayout::Legacy,
         style: SkillCatalogRenderStyle::DiscoveryV2,
         pathless_host_skills: false,
+        omit_package_paths: false,
         omit_descriptions: false,
     };
 
@@ -90,6 +94,16 @@ impl SkillCatalogRenderPolicy {
         Self {
             pathless_host_skills,
             ..self
+        }
+    }
+
+    fn omit_locator(self, entry: &SkillCatalogEntry) -> bool {
+        match entry.authority.kind {
+            SkillSourceKind::Host => self.pathless_host_skills,
+            SkillSourceKind::Cloud | SkillSourceKind::Executor => {
+                self.omit_package_paths && !entry.reserved_read_name()
+            }
+            SkillSourceKind::Custom(_) => false,
         }
     }
 
@@ -267,15 +281,19 @@ struct SkillLine<'a> {
     name: &'a str,
     description: Cow<'a, str>,
     locator: String,
-    host_name_only: bool,
+    name_only: bool,
     locator_kind: &'static str,
     plugin: Option<grouped::PluginRow<'a>>,
 }
 
 impl<'a> SkillLine<'a> {
     fn new(entry: &'a SkillCatalogEntry, policy: SkillCatalogRenderPolicy) -> Self {
-        let locator = entry.unaliased_locator();
-        Self::with_locator(entry, policy, locator.to_string())
+        let locator = if policy.omit_locator(entry) {
+            String::new()
+        } else {
+            entry.unaliased_locator().to_string()
+        };
+        Self::with_locator(entry, policy, locator)
     }
 
     fn with_locator(
@@ -308,6 +326,7 @@ impl<'a> SkillLine<'a> {
         };
         let host_name_only =
             policy.pathless_host_skills && entry.authority.kind == SkillSourceKind::Host;
+        let name_only = policy.omit_locator(entry);
         Self {
             entry,
             plugin,
@@ -317,12 +336,8 @@ impl<'a> SkillLine<'a> {
                 &entry.name
             },
             description: truncate_catalog_skill_description(description),
-            locator: if host_name_only {
-                String::new()
-            } else {
-                locator
-            },
-            host_name_only,
+            locator: if name_only { String::new() } else { locator },
+            name_only,
             locator_kind: match &entry.authority.kind {
                 SkillSourceKind::Host => "file",
                 SkillSourceKind::Executor => "executor package",
@@ -374,7 +389,7 @@ impl<'a> SkillLine<'a> {
         let name = self.name;
         let locator = self.locator.as_str();
         let locator_kind = self.locator_kind;
-        if self.host_name_only {
+        if self.name_only {
             format!("- {name}")
         } else if show_name {
             format!("- {name}: ({locator_kind}: {locator})")
@@ -399,7 +414,7 @@ impl<'a> SkillLine<'a> {
                 format!("- Plugin {id}: {description}\n  {child}")
             };
         }
-        if self.host_name_only {
+        if self.name_only {
             if description.is_empty() {
                 format!("- {name}")
             } else {
@@ -440,7 +455,7 @@ impl DescriptionBudgetLine {
 
         let mut prefix_chars = 0usize;
         let mut prefix_bytes = 0usize;
-        let separator = if line.host_name_only || line.plugin.is_some() {
+        let separator = if line.name_only || line.plugin.is_some() {
             2
         } else {
             1

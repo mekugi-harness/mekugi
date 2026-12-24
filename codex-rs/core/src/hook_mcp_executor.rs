@@ -73,6 +73,7 @@ impl HookMcpExecutor for CoreHookMcpExecutor {
                             let prepared = prepared?;
                             let result = prepared.call_with_admission(
                                 Some(call.timeout),
+                                /*on_progress*/ None,
                                 || {
                                     admit()?;
                                     anyhow::ensure!(

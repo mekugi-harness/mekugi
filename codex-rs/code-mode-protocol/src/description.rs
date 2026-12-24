@@ -527,9 +527,14 @@ pub fn render_code_mode_signature(definition: &ToolDefinition) -> String {
         CodeModeToolKind::Function => definition
             .input_schema
             .as_ref()
-            .map(|schema| match definition.input_schema_max_bytes {
-                Some(max_bytes) => render_json_schema_to_typescript_with_budget(schema, max_bytes),
-                None => render_json_schema_to_typescript(schema),
+            .map(|schema| {
+                render_json_schema_to_typescript_with_budget(
+                    schema,
+                    definition
+                        .input_schema_max_bytes
+                        .unwrap_or(crate::json_schema_types::DEFAULT_INPUT_SCHEMA_MAX_BYTES),
+                    /*show_numeric_bounds*/ true,
+                )
             })
             .unwrap_or_else(|| "unknown".to_string()),
         CodeModeToolKind::Freeform => "string".to_string(),

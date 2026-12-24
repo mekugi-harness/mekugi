@@ -23,6 +23,7 @@ use codex_protocol::error::Result;
 use codex_protocol::memory_citation::MemoryCitation;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
+use codex_protocol::models::McpOutputMode;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
@@ -316,7 +317,7 @@ pub(crate) async fn handle_output_item_done(
 ) -> Result<OutputItemResult> {
     let mut output = OutputItemResult::default();
 
-    match ctx.step_context.tool_router.build_tool_call(item.clone()) {
+    match ctx.step_context.tool_router.build_tool_call(&item) {
         // The model emitted a tool call; log it, persist the item immediately, and queue the tool execution.
         Ok(Some(call)) => {
             call_trace::received(
@@ -576,7 +577,7 @@ pub(crate) fn response_input_to_response_item(input: &ResponseInputItem) -> Opti
             internal_chat_message_metadata_passthrough: None,
         }),
         ResponseInputItem::McpToolCallOutput { call_id, output } => {
-            let output = output.as_function_call_output_payload();
+            let output = output.as_function_call_output_payload(McpOutputMode::PreferStructured);
             Some(ResponseItem::FunctionCallOutput {
                 id: None,
                 call_id: Some(call_id.clone()),

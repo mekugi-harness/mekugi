@@ -29,7 +29,6 @@ use crate::session::session::Session;
 use crate::session::turn::build_prompt;
 use codex_features::Feature;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::models::BaseInstructions;
 
 #[derive(Debug)]
 pub(crate) enum PrewarmInput {
@@ -153,15 +152,12 @@ impl Session {
     pub(crate) async fn schedule_startup_prewarm(self: &Arc<Self>, input: PrewarmInput) {
         let websocket_connect_timeout = self.provider().await.websocket_connect_timeout();
         let mut state = self.state.lock().await;
-        if state.shutting_down {
-            return;
-        }
         // Publish the warmup before another turn can be admitted. No network work
         // or awaits occur while these guards are held.
         let Ok(active_turn) = self.active_turn.try_lock() else {
             return;
         };
-        if active_turn.is_some() {
+        if active_turn.is_some() || self.shutting_down.is_cancelled() {
             return;
         }
         if let Some(prewarm) = state.startup_prewarm.as_mut() {
@@ -252,14 +248,6 @@ async fn schedule_startup_prewarm_inner(
     if websocket_ready {
         return Ok(client_session);
     }
-    // Existing warm-ups snapshot instructions before building the turn context.
-    // Only a cold-restore preconnect must defer this read until history is ready.
-    let instructions = session.get_prompt_base_instructions();
-    let instructions = if matches!(input, PrewarmInput::Restoring(_)) {
-        instructions.left_future()
-    } else {
-        futures::future::ready(instructions.await).right_future()
-    };
     let startup_turn_context = session
         .new_startup_prewarm_turn_with_sub_id(INITIAL_SUBMIT_ID.to_owned())
         .await;
@@ -305,7 +293,7 @@ async fn schedule_startup_prewarm_inner(
     );
     // Start the handshake with the expected route while capturing tools for generate=false.
     let loaded_history = matches!(input, PrewarmInput::History);
-    let ((step_context, base_instructions), ()) = tokio::try_join!(
+    let (step_context, ()) = tokio::try_join!(
         async {
             // Restoration can change settings and the context window. Only the handshake
             // may use their provisional values.
@@ -319,11 +307,10 @@ async fn schedule_startup_prewarm_inner(
             } else {
                 Arc::clone(&startup_turn_context)
             };
-            let base_instructions = instructions.await.text;
             let step_context = session
                 .capture_step_context(prompt_context, &startup_cancellation_token)
                 .await?;
-            Ok((step_context, base_instructions))
+            Ok(step_context)
         },
         client_session.preconnect_websocket(
             &preconnect_model_info,
@@ -355,17 +342,12 @@ async fn schedule_startup_prewarm_inner(
     } else {
         Vec::new()
     };
-    let startup_prompt = build_prompt(
+    let mut startup_prompt = build_prompt(
         prompt_input,
-        step_context.as_ref(),
-        BaseInstructions {
-            text: base_instructions,
-            provenance: None,
-        },
-        session
-            .current_window_uses_incremental_tools(&step_context)
-            .await,
+        &step_context,
+        session.top_level_instructions(&step_context).await,
     );
+    startup_prompt.base_instructions.provenance = None;
     // Tool discovery may have updated Responses Lite metadata since the eager handshake.
     let responses_metadata = session
         .responses_metadata(step_context.as_ref(), CodexResponsesRequestKind::Prewarm)

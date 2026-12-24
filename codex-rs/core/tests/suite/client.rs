@@ -548,6 +548,10 @@ async fn sends_local_audio_to_responses() -> anyhow::Result<()> {
         UserInput::LocalAudio {
             path: missing.clone(),
         },
+        UserInput::Text {
+            text: "</audio>".into(),
+            text_elements: Vec::new(),
+        },
     ];
     test.codex
         .start_or_steer_turn(TurnInputRequest::user_input(input.clone()))
@@ -569,10 +573,11 @@ async fn sends_local_audio_to_responses() -> anyhow::Result<()> {
     let request = response_mock.single_request();
     assert!(request.has_content_kinds(&[
         "user.audio",
-        "user.text",
-        "user.text",
+        "user.audio_preparation_error",
+        "audio.wrapper",
         "user.audio",
-        "user.text",
+        "audio.wrapper",
+        "user.audio_preparation_error",
         "user.text"
     ]));
     let user_message = request
@@ -609,6 +614,7 @@ async fn sends_local_audio_to_responses() -> anyhow::Result<()> {
                 "type": "input_text",
                 "text": format!("Codex could not read the local audio at `{missing}`: {missing_error}"),
             },
+            {"type": "input_text", "text": "</audio>"},
         ])
     );
 
@@ -1289,7 +1295,7 @@ async fn resume_replays_legacy_js_repl_image_rollout_shapes() {
                 role: "user".to_string(),
                 content: vec![ContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: legacy_image_url.to_string(),
+                        image_url: Arc::from(legacy_image_url),
                     },
                     detail: Some(DEFAULT_IMAGE_DETAIL),
                 }],
@@ -1433,7 +1439,7 @@ async fn resume_replays_image_tool_outputs_with_detail() {
                 output: FunctionCallOutputPayload::from_content_items(vec![
                     FunctionCallOutputContentItem::InputImage {
                         image: ImageReference::Inline {
-                            image_url: image_url.to_string(),
+                            image_url: Arc::from(image_url),
                         },
                         detail: Some(ImageDetail::Original),
                     },
@@ -1465,7 +1471,7 @@ async fn resume_replays_image_tool_outputs_with_detail() {
                 output: FunctionCallOutputPayload::from_content_items(vec![
                     FunctionCallOutputContentItem::InputImage {
                         image: ImageReference::Inline {
-                            image_url: image_url.to_string(),
+                            image_url: Arc::from(image_url),
                         },
                         detail: Some(ImageDetail::Original),
                     },

@@ -425,7 +425,7 @@ impl McpManager {
                             selected_plugins.push(SelectedPluginIdentity {
                                 selected_root_id: None,
                                 plugin_id: CatalogPluginIdentity::Remote {
-                                    remote_plugin_id: plugin_id.clone(),
+                                    remote_plugin_id: plugin_id,
                                 },
                             });
                         }

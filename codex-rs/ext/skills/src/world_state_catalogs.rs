@@ -121,7 +121,7 @@ impl<'a> CatalogRenderingContext<'a> {
             }
         });
 
-        let render_policy = if step_state.discovery_v2 {
+        let mut render_policy = if step_state.discovery_v2 {
             SkillCatalogRenderPolicy::DISCOVERY_V2
         } else {
             SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
@@ -134,6 +134,10 @@ impl<'a> CatalogRenderingContext<'a> {
                 .map(|group| group.layout)
                 .unwrap_or_default(),
         );
+        render_policy.omit_package_paths = input
+            .step_store
+            .get::<crate::PathlessHostSkills>()
+            .is_some();
         Some(Self {
             input,
             step_state,

@@ -10,6 +10,7 @@ use super::LocalThreadStore;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
+mod images;
 mod page_segments;
 mod read;
 mod realtime;
@@ -18,6 +19,7 @@ mod search;
 mod segment_paging;
 mod turn_lookup;
 
+pub use images::ImageHydration;
 pub(super) use read::list_items;
 pub(super) use read::list_turns;
 pub(super) use read::read_history_head;

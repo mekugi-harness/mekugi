@@ -1388,3 +1388,46 @@ fn grouped_catalog_budgets_whole_locators_before_names_and_unicode_metadata() {
         }
     }
 }
+
+#[test]
+fn omit_package_paths_hides_cloud_and_executor_locators_except_reserved_names() {
+    let mut cloud = entry("code-review", "Review code", None);
+    cloud.authority = SkillAuthority {
+        kind: SkillSourceKind::Cloud,
+        id: "cloud".into(),
+    };
+    cloud.id = SkillPackageId("skill://Plugin_123/review".into());
+
+    let mut executor = entry("lint", "Run linter", None);
+    executor.authority = SkillAuthority {
+        kind: SkillSourceKind::Executor,
+        id: "workspace".into(),
+    };
+    executor.id = SkillPackageId("skill://workspace/lint".into());
+
+    let mut reserved = entry("skill://literal", "Reserved name", None);
+    reserved.authority = SkillAuthority {
+        kind: SkillSourceKind::Cloud,
+        id: "cloud".into(),
+    };
+    reserved.id = SkillPackageId("skill://cloud/reserved".into());
+
+    let catalog = SkillCatalog {
+        entries: vec![cloud, executor, reserved],
+        ..SkillCatalog::default()
+    };
+    let mut policy = SkillCatalogRenderPolicy::DISCOVERY_V2;
+    policy.omit_package_paths = true;
+    let prepared = PreparedSkillCatalog::new(&catalog, policy);
+    let listing = prepared
+        .render(SkillMetadataBudget::Tokens(1000), false)
+        .expect("listing");
+    assert!(listing.skill_root_lines.is_empty());
+    let text = listing.skill_lines.join("\n");
+    assert!(text.contains("- code-review: Review code\n"), "{text}");
+    assert!(text.contains("- lint: Run linter\n"), "{text}");
+    assert!(
+        text.contains("- skill://literal: Reserved name (cloud package: skill://cloud/reserved)"),
+        "{text}"
+    );
+}
