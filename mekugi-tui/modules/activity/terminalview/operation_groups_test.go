@@ -42,12 +42,20 @@ func TestGroupOperationsGroupsOnlyEdits(t *testing.T) {
 }
 
 func TestGroupOperationsEditInvocationsShareVerbCell(t *testing.T) {
-	for _, source := range []string{"python3", "apply_patch", "perl"} {
-		t.Run(source, func(t *testing.T) {
+	for _, source := range []string{"python3", "", "perl"} {
+		name := source
+		if name == "" {
+			name = "native"
+		}
+		t.Run(name, func(t *testing.T) {
+			tag := ""
+			if source != "" {
+				tag = " · " + source
+			}
 			input := []activityui.Block{
-				{Source: 1, Kind: "op", Verb: "Edit", Label: "`a.go` +3 -1 · " + source, EditSource: source, EditHeader: true},
-				{Source: 1, Kind: "op", Verb: "Create", Label: "`b.go` +2 -0 · " + source, EditSource: source},
-				{Source: 2, Kind: "op", Verb: "Delete", Label: "`c.go` +0 -4 · " + source, EditSource: source, EditHeader: true, ExitCode: 2},
+				{Source: 1, Kind: "op", Verb: "Edit", Label: "`a.go` +3 -1" + tag, EditSource: source, EditHeader: true},
+				{Source: 1, Kind: "op", Verb: "Create", Label: "`b.go` +2 -0" + tag, EditSource: source},
+				{Source: 2, Kind: "op", Verb: "Delete", Label: "`c.go` +0 -4" + tag, EditSource: source, EditHeader: true, ExitCode: 2},
 			}
 			p := activityui.Painter{}
 			var rows []string
@@ -60,9 +68,9 @@ func TestGroupOperationsEditInvocationsShareVerbCell(t *testing.T) {
 				}
 				rows = append(rows, p.Block(block, 100)...)
 			}
-			suffix := " via " + source + " ×2"
-			if source == "apply_patch" {
-				suffix = " ×2"
+			suffix := " ×2"
+			if source != "" {
+				suffix = " via " + source + " ×2"
 			}
 			// Rows share a verb cell as wide as the group's widest verb.
 			want := []string{
@@ -91,9 +99,9 @@ func TestGroupOperationsEditInvocationsShareVerbCell(t *testing.T) {
 
 func TestEditGroupsSplitBySourceAndOutcome(t *testing.T) {
 	blocks := activityui.GroupOperations([]activityui.Block{
-		{Source: 1, Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0 · apply_patch", EditSource: "apply_patch", EditHeader: true},
+		{Source: 1, Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0", EditHeader: true},
 		{Source: 2, Kind: "op", Verb: "Edit", Label: "`a.go` +1 -0 · python3", EditSource: "python3", EditHeader: true},
-		{Source: 3, Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0 · failed · apply_patch", EditSource: "apply_patch", EditHeader: true},
+		{Source: 3, Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0 · failed", EditHeader: true},
 		{Source: 4, Kind: "op", Verb: "Edit", Label: "`a.go` · cat (requested)", EditSource: "cat (requested)", EditHeader: true},
 	})
 	want := []string{"Edited", "Edited", "Edit failed", "Edit requested"}
@@ -108,8 +116,8 @@ func TestEditGroupsSplitBySourceAndOutcome(t *testing.T) {
 func TestEditRowsAlignCounts(t *testing.T) {
 	p := activityui.Painter{}
 	blocks := activityui.GroupOperations([]activityui.Block{
-		{Kind: "op", Verb: "Edit", Label: "`doc/a.md` · +7 −0 · apply_patch", EditSource: "apply_patch", EditHeader: true},
-		{Kind: "op", Verb: "Edit", Label: "`internal/router/long_name.go` · +54 −2 · apply_patch", EditSource: "apply_patch"},
+		{Kind: "op", Verb: "Edit", Label: "`doc/a.md` · +7 −0", EditHeader: true},
+		{Kind: "op", Verb: "Edit", Label: "`internal/router/long_name.go` · +54 −2"},
 	})
 	var columns []int
 	for _, block := range blocks {
@@ -350,11 +358,11 @@ func TestOperationRowsNameTheirOutcome(t *testing.T) {
 		{"search", []activityui.Block{{Kind: "op", Verb: "Search", Label: "`^test` in `Makefile`"}}, []string{"Search ^test in Makefile"}},
 		{"edited", []activityui.Block{{Kind: "op", Verb: "Edit", Label: "`a.go` +4 -2 · python3", EditSource: "python3", EditHeader: true}},
 			[]string{"Edited a.go +4 -2 via python3"}},
-		{"created", []activityui.Block{{Kind: "op", Verb: "Create", Label: "`b.go` +6 -0", EditSource: "apply_patch", EditHeader: true}},
+		{"created", []activityui.Block{{Kind: "op", Verb: "Create", Label: "`b.go` +6 -0", EditHeader: true}},
 			[]string{"Created b.go +6"}},
 		{"failed edit", []activityui.Block{
-			{Kind: "op", Verb: "Edit", Label: "`c.go` +1 -1 · failed", EditSource: "apply_patch", EditHeader: true},
-			{Kind: "op", Verb: "Edit", Label: "`d.go` +1 -0 · failed", EditSource: "apply_patch"},
+			{Kind: "op", Verb: "Edit", Label: "`c.go` +1 -1 · failed", EditHeader: true},
+			{Kind: "op", Verb: "Edit", Label: "`d.go` +1 -0 · failed"},
 		}, []string{"Edit   c.go  +1 -1 · failed", "       d.go  +1"}},
 		{"requested", []activityui.Block{{Kind: "op", Verb: "Edit", Label: "`a.go` · cat (requested)", EditSource: "cat (requested)", EditHeader: true}},
 			[]string{"Edit   a.go via cat · requested"}},

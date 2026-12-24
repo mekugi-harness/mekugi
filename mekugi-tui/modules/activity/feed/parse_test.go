@@ -37,19 +37,19 @@ func TestParseOperations(t *testing.T) {
 		},
 		{
 			name: "edit receipts inherit adjacent sources and mark source changes",
-			text: "Edit `a.go` · +1 −0 · apply_patch\n\n+ 2 tool-managed files (b.go, c.go)\n\n+ 1 tool-managed files (d.go) · python3\n\nEdit · python3",
+			text: "Edit `a.go` · +1 −0 · sed\n\n+ 2 tool-managed files (b.go, c.go)\n\n+ 1 tool-managed files (d.go) · python3\n\nEdit · python3",
 			want: []activity.Content{
-				{Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0 · apply_patch", EditSource: "apply_patch", EditHeader: true},
-				{Kind: "op", Verb: "Edit", Label: "2 tool-managed files (b.go, c.go) · apply_patch", EditSource: "apply_patch"},
+				{Kind: "op", Verb: "Edit", Label: "`a.go` · +1 −0 · sed", EditSource: "sed", EditHeader: true},
+				{Kind: "op", Verb: "Edit", Label: "2 tool-managed files (b.go, c.go) · sed", EditSource: "sed"},
 				{Kind: "op", Verb: "Edit", Label: "1 tool-managed files (d.go) · python3", EditSource: "python3", EditHeader: true},
 				{Kind: "op", Verb: "Edit", Label: "paths unavailable · python3", EditSource: "python3"},
 			},
 		},
 		{
 			name: "intervening operations end edit source inheritance",
-			text: "Edit `a.go` · apply_patch\n\nRead `a.go`\n\n+ 1 tool-managed files (b.go)",
+			text: "Edit `a.go` · sed\n\nRead `a.go`\n\n+ 1 tool-managed files (b.go)",
 			want: []activity.Content{
-				{Kind: "op", Verb: "Edit", Label: "`a.go` · apply_patch", EditSource: "apply_patch", EditHeader: true},
+				{Kind: "op", Verb: "Edit", Label: "`a.go` · sed", EditSource: "sed", EditHeader: true},
 				{Kind: "reads", Verb: "Read", Reads: []activity.Read{{Path: "a.go"}}},
 				{Kind: "op", Verb: "Edit", Label: "1 tool-managed files (b.go)"},
 			},
@@ -90,13 +90,13 @@ func TestAddTimeoutsPreservesOperationContent(t *testing.T) {
 }
 
 func TestParseOperationsOmitsEditDiffButParseOperationRetainsFallback(t *testing.T) {
-	text := "Edit `a.go` · apply_patch\n```diff\n-old\n+new\n```"
-	want := activity.Content{Kind: "op", Verb: "Edit", Label: "`a.go` · apply_patch", Code: "-old\n+new", Lang: "diff", Fenced: true}
+	text := "Edit `a.go` · sed\n```diff\n-old\n+new\n```"
+	want := activity.Content{Kind: "op", Verb: "Edit", Label: "`a.go` · sed", Code: "-old\n+new", Lang: "diff", Fenced: true}
 	if got := activity.ParseOperation(text); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ParseOperation() = %#v; want native diff fallback %#v", got, want)
 	}
 	want.Code, want.Lang, want.Fenced = "", "", false
-	want.EditSource, want.EditHeader = "apply_patch", true
+	want.EditSource, want.EditHeader = "sed", true
 	if got := activity.ParseOperations(text); !reflect.DeepEqual(got, []activity.Content{want}) {
 		t.Fatalf("ParseOperations() = %#v; want omitted edit body %#v", got, want)
 	}

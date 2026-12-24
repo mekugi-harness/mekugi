@@ -106,16 +106,13 @@ const editVerbs = new Set([
   "copied",
 ]);
 
-// An entry whose values are file-edit operations (or apply_patch edits) opens
+// An entry whose values are file-edit operations opens
 // the Changes pane instead of raw Activity details when saved changes exist.
 export function isEditEntry(entry: Entry): boolean {
   const values = entry.values;
   if (!values?.length) return false;
   if (entry.outcome === "error" || values.some(failed)) return false;
-  return values.every(
-    (value) =>
-      editVerbs.has((value.verb ?? "").toLowerCase()) || !!value.sources?.includes("apply_patch"),
-  );
+  return values.every((value) => editVerbs.has((value.verb ?? "").toLowerCase()));
 }
 
 export function editEntryPaths(entry: Entry): string[] {
@@ -157,8 +154,8 @@ function settledEdit(entry: Entry): Value | undefined {
   return value;
 }
 
-// Consecutive settled edits to one file share a row, as successive apply_patch
-// or code-mode writes do. A created file stays created; moves, deletions and
+// Consecutive settled edits to one file share a row, as successive code-mode
+// writes do. A created file stays created; moves, deletions and
 // unsettled or failed edits stay separate.
 export function joinsEdit(first: Entry, next: Entry): boolean {
   const a = settledEdit(first);

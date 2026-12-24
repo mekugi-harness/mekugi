@@ -311,8 +311,8 @@ func TestUISnapshotCompactDefaultViewAlignsAdjacentEventLabels(t *testing.T) {
 		{
 			Seq: 3, Agent: "Main", Kind: "tool", Restored: true,
 			Values: []presentation.Value{
-				{Kind: "op", Source: 3, Verb: "Edit", Label: "`setup.sh` +41 -10", EditSource: "apply_patch", EditHeader: true, Exited: true},
-				{Kind: "op", Source: 3, Verb: "Edit", Label: "`setup.json` +5 -3", EditSource: "apply_patch", Exited: true},
+				{Kind: "op", Source: 3, Verb: "Edit", Label: "`setup.sh` +41 -10", EditHeader: true, Exited: true},
+				{Kind: "op", Source: 3, Verb: "Edit", Label: "`setup.json` +5 -3", Exited: true},
 			},
 		},
 		{
@@ -337,7 +337,7 @@ func TestUISnapshotCompactDefaultViewAlignsAdjacentEventLabels(t *testing.T) {
 		},
 		{
 			Seq: 9, Agent: "Main", Kind: "tool", Restored: true,
-			Values: []presentation.Value{{Kind: "op", Source: 9, Verb: "Edit", Label: "`setup.sh` +5 -5", EditSource: "apply_patch", EditHeader: true, Exited: true}},
+			Values: []presentation.Value{{Kind: "op", Source: 9, Verb: "Edit", Label: "`setup.sh` +5 -5", EditHeader: true, Exited: true}},
 		},
 		{
 			Seq: 10, Agent: "Main", Kind: "reasoning", Restored: true, ItemComplete: true,

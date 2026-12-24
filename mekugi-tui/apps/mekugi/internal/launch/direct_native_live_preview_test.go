@@ -306,11 +306,6 @@ func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 			want: []string{"+2 -2", "+first new", "+second new"},
 		},
 		{
-			name: "apply_patch anchors", kind: "update",
-			diff: "@@\n--- old text\n+++ new text\n@@ func example\n-other old\n+other new\n",
-			want: []string{"+2 -2", "+++ new text", "+other new"},
-		},
-		{
 			name: "resolved preview", kind: "update", numbered: true,
 			diff: "@@ -137 +137 @@\n-old\n+new\n",
 			want: []string{"+1 -1", "137│+new"},

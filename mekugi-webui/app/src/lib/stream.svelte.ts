@@ -1333,7 +1333,7 @@ export function buildFeed(
   return { attachment, order, entries, questions, revision: seq };
 }
 
-// apply_patch sends raw contents for additions and deletions, unlike shell observations.
+// File-change events send raw contents for additions and deletions, unlike shell observations.
 function nativePatchDiff(kind: "add" | "delete" | "update", diff: string): string {
   if (kind === "update" || !diff) return diff;
   const header = kind === "add" ? "@@ -0 +1 @@" : "@@ -1 +0 @@";

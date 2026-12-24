@@ -1700,7 +1700,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
     .await?;
     let pending_call = serde_json::from_value(json!({
         "type": "response_item",
-        "payload": {"type": "custom_tool_call", "call_id": "pending", "name": "apply_patch", "input": "patch"}
+        "payload": {"type": "custom_tool_call", "call_id": "pending", "name": "custom_edit", "input": "edit"}
     }))?;
     append_rollout_item_to_path(&source_path, &pending_call).await?;
     let mut mcp = TestAppServer::builder()

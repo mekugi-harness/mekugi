@@ -345,7 +345,7 @@ async fn build_tool_call_normalizes_default_function_and_custom_namespaces() -> 
             id: None,
             status: None,
             call_id: "call-custom".to_string(),
-            name: "apply_patch".to_string(),
+            name: "custom_edit".to_string(),
             namespace: namespace.map(str::to_string),
             input: "patch".to_string(),
             internal_chat_message_metadata_passthrough: None,
@@ -359,7 +359,7 @@ async fn build_tool_call_normalizes_default_function_and_custom_namespaces() -> 
             [function_call.tool_name, custom_call.tool_name],
             [
                 ToolName::namespaced(DEFAULT_FUNCTION_NAMESPACE, "lookup"),
-                ToolName::namespaced(DEFAULT_FUNCTION_NAMESPACE, "apply_patch"),
+                ToolName::namespaced(DEFAULT_FUNCTION_NAMESPACE, "custom_edit"),
             ]
         );
     }

@@ -12,10 +12,10 @@ import (
 )
 
 // Property test for 99b871f3be: Provisional/unlocated live diffs (repeated placeholder @@ hunks,
-// apply_patch anchors, narrow or wide terminal sizes) must render without error or panic.
+// narrow or wide terminal sizes) must render without error or panic.
 func TestPropProvisionalLiveDiffNeverCrashesTerminal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0x99b871f3, 0x0000cafe))
-	anchors := []string{"@@", "@@ func main()", "@@ -1,1 +1,1 @@", "@@ -1,1 +1,1 @@ repeat"}
+	anchors := []string{"@@ -1,1 +1,1 @@", "@@ -1,1 +1,1 @@ repeat"}
 	for i := range 200 {
 		var diff strings.Builder
 		hunks := rng.IntN(4) + 1

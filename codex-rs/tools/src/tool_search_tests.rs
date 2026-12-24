@@ -18,7 +18,7 @@ fn shared_search_specs_preserve_results_and_release_the_source() {
     };
     let custom = crate::FreeformTool {
         name: "patch".to_string(),
-        description: "Apply a patch".to_string(),
+        description: "Format a document".to_string(),
         defer_loading: None,
         format: crate::FreeformToolFormat {
             r#type: "grammar".to_string(),
@@ -136,8 +136,8 @@ fn top_level_function_search_results_use_the_default_namespace() {
 #[test]
 fn top_level_custom_tools_are_searchable() {
     let custom_tool = crate::FreeformTool {
-        name: "apply_patch".to_string(),
-        description: "Apply a patch".to_string(),
+        name: "format_doc".to_string(),
+        description: "Format a document".to_string(),
         defer_loading: None,
         format: crate::FreeformToolFormat {
             r#type: "grammar".to_string(),
@@ -157,7 +157,7 @@ fn top_level_custom_tools_are_searchable() {
             search_info.entry.to_loadable_spec()
         ),
         (
-            "apply_patch Apply a patch lark".to_string(),
+            "format_doc Format a document lark".to_string(),
             LoadableToolSpec::Namespace(ResponsesApiNamespace {
                 name: "functions".to_string(),
                 description: String::new(),
@@ -230,8 +230,8 @@ fn mixed_namespaced_function_and_custom_tools_are_searchable() {
         output_schema: Some(serde_json::json!({"type": "object"}).into()),
     };
     let custom_tool = crate::FreeformTool {
-        name: "apply_patch".to_string(),
-        description: "Apply a patch".to_string(),
+        name: "format_doc".to_string(),
+        description: "Format a document".to_string(),
         defer_loading: None,
         format: crate::FreeformToolFormat {
             r#type: "grammar".to_string(),
@@ -257,7 +257,7 @@ fn mixed_namespaced_function_and_custom_tools_are_searchable() {
 
     assert_eq!(
         search_info.entry.search_text,
-        "editor Editing tools lookup_order lookup order Look up an order apply_patch Apply a patch lark"
+        "editor Editing tools lookup_order lookup order Look up an order format_doc Format a document lark"
     );
     assert_eq!(
         search_info.entry.to_loadable_spec(),

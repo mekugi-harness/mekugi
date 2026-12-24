@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 #[test]
 fn freeform_tool_deferral_matches_function_tool_wire_shape() {
     let mut expected_wire_shape = json!({
-        "name": "apply_patch",
-        "description": "Apply a patch",
+        "name": "format_doc",
+        "description": "Format a document",
         "format": {
             "type": "grammar",
             "syntax": "lark",

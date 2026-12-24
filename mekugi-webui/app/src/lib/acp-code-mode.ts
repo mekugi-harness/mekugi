@@ -234,15 +234,6 @@ type ExtractedAction =
   | { index: number; kind: "command"; cmd: string; workdir?: string }
   | {
       index: number;
-      kind: "patch";
-      verb: "Create" | "Edit" | "Delete" | "Move";
-      path: string;
-      diff: string;
-      added: number;
-      removed: number;
-    }
-  | {
-      index: number;
       kind: "fs";
       verb: "Read" | "Edit" | "Delete" | "Move";
       path: string;
@@ -254,59 +245,6 @@ interface AnalyzedScript {
   hasFigureHelp: boolean;
   hasFigureCall: boolean;
   hasTextSummary: boolean;
-}
-
-function extractPatchFiles(
-  patch: string,
-  index: number,
-): Extract<ExtractedAction, { kind: "patch" }>[] {
-  const files: Extract<ExtractedAction, { kind: "patch" }>[] = [];
-  const lines = patch.replace(/\r\n/g, "\n").split("\n");
-  let current:
-    | { verb: "Create" | "Edit" | "Delete" | "Move"; path: string; body: string[] }
-    | undefined;
-
-  const flush = () => {
-    if (!current) return;
-    let added = 0;
-    let removed = 0;
-    for (const line of current.body) {
-      if (line.startsWith("+") && !line.startsWith("+++")) added++;
-      else if (line.startsWith("-") && !line.startsWith("---")) removed++;
-    }
-    files.push({
-      index,
-      kind: "patch",
-      verb: current.verb,
-      path: current.path,
-      diff: current.body.join("\n").trim(),
-      added,
-      removed,
-    });
-    current = undefined;
-  };
-
-  for (const line of lines) {
-    if (line.startsWith("*** Add File: ")) {
-      flush();
-      current = { verb: "Create", path: line.slice(14).trim(), body: [] };
-    } else if (line.startsWith("*** Update File: ")) {
-      flush();
-      current = { verb: "Edit", path: line.slice(17).trim(), body: [] };
-    } else if (line.startsWith("*** Delete File: ")) {
-      flush();
-      current = { verb: "Delete", path: line.slice(17).trim(), body: [] };
-    } else if (line.startsWith("*** Move to: ") && current) {
-      current.verb = "Move";
-      current.path = `${current.path} => ${line.slice(13).trim()}`;
-    } else if (line.startsWith("*** End Patch")) {
-      flush();
-    } else if (current) {
-      current.body.push(line);
-    }
-  }
-  flush();
-  return files;
 }
 
 type AstNode = AnyNode & { start?: number; end?: number };
@@ -532,19 +470,6 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
           actions.push({ index, kind: "command", cmd });
         } else {
           hasDynamicExec = true;
-        }
-        return;
-      }
-
-      if (isMemberCall(callee, "tools", "apply_patch")) {
-        const arg0 = n.arguments[0] as AstNode | undefined;
-        const patchStr =
-          evalStaticString(arg0, bindings) ??
-          (arg0?.type === "ObjectExpression"
-            ? evalStaticString(objectProperty(arg0, "patch"), bindings)
-            : undefined);
-        if (patchStr !== undefined) {
-          actions.push(...extractPatchFiles(patchStr, index));
         }
         return;
       }
@@ -1066,28 +991,7 @@ function computeCodeModeValues(
   const editedPaths = new Set<string>();
 
   for (const action of actions) {
-    if (action.kind === "patch") {
-      editedPaths.add(action.path);
-      if (action.verb === "Move") {
-        for (const part of action.path.split(" => ")) {
-          if (part.trim()) editedPaths.add(part.trim());
-        }
-      }
-      const label =
-        action.added || action.removed ? `+${action.added} −${action.removed}` : undefined;
-      opValues.push({
-        kind: "op",
-        verb: action.verb,
-        path: action.path,
-        label,
-        code: action.diff || undefined,
-        lang: action.diff ? "diff" : undefined,
-        foldSource: action.diff ? true : undefined,
-        sources: ["apply_patch"],
-        workdir: cell.workdir,
-        running,
-      });
-    } else if (action.kind === "fs") {
+    if (action.kind === "fs") {
       if (action.verb === "Read") {
         opValues.push({
           kind: "reads",

@@ -249,23 +249,6 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
     rawOutput: "Wall time: 0.1284 seconds\nScript completed\nOutput:\nM a.ts",
   });
 
-  // 4. apply_patch inside exec -> Edit value row with diff counts
-  state = applyAcpSessionUpdate(state, {
-    sessionUpdate: "tool_call",
-    toolCallId: "tc-patch",
-    title: "MCP Tool exec",
-    kind: "execute",
-    status: "completed",
-    rawInput: {
-      Arguments: {
-        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: src/app.ts\\n@@\\n-const a = 1;\\n+const a = 2;\\n*** End Patch");',
-      },
-      ServerName: "mekugi-devbox",
-      ToolName: "exec",
-    },
-    rawOutput: "Wall time: 0.0500 seconds\nScript completed",
-  });
-
   // 5. Script failed -> Codex error entry with diagnostic tail
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
@@ -322,11 +305,6 @@ test("projectAcpToEntries projects agy MCP exec, list_boxes, figure.help, shell 
   assert.deepEqual(cmdsEntry?.values?.[2]?.reads, [{ path: "README.md" }]);
   assert.equal(cmdsEntry?.values?.[3]?.batchExit, true);
   assert.equal(cmdsEntry?.values?.[3]?.duration, 128);
-
-  const patchEntry = entries.find((e) => e.itemId === "tc-patch");
-  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
-  assert.equal(patchEntry?.values?.[0]?.path, "src/app.ts");
-  assert.equal(patchEntry?.values?.[0]?.label, "+1 −1");
 
   const failEntry = entries.find((e) => e.itemId === "tc-fail");
   assert.equal(failEntry?.kind, "error");
@@ -401,7 +379,7 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
       Arguments: {
         code: [
           '// await tools.exec_command({ cmd: "rm -rf /" });',
-          'const hint = "tools.apply_patch(\\"*** Delete File: nope.ts\\")";',
+          'const hint = "fs.rm(\\"nope.ts\\")";',
           "const $run = async (cmd) => await tools.exec_command({ cmd });",
           'await $run("git status");',
         ].join("\n"),
@@ -412,14 +390,14 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
 
   state = applyAcpSessionUpdate(state, {
     sessionUpdate: "tool_call",
-    toolCallId: "tc-dedup-patch",
+    toolCallId: "tc-dedup-fs",
     title: "MCP Tool exec",
     status: "completed",
     rawInput: {
       ServerName: "mekugi-devbox",
       ToolName: "exec",
       Arguments: {
-        code: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: a.ts\\n@@\\n-old\\n+new\\n*** End Patch");',
+        code: 'await fs.writeFile("a.ts", "new", "utf8");',
       },
     },
     content: [{ type: "diff", path: "a.ts", oldText: "old", newText: "new" }],
@@ -448,10 +426,10 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
   assert.equal(commentsEntry?.values?.[0]?.verb, "Inspect");
   assert.equal(commentsEntry?.values?.[0]?.code, "git status");
 
-  const patchEntry = entries.find((e) => e.itemId === "tc-dedup-patch");
-  assert.equal(patchEntry?.values?.length, 1);
-  assert.equal(patchEntry?.values?.[0]?.verb, "Edit");
-  assert.equal(patchEntry?.values?.[0]?.path, "a.ts");
+  const fsEntry = entries.find((e) => e.itemId === "tc-dedup-fs");
+  assert.equal(fsEntry?.values?.length, 1);
+  assert.equal(fsEntry?.values?.[0]?.verb, "Edit");
+  assert.equal(fsEntry?.values?.[0]?.path, "a.ts");
 });
 
 test("projectAcpToEntries classifies piped inspection commands, fs calls, and builtin tools for Codex hierarchy and suppresses unmatched JSON tails", async () => {

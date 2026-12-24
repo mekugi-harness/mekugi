@@ -69,7 +69,6 @@ impl GuardianModelPolicy {
         match scope {
             GuardianScope::ComputerUse => self.computer_use,
             GuardianScope::Shell => self.shell,
-            GuardianScope::FileChanges => self.file_changes,
             GuardianScope::Mcp => self.mcp,
             GuardianScope::Network => self.network,
             GuardianScope::Permissions => self.permissions,
@@ -117,7 +116,6 @@ impl GuardianModelPolicy {
 pub enum GuardianScope {
     ComputerUse,
     Shell,
-    FileChanges,
     Mcp,
     Network,
     Permissions,
@@ -176,7 +174,6 @@ impl GuardianScope {
             "shell" | "shell_command" | "exec_command" | "write_stdin" | "execve" => {
                 Some(Self::Shell)
             }
-            "apply_patch" => Some(Self::FileChanges),
             "request_permissions" => Some(Self::Permissions),
             _ => None,
         }

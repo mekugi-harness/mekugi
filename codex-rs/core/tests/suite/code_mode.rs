@@ -7774,7 +7774,7 @@ impl ToolContributor for NamespacedCustomTool {
 
 impl<'call> ToolExecutor<ToolCall<'call>> for NamespacedCustomTool {
     fn tool_name(&self) -> ToolName {
-        ToolName::namespaced("editor", "apply_patch")
+        ToolName::namespaced("editor", "format_doc")
     }
 
     fn spec(&self) -> ToolSpec {
@@ -7782,7 +7782,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for NamespacedCustomTool {
             name: "editor".to_string(),
             description: "Editing tools.".to_string(),
             tools: vec![ResponsesApiNamespaceTool::Custom(FreeformTool {
-                name: "apply_patch".to_string(),
+                name: "format_doc".to_string(),
                 description: format!("Apply a raw editor patch (step {}).", self.generation),
                 defer_loading: None,
                 format: FreeformToolFormat {
@@ -7840,7 +7840,7 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     responses::mount_sse_once(&server, sse(vec![
         ev_response_created("resp-a"),
         ev_custom_tool_call("call-a", "exec", &format!(
-            "// @exec: {{\"yield_time_ms\": 1}}\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__apply_patch('A')).generation);"
+            "// @exec: {{\"yield_time_ms\": 1}}\n{barrier}\ntext('A_ORIGIN:' + (await tools.editor__format_doc('A')).generation);"
         )),
         ev_completed("resp-a"),
     ])).await;
@@ -7861,7 +7861,7 @@ async fn yielded_code_mode_tool_callbacks_keep_their_originating_step() -> Resul
     responses::mount_sse_once(&server, sse(vec![
         ev_response_created("resp-b"),
         ev_custom_tool_call("call-b", "exec", &format!(
-            "// @exec: {{\"yield_time_ms\": 60000}}\n{barrier}\ntext('B_ORIGIN:' + (await tools.editor__apply_patch('B')).generation);"
+            "// @exec: {{\"yield_time_ms\": 60000}}\n{barrier}\ntext('B_ORIGIN:' + (await tools.editor__format_doc('B')).generation);"
         )),
         ev_completed("resp-b"),
     ])).await;
@@ -7919,8 +7919,8 @@ async fn code_mode_exposes_and_dispatches_namespaced_custom_tools() -> Result<()
         });
     let test = builder.build(&server).await?;
     let code = r#"
-const tool = ALL_TOOLS.find(({ name }) => name === "editor__apply_patch");
-const result = await tools.editor__apply_patch("nested patch");
+const tool = ALL_TOOLS.find(({ name }) => name === "editor__format_doc");
+const result = await tools.editor__format_doc("nested patch");
 text(JSON.stringify({
   name: tool?.name ?? null,
   description: tool?.description ?? null,
@@ -7936,7 +7936,7 @@ text(JSON.stringify({
                 responses::ev_custom_tool_call_with_namespace(
                     "call-direct",
                     "editor",
-                    "apply_patch",
+                    "format_doc",
                     "direct patch",
                 ),
                 ev_completed("resp-1"),
@@ -7961,20 +7961,20 @@ text(JSON.stringify({
     assert_eq!(requests.len(), 3);
 
     let declaration =
-        "declare const tools: { editor__apply_patch(input: string): Promise<unknown>; };";
+        "declare const tools: { editor__format_doc(input: string): Promise<unknown>; };";
     let description = |generation| {
         format!(
             "Apply a raw editor patch (step {generation}).\n\nexec tool declaration:\n```ts\n{declaration}\n```"
         )
     };
     let first_body = requests[0].body_json();
-    let namespaced_custom_tool = namespace_child_tool(&first_body, "editor", "apply_patch")
+    let namespaced_custom_tool = namespace_child_tool(&first_body, "editor", "format_doc")
         .expect("namespaced custom tool should be included in the model request");
     assert_eq!(
         namespaced_custom_tool,
         &serde_json::json!({
             "type": "custom",
-            "name": "apply_patch",
+            "name": "format_doc",
             "description": description(1),
             "format": {
                 "type": "grammar",
@@ -7986,7 +7986,7 @@ text(JSON.stringify({
     let second_body = requests[1].body_json();
     let second_description = description(2);
     assert_eq!(
-        namespace_child_tool(&second_body, "editor", "apply_patch")
+        namespace_child_tool(&second_body, "editor", "format_doc")
             .and_then(|tool| tool.get("description"))
             .and_then(Value::as_str),
         Some(second_description.as_str())
@@ -8002,7 +8002,7 @@ text(JSON.stringify({
         direct_output,
         serde_json::json!({
             "namespace": "editor",
-            "name": "apply_patch",
+            "name": "format_doc",
             "input": "direct patch",
             "generation": 1,
         })
@@ -8017,11 +8017,11 @@ text(JSON.stringify({
     assert_eq!(
         exec_output,
         serde_json::json!({
-            "name": "editor__apply_patch",
+            "name": "editor__format_doc",
             "description": format!("Apply a raw editor patch (step 2).\n\nEditing tools.\n\nexec tool declaration:\n```ts\n{declaration}\n```"),
             "result": {
                 "namespace": "editor",
-                "name": "apply_patch",
+                "name": "format_doc",
                 "input": "nested patch",
                 "generation": 2,
             },

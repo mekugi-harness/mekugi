@@ -40,8 +40,8 @@ func TestUISnapshotConversationReasoningAndEdits(t *testing.T) {
 			for i, path := range []string{"first.go", "second.go"} {
 				seq := uint64(i + 3)
 				entries = append(entries, presentation.Entry{
-					Seq: seq, Agent: "Main", Kind: "tool", Text: "apply_patch", Restored: true,
-					Values: []presentation.Value{{Kind: "op", Source: seq, Verb: "Edit", Label: path, EditSource: "apply_patch"}},
+					Seq: seq, Agent: "Main", Kind: "tool", Text: "edit", Restored: true,
+					Values: []presentation.Value{{Kind: "op", Source: seq, Verb: "Edit", Label: path}},
 				})
 			}
 			v.Update(&presentation.Publication{Entries: entries}, Display{})

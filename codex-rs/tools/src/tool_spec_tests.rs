@@ -292,8 +292,8 @@ fn namespace_tool_spec_serializes_expected_wire_shape() {
                     output_schema: None,
                 }),
                 ResponsesApiNamespaceTool::Custom(FreeformTool {
-                    name: "apply_patch".to_string(),
-                    description: "Apply a patch".to_string(),
+                    name: "format_doc".to_string(),
+                    description: "Format a document".to_string(),
                     defer_loading: None,
                     format: FreeformToolFormat {
                         r#type: "grammar".to_string(),
@@ -323,8 +323,8 @@ fn namespace_tool_spec_serializes_expected_wire_shape() {
                 },
                 {
                     "type": "custom",
-                    "name": "apply_patch",
-                    "description": "Apply a patch",
+                    "name": "format_doc",
+                    "description": "Format a document",
                     "format": {
                         "type": "grammar",
                         "syntax": "lark",

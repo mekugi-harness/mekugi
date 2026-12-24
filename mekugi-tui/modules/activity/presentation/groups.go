@@ -121,7 +121,7 @@ func MergeReads(values []Value, counts []int) Value {
 }
 
 // EditRun coalesces the first run of consecutive settled edits to one file,
-// as successive writes by apply_patch or code mode. A created file stays
+// as successive writes in code mode. A created file stays
 // created; moves, deletions and unsettled or failed edits stay separate.
 func EditRun(values []Value) (Value, int) {
 	end := 1

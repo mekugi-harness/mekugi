@@ -1006,11 +1006,11 @@ func (p *Painter) editGroupRow(block Block, width int) []string {
 	return rows
 }
 
-// groupSource names edit sources other than stock apply_patch, each
+// groupSource names explicit edit sources, each
 // highlighted as its own command, and the invocations a group spans.
 func (p *Painter) groupSource(block Block) []string {
 	var parts []string
-	if source := strings.TrimSuffix(block.EditSource, presentation.RequestedEditSuffix); source != "" && source != "apply_patch" {
+	if source := strings.TrimSuffix(block.EditSource, presentation.RequestedEditSuffix); source != "" {
 		var sources []string
 		for part := range strings.SplitSeq(source, ", ") {
 			sources = append(sources, strings.Join(p.Highlight("bash", part), " ")+terminalui.Reset)

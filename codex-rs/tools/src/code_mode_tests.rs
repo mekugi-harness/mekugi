@@ -71,15 +71,15 @@ fn code_mode_materializes_mcp_output_schemas() {
 #[test]
 fn code_mode_tool_names_do_not_prefix_the_default_namespace() {
     for tool_name in [
-        ToolName::plain("apply_patch"),
-        ToolName::namespaced("functions", "apply_patch"),
+        ToolName::plain("format_doc"),
+        ToolName::namespaced("functions", "format_doc"),
     ] {
-        assert_eq!(code_mode_name_for_tool_name(&tool_name), "apply_patch");
+        assert_eq!(code_mode_name_for_tool_name(&tool_name), "format_doc");
     }
 
     assert_eq!(
-        code_mode_name_for_tool_name(&ToolName::namespaced("editor", "apply_patch")),
-        "editor__apply_patch"
+        code_mode_name_for_tool_name(&ToolName::namespaced("editor", "format_doc")),
+        "editor__format_doc"
     );
 }
 
@@ -172,8 +172,8 @@ fn augment_tool_spec_for_code_mode_preserves_exec_tool_description() {
 #[test]
 fn tool_spec_to_code_mode_tool_definition_returns_augmented_nested_tools() {
     let spec = ToolSpec::Freeform(FreeformTool {
-        name: "apply_patch".to_string(),
-        description: "Apply a patch".to_string(),
+        name: "format_doc".to_string(),
+        description: "Format a document".to_string(),
         defer_loading: None,
         format: FreeformToolFormat {
             r#type: "grammar".to_string(),
@@ -185,13 +185,13 @@ fn tool_spec_to_code_mode_tool_definition_returns_augmented_nested_tools() {
     assert_eq!(
         tool_spec_to_code_mode_tool_definition(&spec),
         Some(codex_code_mode::ToolDefinition {
-            name: "apply_patch".to_string(),
-            tool_name: ToolName::plain("apply_patch"),
-            description: r#"Apply a patch
+            name: "format_doc".to_string(),
+            tool_name: ToolName::plain("format_doc"),
+            description: r#"Format a document
 
 exec tool declaration:
 ```ts
-declare const tools: { apply_patch(input: string): Promise<unknown>; };
+declare const tools: { format_doc(input: string): Promise<unknown>; };
 ```"#
                 .to_string(),
             kind: codex_code_mode::CodeModeToolKind::Freeform,
@@ -210,8 +210,8 @@ fn tool_spec_to_code_mode_tool_definition_supports_namespaced_custom_tools() {
         name: "editor".to_string(),
         description: "Editing tools".to_string(),
         tools: vec![ResponsesApiNamespaceTool::Custom(FreeformTool {
-            name: "apply_patch".to_string(),
-            description: "Apply a patch".to_string(),
+            name: "format_doc".to_string(),
+            description: "Format a document".to_string(),
             defer_loading: None,
             format: FreeformToolFormat {
                 r#type: "grammar".to_string(),
@@ -224,13 +224,13 @@ fn tool_spec_to_code_mode_tool_definition_supports_namespaced_custom_tools() {
     assert_eq!(
         tool_spec_to_code_mode_tool_definition(&spec),
         Some(codex_code_mode::ToolDefinition {
-            name: "editor__apply_patch".to_string(),
-            tool_name: ToolName::namespaced("editor", "apply_patch"),
-            description: r#"Apply a patch
+            name: "editor__format_doc".to_string(),
+            tool_name: ToolName::namespaced("editor", "format_doc"),
+            description: r#"Format a document
 
 exec tool declaration:
 ```ts
-declare const tools: { editor__apply_patch(input: string): Promise<unknown>; };
+declare const tools: { editor__format_doc(input: string): Promise<unknown>; };
 ```"#
                 .to_string(),
             kind: codex_code_mode::CodeModeToolKind::Freeform,

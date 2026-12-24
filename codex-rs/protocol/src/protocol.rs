@@ -1833,7 +1833,7 @@ pub enum EventMsg {
     /// `ExecCommandBegin` so front‑ends can show progress indicators.
     PatchApplyBegin(PatchApplyBeginEvent),
 
-    /// Latest model-generated structured changes for an `apply_patch` call.
+    /// Latest model-generated structured changes for a file-change call.
     PatchApplyUpdated(PatchApplyUpdatedEvent),
 
     /// Provisional JavaScript input for a tool call.
@@ -4507,7 +4507,7 @@ pub struct PatchApplyEndEvent {
     /// Uses `#[serde(default)]` for backwards compatibility.
     #[serde(default)]
     pub turn_id: String,
-    /// Captured stdout (summary printed by apply_patch).
+    /// Captured stdout (summary printed by the file-change operation).
     pub stdout: String,
     /// Captured stderr (parser errors, IO failures, etc.).
     pub stderr: String,

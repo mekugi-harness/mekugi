@@ -170,8 +170,8 @@ func previewNumbers(preview previewmodel.Preview, rows []PreviewRow) diffrender.
 func liveDiffPreviewRows(review diffmodel.ReviewFile, allowUnlocated bool) ([]PreviewRow, error) {
 	hunks, err := review.Hunks()
 	if allowUnlocated && review.BeforePath != "" && (err != nil || len(hunks) == 0) {
-		// Streaming apply_patch anchors and shell edit ranges are not file
-		// positions. Keep the proposed source rows without numbering them.
+		// Provisional shell edit ranges are not file positions.
+		// Keep the proposed source rows without numbering them.
 		var rows []PreviewRow
 		for line := range strings.SplitAfterSeq(review.Diff, "\n") {
 			if len(line) > 0 && strings.ContainsRune(" +-", rune(line[0])) {

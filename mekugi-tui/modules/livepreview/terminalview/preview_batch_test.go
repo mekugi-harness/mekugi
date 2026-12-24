@@ -361,11 +361,11 @@ func TestUISnapshotNativeBatchToolIdentity(t *testing.T) {
 		name, tool    string
 		width, height int
 	}{
-		{"patch", "apply_patch", 72, 16},
+		{"patch", "fs", 72, 16},
 		{"python3", "python3", 72, 16},
 		{"cat", "cat", 72, 16},
 		{"unknown", "", 72, 16},
-		{"short", "apply_patch", 72, 10},
+		{"short", "fs", 72, 10},
 		{"narrow", "python3", 24, 16},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -382,7 +382,7 @@ func TestUISnapshotNativeBatchToolIdentity(t *testing.T) {
 	}
 	pane := PreviewPane{}
 	patch := batchTestPreview("patch", "/root", "src/patch.go")
-	patch.Tool = "apply_patch"
+	patch.Tool = "fs"
 	pane.Update(patch, time.Now())
 	batchTestRender(t, &pane, 16)
 	python := batchTestPreview("python", "/root", "src/python.go")

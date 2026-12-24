@@ -119,17 +119,17 @@ test("only a bound viewed image is a View entry", () => {
   assert.ok(!isView({ ...view, kind: "text" }));
 });
 
-test("edit and apply_patch entries route to Changes and extract target paths", () => {
-  const patchEntry = {
+test("edit entries route to Changes and extract target paths", () => {
+  const editEntry = {
     seq: 10,
     kind: "tool",
     values: [
-      { verb: "Edit", path: "src/assessment-explanation.ts", sources: ["apply_patch"] },
-      { verb: "Create", label: "`src/diagnostics.ts` · +4 −2", sources: ["apply_patch"] },
+      { verb: "Edit", path: "src/assessment-explanation.ts" },
+      { verb: "Create", label: "`src/diagnostics.ts` · +4 −2" },
     ],
   };
-  assert.ok(isEditEntry(patchEntry));
-  assert.deepEqual(editEntryPaths(patchEntry), [
+  assert.ok(isEditEntry(editEntry));
+  assert.deepEqual(editEntryPaths(editEntry), [
     "src/assessment-explanation.ts",
     "src/diagnostics.ts",
   ]);
