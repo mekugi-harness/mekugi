@@ -319,7 +319,18 @@ class AffectedPlanTests(unittest.TestCase):
         proof.write_text("invalid\n")
         result = git(*hook)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("valid\n", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+
+        verbose = subprocess.run(
+            ["git", *hook],
+            cwd=self.repo,
+            env={**env, "RTK": ""},
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(verbose.returncode, 0, verbose.stderr)
+        self.assertIn("valid\n", verbose.stderr)
 
     def test_unrelated_files_produce_no_commands(self):
         plan = AFFECTED.plan_affected(

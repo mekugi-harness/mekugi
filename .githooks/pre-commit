@@ -146,6 +146,31 @@ has_unstaged_edits() {
     fi
 }
 
+compact=1
+if [ "${RTK+set}" = "set" ] && [ -z "$RTK" ]; then
+    compact=0
+fi
+
+step_log="$snapshot_tree/step.log"
+run_hook_step() {
+    label=$1
+    shift
+    if [ "$compact" -eq 0 ]; then
+        printf '%s\n' "$label"
+        "$@"
+        return $?
+    fi
+    : > "$step_log"
+    rc=0
+    "$@" > "$step_log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        return 0
+    fi
+    printf '%s\n' "$label" >&2
+    grep -v -F 'Warning: can'\''t set `imports_granularity = Item`, unstable features are only available in nightly channel.' "$step_log" >&2 || true
+    return "$rc"
+}
+
 auto_updated_files=""
 review_png_dir=""
 sync_and_stage() {
@@ -166,35 +191,35 @@ sync_and_stage() {
     done
 }
 if [ "$pruned_changed" -eq 1 ]; then
-    printf 'Checking for restored Codex surfaces in the staged tree...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just check; then
+    if ! run_hook_step 'Checking for restored Codex surfaces in the staged tree...' \
+        env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just check; then
         printf '%s\n' 'Commit blocked: fix the reported import and stage the corrections.' >&2
         exit 1
     fi
 fi
 if [ "$formal_changed" -eq 1 ]; then
-    printf 'Checking formal invariants in the staged tree...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just formal-check; then
+    if ! run_hook_step 'Checking formal invariants in the staged tree...' \
+        env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just formal-check; then
         printf '%s\n' 'Commit blocked: fix the reported formal check failure and stage the corrections.' >&2
         exit 1
     fi
 fi
 if [ -s "$snapshot_tree/rust_changed" ]; then
-    printf 'Checking Rust formatting in the staged tree...\n'
-    if ! xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check < "$snapshot_tree/rust_changed"; then
+    if ! run_hook_step 'Checking Rust formatting in the staged tree...' \
+        sh -c 'xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check < "$1"' _ "$snapshot_tree/rust_changed"; then
         printf '%s\n' 'Commit blocked: run `just fmt` to format staged Rust files.' >&2
         exit 1
     fi
 fi
 if [ "$docs_changed" -eq 1 ]; then
-    printf 'Checking documentation in the staged tree...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just docs-check; then
+    if ! run_hook_step 'Checking documentation in the staged tree...' \
+        env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just docs-check; then
         printf '%s\n' 'Commit blocked: fix documentation links and heading anchors, then stage the corrections.' >&2
         exit 1
     fi
 fi
-printf 'Checking UI snapshots in the staged tree...\n'
-if ! env -u BASH_ENV -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapshot_tree/tmp" \
+if ! run_hook_step 'Checking UI snapshots in the staged tree...' \
+    env -u BASH_ENV -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapshot_tree/tmp" \
     MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS="$snapshot_tree/changed" \
     just test-ui-snapshots; then
     printf '%s\n' 'Commit blocked: fix the reported test failure; update snapshot baselines only for intended rendering changes.' >&2
@@ -205,11 +230,11 @@ fi
 gallery_checked=0
 
 if [ "$terminal_story_changed" -eq 1 ]; then
-    printf 'Checking renderer-exported Storybook frames in the staged tree...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames; then
+    if ! run_hook_step 'Checking renderer-exported Storybook frames in the staged tree...' \
+        env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames; then
         if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits mekugi-webui/app/stories/terminal; then
-            printf 'Auto-updating stale terminal Storybook frames from the staged tree...\n'
-            if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames update; then
+            if ! run_hook_step 'Auto-updating stale terminal Storybook frames from the staged tree...' \
+                env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just terminal-story-frames update; then
                 printf '%s\n' 'Commit blocked: could not auto-update terminal Storybook frames.' >&2
                 exit 1
             fi
@@ -234,19 +259,20 @@ if [ "$terminal_story_changed" -eq 1 ]; then
 fi
 
 if [ "$web_story_changed" -eq 1 ]; then
-    printf 'Checking staged WebUI Storybook inputs...\n'
-    if ! env -u BASH_ENV just webui-story-visuals inputs; then
+    if ! run_hook_step 'Checking staged WebUI Storybook inputs...' \
+        env -u BASH_ENV just webui-story-visuals inputs; then
         if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits mekugi-webui/app/test/storybook-visuals.json docs/assets/gallery; then
             review_png_dir="${TMPDIR:-/tmp}/mekugi-story-review-$(date +%Y%m%d-%H%M%S)-$$"
-            printf 'Auto-updating stale WebUI Storybook visual baselines from the staged tree...\n'
             if [ -f mekugi-webui/app/scripts/readme-gallery.mjs ]; then
-                if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir" --with-gallery; then
+                if ! run_hook_step 'Auto-updating stale WebUI Storybook visual baselines from the staged tree...' \
+                    env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir" --with-gallery; then
                     printf '%s\n' 'Commit blocked: could not auto-update WebUI Storybook visual baselines.' >&2
                     exit 1
                 fi
                 gallery_checked=1
             else
-                if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir"; then
+                if ! run_hook_step 'Auto-updating stale WebUI Storybook visual baselines from the staged tree...' \
+                    env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just webui-story-visuals update "$review_png_dir"; then
                     printf '%s\n' 'Commit blocked: could not auto-update WebUI Storybook visual baselines.' >&2
                     exit 1
                 fi
@@ -270,11 +296,11 @@ if [ "$web_story_changed" -eq 1 ]; then
 fi
 
 if [ "$gallery_checked" -eq 0 ] && [ -f mekugi-webui/app/scripts/readme-gallery.mjs ] && { [ "$web_story_changed" -eq 1 ] || [ "$terminal_story_changed" -eq 1 ] || [ "$readme_gallery_changed" -eq 1 ]; }; then
-    printf 'Checking README gallery screenshots in the staged tree...\n'
-    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery check; then
+    if ! run_hook_step 'Checking README gallery screenshots in the staged tree...' \
+        env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery check; then
         if [ "$auto_update" -eq 1 ] && ! has_unstaged_edits docs/assets/gallery; then
-            printf 'Auto-updating stale README gallery screenshots from the staged tree...\n'
-            if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery update; then
+            if ! run_hook_step 'Auto-updating stale README gallery screenshots from the staged tree...' \
+                env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just readme-gallery update; then
                 printf '%s\n' 'Commit blocked: could not auto-update README gallery screenshots.' >&2
                 exit 1
             fi
