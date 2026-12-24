@@ -66,13 +66,8 @@ export function threadStateId(machineId: string, threadId: string): string {
   return machineId + "\0" + threadId;
 }
 
-export function isThreadUnread(thread: Listed, state?: ThreadCardState): boolean {
-  if (!state) return false;
-  if (state.unread) return true;
-  const updated = thread.updated ?? thread.started ?? 0;
-  if (state.readAt && updated > (state.readUpdatedAt ?? state.readAt)) return true;
-  if (state.stateKey && threadStateKey(thread) !== state.stateKey) return true;
-  return false;
+export function isThreadUnread(_thread: Listed, state?: ThreadCardState): boolean {
+  return !!state?.unread;
 }
 
 function isDocumentFocused(): boolean {
@@ -667,10 +662,7 @@ export class Machine {
     if (!updated) return;
     if (hub.isActivelyFocused(this.id, threadId))
       void hub.markRead(this.id, threadId, updated, true);
-    else {
-      const state = hub.threadState(this.id, threadId);
-      if (!state?.readAt || isThreadUnread(updated, state)) void hub.markUnread(this.id, threadId);
-    }
+    else void hub.markUnread(this.id, threadId);
   }
 
   removeListing(threadId: string): void {
@@ -687,7 +679,16 @@ export class Machine {
         const listed = threadToListed(notification.params.thread);
         if (!this.sessions?.some((s) => s.id === listed.id)) this.#liveUnpersisted.add(listed.id);
         this.#unarchiveReads.get(listed.id)?.abort();
-        this.#syncListingReadState(listed.id, this.#changeListing(listed.id, listed));
+        this.#changeListing(listed.id, listed);
+        break;
+      }
+      case "item/completed": {
+        const { threadId, item } = notification.params;
+        if (item.type !== "agentMessage") break;
+        const updated =
+          this.#changeListing(threadId, { updated: Date.now() }) ??
+          this.sessions?.find((s) => s.id === threadId);
+        this.#syncListingReadState(threadId, updated);
         break;
       }
       case "turn/started":
@@ -698,12 +699,17 @@ export class Machine {
           at && Number.isFinite(at)
             ? this.#changeListing(threadId, { updated: at * 1000 })
             : this.sessions?.find((s) => s.id === threadId);
-        this.#syncListingReadState(threadId, updated);
+        if (
+          notification.method === "turn/completed" &&
+          turn.items?.some((item) => item.type === "agentMessage")
+        ) {
+          this.#syncListingReadState(threadId, updated);
+        }
         break;
       }
       case "thread/status/changed": {
         const { threadId, status } = notification.params;
-        this.#syncListingReadState(threadId, this.#changeListing(threadId, listedActivity(status)));
+        this.#changeListing(threadId, listedActivity(status));
         break;
       }
       case "thread/name/updated": {
@@ -1001,27 +1007,32 @@ class Hub {
   }
 
   isActivelyFocused(machineId: string, threadId: string): boolean {
+    const activeThreadId =
+      view.acpAgent && view.acpSession ? `acp:${view.acpAgent}:${view.acpSession}` : view.session;
     return (
       isDocumentFocused() &&
       view.machine === machineId &&
-      view.session === threadId &&
+      activeThreadId === threadId &&
       this.#focusedThread?.machineId === machineId &&
       this.#focusedThread?.threadId === threadId
     );
   }
 
   focusThread(machineId: string, threadId: string, listing?: Listed): void {
-    if (!isDocumentFocused()) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     const sessions = this.machines.find((m) => m.id === machineId)?.sessions;
+    const thread = listing ?? sessions?.find((s) => s.id === threadId);
+    const unread = thread
+      ? this.isUnread(machineId, thread)
+      : !!this.threadState(machineId, threadId)?.unread;
     if (
       !listing &&
       this.isActivelyFocused(machineId, threadId) &&
       this.#focusedThread?.sessions === sessions &&
-      !this.threadState(machineId, threadId)?.unread
+      !unread
     )
       return;
     this.#focusedThread = { machineId, threadId, sessions };
-    const thread = listing ?? sessions?.find((s) => s.id === threadId);
     void this.markRead(machineId, threadId, thread);
   }
 
@@ -1060,8 +1071,9 @@ class Hub {
       !activity &&
       current?.readAt &&
       !current.unread &&
-      current.stateKey === nextStateKey &&
-      (current.readUpdatedAt ?? current.readAt) >= threadUpdated
+      (thread
+        ? (current.readUpdatedAt ?? current.readAt) >= threadUpdated
+        : current.readUpdatedAt === undefined)
     ) {
       return;
     }
@@ -1077,6 +1089,7 @@ class Hub {
       ...current,
       ...patch,
     };
+    if (!thread) delete next.readUpdatedAt;
     this.#setThreadState(next);
     await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch });
   }

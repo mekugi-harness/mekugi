@@ -129,15 +129,40 @@ export async function readImageFileAsAcpDraft(file: File): Promise<AcpDraftImage
 }
 
 function isAcpSessionFocused(machineId: string, agentId: string, sessionId: string): boolean {
-  if (typeof document === "undefined") return false;
-  const focused =
-    !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+  return hub.isActivelyFocused(machineId, acpThreadStateId(agentId, sessionId));
+}
+
+function hasAsyncUserMessage(item: AcpProjectionState["items"][number] | undefined): boolean {
   return (
-    focused &&
-    view.machine === machineId &&
-    view.acpAgent === agentId &&
-    view.acpSession === sessionId
+    !!item &&
+    item.kind === "tool_call" &&
+    item.status !== "failed" &&
+    item.mcp?.tool === "send_message_to_user_async" &&
+    typeof item.mcp.args?.message === "string" &&
+    item.mcp.args.message.trim().length > 0
   );
+}
+
+function isAgentMessageUpdate(
+  update: Record<string, unknown>,
+  prevProjection: AcpProjectionState,
+  nextProjection: AcpProjectionState,
+): boolean {
+  if (update.sessionUpdate === "agent_message_chunk") {
+    const content = update.content as { type?: string; text?: string } | undefined;
+    return content?.type === "text" && typeof content.text === "string" && content.text.length > 0;
+  }
+  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+    const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined;
+    const prevItem = toolCallId
+      ? prevProjection.items.find((it) => it.kind === "tool_call" && it.toolCallId === toolCallId)
+      : undefined;
+    const nextItem = toolCallId
+      ? nextProjection.items.find((it) => it.kind === "tool_call" && it.toolCallId === toolCallId)
+      : nextProjection.items.at(-1);
+    return !hasAsyncUserMessage(prevItem) && hasAsyncUserMessage(nextItem);
+  }
+  return false;
 }
 
 function provisionalAcpTitle(text: string): string | undefined {
@@ -561,7 +586,8 @@ export class AcpMachineState {
         const { agentId, sessionId, update } = notification.params ?? {};
         if (!agentId || !sessionId || !update || !projection) return;
         const session = this.getOrCreateSession(agentId, sessionId);
-        const nextProjection = projection.applyAcpSessionUpdate(session.projection, update);
+        const prevProjection = session.projection;
+        const nextProjection = projection.applyAcpSessionUpdate(prevProjection, update);
         session.projection = nextProjection;
         if (nextProjection.title && nextProjection.title !== session.title) {
           session.title = nextProjection.title;
@@ -575,7 +601,8 @@ export class AcpMachineState {
           });
         }
         const now = Date.now();
-        session.updatedAt = now;
+        const isMessage = isAgentMessageUpdate(update, prevProjection, nextProjection);
+        if (isMessage) session.updatedAt = now;
         session.lastActivityAt = now;
         if (session.latestDelivery && session.latestDelivery.state !== "read") {
           session.latestDelivery = { ...session.latestDelivery, state: "read" };
@@ -590,11 +617,12 @@ export class AcpMachineState {
           session.runtimeWorking ||
           hasLiveItem ||
           session.subagents.some((s) => s.state === "working");
-        this.upsertListing(agentId, sessionId, {
+        const row = this.upsertListing(agentId, sessionId, {
           title: session.title,
-          updatedAt: now,
+          ...(isMessage ? { updatedAt: now } : {}),
           running: anyRunning,
         });
+        if (isMessage) this.#syncReadState(agentId, sessionId, row);
         break;
       }
 
@@ -608,10 +636,9 @@ export class AcpMachineState {
           sessionId,
           params,
         });
-        const row = this.upsertListing(agentId, sessionId, {
+        this.upsertListing(agentId, sessionId, {
           waiting: session.projection.pendingPermissions.length,
         });
-        this.#syncReadState(agentId, sessionId, row);
         break;
       }
 
@@ -901,11 +928,14 @@ export class AcpMachineState {
     session.stopReason = undefined;
     const startedAt = Date.now();
     session.updatedAt = startedAt;
-    this.upsertListing(agentId, sessionId, {
+    const sentRow = this.upsertListing(agentId, sessionId, {
       title: session.title,
       updatedAt: startedAt,
       running: true,
     });
+    const sentStateId = sentRow?.stateId ?? acpThreadStateId(agentId, sessionId);
+    hub.focusThread(this.machine.id, sentStateId, sentRow?.thread);
+    void hub.markRead(this.machine.id, sentStateId, sentRow?.thread, true);
 
     if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
       session.latestDelivery = { itemId: turnId, state: "delivered" };
@@ -934,14 +964,10 @@ export class AcpMachineState {
         session.runtimeWorking = false;
         session.runtimeActivity = undefined;
         session.stopReason = result?.stopReason;
-        const completedAt = Date.now();
-        session.updatedAt = completedAt;
-        const row = this.upsertListing(agentId, sessionId, {
+        this.upsertListing(agentId, sessionId, {
           title: session.title,
-          updatedAt: completedAt,
           running: session.subagents.some((s) => s.state === "working"),
         });
-        this.#syncReadState(agentId, sessionId, row);
       },
       (error) => {
         if (session.activeTurnId !== turnId) return;
@@ -957,10 +983,9 @@ export class AcpMachineState {
           state: "failed",
           error: session.error,
         };
-        const row = this.upsertListing(agentId, sessionId, {
+        this.upsertListing(agentId, sessionId, {
           running: session.subagents.some((s) => s.state === "working"),
         });
-        this.#syncReadState(agentId, sessionId, row);
       },
     );
   }
@@ -978,11 +1003,10 @@ export class AcpMachineState {
         session.runtimeWorking = false;
         session.runtimeActivity = undefined;
         session.stopReason = "cancelled";
-        const row = this.upsertListing(agentId, sessionId, {
+        this.upsertListing(agentId, sessionId, {
           running: session.subagents.some((s) => s.state === "working"),
           waiting: session.projection.pendingPermissions.length,
         });
-        this.#syncReadState(agentId, sessionId, row);
       }
     } catch (error) {
       if (session) session.error = errorText(error, true);
@@ -1283,7 +1307,12 @@ class AcpStore {
 
   focusSession(machineId: string, agentId: string, sessionId: string, listing?: Listed): void {
     const stateId = acpThreadStateId(agentId, sessionId);
-    void hub.markRead(machineId, stateId, listing);
+    const thread =
+      listing ??
+      this.forMachine(machineId)?.rows.find(
+        (r) => r.agentId === agentId && r.sessionId === sessionId,
+      )?.thread;
+    hub.focusThread(machineId, stateId, thread);
   }
 }
 

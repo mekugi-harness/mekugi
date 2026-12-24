@@ -151,26 +151,43 @@
     return () => clearInterval(timer);
   });
 
+  function focusCurrentThread() {
+    if (showingSide) return;
+    if (acpAgent) acp.focusSession(machine.id, acpAgent, id);
+    else hub.focusThread(machine.id, id);
+  }
   function handleWindowBlur() {
     hub.clearThreadFocus();
   }
+  function handleWindowFocus() {
+    if (document.hidden) return;
+    if (
+      document.activeElement instanceof Element &&
+      document.activeElement.closest("[data-thread-reader]")
+    ) {
+      focusCurrentThread();
+    }
+  }
   function trackFocus(event: Event) {
     if (event.target instanceof Element && event.target.closest("[data-thread-reader]")) {
-      if (!showingSide) hub.focusThread(machine.id, id);
+      focusCurrentThread();
     } else hub.clearThreadFocus();
   }
   function handleVisibilityChange() {
     if (document.hidden) hub.clearThreadFocus();
+    else handleWindowFocus();
   }
   $effect(() => {
     document.addEventListener("pointerdown", trackFocus, true);
     document.addEventListener("focusin", trackFocus, true);
     window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("focus", handleWindowFocus);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       document.removeEventListener("pointerdown", trackFocus, true);
       document.removeEventListener("focusin", trackFocus, true);
       window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("focus", handleWindowFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   });
@@ -192,7 +209,7 @@
         if (!fixture && acpState && isOpen) void acpState.attachSession(agent, main);
       });
       return () => {
-        hub.clearThreadFocus(owner.id, main);
+        hub.clearThreadFocus(owner.id, `acp:${agent}:${main}`);
         if (!fixture && acpState && isOpen) untrack(() => acpState.detachSession(agent, main));
       };
     }
@@ -226,7 +243,7 @@
 
   $effect(() => {
     if (!acpStream || acpFixture || !acpStream.attached || acpStream.activeTurn) return;
-    untrack(() => hub.markRead(machine.id, acpStream.stateId));
+    untrack(() => acp.focusSession(machine.id, acpStream.agentId, acpStream.threadId));
   });
 
   $effect(() => {

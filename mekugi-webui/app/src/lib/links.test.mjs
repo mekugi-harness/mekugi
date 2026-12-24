@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { detailRange, parseDetailLink } from "./detail-link.ts";
+import { highlight } from "./highlight.ts";
 import {
   block,
   hasBlockMarkdown,
@@ -157,4 +158,18 @@ test("other code, prose, and tool labels are not file candidates", () => {
   );
   assert.doesNotMatch(html, /data-file|<a /);
   assert.doesNotMatch(toolLabel("Read `src/a.go`", "Read"), /data-file/);
+});
+
+test("highlight preserves newlines as text rather than <br> so multiline code never collapses", async () => {
+  const source = '// line 1\n// line 2\n{\n\t"a": 1\n}';
+  const html = await highlight(source, "jsonc");
+  assert.ok(html, "expected jsonc highlight HTML");
+  assert.equal(html.includes("<br"), false);
+  const plain = html
+    .replace(/<[^>]+>/g, "")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+  assert.equal(plain, source);
 });

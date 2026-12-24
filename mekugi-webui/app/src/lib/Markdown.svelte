@@ -68,11 +68,12 @@
   const language = (code: Element) => /language-(\S+)/.exec(code.className)?.[1];
   const fences = (rendered: string) => (node: HTMLElement) => {
     if (!rendered.includes("<pre>")) return;
-    const stopHighlight = highlightWithin(node, "pre > code", language);
-    if (!codeHeaders) return stopHighlight;
-
-    // Keep controls outside the scrolling pre and copy the original text before highlighting.
-    const headers = Array.from(node.querySelectorAll("pre > code"), (code) => {
+    return highlightWithin(node, "pre > code", language);
+  };
+  const headers = (rendered: string, showHeaders: boolean) => (node: HTMLElement) => {
+    if (!showHeaders || !rendered.includes("<pre>")) return;
+    // Keep controls outside the scrolling pre and read preserved textContent.
+    const cleanup = Array.from(node.querySelectorAll("pre > code"), (code) => {
       const bar = document.createElement("div");
       bar.className = "code-header";
       bar.textContent = language(code) ?? "Code";
@@ -87,8 +88,7 @@
       };
     });
     return () => {
-      stopHighlight();
-      headers.forEach((remove) => remove());
+      cleanup.forEach((remove) => remove());
     };
   };
   // File-shaped spans become links once the workspace confirms a regular
@@ -194,6 +194,7 @@
   <div
     class={["prose", quiet && "text-sm text-muted"]}
     {@attach fences(html)}
+    {@attach headers(html, codeHeaders)}
     {@attach images(html, itemId, streaming)}
     {@attach candidates(html)}
     {@attach links}

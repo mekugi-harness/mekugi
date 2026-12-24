@@ -50,8 +50,13 @@ async (page) => {
   if (await dot.count()) throw Error("Existing thread started unread");
   const write = () => page.waitForResponse((r) => r.url().endsWith("/api/threads/state/demo/Second") &&
     r.request().method() === "PUT" && r.ok());
+  notify("thread/status/changed", { threadId: "Second", status: { type: "active", activeFlags: [] } });
+  if (await dot.count()) throw Error("Status change marked the thread unread");
   const activity = write();
-  notify("turn/completed", { threadId: "Second", turn: { id: "done", completedAt: 501 } });
+  notify("item/completed", {
+    threadId: "Second",
+    item: { id: "msg-1", type: "agentMessage", text: "Done" },
+  });
   await activity;
   await dot.waitFor();
   for (const colorScheme of ["light", "dark"]) {
@@ -80,7 +85,15 @@ async (page) => {
   // the very same update. The server response must converge both cards.
   const delayed = Promise.withResolvers();
   await peer.route("**/api/threads/state/demo/Second", (route) => delayed.resolve(route), { times: 1 });
-  const completion = { threadId: "Second", turn: { id: "later", completedAt: 520, status: "completed", items: [] } };
+  const completion = {
+    threadId: "Second",
+    turn: {
+      id: "later",
+      completedAt: 520,
+      status: "completed",
+      items: [{ id: "msg-2", type: "agentMessage", text: "Later update" }],
+    },
+  };
   await page.locator("#composer-text").click();
   notifyPeer("turn/completed", completion);
   await peerDot.waitFor();
@@ -97,6 +110,10 @@ async (page) => {
   await page.getByRole("button", { name: "New thread", exact: true }).first().click();
   await page.locator("#new-text").waitFor();
   notify("thread/status/changed", { threadId: "Second", status: { type: "active", activeFlags: [] } });
+  notify("item/completed", {
+    threadId: "Second",
+    item: { id: "msg-3", type: "agentMessage", delivery: "async", text: "Async update" },
+  });
   await dot.waitFor();
   for (const width of [1280, 768, 390]) {
     await page.setViewportSize({ width, height: 844 });

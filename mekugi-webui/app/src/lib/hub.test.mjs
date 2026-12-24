@@ -207,14 +207,17 @@ test("thread read/unread patches preserve persisted pins and serialize per-threa
   );
 });
 
-test("read status survives a reload and detects newer machine activity despite browser clock skew", async () => {
+test("read and unread status survive a reload without false unread from metadata updates", async () => {
   const owner = await restore();
   const listing = { id: "t", updated: 2000, status: {} };
-  await owner.markRead("m", "t", listing);
-  const restored = await restore();
-  assert.equal(restored.isUnread("m", listing), false);
-  assert.equal(restored.isUnread("m", { ...listing, updated: 3000 }), true);
-  assert.equal(restored.isUnread("other", listing), false);
+  await owner.markUnread("m", "t");
+  const afterUnread = await restore();
+  assert.equal(afterUnread.isUnread("m", listing), true);
+  assert.equal(afterUnread.isUnread("other", listing), false);
+  await afterUnread.markRead("m", "t", listing);
+  const afterRead = await restore();
+  assert.equal(afterRead.isUnread("m", listing), false);
+  assert.equal(afterRead.isUnread("m", { ...listing, updated: 3000 }), false);
 });
 
 test("failed pin writes restore the previous pin and surface a storage warning", async () => {
@@ -246,7 +249,7 @@ test("pinned threads sort ahead of newer unpinned threads", async () => {
   );
 });
 
-test("isThreadUnread flags explicit unread, newer updates, and status changes", () => {
+test("isThreadUnread flags only explicit unread messages, ignoring timestamp or status changes", () => {
   const base = {
     id: "t1",
     title: "Task",
@@ -260,11 +263,11 @@ test("isThreadUnread flags explicit unread, newer updates, and status changes", 
   );
   assert.equal(
     isThreadUnread(base, { machineId: "m1", threadId: "t1", readAt: 1000, stateKey: "idle" }),
-    true,
+    false,
   );
   assert.equal(
     isThreadUnread(base, { machineId: "m1", threadId: "t1", readAt: 2000, stateKey: "running" }),
-    true,
+    false,
   );
   assert.equal(
     isThreadUnread(base, {
@@ -282,6 +285,59 @@ test("isThreadUnread flags explicit unread, newer updates, and status changes", 
     "waiting",
   );
   assert.equal(threadStateKey({ status: { running: false, alert: true, text: "Error" } }), "alert");
+});
+
+test("only agent messages mark an unfocused thread unread, and focusing clears it", async (t) => {
+  hub.threadStates.clear();
+  hub.clearThreadFocus();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  machine.sessions = [{ id: "t1", title: "Task", status: { running: false, text: "Idle" } }];
+  hub.machines = [machine];
+  t.mock.method(Connector.prototype, "connect", () => () => {});
+  let notify;
+  t.mock.method(machine, "onNotification", (listener) => {
+    notify = (method, params) => listener({ method, params });
+    return () => {};
+  });
+  machine.request = async () => ({ data: [] });
+  startMachine.call(machine);
+
+  // Non-message notifications must not mark the thread unread.
+  notify("turn/started", { threadId: "t1", turn: { startedAt: 100 } });
+  notify("thread/status/changed", {
+    threadId: "t1",
+    status: { type: "active", activeFlags: [] },
+  });
+  notify("item/completed", {
+    threadId: "t1",
+    item: { id: "cmd-1", type: "commandExecution" },
+  });
+  notify("turn/completed", { threadId: "t1", turn: { completedAt: 110, items: [] } });
+  assert.equal(hub.isUnread("m1", machine.sessions[0]), false);
+
+  // A normal agent message on an unfocused thread marks it unread.
+  notify("item/completed", {
+    threadId: "t1",
+    item: { id: "msg-1", type: "agentMessage", text: "Hello" },
+  });
+  assert.equal(hub.isUnread("m1", machine.sessions[0]), true);
+
+  // Focusing the thread marks it read.
+  hub.focusThread("m1", "t1");
+  assert.equal(hub.isUnread("m1", machine.sessions[0]), false);
+
+  // Unfocusing and receiving an async agent message marks it unread again.
+  hub.clearThreadFocus();
+  notify("item/completed", {
+    threadId: "t1",
+    item: { id: "msg-2", type: "agentMessage", delivery: "async", text: "Progress update" },
+  });
+  assert.equal(hub.isUnread("m1", machine.sessions[0]), true);
+
+  // Cleanup singleton state.
+  hub.focusThread("m1", "t1");
+  hub.threadStates.clear();
+  hub.clearThreadFocus();
 });
 
 test("All machines interleaves threads by last update and keeps duplicate IDs distinct", async () => {

@@ -302,8 +302,10 @@ function diffstat(code: string): string | undefined {
     .join("\n");
 }
 
-// Highlighted inline HTML for code (token spans and <br> between lines), or
-// undefined when it stays plain. Shiki escapes the code's text.
+// Highlighted inline HTML for code (token spans and \n between lines), or
+// undefined when it stays plain. Shiki escapes the code's text. Using \n
+// instead of <br> preserves newlines in textContent if code is copied or
+// re-read after highlighting.
 export async function highlight(code: string, lang: string | undefined) {
   if (code.length > limit) return undefined;
   const id = language(lang);
@@ -312,12 +314,14 @@ export async function highlight(code: string, lang: string | undefined) {
   if (cached !== undefined) return cached;
   try {
     const h = await grammarHighlighter(id);
-    const html = h.codeToHtml(code, {
-      lang: id,
-      themes: { light: "github-light-default", dark: "github-dark-default" },
-      defaultColor: false,
-      structure: "inline",
-    });
+    const html = h
+      .codeToHtml(code, {
+        lang: id,
+        themes: { light: "github-light-default", dark: "github-dark-default" },
+        defaultColor: false,
+        structure: "inline",
+      })
+      .replaceAll("<br>", "\n");
     storeHighlightCache(id, code, html);
     return html;
   } catch {

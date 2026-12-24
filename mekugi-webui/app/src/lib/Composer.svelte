@@ -24,7 +24,7 @@
   } from "./attachments";
   import ComposerPresets from "./ComposerPresets.svelte";
   import DraftField from "./DraftField.svelte";
-  import type { Machine } from "./hub.svelte";
+  import { hub, type Machine } from "./hub.svelte";
   import CompletionMenu from "./CompletionMenu.svelte";
   import type {
     Attachment,
@@ -546,6 +546,11 @@
           onStarted,
           onSubmit: () => {
             submitted = origin;
+            if (originThread) {
+              const listing = originMachine.sessions?.find((s) => s.id === originThread);
+              hub.focusThread(originMachine.id, originThread, listing);
+              void hub.markRead(originMachine.id, originThread, listing, true);
+            }
           },
           onRecovery: () => {
             recovered = true;
