@@ -50,7 +50,17 @@ type lifecycleFixtureReceipt struct {
 	SIGTERMS      int      `json:"sigterms,omitzero"`
 }
 
+func fixtureProtectedSocketPath(listenSocket string) string {
+	return filepath.Join(filepath.Dir(listenSocket), "protected-daemon.sock")
+}
+
 func runLifecycleServerFixture() {
+	for i, arg := range os.Args {
+		if arg == "--protected-socket-path" && i+1 < len(os.Args) {
+			_, _ = fmt.Fprintln(os.Stdout, fixtureProtectedSocketPath(os.Args[i+1]))
+			os.Exit(0)
+		}
+	}
 	cfgPath := os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -123,8 +133,8 @@ func runLifecycleServerFixture() {
 		if err := os.MkdirAll(filepath.Dir(listenSocket), 0o700); err != nil {
 			os.Exit(84)
 		}
-		bindPath, err = protectedDaemonSocketPath(listenSocket)
-		if err != nil || os.Symlink(bindPath, listenSocket) != nil {
+		bindPath = fixtureProtectedSocketPath(listenSocket)
+		if os.Symlink(bindPath, listenSocket) != nil {
 			os.Exit(84)
 		}
 	}

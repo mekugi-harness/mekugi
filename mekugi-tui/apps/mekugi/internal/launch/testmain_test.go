@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("MEKUGI_RELOAD_PTY_TEST") == "1" {
 		runReloadPTYFixture()
 	}
-	if os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
+	if os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE") != "" && (slices.Contains(os.Args[1:], "--listen") || slices.Contains(os.Args[1:], "--protected-socket-path")) {
 		runLifecycleServerFixture()
 	}
 	if socket := os.Getenv("TEST_RECONNECT_NOTIFY"); socket != "" && slices.Contains(os.Args[1:], "--listen") {

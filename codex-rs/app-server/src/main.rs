@@ -125,6 +125,10 @@ struct AppServerArgs {
     /// Working directory for `--environment-facts` (defaults to current directory).
     #[arg(long = "cwd", value_name = "DIR", hide = true)]
     cwd: Option<PathBuf>,
+
+    /// Print the protected daemon socket path for a rendezvous socket and exit.
+    #[arg(long = "protected-socket-path", value_name = "PATH", hide = true)]
+    protected_socket_path: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -149,7 +153,21 @@ fn main() -> anyhow::Result<()> {
             code_mode_mcp_workdir,
             environment_facts,
             cwd,
+            protected_socket_path,
         } = AppServerArgs::parse();
+        if let Some(rendezvous_path) = protected_socket_path {
+            #[cfg(unix)]
+            {
+                let path = codex_app_server::protected_socket_path(&rendezvous_path)?;
+                println!("{}", path.display());
+                return Ok(());
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = rendezvous_path;
+                anyhow::bail!("--protected-socket-path is only supported on Unix");
+            }
+        }
         if environment_facts {
             let target_cwd = match cwd {
                 Some(dir) => dir,

@@ -2,7 +2,6 @@ package launch
 
 import (
 	"context"
-	"crypto/sha256"
 	json "encoding/json/v2"
 	"errors"
 	"flag"
@@ -161,7 +160,7 @@ func resolveDaemonTarget(ctx context.Context, socket string) (*daemonTarget, err
 
 	// Same-user SSH forwards also have a local peer PID. Without our launch
 	// record, only accept the daemon's own protected rendezvous endpoint.
-	protected, err := protectedDaemonSocketPath(socket)
+	protected, err := protectedDaemonSocketPath(ctx, socket)
 	if err != nil {
 		return nil, err
 	}
@@ -183,18 +182,22 @@ func resolveDaemonTarget(ctx context.Context, socket string) (*daemonTarget, err
 	return target, nil
 }
 
-// Source: codex-rs/app-server-transport/src/transport/unix_socket.rs:501-517@d348ceb21 protected_socket_path
-func protectedDaemonSocketPath(socket string) (string, error) {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(socket))
+func protectedDaemonSocketPath(ctx context.Context, socket string) (string, error) {
+	executable, err := invocationExecutable("mekugi-app-server", os.Environ(), "")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("locate mekugi-app-server for protected socket path: %w", err)
 	}
-	tmp, err := filepath.EvalSymlinks("/tmp")
+	probeCtx, cancel := context.WithTimeout(ctx, daemonStatusRequestTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, executable, "--protected-socket-path", socket).Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve protected daemon socket path: %w", err)
 	}
-	hash := sha256.Sum256([]byte(filepath.Join(parent, filepath.Base(socket))))
-	return filepath.Join(tmp, fmt.Sprintf("codex-daemon-%d", os.Geteuid()), fmt.Sprintf("%x", hash)), nil
+	resolved := strings.TrimSpace(string(out))
+	if resolved == "" || !filepath.IsAbs(resolved) {
+		return "", fmt.Errorf("invalid protected daemon socket path %q", resolved)
+	}
+	return resolved, nil
 }
 
 func targetAlive(target *daemonTarget) (bool, error) {

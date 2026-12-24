@@ -498,7 +498,7 @@ pub fn verified_local_daemon_socket(socket_path: &Path) -> IoResult<Option<Absol
 }
 
 #[cfg(unix)]
-fn protected_socket_path(rendezvous_path: &Path) -> IoResult<std::path::PathBuf> {
+pub fn protected_socket_path(rendezvous_path: &Path) -> IoResult<std::path::PathBuf> {
     let path = super::canonical_rendezvous_path(rendezvous_path)?;
     Ok(codex_uds::shared_daemon_socket_directory()?.join(super::socket_identity(&path)))
 }

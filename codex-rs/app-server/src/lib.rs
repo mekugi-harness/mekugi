@@ -158,6 +158,8 @@ pub use crate::plugin_mcp_launch::PluginMcpLaunchArgs;
 pub use crate::transport::AppServerTransport;
 pub use crate::transport::RemoteControlStartupMode;
 pub use crate::transport::app_server_control_socket_path;
+#[cfg(unix)]
+pub use crate::transport::protected_socket_path;
 pub use crate::transport::take_remote_control_disabled_env;
 pub use crate::transport::verified_local_daemon_socket;
 

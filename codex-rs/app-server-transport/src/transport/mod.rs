@@ -48,6 +48,8 @@ pub use unix_socket::REMOTE_HUMAN_CONTROL_PATH;
 pub use unix_socket::REMOTE_HUMAN_SUBPROTOCOL;
 pub use unix_socket::acquire_app_server_startup_lock;
 pub use unix_socket::bind_private_daemon_socket;
+#[cfg(unix)]
+pub use unix_socket::protected_socket_path;
 pub use unix_socket::start_control_socket_acceptor;
 pub use unix_socket::start_control_socket_acceptor_with_http_router;
 pub use unix_socket::verified_local_daemon_socket;

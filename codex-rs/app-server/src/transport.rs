@@ -30,6 +30,8 @@ pub(crate) use codex_app_server_transport::TransportEvent;
 pub(crate) use codex_app_server_transport::acquire_app_server_startup_lock;
 pub use codex_app_server_transport::app_server_control_socket_path;
 pub(crate) use codex_app_server_transport::app_server_startup_lock_path;
+#[cfg(unix)]
+pub use codex_app_server_transport::protected_socket_path;
 pub(crate) use codex_app_server_transport::start_control_socket_acceptor_with_http_router;
 pub(crate) use codex_app_server_transport::start_remote_control;
 pub(crate) use codex_app_server_transport::start_stdio_connection;
