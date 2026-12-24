@@ -12,6 +12,7 @@ use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::unified_exec::ExecRequest;
 use crate::unified_exec::ExecServerEnvConfig;
+use crate::unified_exec::ProcessIdReservation;
 use crate::unified_exec::TerminalPermissions;
 use crate::unified_exec::TerminalSandboxSource;
 use crate::unified_exec::UnifiedExecContext;
@@ -24,6 +25,7 @@ use codex_protocol::models::PermissionProfile;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_path_uri::PathUri;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod launch;
 
@@ -31,10 +33,9 @@ use launch::with_launch_failure_events;
 
 /// Request payload used by the unified-exec runtime after approvals and
 /// sandbox preferences have been resolved for the current turn.
-#[derive(Clone, Debug)]
 pub struct UnifiedExecRequest<'a> {
     pub(crate) prepared: &'a PreparedExecCommand,
-    pub process_id: i32,
+    pub(crate) reservation: &'a Arc<ProcessIdReservation>,
     pub env: HashMap<String, String>,
     pub exec_server_env_config: Option<ExecServerEnvConfig>,
     pub shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
@@ -364,7 +365,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         };
         let process = self
             .manager
-            .open_session_with_exec_env(req.process_id, ctx, request, prepared)
+            .open_session_with_exec_env(req.reservation.id(), ctx, request, prepared)
             .await;
         self.reported_launch_failure = matches!(&process, Err(UnifiedExecError::Rejected(_)));
         let mut process = with_launch_failure_events(process, prepared, ctx).await?;
@@ -447,8 +448,9 @@ mod tests {
             ("third", "remote", false),
         ] {
             prepared.turn_environment.selection.environment_id = environment_id.to_string();
+            let reservation = manager.reserve_process_id().await;
             let action = runtime
-                .approval_action(&test_request(&prepared), id)
+                .approval_action(&test_request(&prepared, &reservation), id)
                 .unwrap();
             let context = ApprovalContext {
                 exec_requirement: None,
@@ -520,10 +522,13 @@ mod tests {
         }
     }
 
-    fn test_request(prepared: &PreparedExecCommand) -> UnifiedExecRequest<'_> {
+    fn test_request<'a>(
+        prepared: &'a PreparedExecCommand,
+        reservation: &'a Arc<ProcessIdReservation>,
+    ) -> UnifiedExecRequest<'a> {
         UnifiedExecRequest {
             prepared,
-            process_id: 1000,
+            reservation,
             env: HashMap::new(),
             exec_server_env_config: None,
             shell_snapshot: None,

@@ -153,15 +153,12 @@ impl Session {
     pub(crate) async fn schedule_startup_prewarm(self: &Arc<Self>, input: PrewarmInput) {
         let websocket_connect_timeout = self.provider().await.websocket_connect_timeout();
         let mut state = self.state.lock().await;
-        if state.shutting_down {
-            return;
-        }
         // Publish the warmup before another turn can be admitted. No network work
         // or awaits occur while these guards are held.
         let Ok(active_turn) = self.active_turn.try_lock() else {
             return;
         };
-        if active_turn.is_some() {
+        if active_turn.is_some() || self.shutting_down.is_cancelled() {
             return;
         }
         if let Some(prewarm) = state.startup_prewarm.as_mut() {

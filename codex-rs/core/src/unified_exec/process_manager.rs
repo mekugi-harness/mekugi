@@ -3,6 +3,7 @@ use rand::Rng;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -47,6 +48,7 @@ use crate::unified_exec::ExecServerEnvConfig;
 use crate::unified_exec::INTERACTIVE_BATCH;
 use crate::unified_exec::MAX_UNIFIED_EXEC_PROCESSES;
 use crate::unified_exec::ProcessEntry;
+use crate::unified_exec::ProcessIdReservation;
 use crate::unified_exec::ProcessStore;
 use crate::unified_exec::TerminalSession;
 use crate::unified_exec::UnifiedExecContext;
@@ -101,12 +103,8 @@ pub(super) fn set_deterministic_process_ids_for_tests(enabled: bool) {
     FORCE_DETERMINISTIC_PROCESS_IDS.store(enabled, Ordering::Relaxed);
 }
 
-fn deterministic_process_ids_forced_for_tests() -> bool {
-    FORCE_DETERMINISTIC_PROCESS_IDS.load(Ordering::Relaxed)
-}
-
-pub(super) fn should_use_deterministic_process_ids() -> bool {
-    cfg!(test) || deterministic_process_ids_forced_for_tests()
+fn should_use_deterministic_process_ids() -> bool {
+    cfg!(test) || FORCE_DETERMINISTIC_PROCESS_IDS.load(Ordering::Relaxed)
 }
 
 pub(super) fn apply_unified_exec_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
@@ -296,7 +294,7 @@ async fn emit_failed_initial_exec_end_if_unstored(
         context.call_id.clone(),
         request.prepared.resolved.command.clone(),
         cwd,
-        Some(request.process_id.to_string()),
+        Some(request.reservation.id.to_string()),
         plugin_attribution,
         output_buffer,
         fallback_output,
@@ -339,54 +337,35 @@ impl TerminalSession {
 }
 
 impl UnifiedExecProcessManager {
-    pub(crate) async fn allocate_process_id(&self) -> i32 {
+    pub(crate) async fn reserve_process_id(&self) -> Arc<ProcessIdReservation> {
         loop {
             let mut store = self.process_store.lock().await;
-
-            let process_id = if should_use_deterministic_process_ids() {
-                // test or deterministic mode
-                store
-                    .reserved_process_ids
-                    .iter()
-                    .copied()
-                    .max()
-                    .map(|m| std::cmp::max(m, 999) + 1)
-                    .unwrap_or(1000)
+            let id = if should_use_deterministic_process_ids() {
+                store.last_deterministic_id = store.last_deterministic_id.max(999) + 1;
+                store.last_deterministic_id
             } else {
-                // production mode → random
                 rand::rng().random_range(1_000..100_000)
             };
-
-            if store.reserved_process_ids.contains(&process_id) {
-                continue;
+            if let Some(reservation) = store.try_reserve(id) {
+                return reservation;
             }
-
-            store.reserved_process_ids.insert(process_id);
-            return process_id;
         }
-    }
-
-    pub(crate) async fn release_process_id(&self, process_id: i32) {
-        self.release_process(process_id, /*expected_process*/ None)
-            .await;
     }
 
     pub(super) async fn release_process(
         &self,
         process_id: i32,
-        expected_process: Option<&Arc<UnifiedExecProcess>>,
+        expected_process: &Arc<UnifiedExecProcess>,
     ) {
         let removed = {
             let mut store = self.process_store.lock().await;
-            if let Some(expected) = expected_process
-                && !store
-                    .processes
-                    .get(&process_id)
-                    .is_some_and(|entry| Arc::ptr_eq(&entry.process, expected))
-            {
+            let Entry::Occupied(entry) = store.processes.entry(process_id) else {
+                return;
+            };
+            if !Arc::ptr_eq(&entry.get().process, expected_process) {
                 return;
             }
-            store.remove(process_id)
+            entry.remove()
         };
         drop(removed);
     }
@@ -399,7 +378,7 @@ impl UnifiedExecProcessManager {
             conversation.id = %context.session.thread_id,
             turn_id = trace_id(&context.step_context.turn.sub_id),
             call_id = trace_id(&context.call_id),
-            unified_exec_process_id = request.process_id,
+            unified_exec_process_id = request.reservation.id,
             mode = "resumable",
             outcome = tracing::field::Empty,
         )
@@ -460,13 +439,11 @@ impl UnifiedExecProcessManager {
             .timeout
             .is_some_and(|timeout| Instant::now().checked_add(timeout).is_none())
         {
-            self.release_process_id(request.process_id).await;
             return Err(UnifiedExecError::process_failed(
                 "timeout_ms is too large".into(),
             ));
         }
         if self.command_writes.is_closed() {
-            self.release_process_id(request.process_id).await;
             return Err(UnifiedExecError::process_failed(
                 "session shutting down".into(),
             ));
@@ -479,7 +456,6 @@ impl UnifiedExecProcessManager {
         let (watch, process) = tokio::select! {
             biased;
             _ = context.cancellation_token.cancelled(), if completion.is_none() => {
-                self.release_process_id(request.process_id).await;
                 return Err(UnifiedExecError::process_failed("command cancelled".into()));
             }
             result = start => result,
@@ -487,7 +463,6 @@ impl UnifiedExecProcessManager {
         let attempt = match process {
             Ok(attempt) => attempt,
             Err(err) => {
-                self.release_process_id(request.process_id).await;
                 return Err(err);
             }
         };
@@ -537,7 +512,7 @@ impl UnifiedExecProcessManager {
             command,
             cwd.clone(),
             ExecCommandSource::UnifiedExecStartup,
-            Some(request.process_id.to_string()),
+            Some(request.reservation.id.to_string()),
             plugin_attribution.clone(),
         );
         emitter.emit(event_ctx, ToolEventStage::Begin).await;
@@ -573,7 +548,7 @@ impl UnifiedExecProcessManager {
                 permissions,
                 plugin_attribution.clone(),
                 start,
-                request.process_id,
+                request.reservation.id,
                 prepared.tty,
                 None,
                 Arc::clone(&output_buffer),
@@ -648,10 +623,12 @@ impl UnifiedExecProcessManager {
                 wall_time,
             )
             .await;
-            self.release_process_id(request.process_id).await;
+            if process_stored {
+                self.release_process(request.reservation.id, &process).await;
+            }
             return Err(UnifiedExecError::process_failed(message));
         }
-        let process_id = request.process_id;
+        let process_id = request.reservation.id;
         let (response_process_id, exit_code, mut collected) = if prepared.background {
             (Some(process_id), None, CapturedStream::default())
         } else if process_stored {
@@ -713,7 +690,6 @@ impl UnifiedExecProcessManager {
             )
             .await;
 
-            self.release_process_id(request.process_id).await;
             process.check_for_sandbox_denial_with_output(&collected_output)?;
             (None, exit_code, collected)
         };
@@ -920,7 +896,7 @@ impl UnifiedExecProcessManager {
                         if !process.has_exited() {
                             if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
                                 process.terminate();
-                                self.release_process(process_id, Some(locked_process)).await;
+                                self.release_process(process_id, locked_process).await;
                             }
                             return Err(err);
                         }
@@ -937,7 +913,7 @@ impl UnifiedExecProcessManager {
 
         let chunk_id = generate_chunk_id();
         if let Some(message) = process.failure_message() {
-            self.release_process(process_id, Some(locked_process)).await;
+            self.release_process(process_id, locked_process).await;
             return Err(UnifiedExecError::process_failed(message));
         }
 
@@ -1054,7 +1030,7 @@ impl UnifiedExecProcessManager {
             }
             let exit_code = entry.process.exit_code();
             if !entry.process.background.load(Ordering::Acquire) {
-                store.remove(process_id);
+                store.processes.remove(&process_id);
             }
             ProcessStatus::Exited { exit_code }
         } else {
@@ -1328,7 +1304,7 @@ impl UnifiedExecProcessManager {
             .await;
         let req = UnifiedExecToolRequest {
             prepared,
-            process_id: request.process_id,
+            reservation: &request.reservation,
             env,
             exec_server_env_config: Some(exec_server_env_config),
             shell_snapshot,
@@ -1609,7 +1585,7 @@ impl UnifiedExecProcessManager {
                 .map(|process| process.interaction_lock())
                 && let Ok(_interaction_guard) = interaction_lock.try_lock_owned()
             {
-                return store.remove(process_id);
+                return store.processes.remove(&process_id);
             }
             found_locked_exited_process |= candidate_has_exited
                 || candidate_process.is_some_and(|process| process.has_exited());
@@ -1659,14 +1635,9 @@ impl UnifiedExecProcessManager {
 
     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
-            let mut processes = self.process_store.lock().await;
-            let entries: Vec<ProcessEntry> = processes
-                .processes
-                .drain()
-                .map(|(_, entry)| entry)
-                .collect();
-            processes.reserved_process_ids.clear();
-            entries
+            let mut store = self.process_store.lock().await;
+            store.last_deterministic_id = 0;
+            store.processes.drain().map(|(_, entry)| entry).collect()
         };
 
         // Select under the store lock, then run all grace periods concurrently.
@@ -1862,7 +1833,7 @@ impl UnifiedExecProcessManager {
                 && !entry.initial_exec_command_active.load(Ordering::Acquire)
                 && !process.background.load(Ordering::Acquire)
         }) {
-            store.remove(process_id);
+            store.processes.remove(&process_id);
         }
         Ok(outcome)
     }

@@ -379,7 +379,7 @@ pub(crate) fn spawn_exit_watcher(
             session_ref
                 .services
                 .unified_exec_manager
-                .release_process(process_id, Some(&process))
+                .release_process(process_id, &process)
                 .await;
         }
         // Shutdown and eviction remove the handle before stopping the command.

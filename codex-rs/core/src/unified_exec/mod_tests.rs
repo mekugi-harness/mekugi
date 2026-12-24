@@ -77,7 +77,8 @@ async fn exec_command_with_tty(
     tty: bool,
 ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
     let manager = &session.services.unified_exec_manager;
-    let process_id = manager.allocate_process_id().await;
+    let _reservation = manager.reserve_process_id().await;
+    let process_id = _reservation.id();
     #[allow(deprecated)]
     let cwd = workdir
         .as_ref()
@@ -154,7 +155,7 @@ async fn exec_command_with_tty(
     let response_process_id = if process_started_alive && !has_exited {
         Some(process_id)
     } else {
-        manager.release_process_id(process_id).await;
+        manager.release_process(process_id, &process).await;
         None
     };
     if response_process_id.is_some()
@@ -402,18 +403,15 @@ async fn stale_stop_does_not_terminate_a_reused_process_id() -> anyhow::Result<(
             .await
     );
 
-    // Test allocation reserves retired IDs; permit exactly this retired ID to
-    // be chosen again, as the production allocator may do.
-    assert!(
-        session
-            .services
-            .unified_exec_manager
-            .process_store
-            .lock()
-            .await
-            .reserved_process_ids
-            .remove(&process_id)
-    );
+    // Test allocation advances monotonically; rewind so this retired ID is
+    // chosen again, as the production allocator may do.
+    session
+        .services
+        .unified_exec_manager
+        .process_store
+        .lock()
+        .await
+        .last_deterministic_id = process_id - 1;
     let replacement = exec_command_with_tty(
         &session,
         &turn,
@@ -594,7 +592,8 @@ async fn terminating_initial_exec_command_records_user_intent(
 ) -> anyhow::Result<()> {
     let (session, turn) = test_session_and_turn().await;
     let manager = &session.services.unified_exec_manager;
-    let process_id = manager.allocate_process_id().await;
+    let _reservation = manager.reserve_process_id().await;
+    let process_id = _reservation.id();
     let (terminate_started_tx, mut terminate_started_rx) = watch::channel(false);
     let allow_terminate = Arc::new(Notify::new());
     let process = blocking_terminate_unified_process(
@@ -710,7 +709,8 @@ async fn terminating_initial_exec_command_records_user_intent(
 async fn concurrent_terminate_records_single_cancellation_notice() -> anyhow::Result<()> {
     let (session, turn) = test_session_and_turn().await;
     let manager = &session.services.unified_exec_manager;
-    let process_id = manager.allocate_process_id().await;
+    let _reservation = manager.reserve_process_id().await;
+    let process_id = _reservation.id();
     let (terminate_started_tx, mut terminate_started_rx) = watch::channel(false);
     let allow_terminate = Arc::new(Notify::new());
     let process = blocking_terminate_unified_process(

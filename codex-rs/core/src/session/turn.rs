@@ -393,6 +393,7 @@ pub(crate) async fn run_turn(
     else {
         return Ok(None);
     };
+    drop(user_input);
 
     // Only speculate after hooks accept the turn, using its finalized tools and permissions.
     {
@@ -420,6 +421,8 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
+    // Sampling reads history, so the original input need not stay alive across model calls.
+    drop(input);
 
     let mut last_agent_message: Option<String> = None;
     let mut work = TurnWork::new(
@@ -434,7 +437,7 @@ pub(crate) async fn run_turn(
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
     // However, we defer that drain until after sampling in two cases:
-    // 1. At the start of a turn, so the fresh turn input in `input` gets sampled first.
+    // 1. At the start of a turn, so the recorded initial input gets sampled first.
     // 2. After reset, while a continuation is pending without preemption or an instant steer.
 
     let mut next_step_context = Some(first_step_context);

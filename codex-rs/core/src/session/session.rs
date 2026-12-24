@@ -71,6 +71,8 @@ pub(crate) struct Session {
     pub(crate) thread_id: ThreadId,
     pub(crate) context_ids: ThreadContextIds,
     pub(crate) agent_runtime: AgentRuntimeServices,
+    /// Stop admitting work before shutdown takes the last task and warmup.
+    pub(super) shutting_down: CancellationToken,
     pub(crate) outcome_reporting: Option<AgentOutcomeReporting>,
     pub(crate) installation_id: String,
     pub(super) tx_event: Sender<Event>,
@@ -604,16 +606,13 @@ async fn warm_plugins_and_skills_for_session_init(
 
 impl Session {
     pub(crate) fn turn_starts_closed(&self) -> bool {
-        self.conversation.history_recovery_required()
+        self.shutting_down.is_cancelled()
+            || self.conversation.history_recovery_required()
             || self
                 .services
                 .local_agent_runtime
                 .suspension_root()
                 .is_some()
-            || self
-                .outcome_reporting
-                .as_ref()
-                .is_some_and(|reporting| reporting.handoffs.is_closed())
     }
 
     pub(super) async fn effective_thread_config_snapshot(
@@ -1746,6 +1745,7 @@ impl Session {
                 thread_id,
                 context_ids,
                 agent_runtime,
+                shutting_down: CancellationToken::new(),
                 outcome_reporting,
                 installation_id,
                 tx_event: tx_event.clone(),
