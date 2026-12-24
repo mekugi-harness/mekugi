@@ -666,7 +666,43 @@ test("unreached commands render Skipped while retaining their command", () => {
 
   const pending = render(ValueRow, { props: { value: { ...value, pending: true } } }).body;
   assert.match(pending, />pending</);
+  assert.match(pending, /opacity-55/);
   assert.doesNotMatch(pending, />Skipped</);
+});
+
+test("in-progress compound commands mark unconfirmed steps pending and dim them", () => {
+  const values = commandValues({
+    command: "cargo check && git add src/lib.rs && git commit -m 'msg'",
+    cwd: "/repo",
+    display: {
+      segments: ["cargo check", "git add src/lib.rs", "git commit -m 'msg'"],
+      stepKinds: ["unknown", "stage", "commit"],
+      stepSubjects: [null, "src/lib.rs", "msg"],
+    },
+    status: "inProgress",
+    exitCode: null,
+    durationMs: null,
+    aggregatedOutput: "Checking codex-core\n",
+  });
+  assert.equal(values.length, 4);
+  assert.deepEqual(
+    values.slice(0, 3).map((v) => ({ verb: v.verb, pending: v.pending, running: v.running })),
+    [
+      { verb: "Run", pending: true, running: undefined },
+      { verb: "Stage", pending: true, running: undefined },
+      { verb: "Commit", pending: true, running: undefined },
+    ],
+  );
+  const exit = values[3];
+  assert.equal(exit.batchExit, true);
+  assert.equal(exit.verb, "Running");
+  assert.equal(exit.running, true);
+  assert.equal(exit.pending, undefined);
+
+  const html = view(values);
+  assert.equal((html.match(/opacity-55/g) ?? []).length, 3);
+  assert.equal((html.match(/>pending</g) ?? []).length, 3);
+  assert.match(html, />running</);
 });
 
 test("user messages compose Message with right alignment and retain marked content", () => {

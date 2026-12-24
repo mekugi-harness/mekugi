@@ -199,15 +199,24 @@ export function commandValues(item: CommandItem): Value[] {
     ];
   }
   const workdir = item.display?.effectiveCwd || item.cwd || undefined;
+  const inProgress = item.status === "inProgress";
   // Source steps describe the script, not which steps ran; the trailing batchExit
-  // row holds the invocation outcome, timing, and combined output.
+  // row holds the invocation outcome, timing, and combined output. While the
+  // batch is in progress, individual steps are unconfirmed and render dimmed as
+  // pending rather than completed.
   const steps: Value[] = segments.map((code, i) => {
-    const verb = commandVerb(item, kinds?.[i] ?? (!item.display ? actions[i]?.type : undefined));
+    const kind = kinds?.[i] ?? (!item.display ? actions[i]?.type : undefined);
+    const verb = inProgress
+      ? kind && commandVerbs[kind]
+        ? commandVerbs[kind]
+        : "Run"
+      : commandVerb(item, kind);
     return {
       kind: "op",
       verb,
       ...commandStepFields(item, i, code, verb),
       workdir,
+      ...(inProgress ? { pending: true } : {}),
     };
   });
   steps.push({

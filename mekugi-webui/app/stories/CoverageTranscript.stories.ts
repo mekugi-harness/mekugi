@@ -87,6 +87,52 @@ export const PublicReasoning: Story = {
     await expect(canvas.getByText(/Check how the thread list/)).toBeVisible();
   },
 };
+export const PendingCompoundCommand: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        ...command,
+        running: true,
+        outcome: undefined,
+        values: [
+          {
+            kind: "op",
+            verb: "Ran",
+            code: "rustfmt --edition 2024 src/lib.rs",
+            lang: "bash",
+            duration: 180,
+          },
+          {
+            kind: "op",
+            verb: "Running",
+            code: "cargo check -p codex-app-server --lib",
+            lang: "bash",
+            running: true,
+            tail: ["Checking codex-core v0.180.0", "Checking codex-app-server v0.180.0"],
+            tailOmitted: 826,
+          },
+          { kind: "op", verb: "Stage", code: "src/lib.rs", lang: "text", pending: true },
+          {
+            kind: "op",
+            verb: "Commit",
+            code: "refactor(protocol): move parsing to Rust",
+            lang: "text",
+            pending: true,
+          },
+          { kind: "op", verb: "Run", code: "git status -s", lang: "bash", pending: true },
+        ],
+      },
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Ran")).toBeVisible();
+    await expect(canvas.getByText("Running")).toBeVisible();
+    await expect(canvas.getByText("Stage")).toBeVisible();
+    await expect(canvas.getByText("Commit")).toBeVisible();
+    await expect(canvas.getByText("running")).toBeVisible();
+  },
+};
 export const FoldedInspection: Story = {
   args: {
     entries: [

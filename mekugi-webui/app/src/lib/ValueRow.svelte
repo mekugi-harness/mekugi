@@ -298,7 +298,7 @@
   data-ai-element="tool"
   class={[
     "col-span-full grid grid-cols-subgrid items-start py-[5px]",
-    value.subsumed && "opacity-70",
+    value.pending ? "opacity-55" : value.subsumed && "opacity-70",
     value.effect && "ml-3 border-l border-rule pl-3",
   ]}
 >
@@ -310,7 +310,7 @@
         : value.pending
           ? "pending"
           : undefined}
-    class="min-h-5 gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
+    class="min-h-5 gap-2 text-small font-medium whitespace-nowrap data-[status=pending]:opacity-100 max-sm:col-span-full"
   >
     {#if value.skipped || verb}
       <Trace.Icon class={["size-3.5", verbInk[verbFamily] ?? "text-muted"]}>
@@ -555,7 +555,9 @@
           <Dot tone="running" size={6} />running
         </span>
       {:else if value.pending}
-        <Tag>pending</Tag>
+        <span class="inline-flex items-center gap-1.5 text-muted">
+          <Dot tone="idle" size={6} />pending
+        </span>
       {:else if exited}
         <Tag tone="negative">exit {value.exitCode}</Tag>
       {:else if actionFailed}

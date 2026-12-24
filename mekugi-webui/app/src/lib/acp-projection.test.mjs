@@ -503,6 +503,40 @@ test("projectAcpToEntries classifies piped inspection commands, fs calls, and bu
     ["Search", "List", "Read", "Ran"],
   );
   assert.equal(piped?.values?.[3]?.batchExit, true);
+
+  let runningState = createAcpProjectionState();
+  runningState = applyAcpSessionUpdate(runningState, {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-running-batch",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: {
+      Arguments: {
+        code: `await tools.exec_command({ cmd: "cargo test && git add src/lib.rs && git commit -m 'msg'" });`,
+      },
+      ServerName: "mekugi-devbox",
+      ToolName: "exec",
+    },
+  });
+  const runningBatch = projectAcpToEntries(runningState, {}).find(
+    (e) => e.itemId === "tc-running-batch",
+  );
+  assert.equal(runningBatch?.values?.length, 4);
+  assert.deepEqual(
+    runningBatch?.values?.slice(0, 3).map((v) => ({
+      verb: v.verb,
+      pending: v.pending,
+      running: v.running,
+    })),
+    [
+      { verb: "Run", pending: true, running: false },
+      { verb: "Stage", pending: true, running: false },
+      { verb: "Commit", pending: true, running: false },
+    ],
+  );
+  assert.equal(runningBatch?.values?.[3]?.batchExit, true);
+  assert.equal(runningBatch?.values?.[3]?.running, true);
   assert.equal(piped?.values?.[3]?.tail, undefined);
 
   const mixed = entries.find((e) => e.itemId === "tc-mixed");

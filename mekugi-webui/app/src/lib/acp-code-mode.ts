@@ -1058,7 +1058,15 @@ function computeCodeModeValues(
     const sharedWorkdir = opValues[0]?.workdir ?? cell.workdir;
     const allQuiet = opValues.every((v) => INSPECTION_OR_EDIT_VERBS.has(v.verb ?? ""));
     const tailFields = !allQuiet && shouldShowInlineTail(formattedTail, true) ? formattedTail : {};
-    opValues.push({
+    const stepValues = running
+      ? opValues.map((v) => ({
+          ...v,
+          verb: v.verb === "Running" ? "Run" : v.verb,
+          running: false,
+          pending: true,
+        }))
+      : opValues;
+    stepValues.push({
       kind: "op",
       verb: running ? "Running" : "Ran",
       workdir: sharedWorkdir,
@@ -1068,7 +1076,7 @@ function computeCodeModeValues(
       duration: cell.durationMs,
       ...tailFields,
     });
-    return { entryKind: "tool", values: opValues };
+    return { entryKind: "tool", values: stepValues };
   }
 
   // Fallback for pure JavaScript cells (e.g. figure(), dynamic scripts).
