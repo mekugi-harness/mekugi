@@ -1996,6 +1996,62 @@ test("attachment Details resolve only the selected item's retained content", asy
   }
 });
 
+test("DetailsPanel renders copy buttons for each code block", async () => {
+  const { default: DetailsPanel } = await load("$lib/DetailsPanel.svelte");
+  const machine = { id: "fixture" };
+  const old = streams.current;
+  const inspect = (selected) => {
+    const entry = itemToEntry(selected, 1, 1, "turn");
+    streams.current = {
+      threadId: "main",
+      machine,
+      activityDetailsItem: () => selected,
+      approvalForItem: () => undefined,
+    };
+    return render(DetailsPanel, { props: { entry, machine, thread: "main", onclose() {} } }).body;
+  };
+  try {
+    const cmdHtml = inspect({
+      type: "commandExecution",
+      id: "cmd-copy",
+      command: "echo hi",
+      cwd: "/repo",
+      status: "completed",
+      aggregatedOutput: "hi\n",
+      exitCode: 0,
+      durationMs: 10,
+      commandActions: [],
+    });
+    assert.equal((cmdHtml.match(/aria-label="Copy code"/g) ?? []).length, 1);
+    assert.equal((cmdHtml.match(/aria-label="Copy output"/g) ?? []).length, 1);
+
+    const diffHtml = inspect({
+      type: "fileChange",
+      id: "diff-copy",
+      status: "completed",
+      changes: [
+        { path: "a.ts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-a\n+b" },
+        { path: "b.ts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-c\n+d" },
+      ],
+    });
+    assert.equal((diffHtml.match(/aria-label="Copy code"/g) ?? []).length, 2);
+
+    const srcHtml = inspect({
+      type: "functionCallOutput",
+      id: "src-copy",
+      namespace: "context",
+      name: "attachments",
+      sourceReceipts: [
+        { reference: "a.txt", content: { type: "preview", text: "alpha", bytes: 5 } },
+        { reference: "b.txt", content: { type: "preview", text: "beta", bytes: 4 } },
+      ],
+    });
+    assert.equal((srcHtml.match(/aria-label="Copy code"/g) ?? []).length, 2);
+  } finally {
+    streams.current = old;
+  }
+});
+
 const transcript = (values) =>
   render(Transcript, {
     props: { entries: [{ kind: "tool", seq: 1, values }] },

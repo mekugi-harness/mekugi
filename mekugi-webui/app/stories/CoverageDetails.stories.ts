@@ -29,6 +29,7 @@ export const FilePreview: Story = {
   args: { fileState: "ready" },
   async play({ canvas }) {
     await expect(await canvas.findByText(/next \?\? previous/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy code" })).toBeVisible();
   },
 };
 export const LoadingFilePreview: Story = {
@@ -50,6 +51,7 @@ export const CompletedCommand: Story = {
   async play({ canvas }) {
     await expect(await canvas.findByText(/Completed.*exit 0/)).toBeVisible();
     await expect(canvas.getByText(/M docs\/reconnect.md/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy code" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy output" })).toBeVisible();
   },
 };
@@ -102,6 +104,7 @@ export const FileEdit: Story = {
   async play({ canvas }) {
     await expect(await canvas.findByText("docs/reconnect.md")).toBeVisible();
     await expect(canvas.getByText(/Keep the last known threads/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy code" })).toBeVisible();
   },
 };
 export const ReasoningSummary: Story = {
@@ -143,6 +146,7 @@ export const SourceAttachment: Story = {
   async play({ canvas }) {
     await expect(await canvas.findByText(/Preview · \d+ of 180 bytes/)).toBeVisible();
     await expect(canvas.getByText("docs/reconnect.md")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy code" })).toBeVisible();
   },
 };
 export const UnavailableAttachment: Story = {

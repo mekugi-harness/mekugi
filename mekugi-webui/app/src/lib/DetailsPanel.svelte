@@ -145,26 +145,43 @@
 </script>
 
 {#snippet source(code: string, lang?: string, range?: LineRange, command = false)}
-  {@const surface = "overflow-auto text-code"}
+  {@const surface =
+    "min-h-7 overflow-auto pr-9 text-code max-sm:min-h-11 max-sm:pr-12 pointer-coarse:min-h-11 pointer-coarse:pr-12"}
   {@const excerpt = range && detailRange(code, range, command)}
   {#if range && !excerpt}
     <Alert class="mb-2">The referenced {command ? "output" : "file"} lines are unavailable.</Alert>
   {/if}
-  {#if excerpt}
-    <pre class={surface}><code class="block w-max min-w-full"
-        >{#if excerpt.before}<span class="block min-h-lh px-2"
-          ><Code code={excerpt.before.replace(/\r?\n$/, "")} {lang} /></span
-        >{/if}<mark
-          bind:this={mark}
-          class="code-range block min-h-lh bg-active px-2 text-ink shadow-[inset_2px_0_var(--accent)]"
-          aria-label={`Lines ${range?.first}–${range?.last}`}
-          ><Code code={excerpt.marked} {lang} /></mark
-        >{#if excerpt.after}<span class="block min-h-lh px-2"
-          ><Code code={excerpt.after.replace(/^\r?\n/, "")} {lang} /></span
-        >{/if}</code
-      ></pre>
-  {:else if code}
-    <pre class={surface}><Code {code} {lang} /></pre>
+  {#if excerpt || code}
+    <div class="relative">
+      {#if code}
+        <div class="pointer-events-none sticky top-0 z-10 flex h-0 justify-end">
+          <div class="pointer-events-auto flex items-center gap-1 rounded-control bg-surface/90">
+            <ResponseCopy
+              text={code}
+              variant="code"
+              label={command ? "Copy output" : undefined}
+              copied={command ? "Output copied." : undefined}
+            />
+          </div>
+        </div>
+      {/if}
+      {#if excerpt}
+        <pre class={surface}><code class="block w-max min-w-full"
+            >{#if excerpt.before}<span class="block min-h-lh px-2"
+              ><Code code={excerpt.before.replace(/\r?\n$/, "")} {lang} /></span
+            >{/if}<mark
+              bind:this={mark}
+              class="code-range block min-h-lh bg-active px-2 text-ink shadow-[inset_2px_0_var(--accent)]"
+              aria-label={`Lines ${range?.first}–${range?.last}`}
+              ><Code code={excerpt.marked} {lang} /></mark
+            >{#if excerpt.after}<span class="block min-h-lh px-2"
+              ><Code code={excerpt.after.replace(/^\r?\n/, "")} {lang} /></span
+            >{/if}</code
+          ></pre>
+      {:else}
+        <pre class={surface}><Code {code} {lang} /></pre>
+      {/if}
+    </div>
   {/if}
 {/snippet}
 
@@ -193,14 +210,6 @@
         >
           Saved Diff
         </Button>
-      {/if}
-      {#if item?.type === "commandExecution" && item.aggregatedOutput}
-        <ResponseCopy
-          text={item.aggregatedOutput}
-          variant="code"
-          label="Copy output"
-          copied="Output copied."
-        />
       {/if}
       <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />
     </div>
@@ -231,9 +240,14 @@
       {/if}
       {#each edit.files as file}
         <div class="mb-3">
-          <p class="mb-1 font-mono text-small font-medium">
-            {workspacePath(file.Path ?? "", edit.workspace)}
-          </p>
+          <div class="mb-1 flex items-center justify-between gap-2">
+            <p class="min-w-0 font-mono text-small font-medium wrap-anywhere">
+              {workspacePath(file.Path ?? "", edit.workspace)}
+            </p>
+            {#if file.Diff}
+              <ResponseCopy text={file.Diff} variant="code" />
+            {/if}
+          </div>
           <DiffView {file} workspace={edit.workspace} />
         </div>
       {:else}
@@ -273,11 +287,11 @@
       {:else if item.type === "functionCallOutput" && item.namespace === "context" && (item.name === "attachments" || item.name === "preload")}
         <SourceDetails sources={item.sourceReceipts ?? []} output={item.output} />
       {:else if item.type === "agentMail" && item.sourceReceipts?.length}
-        <Markdown text={item.text} />
+        <Markdown text={item.text} codeHeaders />
         <h4 class="mt-3 mb-1 font-medium">Attachments</h4>
         <SourceDetails sources={item.sourceReceipts} />
       {:else if item.type === "agentMessage"}
-        <Markdown text={item.text} />
+        <Markdown text={item.text} codeHeaders />
       {:else if item.type === "mcpToolCall"}
         <p class="mb-2 font-mono text-ink">{item.server}:{item.tool}</p>
         {@render source(mcpToolEnvelope(item), "json")}
@@ -295,7 +309,7 @@
           <p class="mb-2 text-muted">Took {duration(item.completedAtMs - item.startedAtMs)}</p>
         {/if}
         {#if item.summary}
-          <Markdown text={item.summary} />
+          <Markdown text={item.summary} codeHeaders />
         {:else}
           <p class="text-muted">
             {reset ? "No summary was generated." : "No plaintext summary was retained."}
@@ -317,13 +331,16 @@
                 {@render source(frame)}
               {/each}
             {:else}
-              <Markdown text={part.text} />
+              <Markdown text={part.text} codeHeaders />
             {/if}
           {/if}
         {/each}
       {:else if item.type === "reasoning"}
         {#if item.summary.some((section) => section.trim())}
-          <Markdown text={item.summary.filter((section) => section.trim()).join("\n\n")} />
+          <Markdown
+            text={item.summary.filter((section) => section.trim()).join("\n\n")}
+            codeHeaders
+          />
         {:else}
           <p class="text-muted">No public summary was provided.</p>
         {/if}
@@ -331,7 +348,7 @@
         {@render source(JSON.stringify(item, null, 2), "json")}
       {/if}
     {:else if entry?.text}
-      <Markdown text={entry.text} />
+      <Markdown text={entry.text} codeHeaders />
     {:else}
       <p class="text-muted">No additional details for this item.</p>
     {/if}

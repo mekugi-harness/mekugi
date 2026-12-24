@@ -326,7 +326,7 @@ async (page) => {
   }
 
   const fileSurface = () =>
-    page.locator("#activity-details > div:last-child > :first-child").evaluate((node) => {
+    page.locator("#activity-details > div:last-child pre").first().evaluate((node) => {
       const style = getComputedStyle(node);
       return {
         tag: node.tagName.toLowerCase(),

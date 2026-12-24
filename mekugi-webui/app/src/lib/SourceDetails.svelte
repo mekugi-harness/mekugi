@@ -1,5 +1,6 @@
 <script lang="ts">
   import ImageViewer from "./ImageViewer.svelte";
+  import ResponseCopy from "./ResponseCopy.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { FunctionCallOutputBody } from "@codex-protocol/FunctionCallOutputBody";
   import type { SourceAcquisitionResult } from "@codex-protocol/SourceAcquisitionResult";
@@ -89,7 +90,15 @@
         <p class="text-muted">{detail.note}</p>
       {/if}
       {#if detail.text}
-        <pre class="overflow-auto text-code">{detail.text}</pre>
+        <div class="relative">
+          <div class="pointer-events-none sticky top-0 z-10 flex h-0 justify-end">
+            <div class="pointer-events-auto flex items-center gap-1 rounded-control bg-surface/90">
+              <ResponseCopy text={detail.text} variant="code" />
+            </div>
+          </div>
+          <pre
+            class="min-h-7 overflow-auto pr-9 text-code max-sm:min-h-11 max-sm:pr-12 pointer-coarse:min-h-11 pointer-coarse:pr-12">{detail.text}</pre>
+        </div>
       {:else if failedImages.has(source)}
         <p class="text-muted">Image unavailable.</p>
       {:else if detail.image}
