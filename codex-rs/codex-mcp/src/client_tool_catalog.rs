@@ -2,7 +2,7 @@
 //!
 //! Apps clients read the provider's current catalog without retaining old arrays.
 //! Only active readers, calls, and frozen model bindings pin earlier snapshots.
-//! Explicit refreshes publish after calls using this client's current revision finish.
+//! Explicit refreshes wait for tool calls to finish or hand off to a server task.
 //! Equivalent shared publications preserve calls, but explicit refreshes invalidate them.
 //! Ordinary servers coalesce list-change notifications and publish only a stable listing.
 //! Notifications update discovery without waiting for admitted calls to finish.
@@ -205,22 +205,22 @@ impl ClientToolCatalog {
         Ok(Some(result))
     }
 
-    /// Reject stale calls before preparation. Explicit refreshes wait for execution;
+    /// Reject stale calls before preparation. Explicit refreshes wait for the permit;
     /// ordinary list-change notifications may publish while an admitted call runs.
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "catalog publication must wait for call preparation and execution"
     )]
-    pub(crate) async fn run_with_snapshot<R, F, Fut>(
-        &self,
+    pub(crate) async fn run_with_snapshot<'a, R, F, Fut>(
+        &'a self,
         expected: &ToolCatalogSnapshot,
         run: F,
     ) -> Option<R>
     where
-        F: FnOnce() -> Fut,
+        F: FnOnce(RwLockReadGuard<'a, ()>) -> Fut,
         Fut: Future<Output = R>,
     {
-        let _calls = self.calls.read().await;
+        let admission = self.calls.read().await;
         let (current, snapshot) = self.read_current().await;
         if current.last_refresh_revision > expected.revision
             || (snapshot.revision != expected.revision
@@ -229,7 +229,7 @@ impl ClientToolCatalog {
             return None;
         }
         drop(current);
-        Some(run().await)
+        Some(run(admission).await)
     }
 }
 

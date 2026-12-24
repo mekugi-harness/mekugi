@@ -52,7 +52,8 @@ fn truncate_mcp_tool_result_compacts_large_result() {
         structured_content: Some(serde_json::json!({"x": "y".repeat(5_000)})),
         is_error: Some(true),
         meta: Some(serde_json::json!({
-            "private": format!("meta-head{}meta-tail", "z".repeat(5_000)),
+            "extra": format!("meta-head{}meta-tail", "z".repeat(5_000)),
+            "mcp/www_authenticate": ["Bearer private-challenge"],
         })),
     };
 
@@ -77,6 +78,7 @@ fn truncate_mcp_tool_result_compacts_large_result() {
     assert!(preview.contains("head"));
     assert!(preview.contains("chars truncated"));
     assert!(preview.contains("meta-tail"));
+    assert!(!preview.contains("private-challenge"));
 
     let truncated_again = truncate_mcp_tool_result(&truncated, max_bytes);
     assert!(matches!(truncated_again, std::borrow::Cow::Borrowed(_)));

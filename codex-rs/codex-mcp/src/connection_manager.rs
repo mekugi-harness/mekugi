@@ -82,6 +82,7 @@ use codex_protocol::protocol::McpStartupFailure;
 use codex_protocol::protocol::McpStartupFailureReason;
 use codex_protocol::protocol::McpStartupStatus;
 use codex_protocol::protocol::McpStartupUpdateEvent;
+use codex_rmcp_client::ToolCallTimeout;
 use codex_rmcp_client::determine_streamable_http_auth_status_from_credentials;
 use futures::FutureExt;
 use futures::future::join_all;
@@ -1532,7 +1533,8 @@ impl McpConnectionSet {
                 tool.to_string(),
                 arguments,
                 move |_| Ok(meta.clone()),
-                effective_timeout,
+                ToolCallTimeout::from(effective_timeout),
+                || Ok(()),
             )
             .await
             .with_context(|| format!("tool call failed for `{server_key}/{tool}`"))?;
