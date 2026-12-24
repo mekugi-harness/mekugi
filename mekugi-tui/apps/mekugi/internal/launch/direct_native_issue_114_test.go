@@ -33,7 +33,7 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 			"segments":[],
 			"stepKinds":["search"],
 			"stepSubjects":["pattern .gitignore CONTEXT* setup.sh"],
-			"stepDetails":[{"type":"search","query":"pattern","targets":[".gitignore","CONTEXT*","setup.sh"]}]
+			"stepDetails":[{"type":"search","query":"pattern","targets":[".gitignore","CONTEXT*","setup.sh"],"exitOneIsNoMatch":true}]
 		}
 	}}`)
 	// 2. Multi-file read with common directory and line ranges uses Kind=="reads"
@@ -152,7 +152,7 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 			"segments":[],
 			"stepKinds":["search"],
 			"stepSubjects":["nonexistent_needle AGENTS.md"],
-			"stepDetails":[{"type":"search","query":"nonexistent_needle","targets":["AGENTS.md"]}]
+			"stepDetails":[{"type":"search","query":"nonexistent_needle","targets":["AGENTS.md"],"exitOneIsNoMatch":true}]
 		}
 	}}`)
 	evQuoted := f.await(func(ev sessionapi.NativeEvent) bool {
@@ -161,16 +161,6 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	quotedVal := evQuoted.Frame.Main.Entries[6].Values[0]
 	if quotedVal.Failed || !quotedVal.NoMatch() {
 		t.Fatalf("expected quoted \"rg\" exit 1 to be non-failed NoMatch, got %+v", quotedVal)
-	}
-	// Project-local ./tools/rg, literal "pipefail" queries, and two-stage search pipelines ending in grep treat exit 1 as NoMatch.
-	if !directSearchExitOneIsNoMatch("./tools/rg needle AGENTS.md") {
-		t.Fatal("expected project-local ./tools/rg to treat exit 1 as NoMatch")
-	}
-	if !directSearchExitOneIsNoMatch("rg -F 'pipefail' README.md") {
-		t.Fatal("expected standalone rg searching for literal pipefail to treat exit 1 as NoMatch")
-	}
-	if directSearchExitOneIsNoMatch("set -o pipefail\nfind missing | grep foo") {
-		t.Fatal("expected pipefail pipeline not to treat exit 1 as NoMatch")
 	}
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"pipe-grep","type":"commandExecution",
@@ -181,7 +171,7 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 			"segments":[],
 			"stepKinds":["search"],
 			"stepSubjects":["missing AGENTS.md"],
-			"stepDetails":[{"type":"search","query":"missing","targets":["AGENTS.md"]}]
+			"stepDetails":[{"type":"search","query":"missing","targets":["AGENTS.md"],"exitOneIsNoMatch":true}]
 		}
 	}}`)
 	evPipe := f.await(func(ev sessionapi.NativeEvent) bool {
@@ -454,7 +444,8 @@ func TestUISnapshotNativeExpansionLevels(t *testing.T) {
 			"segments":[],
 			"stepKinds":["skill"],
 			"stepSubjects":["demo/SKILL.md"],
-			"stepDetails":[{"type":"reads","targets":[{"path":"demo/SKILL.md","ranges":[]}]}]
+			"stepDetails":[{"type":"reads","targets":[{"path":"demo/SKILL.md","ranges":[]}]}],
+			"skillReads":["demo"]
 		}
 	}}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{

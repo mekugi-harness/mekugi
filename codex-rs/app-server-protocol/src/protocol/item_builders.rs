@@ -40,9 +40,12 @@ use codex_protocol::protocol::ReviewOutputEvent;
 use codex_protocol::review_format::REVIEW_FALLBACK_MESSAGE;
 use codex_protocol::review_format::render_review_output_text;
 use codex_secrets::redact_secrets;
+use codex_shell_command::bash::confirmed_skill_reads;
+use codex_shell_command::bash::confirmed_skill_reads_from_argv;
 use codex_shell_command::bash::display_command_words;
 use codex_shell_command::bash::leading_command_name;
 use codex_shell_command::bash::literal_command_words;
+use codex_shell_command::bash::search_exit_one_is_no_match;
 use codex_shell_command::parse_command::parse_command;
 use codex_shell_command::parse_command::parse_shell_script;
 use codex_shell_command::parse_command::shlex_join;
@@ -98,19 +101,23 @@ pub fn command_display(
         let script = redact_secrets(source.clone());
         let omit_from_transcript = is_noop_true_argv(command, exit, output);
         let step = if script == source {
-            authored_command_step(command).unwrap_or_else(|| parsed_step(&parse_command(command)))
+            authored_command_step(command)
+                .unwrap_or_else(|| parsed_step(&parse_command(command), &script))
         } else {
             shell_step(&script)
         };
-        return (step.0 != CommandStepKind::Run || omit_from_transcript).then(|| CommandDisplay {
-            script,
-            segments: vec![],
-            step_kinds: vec![step.0],
-            step_subjects: vec![step.1],
-            step_details: vec![step.2],
-            effective_cwd: None,
-            omit_from_transcript,
-        });
+        let skill_reads = confirmed_skill_reads_from_argv(command);
+        return (step.0 != CommandStepKind::Run || omit_from_transcript || !skill_reads.is_empty())
+            .then(|| CommandDisplay {
+                script,
+                segments: vec![],
+                step_kinds: vec![step.0],
+                step_subjects: vec![step.1],
+                step_details: vec![step.2],
+                effective_cwd: None,
+                omit_from_transcript,
+                skill_reads,
+            });
     };
     let script = redact_secrets(script.to_owned());
     let steps = script
@@ -120,6 +127,7 @@ pub fn command_display(
     let Some((mut segments, target)) = steps else {
         let omit_from_transcript = is_noop_true_script(&script, exit, output);
         let (kind, subject, detail) = shell_step(&script);
+        let skill_reads = confirmed_skill_reads(&script);
         return Some(CommandDisplay {
             step_kinds: vec![kind],
             step_subjects: vec![subject],
@@ -128,6 +136,7 @@ pub fn command_display(
             segments: vec![],
             effective_cwd: None,
             omit_from_transcript,
+            skill_reads,
         });
     };
     let effective_cwd = target.and_then(|dir| {
@@ -160,6 +169,7 @@ pub fn command_display(
     }
     strip_decorative_segments(&mut segments);
     let (step_kinds, step_subjects, step_details) = collect_shell_steps(&segments);
+    let skill_reads = confirmed_skill_reads(&script);
     Some(CommandDisplay {
         step_kinds,
         step_subjects,
@@ -168,6 +178,7 @@ pub fn command_display(
         script,
         effective_cwd,
         omit_from_transcript: false,
+        skill_reads,
     })
 }
 
@@ -190,6 +201,9 @@ impl CommandDisplay {
 
     /// Classifies retained displays that predate semantic step subjects or structured details.
     pub fn restore_step_display(&mut self) {
+        if self.skill_reads.is_empty() && !self.script.is_empty() {
+            self.skill_reads = confirmed_skill_reads(&self.script);
+        }
         if (!self.step_subjects.is_empty() && !self.step_details.is_empty())
             || self.script.is_empty() && self.segments.is_empty()
         {
@@ -590,7 +604,10 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
             Some((
                 Skill,
                 (!detail.is_empty()).then_some(detail),
-                Some(CommandStepDetail::Reads { targets }),
+                Some(CommandStepDetail::Reads {
+                    targets,
+                    non_file: true,
+                }),
             ))
         }
         ("skills-mgr", [verb, name, ..]) if verb == "run" => {
@@ -605,7 +622,10 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
             Some((
                 CommandStepKind::Read,
                 Some(shlex_join(&paths)),
-                Some(CommandStepDetail::Reads { targets }),
+                Some(CommandStepDetail::Reads {
+                    targets,
+                    non_file: false,
+                }),
             ))
         }
         ("cat", [_, ..]) => cat_command_step(args),
@@ -616,7 +636,10 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
             Some((
                 Read,
                 Some(path.clone()),
-                Some(CommandStepDetail::Reads { targets }),
+                Some(CommandStepDetail::Reads {
+                    targets,
+                    non_file: false,
+                }),
             ))
         }
         ("sed", args) => sed_command_step(args),
@@ -632,7 +655,10 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
             Some((
                 Inspect,
                 Some(name.clone()),
-                Some(CommandStepDetail::Reads { targets }),
+                Some(CommandStepDetail::Reads {
+                    targets,
+                    non_file: true,
+                }),
             ))
         }
         ("msymbol", args) => {
@@ -653,6 +679,7 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
                         Some(CommandStepDetail::Search {
                             query: subject,
                             targets: Vec::new(),
+                            exit_one_is_no_match: false,
                         }),
                     ))
                 }
@@ -665,7 +692,10 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
                     Some((
                         Read,
                         (!subject.is_empty()).then_some(subject),
-                        Some(CommandStepDetail::Reads { targets }),
+                        Some(CommandStepDetail::Reads {
+                            targets,
+                            non_file: true,
+                        }),
                     ))
                 }
                 _ => None,
@@ -715,14 +745,20 @@ fn cat_command_step(args: &[String]) -> Option<StepClassification> {
         Some((
             CommandStepKind::Skill,
             Some(shlex_join(&skills)),
-            Some(CommandStepDetail::Reads { targets }),
+            Some(CommandStepDetail::Reads {
+                targets,
+                non_file: true,
+            }),
         ))
     } else {
         let targets = plain_read_targets(&operands);
         Some((
             CommandStepKind::Read,
             Some(shlex_join(&operands)),
-            Some(CommandStepDetail::Reads { targets }),
+            Some(CommandStepDetail::Reads {
+                targets,
+                non_file: false,
+            }),
         ))
     }
 }
@@ -777,13 +813,17 @@ fn mcat_command_step(args: &[String]) -> Option<StepClassification> {
             Some(shlex_join(&skills)),
             Some(CommandStepDetail::Reads {
                 targets: skill_targets,
+                non_file: true,
             }),
         ))
     } else {
         Some((
             CommandStepKind::Read,
             Some(shlex_join(&subject_tokens)),
-            Some(CommandStepDetail::Reads { targets }),
+            Some(CommandStepDetail::Reads {
+                targets,
+                non_file: false,
+            }),
         ))
     }
 }
@@ -846,7 +886,10 @@ fn head_tail_command_step(args: &[String]) -> Option<StepClassification> {
     Some((
         CommandStepKind::Read,
         Some(shlex_join(&paths)),
-        Some(CommandStepDetail::Reads { targets }),
+        Some(CommandStepDetail::Reads {
+            targets,
+            non_file: false,
+        }),
     ))
 }
 
@@ -868,6 +911,7 @@ fn sed_command_step(args: &[String]) -> Option<StepClassification> {
                 path: path.clone(),
                 ranges,
             }],
+            non_file: false,
         }),
     ))
 }
@@ -948,7 +992,10 @@ fn inspect_command_step(program: &str, args: &[String]) -> Option<StepClassifica
     Some((
         CommandStepKind::Inspect,
         Some(shlex_join(&operands)),
-        Some(CommandStepDetail::Reads { targets }),
+        Some(CommandStepDetail::Reads {
+            targets,
+            non_file: false,
+        }),
     ))
 }
 
@@ -1010,7 +1057,10 @@ fn ls_command_step(args: &[String]) -> Option<StepClassification> {
     Some((
         CommandStepKind::List,
         Some(shlex_join(&operands)),
-        Some(CommandStepDetail::Reads { targets }),
+        Some(CommandStepDetail::Reads {
+            targets,
+            non_file: false,
+        }),
     ))
 }
 
@@ -1041,6 +1091,7 @@ fn find_command_step(args: &[String]) -> Option<StepClassification> {
         Some(CommandStepDetail::Search {
             query,
             targets: Vec::new(),
+            exit_one_is_no_match: false,
         }),
     ))
 }
@@ -1247,7 +1298,10 @@ fn search_command_step(program: &str, args: &[String]) -> Option<StepClassificat
         return Some((
             CommandStepKind::List,
             Some(shlex_join(&paths)),
-            Some(CommandStepDetail::Reads { targets }),
+            Some(CommandStepDetail::Reads {
+                targets,
+                non_file: false,
+            }),
         ));
     }
     if !explicit && !paths.is_empty() {
@@ -1265,6 +1319,7 @@ fn search_command_step(program: &str, args: &[String]) -> Option<StepClassificat
         Some(CommandStepDetail::Search {
             query,
             targets: paths,
+            exit_one_is_no_match: true,
         }),
     ))
 }
@@ -1275,10 +1330,10 @@ fn shell_step(script: &str) -> StepClassification {
     {
         return step;
     }
-    parsed_step(&parse_shell_script(script))
+    parsed_step(&parse_shell_script(script), script)
 }
 
-fn parsed_step(actions: &[ParsedCommand]) -> StepClassification {
+fn parsed_step(actions: &[ParsedCommand], script: &str) -> StepClassification {
     use CommandStepKind::*;
 
     let mut kind = None;
@@ -1336,11 +1391,14 @@ fn parsed_step(actions: &[ParsedCommand]) -> StepClassification {
         Read | List | Inspect | Skill if !read_targets.is_empty() => {
             Some(CommandStepDetail::Reads {
                 targets: read_targets,
+                non_file: kind == Skill,
             })
         }
-        Search => {
-            search_detail.map(|(query, targets)| CommandStepDetail::Search { query, targets })
-        }
+        Search => search_detail.map(|(query, targets)| CommandStepDetail::Search {
+            query,
+            targets,
+            exit_one_is_no_match: search_exit_one_is_no_match(script),
+        }),
         _ => None,
     };
     (

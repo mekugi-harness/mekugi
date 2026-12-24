@@ -873,7 +873,7 @@ func TestUISnapshotNativeReasoningAndCommands(t *testing.T) {
 			"display":{"script":"cat fixture.txt && rg invalid .","segments":["cat fixture.txt","rg invalid ."],"stepKinds":["read","search"],"stepSubjects":["fixture.txt","invalid ."]},
 			"aggregatedOutput":"one\nprogress 10%\rprogress 100%\n"}`,
 		`{"id":"skill","type":"commandExecution","command":"skills-mgr get demo/references/check.md","status":"completed","exitCode":0,
-			"display":{"script":"skills-mgr get demo/references/check.md","segments":[],"stepKinds":["skill"],"stepSubjects":["demo/references/check.md"]}}`,
+			"display":{"script":"skills-mgr get demo/references/check.md","segments":[],"stepKinds":["skill"],"stepSubjects":["demo/references/check.md"],"skillReads":["demo"]}}`,
 		`{"id":"image-1","type":"imageView","path":"/tmp/ws/one.png"}`,
 		`{"id":"image-2","type":"imageView","path":"/tmp/ws/two.png"}`,
 		`{"id":"image-3","type":"imageView","path":"/tmp/ws/three.png"}`,

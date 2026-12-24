@@ -255,9 +255,11 @@ fn fs_read_file_command_execution_projects_reads_live_and_on_replay() {
                         ranges: Vec::new(),
                     },
                 ],
+                non_file: false,
             })],
             effective_cwd: None,
             omit_from_transcript: false,
+            skill_reads: Vec::new(),
         })
     );
     assert_eq!(command_actions.len(), 2);

@@ -501,7 +501,7 @@ fn command_action(display: Option<&CommandDisplay>) -> String {
     let label = match display.step_kinds.first() {
         Some(Read) => {
             return match display.step_details.first() {
-                Some(Some(CommandStepDetail::Reads { targets }))
+                Some(Some(CommandStepDetail::Reads { targets, .. }))
                     if !targets.is_empty()
                         && targets.iter().all(|target| {
                             target.path != "-" && !target.path.contains(['*', '?', '[', '{'])

@@ -4141,9 +4141,11 @@ mod tests {
                             path: ".".into(),
                             ranges: Vec::new(),
                         }],
+                        non_file: false,
                     })],
                     effective_cwd: None,
                     omit_from_transcript: false,
+                    skill_reads: Vec::new(),
                 }),
                 command_actions: vec![CommandAction::Unknown {
                     command: "ls".into(),

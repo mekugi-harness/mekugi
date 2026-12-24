@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::path::PathBuf;
 
 use tree_sitter::Node;
@@ -518,6 +519,430 @@ fn parse_raw_string(node: Node, src: &str) -> Option<String> {
     stripped.map(str::to_owned)
 }
 
+fn unwrap_command_node<'a>(mut node: Node<'a>) -> Option<Node<'a>> {
+    loop {
+        match node.kind() {
+            "command" => return Some(node),
+            "redirected_statement" => {
+                let mut cursor = node.walk();
+                node = node
+                    .named_children(&mut cursor)
+                    .find(|child| child.kind() == "command")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn statement_enables_pipefail(stmt: Node<'_>, src: &str) -> bool {
+    let Some(cmd) = unwrap_command_node(stmt) else {
+        return false;
+    };
+    let Some(words) = parse_literal_command_from_node(cmd, src) else {
+        return false;
+    };
+    if words.first().map(String::as_str) != Some("set") {
+        return false;
+    }
+    let mut idx = 1;
+    while idx < words.len() {
+        let arg = words[idx].as_str();
+        if (arg == "-o" || (arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('o')))
+            && words.get(idx + 1).map(String::as_str) == Some("pipefail")
+        {
+            return true;
+        }
+        idx += 1;
+    }
+    false
+}
+
+fn unwrap_exec_wrappers(mut words: &[String]) -> Option<&[String]> {
+    loop {
+        let (first, rest) = words.split_first()?;
+        let base = Path::new(first).file_name()?.to_str()?;
+        match base {
+            "timeout" => {
+                let mut idx = 0;
+                while idx < rest.len() {
+                    let arg = rest[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-k" | "--kill-after" | "-s" | "--signal") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                // Skip duration operand.
+                idx += 1;
+                if idx >= rest.len() {
+                    return None;
+                }
+                words = &rest[idx..];
+            }
+            "env" => {
+                let mut idx = 0;
+                while idx < rest.len() {
+                    let arg = rest[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-u" | "--unset") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    if arg.contains('=') && !arg.starts_with('=') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx >= rest.len() {
+                    return None;
+                }
+                words = &rest[idx..];
+            }
+            "mrun" => {
+                let mut idx = 0;
+                while idx < rest.len() {
+                    let arg = rest[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-n" | "--max-lines" | "--max-tokens" | "-t") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx >= rest.len() {
+                    return None;
+                }
+                words = &rest[idx..];
+            }
+            "command" => {
+                let mut idx = 0;
+                while idx < rest.len() {
+                    let arg = rest[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-v" | "-V") {
+                        return None;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx >= rest.len() {
+                    return None;
+                }
+                words = &rest[idx..];
+            }
+            _ => return Some(words),
+        }
+    }
+}
+
+/// Reports whether exit code 1 from a search script means "no matches"
+/// (grep/rg family or git grep as the final command, excluding pipelines
+/// under set -o pipefail).
+pub fn search_exit_one_is_no_match(script: &str) -> bool {
+    let Some(tree) = try_parse_shell(script) else {
+        return false;
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return false;
+    }
+    let mut cursor = root.walk();
+    let stmts: Vec<Node<'_>> = root
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() != "comment")
+        .collect();
+    let Some(&last) = stmts.last() else {
+        return false;
+    };
+    let target = if last.kind() == "pipeline" {
+        if stmts[..stmts.len() - 1]
+            .iter()
+            .any(|prev| statement_enables_pipefail(*prev, script))
+        {
+            return false;
+        }
+        let mut pcursor = last.walk();
+        let Some(final_stage) = last.named_children(&mut pcursor).last() else {
+            return false;
+        };
+        final_stage
+    } else {
+        last
+    };
+    let Some(cmd) = unwrap_command_node(target) else {
+        return false;
+    };
+    let Some(words) = parse_literal_command_from_node(cmd, script) else {
+        return false;
+    };
+    let Some(words) = unwrap_exec_wrappers(&words) else {
+        return false;
+    };
+    let Some((first, rest)) = words.split_first() else {
+        return false;
+    };
+    let Some(base) = Path::new(first).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    match base {
+        "rg" | "grep" | "egrep" | "fgrep" | "ag" | "ack" | "pt" | "rga" => true,
+        "git" => {
+            let mut idx = 0;
+            while idx < rest.len() {
+                let arg = rest[idx].as_str();
+                if matches!(arg, "-C" | "-c" | "--git-dir" | "--work-tree") {
+                    idx += 2;
+                    continue;
+                }
+                if arg == "grep" {
+                    return true;
+                }
+                if arg.starts_with('-') {
+                    idx += 1;
+                    continue;
+                }
+                return false;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn collect_and_chain<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) -> bool {
+    if node.kind() != "list" {
+        out.push(node);
+        return true;
+    }
+    let mut left = None;
+    let mut right = None;
+    let mut is_and = false;
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "&&" {
+            is_and = true;
+        } else if child.is_named() {
+            if left.is_none() {
+                left = Some(child);
+            } else if right.is_none() {
+                right = Some(child);
+            } else {
+                return false;
+            }
+        } else if !child.kind().trim().is_empty() {
+            return false;
+        }
+    }
+    if !is_and {
+        return false;
+    }
+    let (Some(l), Some(r)) = (left, right) else {
+        return false;
+    };
+    collect_and_chain(l, out) && collect_and_chain(r, out)
+}
+
+fn skill_read_returns_to_shell(node: Node<'_>, src: &str) -> bool {
+    let mut chain = Vec::new();
+    if !collect_and_chain(node, &mut chain) {
+        return false;
+    }
+    chain.into_iter().all(|step| {
+        let Some(cmd) = unwrap_command_node(step) else {
+            return false;
+        };
+        let Some(words) = parse_literal_command_from_node(cmd, src) else {
+            return false;
+        };
+        let Some(first) = words.first() else {
+            return false;
+        };
+        matches!(
+            first.as_str(),
+            "cat"
+                | "cd"
+                | "false"
+                | "find"
+                | "git"
+                | "grep"
+                | "ls"
+                | "mcat"
+                | "pwd"
+                | "rg"
+                | "sed"
+                | "skills-mgr"
+                | "true"
+        )
+    })
+}
+
+fn skill_name_from_path(arg: &str) -> Option<String> {
+    let path = Path::new(arg);
+    if path.file_name()?.to_str()? != "SKILL.md" {
+        return None;
+    }
+    let parent = path.parent()?;
+    let name = parent.file_name()?.to_str()?;
+    (!name.is_empty() && name != ".").then(|| name.to_owned())
+}
+
+fn is_mcat_range_token(token: &str) -> bool {
+    let Some((start, end)) = token.split_once(':') else {
+        return false;
+    };
+    !start.is_empty()
+        && !end.is_empty()
+        && start.bytes().all(|b| b.is_ascii_digit())
+        && end.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn push_unique(out: &mut Vec<String>, name: String) {
+    if !name.is_empty() && !out.contains(&name) {
+        out.push(name);
+    }
+}
+
+fn extract_skill_reads_from_argv(argv: &[String], out: &mut Vec<String>) {
+    if let Some((_, inner)) = extract_bash_command(argv) {
+        for name in confirmed_skill_reads(inner) {
+            push_unique(out, name);
+        }
+        return;
+    }
+    let Some((first, args)) = argv.split_first() else {
+        return;
+    };
+    match first.as_str() {
+        "skills-mgr" => {
+            if args.first().map(String::as_str) == Some("get")
+                && let Some(target) = args.get(1)
+            {
+                let name = target.split('/').next().unwrap_or("");
+                if !name.is_empty() && !name.starts_with('-') {
+                    push_unique(out, name.to_owned());
+                }
+            }
+        }
+        "cat" => {
+            for arg in args {
+                if !arg.starts_with('-')
+                    && let Some(name) = skill_name_from_path(arg)
+                {
+                    push_unique(out, name);
+                }
+            }
+        }
+        "mcat" => {
+            let mut idx = 0;
+            let mut options = true;
+            while idx < args.len() {
+                let arg = args[idx].as_str();
+                if options && arg == "--" {
+                    options = false;
+                    idx += 1;
+                    continue;
+                }
+                if options && matches!(arg, "-n" | "--max-tokens") {
+                    idx += 2;
+                    continue;
+                }
+                if options && arg.starts_with('-') {
+                    idx += 1;
+                    continue;
+                }
+                if !is_mcat_range_token(arg)
+                    && let Some(name) = skill_name_from_path(arg)
+                {
+                    push_unique(out, name);
+                }
+                idx += 1;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Identifies skill names confirmed as read when a shell script exits with status 0.
+///
+/// A successful && chain confirms all of its steps. A plain semicolon / newline
+/// sequence only confirms its last statement. Earlier calls must return to the shell.
+pub fn confirmed_skill_reads(script: &str) -> Vec<String> {
+    let Some(tree) = try_parse_shell(script) else {
+        return Vec::new();
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return Vec::new();
+    }
+    let mut cursor = root.walk();
+    let stmts: Vec<Node<'_>> = root
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() != "comment")
+        .collect();
+    let Some(&last) = stmts.last() else {
+        return Vec::new();
+    };
+    for &earlier in &stmts[..stmts.len() - 1] {
+        if !skill_read_returns_to_shell(earlier, script) {
+            return Vec::new();
+        }
+    }
+    let mut chain = Vec::new();
+    if !collect_and_chain(last, &mut chain) || chain.is_empty() {
+        return Vec::new();
+    }
+    for &earlier in &chain[..chain.len() - 1] {
+        if !skill_read_returns_to_shell(earlier, script) {
+            return Vec::new();
+        }
+    }
+    let mut out = Vec::new();
+    for step in chain {
+        if let Some(cmd) = unwrap_command_node(step)
+            && let Some(words) = parse_literal_command_from_node(cmd, script)
+        {
+            extract_skill_reads_from_argv(&words, &mut out);
+        }
+    }
+    out
+}
+
+/// Identifies skill names confirmed as read for a direct argv invocation.
+pub fn confirmed_skill_reads_from_argv(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    extract_skill_reads_from_argv(argv, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,5 +1220,55 @@ mod tests {
         assert!(display_command_words("cat a.txt > b.txt").is_none());
         assert!(display_command_words("rg $VAR src").is_none());
         assert!(display_command_words("rg $(pwd) src").is_none());
+    }
+
+    #[test]
+    fn search_exit_one_is_no_match_handles_wrappers_and_pipelines() {
+        assert!(search_exit_one_is_no_match("rg needle AGENTS.md"));
+        assert!(search_exit_one_is_no_match("./tools/rg needle AGENTS.md"));
+        assert!(search_exit_one_is_no_match(
+            r#""rg" nonexistent_needle AGENTS.md"#
+        ));
+        assert!(search_exit_one_is_no_match("rg -F 'pipefail' README.md"));
+        assert!(search_exit_one_is_no_match(
+            "timeout 5 env FOO=1 grep foo bar"
+        ));
+        assert!(search_exit_one_is_no_match("git -C repo grep foo"));
+        assert!(search_exit_one_is_no_match(
+            "grep -F missing AGENTS.md | grep -F also_missing"
+        ));
+        assert!(!search_exit_one_is_no_match(
+            "find missing-dir -name '*.rs' 2>/dev/null"
+        ));
+        assert!(!search_exit_one_is_no_match(
+            "set -o pipefail\nfind missing | grep foo"
+        ));
+        assert!(!search_exit_one_is_no_match("git status"));
+    }
+
+    #[test]
+    fn confirmed_skill_reads_matches_chain_and_semicolon_semantics() {
+        assert_eq!(
+            confirmed_skill_reads("cat AGENTS.md; skills-mgr get review-pr/references/check.md"),
+            vec!["review-pr".to_string()]
+        );
+        assert_eq!(
+            confirmed_skill_reads("cat /installed/checker/SKILL.md && pwd"),
+            vec!["checker".to_string()]
+        );
+        assert_eq!(
+            confirmed_skill_reads(
+                "cat /skills/alpha/SKILL.md && mcat /skills/beta/SKILL.md 1:20 && skills-mgr get alpha"
+            ),
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
+        assert_eq!(
+            confirmed_skill_reads("cat /skills/one/SKILL.md; cat /skills/two/SKILL.md"),
+            vec!["two".to_string()]
+        );
+        assert!(confirmed_skill_reads("skills-mgr get masked; pwd").is_empty());
+        assert!(confirmed_skill_reads("exit 0 && skills-mgr get skipped").is_empty());
+        assert!(confirmed_skill_reads("skills-mgr get -flag").is_empty());
+        assert!(confirmed_skill_reads("skills-mgr run only-script/example.sh").is_empty());
     }
 }

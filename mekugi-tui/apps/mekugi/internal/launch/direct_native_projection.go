@@ -15,7 +15,6 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
@@ -25,7 +24,6 @@ import (
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 const directCommandTailLimit = 3
@@ -1496,6 +1494,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			StepSubjects []*string                  `json:"stepSubjects"`
 			StepDetails  []*directCommandStepDetail `json:"stepDetails"`
 			EffectiveCwd string                     `json:"effectiveCwd"`
+			SkillReads   []string                   `json:"skillReads"`
 		}
 		if raw := fields["display"]; len(raw) > 0 {
 			_ = json.Unmarshal(raw, &display)
@@ -1567,13 +1566,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		if exitCode != nil {
 			val.ExitCode = *exitCode
 		}
-		if complete && status == "completed" && exitCode != nil && *exitCode == 0 {
-			if names := activity.SkillReadNames(command); len(names) != 0 {
-				if c.threadSkillReads == nil {
-					c.threadSkillReads = make(map[string]activity.SkillSet)
-				}
-				c.threadSkillReads[threadID] = c.threadSkillReads[threadID].With(names...)
+		if complete && status == "completed" && exitCode != nil && *exitCode == 0 && display != nil && len(display.SkillReads) != 0 {
+			if c.threadSkillReads == nil {
+				c.threadSkillReads = make(map[string]activity.SkillSet)
 			}
+			c.threadSkillReads[threadID] = c.threadSkillReads[threadID].With(display.SkillReads...)
 		}
 		if status == "declined" {
 			val.Approval = "Denied"
@@ -1622,7 +1619,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			applyDirectCommandStep(&val, kind, source, command, pathBase, subject, detail)
 			if status != "" && !running && exitCode != nil {
 				if val.Verb == "Search" && directSearchOutputReliable(display != nil && len(display.Segments) == 1, command, source, effectiveDir != cwd) {
-					if *exitCode == 0 || directSearchExitOneIsNoMatch(source) {
+					if *exitCode == 0 || (detail != nil && detail.ExitOneIsNoMatch) {
 						results := directSearchResultCount(rec.output, *exitCode)
 						val.Results = &results
 						if val.NoMatch() {
@@ -2406,9 +2403,11 @@ type directCommandReadTarget struct {
 }
 
 type directCommandStepDetail struct {
-	Type    string         `json:"type"`
-	Targets jsontext.Value `json:"targets"`
-	Query   string         `json:"query"`
+	Type             string         `json:"type"`
+	Targets          jsontext.Value `json:"targets"`
+	Query            string         `json:"query"`
+	NonFile          bool           `json:"nonFile"`
+	ExitOneIsNoMatch bool           `json:"exitOneIsNoMatch"`
 }
 
 func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, workDir string, subject *string, detail *directCommandStepDetail) {
@@ -2419,7 +2418,7 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 		case "reads":
 			var targets []directCommandReadTarget
 			if json.Unmarshal(detail.Targets, &targets) == nil && len(targets) > 0 {
-				nonFile := isDirectNonFileRead(source, verb)
+				nonFile := detail.NonFile || verb == "Skill"
 				reads := make([]activityfeed.Read, 0, len(targets))
 				for _, target := range targets {
 					path := target.Path
@@ -2513,25 +2512,6 @@ func directSearchOutputReliable(singleSegment bool, script, source string, hadEf
 	return !strings.Contains(prefix, "echo") && !strings.Contains(prefix, "printf")
 }
 
-func isDirectNonFileRead(source, verb string) bool {
-	if verb == "Skill" {
-		return true
-	}
-	fields := strings.Fields(source)
-	if len(fields) == 0 {
-		return false
-	}
-	for i, field := range fields {
-		if verb == "Inspect" && field == "command" && i+1 < len(fields) && fields[i+1] == "-v" {
-			return true
-		}
-		if verb == "Read" && filepath.Base(field) == "msymbol" {
-			return true
-		}
-	}
-	return false
-}
-
 func directSearchLabel(query string, targets []string, workDir string) string {
 	var out strings.Builder
 	out.WriteString(activity.SourceCode(query))
@@ -2545,112 +2525,6 @@ func directSearchLabel(query string, targets []string, workDir string) string {
 		}
 	}
 	return out.String()
-}
-
-func directStatementEnablesPipefail(stmt *syntax.Stmt) bool {
-	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 {
-		return false
-	}
-	cmd, ok := shellsyntax.Literal(call.Args[0])
-	if !ok || cmd != "set" {
-		return false
-	}
-	for i := 1; i < len(call.Args); i++ {
-		arg, ok := shellsyntax.Literal(call.Args[i])
-		if !ok {
-			continue
-		}
-		if arg == "-o" && i+1 < len(call.Args) {
-			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
-				return true
-			}
-		}
-		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.HasSuffix(arg, "o") && i+1 < len(call.Args) {
-			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func directSearchExitOneIsNoMatch(source string) bool {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
-	if err != nil || file == nil || len(file.Stmts) == 0 {
-		return false
-	}
-	stmt := file.Stmts[len(file.Stmts)-1]
-	if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
-		for _, prev := range file.Stmts[:len(file.Stmts)-1] {
-			if directStatementEnablesPipefail(prev) {
-				return false
-			}
-		}
-		for bin != nil {
-			stmt = bin.Y
-			next, ok := stmt.Cmd.(*syntax.BinaryCmd)
-			if !ok || (next.Op != syntax.Pipe && next.Op != syntax.PipeAll) {
-				break
-			}
-			bin = next
-		}
-	}
-	for stmt != nil {
-		if unwrapped := shellsyntax.UnwrapTimeout(stmt); unwrapped != stmt {
-			stmt = unwrapped
-			continue
-		}
-		if unwrapped := shellsyntax.UnwrapEnv(stmt); unwrapped != stmt {
-			stmt = unwrapped
-			continue
-		}
-		break
-	}
-	if stmt == nil {
-		return false
-	}
-	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 {
-		return false
-	}
-	words := call.Args
-	for len(words) > 0 {
-		word, ok := shellsyntax.Literal(words[0])
-		if !ok {
-			return false
-		}
-		if word == "command" || word == "--" {
-			words = words[1:]
-			continue
-		}
-		break
-	}
-	if len(words) == 0 {
-		return false
-	}
-	first, ok := shellsyntax.Literal(words[0])
-	if !ok {
-		return false
-	}
-	switch filepath.Base(first) {
-	case "rg", "grep", "egrep", "fgrep", "ag", "ack", "pt", "rga":
-		return true
-	case "git":
-		for _, argWord := range words[1:] {
-			arg, ok := shellsyntax.Literal(argWord)
-			if !ok {
-				return false
-			}
-			if arg == "grep" {
-				return true
-			}
-			if !strings.HasPrefix(arg, "-") {
-				return false
-			}
-		}
-	}
-	return false
 }
 
 func directSearchResultCount(output string, exitCode int) int {

@@ -15,12 +15,13 @@ func TestUISnapshotNativeLoadedSkills(t *testing.T) {
 		"status":"completed","exitCode":0,
 		"display":{"script":"cat AGENTS.md; skills-mgr get review-pr/references/check.md",
 		"segments":["cat AGENTS.md","skills-mgr get review-pr/references/check.md"],
-		"stepKinds":["read","skill"],"stepSubjects":["AGENTS.md","review-pr/references/check.md"]}}}`)
+		"stepKinds":["read","skill"],"stepSubjects":["AGENTS.md","review-pr/references/check.md"],
+		"skillReads":["review-pr"]}}}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"commandExecution",
 		"id":"cat","command":"cat /installed/checker/SKILL.md && pwd","status":"completed","exitCode":0,
 		"display":{"script":"cat /installed/checker/SKILL.md && pwd",
 		"segments":["cat /installed/checker/SKILL.md","pwd"],"stepKinds":["read","unknown"],
-		"stepSubjects":["/installed/checker/SKILL.md",null]}}}`)
+		"stepSubjects":["/installed/checker/SKILL.md",null],"skillReads":["checker"]}}}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"commandExecution",
 		"id":"fail","command":"skills-mgr get missing","status":"failed","exitCode":1}}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"type":"commandExecution",

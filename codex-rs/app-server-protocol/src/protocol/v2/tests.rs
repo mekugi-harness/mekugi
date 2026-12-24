@@ -3510,6 +3510,7 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
                 ".gemini".into(),
                 ".local".into(),
             ],
+            exit_one_is_no_match: true,
         })]
     );
 
@@ -3533,6 +3534,7 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
                     ranges: Vec::new(),
                 },
             ],
+            non_file: false,
         })]
     );
 
@@ -3550,6 +3552,7 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
                 path: "src/main.rs".into(),
                 ranges: vec!["1:20".into(), "30:30".into()],
             }],
+            non_file: false,
         })]
     );
 }

@@ -186,6 +186,10 @@ pub struct CommandDisplay {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub omit_from_transcript: bool,
+    /// Skill names confirmed as read when this command exits with status 0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub skill_reads: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -194,10 +198,21 @@ pub struct CommandDisplay {
 pub enum CommandStepDetail {
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
-    Reads { targets: Vec<CommandReadTarget> },
+    Reads {
+        targets: Vec<CommandReadTarget>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        non_file: bool,
+    },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
-    Search { query: String, targets: Vec<String> },
+    Search {
+        query: String,
+        targets: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        exit_one_is_no_match: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
