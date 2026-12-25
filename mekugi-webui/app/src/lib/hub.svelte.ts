@@ -1235,7 +1235,7 @@ class Hub {
       await owner.request(method, { threadId });
       owner.removeListing(threadId);
       if (view.machine === owner.id && view.session === threadId) {
-        select(this.allMachines ? undefined : owner.id);
+        compose(owner.id, this.allMachines || undefined, undefined, false);
       }
       return undefined;
     } catch (error) {

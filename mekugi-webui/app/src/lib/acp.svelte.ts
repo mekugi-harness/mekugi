@@ -36,7 +36,7 @@ import {
   saveCachedAcpUsage,
   type AcpMachineUsageSource,
 } from "./usage";
-import { select, selectAcp, view } from "./view.svelte";
+import { compose, selectAcp, view } from "./view.svelte";
 
 type AcpProjectionModule = typeof import("./acp-projection");
 
@@ -1448,7 +1448,7 @@ export class AcpMachineState {
         view.acpAgent === agentId &&
         view.acpSession === sessionId
       ) {
-        select(hub.allMachines ? undefined : this.machine.id);
+        compose(this.machine.id, hub.allMachines || undefined, undefined, false);
       }
       return undefined;
     } catch (error) {

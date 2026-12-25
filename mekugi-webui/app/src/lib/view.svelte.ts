@@ -51,6 +51,7 @@ export function compose(
   machine: string,
   allMachines = view.allMachines,
   prefill?: NewThreadPrefill,
+  focus = true,
 ): void {
   const hasPrefill = !!(
     prefill?.message ||
@@ -78,7 +79,7 @@ export function compose(
     );
     view.workspace = workspace;
   }
-  if (typeof document !== "undefined")
+  if (focus && typeof document !== "undefined")
     queueMicrotask(() => document.getElementById("new-text")?.focus());
 }
 

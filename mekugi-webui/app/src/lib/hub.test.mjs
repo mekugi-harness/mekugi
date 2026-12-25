@@ -94,7 +94,7 @@ globalThis.location = { hash: "", pathname: "/", search: "", protocol: "http:" }
 globalThis.history = { pushState: (_state, _title, url) => (location.hash = url) };
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
-const { view, select } = await import("./view.svelte.ts");
+const { view, select, selectAcp } = await import("./view.svelte.ts");
 const { AcpMachineState } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
 const { Connector, TransportError } = await import("./transport.ts");
@@ -1554,5 +1554,85 @@ test("AcpMachineState queues, takes, steers, and handles server-drained turn lif
   } finally {
     acpState.close();
     machine.close();
+  }
+});
+
+test("archiving or deleting the active thread keeps the sidebar thread view open instead of opening the threads page", async (t) => {
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
+
+  t.mock.method(Connector.prototype, "request", async () => ({}));
+  t.mock.method(AcpConnector.prototype, "request", async () => ({}));
+
+  const m1 = new Machine("m1", "https://m1.invalid", "tok1", "m1");
+  const m2 = new Machine("m2", "https://m2.invalid", "tok2", "m2");
+  m1.connection = "open";
+  m2.connection = "open";
+  m1.sessions = [
+    { id: "t1", title: "Active thread", status: {}, updated: 200 },
+    { id: "t2", title: "Other thread", status: {}, updated: 100 },
+  ];
+  m2.sessions = [{ id: "t3", title: "Remote thread", status: {}, updated: 150 }];
+
+  const prevMachines = hub.machines;
+  hub.machines = [m1, m2];
+  const acpState = new AcpMachineState(m1);
+  acpState.rows = [
+    {
+      key: "m1:agy:s1",
+      stateId: "acp:agy:s1",
+      owner: m1,
+      agentId: "agy",
+      agentKind: "agy",
+      agentLabel: "Antigravity",
+      sessionId: "s1",
+      canClose: true,
+      thread: { id: "s1", title: "ACP thread", status: {}, updated: 300 },
+    },
+  ];
+
+  try {
+    // Archiving a non-active thread leaves the active thread open.
+    select("m1");
+    select("m1", "t1");
+    assert.equal(await hub.archiveThread(m1, "t2"), undefined);
+    assert.equal(view.machine, "m1");
+    assert.equal(view.session, "t1");
+    assert.equal(view.newThread, false);
+
+    // Archiving the active thread in single-machine mode stays in compose view (not Workbench threads page).
+    assert.equal(await hub.archiveThread(m1, "t1"), undefined);
+    assert.equal(view.machine, "m1");
+    assert.equal(view.session, undefined);
+    assert.equal(view.newThread, true);
+    assert.equal(view.allMachines, undefined);
+
+    // Deleting the active thread in All-machines mode preserves allMachines scope and stays in thread sidebar view.
+    m1.sessions = [{ id: "t4", title: "Fleet thread", status: {}, updated: 400 }];
+    select(undefined);
+    select("m1", "t4");
+    assert.equal(hub.allMachines, true);
+    assert.equal(await hub.deleteThread(m1, "t4"), undefined);
+    assert.equal(view.machine, "m1");
+    assert.equal(view.session, undefined);
+    assert.equal(view.newThread, true);
+    assert.equal(view.allMachines, true);
+    assert.equal(hub.allMachines, true);
+
+    // Closing the active ACP session also stays in compose view with allMachines preserved.
+    selectAcp("m1", "agy", "s1");
+    assert.equal(view.acpAgent, "agy");
+    assert.equal(view.acpSession, "s1");
+    assert.equal(await acpState.closeSession("agy", "s1"), undefined);
+    assert.equal(view.machine, "m1");
+    assert.equal(view.acpAgent, undefined);
+    assert.equal(view.acpSession, undefined);
+    assert.equal(view.newThread, true);
+    assert.equal(view.allMachines, true);
+  } finally {
+    acpState.close();
+    m1.close();
+    m2.close();
+    hub.machines = prevMachines;
+    select(undefined);
   }
 });
