@@ -114,3 +114,24 @@ fn compile_syntax_error_without_backticks_omits_template_hint() {
         "unexpected template hint: {err}"
     );
 }
+
+#[test]
+fn compile_syntax_error_octal_escape_in_template_recommends_string_raw() {
+    ensure_v8_initialized().expect("initialize V8");
+    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+
+    let err = evaluate_main_module(scope, "const cmd = `sed -E 's/(foo)/\\1/'`;\n")
+        .expect_err("expected octal escape syntax error");
+    assert!(err.contains("SyntaxError:"), "missing SyntaxError: {err}");
+    assert!(
+        err.contains("String.raw`...`"),
+        "missing String.raw tip: {err}"
+    );
+    assert!(
+        err.contains("backslashes"),
+        "missing backslash explanation: {err}"
+    );
+}

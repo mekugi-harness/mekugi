@@ -263,13 +263,21 @@ fn format_compile_syntax_error(
     } else {
         out.push_str(base);
     }
-    let mentions_template = base.to_ascii_lowercase().contains("template");
+    let base_lower = base.to_ascii_lowercase();
+    let mentions_template = base_lower.contains("template");
+    let mentions_escape = base_lower.contains("octal") || base_lower.contains("escape");
     let has_backtick =
         matched_line.as_deref().unwrap_or("").contains('`') || source_text.contains('`');
     if base.starts_with("SyntaxError:") && (mentions_template || has_backtick) {
-        out.push_str(
-            "\nTip: JS template literals interpolate ${...} and end at unescaped backticks; escape \\${ and \\` or use quoted string arrays joined with \"\\n\".",
-        );
+        if mentions_escape {
+            out.push_str(
+                "\nTip: Use String.raw`...` for scripts/regexes containing backslashes (e.g. \\1, \\d, \\s), or double backslashes (\\\\1). Note that String.raw still interpolates ${...} and ends at unescaped backticks.",
+            );
+        } else {
+            out.push_str(
+                "\nTip: JS template literals interpolate ${...}, interpret \\ escapes, and end at unescaped backticks; use String.raw`...` for scripts with backslashes, escape \\${ and \\`, or pass lines as a quoted array joined with \"\\n\".",
+            );
+        }
     }
     out
 }
