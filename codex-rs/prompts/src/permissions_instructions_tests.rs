@@ -339,7 +339,7 @@ fn empty_catalog_permission_message_preserves_non_sandbox_sections() {
     .expect_text();
 
     assert!(!text.contains("Commands run on the host without an OS sandbox"));
-    assert!(text.contains("Approval policy is currently never"));
+    assert!(text.contains("Approval policy is `never`."));
     assert!(text.contains(&writable_root));
 }
 
