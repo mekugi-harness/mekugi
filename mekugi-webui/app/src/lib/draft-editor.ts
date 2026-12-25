@@ -30,7 +30,7 @@ import {
 } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { EditorState, Plugin, TextSelection, type Command } from "prosemirror-state";
-import type { EditorView } from "prosemirror-view";
+import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { attachmentPlaceholder, imageAttachment, type PendingAttachment } from "./attachments";
 
 function isImage(item: PendingAttachment) {
@@ -981,6 +981,48 @@ function exitInlineMarkEdge(direction: "left" | "right"): Command {
   };
 }
 
+function markEdgeCaretPlugin(): Plugin {
+  return new Plugin({
+    appendTransaction(transactions, oldState, newState) {
+      const pasted = transactions.some((tr) => tr.docChanged && tr.getMeta("uiEvent") === "paste");
+      if (!pasted) return null;
+      const { $from, empty } = newState.selection;
+      if (!empty || $from.parent.type.spec.code) return null;
+      const marksBefore = oldState.storedMarks ?? oldState.selection.$from.marks();
+      const marksAfter = newState.storedMarks ?? $from.marks();
+      if (Mark.sameSet(marksBefore, marksAfter)) return null;
+      const { tr } = newState;
+      return tr.setStoredMarks(marksBefore);
+    },
+    props: {
+      decorations(state) {
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parent.type.spec.code) return null;
+        const activeMarks = state.storedMarks ?? $from.marks();
+        const beforeMarks = $from.nodeBefore?.marks ?? [];
+        const afterMarks = $from.nodeAfter?.marks ?? [];
+        const exitedLeft = beforeMarks.some((m) => !m.isInSet(activeMarks));
+        const exitedRight = afterMarks.some((m) => !m.isInSet(activeMarks));
+        if (exitedLeft) {
+          const widget = Decoration.widget($from.pos, () => document.createElement("span"), {
+            side: -1,
+            marks: activeMarks,
+          });
+          return DecorationSet.create(state.doc, [widget]);
+        }
+        if (exitedRight) {
+          const widget = Decoration.widget($from.pos, () => document.createElement("span"), {
+            side: 1,
+            marks: activeMarks,
+          });
+          return DecorationSet.create(state.doc, [widget]);
+        }
+        return null;
+      },
+    },
+  });
+}
+
 function deleteAtomBackward(): Command {
   return (state, dispatch) => {
     const { $from, empty } = state.selection;
@@ -1174,6 +1216,7 @@ export function createEditorState(
       buildMarkdownInputRules(),
       keymap(keys),
       keymap(baseKeymap),
+      markEdgeCaretPlugin(),
       new Plugin({
         props: {
           attributes: (state) => ({

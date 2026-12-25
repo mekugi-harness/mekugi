@@ -295,6 +295,24 @@ test("ArrowRight and ArrowLeft escape inline code mark boundaries", () => {
   assert.equal(res.handled, true);
   state = res.state;
   assert.deepEqual(state.storedMarks, []);
-  state = state.apply(state.tr.insertText("head "));
+  state = state.apply(state["tr"].insertText("head "));
   assert.equal(serializeDoc(state.doc).text, "head `foo` tail");
+});
+
+test("native paste of inline code clears trailing mark and emits boundary caret widget", () => {
+  let state = createEditorState("", [], false);
+  const codeNode = draftSchema.text("foo", [draftSchema.marks.code.create()]);
+  const pasteTr = state.tr.replaceSelectionWith(codeNode, false).setMeta("uiEvent", "paste");
+  state = state.apply(pasteTr);
+  assert.deepEqual(state.storedMarks, []);
+
+  const decoPlugin = state.plugins.find((p) => p.props.decorations);
+  assert.ok(decoPlugin);
+  const decos = decoPlugin.props.decorations(state);
+  assert.ok(decos);
+  assert.equal(decos.find().length, 1);
+
+  // Moving back inside the code mark clears the boundary widget.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2)));
+  assert.equal(decoPlugin.props.decorations(state), null);
 });
