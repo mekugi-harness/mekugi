@@ -4,6 +4,8 @@ import { TextSelection } from "prosemirror-state";
 import {
   createEditorState,
   docMatchesAtomicTokens,
+  draftSchema,
+  handleSmartPaste,
   isDocEmpty,
   looksLikeMarkdown,
   parseMarkdownToDoc,
@@ -207,4 +209,92 @@ test("Backspace and Delete on plain text do not delete the whole text node", () 
   }
   assert.equal(handled, false);
   assert.equal(serializeDoc(state.doc).text, "hello world");
+});
+
+function pressKey(state, key, keyCode) {
+  let nextState = state;
+  let handled = false;
+  const view = {
+    get state() {
+      return nextState;
+    },
+    dispatch: (tr) => {
+      nextState = nextState.apply(tr);
+    },
+  };
+  for (const plugin of nextState.plugins) {
+    if (plugin.props.handleKeyDown?.(view, { key, keyCode, preventDefault() {} })) {
+      handled = true;
+      break;
+    }
+  }
+  return { state: nextState, handled };
+}
+
+test("pasting backtick inline code leaves caret outside the code mark", () => {
+  let state = createEditorState("", [], false);
+  const view = {
+    get state() {
+      return state;
+    },
+    dispatch: (tr) => {
+      state = state.apply(tr);
+    },
+  };
+  let prevented = false;
+  const event = {
+    defaultPrevented: false,
+    preventDefault() {
+      prevented = true;
+      this.defaultPrevented = true;
+    },
+    clipboardData: {
+      getData(type) {
+        return type === "text/plain" ? "`foo`" : "";
+      },
+    },
+  };
+  const handled = handleSmartPaste(view, event, () => {});
+  assert.equal(handled, true);
+  assert.equal(prevented, true);
+  assert.deepEqual(state.storedMarks, []);
+
+  state = state.apply(state.tr.insertText(" bar"));
+  assert.equal(serializeDoc(state.doc).text, "`foo` bar");
+});
+
+test("ArrowRight and ArrowLeft escape inline code mark boundaries", () => {
+  let state = createEditorState("`foo`", [], false);
+  // Move to end of inline code at end of paragraph.
+  state = state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, state.doc.content.size - 1)),
+  );
+  assert.equal(Boolean(draftSchema.marks.code.isInSet(state.selection.$from.marks())), true);
+
+  // First ArrowRight clears the active code mark so typing continues as plain text.
+  let res = pressKey(state, "ArrowRight", 39);
+  assert.equal(res.handled, true);
+  state = res.state;
+  assert.deepEqual(state.storedMarks, []);
+
+  // Second ArrowRight does not intercept once already outside the mark.
+  res = pressKey(state, "ArrowRight", 39);
+  assert.equal(res.handled, false);
+
+  state = state.apply(state.tr.insertText(" tail"));
+  assert.equal(serializeDoc(state.doc).text, "`foo` tail");
+
+  // Inside the code mark (between 'f' and 'o'), ArrowRight must not intercept.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2)));
+  res = pressKey(state, "ArrowRight", 39);
+  assert.equal(res.handled, false);
+
+  // At start of block before inline code, ArrowLeft escapes the code mark.
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+  res = pressKey(state, "ArrowLeft", 37);
+  assert.equal(res.handled, true);
+  state = res.state;
+  assert.deepEqual(state.storedMarks, []);
+  state = state.apply(state.tr.insertText("head "));
+  assert.equal(serializeDoc(state.doc).text, "head `foo` tail");
 });

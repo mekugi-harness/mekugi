@@ -20,6 +20,7 @@ import { keymap } from "prosemirror-keymap";
 import { MarkdownParser } from "prosemirror-markdown";
 import {
   Fragment,
+  Mark,
   Schema,
   Slice,
   type MarkType,
@@ -963,6 +964,23 @@ function exitCodeBlockDown(): Command {
   };
 }
 
+function exitInlineMarkEdge(direction: "left" | "right"): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || $from.parent.type.spec.code) return false;
+    const activeMarks = state.storedMarks ?? $from.marks();
+    if (activeMarks.length === 0) return false;
+    const adjacent = direction === "right" ? $from.nodeAfter : $from.nodeBefore;
+    const adjacentMarks = adjacent?.marks ?? [];
+    const remaining = activeMarks.filter((mark) => mark.isInSet(adjacentMarks));
+    if (remaining.length === activeMarks.length) return false;
+    if (dispatch) {
+      dispatch(state.tr.setStoredMarks(remaining));
+    }
+    return true;
+  };
+}
+
 function deleteAtomBackward(): Command {
   return (state, dispatch) => {
     const { $from, empty } = state.selection;
@@ -1091,13 +1109,21 @@ export function handleSmartPaste(
   // Plain-text Markdown paste (when no rich HTML is present): parse into rich nodes.
   if (!html && plain && looksLikeMarkdown(plain)) {
     event.preventDefault();
+    const marksBefore = view.state.storedMarks ?? view.state.selection.$from.marks();
     const parsed = parseMarkdownToDoc(plain);
     const singleParagraph =
       parsed.childCount === 1 && parsed.firstChild?.type === draftSchema.nodes.paragraph;
     const slice = singleParagraph
       ? new Slice(parsed.firstChild!.content, 0, 0)
       : new Slice(parsed.content, 0, 0);
-    view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+    const tr = view.state.tr.replaceSelection(slice);
+    if (tr.selection.empty && tr.selection.$from.parent.type !== draftSchema.nodes.code_block) {
+      const marksAfter = tr.selection.$from.marks();
+      if (!Mark.sameSet(marksBefore, marksAfter)) {
+        tr.setStoredMarks(marksBefore);
+      }
+    }
+    view.dispatch(tr.scrollIntoView());
     return true;
   }
 
@@ -1128,6 +1154,8 @@ export function createEditorState(
     "Shift-Tab": liftListItem(n.list_item),
     Backspace: chainCommands(deleteAtomBackward(), backspaceAtBlockStart()),
     Delete: deleteAtomForward(),
+    ArrowLeft: exitInlineMarkEdge("left"),
+    ArrowRight: exitInlineMarkEdge("right"),
     ArrowDown: exitCodeBlockDown(),
     "Shift-Enter": splitCommand,
     "Mod-Shift-Enter": exitCode,
