@@ -91,7 +91,12 @@ func TestNativeGroupedReadPointer(t *testing.T) {
 					t.Fatalf("no request for %s", name)
 				}
 				f.send(sessionapi.NativeOperation{Details: request})
-				details := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.Details != nil && ev.Frame.Details.Output != nil }).Frame.Details
+				details := f.await(func(ev sessionapi.NativeEvent) bool {
+					return ev.Frame.Details != nil && ev.Frame.Details.Output != nil &&
+						len(ev.Frame.Details.View.Pages) == len(names) &&
+						ev.Frame.Details.Selected == ev.Frame.Details.View.Pages[i].ID &&
+						ev.Frame.Details.Output.Page == ev.Frame.Details.View.Pages[i].ID
+				}).Frame.Details
 				if len(details.View.Pages) != 3 || details.Selected != details.View.Pages[i].ID {
 					t.Fatalf("wrong Details tab for %s: %s", name, details.Selected)
 				}
