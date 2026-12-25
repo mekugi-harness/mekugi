@@ -657,7 +657,7 @@
       "relative transition-colors duration-300",
       flashedId === row.id && "rounded-control bg-active/60",
       user
-        ? "flex flex-row-reverse items-center"
+        ? "flex flex-row-reverse items-center max-sm:flex-col max-sm:items-end"
         : row.work
           ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start"
           : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
@@ -709,13 +709,18 @@
       <div
         class={[
           "flex items-center gap-1",
+          user && "max-sm:mt-0.5 max-sm:mr-0",
           user && (details || userText) && "mr-1",
-          row.work && "self-center",
+          row.work && "self-center max-sm:col-[2/-1] max-sm:mt-0.5",
           footer
-            ? "col-span-full mt-1 -ml-2 flex-wrap"
+            ? ["col-span-full mt-1 flex-wrap", stamp ? "@min-[54rem]:-ml-2" : "-ml-2"]
             : response
-              ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap"
-              : !user && (details || openChanges) && "ml-1",
+              ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap max-sm:col-span-full max-sm:mt-0.5 max-sm:ml-0 max-sm:flex-wrap"
+              : !user &&
+                !row.work && [
+                  (details || openChanges) && "ml-1",
+                  "max-sm:col-span-full max-sm:mt-0.5 max-sm:ml-0 max-sm:flex-wrap",
+                ],
         ]}
       >
         {#if stamp}
