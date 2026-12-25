@@ -8,6 +8,12 @@ const meta = {
   title: "Conversation/Model settings",
   component: ModelControl,
   parameters: { layout: "centered" },
+  beforeEach() {
+    localStorage.removeItem("mekugi:model-favorites");
+    return () => {
+      localStorage.removeItem("mekugi:model-favorites");
+    };
+  },
   args: {
     models,
     model: "atlas",
@@ -51,4 +57,73 @@ export const Fast: Story = {
 export const PhoneSheet: Story = {
   ...Fast,
   globals: { viewport: { value: "phone" } },
+};
+
+export const Favorites: Story = {
+  beforeEach() {
+    localStorage.setItem("mekugi:model-favorites", JSON.stringify(["mekugi:atlas"]));
+    return () => {
+      localStorage.removeItem("mekugi:model-favorites");
+    };
+  },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const favTab = await page.findByRole("tab", { name: "Favorite models" });
+    const mekugiTab = page.getByRole("tab", { name: "Mekugi" });
+    await expect(favTab).toHaveAttribute("aria-selected", "true");
+    await expect(mekugiTab).toHaveAttribute("aria-selected", "false");
+    const list = within(page.getByRole("radiogroup", { name: "Model" }));
+    await expect(list.getByRole("radio", { name: "Atlas" })).toBeVisible();
+    await expect(list.queryByRole("radio", { name: "Scribe" })).toBeNull();
+
+    await userEvent.click(mekugiTab);
+    await expect(mekugiTab).toHaveAttribute("aria-selected", "true");
+    await expect(list.getByRole("radio", { name: "Scribe" })).toBeVisible();
+
+    await userEvent.click(favTab);
+    await expect(favTab).toHaveAttribute("aria-selected", "true");
+  },
+};
+
+export const UnmatchedFavoritesFallback: Story = {
+  args: { open: false },
+  beforeEach() {
+    localStorage.setItem("mekugi:model-favorites", JSON.stringify(["agy:gemini-4-neon-high"]));
+    return () => {
+      localStorage.removeItem("mekugi:model-favorites");
+    };
+  },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = await page.findByRole("button", { name: /Model settings:/ });
+    await userEvent.click(trigger);
+
+    const favTab = await page.findByRole("tab", { name: "Favorite models" });
+    const mekugiTab = page.getByRole("tab", { name: "Mekugi" });
+    // Only an unavailable provider model is starred, so default to the active provider.
+    await expect(mekugiTab).toHaveAttribute("aria-selected", "true");
+    await expect(favTab).toHaveAttribute("aria-selected", "false");
+
+    // Starring a model keeps the current provider tab active instead of jumping mid-selection.
+    await userEvent.click(page.getByRole("button", { name: "Star Scribe" }));
+    await expect(mekugiTab).toHaveAttribute("aria-selected", "true");
+
+    // Closing and reopening now defaults to Favorites since a matching favorite exists.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(trigger);
+    await expect(await page.findByRole("tab", { name: "Favorite models" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const list = within(page.getByRole("radiogroup", { name: "Model" }));
+    await expect(list.getByRole("radio", { name: "Scribe" })).toBeVisible();
+    await expect(list.queryByRole("radio", { name: "Atlas" })).toBeNull();
+
+    // Unstarring the last matching favorite falls back to the provider tab.
+    await userEvent.click(page.getByRole("button", { name: "Remove Scribe from favorites" }));
+    await expect(page.getByRole("tab", { name: "Mekugi" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  },
 };

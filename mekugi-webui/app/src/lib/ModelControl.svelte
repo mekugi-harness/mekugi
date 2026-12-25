@@ -104,16 +104,24 @@
   );
 
   const selectedProviderId = $derived(activeProvider ?? groups[0]?.id ?? "mekugi");
+  const hasFavorites = $derived(
+    groups.some((group) =>
+      group.models.some((item) => favorites.includes(group.id + ":" + (item.id || item.model))),
+    ),
+  );
+  const defaultRail = $derived(hasFavorites ? "favorites" : selectedProviderId);
   const activeRail = $derived(
     railTab === "favorites"
       ? "favorites"
       : railTab && groups.some((g) => g.id === railTab)
         ? railTab
-        : selectedProviderId,
+        : defaultRail,
   );
 
   $effect(() => {
-    if (!open) {
+    if (open) {
+      favorites = loadFavorites();
+    } else {
       search = "";
       railTab = undefined;
     }
@@ -176,6 +184,9 @@
 
   function toggleFavorite(favKey: string, event: MouseEvent) {
     event.stopPropagation();
+    if (railTab === undefined && activeRail !== "favorites") {
+      railTab = activeRail;
+    }
     const next = favorites.includes(favKey)
       ? favorites.filter((k) => k !== favKey)
       : [...favorites, favKey];

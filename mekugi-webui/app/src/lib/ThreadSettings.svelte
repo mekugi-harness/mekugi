@@ -184,6 +184,7 @@
     </span>
   {:else if acpStream && acpCatalog}
     <ModelControl
+      activeProvider={acpStream.agentId}
       providerKind={acpStream.agentKind === "agy" ? "agy" : "mekugi"}
       models={acpCatalog.models}
       model={acpCatalog.currentModel}
