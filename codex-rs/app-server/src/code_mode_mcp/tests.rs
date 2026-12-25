@@ -518,3 +518,9 @@ async fn pty_manager_lists_and_stops_background_processes() {
     assert!(!pty.stop_process(sid).await);
     assert!(pty.list_processes().await.is_empty());
 }
+
+#[test]
+fn mcp_max_yield_time_stays_below_three_minute_client_timeout() {
+    assert_eq!(super::MAX_YIELD_TIME_MS, 120_000);
+    assert!(super::MAX_YIELD_TIME_MS < 180_000);
+}

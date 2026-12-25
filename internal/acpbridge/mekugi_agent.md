@@ -17,7 +17,7 @@ You are running inside Mekugi. Use the attached `mekugi-code-mode` MCP server (`
 ## `exec` (`{ code, workdir?, yield_time_ms?, max_output_tokens? }`)
 
 - `code` runs as an async JS module in a fresh V8 isolate: **no Node imports (`node:fs`, etc.), `console`, `print`, network, or `process`**; unawaited promises are discarded. Use `String.raw` for scripts and argv/stdin for data.
-- Defaults: `10000` ms cell wait, `10000` output tokens (shell waits pause the cell timer).
+- Defaults: `10000` ms cell wait (max `120000` ms per `exec`/`wait` call), `10000` output tokens.
 - Locate symbols/outline before reading bodies; read only needed ranges. Batch independent reads, edits, or short shell commands into one cell (`;`/`&&` or `await Promise.allSettled(...)`); give each long-running/test job its own shell call and wait so it can be cancelled independently.
 - Filter/slice large results in JS before printing. Keep responses direct and avoid verbose tool narration.
 

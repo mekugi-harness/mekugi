@@ -89,7 +89,8 @@ const CODE_MODE_HOST_BIN_ENV: &str = "MEKUGI_CODE_MODE_HOST_BIN";
 const HEADER_MCP_SESSION_ID: &str = "mcp-session-id";
 const HEADER_MEKUGI_WORKDIR: &str = "x-mekugi-workdir";
 const HEADER_MEKUGI_ACP_SESSION: &str = "x-mekugi-acp-session";
-const MAX_YIELD_TIME_MS: u64 = 300_000;
+// Keep server-side exec/wait yield waits comfortably below typical 3m0s MCP client timeouts.
+const MAX_YIELD_TIME_MS: u64 = 120_000;
 const MAX_MCP_SESSIONS: usize = 64;
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
@@ -331,7 +332,7 @@ fn create_server_state(
                 },
                 "yield_time_ms": {
                     "type": "integer",
-                    "description": "Milliseconds to wait before yielding a running cell_id."
+                    "description": "Milliseconds to wait before yielding a running cell_id (default 10000, max 120000)."
                 },
                 "max_output_tokens": {
                     "type": "integer",
