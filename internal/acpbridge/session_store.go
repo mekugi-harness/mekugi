@@ -27,10 +27,11 @@ type sessionUsage struct {
 // singleflight session/load so a failed or canceled reload never wipes
 // previously committed session state.
 type sessionTranscript struct {
-	items     []sessionItem
-	toolIndex map[string]int
-	usage     *sessionUsage
-	usageSeq  uint64
+	items        []sessionItem
+	toolIndex    map[string]int
+	usage        *sessionUsage
+	usageRawSize int64
+	usageSeq     uint64
 }
 
 // updateSideEffect carries disk-backed enrichment work discovered under b.mu
@@ -151,11 +152,13 @@ func (s *sessionState) applyUpdateLocked(
 	itemsPtr := &s.items
 	toolIdxPtr := &s.toolIndex
 	usagePtr := &s.usage
+	usageRawSizePtr := &s.usageRawSize
 	usageSeqPtr := &s.usageSeq
 	if s.loading && s.staging != nil {
 		itemsPtr = &s.staging.items
 		toolIdxPtr = &s.staging.toolIndex
 		usagePtr = &s.staging.usage
+		usageRawSizePtr = &s.staging.usageRawSize
 		usageSeqPtr = &s.staging.usageSeq
 	}
 
@@ -371,6 +374,7 @@ func (s *sessionState) applyUpdateLocked(
 				resolvedSize = u.Size
 			}
 			*usagePtr = &sessionUsage{Used: u.Used, Size: resolvedSize}
+			*usageRawSizePtr = u.Size
 			*usageSeqPtr++
 			if resolvedSize != u.Size {
 				if encodedSize, err := json.Marshal(resolvedSize); err == nil {
@@ -688,7 +692,8 @@ func (b *Bridge) ensureSessionLoaded(
 		sess.loadWaitCh = waitCh
 		staging := &sessionTranscript{}
 		sess.staging = staging
-		startedByBridge := sess.startedByBridge
+		startedByBridge := sess.startedByBridge || b.isSessionManagedLocked(key)
+		sess.startedByBridge = startedByBridge
 		b.mu.Unlock()
 
 		// Run the shared load on b.ctx with a bounded timeout so one caller's
@@ -790,15 +795,21 @@ func (b *Bridge) runServerSideSessionLoad(
 
 	b.mu.Lock()
 	var stagedUsage *sessionUsage
+	var stagedRawSize int64
 	if staging.usageSeq > 0 && staging.usage != nil {
 		u := *staging.usage
 		stagedUsage = &u
+		stagedRawSize = staging.usageRawSize
 	}
 	b.mu.Unlock()
 
 	var finalUsage *sessionUsage
 	if stagedUsage != nil {
-		stagedUsage.Size = adapter.ResolveSessionContextWindow(agent.cfg, modelID, stagedUsage.Size, stagedUsage.Used, startedByBridge)
+		rawSize := stagedRawSize
+		if rawSize <= 0 {
+			rawSize = stagedUsage.Size
+		}
+		stagedUsage.Size = adapter.ResolveSessionContextWindow(agent.cfg, modelID, rawSize, stagedUsage.Used, startedByBridge)
 		finalUsage = stagedUsage
 	} else if used, recModel, ok := adapter.RecoverLoadedUsage(agent.cfg, sessionID); ok && used > 0 {
 		if recModel != "" {
@@ -830,6 +841,7 @@ func (b *Bridge) runServerSideSessionLoad(
 	sess.items = staging.items
 	sess.toolIndex = staging.toolIndex
 	sess.usage = finalUsage
+	sess.usageRawSize = stagedRawSize
 	if finalUsage != nil {
 		sess.usageSeq++
 	}

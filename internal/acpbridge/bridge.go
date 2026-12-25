@@ -65,6 +65,7 @@ type sessionState struct {
 	configOptions         jsontext.Value
 	availableCommands     jsontext.Value
 	usage                 *sessionUsage
+	usageRawSize          int64
 	usageModel            string
 	usageSeq              uint64
 	runtimeFlags          []string
@@ -186,18 +187,21 @@ type Bridge struct {
 	agents     map[string]*agentProcess
 
 	figureDir           string
+	stateDir            string
 	figureUpstreamURL   string
 	figureUpstreamToken string
 	environmentFactsBin string
 	onClose             func() error
 	httpClient          *http.Client
 
-	mu           sync.Mutex
-	closed       bool
-	clients      map[*wsClient]struct{}
-	sessions     map[sessionKey]*sessionState
-	pendingPerms map[string]*pendingPermission
-	permSeq      atomic.Int64
+	persistMu       sync.Mutex
+	mu              sync.Mutex
+	closed          bool
+	clients         map[*wsClient]struct{}
+	sessions        map[sessionKey]*sessionState
+	managedSessions map[sessionKey]int64
+	pendingPerms    map[string]*pendingPermission
+	permSeq         atomic.Int64
 
 	turnWG sync.WaitGroup
 }
@@ -214,6 +218,7 @@ func New(cfg Config) (*Bridge, error) {
 		cancel:              cancel,
 		agents:              make(map[string]*agentProcess, len(cfg.Agents)),
 		figureDir:           figureDir,
+		stateDir:            strings.TrimSpace(cfg.StateDir),
 		figureUpstreamURL:   strings.TrimRight(strings.TrimSpace(cfg.FigureUpstreamURL), "/"),
 		figureUpstreamToken: strings.TrimSpace(cfg.FigureUpstreamToken),
 		environmentFactsBin: strings.TrimSpace(cfg.EnvironmentFactsBin),
@@ -221,8 +226,10 @@ func New(cfg Config) (*Bridge, error) {
 		httpClient:          &http.Client{Timeout: figureUpstreamTimeout},
 		clients:             make(map[*wsClient]struct{}),
 		sessions:            make(map[sessionKey]*sessionState),
+		managedSessions:     make(map[sessionKey]int64),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
+	b.loadManagedSessions()
 
 	for _, raw := range cfg.Agents {
 		ac := raw
@@ -832,30 +839,56 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			b.subscribeClient(client, agentID, sid)
 			adapter := adapterForKind(agent.cfg.Kind)
 			startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
-			effectiveWin := adapter.ResolveSessionContextWindow(agent.cfg, "", 0, 0, startedHere)
+			key := sessionKey{agentID: agentID, sessionID: sid}
+			var fields struct {
+				Modes         jsontext.Value `json:"modes"`
+				Models        jsontext.Value `json:"models"`
+				ConfigOptions jsontext.Value `json:"configOptions"`
+			}
+			_ = json.Unmarshal(reply.Result, &fields)
+			var modelID string
+			if len(fields.Models) > 0 {
+				var m struct {
+					CurrentModelID string `json:"currentModelId"`
+				}
+				if json.Unmarshal(fields.Models, &m) == nil {
+					modelID = m.CurrentModelID
+				}
+			}
+			var (
+				managed     bool
+				managedSnap []managedSessionRecord
+			)
+			b.mu.Lock()
+			sess := b.getOrCreateSessionLocked(key)
 			if startedHere {
-				b.mu.Lock()
-				sess := b.getOrCreateSessionLocked(sessionKey{agentID: agentID, sessionID: sid})
+				_, managedSnap = b.markSessionManagedLocked(key)
 				sess.startedByBridge = true
 				sess.loaded = true
 				sess.lastAccessed = time.Now()
-				var fields struct {
-					Modes         jsontext.Value `json:"modes"`
-					Models        jsontext.Value `json:"models"`
-					ConfigOptions jsontext.Value `json:"configOptions"`
+				if modelID != "" {
+					sess.usageModel = modelID
 				}
-				_ = json.Unmarshal(reply.Result, &fields)
+			}
+			managed = startedHere || sess.startedByBridge
+			b.mu.Unlock()
+			b.persistManagedSessions(managedSnap)
+			effectiveWin := adapter.ResolveSessionContextWindow(agent.cfg, modelID, 0, 0, managed)
+			if startedHere {
 				recModes, recOpts, flags := adapter.ReconcileSessionState(agent.cfg, fields.Modes, fields.ConfigOptions, true, effectiveWin)
-				sess.modes = bytes.Clone(recModes)
-				sess.models = bytes.Clone(fields.Models)
-				sess.configOptions = bytes.Clone(recOpts)
-				sess.runtimeFlags = flags
+				b.mu.Lock()
+				if curSess, ok := b.sessions[key]; ok {
+					curSess.modes = bytes.Clone(recModes)
+					curSess.models = bytes.Clone(fields.Models)
+					curSess.configOptions = bytes.Clone(recOpts)
+					curSess.runtimeFlags = flags
+				}
 				b.mu.Unlock()
 			}
 			if (msg.Method == "session/load" || msg.Method == "session/resume") && agent.cfg.Kind == "agy" {
 				b.maybeEmitAgyTranscriptUsage(client, agent.cfg, sid, usageSeqBefore)
 			}
-			reply.Result = reconcileSessionResultPayload(agent.cfg, reply.Result, startedHere, effectiveWin)
+			reply.Result = reconcileSessionResultPayload(agent.cfg, reply.Result, managed, effectiveWin)
 		}
 		if catalog := buildReconciledCatalog(agent.cfg, reply.Result); len(catalog) > 0 {
 			agent.setCatalog(catalog)
@@ -916,6 +949,7 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		b.mu.Lock()
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
+		_, managedSnap, usageUpdate, usageSubs := b.promoteSessionManagedLocked(key, sess, agent.cfg)
 		sess.activePrompts++
 		sess.activeTurn = true
 		sess.turnCancelled = false
@@ -925,6 +959,10 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		}
 		sess.recordUserPromptLocked(forwardParams)
 		b.mu.Unlock()
+		b.persistManagedSessions(managedSnap)
+		if usageUpdate != nil {
+			b.broadcastUsageUpdate(usageSubs, key, *usageUpdate)
+		}
 	}
 
 	type promptOutcome struct {
@@ -1269,7 +1307,9 @@ func (b *Bridge) cleanupSession(agentID, sessionID string) {
 		}
 		delete(b.sessions, key)
 	}
+	_, managedSnap := b.unmarkSessionManagedLocked(key)
 	b.mu.Unlock()
+	b.persistManagedSessions(managedSnap)
 
 	for _, id := range toResolve {
 		b.broadcastPermissionResolved(agentID, sessionID, id)
@@ -1352,8 +1392,9 @@ func (b *Bridge) getOrCreateSessionLocked(key sessionKey) *sessionState {
 	sess, ok := b.sessions[key]
 	if !ok {
 		sess = &sessionState{
-			subscribers:  make(map[*wsClient]struct{}),
-			pendingPerms: make(map[string]*pendingPermission),
+			startedByBridge: b.isSessionManagedLocked(key),
+			subscribers:     make(map[*wsClient]struct{}),
+			pendingPerms:    make(map[string]*pendingPermission),
 		}
 		b.sessions[key] = sess
 	}

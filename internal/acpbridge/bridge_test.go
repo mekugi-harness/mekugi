@@ -214,6 +214,28 @@ func runFakeACPServer() {
 						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 						continue
 					}
+					if strings.HasPrefix(p.SessionID, "usage-replay-") {
+						usageParams, _ := json.Marshal(&struct {
+							SessionID string         `json:"sessionId"`
+							Update    map[string]any `json:"update"`
+						}{
+							SessionID: p.SessionID,
+							Update: map[string]any{
+								"sessionUpdate": "usage_update",
+								"used":          110000,
+								"size":          1000000,
+							},
+						})
+						writeJSON(&rpcMessage{JSONRPC: "2.0", Method: "session/update", Params: usageParams})
+						res, _ := json.Marshal(map[string]any{
+							"loaded": true,
+							"models": map[string]any{
+								"currentModelId": "gemini-4-neon-high",
+							},
+						})
+						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
+						continue
+					}
 					if p.SessionID == "burst-1200" {
 						for i := range 1200 {
 							params, _ := json.Marshal(&struct {
@@ -306,6 +328,21 @@ func runFakeACPServer() {
 							emitUpdate("chunk-1")
 							emitUpdate("chunk-2")
 							emitUpdate("chunk-3")
+							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: jsontext.Value(`{"stopReason":"end_turn"}`)})
+
+						case "usage":
+							usageParams, _ := json.Marshal(&struct {
+								SessionID string         `json:"sessionId"`
+								Update    map[string]any `json:"update"`
+							}{
+								SessionID: p.SessionID,
+								Update: map[string]any{
+									"sessionUpdate": "usage_update",
+									"used":          120000,
+									"size":          1000000,
+								},
+							})
+							writeJSON(&rpcMessage{JSONRPC: "2.0", Method: "session/update", Params: usageParams})
 							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: jsontext.Value(`{"stopReason":"end_turn"}`)})
 
 						case "hold":

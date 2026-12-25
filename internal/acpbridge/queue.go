@@ -291,6 +291,9 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		forward     jsontext.Value
 		subs        []*wsClient
 		queuedAfter []QueuedMessage
+		managedSnap []managedSessionRecord
+		usageUpdate *sessionUsage
+		usageSubs   []*wsClient
 	)
 
 	b.mu.Lock()
@@ -303,6 +306,7 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 			b.sendError(client, msg.ID, -32603, "failed to encode prompt params")
 			return
 		}
+		_, managedSnap, usageUpdate, usageSubs = b.promoteSessionManagedLocked(key, sess, agent.cfg)
 		sess.activePrompts++
 		sess.activeTurn = true
 		sess.turnCancelled = false
@@ -328,6 +332,10 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 	b.mu.Unlock()
 
 	if startNow {
+		b.persistManagedSessions(managedSnap)
+		if usageUpdate != nil {
+			b.broadcastUsageUpdate(usageSubs, key, *usageUpdate)
+		}
 		b.broadcastPromptStarted(subs, key, item)
 		b.runServerPrompt(agent, nil, key, forward)
 		if len(msg.ID) > 0 {

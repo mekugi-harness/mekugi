@@ -61,6 +61,7 @@ type AgentConfig struct {
 type Config struct {
 	Agents              []AgentConfig `json:"agents"`
 	FigureDir           string        `json:"figureDir,omitempty"`
+	StateDir            string        `json:"stateDir,omitempty"`
 	FigureUpstreamURL   string        `json:"figureUpstreamUrl,omitempty"`
 	FigureUpstreamToken string        `json:"figureUpstreamToken,omitempty"`
 	EnvironmentFactsBin string        `json:"-"`
@@ -186,14 +187,9 @@ func ResolveContextWindow() (tokens int64, percent float64) {
 }
 
 func ensureEmbeddedMekugiAgentDir() (string, error) {
-	base := os.Getenv("XDG_STATE_HOME")
+	base := defaultMekugiStateBase()
 	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			base = os.TempDir()
-		} else {
-			base = filepath.Join(home, ".local", "state")
-		}
+		base = os.TempDir()
 	}
 	root := filepath.Join(base, "mekugi", "acp-agent")
 	agentsDir := filepath.Join(root, ".agents", "agents")
@@ -209,19 +205,35 @@ func ensureEmbeddedMekugiAgentDir() (string, error) {
 	return root, nil
 }
 
+func defaultMekugiStateBase() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return base
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state")
+}
+
 // DefaultFigureDir returns the default local figure directory for ACP sessions.
 func DefaultFigureDir() string {
 	return defaultFigureDir()
 }
 
 func defaultFigureDir() string {
-	base := os.Getenv("XDG_STATE_HOME")
+	base := defaultMekugiStateBase()
 	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return ""
-		}
-		base = filepath.Join(home, ".local", "state")
+		return ""
 	}
 	return filepath.Join(base, "mekugi", "acp-figures")
+}
+
+// DefaultStateDir returns the default persistent state directory for acpbridge metadata.
+func DefaultStateDir() string {
+	base := defaultMekugiStateBase()
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "mekugi", "acp-bridge")
 }

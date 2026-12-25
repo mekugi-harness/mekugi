@@ -152,6 +152,9 @@ func buildACPBridge(configPath string, enableAgy bool, explicitAgy bool, mcpURL,
 	if figureDir != "" {
 		cfg.FigureDir = figureDir
 	}
+	if cfg.StateDir == "" {
+		cfg.StateDir = acpbridge.DefaultStateDir()
+	}
 	if enableAgy {
 		hasConfiguredAgy := slices.ContainsFunc(cfg.Agents, func(a acpbridge.AgentConfig) bool { return a.ID == "agy" })
 		cwd, _ := os.Getwd()
