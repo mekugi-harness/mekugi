@@ -1048,12 +1048,12 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		// Run external enrichment (Code Mode receipts via HTTP or agy settings.json)
 		// outside b.mu so slow I/O never stalls other sessions or clients.
 		if sideEffect != nil {
-			var receiptOps jsontext.Value
+			var receipt codeModeReceipt
 			var reconciledOpts jsontext.Value
 			var reconciledFlags []string
 			if sideEffect.receiptCode != "" && sideEffect.receiptOutput != "" {
-				if ops, found := b.fetchCodeModeReceipt(b.ctx, sideEffect.receiptCode, sideEffect.receiptOutput); found {
-					receiptOps = ops
+				if rec, found := b.fetchCodeModeReceipt(b.ctx, sideEffect.receiptCode, sideEffect.receiptOutput); found {
+					receipt = rec
 				}
 			}
 			if len(sideEffect.reconcileConfigOpts) > 0 {
@@ -1068,13 +1068,19 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 				reconciledOpts = opts
 				reconciledFlags = flags
 			}
-			if len(receiptOps) > 0 || len(reconciledOpts) > 0 || len(reconciledFlags) > 0 {
+			if !receipt.empty() || len(reconciledOpts) > 0 || len(reconciledFlags) > 0 {
 				b.mu.Lock()
 				if curSess, ok := b.sessions[key]; ok {
-					if len(receiptOps) > 0 {
-						curSess.attachReceiptOpsLocked(sideEffect.receiptToolCallID, receiptOps)
-						if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "mekugiOps", receiptOps); ok {
-							enrichedUpdate = enriched
+					if !receipt.empty() {
+						curSess.attachReceiptLocked(sideEffect.receiptToolCallID, receipt)
+						if len(receipt.Items) > 0 {
+							if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "mekugiItems", receipt.Items); ok {
+								enrichedUpdate = enriched
+							}
+						} else if len(receipt.Ops) > 0 {
+							if enriched, ok := injectFieldIntoJSONObject(paramMap["update"], "mekugiOps", receipt.Ops); ok {
+								enrichedUpdate = enriched
+							}
 						}
 					}
 					if len(reconciledOpts) > 0 {

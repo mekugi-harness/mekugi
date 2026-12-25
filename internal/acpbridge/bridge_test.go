@@ -1264,7 +1264,7 @@ func TestSessionSnapshotPaginationAndReceiptEnrichment(t *testing.T) {
 		}
 		if req.Code == sampleCode && req.Output == sampleOut {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"version":1,"ops":[{"kind":"read","path":"README.md"}]}`))
+			_, _ = w.Write([]byte(`{"version":2,"items":[{"type":"commandExecution","id":"cm-read-0","command":"fs.readFile README.md","cwd":"/tmp","processId":null,"source":"agent","status":"completed","commandActions":[{"type":"read","command":"fs.readFile README.md","name":"README.md","path":"README.md"}],"aggregatedOutput":null,"exitCode":0,"durationMs":null}]}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -1311,8 +1311,8 @@ func TestSessionSnapshotPaginationAndReceiptEnrichment(t *testing.T) {
 			snap.TotalItems, snap.StartIndex, snap.HasEarlier, len(snap.Items))
 	}
 	last := snap.Items[len(snap.Items)-1]
-	if last.Kind != "tool" || !strings.Contains(string(last.MekugiOps), `"README.md"`) {
-		t.Fatalf("expected last item to have structured mekugiOps, got kind=%q ops=%s", last.Kind, last.MekugiOps)
+	if last.Kind != "tool" || !strings.Contains(string(last.MekugiItems), `"README.md"`) {
+		t.Fatalf("expected last item to have structured mekugiItems, got kind=%q items=%s", last.Kind, last.MekugiItems)
 	}
 	if snap.Usage == nil || snap.Usage.Used != 340500 || snap.Usage.Size != 1_000_000 {
 		t.Fatalf("usage = %+v, want {Used:340500 Size:1000000}", snap.Usage)

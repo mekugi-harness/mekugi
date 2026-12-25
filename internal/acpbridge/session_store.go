@@ -64,7 +64,8 @@ type sessionItem struct {
 	Content    jsontext.Value   `json:"content,omitzero"`
 	Locations  jsontext.Value   `json:"locations,omitzero"`
 	Meta       jsontext.Value   `json:"meta,omitzero"`
-	MekugiOps  jsontext.Value   `json:"mekugiOps,omitzero"`
+	MekugiItems jsontext.Value   `json:"mekugiItems,omitzero"`
+	MekugiOps   jsontext.Value   `json:"mekugiOps,omitzero"`
 }
 
 type sessionSnapshotResult struct {
@@ -307,7 +308,7 @@ func (s *sessionState) applyUpdateLocked(
 			it.Meta = bytes.Clone(u.Meta)
 		}
 		shouldRefreshRuntime := isRuntimeRelevantTool(it.Name, it.Title)
-		if len(it.MekugiOps) == 0 && canFetchReceipts {
+		if len(it.MekugiItems) == 0 && len(it.MekugiOps) == 0 && canFetchReceipts {
 			if code, ok := extractCodeModeExecCode(it.Name, it.RawInput); ok {
 				if outText := extractToolOutputText(it.RawOutput, it.Content); outText != "" {
 					return nil, &updateSideEffect{
@@ -389,18 +390,26 @@ func (s *sessionState) applyUpdateLocked(
 	return nil, nil
 }
 
-func (s *sessionState) attachReceiptOpsLocked(toolCallID string, ops jsontext.Value) {
-	if toolCallID == "" || len(ops) == 0 {
+func (s *sessionState) attachReceiptLocked(toolCallID string, rec codeModeReceipt) {
+	if toolCallID == "" || rec.empty() {
 		return
+	}
+	apply := func(it *sessionItem) {
+		if len(rec.Items) > 0 {
+			it.MekugiItems = bytes.Clone(rec.Items)
+		}
+		if len(rec.Ops) > 0 {
+			it.MekugiOps = bytes.Clone(rec.Ops)
+		}
 	}
 	if s.loading && s.staging != nil {
 		if idx, ok := s.staging.toolIndex[toolCallID]; ok && idx >= 0 && idx < len(s.staging.items) {
-			s.staging.items[idx].MekugiOps = bytes.Clone(ops)
+			apply(&s.staging.items[idx])
 		}
 		return
 	}
 	if idx, ok := s.toolIndex[toolCallID]; ok && idx >= 0 && idx < len(s.items) {
-		s.items[idx].MekugiOps = bytes.Clone(ops)
+		apply(&s.items[idx])
 	}
 }
 

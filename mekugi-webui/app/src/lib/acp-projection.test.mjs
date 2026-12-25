@@ -1358,3 +1358,135 @@ test("projectCodeModeReceiptOps maps add to Create, suppresses read-before-edit,
   assert.equal(separated.values?.[1]?.label, "+2 −0");
   assert.equal(separated.values?.[3]?.label, "+3 −1");
 });
+
+test("projectAcpTranscript projects native mekugiItems through stream itemToEntry and native joinsEdit/mergeEdits", async () => {
+  const { joinsEdit, mergeEdits } = await import("./kinds.ts");
+  const items = snapshotItemsToProjectedItems([
+    { kind: "user", id: "u-0", text: "Edit and inspect" },
+    {
+      kind: "tool",
+      id: "tool:tc-native",
+      toolCallId: "tc-native",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// dynamic" },
+      },
+      rawOutput: "Wall time: 0.02s\nScript completed",
+      mekugiItems: [
+        {
+          type: "fileChange",
+          id: "cm-edit-0",
+          status: "completed",
+          changes: [
+            {
+              path: "internal/acpbridge/managed_sessions.go",
+              kind: { type: "add" },
+              diff: "@@ -0,0 +1,2 @@\n+package acpbridge\n+type S struct{}\n",
+            },
+          ],
+        },
+        {
+          type: "fileChange",
+          id: "cm-edit-1",
+          status: "completed",
+          changes: [
+            {
+              path: "internal/acpbridge/config.go",
+              kind: { type: "update", move_path: null },
+              diff: "@@ -1,1 +1,2 @@\n+import\n",
+            },
+          ],
+        },
+        {
+          type: "fileChange",
+          id: "cm-edit-2",
+          status: "completed",
+          changes: [
+            {
+              path: "internal/acpbridge/config.go",
+              kind: { type: "update", move_path: null },
+              diff: "@@ -10,1 +11,2 @@\n-old\n+new1\n+new2\n",
+            },
+          ],
+        },
+        {
+          type: "commandExecution",
+          id: "cm-cmd-3",
+          command: "bash -lc 'rg needle src/'",
+          cwd: "/workspace",
+          processId: null,
+          source: "agent",
+          status: "completed",
+          commandActions: [
+            { type: "search", command: "rg needle src/", query: "needle", path: "src/" },
+          ],
+          aggregatedOutput: null,
+          exitCode: 1,
+          durationMs: null,
+        },
+        {
+          type: "functionCallOutput",
+          id: "code-mode-figure:fig_native12345678",
+          name: "figure",
+          namespace: "functions",
+          output: '{"version":1,"type":"metrics","title":"Metrics","items":[]}',
+        },
+        {
+          type: "functionCallOutput",
+          id: "code-mode-figure:fig_embedded123456",
+          name: "figure",
+          namespace: "functions",
+          output: '{"version":1,"type":"metrics","title":"Dup","items":[]}',
+        },
+        {
+          type: "functionCallOutput",
+          id: "code-mode-error:6",
+          name: "exec",
+          namespace: "functions",
+          output: "Error: boom",
+        },
+      ],
+    },
+    {
+      kind: "assistant",
+      id: "a-1",
+      text: "Here is the figure:\n\n[Figure: Dup](mekugi:figure/fig_embedded123456)",
+    },
+  ]);
+
+  const proj = { ...createAcpProjectionState(), items, seq: items.length };
+  const figs = new Map([
+    [
+      "fig_embedded123456",
+      { status: "ready", raw: '{"version":1,"type":"metrics","title":"Dup","items":[]}' },
+    ],
+  ]);
+  const res = projectAcpTranscript(proj, figs, undefined, "sess-1");
+
+  const editEntries = res.entries.filter((e) => e.itemId?.startsWith("tc-native:cm-edit-"));
+  assert.equal(editEntries.length, 3);
+  assert.equal(editEntries[0].values?.[0]?.verb, "Create");
+  assert.equal(editEntries[0].values?.[0]?.label, "+2 −0");
+  assert.equal(editEntries[0].content, undefined);
+  assert.equal(joinsEdit(editEntries[1], editEntries[2]), true);
+  const merged = mergeEdits([editEntries[1], editEntries[2]]);
+  assert.equal(merged.values?.[0]?.verb, "Edit");
+  assert.equal(merged.values?.[0]?.label, "+3 −1 · ×2");
+
+  const searchEntry = res.entries.find((e) => e.itemId === "tc-native:cm-cmd-3");
+  assert.ok(searchEntry);
+  assert.equal(searchEntry.values?.[0]?.verb, "Search");
+
+  const figEntries = res.entries.filter((e) => e.kind === "figure");
+  // fig_native12345678 renders once inline; fig_embedded123456 is deduplicated so it only renders in assistant reply.
+  assert.equal(figEntries.length, 2);
+
+  const errEntry = res.entries.find((e) => e.itemId === "tc-native:code-mode-error:6");
+  assert.ok(errEntry);
+  assert.equal(errEntry.kind, "error");
+  assert.equal(errEntry.values?.[0]?.label, "exec script failed");
+});

@@ -232,24 +232,39 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
         .unwrap();
     assert_eq!(receipt_resp.status(), StatusCode::OK);
     let receipt_val: Value = receipt_resp.json().await.unwrap();
-    assert_eq!(receipt_val["version"], 1);
-    let ops = receipt_val["ops"].as_array().unwrap();
+    assert_eq!(receipt_val["version"], 2);
+    let items = receipt_val["items"].as_array().unwrap();
+    // hello.txt was edited in the same cell, so its read-before-edit is suppressed.
     assert!(
-        ops.iter()
-            .any(|op| op["kind"] == "read" && op["path"] == "hello.txt")
+        !items.iter().any(|it| it["type"] == "commandExecution"
+            && it["command"]
+                .as_str()
+                .is_some_and(|cmd| cmd.starts_with("fs.readFile") && cmd.contains("hello.txt"))),
+        "mutated file read should be suppressed: {items:?}"
     );
     assert!(
-        ops.iter()
-            .any(|op| op["kind"] == "edit" && op["path"] == "hello.txt")
-    );
-    assert!(ops.iter().any(|op| op["kind"] == "run"));
-    assert!(
-        ops.iter()
-            .any(|op| op["kind"] == "image" && op["path"] == "dot.png")
+        items.iter().any(|it| it["type"] == "fileChange"
+            && it["changes"]
+                .as_array()
+                .is_some_and(|cs| cs.iter().any(|c| c["path"] == "hello.txt"))),
+        "expected fileChange for hello.txt: {items:?}"
     );
     assert!(
-        ops.iter()
-            .any(|op| op["kind"] == "figure" && op["id"] == fig_id)
+        items.iter().any(|it| it["type"] == "commandExecution"),
+        "expected commandExecution: {items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|it| it["type"] == "imageView" && it["path"] == "dot.png"),
+        "expected imageView for dot.png: {items:?}"
+    );
+    let expected_fig_item_id = format!("code-mode-figure:{fig_id}");
+    assert!(
+        items.iter().any(|it| it["type"] == "functionCallOutput"
+            && it["id"] == expected_fig_item_id
+            && it["name"] == "figure"),
+        "expected figure functionCallOutput: {items:?}"
     );
 
     // request_user_input_async allocates session-unique IDs and validates preview_figure.
@@ -410,16 +425,21 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
 }
 
 #[test]
-fn receipts_record_fs_diff_run_image_and_save_by_content_key() {
-    use super::receipts::CodeModeOp;
+fn receipts_emit_native_thread_items_suppress_mutated_reads_and_save_by_key() {
     use super::receipts::CodeModeReceipt;
     use super::receipts::ReceiptRecorder;
+    use super::receipts::load_receipt;
     use super::receipts::receipt_key;
     use super::receipts::record_exec_command;
     use super::receipts::record_fs_op;
     use super::receipts::record_view_image;
     use super::receipts::save_receipt;
     use super::receipts::snapshot_before_fs_op;
+    use codex_app_server_protocol::CommandAction;
+    use codex_app_server_protocol::CommandExecutionStatus;
+    use codex_app_server_protocol::PatchChangeKind;
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::models::FunctionCallOutputBody;
 
     let tmp = TempDir::new().unwrap();
     let ws = tmp.path().join("ws");
@@ -428,9 +448,23 @@ fn receipts_record_fs_diff_run_image_and_save_by_content_key() {
     std::fs::write(ws.join("hello.txt"), "line1\nold\nline3\n").unwrap();
 
     let rec = ReceiptRecorder::new();
+    // Standalone read (not mutated) is preserved and deduplicated.
     record_fs_op(
         &rec,
-        &json!({ "op": "readFile", "path": "hello.txt" }),
+        &json!({ "op": "readFile", "path": "notes.txt" }),
+        &json!({ "value": "notes" }),
+        None,
+    );
+    record_fs_op(
+        &rec,
+        &json!({ "op": "readFile", "path": "./notes.txt" }),
+        &json!({ "value": "notes" }),
+        None,
+    );
+    // Read-before-edit (e.g. utils.replaceFile) on hello.txt is suppressed.
+    record_fs_op(
+        &rec,
+        &json!({ "op": "readFile", "path": "./hello.txt" }),
         &json!({ "value": "line1\nold\nline3\n" }),
         None,
     );
@@ -441,56 +475,139 @@ fn receipts_record_fs_diff_run_image_and_save_by_content_key() {
     });
     let before = snapshot_before_fs_op(&write_args, &ws);
     record_fs_op(&rec, &write_args, &json!({ "value": null }), before);
+
+    // New file write emits PatchChangeKind::Add.
+    let create_args = json!({
+        "op": "writeFile",
+        "path": "created.txt",
+        "data": "a\nb\n",
+    });
+    let before_create = snapshot_before_fs_op(&create_args, &ws);
+    record_fs_op(&rec, &create_args, &json!({ "value": null }), before_create);
+
+    // Search command uses codex-shell-command parse_command + exit-1 no-match handling.
     record_exec_command(
         &rec,
-        &json!({ "cmd": "echo ok" }),
-        &json!({ "exit_code": 0, "output": "ok\n" }),
+        &json!({ "cmd": "rg needle src/" }),
+        &json!({ "exit_code": 1, "output": "" }),
     );
     record_view_image(&rec, &json!({ "path": "shot.png" }));
-    rec.push(CodeModeOp::Figure {
-        id: "fig_deadbeef12345678".to_string(),
-        title: "Metrics".to_string(),
-    });
+    rec.record_figure(
+        "fig_deadbeef12345678".to_string(),
+        r#"{"version":1,"type":"metrics","title":"Metrics","items":[]}"#.to_string(),
+    );
 
-    let code = "fs.readFile('hello.txt');";
-    let output = "Wall time: 0.0100 seconds\nScript completed";
-    let key = save_receipt(&fig_dir, code, output, rec.take_ops()).unwrap();
+    let items = rec.build_items(&ws, Some("Error: boom"));
+    let code = "fs.readFile('notes.txt');";
+    let output = "Wall time: 0.0100 seconds\nScript failed:\nError: boom";
+    let key = save_receipt(&fig_dir, code, output, items).unwrap();
     assert_eq!(key, receipt_key(code, output));
 
-    let raw =
-        std::fs::read_to_string(fig_dir.join("receipts").join(format!("{key}.json"))).unwrap();
+    let raw = load_receipt(&fig_dir, code, output).expect("receipt should load");
     let saved: CodeModeReceipt = serde_json::from_str(&raw).unwrap();
-    assert_eq!(saved.version, 1);
-    assert_eq!(saved.ops.len(), 5);
-    assert!(matches!(&saved.ops[0], CodeModeOp::Read { path } if path == "hello.txt"));
-    match &saved.ops[1] {
-        CodeModeOp::Edit {
-            path,
-            op,
-            diff,
-            added,
-            removed,
+    assert_eq!(saved.version, 2);
+    assert_eq!(saved.items.len(), 7);
+
+    // 0: standalone deduplicated Read CommandExecution for notes.txt only
+    match &saved.items[0] {
+        ThreadItemPayload::CommandExecution {
+            command_actions,
+            status,
             ..
         } => {
-            assert_eq!(path, "hello.txt");
-            assert_eq!(op, "update");
-            assert_eq!(*added, 1);
-            assert_eq!(*removed, 1);
-            let d = diff.as_deref().unwrap();
-            assert!(d.contains("-old\n+new\n"), "diff={d}");
+            assert_eq!(*status, CommandExecutionStatus::Completed);
+            assert_eq!(command_actions.len(), 1);
+            assert!(matches!(
+                &command_actions[0],
+                CommandAction::Read { name, .. } if name == "notes.txt"
+            ));
         }
-        other => panic!("expected Edit op, got {other:?}"),
+        other => panic!("expected Read CommandExecution, got {other:?}"),
     }
-    assert!(matches!(
-        &saved.ops[2],
-        CodeModeOp::Run {
-            command,
-            exit_code: Some(0),
+
+    // 1: Update FileChange on hello.txt
+    match &saved.items[1] {
+        ThreadItemPayload::FileChange { changes, .. } => {
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].path, "hello.txt");
+            assert_eq!(changes[0].kind, PatchChangeKind::Update { move_path: None });
+            assert!(
+                changes[0].diff.contains("-old\n+new\n"),
+                "diff={}",
+                changes[0].diff
+            );
+        }
+        other => panic!("expected Update FileChange, got {other:?}"),
+    }
+
+    // 2: Add FileChange on created.txt
+    match &saved.items[2] {
+        ThreadItemPayload::FileChange { changes, .. } => {
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].path, "created.txt");
+            assert_eq!(changes[0].kind, PatchChangeKind::Add);
+            assert!(
+                changes[0].diff.contains("+a\n+b\n"),
+                "diff={}",
+                changes[0].diff
+            );
+        }
+        other => panic!("expected Add FileChange, got {other:?}"),
+    }
+
+    // 3: rg no-match (exit 1) parsed as Search + Completed
+    match &saved.items[3] {
+        ThreadItemPayload::CommandExecution {
+            command_actions,
+            status,
+            exit_code,
             ..
-        } if command == "echo ok"
+        } => {
+            assert_eq!(*status, CommandExecutionStatus::Completed);
+            assert_eq!(*exit_code, Some(1));
+            assert!(matches!(
+                command_actions.first(),
+                Some(CommandAction::Search { query: Some(q), .. }) if q == "needle"
+            ));
+        }
+        other => panic!("expected Search CommandExecution, got {other:?}"),
+    }
+
+    // 4: ImageView
+    assert!(matches!(
+        &saved.items[4],
+        ThreadItemPayload::ImageView { path, .. } if path.as_str() == "shot.png"
     ));
-    assert!(matches!(&saved.ops[3], CodeModeOp::Image { path } if path == "shot.png"));
-    assert!(matches!(&saved.ops[4], CodeModeOp::Figure { id, .. } if id == "fig_deadbeef12345678"));
+
+    // 5: Figure FunctionCallOutput
+    assert!(matches!(
+        &saved.items[5],
+        ThreadItemPayload::FunctionCallOutput {
+            id,
+            name,
+            namespace: Some(ns),
+            output: FunctionCallOutputBody::Text(body),
+            ..
+        } if id == "code-mode-figure:fig_deadbeef12345678"
+            && name == "figure"
+            && ns == "functions"
+            && body.contains("Metrics")
+    ));
+
+    // 6: Script error FunctionCallOutput
+    assert!(matches!(
+        &saved.items[6],
+        ThreadItemPayload::FunctionCallOutput {
+            id,
+            name,
+            namespace: Some(ns),
+            output: FunctionCallOutputBody::Text(body),
+            ..
+        } if id.starts_with("code-mode-error:")
+            && name == "exec"
+            && ns == "functions"
+            && body == "Error: boom"
+    ));
 }
 
 #[tokio::test]

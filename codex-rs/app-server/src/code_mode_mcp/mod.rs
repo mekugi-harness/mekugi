@@ -74,7 +74,6 @@ use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
 use crate::code_mode_mcp::fs_ops::execute_fs_op;
 use crate::code_mode_mcp::pty::PtyManager;
-use crate::code_mode_mcp::receipts::CodeModeOp;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
 use crate::code_mode_mcp::receipts::record_exec_command;
@@ -897,7 +896,7 @@ async fn handle_exec_tool(
     let cm_session = ensure_code_mode_session(state, session).await?;
     let recorder = Arc::new(ReceiptRecorder::new());
     let delegate: Arc<dyn CodeModeSessionDelegate> = Arc::new(McpSessionDelegate {
-        workdir: cell_workdir,
+        workdir: cell_workdir.clone(),
         pty: Arc::clone(&session.pty),
         recorder: Arc::clone(&recorder),
     });
@@ -930,7 +929,7 @@ async fn handle_exec_tool(
         &state.figure_dir,
         response,
         elapsed,
-        Some((raw_code, &recorder)),
+        Some((raw_code, &cell_workdir, &recorder)),
     )
     .await)
 }
@@ -1008,10 +1007,10 @@ async fn format_runtime_response(
     figure_dir: &std::path::Path,
     response: RuntimeResponse,
     elapsed: Duration,
-    receipt_ctx: Option<(&str, &ReceiptRecorder)>,
+    receipt_ctx: Option<(&str, &std::path::Path, &ReceiptRecorder)>,
 ) -> (Vec<Value>, bool) {
     let wall_secs = elapsed.as_secs_f64();
-    let (header, items, failed) = match response {
+    let (header, items, failed, script_error) = match response {
         RuntimeResponse::Yielded {
             cell_id,
             content_items,
@@ -1020,6 +1019,7 @@ async fn format_runtime_response(
             format!("Wall time: {wall_secs:.4} seconds\nScript running with cell ID {cell_id}"),
             content_items,
             false,
+            None,
         ),
         RuntimeResponse::Terminated {
             cell_id,
@@ -1029,6 +1029,7 @@ async fn format_runtime_response(
             format!("Wall time: {wall_secs:.4} seconds\nScript terminated (cell ID {cell_id})"),
             content_items,
             false,
+            None,
         ),
         RuntimeResponse::Result {
             content_items,
@@ -1039,11 +1040,13 @@ async fn format_runtime_response(
                 format!("Wall time: {wall_secs:.4} seconds\nScript failed:\n{err}"),
                 content_items,
                 true,
+                Some(err),
             ),
             None => (
                 format!("Wall time: {wall_secs:.4} seconds\nScript completed"),
                 content_items,
                 false,
+                None,
             ),
         },
     };
@@ -1085,7 +1088,7 @@ async fn format_runtime_response(
         let saved = tokio::task::spawn_blocking(move || {
             figure_jsons
                 .into_iter()
-                .map(|raw| save_figure(&dir, &raw))
+                .map(|raw| save_figure(&dir, &raw).map(|fig| (fig, raw)))
                 .collect::<Vec<_>>()
         })
         .await
@@ -1093,12 +1096,9 @@ async fn format_runtime_response(
 
         for result in saved {
             match result {
-                Ok(fig) => {
-                    if let Some((_, recorder)) = receipt_ctx {
-                        recorder.push(CodeModeOp::Figure {
-                            id: fig.id.clone(),
-                            title: fig.title.clone(),
-                        });
+                Ok((fig, raw_json)) => {
+                    if let Some((_, _, recorder)) = receipt_ctx {
+                        recorder.record_figure(fig.id.clone(), raw_json);
                     }
                     figure_lines.push(fig.receipt_line());
                 }
@@ -1121,14 +1121,14 @@ async fn format_runtime_response(
             out.push_str(&figure_lines.join("\n"));
         }
     }
-    if let Some((raw_code, recorder)) = receipt_ctx {
-        let ops = recorder.take_ops();
-        if !ops.is_empty() {
+    if let Some((raw_code, cell_workdir, recorder)) = receipt_ctx {
+        let receipt_items = recorder.build_items(cell_workdir, script_error.as_deref());
+        if !receipt_items.is_empty() {
             let dir = figure_dir.to_path_buf();
             let code_owned = raw_code.to_string();
             let out_owned = out.clone();
             let save_res = tokio::task::spawn_blocking(move || {
-                save_receipt(&dir, &code_owned, &out_owned, ops)
+                save_receipt(&dir, &code_owned, &out_owned, receipt_items)
             })
             .await;
             if let Ok(Err(err)) = save_res {

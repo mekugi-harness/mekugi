@@ -119,6 +119,8 @@ export interface AcpSessionNewResult {
   runtimeFlags?: string[];
 }
 
+import type { ThreadItem } from "./protocol";
+
 export type AcpCodeModeOp =
   | { kind: "read"; path: string }
   | {
@@ -149,6 +151,7 @@ export interface AcpSnapshotItem {
   content?: AcpToolContent[];
   locations?: AcpToolLocation[];
   meta?: Record<string, unknown>;
+  mekugiItems?: ThreadItem[];
   mekugiOps?: AcpCodeModeOp[];
 }
 
@@ -282,6 +285,7 @@ export interface AcpSessionUpdate {
   currentModeId?: string;
   configOptions?: AcpConfigOption[];
   updatedAt?: string | number;
+  mekugiItems?: ThreadItem[];
   mekugiOps?: AcpCodeModeOp[];
   [key: string]: unknown;
 }

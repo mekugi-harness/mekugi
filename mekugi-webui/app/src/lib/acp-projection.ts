@@ -42,8 +42,10 @@ import type {
   QuestionOption,
   QuestionReplyAnchorItem,
   QuestionSummary,
+  ThreadItem,
   Value,
 } from "./protocol";
+import { itemToEntry } from "./stream.svelte";
 
 export { acpCatalogToModels, createAcpProjectionState, type AcpCatalogView };
 export type { AcpCodeModeCell, AcpEmittedFigure, AcpMcpMeta };
@@ -93,6 +95,7 @@ export type AcpProjectedItem =
       title: string;
       toolKind?: string;
       status: AcpToolStatus;
+      mekugiItems?: ThreadItem[];
       mekugiOps?: AcpCodeModeOp[];
       codeMode?: AcpCodeModeCell;
       mcp?: AcpMcpMeta;
@@ -697,18 +700,24 @@ export function snapshotItemsToProjectedItems(
         const rawText =
           item.rawOutput !== undefined ? extractOutputFromRaw(item.rawOutput).text : undefined;
         const outputText = extracted.text ?? rawText;
+        const mekugiItems =
+          Array.isArray(item.mekugiItems) && item.mekugiItems.length ? item.mekugiItems : undefined;
         const mekugiOps =
-          Array.isArray(item.mekugiOps) && item.mekugiOps.length ? item.mekugiOps : undefined;
-        const codeMode = mekugiOps
-          ? undefined
-          : detectCodeModeCell(
-              title,
-              toolKind,
-              item.rawInput,
-              item.rawOutput,
-              extracted.text ?? outputText,
-            );
-        const mcp = mekugiOps || codeMode ? undefined : detectMcpMeta(title, item.rawInput);
+          !mekugiItems && Array.isArray(item.mekugiOps) && item.mekugiOps.length
+            ? item.mekugiOps
+            : undefined;
+        const codeMode =
+          mekugiItems || mekugiOps
+            ? undefined
+            : detectCodeModeCell(
+                title,
+                toolKind,
+                item.rawInput,
+                item.rawOutput,
+                extracted.text ?? outputText,
+              );
+        const mcp =
+          mekugiItems || mekugiOps || codeMode ? undefined : detectMcpMeta(title, item.rawInput);
         out.push({
           kind: "tool_call",
           id: item.id,
@@ -716,6 +725,7 @@ export function snapshotItemsToProjectedItems(
           title,
           toolKind,
           status,
+          mekugiItems,
           mekugiOps,
           codeMode,
           mcp,
@@ -1134,21 +1144,30 @@ export function applyAcpSessionUpdate(
       const locations = Array.isArray(update.locations)
         ? update.locations
         : (existing?.locations ?? []);
+      const mekugiItems =
+        Array.isArray(update.mekugiItems) && update.mekugiItems.length
+          ? update.mekugiItems
+          : existing?.mekugiItems;
       const mekugiOps =
-        Array.isArray(update.mekugiOps) && update.mekugiOps.length
+        !mekugiItems && Array.isArray(update.mekugiOps) && update.mekugiOps.length
           ? update.mekugiOps
-          : existing?.mekugiOps;
-      const codeMode = mekugiOps
-        ? undefined
-        : detectCodeModeCell(
-            title,
-            toolKind,
-            rawInput,
-            rawOutput,
-            extracted.text ?? existing?.outputText,
-          );
+          : !mekugiItems
+            ? existing?.mekugiOps
+            : undefined;
+      const codeMode =
+        mekugiItems || mekugiOps
+          ? undefined
+          : detectCodeModeCell(
+              title,
+              toolKind,
+              rawInput,
+              rawOutput,
+              extracted.text ?? existing?.outputText,
+            );
       const mcp =
-        mekugiOps || codeMode ? undefined : (detectMcpMeta(title, rawInput) ?? existing?.mcp);
+        mekugiItems || mekugiOps || codeMode
+          ? undefined
+          : (detectMcpMeta(title, rawInput) ?? existing?.mcp);
 
       if (existing) {
         const next = state.items.slice();
@@ -1162,6 +1181,7 @@ export function applyAcpSessionUpdate(
           outputText,
           diffs,
           locations,
+          mekugiItems,
           mekugiOps,
           codeMode,
           mcp,
@@ -1188,6 +1208,7 @@ export function applyAcpSessionUpdate(
             outputText,
             diffs,
             locations,
+            mekugiItems,
             mekugiOps,
             codeMode,
             mcp,
@@ -1789,6 +1810,58 @@ export function projectAcpTranscript(
             continue;
           }
         }
+      }
+
+      if (item.mekugiItems?.length) {
+        for (let tiIdx = 0; tiIdx < item.mekugiItems.length; tiIdx++) {
+          const ti = item.mekugiItems[tiIdx];
+          if (
+            ti.type === "functionCallOutput" &&
+            ti.namespace === "functions" &&
+            ti.name === "figure" &&
+            ti.id.startsWith("code-mode-figure:")
+          ) {
+            const figId = ti.id.slice("code-mode-figure:".length);
+            if (embeddedFigureIds.has(figId)) continue;
+            embeddedFigureIds.add(figId);
+          }
+          const projected = itemToEntry(ti, seq, seq, turnId);
+          if (!projected) continue;
+          seq++;
+          entries.push({
+            ...projected,
+            agent: undefined,
+            content: undefined,
+            itemId: `${item.toolCallId}:${ti.id || tiIdx}`,
+          });
+        }
+        continue;
+      }
+
+      if (item.mekugiItems?.length) {
+        for (let tiIdx = 0; tiIdx < item.mekugiItems.length; tiIdx++) {
+          const ti = item.mekugiItems[tiIdx];
+          if (
+            ti.type === "functionCallOutput" &&
+            ti.namespace === "functions" &&
+            ti.name === "figure" &&
+            ti.id.startsWith("code-mode-figure:")
+          ) {
+            const figId = ti.id.slice("code-mode-figure:".length);
+            if (embeddedFigureIds.has(figId)) continue;
+            embeddedFigureIds.add(figId);
+          }
+          const projected = itemToEntry(ti, seq, seq, turnId);
+          if (!projected) continue;
+          seq++;
+          entries.push({
+            ...projected,
+            agent: undefined,
+            content: undefined,
+            itemId: `${item.toolCallId}:${ti.id || tiIdx}`,
+          });
+        }
+        continue;
       }
 
       if (item.mekugiOps?.length) {

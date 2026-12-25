@@ -14,7 +14,17 @@ const maxReceiptFileBytes = 2 << 20
 
 type storedCodeModeReceipt struct {
 	Version int            `json:"version"`
-	Ops     jsontext.Value `json:"ops"`
+	Items   jsontext.Value `json:"items,omitzero"`
+	Ops     jsontext.Value `json:"ops,omitzero"`
+}
+
+type codeModeReceipt struct {
+	Items jsontext.Value
+	Ops   jsontext.Value
+}
+
+func (r codeModeReceipt) empty() bool {
+	return len(r.Items) == 0 && len(r.Ops) == 0
 }
 
 type receiptLookupRequest struct {
@@ -23,25 +33,26 @@ type receiptLookupRequest struct {
 }
 
 // fetchCodeModeReceipt asks `mekugi-app-server --code-mode-mcp` for the
-// structured ops array persisted for a completed `exec` call.
-func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput string) (jsontext.Value, bool) {
+// structured receipt persisted for a completed `exec` call. Supports v2 native
+// Codex ThreadItem arrays as well as legacy v1 ops arrays.
+func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput string) (codeModeReceipt, bool) {
 	base := b.codeModeMCPBaseURL()
 	if base == "" || rawCode == "" || rawOutput == "" {
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	payload, err := json.Marshal(&receiptLookupRequest{
 		Code:   rawCode,
 		Output: rawOutput,
 	})
 	if err != nil {
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	ctx, cancel := context.WithTimeout(parent, figureUpstreamTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/receipts/lookup", bytes.NewReader(payload))
 	if err != nil {
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if b.figureUpstreamToken != "" {
@@ -49,23 +60,29 @@ func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReceiptFileBytes+1))
 	if err != nil || len(data) == 0 || len(data) > maxReceiptFileBytes {
-		return nil, false
+		return codeModeReceipt{}, false
 	}
 	var rec storedCodeModeReceipt
-	if err := json.Unmarshal(data, &rec); err != nil || rec.Version != 1 || len(rec.Ops) == 0 || rec.Ops.Kind() != '[' {
-		return nil, false
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return codeModeReceipt{}, false
 	}
-	return rec.Ops, true
+	if rec.Version == 2 && len(rec.Items) > 0 && rec.Items.Kind() == '[' {
+		return codeModeReceipt{Items: rec.Items}, true
+	}
+	if rec.Version == 1 && len(rec.Ops) > 0 && rec.Ops.Kind() == '[' {
+		return codeModeReceipt{Ops: rec.Ops}, true
+	}
+	return codeModeReceipt{}, false
 }
 
 // extractCodeModeExecCode returns the raw JS code if rawInput represents a
