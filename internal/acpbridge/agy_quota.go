@@ -200,9 +200,15 @@ func (a *agentProcess) getQuota(ctx context.Context, forceRefresh bool) (*AgentQ
 			a.mu.Unlock()
 			return nil, true, fmt.Errorf("acp bridge is closed")
 		}
-		if !forceRefresh && a.quota != nil && time.Since(a.quotaFetchedAt) < agentQuotaCacheTTL {
+		if !forceRefresh && a.quota != nil {
 			snap := cloneQuotaSnapshot(a.quota)
+			shouldRefresh := time.Since(a.quotaFetchedAt) >= agentQuotaCacheTTL && a.quotaFetching == nil
 			a.mu.Unlock()
+			if shouldRefresh {
+				go func() {
+					_, _, _ = a.getQuota(a.bridge.ctx, true)
+				}()
+			}
 			return snap, true, nil
 		}
 		if a.quotaFetching != nil {

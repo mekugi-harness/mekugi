@@ -1198,13 +1198,16 @@ test("connecting a machine fetches initial rate limits without aborting itself a
     onOpen = open;
     return () => {};
   });
+  storageValues.clear();
   let rateLimitCalls = 0;
+  let rateLimitParams;
   let abortedDuringCall = false;
   const responseGate = Promise.withResolvers();
-  machine.request = async (method, _params, options) => {
+  machine.request = async (method, params, options) => {
     if (method === "thread/list") return { data: [], nextCursor: null };
     if (method === "account/rateLimits/read") {
       rateLimitCalls += 1;
+      rateLimitParams = params;
       const signal = options?.signal;
       if (signal?.aborted) {
         abortedDuringCall = true;
@@ -1252,14 +1255,25 @@ test("connecting a machine fetches initial rate limits without aborting itself a
       rateLimitsByLimitId: null,
     });
     await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(rateLimitParams, { excludeResetCreditDetails: true });
     assert.equal(machine.rateLimitsLoading, false);
     assert.equal(machine.rateLimits?.primary?.usedPercent, 20);
+
+    // Reloading a Machine with the same id immediately hydrates cached usage without skeleton.
+    const reloaded = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+    assert.equal(reloaded.rateLimits?.primary?.usedPercent, 20);
+    assert.equal(reloaded.rateLimitsLoading, false);
+    reloaded.authorize("new-token");
+    assert.equal(reloaded.rateLimits, undefined);
+    reloaded.close();
   } finally {
+    storageValues.clear();
     machine.close();
   }
 });
 
 test("unsupported account/rateLimits/read clears loading instead of leaving skeleton stuck", async (t) => {
+  storageValues.clear();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   let onState;
   let onOpen;
@@ -1296,6 +1310,7 @@ test("unsupported account/rateLimits/read clears loading instead of leaving skel
 });
 
 test("ACP quota fetch on connect and agent ready is not aborted by polling and clears loading", async (t) => {
+  storageValues.clear();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   let onState;
   let onOpen;
@@ -1390,6 +1405,7 @@ test("ACP quota fetch on connect and agent ready is not aborted by polling and c
 });
 
 test("unsupported ACP bridge/agent/usage clears loading instead of leaving skeleton stuck", async (t) => {
+  storageValues.clear();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   let onState;
   let onOpen;

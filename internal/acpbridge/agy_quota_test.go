@@ -1,7 +1,11 @@
 package acpbridge
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestParseAgyUsageJSON(t *testing.T) {
@@ -86,4 +90,70 @@ func TestParseAgyUsageJSON(t *testing.T) {
 	if g1.Windows[0].Label != "Weekly" || g1.Windows[0].UsedPercent != 100 {
 		t.Fatalf("group 1 window 0 = %+v, want Weekly 100%%", g1.Windows[0])
 	}
+}
+
+func TestGetQuotaStaleWhileRevalidateDoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	gateFile := filepath.Join(dir, "release")
+	scriptPath := filepath.Join(dir, "fake-agy.sh")
+	script := "#!/bin/sh\n" +
+		"while [ ! -f \"" + gateFile + "\" ]; do sleep 0.01; done\n" +
+		"printf '%s' '{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"id\":\"g-5h\",\"name\":\"Five Hour Limit Remaining\",\"window\":\"5h\",\"remaining_fraction\":0.4}]}]}}}'\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake agy script: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge := &Bridge{
+		ctx:     ctx,
+		cancel:  cancel,
+		clients: make(map[*wsClient]struct{}),
+	}
+	ap := newAgentProcess(bridge, AgentConfig{
+		ID:      "agy",
+		Label:   "Antigravity",
+		Kind:    "agy",
+		Command: scriptPath,
+	})
+	ap.quota = &AgentQuotaSnapshot{
+		AgentID: "agy",
+		Label:   "Antigravity",
+		Kind:    "agy",
+		Groups: []AgentQuotaGroup{{
+			ID:   "gemini-models",
+			Name: "Gemini Models",
+			Windows: []AgentQuotaWindow{{
+				Label:       "5h",
+				UsedPercent: 10,
+			}},
+		}},
+		UpdatedAt: 1000,
+	}
+	ap.quotaFetchedAt = time.Now().Add(-agentQuotaCacheTTL - time.Second)
+
+	snap, supported, err := ap.getQuota(ctx, false)
+	if err != nil || !supported || snap == nil {
+		t.Fatalf("getQuota(stale) = (%+v, %v, %v), want cached snapshot", snap, supported, err)
+	}
+	if snap.Groups[0].Windows[0].UsedPercent != 10 {
+		t.Fatalf("stale snapshot usedPercent = %v, want 10", snap.Groups[0].Windows[0].UsedPercent)
+	}
+
+	// Release the background refresh and wait for the cache to update.
+	if err := os.WriteFile(gateFile, []byte("go"), 0o644); err != nil {
+		t.Fatalf("write gate file: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		ap.mu.Lock()
+		got := ap.quota.Groups[0].Windows[0].UsedPercent
+		fetching := ap.quotaFetching != nil
+		ap.mu.Unlock()
+		if got == 60 && !fetching {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("background quota refresh did not update cached snapshot")
 }

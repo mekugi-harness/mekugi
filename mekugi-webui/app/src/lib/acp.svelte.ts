@@ -29,7 +29,13 @@ import type { AcpProjectionState, AcpUserImage } from "./acp-projection";
 import { hub, type Machine } from "./hub.svelte";
 import type { DeliveryState, Listed } from "./protocol";
 import { errorText, selectionHash, TransportError } from "./transport";
-import { RATE_LIMIT_POLL_INTERVAL_MS, type AcpMachineUsageSource } from "./usage";
+import {
+  clearCachedAcpUsage,
+  loadCachedAcpUsage,
+  RATE_LIMIT_POLL_INTERVAL_MS,
+  saveCachedAcpUsage,
+  type AcpMachineUsageSource,
+} from "./usage";
 import { select, selectAcp, view } from "./view.svelte";
 
 type AcpProjectionModule = typeof import("./acp-projection");
@@ -266,6 +272,9 @@ export class AcpMachineState {
   constructor(machine: Machine) {
     this.machine = machine;
     this.#connector = new AcpConnector(machine.endpoint, machine.saved().token);
+    for (const snap of loadCachedAcpUsage(machine.id)) {
+      this.agentUsage.set(snap.agentId, snap);
+    }
   }
 
   get token(): string {
@@ -382,10 +391,15 @@ export class AcpMachineState {
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      let updated = false;
       for (const snap of result?.agents ?? []) {
         if (snap?.agentId && snap.groups?.length) {
           this.agentUsage.set(snap.agentId, snap);
+          updated = true;
         }
+      }
+      if (updated) {
+        saveCachedAcpUsage(this.machine.id, [...this.agentUsage.values()]);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -408,6 +422,7 @@ export class AcpMachineState {
   authorize(token: string): void {
     this.#stopUsagePolling();
     this.agentUsage.clear();
+    clearCachedAcpUsage(this.machine.id);
     this.#usageUnsupported = false;
     this.#connector.authorize(token);
   }
@@ -684,6 +699,7 @@ export class AcpMachineState {
         if (snap?.agentId && snap.groups?.length) {
           this.agentUsage.set(snap.agentId, snap);
           this.agentUsageLoading = false;
+          saveCachedAcpUsage(this.machine.id, [...this.agentUsage.values()]);
         }
         break;
       }

@@ -219,3 +219,121 @@ export function buildSidebarUsageState(
   if (!providers.length && !loading) return undefined;
   return { providers, loading };
 }
+
+const USAGE_CACHE_PREFIX = "mekugi.usage.v1.";
+
+type CachedCodexUsage = {
+  rateLimits: RateLimitSnapshot;
+  updatedAt?: number;
+};
+
+function usageStorage(): Storage | undefined {
+  if (typeof localStorage === "undefined") return undefined;
+  return localStorage;
+}
+
+function codexCacheKey(machineId: string): string {
+  return `${USAGE_CACHE_PREFIX}codex.${machineId}`;
+}
+
+function acpCacheKey(machineId: string): string {
+  return `${USAGE_CACHE_PREFIX}acp.${machineId}`;
+}
+
+export function loadCachedCodexUsage(machineId: string): CachedCodexUsage | undefined {
+  const storage = usageStorage();
+  if (!storage || !machineId) return undefined;
+  try {
+    const raw = storage.getItem(codexCacheKey(machineId));
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<CachedCodexUsage> | null;
+    if (!parsed || !hasAnyWindow(parsed.rateLimits)) return undefined;
+    const updatedAt =
+      typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt)
+        ? parsed.updatedAt
+        : undefined;
+    return { rateLimits: parsed.rateLimits as RateLimitSnapshot, updatedAt };
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveCachedCodexUsage(
+  machineId: string,
+  rateLimits: RateLimitSnapshot,
+  updatedAt?: number,
+): void {
+  const storage = usageStorage();
+  if (!storage || !machineId || !hasAnyWindow(rateLimits)) return;
+  try {
+    const payload: CachedCodexUsage = { rateLimits, ...(updatedAt != null ? { updatedAt } : {}) };
+    storage.setItem(codexCacheKey(machineId), JSON.stringify(payload));
+  } catch {
+    // Ignore browser storage quota or privacy-mode errors.
+  }
+}
+
+export function clearCachedCodexUsage(machineId: string): void {
+  const storage = usageStorage();
+  if (!storage || !machineId) return;
+  try {
+    storage.removeItem(codexCacheKey(machineId));
+  } catch {
+    // Ignore browser storage errors.
+  }
+}
+
+export function loadCachedAcpUsage(machineId: string): AcpAgentQuotaSnapshot[] {
+  const storage = usageStorage();
+  if (!storage || !machineId) return [];
+  try {
+    const raw = storage.getItem(acpCacheKey(machineId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (snap): snap is AcpAgentQuotaSnapshot =>
+        Boolean(snap) &&
+        typeof snap === "object" &&
+        typeof snap.agentId === "string" &&
+        snap.agentId.length > 0 &&
+        Array.isArray(snap.groups) &&
+        snap.groups.length > 0,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedAcpUsage(
+  machineId: string,
+  agents: readonly AcpAgentQuotaSnapshot[],
+): void {
+  const storage = usageStorage();
+  if (!storage || !machineId) return;
+  try {
+    const valid = agents.filter((snap) => snap?.agentId && snap.groups?.length);
+    if (!valid.length) {
+      storage.removeItem(acpCacheKey(machineId));
+      return;
+    }
+    storage.setItem(acpCacheKey(machineId), JSON.stringify(valid));
+  } catch {
+    // Ignore browser storage quota or privacy-mode errors.
+  }
+}
+
+export function clearCachedAcpUsage(machineId: string): void {
+  const storage = usageStorage();
+  if (!storage || !machineId) return;
+  try {
+    storage.removeItem(acpCacheKey(machineId));
+  } catch {
+    // Ignore browser storage errors.
+  }
+}
+
+export function clearCachedMachineUsage(machineId: string): void {
+  clearCachedCodexUsage(machineId);
+  clearCachedAcpUsage(machineId);
+}

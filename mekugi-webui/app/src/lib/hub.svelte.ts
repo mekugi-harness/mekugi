@@ -34,10 +34,14 @@ import {
 } from "./transport";
 import type { InitialInput, PendingAttachment } from "./attachments";
 import {
+  clearCachedCodexUsage,
+  clearCachedMachineUsage,
   extractRateLimitSnapshot,
   isRateLimitsUnsupportedError,
+  loadCachedCodexUsage,
   mergeRateLimitSnapshot,
   RATE_LIMIT_POLL_INTERVAL_MS,
+  saveCachedCodexUsage,
 } from "./usage";
 import { compose, select, view } from "./view.svelte";
 
@@ -276,6 +280,11 @@ export class Machine {
     this.#connector = new Connector(endpoint, token);
     this.endpoint = this.#connector.endpoint;
     this.#token = token.trim();
+    const cached = loadCachedCodexUsage(this.id);
+    if (cached) {
+      this.rateLimits = cached.rateLimits;
+      this.rateLimitsUpdatedAt = cached.updatedAt;
+    }
   }
 
   saved(): SavedMachine {
@@ -758,6 +767,7 @@ export class Machine {
           this.#stopRateLimitsPolling();
           this.rateLimits = merged;
           this.rateLimitsUpdatedAt = Date.now();
+          saveCachedCodexUsage(this.id, merged, this.rateLimitsUpdatedAt);
         }
         break;
       }
@@ -822,14 +832,16 @@ export class Machine {
     try {
       const response = await this.request<GetAccountRateLimitsResponse>(
         "account/rateLimits/read",
-        {},
+        { excludeResetCreditDetails: true },
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
       const snapshot = extractRateLimitSnapshot(response);
       if (snapshot) {
-        this.rateLimits = mergeRateLimitSnapshot(this.rateLimits, snapshot) ?? snapshot;
+        const merged = mergeRateLimitSnapshot(this.rateLimits, snapshot) ?? snapshot;
+        this.rateLimits = merged;
         this.rateLimitsUpdatedAt = Date.now();
+        saveCachedCodexUsage(this.id, merged, this.rateLimitsUpdatedAt);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -857,6 +869,7 @@ export class Machine {
     this.#lastSyncedAt = 0;
     this.rateLimits = undefined;
     this.rateLimitsUpdatedAt = undefined;
+    clearCachedCodexUsage(this.id);
     this.#rateLimitsUnsupported = false;
     this.#rateLimitsPushed = false;
     this.#token = token.trim();
@@ -1346,6 +1359,7 @@ class Hub {
 
   async remove(id: string): Promise<void> {
     this.machines.find((machine) => machine.id === id)?.close();
+    clearCachedMachineUsage(id);
     this.machines = this.machines.filter((machine) => machine.id !== id);
     for (const [key, state] of this.threadStates) {
       if (state.machineId === id) {

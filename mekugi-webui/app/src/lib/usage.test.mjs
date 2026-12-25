@@ -3,10 +3,17 @@ import { test } from "node:test";
 import { TransportError } from "./transport.ts";
 import {
   buildSidebarUsageState,
+  clearCachedAcpUsage,
+  clearCachedCodexUsage,
+  clearCachedMachineUsage,
   extractRateLimitSnapshot,
   formatRateLimitWindowLabel,
   isRateLimitsUnsupportedError,
+  loadCachedAcpUsage,
+  loadCachedCodexUsage,
   mergeRateLimitSnapshot,
+  saveCachedAcpUsage,
+  saveCachedCodexUsage,
   snapshotToUsageWindows,
 } from "./usage.ts";
 
@@ -262,4 +269,63 @@ test("buildSidebarUsageState combines Codex and multi-group AGY cards and dedupl
     ],
   );
   assert.equal(combined?.providers?.[1]?.windows[0]?.usedPercent, 20);
+});
+
+test("usage localStorage cache persists, validates, and clears Codex and ACP snapshots", () => {
+  const prev = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  try {
+    const snap = makeSnapshot({
+      primary: { usedPercent: 35, windowDurationMins: 300, resetsAt: 1_770_000_000 },
+    });
+    saveCachedCodexUsage("m1", snap, 12345);
+    const loadedCodex = loadCachedCodexUsage("m1");
+    assert.equal(loadedCodex?.rateLimits.primary?.usedPercent, 35);
+    assert.equal(loadedCodex?.updatedAt, 12345);
+
+    const agySnap = {
+      agentId: "agy",
+      label: "Antigravity",
+      kind: "agy",
+      updatedAt: 54321,
+      groups: [
+        {
+          id: "gemini-models",
+          name: "Gemini Models",
+          windows: [{ label: "5h", usedPercent: 18, resetsAt: 1_770_000_000 }],
+        },
+      ],
+    };
+    saveCachedAcpUsage("m1", [agySnap]);
+    const loadedAcp = loadCachedAcpUsage("m1");
+    assert.equal(loadedAcp.length, 1);
+    assert.equal(loadedAcp[0].groups[0].windows[0].usedPercent, 18);
+
+    // Corrupted entries are ignored safely.
+    store.set("mekugi.usage.v1.codex.bad", "{not-json");
+    store.set("mekugi.usage.v1.acp.bad", JSON.stringify([{ agentId: "", groups: [] }]));
+    assert.equal(loadCachedCodexUsage("bad"), undefined);
+    assert.deepEqual(loadCachedAcpUsage("bad"), []);
+
+    clearCachedCodexUsage("m1");
+    assert.equal(loadCachedCodexUsage("m1"), undefined);
+    assert.equal(loadCachedAcpUsage("m1").length, 1);
+
+    clearCachedAcpUsage("m1");
+    assert.deepEqual(loadCachedAcpUsage("m1"), []);
+
+    saveCachedCodexUsage("m2", snap, 1);
+    saveCachedAcpUsage("m2", [agySnap]);
+    clearCachedMachineUsage("m2");
+    assert.equal(loadCachedCodexUsage("m2"), undefined);
+    assert.deepEqual(loadCachedAcpUsage("m2"), []);
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+  }
 });

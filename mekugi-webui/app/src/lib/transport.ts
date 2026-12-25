@@ -124,6 +124,7 @@ function remoteError(error: RPCErrorPayload, initialize = false): TransportError
 const READ_ONLY_METHODS = new Set<RemoteHumanMethod>([
   "thread/revert/preview",
   "initialize",
+  "account/rateLimits/read",
   "model/list",
   "permissionProfile/list",
   "profile/list",

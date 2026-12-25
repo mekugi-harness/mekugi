@@ -261,6 +261,7 @@ func New(cfg Config) (*Bridge, error) {
 		go func() {
 			_, _ = ap.ensureProcess(b.ctx, true)
 		}()
+		ap.refreshQuotaAsync()
 	}
 	go b.runRuntimePoller()
 
