@@ -18,6 +18,7 @@ import {
   classifyShellSegment,
   extractMcpEnvelope,
   formatCommandTail,
+  isQuietInspectionVerb,
   parseCodeModeOutput,
   parseShellSegments,
   projectCodeModeValues,
@@ -734,6 +735,7 @@ function projectCodeModeReceiptOps(
   ops: readonly AcpCodeModeOp[],
   running: boolean,
   failed: boolean,
+  codeMode?: AcpCodeModeCell,
 ): {
   entryKind: "tool" | "error";
   values: Value[];
@@ -741,13 +743,23 @@ function projectCodeModeReceiptOps(
 } {
   const values: Value[] = [];
   const figures: AcpEmittedFigure[] = [];
-  let hasError = failed;
+  let hadCmdError = false;
 
+  // Recorded read, edit, and image ops only appear in receipts after succeeding,
+  // and each run op carries its own exitCode. Outer cell failure must not
+  // retroactively mark earlier succeeded operations as failed.
   for (const op of ops) {
     switch (op.kind) {
       case "read": {
         const prev = values.at(-1);
-        if (prev && prev.kind === "reads" && prev.reads && !prev.failed && !failed) {
+        if (
+          prev &&
+          prev.kind === "reads" &&
+          prev.verb === "Read" &&
+          prev.reads &&
+          !prev.failed &&
+          !prev.workdir
+        ) {
           prev.reads.push({ path: op.path });
         } else {
           values.push({
@@ -755,8 +767,8 @@ function projectCodeModeReceiptOps(
             verb: "Read",
             reads: [{ path: op.path }],
             running,
-            failed,
-            exitCode: running || failed ? undefined : 0,
+            failed: false,
+            exitCode: running ? undefined : 0,
           });
         }
         break;
@@ -780,23 +792,90 @@ function projectCodeModeReceiptOps(
           ...(hasCounts ? { label: `+${op.added ?? 0} −${op.removed ?? 0}` } : {}),
           ...(op.diff ? { code: op.diff, lang: "diff", foldSource: true } : {}),
           running,
-          failed,
+          failed: false,
         });
         break;
       }
       case "run": {
-        const cmdFailed = failed || (op.exitCode !== undefined && op.exitCode !== 0);
-        if (cmdFailed) hasError = true;
-        values.push({
-          kind: "op",
-          verb: running ? "Running" : "Ran",
-          code: op.command,
-          lang: "sh",
-          running,
-          failed: cmdFailed,
-          exitCode: op.exitCode,
-          ...(op.output ? formatCommandTail(op.output) : {}),
-        });
+        const cmdFailed = op.exitCode !== undefined && op.exitCode !== 0;
+        if (cmdFailed) hadCmdError = true;
+        const exitCode = op.exitCode ?? (running ? undefined : 0);
+        const segs = parseShellSegments(op.command);
+        if (segs.length === 1) {
+          const classified = classifyShellSegment(segs[0], running, op.workdir);
+          const showTail = cmdFailed || !isQuietInspectionVerb(classified.verb);
+          const prev = values.at(-1);
+          if (
+            !cmdFailed &&
+            classified.kind === "reads" &&
+            classified.verb === "Read" &&
+            classified.reads?.length &&
+            prev &&
+            prev.kind === "reads" &&
+            prev.verb === "Read" &&
+            prev.reads &&
+            !prev.failed &&
+            prev.workdir === classified.workdir
+          ) {
+            prev.reads.push(...classified.reads);
+          } else {
+            values.push({
+              ...classified,
+              failed: cmdFailed,
+              exitCode,
+              ...(showTail && op.output ? formatCommandTail(op.output) : {}),
+            });
+          }
+        } else if (segs.length > 1) {
+          const classified = segs.map((seg) => classifyShellSegment(seg, running, op.workdir));
+          const allQuiet = !cmdFailed && classified.every((v) => isQuietInspectionVerb(v.verb));
+          if (allQuiet) {
+            for (const step of classified) {
+              const prev = values.at(-1);
+              if (
+                step.kind === "reads" &&
+                step.verb === "Read" &&
+                step.reads?.length &&
+                prev &&
+                prev.kind === "reads" &&
+                prev.verb === "Read" &&
+                prev.reads &&
+                !prev.failed &&
+                prev.workdir === step.workdir
+              ) {
+                prev.reads.push(...step.reads);
+              } else {
+                values.push({ ...step, failed: false, exitCode });
+              }
+            }
+          } else {
+            for (const step of classified) {
+              values.push(step);
+            }
+            values.push({
+              kind: "op",
+              verb: running ? "Running" : "Ran",
+              workdir: op.workdir,
+              batchExit: true,
+              running,
+              failed: cmdFailed,
+              exitCode,
+              ...(op.output ? formatCommandTail(op.output) : {}),
+            });
+          }
+        } else {
+          values.push({
+            kind: "op",
+            verb: running ? "Running" : "Ran",
+            code: op.command,
+            lang: "sh",
+            workdir: op.workdir,
+            running,
+            failed: cmdFailed,
+            exitCode,
+            ...(op.output ? formatCommandTail(op.output) : {}),
+          });
+        }
         break;
       }
       case "image":
@@ -805,8 +884,8 @@ function projectCodeModeReceiptOps(
           verb: "View",
           reads: [{ path: op.path }],
           running,
-          failed,
-          exitCode: running || failed ? undefined : 0,
+          failed: false,
+          exitCode: running ? undefined : 0,
         });
         break;
       case "figure":
@@ -815,6 +894,22 @@ function projectCodeModeReceiptOps(
     }
   }
 
+  const scriptFailed = Boolean(codeMode?.scriptFailed || codeMode?.errorText);
+  if ((failed || scriptFailed) && (scriptFailed || !hadCmdError)) {
+    const errTail = codeMode?.errorText ? formatCommandTail(codeMode.errorText) : {};
+    values.push({
+      kind: "error",
+      verb: "Error",
+      label: "exec script failed",
+      ...(codeMode?.code ? { code: codeMode.code, lang: "javascript" as const } : {}),
+      ...(codeMode?.workdir ? { workdir: codeMode.workdir } : {}),
+      ...(codeMode?.durationMs !== undefined ? { duration: codeMode.durationMs } : {}),
+      failed: true,
+      ...errTail,
+    });
+  }
+
+  const hasError = failed || scriptFailed || hadCmdError;
   return { entryKind: hasError ? "error" : "tool", values, figures };
 }
 
@@ -1631,7 +1726,12 @@ export function projectAcpTranscript(
       }
 
       if (item.mekugiOps?.length) {
-        const projected = projectCodeModeReceiptOps(item.mekugiOps, running, failed);
+        const projected = projectCodeModeReceiptOps(
+          item.mekugiOps,
+          running,
+          failed,
+          item.codeMode,
+        );
         if (projected.values.length) {
           const isError = projected.entryKind === "error" || failed;
           entries.push({

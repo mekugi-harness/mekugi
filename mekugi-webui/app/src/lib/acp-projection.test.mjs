@@ -980,3 +980,228 @@ test("snapshotItemsToProjectedItems projects structured mekugiOps without AST gu
   const figEntry = res.entries.find((e) => e.kind === "figure");
   assert.ok(figEntry);
 });
+
+test("projectCodeModeReceiptOps classifies rg, mcat ranges, find, fd, mfinspect, msymbol, and skills-mgr and suppresses quiet tails", async () => {
+  const { groupTools } = await import("./tool-activity.ts");
+  const items = snapshotItemsToProjectedItems([
+    { kind: "user", id: "u-0", text: "Inspect usage files" },
+    {
+      kind: "tool",
+      id: "tool:tc-inspect",
+      toolCallId: "tc-inspect",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: { ServerName: "mekugi-code-mode", ToolName: "exec", Arguments: { code: "" } },
+      mekugiOps: [
+        {
+          kind: "run",
+          command: "rg -n -i 'provider.?usage|usage.?card' mekugi-webui/app/src/",
+          exitCode: 0,
+          output: "line1\nline2\nline3\nline4\nline5\nline6\n",
+        },
+        {
+          kind: "run",
+          command: "mcat --number mekugi-webui/app/src/lib/acp.svelte.ts 275:320",
+          exitCode: 0,
+          output: "275\tfoo\n",
+        },
+        {
+          kind: "run",
+          command: "find mekugi-webui/app/src -name '*.test.*'",
+          exitCode: 0,
+          output: "a.test.mjs\n",
+        },
+        {
+          kind: "run",
+          command: "fd -e svelte Sidebar mekugi-webui/app/src",
+          exitCode: 0,
+          output: "Sidebar.svelte\n",
+        },
+        {
+          kind: "run",
+          command: "mfinspect mekugi-webui/app/src/lib/usage.ts",
+          exitCode: 0,
+          output: "1-20 fn\n",
+        },
+        {
+          kind: "run",
+          command: "msymbol refs mekugi-webui/app/src/lib/usage.ts buildSidebarUsageState",
+          exitCode: 0,
+          output: "ref1\n",
+        },
+        {
+          kind: "run",
+          command: "skills-mgr get commit",
+          exitCode: 0,
+          output: "# Commit\n",
+        },
+        {
+          kind: "run",
+          command: "rg --files mekugi-webui/app/src/lib",
+          exitCode: 0,
+          output: "usage.ts\n",
+        },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-fail-rg",
+      toolCallId: "tc-fail-rg",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: { ServerName: "mekugi-code-mode", ToolName: "exec", Arguments: { code: "" } },
+      mekugiOps: [
+        {
+          kind: "run",
+          command: "rg -n 'missing' src/",
+          exitCode: 2,
+          output: "rg: src/: No such file or directory\n",
+        },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-mut-find",
+      toolCallId: "tc-mut-find",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: { ServerName: "mekugi-code-mode", ToolName: "exec", Arguments: { code: "" } },
+      mekugiOps: [
+        {
+          kind: "run",
+          command: "find tmp -name '*.tmp' -delete",
+          exitCode: 0,
+        },
+      ],
+    },
+  ]);
+
+  const proj = { ...createAcpProjectionState(), items, seq: items.length };
+  const res = projectAcpTranscript(proj, new Map(), undefined, "sess-1");
+
+  const inspectEntry = res.entries.find((e) => e.itemId === "tc-inspect");
+  assert.ok(inspectEntry);
+  assert.equal(inspectEntry.kind, "tool");
+  const vals = inspectEntry.values ?? [];
+  assert.equal(vals.length, 8);
+  assert.deepEqual(vals[0]?.search, {
+    query: "provider.?usage|usage.?card",
+    targets: ["mekugi-webui/app/src/"],
+  });
+  assert.equal(vals[0]?.verb, "Search");
+  assert.equal(vals[0]?.tail, undefined, "quiet Search receipt should not show inline output tail");
+  assert.equal(vals[1]?.verb, "Read");
+  assert.deepEqual(vals[1]?.reads, [
+    { path: "mekugi-webui/app/src/lib/acp.svelte.ts", ranges: ["275:320"] },
+  ]);
+  assert.equal(vals[1]?.tail, undefined);
+  assert.equal(vals[2]?.verb, "Search");
+  assert.deepEqual(vals[2]?.search, { query: "*.test.*", targets: ["mekugi-webui/app/src"] });
+  assert.equal(vals[3]?.verb, "Search");
+  assert.deepEqual(vals[3]?.search, { query: "Sidebar", targets: ["mekugi-webui/app/src"] });
+  assert.equal(vals[4]?.verb, "Inspect");
+  assert.deepEqual(vals[4]?.reads, [{ path: "mekugi-webui/app/src/lib/usage.ts" }]);
+  assert.equal(vals[5]?.verb, "Search");
+  assert.equal(vals[6]?.verb, "Skill");
+  assert.deepEqual(vals[6]?.reads, [{ path: "commit", nonFile: true }]);
+  assert.equal(vals[7]?.verb, "List");
+  assert.deepEqual(vals[7]?.reads, [{ path: "mekugi-webui/app/src/lib" }]);
+
+  // Verify tool-activity groups the receipt inspection entry cleanly.
+  const rows = [{ entry: inspectEntry, id: inspectEntry.itemId }];
+  const { grouped } = groupTools(rows, [""], "default", (e) => e);
+  assert.ok(grouped[0]?.activity, "classified receipt inspections should group in default mode");
+  assert.equal(grouped[0].activity.counts.get("search step"), 4);
+  assert.equal(grouped[0].activity.counts.get("read step"), 1);
+  assert.equal(grouped[0].activity.counts.get("inspection step"), 1);
+  assert.equal(grouped[0].activity.counts.get("skill step"), 1);
+  assert.equal(grouped[0].activity.counts.get("list step"), 1);
+
+  // Failed rg retains its inline error tail.
+  const failEntry = res.entries.find((e) => e.itemId === "tc-fail-rg");
+  assert.equal(failEntry?.kind, "error");
+  assert.equal(failEntry?.values?.[0]?.verb, "Search");
+  assert.equal(failEntry?.values?.[0]?.failed, true);
+  assert.deepEqual(failEntry?.values?.[0]?.tail, ["rg: src/: No such file or directory"]);
+
+  // Mutating find stays Ran, never Search.
+  const mutEntry = res.entries.find((e) => e.itemId === "tc-mut-find");
+  assert.equal(mutEntry?.values?.[0]?.verb, "Ran");
+});
+
+test("projectCodeModeReceiptOps keeps succeeded reads/edits non-failed when outer cell or later run fails", () => {
+  const items = snapshotItemsToProjectedItems([
+    { kind: "user", id: "u-0", text: "Edit and check" },
+    {
+      kind: "tool",
+      id: "tool:tc-fail-run",
+      toolCallId: "tc-fail-run",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "failed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "await utils.replaceFile('a.ts', 'x', 'y');" },
+      },
+      rawOutput: "Wall time: 0.4s\nScript completed",
+      mekugiOps: [
+        { kind: "read", path: "a.ts" },
+        { kind: "edit", path: "a.ts", op: "update", added: 1, removed: 0 },
+        { kind: "run", command: "echo ok", exitCode: 0, output: "ok\n" },
+        { kind: "run", command: "bun run check", exitCode: 1, output: "error TS1234\n" },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-script-throw",
+      toolCallId: "tc-script-throw",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "failed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "await fs.readFile('a.ts', 'utf8'); throw new Error('boom');" },
+      },
+      rawOutput: "Wall time: 0.1s\nScript failed:\nError: boom",
+      mekugiOps: [
+        { kind: "read", path: "a.ts" },
+        { kind: "edit", path: "a.ts", op: "update", added: 2, removed: 1 },
+      ],
+    },
+  ]);
+
+  const proj = { ...createAcpProjectionState(), items, seq: items.length };
+  const res = projectAcpTranscript(proj, new Map(), undefined, "sess-1");
+
+  const failRun = res.entries.find((e) => e.itemId === "tc-fail-run");
+  assert.ok(failRun);
+  assert.equal(failRun.kind, "error");
+  assert.equal(failRun.values?.length, 4);
+  assert.equal(failRun.values?.[0]?.verb, "Read");
+  assert.equal(failRun.values?.[0]?.failed, false);
+  assert.equal(failRun.values?.[1]?.verb, "Edit");
+  assert.equal(failRun.values?.[1]?.failed, false);
+  assert.equal(failRun.values?.[2]?.verb, "Ran");
+  assert.equal(failRun.values?.[2]?.failed, false);
+  assert.equal(failRun.values?.[2]?.exitCode, 0);
+  assert.equal(failRun.values?.[3]?.verb, "Ran");
+  assert.equal(failRun.values?.[3]?.failed, true);
+  assert.equal(failRun.values?.[3]?.exitCode, 1);
+
+  const scriptThrow = res.entries.find((e) => e.itemId === "tc-script-throw");
+  assert.ok(scriptThrow);
+  assert.equal(scriptThrow.kind, "error");
+  assert.equal(scriptThrow.values?.length, 3);
+  assert.equal(scriptThrow.values?.[0]?.verb, "Read");
+  assert.equal(scriptThrow.values?.[0]?.failed, false);
+  assert.equal(scriptThrow.values?.[1]?.verb, "Edit");
+  assert.equal(scriptThrow.values?.[1]?.failed, false);
+  assert.equal(scriptThrow.values?.[2]?.kind, "error");
+  assert.equal(scriptThrow.values?.[2]?.verb, "Error");
+  assert.equal(scriptThrow.values?.[2]?.failed, true);
+});

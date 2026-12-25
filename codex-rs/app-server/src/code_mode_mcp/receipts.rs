@@ -44,6 +44,8 @@ pub(crate) enum CodeModeOp {
     },
     Run {
         command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workdir: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none", rename = "exitCode")]
         exit_code: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,8 +268,10 @@ pub(crate) fn record_exec_command(recorder: &ReceiptRecorder, args: &Value, resu
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(|s| truncate_utf8(s, MAX_COMMAND_OUTPUT_BYTES));
+    let workdir = non_empty_str(args, "workdir").map(str::to_string);
     recorder.push(CodeModeOp::Run {
         command: command.to_string(),
+        workdir,
         exit_code,
         output,
     });

@@ -1,8 +1,8 @@
 import { parse as parseJs, type AnyNode } from "acorn";
 import { walk } from "estree-walker";
 import { parse as parseShell, quote as quoteShell, type ParseEntry } from "shell-quote";
-import { commandTail } from "./command";
-import type { Value } from "./protocol";
+import { commandTail, parseCommandLineRange } from "./command";
+import type { Read, Value } from "./protocol";
 
 export interface AcpEmittedFigure {
   id: string;
@@ -715,6 +715,129 @@ export function parseShellSegments(cmd: string): ParsedShellSegment[] {
   return parsed;
 }
 
+function skillNameFromPath(path: string): string | undefined {
+  const parts = path.split("/").filter(Boolean);
+  if (parts.at(-1) !== "SKILL.md" || parts.length < 2) return undefined;
+  const parent = parts.at(-2);
+  return parent && parent !== "." ? parent : undefined;
+}
+
+function readsOrSkillValue(reads: Read[], running: boolean, workdir?: string): Value {
+  const skillNames = reads.map((r) => skillNameFromPath(r.path));
+  if (reads.length && skillNames.every(Boolean)) {
+    return {
+      kind: "reads",
+      verb: "Skill",
+      reads: reads.map((r, idx) => ({
+        path: skillNames[idx]!,
+        ...(r.ranges?.length ? { ranges: r.ranges } : {}),
+        nonFile: true,
+      })),
+      workdir,
+      running,
+    };
+  }
+  return {
+    kind: "reads",
+    verb: "Read",
+    reads,
+    workdir,
+    running,
+  };
+}
+
+const RG_VALUED_FLAGS = new Set([
+  "-g",
+  "--glob",
+  "--iglob",
+  "-t",
+  "--type",
+  "-T",
+  "--type-not",
+  "--type-add",
+  "-A",
+  "--after-context",
+  "-B",
+  "--before-context",
+  "-C",
+  "--context",
+  "-m",
+  "--max-count",
+  "--max-depth",
+  "-E",
+  "-r",
+  "--color",
+  "--colour",
+  "--sort",
+  "--sortr",
+  "-j",
+  "--threads",
+  "-G",
+  "--file-search-regex",
+  "--ignore-dir",
+  "--ignore-file",
+  "--path-to-ignore",
+]);
+
+const FIND_MUTATING_FLAGS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+
+const FIND_QUERY_FLAGS = new Set([
+  "-name",
+  "-iname",
+  "-path",
+  "-ipath",
+  "-wholename",
+  "-regex",
+  "-iregex",
+]);
+
+const FIND_VALUED_FLAGS = new Set([
+  "-type",
+  "-maxdepth",
+  "-mindepth",
+  "-size",
+  "-mtime",
+  "-mmin",
+  "-atime",
+  "-amin",
+  "-ctime",
+  "-cmin",
+  "-perm",
+  "-user",
+  "-group",
+  "-newer",
+  "-printf",
+]);
+
+const FD_VALUED_FLAGS = new Set([
+  "-e",
+  "--extension",
+  "-t",
+  "--type",
+  "-E",
+  "--exclude",
+  "-d",
+  "--max-depth",
+  "--min-depth",
+  "-c",
+  "--color",
+  "--search-path",
+  "-S",
+  "--size",
+  "--changed-within",
+  "--changed-before",
+]);
+
 export function classifyShellSegment(
   segment: ParsedShellSegment,
   running: boolean,
@@ -724,58 +847,297 @@ export function classifyShellSegment(
   const bin = tokens[0]?.split("/").at(-1) ?? "";
 
   if (!hasWriteOrComplexOp) {
-    if (
-      bin === "cat" ||
-      bin === "mcat" ||
-      bin === "head" ||
-      bin === "tail" ||
-      bin === "bat" ||
-      bin === "nl"
-    ) {
-      const files: string[] = [];
-      for (let i = 1; i < tokens.length; i++) {
-        const tok = tokens[i];
-        if (tok === "-n" || tok === "-c" || tok === "--lines") {
-          i++;
-          continue;
-        }
-        if (tok.startsWith("-")) continue;
-        files.push(tok);
-      }
-      if (files.length) {
+    if (bin === "skills-mgr") {
+      const sub = tokens[1];
+      const target = tokens[2];
+      if (sub === "get" && target && !target.startsWith("-")) {
+        const range = tokens[3];
+        const detail = range && !range.startsWith("-") ? `${target} ${range}` : target;
         return {
           kind: "reads",
-          verb: "Read",
-          reads: files.map((path) => ({ path })),
+          verb: "Skill",
+          reads: [{ path: detail, nonFile: true }],
+          workdir,
+          running,
+        };
+      }
+      if (sub === "run" && target && !target.startsWith("-")) {
+        return {
+          kind: "op",
+          verb: "Skill",
+          label: target,
           workdir,
           running,
         };
       }
     }
 
-    if (bin === "rg" || bin === "grep") {
-      let query: string | undefined;
-      const targets: string[] = [];
+    if (bin === "mcat") {
+      const reads: Read[] = [];
+      let options = true;
       for (let i = 1; i < tokens.length; i++) {
         const tok = tokens[i];
-        if (tok === "-e" || tok === "--regexp") {
-          query = tokens[++i];
+        if (options && tok === "--") {
+          options = false;
           continue;
         }
-        if (
-          tok === "-g" ||
-          tok === "--glob" ||
-          tok === "-t" ||
-          tok === "--type" ||
-          tok === "-A" ||
-          tok === "-B" ||
-          tok === "-C" ||
-          tok === "-m"
-        ) {
+        if (options && (tok === "-n" || tok === "--max-tokens" || tok === "--lines")) {
           i++;
           continue;
         }
-        if (tok.startsWith("-")) continue;
+        if (options && tok.startsWith("-")) continue;
+        const parsedRange =
+          tok.includes(":") || tok.includes("-") ? parseCommandLineRange(tok) : undefined;
+        if (parsedRange && reads.length) {
+          const last = reads[reads.length - 1];
+          const normalized = `${parsedRange.first}:${parsedRange.last}`;
+          last.ranges = last.ranges ? [...last.ranges, normalized] : [normalized];
+          continue;
+        }
+        reads.push({ path: tok });
+      }
+      if (reads.length) return readsOrSkillValue(reads, running, workdir);
+    }
+
+    if (bin === "cat" || bin === "head" || bin === "tail" || bin === "bat" || bin === "nl") {
+      const files: Read[] = [];
+      let options = true;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (options && tok === "--") {
+          options = false;
+          continue;
+        }
+        if (options && (tok === "-n" || tok === "-c" || tok === "--lines")) {
+          i++;
+          continue;
+        }
+        if (options && tok.startsWith("-")) continue;
+        files.push({ path: tok });
+      }
+      if (files.length) return readsOrSkillValue(files, running, workdir);
+    }
+
+    if (bin === "sed" && tokens.length === 4 && tokens[1] === "-n" && !tokens[3].startsWith("-")) {
+      const ranges: string[] = [];
+      const parts = tokens[2]
+        .split(";")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const valid =
+        parts.length > 0 &&
+        parts.every((part) => {
+          const match = /^([1-9]\d*)(?:,([1-9]\d*))?p$/.exec(part);
+          if (!match) return false;
+          const start = Number(match[1]);
+          const end = match[2] ? Number(match[2]) : start;
+          if (end < start) return false;
+          ranges.push(match[2] ? `${start}:${end}` : String(start));
+          return true;
+        });
+      if (valid) {
+        return readsOrSkillValue([{ path: tokens[3], ranges }], running, workdir);
+      }
+    }
+
+    if (bin === "mfinspect" || bin === "inspect_file") {
+      const files: Read[] = [];
+      let options = true;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (options && tok === "--") {
+          options = false;
+          continue;
+        }
+        if (options && tok === "--max-tokens") {
+          i++;
+          continue;
+        }
+        if (options && tok.startsWith("-")) continue;
+        files.push({ path: tok });
+      }
+      if (files.length) {
+        return {
+          kind: "reads",
+          verb: "Inspect",
+          reads: files,
+          workdir,
+          running,
+        };
+      }
+    }
+
+    if (bin === "msymbol") {
+      let idx = 1;
+      if (tokens[idx] === "--workspace") idx += 2;
+      if (tokens[idx] === "--") idx += 1;
+      const mode = tokens[idx];
+      const rest = tokens.slice(idx + 1);
+      if (rest.length >= 2) {
+        const subject = rest.join(" ");
+        if (mode === "refs") {
+          return {
+            kind: "op",
+            verb: "Search",
+            search: { query: subject, targets: [] },
+            workdir,
+            running,
+          };
+        }
+        if (mode === "def") {
+          return {
+            kind: "reads",
+            verb: "Read",
+            reads: [{ path: subject, nonFile: true }],
+            workdir,
+            running,
+          };
+        }
+      }
+    }
+
+    if (
+      bin === "command" &&
+      tokens.length === 3 &&
+      tokens[1] === "-v" &&
+      !tokens[2].startsWith("-")
+    ) {
+      return {
+        kind: "reads",
+        verb: "Inspect",
+        reads: [{ path: tokens[2], nonFile: true }],
+        workdir,
+        running,
+      };
+    }
+
+    if (
+      bin === "rg" ||
+      bin === "rga" ||
+      bin === "grep" ||
+      bin === "egrep" ||
+      bin === "fgrep" ||
+      bin === "ag" ||
+      bin === "ack"
+    ) {
+      let query: string | undefined;
+      let listFiles = false;
+      const targets: string[] = [];
+      let options = true;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (options && tok === "--") {
+          options = false;
+          continue;
+        }
+        if (options && bin === "rg" && tok === "--files") {
+          listFiles = true;
+          continue;
+        }
+        if (options && (tok === "-e" || tok === "--regexp" || tok === "-f" || tok === "--file")) {
+          const val = tokens[++i];
+          if (val !== undefined && query === undefined) query = val;
+          continue;
+        }
+        if (options && RG_VALUED_FLAGS.has(tok)) {
+          i++;
+          continue;
+        }
+        if (options && tok.startsWith("-")) continue;
+        if (listFiles) {
+          targets.push(tok);
+        } else if (query === undefined) {
+          query = tok;
+        } else {
+          targets.push(tok);
+        }
+      }
+      if (listFiles) {
+        return {
+          kind: "reads",
+          verb: "List",
+          reads: (targets.length ? targets : ["."]).map((path) => ({ path })),
+          workdir,
+          running,
+        };
+      }
+      if (query) {
+        return {
+          kind: "op",
+          verb: "Search",
+          search: { query, targets },
+          workdir,
+          running,
+        };
+      }
+    }
+
+    if (bin === "find" && tokens.length > 1) {
+      const args = tokens.slice(1);
+      if (!args.some((arg) => FIND_MUTATING_FLAGS.has(arg))) {
+        const targets: string[] = [];
+        let query: string | undefined;
+        let sawPredicate = false;
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i];
+          if (!sawPredicate && !arg.startsWith("-") && arg !== "!" && arg !== "(" && arg !== ")") {
+            targets.push(arg);
+            continue;
+          }
+          sawPredicate = true;
+          if (FIND_QUERY_FLAGS.has(arg)) {
+            const val = args[++i];
+            if (val !== undefined && query === undefined) query = val;
+            continue;
+          }
+          if (FIND_VALUED_FLAGS.has(arg)) {
+            i++;
+            continue;
+          }
+        }
+        if (query) {
+          return {
+            kind: "op",
+            verb: "Search",
+            search: { query, targets },
+            workdir,
+            running,
+          };
+        }
+        if (sawPredicate) {
+          return {
+            kind: "op",
+            verb: "Search",
+            search: { query: args.join(" "), targets: [] },
+            workdir,
+            running,
+          };
+        }
+        return {
+          kind: "reads",
+          verb: "List",
+          reads: (targets.length ? targets : ["."]).map((path) => ({ path })),
+          workdir,
+          running,
+        };
+      }
+    }
+
+    if (bin === "fd") {
+      let query: string | undefined;
+      const targets: string[] = [];
+      let options = true;
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (options && tok === "--") {
+          options = false;
+          continue;
+        }
+        if (options && FD_VALUED_FLAGS.has(tok)) {
+          i++;
+          continue;
+        }
+        if (options && tok.startsWith("-")) continue;
         if (query === undefined) query = tok;
         else targets.push(tok);
       }
@@ -788,6 +1150,13 @@ export function classifyShellSegment(
           running,
         };
       }
+      return {
+        kind: "reads",
+        verb: "List",
+        reads: (targets.length ? targets : ["."]).map((path) => ({ path })),
+        workdir,
+        running,
+      };
     }
 
     if (bin === "ls" || bin === "tree") {
@@ -826,6 +1195,9 @@ export function classifyShellSegment(
       }
       if (sub === "commit") {
         return { kind: "op", verb: "Commit", code: display, lang: "bash", workdir, running };
+      }
+      if (sub === "ls-files") {
+        return { kind: "op", verb: "List", code: display, lang: "bash", workdir, running };
       }
       if (sub === "grep") {
         const rest = tokens.slice(subIdx + 1).filter((t) => !t.startsWith("-"));
@@ -870,11 +1242,14 @@ export function classifyShellSegment(
   };
 }
 
+const QUIET_INSPECTION_VERBS = new Set(["Read", "Search", "List", "Inspect", "Skill"]);
+
+export function isQuietInspectionVerb(verb?: string): boolean {
+  return verb !== undefined && QUIET_INSPECTION_VERBS.has(verb);
+}
+
 const INSPECTION_OR_EDIT_VERBS = new Set([
-  "Read",
-  "Search",
-  "List",
-  "Inspect",
+  ...QUIET_INSPECTION_VERBS,
   "Edit",
   "Create",
   "Delete",
