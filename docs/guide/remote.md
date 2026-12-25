@@ -217,6 +217,54 @@ Source checkouts need `just webui` before embedding browser assets. See
 [development checks](../contributing/development.md#build-and-test) and the
 [browser specification](../../mekugi-webui/SPEC.md).
 
+## ACP agents and Antigravity (agy)
+
+`mekugi connector` can also bridge local Agent Client Protocol (ACP) stdio
+agents to the browser UI over `/api/acp` using the same origin allowlist and
+bearer token as `/api/control` (no extra ports). ACP threads appear in the same
+sidebar and quick switcher as native Codex threads, marked with their backend
+icon and sharing pin and unread state.
+
+### Antigravity (`agy`) and custom ACP agents
+
+- **Automatic `agy` support**: when `agy` is on `PATH`, `mekugi connector`
+  automatically enables Antigravity (`agy acp --process-per-session`) with
+  Mekugi's built-in localhost Code Mode MCP (`mekugi-app-server --code-mode-mcp`),
+  giving `agy` sessions structured JS edit/command receipts, inline figures,
+  environment facts, and auto-review with human approvals. Pass
+  `--acp-agy=false` to disable it.
+- **Additional stdio ACP agents**: pass `--acp-config PATH` pointing to a JSON
+  config file defining `agents` (each with `id`, `label`, `kind`, `command`,
+  and optional `args`, `defaultCwd`, `mcpServers`, `autoReview`, and context
+  window overrides).
+- **External MCP and figures overrides**: pass `--acp-mcp-url URL` (with
+  optional `--acp-mcp-token-file PATH`) to connect `agy` to an external
+  `mekugi-mcp` server instead of the built-in helper, and `--acp-figure-dir PATH`
+  to override the local directory served by `/api/acp/figures/`.
+
+### Feature scope compared to native Codex
+
+ACP support is browser-only and exposes a **subset** of Mekugi's native Codex
+features:
+
+- **Available for ACP sessions**: unified multi-machine thread list, backend
+  selection in **New thread**, server-owned sessions across reconnects,
+  paginated history loading, live approvals, message queueing and steering,
+  turn cancellation, model/config pickers and usage display (when reported by
+  the agent), inline figures and reports, and (for `agy` / Code Mode MCP)
+  structured execution receipts and async questions.
+- **Native Codex only**: terminal UI (`mekugi-tui`) and headless CLI,
+  zero-summary compaction and `/context` visual breakdown, Live Diff / Saved
+  Diff / captured-change short IDs (`mchanges`) and surgical undo or rewind,
+  `/btw` side questions, `/oneoff` forks, composer predictions, Codex hook trust
+  review, native preloaded subagent delegates, `/persistent` reasoning, and
+  remote-write / `sudo` / masked-secret dialogs (ACP agents enforce their own
+  permission model).
+
+See [ADR 0003: WebUI ACP support via connector bridge](../adr/0003-webui-acp-connector-bridge.md)
+and [ADR 0004: Antigravity (agy) ACP customization](../adr/0004-agy-acp-mekugi-codemode.md)
+for architecture and protocol details.
+
 ### Docker deployment
 
 The root `Dockerfile` builds browser assets with Bun and embeds them in a CGO-enabled

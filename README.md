@@ -4,11 +4,12 @@ A *mekugi* is the small peg that pins a Japanese sword's handle to the blade.
 Take it out and the handle comes off. Leave it in and the blade is still the
 blade.
 
-**Mekugi is a fast, source-grounded workspace for Codex.** It keeps long
-sessions and multi-agent workflows lean, observable, and surgically reversible,
-with Codex in charge of execution and approvals. OS-level sandboxing has been
-removed; auto-review (guardian), human approvals, and the shell guard remain the
-active guardrails.
+**Mekugi is a fast, source-grounded workspace for Codex and ACP agents.** It
+keeps long sessions and multi-agent workflows lean, observable, and surgically
+reversible, with Codex in charge of execution and approvals, and runs Agent
+Client Protocol (ACP) agents including Antigravity (`agy`) alongside native
+threads in the browser UI. OS-level sandboxing has been removed; auto-review
+(guardian), human approvals, and the shell guard remain the active guardrails.
 
 [Screenshots](#screenshots) · [Why Mekugi](#why-mekugi) · [Install](#install) ·
 [Quick start](#quick-start) · [Guides](#guides) · [Documentation](#documentation)
@@ -130,6 +131,19 @@ Captured from synthetic sessions across the terminal and browser clients.
   phone via the [Web UI and authenticated connector](docs/guide/remote.md), with
   an **All machines** thread view, automatic Git worktree grouping, server-side
   saved machines, and persistent pin and unread state.
+- **ACP agents & Antigravity (`agy`) in the browser.** Run Agent Client
+  Protocol ([ACP](docs/guide/remote.md#acp-agents-and-antigravity-agy)) agents
+  alongside native Codex threads in the same Web UI thread list via
+  `mekugi connector`. ACP support is browser-only and exposes a subset of the
+  native Codex feature set: shared thread list, server-owned sessions, live
+  approvals, queueing and steering, usage tracking, and inline figures (features
+  such as the terminal UI, Live/Saved Diff, surgical change undo/rewind,
+  zero-summary compaction, `/btw`, and `/oneoff` remain Codex-only). When `agy`
+  is on `PATH`, `mekugi connector` automatically enables Antigravity
+  (`agy acp --process-per-session`) backed by Mekugi's built-in Code Mode MCP
+  for JS execution receipts, inline figures, and auto-review; pass
+  `--acp-agy=false` to disable or `--acp-config <file.json>` to add other stdio
+  ACP agents.
 - **Full session lifecycle, `/persistent` mode & provider profiles:**
   - [Resume, fork, or rewind](docs/guide/sessions.md) sessions, inspect
     per-agent usage and cost (`/session`), toggle `/persistent` reasoning on
@@ -220,7 +234,7 @@ Closing the UI leaves threads running. See
 - [Agent tools and change review](docs/guide/agent-tools.md): filesystem edits, shell diffs,
   source reads, and review by change ID.
 - [Approvals and guards](docs/guide/approvals.md): Codex approvals, remote-write/sudo guards, and GPG passphrase entry.
-- [Server, connector and browser](docs/guide/remote.md): remote control, browser UI, and Docker deployment.
+- [Server, connector and browser](docs/guide/remote.md): remote control, browser UI, ACP/Antigravity (`agy`) bridge, and Docker deployment.
 - [Providers](docs/guide/providers.md): custom Responses providers.
 - [Launch and automation](docs/guide/launch.md): launch options, execution policy, and headless runs.
 - [Configuration and metrics](docs/guide/configuration.md): settings file, flags, metrics, and integrations.
