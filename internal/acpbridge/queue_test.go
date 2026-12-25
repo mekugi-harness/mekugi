@@ -1,6 +1,7 @@
 package acpbridge
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestSessionQueueAddTakeDrainAndSteer(t *testing.T) {
 	for range 20 {
 		msg := client.nextMsg()
 		switch {
-		case string(msg.ID) == `"` + holdID + `"`:
+		case string(msg.ID) == `"`+holdID+`"`:
 			gotHoldResp = true
 		case msg.Method == "bridge/session/prompt/started" && strings.Contains(string(msg.Params), "first queued"):
 			gotDrainedStart = true
@@ -283,5 +284,156 @@ func TestSessionQueueSteerAndCancelPreservesQueue(t *testing.T) {
 	}
 	if afterOut.ActiveTurn || len(afterOut.Queued) != 1 || afterOut.Queued[0].Text != "keep after cancel" {
 		t.Fatalf("expected activeTurn=false and queued message preserved after cancel, got %+v", afterOut)
+	}
+}
+
+func TestSessionQueueFlushCoalescesAllOnFinish(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	newResp := client.call("session/new", map[string]any{"agentId": "agy"})
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	// Start a held turn and wait for its first update.
+	holdID := client.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	_ = client.nextMsg() // before-disconnect
+
+	// Queue three follow-up messages while the turn is active.
+	for _, entry := range []struct {
+		text   string
+		images []map[string]any
+	}{
+		{text: "first queued"},
+		{text: "second queued", images: []map[string]any{{"data": "AA==", "mimeType": "image/png"}}},
+		{text: "third queued"},
+	} {
+		params := map[string]any{
+			"agentId":   "agy",
+			"sessionId": newOut.SessionID,
+			"text":      entry.text,
+			"prompt":    []map[string]any{{"type": "text", "text": entry.text}},
+		}
+		if len(entry.images) > 0 {
+			params["images"] = entry.images
+		}
+		resp := client.call("bridge/session/queue/add", params)
+		if resp.Error != nil {
+			t.Fatalf("queue/add %q error: %+v", entry.text, resp.Error)
+		}
+	}
+
+	// Release the held turn; all three queued messages must flush together in one turn.
+	relResp := client.call("session/set_mode", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
+	if relResp.Error != nil {
+		t.Fatalf("release error: %+v", relResp.Error)
+	}
+
+	var (
+		gotHoldResp  bool
+		gotEmptyQ    bool
+		startedCount int
+		startedText  string
+		startedImgs  int
+		gotReply     bool
+		gotTurnEnded bool
+	)
+	for range 20 {
+		msg := client.nextMsg()
+		switch {
+		case string(msg.ID) == `"`+holdID+`"`:
+			gotHoldResp = true
+		case msg.Method == "bridge/session/queue/changed":
+			var q struct {
+				Queued []QueuedMessage `json:"queued"`
+			}
+			if err := json.Unmarshal(msg.Params, &q); err == nil && len(q.Queued) == 0 {
+				gotEmptyQ = true
+			}
+		case msg.Method == "bridge/session/prompt/started":
+			startedCount++
+			var p struct {
+				Text   string        `json:"text"`
+				Images []QueuedImage `json:"images"`
+			}
+			if err := json.Unmarshal(msg.Params, &p); err != nil {
+				t.Fatalf("unmarshal prompt/started: %v", err)
+			}
+			startedText = p.Text
+			startedImgs = len(p.Images)
+		case msg.Method == "session/update" && strings.Contains(string(msg.Params), `echo:first queued\nsecond queued\nthird queued`):
+			gotReply = true
+		case msg.Method == "bridge/session/turn/ended":
+			gotTurnEnded = true
+		}
+		if gotHoldResp && gotEmptyQ && startedCount > 0 && gotReply && gotTurnEnded {
+			break
+		}
+	}
+	if !gotHoldResp || !gotEmptyQ || startedCount != 1 || !gotReply || !gotTurnEnded {
+		t.Fatalf("coalesced drain incomplete: hold=%v emptyQ=%v started=%d reply=%v ended=%v",
+			gotHoldResp, gotEmptyQ, startedCount, gotReply, gotTurnEnded)
+	}
+	if startedText != "first queued\nsecond queued\nthird queued" || startedImgs != 1 {
+		t.Fatalf("unexpected coalesced prompt/started: text=%q images=%d", startedText, startedImgs)
+	}
+}
+
+func TestCoalesceQueuedMessagesPreservesAttachments(t *testing.T) {
+	src := "foo.ts"
+	merged := coalesceQueuedMessages([]QueuedMessage{
+		{
+			ID:              "q-1",
+			Text:            "one",
+			Images:          []QueuedImage{{Data: "AA==", MimeType: "image/png"}},
+			TextAttachments: []QueuedTextAttachment{{Name: "a.txt", Text: "alpha", Source: &src}},
+			Prompt: []jsontext.Value{
+				jsontext.Value(`{"type":"text","text":"one"}`),
+				jsontext.Value(`{"type":"image","data":"AA==","mimeType":"image/png"}`),
+			},
+			CreatedAt: 100,
+		},
+		{
+			ID:     "q-2",
+			Text:   "two",
+			Prompt: []jsontext.Value{jsontext.Value(`{"type":"text","text":"two"}`)},
+		},
+		{
+			ID:     "q-3",
+			Text:   "three",
+			Prompt: []jsontext.Value{jsontext.Value(`{"type":"text","text":"three"}`)},
+		},
+	})
+	if merged.ID != "q-1" || merged.CreatedAt != 100 {
+		t.Fatalf("unexpected metadata: %+v", merged)
+	}
+	if merged.Text != "one\ntwo\nthree" {
+		t.Fatalf("unexpected merged text: %q", merged.Text)
+	}
+	if len(merged.Images) != 1 || len(merged.TextAttachments) != 1 {
+		t.Fatalf("unexpected attachments: images=%d textAtts=%d", len(merged.Images), len(merged.TextAttachments))
+	}
+	// Block 0 ("one") is followed by an image block, so blocks 2 ("two") and 3 ("three") coalesce into one text block.
+	if len(merged.Prompt) != 3 {
+		t.Fatalf("expected 3 prompt blocks, got %d: %v", len(merged.Prompt), merged.Prompt)
+	}
+	if got, ok := extractPlainTextBlock(merged.Prompt[2]); !ok || got != "two\nthree" {
+		t.Fatalf("expected merged trailing text block %q, got %q (ok=%v)", "two\nthree", got, ok)
 	}
 }

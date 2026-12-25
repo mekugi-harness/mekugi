@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,75 @@ func (s *sessionState) subscriberSliceLocked() []*wsClient {
 	for c := range s.subscribers {
 		out = append(out, c)
 	}
+	return out
+}
+
+func extractPlainTextBlock(raw jsontext.Value) (string, bool) {
+	var obj map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &obj); err != nil || len(obj) != 2 {
+		return "", false
+	}
+	var typ, text string
+	if json.Unmarshal(obj["type"], &typ) != nil || typ != "text" {
+		return "", false
+	}
+	if json.Unmarshal(obj["text"], &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+func encodePlainTextBlock(text string) (jsontext.Value, error) {
+	raw, err := json.Marshal(&struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{
+		Type: "text",
+		Text: text,
+	}, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	return jsontext.Value(raw), nil
+}
+
+// coalesceQueuedMessages merges all queued follow-up prompts into a single
+// prompt, matching Mekugi's native queue flush behavior on turn completion.
+func coalesceQueuedMessages(items []QueuedMessage) QueuedMessage {
+	if len(items) == 1 {
+		return cloneQueuedMessage(items[0])
+	}
+	out := QueuedMessage{
+		ID:        items[0].ID,
+		CreatedAt: items[0].CreatedAt,
+	}
+	var textParts []string
+	for _, item := range items {
+		cloned := cloneQueuedMessage(item)
+		if cloned.Text != "" {
+			textParts = append(textParts, cloned.Text)
+		}
+		if len(cloned.Images) > 0 {
+			out.Images = append(out.Images, cloned.Images...)
+		}
+		if len(cloned.TextAttachments) > 0 {
+			out.TextAttachments = append(out.TextAttachments, cloned.TextAttachments...)
+		}
+		for _, block := range cloned.Prompt {
+			if len(out.Prompt) > 0 {
+				if prevText, ok := extractPlainTextBlock(out.Prompt[len(out.Prompt)-1]); ok {
+					if nextText, ok := extractPlainTextBlock(block); ok {
+						if merged, err := encodePlainTextBlock(prevText + "\n" + nextText); err == nil {
+							out.Prompt[len(out.Prompt)-1] = merged
+							continue
+						}
+					}
+				}
+			}
+			out.Prompt = append(out.Prompt, block)
+		}
+	}
+	out.Text = strings.Join(textParts, "\n")
 	return out
 }
 
@@ -188,16 +258,16 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 		subs = sess.subscriberSliceLocked()
 		if sess.activePrompts == 0 {
 			if !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
-				popped := sess.queued[0]
-				sess.queued = sess.queued[1:]
-				if fwd, err := buildQueuedPromptForwardParams(key.sessionID, popped.Prompt); err == nil {
+				coalesced := coalesceQueuedMessages(sess.queued)
+				if fwd, err := buildQueuedPromptForwardParams(key.sessionID, coalesced.Prompt); err == nil {
+					sess.queued = nil
 					sess.activePrompts = 1
 					sess.activeTurn = true
 					sess.turnCancelled = false
 					sess.lastTurnEndedAt = time.Time{}
 					sess.bufferedUpdates = nil
 					sess.recordUserPromptLocked(fwd)
-					nextItem = &popped
+					nextItem = &coalesced
 					nextForward = fwd
 					queuedAfter = sess.cloneQueuedLocked()
 				} else {
