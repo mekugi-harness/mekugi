@@ -147,8 +147,23 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					c.threadMeta[threadID] = meta
 				}
 			}
+			c.clearOtherTurnDeliveryLocked(threadID, p.Turn.ID)
 			c.clearRetryNoticeLocked(threadID, "")
 			c.publishLocked()
+			c.mu.Unlock()
+		}
+
+	case "turn/delivery/updated":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+			Status   string `json:"status"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			c.mu.Lock()
+			if c.applyTurnDeliveryLocked(cmp.Or(p.ThreadID, c.mainThread), p.TurnID, p.Status) {
+				c.publishLocked()
+			}
 			c.mu.Unlock()
 		}
 
@@ -247,6 +262,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					c.setFeedbackLocked(diagnostic, true)
 				}
 			}
+			c.clearTurnDeliveryLocked(threadID, p.Turn.ID)
 			c.clearRetryNoticeLocked(threadID, p.Turn.ID)
 			c.removeNativePreviewsLocked(func(edit preview.Preview) bool {
 				return edit.Turn == p.Turn.ID && (p.ThreadID == "" || edit.Thread == p.ThreadID)
@@ -1076,11 +1092,67 @@ func (c *directNativeConnection) ensureItemLocked(threadID, turnID, itemID, item
 			Revision: 1,
 		},
 	}
+	if kind == "user" {
+		c.clearOtherTurnDeliveryLocked(threadID, "")
+	}
 	c.items[threadID] = append(c.items[threadID], rec)
 	if itemID != "" {
 		c.itemsByID[key] = rec
 	}
 	return rec
+}
+
+func (c *directNativeConnection) latestUserItemLocked(threadID string) *directItemRecord {
+	records := c.items[threadID]
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].entry.Kind == "user" {
+			return records[i]
+		}
+	}
+	return nil
+}
+
+func (c *directNativeConnection) applyTurnDeliveryLocked(threadID, turnID, status string) bool {
+	if threadID == "" || turnID == "" || (status != "delivered" && status != "read") {
+		return false
+	}
+	rec := c.latestUserItemLocked(threadID)
+	if rec == nil || rec.turnID != turnID {
+		return false
+	}
+	current := rec.entry.DeliveryStatus
+	if current == "read" || current == status {
+		return false
+	}
+	rec.entry.DeliveryStatus = status
+	rec.entry.Revision++
+	return true
+}
+
+func (c *directNativeConnection) clearTurnDeliveryLocked(threadID, turnID string) bool {
+	changed := false
+	for _, rec := range c.items[threadID] {
+		if rec.entry.DeliveryStatus == "" || (turnID != "" && rec.turnID != turnID) {
+			continue
+		}
+		rec.entry.DeliveryStatus = ""
+		rec.entry.Revision++
+		changed = true
+	}
+	return changed
+}
+
+func (c *directNativeConnection) clearOtherTurnDeliveryLocked(threadID, keepTurnID string) bool {
+	changed := false
+	for _, rec := range c.items[threadID] {
+		if rec.entry.DeliveryStatus == "" || (keepTurnID != "" && rec.turnID == keepTurnID) {
+			continue
+		}
+		rec.entry.DeliveryStatus = ""
+		rec.entry.Revision++
+		changed = true
+	}
+	return changed
 }
 
 // Restore the delegate footer without replacing a turn event received during

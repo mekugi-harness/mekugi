@@ -24,7 +24,8 @@ type Facts struct {
 	Question, Activity                                    uint64
 	AssignmentTo, AssignmentText                          string
 	Assignment                                            bool
-	Delivered                                             bool // Attributed mail received from another runtime.
+	Delivered                                             bool   // Attributed mail received from another runtime.
+	DeliveryStatus                                        string `json:"DeliveryStatus,omitzero"` // "delivered" or "read" on the latest user message.
 	Running, Live, Restored, Unconfirmed, ContextBoundary bool
 	Suppressed, OutputFailed, OutputComplete              bool
 	ItemComplete                                          bool

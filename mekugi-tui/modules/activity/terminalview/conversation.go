@@ -810,6 +810,22 @@ func (v *View) userItemContinued(out *conversationLines, entry activitypresentat
 	if entry.Kind != "user" || !entry.Observed.IsZero() {
 		stamp = terminalui.Dim + entry.Observed.Local().Format("15:04:05") + terminalui.Undim
 	}
+	if entry.Kind == "user" {
+		receipt := ""
+		switch entry.DeliveryStatus {
+		case "delivered":
+			receipt = terminalui.Dim + "Delivered" + terminalui.Undim
+		case "read":
+			receipt = terminalui.Dim + "Read" + terminalui.Undim
+		}
+		if receipt != "" {
+			if stamp != "" {
+				stamp = receipt + terminalui.Dim + " · " + terminalui.Undim + stamp
+			} else {
+				stamp = receipt
+			}
+		}
+	}
 	spilled := entry.SpilledPreview != "" || entry.SpilledMeta != ""
 	hovered := spilled && v.Snippet.Run == entry.Seq && v.Snippet.Block == 0
 	metaText := ""
