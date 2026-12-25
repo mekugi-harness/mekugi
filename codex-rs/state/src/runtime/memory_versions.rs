@@ -17,7 +17,10 @@ impl StateRuntime {
             MemoryVersion::V2 => self
                 .memories_v2
                 .get_or_try_init(|| async {
-                    let pool = self.sqlite.open_memories_v2_db().await?;
+                    // Box the one-time SQLite pool init so callers (such as `run_turn`)
+                    // do not embed the full sqlx connection future inline or overflow
+                    // rustc's async-layout recursion limit.
+                    let pool = Box::pin(self.sqlite.open_memories_v2_db()).await?;
                     Ok(MemoryStore::new(Arc::new(pool), Arc::clone(&self.pool)))
                 })
                 .await
