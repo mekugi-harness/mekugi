@@ -41,3 +41,17 @@ test("consecutive settled edits to one file share a row", () => {
   assert.doesNotMatch(row(5), /×/);
   assert.doesNotMatch(row(6), /×/);
 });
+
+test("consecutive settled edits sum existing ×N counts from multi-edit cells", () => {
+  const entries = [
+    edit(1, "Edit", "config.go", "+32 −15 · ×2"),
+    edit(2, "Edit", "config.go", "+4 −1"),
+    edit(3, "Edit", "config.go", "+1 −0 · ×3"),
+  ];
+  const html = render(Transcript, { props: { entries } }).body;
+  const rows = [...html.matchAll(/data-entry="(\d+)"/g)].map((match) => Number(match[1]));
+  assert.deepEqual(rows, [1]);
+  assert.match(html, /37<\/span>/);
+  assert.match(html, /16<\/span>/);
+  assert.match(html, /×6/);
+});

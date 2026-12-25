@@ -131,7 +131,20 @@ export function editEntryPaths(entry: Entry): string[] {
   return out;
 }
 
-const editCounts = /^\+(\d+) −(\d+)$/;
+const editCounts = /^(?:(?:\+(\d+) −(\d+)(?: · ×(\d+))?)|×(\d+))$/;
+
+function parseEditLabel(
+  label?: string,
+): { added: number; removed: number; count: number } | undefined {
+  if (label === undefined) return { added: 0, removed: 0, count: 1 };
+  const match = label.match(editCounts);
+  if (!match) return undefined;
+  return {
+    added: match[1] ? Number(match[1]) : 0,
+    removed: match[2] ? Number(match[2]) : 0,
+    count: match[3] ? Number(match[3]) : match[4] ? Number(match[4]) : 1,
+  };
+}
 
 // A settled one-file edit or creation, as one fileChange item records it.
 function settledEdit(entry: Entry): Value | undefined {
@@ -148,7 +161,7 @@ function settledEdit(entry: Entry): Value | undefined {
     value.pending ||
     value.skipped ||
     failed(value) ||
-    (value.label !== undefined && !editCounts.test(value.label))
+    !parseEditLabel(value.label)
   )
     return undefined;
   return value;
@@ -180,11 +193,15 @@ export function mergeEdits(entries: readonly Entry[]): Entry {
   if (entries.length < 2 || !value) return first;
   let added = 0;
   let removed = 0;
+  let count = 0;
   for (const entry of entries) {
-    const match = entry.values?.[0]?.label?.match(editCounts);
-    if (match) {
-      added += Number(match[1]);
-      removed += Number(match[2]);
+    const parsed = parseEditLabel(entry.values?.[0]?.label);
+    if (parsed) {
+      added += parsed.added;
+      removed += parsed.removed;
+      count += parsed.count;
+    } else {
+      count += 1;
     }
   }
   const counts = added || removed ? `+${added} −${removed} · ` : "";
@@ -194,7 +211,7 @@ export function mergeEdits(entries: readonly Entry[]): Entry {
     values: [
       {
         ...value,
-        label: `${counts}×${entries.length}`,
+        label: `${counts}×${count}`,
         code: diffs.join("\n") || undefined,
       },
     ],

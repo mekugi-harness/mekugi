@@ -1265,6 +1265,10 @@ interface CachedProjection {
 
 const codeModeProjectionCache = new WeakMap<AcpCodeModeCell, CachedProjection>();
 
+export function normalizeCodeModeOpPath(path: string): string {
+  return path.replace(/^\.\//, "");
+}
+
 export function projectCodeModeValues(
   cell: AcpCodeModeCell,
   running: boolean,
@@ -1364,17 +1368,44 @@ function computeCodeModeValues(
 
   const opValues: Value[] = [];
   const editedPaths = new Set<string>();
+  const mutatedPaths = new Set<string>();
+  for (const action of actions) {
+    if (action.kind !== "fs" || action.verb === "Read") continue;
+    mutatedPaths.add(normalizeCodeModeOpPath(action.path));
+    if (action.verb === "Move" && action.path.includes(" => ")) {
+      for (const endpoint of action.path.split(" => ")) {
+        if (endpoint) mutatedPaths.add(normalizeCodeModeOpPath(endpoint));
+      }
+    }
+  }
+
+  let lastEdit: { value: Value; normPath: string; count: number } | undefined;
 
   for (const action of actions) {
     if (action.kind === "fs") {
       if (action.verb === "Read") {
-        opValues.push({
-          kind: "reads",
-          verb: "Read",
-          reads: [{ path: action.path }],
-          workdir: cell.workdir,
-          running,
-        });
+        const normPath = normalizeCodeModeOpPath(action.path);
+        if (mutatedPaths.has(normPath)) continue;
+        const prev = opValues.at(-1);
+        if (
+          prev?.kind === "reads" &&
+          prev.verb === "Read" &&
+          prev.reads &&
+          prev.workdir === cell.workdir
+        ) {
+          if (!prev.reads.some((r) => normalizeCodeModeOpPath(r.path) === normPath)) {
+            prev.reads.push({ path: action.path });
+          }
+        } else {
+          lastEdit = undefined;
+          opValues.push({
+            kind: "reads",
+            verb: "Read",
+            reads: [{ path: action.path }],
+            workdir: cell.workdir,
+            running,
+          });
+        }
       } else {
         editedPaths.add(action.path);
         if (action.verb === "Move" && action.path.includes(" => ")) {
@@ -1382,15 +1413,24 @@ function computeCodeModeValues(
             if (endpoint) editedPaths.add(endpoint);
           }
         }
-        opValues.push({
+        const normPath = normalizeCodeModeOpPath(action.path);
+        if (action.verb === "Edit" && lastEdit && lastEdit.normPath === normPath) {
+          lastEdit.count += 1;
+          lastEdit.value.label = `×${lastEdit.count}`;
+          continue;
+        }
+        const value: Value = {
           kind: "op",
           verb: action.verb,
           path: action.path,
           workdir: cell.workdir,
           running,
-        });
+        };
+        opValues.push(value);
+        lastEdit = action.verb === "Edit" ? { value, normPath, count: 1 } : undefined;
       }
     } else {
+      lastEdit = undefined;
       const wd = action.workdir ?? cell.workdir;
       for (const seg of parseShellSegments(action.cmd)) {
         opValues.push(classifyShellSegment(seg, running, wd));

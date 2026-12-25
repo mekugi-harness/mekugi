@@ -21,6 +21,7 @@ import {
   isQuietInspectionVerb,
   parseCodeModeOutput,
   parseShellSegments,
+  normalizeCodeModeOpPath,
   projectCodeModeValues,
   projectMcpToolValue,
   type AcpCodeModeCell,
@@ -731,6 +732,14 @@ export function snapshotItemsToProjectedItems(
   return out;
 }
 
+function formatEditLabel(added: number, removed: number, count: number): string | undefined {
+  const hasCounts = added > 0 || removed > 0;
+  if (count >= 2) {
+    return `${hasCounts ? `+${added} −${removed} · ` : ""}×${count}`;
+  }
+  return hasCounts ? `+${added} −${removed}` : undefined;
+}
+
 function projectCodeModeReceiptOps(
   ops: readonly AcpCodeModeOp[],
   running: boolean,
@@ -745,12 +754,35 @@ function projectCodeModeReceiptOps(
   const figures: AcpEmittedFigure[] = [];
   let hadCmdError = false;
 
+  // Match native Codex code-mode receipts: standalone reads for files mutated
+  // in the same cell (e.g. utils.replaceFile / utils.updateJson reading before
+  // writing) are suppressed so edit cells do not interleave spurious Read rows.
+  const mutatedPaths = new Set<string>();
+  for (const op of ops) {
+    if (op.kind !== "edit") continue;
+    if (op.op !== "copy") mutatedPaths.add(normalizeCodeModeOpPath(op.path));
+    if (op.dest) mutatedPaths.add(normalizeCodeModeOpPath(op.dest));
+  }
+
+  let lastEdit:
+    | {
+        value: Value;
+        normPath: string;
+        added: number;
+        removed: number;
+        count: number;
+        diffs: string[];
+      }
+    | undefined;
+
   // Recorded read, edit, and image ops only appear in receipts after succeeding,
   // and each run op carries its own exitCode. Outer cell failure must not
   // retroactively mark earlier succeeded operations as failed.
   for (const op of ops) {
     switch (op.kind) {
       case "read": {
+        const normPath = normalizeCodeModeOpPath(op.path);
+        if (mutatedPaths.has(normPath)) break;
         const prev = values.at(-1);
         if (
           prev &&
@@ -760,8 +792,11 @@ function projectCodeModeReceiptOps(
           !prev.failed &&
           !prev.workdir
         ) {
-          prev.reads.push({ path: op.path });
+          if (!prev.reads.some((r) => normalizeCodeModeOpPath(r.path) === normPath)) {
+            prev.reads.push({ path: op.path });
+          }
         } else {
+          lastEdit = undefined;
           values.push({
             kind: "reads",
             verb: "Read",
@@ -781,22 +816,52 @@ function projectCodeModeReceiptOps(
               ? "Move"
               : op.op === "copy"
                 ? "Copy"
-                : op.op === "create" || op.op === "mkdir"
+                : op.op === "add" || op.op === "create" || op.op === "mkdir"
                   ? "Create"
                   : "Edit";
-        const hasCounts = (op.added ?? 0) > 0 || (op.removed ?? 0) > 0;
-        values.push({
+        const normPath = normalizeCodeModeOpPath(op.path);
+        const added = op.added ?? 0;
+        const removed = op.removed ?? 0;
+        if (verb === "Edit" && !op.dest && lastEdit && lastEdit.normPath === normPath) {
+          lastEdit.added += added;
+          lastEdit.removed += removed;
+          lastEdit.count += 1;
+          if (op.diff) lastEdit.diffs.push(op.diff);
+          lastEdit.value.label = formatEditLabel(lastEdit.added, lastEdit.removed, lastEdit.count);
+          if (lastEdit.diffs.length) {
+            lastEdit.value.code = lastEdit.diffs.join("\n");
+            lastEdit.value.lang = "diff";
+            lastEdit.value.foldSource = true;
+          }
+          break;
+        }
+        const label = formatEditLabel(added, removed, 1);
+        const value: Value = {
           kind: "op",
           verb,
           path: op.dest ? `${op.path} => ${op.dest}` : op.path,
-          ...(hasCounts ? { label: `+${op.added ?? 0} −${op.removed ?? 0}` } : {}),
+          ...(label ? { label } : {}),
           ...(op.diff ? { code: op.diff, lang: "diff", foldSource: true } : {}),
           running,
           failed: false,
-        });
+        };
+        values.push(value);
+        if ((verb === "Create" || verb === "Edit") && op.op !== "mkdir" && !op.dest) {
+          lastEdit = {
+            value,
+            normPath,
+            added,
+            removed,
+            count: 1,
+            diffs: op.diff ? [op.diff] : [],
+          };
+        } else {
+          lastEdit = undefined;
+        }
         break;
       }
       case "run": {
+        lastEdit = undefined;
         const cmdFailed = op.exitCode !== undefined && op.exitCode !== 0;
         if (cmdFailed) hadCmdError = true;
         const exitCode = op.exitCode ?? (running ? undefined : 0);
@@ -879,6 +944,7 @@ function projectCodeModeReceiptOps(
         break;
       }
       case "image":
+        lastEdit = undefined;
         values.push({
           kind: "reads",
           verb: "View",
@@ -1726,12 +1792,7 @@ export function projectAcpTranscript(
       }
 
       if (item.mekugiOps?.length) {
-        const projected = projectCodeModeReceiptOps(
-          item.mekugiOps,
-          running,
-          failed,
-          item.codeMode,
-        );
+        const projected = projectCodeModeReceiptOps(item.mekugiOps, running, failed, item.codeMode);
         if (projected.values.length) {
           const isError = projected.entryKind === "error" || failed;
           entries.push({

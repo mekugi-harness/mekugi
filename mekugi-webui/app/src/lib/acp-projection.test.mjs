@@ -542,9 +542,10 @@ test("projectAcpToEntries classifies piped inspection commands, fs calls, and bu
   const mixed = entries.find((e) => e.itemId === "tc-mixed");
   assert.deepEqual(
     mixed?.values?.map((v) => v.verb),
-    ["Edit", "Edit", "Inspect", "Ran"],
+    ["Edit", "Inspect", "Ran"],
   );
-  assert.equal(mixed?.values?.[3]?.tail, undefined);
+  assert.equal(mixed?.values?.[0]?.label, "×2");
+  assert.equal(mixed?.values?.[2]?.tail, undefined);
 
   const builtinRead = entries.find((e) => e.itemId === "tc-builtin-read");
   assert.equal(builtinRead?.values?.[0]?.verb, "Read");
@@ -940,6 +941,7 @@ test("snapshotItemsToProjectedItems projects structured mekugiOps without AST gu
       },
       rawOutput: "Wall time: 0.01s\nScript completed",
       mekugiOps: [
+        { kind: "read", path: "notes.txt" },
         { kind: "read", path: "hello.txt" },
         {
           kind: "edit",
@@ -1149,6 +1151,7 @@ test("projectCodeModeReceiptOps keeps succeeded reads/edits non-failed when oute
       },
       rawOutput: "Wall time: 0.4s\nScript completed",
       mekugiOps: [
+        { kind: "read", path: "notes.txt" },
         { kind: "read", path: "a.ts" },
         { kind: "edit", path: "a.ts", op: "update", added: 1, removed: 0 },
         { kind: "run", command: "echo ok", exitCode: 0, output: "ok\n" },
@@ -1165,10 +1168,11 @@ test("projectCodeModeReceiptOps keeps succeeded reads/edits non-failed when oute
       rawInput: {
         ServerName: "mekugi-code-mode",
         ToolName: "exec",
-        Arguments: { code: "await fs.readFile('a.ts', 'utf8'); throw new Error('boom');" },
+        Arguments: { code: "await fs.readFile('notes.txt', 'utf8'); throw new Error('boom');" },
       },
       rawOutput: "Wall time: 0.1s\nScript failed:\nError: boom",
       mekugiOps: [
+        { kind: "read", path: "notes.txt" },
         { kind: "read", path: "a.ts" },
         { kind: "edit", path: "a.ts", op: "update", added: 2, removed: 1 },
       ],
@@ -1204,4 +1208,153 @@ test("projectCodeModeReceiptOps keeps succeeded reads/edits non-failed when oute
   assert.equal(scriptThrow.values?.[2]?.kind, "error");
   assert.equal(scriptThrow.values?.[2]?.verb, "Error");
   assert.equal(scriptThrow.values?.[2]?.failed, true);
+});
+
+test("projectCodeModeReceiptOps maps add to Create, suppresses read-before-edit, and collapses consecutive same-file edits", async () => {
+  const { isEditEntry } = await import("./kinds.ts");
+  const items = snapshotItemsToProjectedItems([
+    { kind: "user", id: "u-0", text: "Apply fix" },
+    {
+      kind: "tool",
+      id: "tool:tc-create-and-replace",
+      toolCallId: "tc-create-and-replace",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// create + replaceFile x2" },
+      },
+      rawOutput: "Wall time: 0.1s\nScript completed",
+      mekugiOps: [
+        {
+          kind: "edit",
+          path: "internal/acpbridge/managed_sessions.go",
+          op: "add",
+          diff: "@@ -0,0 +1,173 @@\n+package acpbridge",
+          added: 173,
+          removed: 0,
+        },
+        { kind: "read", path: "./internal/acpbridge/config.go" },
+        {
+          kind: "edit",
+          path: "internal/acpbridge/config.go",
+          op: "update",
+          diff: "@@ -1,1 +1,2 @@\n+import",
+          added: 1,
+          removed: 0,
+        },
+        { kind: "read", path: "internal/acpbridge/config.go" },
+        {
+          kind: "edit",
+          path: "internal/acpbridge/config.go",
+          op: "update",
+          diff: "@@ -10,15 +11,31 @@\n+updated",
+          added: 31,
+          removed: 15,
+        },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-create-then-edit",
+      toolCallId: "tc-create-then-edit",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// writeFile + replaceFile on new file" },
+      },
+      rawOutput: "Wall time: 0.1s\nScript completed",
+      mekugiOps: [
+        { kind: "edit", path: "new.go", op: "add", diff: "@@ 1 @@", added: 10, removed: 0 },
+        { kind: "read", path: "new.go" },
+        { kind: "edit", path: "new.go", op: "update", diff: "@@ 2 @@", added: 2, removed: 1 },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-failed-replace-keeps-read",
+      toolCallId: "tc-failed-replace-keeps-read",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "failed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "await utils.replaceFile('missing-match.go', 'nope', 'yes');" },
+      },
+      rawOutput: "Wall time: 0.05s\nScript failed:\nError: expected 1 match, got 0",
+      mekugiOps: [
+        { kind: "read", path: "missing-match.go" },
+        { kind: "read", path: "./missing-match.go" },
+      ],
+    },
+    {
+      kind: "tool",
+      id: "tool:tc-separated-edits",
+      toolCallId: "tc-separated-edits",
+      name: "call_mcp_tool",
+      title: "MCP Tool exec",
+      status: "completed",
+      rawInput: {
+        ServerName: "mekugi-code-mode",
+        ToolName: "exec",
+        Arguments: { code: "// edit, run, edit + standalone reads" },
+      },
+      rawOutput: "Wall time: 0.2s\nScript completed",
+      mekugiOps: [
+        { kind: "read", path: "readme.md" },
+        { kind: "read", path: "./readme.md" },
+        { kind: "read", path: "a.go" },
+        { kind: "edit", path: "a.go", op: "update", added: 2, removed: 0 },
+        { kind: "run", command: "echo ok", exitCode: 0, output: "ok\n" },
+        { kind: "read", path: "a.go" },
+        { kind: "edit", path: "a.go", op: "update", added: 3, removed: 1 },
+        { kind: "edit", path: "a.go", op: "delete" },
+      ],
+    },
+  ]);
+
+  const proj = { ...createAcpProjectionState(), items, seq: items.length };
+  const res = projectAcpTranscript(proj, new Map(), undefined, "sess-1");
+
+  const cell1 = res.entries.find((e) => e.itemId === "tc-create-and-replace");
+  assert.ok(cell1);
+  assert.equal(isEditEntry(cell1), true);
+  assert.equal(cell1.values?.length, 2);
+  assert.equal(cell1.values?.[0]?.verb, "Create");
+  assert.equal(cell1.values?.[0]?.path, "internal/acpbridge/managed_sessions.go");
+  assert.equal(cell1.values?.[0]?.label, "+173 −0");
+  assert.equal(cell1.values?.[1]?.verb, "Edit");
+  assert.equal(cell1.values?.[1]?.path, "internal/acpbridge/config.go");
+  assert.equal(cell1.values?.[1]?.label, "+32 −15 · ×2");
+  assert.equal(cell1.values?.[1]?.code, "@@ -1,1 +1,2 @@\n+import\n@@ -10,15 +11,31 @@\n+updated");
+
+  const cell2 = res.entries.find((e) => e.itemId === "tc-create-then-edit");
+  assert.ok(cell2);
+  assert.equal(cell2.values?.length, 1);
+  assert.equal(cell2.values?.[0]?.verb, "Create");
+  assert.equal(cell2.values?.[0]?.label, "+12 −1 · ×2");
+  assert.equal(cell2.values?.[0]?.code, "@@ 1 @@\n@@ 2 @@");
+
+  const failedReplace = res.entries.find((e) => e.itemId === "tc-failed-replace-keeps-read");
+  assert.ok(failedReplace);
+  assert.equal(failedReplace.values?.length, 2);
+  assert.equal(failedReplace.values?.[0]?.verb, "Read");
+  assert.deepEqual(failedReplace.values?.[0]?.reads, [{ path: "missing-match.go" }]);
+  assert.equal(failedReplace.values?.[1]?.verb, "Error");
+
+  const separated = res.entries.find((e) => e.itemId === "tc-separated-edits");
+  assert.ok(separated);
+  assert.deepEqual(
+    separated.values?.map((v) => v.verb),
+    ["Read", "Edit", "Ran", "Edit", "Delete"],
+  );
+  assert.deepEqual(separated.values?.[0]?.reads, [{ path: "readme.md" }]);
+  assert.equal(separated.values?.[1]?.label, "+2 −0");
+  assert.equal(separated.values?.[3]?.label, "+3 −1");
 });
