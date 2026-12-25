@@ -207,8 +207,52 @@ fi
 if [ -s "$snapshot_tree/rust_changed" ]; then
     if ! run_hook_step 'Checking Rust formatting in the staged tree...' \
         sh -c 'xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check < "$1"' _ "$snapshot_tree/rust_changed"; then
-        printf '%s\n' 'Commit blocked: run `just fmt` to format staged Rust files.' >&2
-        exit 1
+        if [ "$auto_update" -eq 1 ]; then
+            rust_to_format="$snapshot_tree/rust_to_format"
+            rust_partial=""
+            : > "$rust_to_format"
+            tr '\0' '\n' < "$snapshot_tree/rust_changed" > "$snapshot_tree/rust_changed.lines"
+            : > "$snapshot_tree/rust_to_format.lines"
+            while IFS= read -r rel; do
+                [ -n "$rel" ] && [ -f "$rel" ] || continue
+                if ! rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check "$rel" >/dev/null 2>&1; then
+                    if has_unstaged_edits "$rel"; then
+                        rust_partial="${rust_partial}${rust_partial:+
+}  - $rel"
+                    else
+                        printf '%s\0' "$rel" >> "$rust_to_format"
+                        printf '%s\n' "$rel" >> "$snapshot_tree/rust_to_format.lines"
+                    fi
+                fi
+            done < "$snapshot_tree/rust_changed.lines"
+            if [ -s "$rust_to_format" ]; then
+                if ! run_hook_step 'Auto-formatting staged Rust files...' \
+                    sh -c 'xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml < "$1"' _ "$rust_to_format"; then
+                    printf '%s\n' 'Commit blocked: could not auto-format staged Rust files.' >&2
+                    exit 1
+                fi
+                while IFS= read -r rel; do
+                    [ -n "$rel" ] || continue
+                    sync_and_stage "$rel"
+                done < "$snapshot_tree/rust_to_format.lines"
+            fi
+            if [ -n "$rust_partial" ]; then
+                printf 'Commit blocked: partially staged Rust files need formatting (auto-format skipped to preserve unstaged hunks):\n%s\n' "$rust_partial" >&2
+                exit 1
+            fi
+            if ! run_hook_step 'Re-checking Rust formatting in the staged tree...' \
+                sh -c 'xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check < "$1"' _ "$snapshot_tree/rust_changed"; then
+                printf '%s\n' 'Commit blocked: run `just fmt` to format staged Rust files.' >&2
+                exit 1
+            fi
+        else
+            if [ "$is_pathspec_commit" -eq 1 ]; then
+                printf '%s\n' 'Commit blocked: unformatted Rust files (auto-format is disabled for pathspec commits; run `just fmt` and stage them).' >&2
+            else
+                printf '%s\n' 'Commit blocked: run `just fmt` to format staged Rust files.' >&2
+            fi
+            exit 1
+        fi
     fi
 fi
 if [ "$docs_changed" -eq 1 ]; then
