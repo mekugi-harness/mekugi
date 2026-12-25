@@ -448,6 +448,7 @@ export type Entry = {
   content?: ContentReference | null;
   autoContent?: boolean;
   retainedFileChange?: boolean;
+  editItemIds?: Array<string>;
   spans?: Array<TextSpan>;
   spilled?: {
     preview: string;

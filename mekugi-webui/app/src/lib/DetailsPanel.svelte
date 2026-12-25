@@ -102,8 +102,8 @@
             { thread: id, body: { path: target.path } },
             { signal },
           )
-        : retainedEdit && ref?.itemId
-          ? streams.current.readEditDetails(ref.itemId, signal)
+        : retainedEdit && (entry?.editItemIds?.length || ref?.itemId)
+          ? streams.current.readEditDetails(entry?.editItemIds ?? ref!.itemId!, signal)
           : streams.current.readContent(
               target?.kind === "run" ? { itemId: target.itemId } : ref!,
               signal,
@@ -262,17 +262,21 @@
         {@const cwd = normalizeWorkdir(result.workdir, streams.current.session?.workspace)}
         {@render source(item.display?.script ?? item.command, "bash")}
         <p class="my-2 text-muted">
-          {#if result.batchExit}Batch ·
+          {#if result.batchExit}
+            Batch ·
           {/if}
           {#if approval !== "pending"}
             {result.running ? "Running" : result.failed ? "Failed" : "Completed"}
           {/if}
           {#if result.exitCode != null}
-            · exit {result.exitCode}{/if}
+            · exit {result.exitCode}
+          {/if}
           {#if result.duration != null}
-            · {duration(result.duration)}{/if}
+            · {duration(result.duration)}
+          {/if}
           {#if cwd}
-            · {cwd}{/if}
+            · {cwd}
+          {/if}
         </p>
         {@render source(item.aggregatedOutput ?? "", undefined, link?.range, true)}
       {:else if item.type === "fileChange"}
@@ -284,7 +288,11 @@
             {/if}
           </div>
         {/each}
-      {:else if item.type === "functionCallOutput" && item.namespace === "context" && (item.name === "attachments" || item.name === "preload")}
+      {:else if
+        item.type === "functionCallOutput" &&
+        item.namespace === "context" &&
+        (item.name === "attachments" || item.name === "preload")
+      }
         <SourceDetails sources={item.sourceReceipts ?? []} output={item.output} />
       {:else if item.type === "agentMail" && item.sourceReceipts?.length}
         <Markdown text={item.text} codeHeaders />

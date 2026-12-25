@@ -153,7 +153,6 @@ function settledEdit(entry: Entry): Value | undefined {
     entry.kind !== "tool" ||
     entry.running ||
     entry.outcome === "error" ||
-    entry.retainedFileChange ||
     value?.kind !== "op" ||
     !value.path ||
     value.effect ||
@@ -180,6 +179,7 @@ export function joinsEdit(first: Entry, next: Entry): boolean {
     b.verb === "Edit" &&
     a.path === b.path &&
     first.agent === next.agent &&
+    !!first.retainedFileChange === !!next.retainedFileChange &&
     a.workdir === b.workdir &&
     (a.sources ?? []).join() === (b.sources ?? []).join()
   );
@@ -206,8 +206,15 @@ export function mergeEdits(entries: readonly Entry[]): Entry {
   }
   const counts = added || removed ? `+${added} −${removed} · ` : "";
   const diffs = entries.flatMap((entry) => entry.values?.[0]?.code ?? []);
+  const editItemIds = first.retainedFileChange
+    ? entries.flatMap((entry) => {
+        const id = entry.content?.itemId ?? entry.itemId;
+        return id ? [id] : [];
+      })
+    : undefined;
   return {
     ...first,
+    ...(editItemIds?.length ? { editItemIds } : {}),
     values: [
       {
         ...value,

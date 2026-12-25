@@ -3524,33 +3524,36 @@ export class Stream {
     return this.identities.get(name)?.name ?? name;
   }
 
-  async readEditDetails(itemId: string, signal: AbortSignal) {
+  async readEditDetails(itemId: string | readonly string[], signal: AbortSignal) {
     const machine = this.#machine;
     const id = this.#id;
     if (!machine || !id) throw new Error("Open a thread on an execution machine first.");
     const lifetime = AbortSignal.any([signal, this.#requests.signal]);
+    const itemIds = typeof itemId === "string" ? [itemId] : itemId;
     const files: ReviewFile[] = [];
     let workspace = "";
-    let cursor: string | undefined;
-    do {
-      // The item selects one fs operation. Use the normal review page's
-      // display limit so an oversized patch does not need reassembly here.
-      const page = await machine.request<ThreadChangesReadResponse>(
-        "thread/changes/read",
-        {
-          threadId: id,
-          itemId,
-          ...allChangeScopes,
-          limit: changesPageSize,
-          cursor,
-        },
-        { signal: lifetime },
-      );
-      lifetime.throwIfAborted();
-      workspace = page.workspace ?? "";
-      files.push(...page.files.map(changeFileReview));
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor);
+    for (const targetItemId of itemIds) {
+      let cursor: string | undefined;
+      do {
+        // The item selects one fs operation. Use the normal review page's
+        // display limit so an oversized patch does not need reassembly here.
+        const page = await machine.request<ThreadChangesReadResponse>(
+          "thread/changes/read",
+          {
+            threadId: id,
+            itemId: targetItemId,
+            ...allChangeScopes,
+            limit: changesPageSize,
+            cursor,
+          },
+          { signal: lifetime },
+        );
+        lifetime.throwIfAborted();
+        workspace = page.workspace ?? "";
+        files.push(...page.files.map(changeFileReview));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+    }
     return { workspace, files };
   }
 

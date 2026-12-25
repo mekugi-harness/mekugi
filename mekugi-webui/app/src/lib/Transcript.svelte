@@ -209,15 +209,18 @@
         last.views.push(entry);
         continue;
       }
+      const current = currentEntry(entry);
+      const lastCurrent = last ? currentEntry(last.entry) : undefined;
       if (
         preferences.tools === "auto" &&
         last &&
+        lastCurrent &&
         !last.thoughts &&
         !last.views &&
         last.entry.turnId === entry.turnId &&
-        joinsEdit(last.entry, entry) &&
-        !currentEntry(last.entry).values?.[0]?.approval &&
-        !currentEntry(entry).values?.[0]?.approval
+        joinsEdit(lastCurrent, current) &&
+        !lastCurrent.values?.[0]?.approval &&
+        !current.values?.[0]?.approval
       ) {
         (last.edits ??= [last.entry]).push(entry);
         continue;
@@ -729,16 +732,20 @@
               "pointer-events-none text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-1 @min-[54rem]:right-full @min-[54rem]:mr-4",
               preferences.timestamps === "hover" && "clock",
             ]}
-            title="Time">{row.at}</time
+            title="Time"
           >
+            {row.at}
+          </time>
         {/if}
         {#if response}<ResponseCopy text={response} variant="inline" />{/if}
-        {#if userText}<ResponseCopy
+        {#if userText}
+          <ResponseCopy
             text={userText}
             variant="inline"
             label="Copy message"
             copied="Message copied."
-          />{/if}
+          />
+        {/if}
         {#if !row.work && inspect}
           <button
             type="button"
@@ -758,12 +765,14 @@
         item={expanded.item}
         loading={expanded.loading}
         error={expanded.error}
-        onopenpane={onselect
-          ? () => {
-              closeInline(row.id);
-              onselect(entry);
-            }
-          : undefined}
+        onopenpane={
+          onselect
+            ? () => {
+                closeInline(row.id);
+                onselect(entry);
+              }
+            : undefined
+        }
       />
     {/if}
   </div>
