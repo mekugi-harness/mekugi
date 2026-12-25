@@ -198,13 +198,7 @@
   $effect(() => {
     if (view.machine !== machine.id || (!view.newThread && !view.newAcp)) return;
     const hasMessage = !!view.message;
-    const hasConfig = !!(
-      view.fromThread ||
-      view.model ||
-      view.effort ||
-      view.profile ||
-      view.cwd
-    );
+    const hasConfig = !!(view.fromThread || view.model || view.effort || view.profile || view.cwd);
     if (!hasMessage && !hasConfig) return;
     untrack(() => {
       if (hasMessage) {

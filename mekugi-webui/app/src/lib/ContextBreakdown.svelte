@@ -149,13 +149,17 @@
   {:else if error}
     <Alert>{error}</Alert>
   {:else if data}
-    {@const denom = data.contextWindow && data.contextWindow > 0 ? data.contextWindow : data.usedTokens}
+    {@const denom =
+      data.contextWindow && data.contextWindow > 0 ? data.contextWindow : data.usedTokens}
     {@const compactBuffer =
       data.autoCompactLimit && data.contextWindow && data.contextWindow > data.autoCompactLimit
         ? data.contextWindow - data.autoCompactLimit
         : 0}
     <div class="cb-hero">
-      <div class="cb-grid rounded-lg border border-rule bg-surface/50" aria-label="Context window usage grid">
+      <div
+        class="cb-grid rounded-lg border border-rule bg-surface/50"
+        aria-label="Context window usage grid"
+      >
         {#each gridCells as cell, idx (idx)}
           <span class={dotClass(cell.id)} title={cell.label}></span>
         {/each}
@@ -165,11 +169,15 @@
         <div class="flex flex-col gap-1">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
             <span class="font-semibold text-ink">
-              {data.model ?? "Unknown model"}{#if data.reasoningEffort} ({data.reasoningEffort}){/if}
+              {data.model ?? "Unknown model"}{#if data.reasoningEffort}
+                ({data.reasoningEffort}){/if}
             </span>
             <span class="text-muted">·</span>
             <span class="font-mono font-medium text-ink">
-              {data.estimated ? "~" : ""}{tokens(data.usedTokens)}{#if data.contextWindow}/{tokens(data.contextWindow)} tokens ({share(data.usedTokens, data.contextWindow)}){:else} tokens{/if}
+              {data.estimated ? "~" : ""}{tokens(data.usedTokens)}{#if data.contextWindow}/{tokens(
+                  data.contextWindow,
+                )} tokens ({share(data.usedTokens, data.contextWindow)}){:else}
+                tokens{/if}
             </span>
             {#if data.estimated}
               <Tag>Estimated</Tag>
@@ -216,12 +224,16 @@
 
     {#if data.skills.length > 0}
       <section class="flex flex-col gap-1 border-t border-rule pt-3">
-        <h3 class="text-xs font-semibold text-ink">Skill files <span class="font-normal text-muted">· /skills</span></h3>
+        <h3 class="text-xs font-semibold text-ink">
+          Skill files <span class="font-normal text-muted">· /skills</span>
+        </h3>
         <ul class="flex flex-col gap-1 text-xs">
           {#each data.skills as item (item.name + (item.path ?? ""))}
             <li class="cb-row flex items-baseline justify-between gap-3">
               <span class="min-w-0 truncate font-mono text-muted">
-                <span class="mr-1.5 select-none">└</span><span class="text-ink">{item.path ?? item.name}</span>
+                <span class="mr-1.5 select-none">└</span><span class="text-ink"
+                  >{item.path ?? item.name}</span
+                >
               </span>
               <span class="shrink-0 font-mono text-ink">{tokens(item.tokens)} tokens</span>
             </li>
@@ -237,7 +249,9 @@
           {#each data.mcpServers as item (item.name)}
             <li class="cb-row flex items-baseline justify-between gap-3">
               <span class="min-w-0 truncate text-muted">
-                <span class="mr-1.5 font-mono select-none">└</span><span class="text-ink">{item.name}</span>
+                <span class="mr-1.5 font-mono select-none">└</span><span class="text-ink"
+                  >{item.name}</span
+                >
               </span>
               <span class="shrink-0 font-mono text-ink">{tokens(item.tokens)} tokens</span>
             </li>
@@ -253,7 +267,9 @@
           {#each data.sources as item (item.name + (item.path ?? ""))}
             <li class="cb-row flex items-baseline justify-between gap-3">
               <span class="min-w-0 truncate text-muted">
-                <span class="mr-1.5 font-mono select-none">└</span><span class="text-ink">{item.path ?? item.name}</span>
+                <span class="mr-1.5 font-mono select-none">└</span><span class="text-ink"
+                  >{item.path ?? item.name}</span
+                >
               </span>
               <span class="shrink-0 font-mono text-ink">{tokens(item.tokens)} tokens</span>
             </li>

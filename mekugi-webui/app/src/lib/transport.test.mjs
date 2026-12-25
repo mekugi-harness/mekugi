@@ -141,7 +141,9 @@ test("workbench and composition routes never infer a target", () => {
 });
 
 test("parseSelection extracts message prefill on scoped routes and selectionHash omits it", () => {
-  const threadSel = parseSelection("#machine=arch-dev&thread=t1&message=Continue+work%0Awith+context");
+  const threadSel = parseSelection(
+    "#machine=arch-dev&thread=t1&message=Continue+work%0Awith+context",
+  );
   assert.equal(threadSel.machine, "arch-dev");
   assert.equal(threadSel.session, "t1");
   assert.equal(threadSel.message, "Continue work\nwith context");

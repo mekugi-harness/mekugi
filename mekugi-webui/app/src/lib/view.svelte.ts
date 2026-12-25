@@ -60,13 +60,7 @@ export function compose(
     prefill?.profile ||
     prefill?.cwd
   );
-  if (
-    machine !== view.machine ||
-    !view.newThread ||
-    view.acpAgent ||
-    view.newAcp ||
-    hasPrefill
-  ) {
+  if (machine !== view.machine || !view.newThread || view.acpAgent || view.newAcp || hasPrefill) {
     const workspace = machine === view.machine ? view.workspace : undefined;
     go(
       {
@@ -129,7 +123,13 @@ export function composeAcp(
   ) {
     const workspace = machineId === view.machine ? view.workspace : undefined;
     go(
-      { machine: machineId, acpAgent: agentId, newAcp: true, allMachines, ...(message ? { message } : {}) },
+      {
+        machine: machineId,
+        acpAgent: agentId,
+        newAcp: true,
+        allMachines,
+        ...(message ? { message } : {}),
+      },
       false,
     );
     view.workspace = workspace;

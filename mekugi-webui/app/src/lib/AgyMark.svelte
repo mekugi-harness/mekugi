@@ -108,9 +108,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="1.117"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="1.117"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -137,9 +135,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="4.591"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -153,9 +149,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="4.591"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -169,9 +163,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="4.591"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -185,9 +177,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="4.363"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.363"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -201,9 +191,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="3.954"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.954"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -217,9 +205,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="3.531"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.531"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -233,9 +219,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="3.159"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.159"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -249,9 +233,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="2.669"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="2.669"
         ></feGaussianBlur>
       </filter>
       <filter
@@ -265,9 +247,7 @@
       >
         <feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood>
         <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend>
-        <feGaussianBlur
-          result="effect1_foregroundBlur_977_115"
-          stdDeviation="3.303"
+        <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.303"
         ></feGaussianBlur>
       </filter>
     </defs>

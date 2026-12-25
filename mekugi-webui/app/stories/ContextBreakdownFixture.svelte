@@ -1,12 +1,13 @@
 <script lang="ts">
-  import ContextBreakdown, { type ThreadContextReadResponse } from "../src/lib/ContextBreakdown.svelte";
+  import ContextBreakdown, {
+    type ThreadContextReadResponse,
+  } from "../src/lib/ContextBreakdown.svelte";
   import { Machine } from "../src/lib/hub.svelte";
   import { TransportError } from "../src/lib/transport";
   import Dialog from "../src/lib/ui/Dialog.svelte";
 
-  let {
-    state = "active",
-  }: { state?: "active" | "estimated" | "near-compact" | "error" } = $props();
+  let { state = "active" }: { state?: "active" | "estimated" | "near-compact" | "error" } =
+    $props();
 
   const FIXTURES: Record<Exclude<typeof state, "error">, ThreadContextReadResponse> = {
     active: {
@@ -37,9 +38,7 @@
         { name: "plane", tokens: 920 },
         { name: "github", tokens: 480 },
       ],
-      sources: [
-        { name: "architecture.png", tokens: 1_850 },
-      ],
+      sources: [{ name: "architecture.png", tokens: 1_850 }],
     },
     estimated: {
       threadId: "thr-new",
@@ -78,20 +77,24 @@
         { id: "runtimeNotices", label: "Notices & subagents", tokens: 6_000 },
         { id: "freeSpace", label: "Free space", tokens: 24_000 },
       ],
-      skills: [
-        { name: "perf-audit", path: "~/.agents/skills/perf-audit/SKILL.md", tokens: 6_000 },
-      ],
+      skills: [{ name: "perf-audit", path: "~/.agents/skills/perf-audit/SKILL.md", tokens: 6_000 }],
       mcpServers: [],
       sources: [],
     },
   };
 
-  const machine = new Machine("Studio laptop", "https://studio.example.invalid", "fixture", "context");
+  const machine = new Machine(
+    "Studio laptop",
+    "https://studio.example.invalid",
+    "fixture",
+    "context",
+  );
   const request: typeof machine.request = async <T>(
     method: Parameters<typeof machine.request>[0],
   ) => {
     if (method === "thread/context/read") {
-      if (state === "error") throw new TransportError("Context breakdown unavailable for unloaded thread.", "refused");
+      if (state === "error")
+        throw new TransportError("Context breakdown unavailable for unloaded thread.", "refused");
       return FIXTURES[state] as T;
     }
     throw new Error("Unexpected method: " + method);
