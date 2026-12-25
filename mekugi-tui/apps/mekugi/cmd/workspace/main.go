@@ -240,7 +240,7 @@ func allowedImport(directory, pkg, imported string) error {
 		allowed := map[string][]string{
 			"internal/persistence": {},
 			"internal/controlapi":  {},
-			"internal/acpbridge":   {"internal/controlapi"},
+			"internal/acpbridge":   {"internal/controlapi", "internal/persistence"},
 			"internal/connector":   {"internal/acpbridge", "internal/controlapi", "internal/persistence"},
 			"internal/headless":    {"internal/controlapi", "internal/persistence", "backends/codex/appserver"},
 		}
