@@ -1,4 +1,9 @@
 <script lang="ts">
+  import Archive from "@lucide/svelte/icons/archive";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
+  import Pin from "@lucide/svelte/icons/pin";
+  import PinOff from "@lucide/svelte/icons/pin-off";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
   import AgyMark from "./AgyMark.svelte";
   import AutoPage from "./AutoPage.svelte";
   import { acp, type AcpListedRow } from "./acp.svelte";
@@ -11,7 +16,9 @@
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
+  import Dialog from "./ui/Dialog.svelte";
   import Dot from "./ui/Dot.svelte";
+  import * as DropdownMenu from "./ui/dropdown-menu";
   import Icon from "./ui/Icon.svelte";
   import { Input } from "./ui/input";
   import { Skeleton } from "./ui/skeleton";
@@ -32,6 +39,29 @@
   let shown = $state(100);
   let query = $state("");
   let filter = $state<"all" | "attention" | "working">("all");
+  let actionError = $state<string>();
+  let pendingDelete = $state<{
+    owner: Machine;
+    thread: Listed;
+    acp?: AcpListedRow;
+    pending?: boolean;
+    error?: string;
+  }>();
+
+  async function confirmDelete() {
+    if (!pendingDelete || pendingDelete.pending) return;
+    const target = pendingDelete;
+    pendingDelete = { ...target, pending: true, error: undefined };
+    const error = target.acp
+      ? await acp
+          .forMachine(target.owner.id)
+          ?.closeSession(target.acp.agentId, target.acp.sessionId)
+      : await hub.deleteThread(target.owner, target.thread.id);
+    if (pendingDelete?.owner === target.owner && pendingDelete?.thread.id === target.thread.id) {
+      if (error) pendingDelete = { ...target, pending: false, error };
+      else pendingDelete = undefined;
+    }
+  }
   const label = $derived(machine?.label ?? "All machines");
   const targets = $derived(machine ? [machine] : hub.machines);
   const refreshing = $derived(targets.some((target) => target.refreshing));
@@ -132,21 +162,22 @@
             >
               <Dot tone={connection.tone || "idle"} size={6} />{connection.text}
             </span>
-          {:else}<span class="text-small text-muted"
-              >{hub.connectedCount} of {targets.length} connected</span
-            >{/if}
+          {:else}
+            <span class="text-small text-muted">
+              {hub.connectedCount} of {targets.length} connected
+            </span>
+          {/if}
         </div>
-        {#if machine}<p
-            class="mt-0.5 truncate text-small text-muted max-sm:hidden"
-            title={machine.endpoint}
-          >
+        {#if machine}
+          <p class="mt-0.5 truncate text-small text-muted max-sm:hidden" title={machine.endpoint}>
             {machine.endpoint}
-          </p>{/if}
+          </p>
+        {/if}
       </div>
       {#if !machine}
-        <Button variant="primary" icon="plus" size="lg" onclick={() => hub.composeFromFleet()}
-          >New<span class="max-sm:sr-only"> thread</span></Button
-        >
+        <Button variant="primary" icon="plus" size="lg" onclick={() => hub.composeFromFleet()}>
+          New<span class="max-sm:sr-only">thread</span>
+        </Button>
       {:else if machine.connection === "open"}
         <Button
           variant="quiet"
@@ -161,12 +192,16 @@
           icon="plus"
           size="lg"
           title="New thread on {label}"
-          onclick={() => compose(machine.id)}>New<span class="max-sm:sr-only"> thread</span></Button
+          onclick={() => compose(machine.id)}
         >
+          New<span class="max-sm:sr-only">thread</span>
+        </Button>
       {/if}
-      {#if machine}<p class="w-full truncate pl-12 text-small text-muted sm:hidden">
+      {#if machine}
+        <p class="w-full truncate pl-12 text-small text-muted sm:hidden">
           {machine.endpoint}
-        </p>{/if}
+        </p>
+      {/if}
     </header>
 
     {#each targets as target (target.id)}
@@ -178,7 +213,8 @@
           <span class="text-muted"><Icon name="server" size={24} /></span>
           <div class="min-w-0 flex-1 basis-64">
             <h2 class="font-semibold">
-              {#if !machine}{target.label} ·
+              {#if !machine}
+                {target.label} ·
               {/if}
               {target.connection === "connecting"
                 ? "Connecting to " + target.label
@@ -187,37 +223,40 @@
                   : "Connection unavailable"}
             </h2>
             <p class="mt-1 text-muted">
-              {#if target.connection === "required"}The connector rejected the saved token. Replace
-                it to reconnect.
-              {:else if target.connection === "incompatible"}The connector and this browser use
-                different protocol versions.
-              {:else if target.connection === "lost"}Check the connector address and allowed origin.
-                Mekugi will keep trying.
-              {:else if target.connection === "disconnected"}The session server disconnected. Check
-                that it’s running, then retry.
-              {:else}Waiting for the connector to respond…{/if}
+              {#if target.connection === "required"}
+                The connector rejected the saved token. Replace it to reconnect.
+              {:else if target.connection === "incompatible"}
+                The connector and this browser use different protocol versions.
+              {:else if target.connection === "lost"}
+                Check the connector address and allowed origin. Mekugi will keep trying.
+              {:else if target.connection === "disconnected"}
+                The session server disconnected. Check that it’s running, then retry.
+              {:else}
+                Waiting for the connector to respond…
+              {/if}
             </p>
           </div>
           {#if target.connection === "required"}
-            <Button onclick={(event) => onmachines(event.currentTarget, target)}
-              >Replace token</Button
-            >
+            <Button onclick={(event) => onmachines(event.currentTarget, target)}>
+              Replace token
+            </Button>
           {:else if target.connection !== "connecting" && target.connection !== "reconnecting"}
-            <Button variant="quiet" onclick={(event) => onmachines(event.currentTarget)}
-              >Manage machines</Button
-            >
-            <Button variant="primary" icon="restart" onclick={() => target.retry()}
-              >Retry now</Button
-            >
+            <Button variant="quiet" onclick={(event) => onmachines(event.currentTarget)}>
+              Manage machines
+            </Button>
+            <Button variant="primary" icon="restart" onclick={() => target.retry()}>
+              Retry now
+            </Button>
           {/if}
         </section>
       {:else if target.listError}
         <div class="mt-6 flex items-center gap-3">
-          <Alert
-            >Couldn’t load all threads on {target.label}. Any listed threads may be out of date.</Alert
-          >
-          <Button disabled={target.refreshing} onclick={() => target.refreshThreads()}>Retry</Button
-          >
+          <Alert>
+            Couldn’t load all threads on {target.label}. Any listed threads may be out of date.
+          </Alert>
+          <Button disabled={target.refreshing} onclick={() => target.refreshThreads()}>
+            Retry
+          </Button>
         </div>
       {/if}
     {/each}
@@ -259,15 +298,17 @@
                 class={[
                   "rounded-chip px-1.5 py-px text-small tabular-nums max-sm:px-1",
                   id === "attention" && count ? "bg-working-tint text-working-ink" : "text-muted",
-                ]}>{count}</span
+                ]}
               >
+                {count}
+              </span>
             </button>
           {/each}
         </div>
         <div class="relative mb-2 w-60 max-sm:order-first max-sm:mb-0 max-sm:w-full">
-          <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted"
-            ><Icon name="search" /></span
-          >
+          <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted">
+            <Icon name="search" />
+          </span>
           <Input
             type="search"
             class="pl-9"
@@ -277,17 +318,27 @@
           />
         </div>
       </div>
+      {#if actionError}
+        <Alert class="mt-3">{actionError}</Alert>
+      {/if}
       <div
-        class="{columns} px-3 py-3 text-small font-medium text-muted max-sm:hidden"
+        class="flex items-center gap-1 pr-1.5 text-small font-medium text-muted max-sm:hidden"
         aria-hidden="true"
       >
-        <span class="pl-7">Thread</span><span class="max-[1080px]:hidden">Workspace</span><span
-          class="text-right">Started</span
-        >
+        <div class="{columns} min-w-0 flex-1 px-3 py-3">
+          <span class="pl-7">Thread</span><span class="max-[1080px]:hidden">Workspace</span><span
+            class="text-right"
+          >
+            Started
+          </span>
+        </div>
+        <span class="w-8 shrink-0"></span>
       </div>
       <ul aria-label="Threads on {label}" aria-busy={refreshing}>
         {#each results.slice(0, shown) as row (row.key)}
           {@const { owner, thread, acp: acpRow } = row}
+          {@const stateId = acpRow ? acpRow.stateId : thread.id}
+          {@const pinned = hub.isPinned(owner.id, stateId)}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
@@ -305,9 +356,11 @@
             : owner.connection === "open"
               ? hub.threadLink(row)
               : undefined}
-          <li>
+          {@const canArchive = !acpRow && !!href}
+          {@const canDelete = (!acpRow || acpRow.canClose) && !!href}
+          <li class="group flex items-center gap-1 rounded-card has-[a[href]]:hover:bg-raised">
             <a
-              class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
+              class="{columns} min-h-12 min-w-0 flex-1 rounded-card px-3 py-2.5 no-underline max-sm:px-1"
               {href}
               onclick={(event) => {
                 if (href && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -328,8 +381,9 @@
                   {:else if state === "attention"}
                     <span
                       class="flex size-5 items-center justify-center rounded-chip bg-working-tint text-working-ink"
-                      ><Icon name="bell" size={13} /></span
                     >
+                      <Icon name="bell" size={13} />
+                    </span>
                   {:else if state === "working"}
                     <span class="text-accent-ink"><Icon name="activity" size={15} /></span>
                   {:else if acpRow}
@@ -340,41 +394,117 @@
                 </span>
                 <span class="flex min-w-0 items-center gap-2">
                   <span class="truncate font-medium leading-5">{name}</span>
+                  {#if pinned}
+                    <Pin aria-hidden="true" class="size-3.5 shrink-0 text-muted" />
+                  {/if}
                   {#if badge}
                     <Badge
                       variant={thread.status.alert ? "destructive" : "quiet"}
                       size="chrome"
-                      class="max-w-[45%]"><span class="truncate">{badge}</span></Badge
+                      class="max-w-[45%]"
                     >
+                      <span class="truncate">{badge}</span>
+                    </Badge>
                   {:else}
                     <span class="sr-only">{statusLabel}</span>
                   {/if}
                 </span>
                 {#if !machine}
-                  <span class="col-start-2 truncate text-small text-muted"
-                    >{owner.label}{#if hub.ambiguous(owner)}
-                      · {owner.endpoint}{/if}{#if owner.connection !== "open"}
-                      · {owner.state.text}{/if}</span
-                  >
+                  <span class="col-start-2 truncate text-small text-muted">
+                    {owner.label}{#if hub.ambiguous(owner)}
+                      · {owner.endpoint}
+                    {/if}{#if owner.connection !== "open"}
+                      · {owner.state.text}
+                    {/if}
+                  </span>
                 {/if}
                 {#if thread.workspace}
-                  <span class="col-start-2 hidden truncate text-small text-muted max-[1080px]:block"
-                    ><Path path={basename(thread.workspace)} title={thread.workspace} /></span
+                  <span
+                    class="col-start-2 hidden truncate text-small text-muted max-[1080px]:block"
                   >
+                    <Path path={basename(thread.workspace)} title={thread.workspace} />
+                  </span>
                 {/if}
               </span>
               <span
                 class="flex min-w-0 items-center gap-2 text-small text-muted max-[1080px]:hidden"
               >
-                {#if thread.workspace}<span class="shrink-0"><Icon name="folder" size={15} /></span
-                  ><Path path={basename(thread.workspace)} title={thread.workspace} />{:else}—{/if}
+                {#if thread.workspace}
+                  <span class="shrink-0"><Icon name="folder" size={15} /></span><Path
+                    path={basename(thread.workspace)}
+                    title={thread.workspace}
+                  />
+                {:else}
+                  —
+                {/if}
               </span>
-              <span class="text-right text-small text-muted tabular-nums max-sm:hidden"
-                >{(acpRow ? (thread.started ?? thread.updated) : thread.started)
+              <span class="text-right text-small text-muted tabular-nums max-sm:hidden">
+                {(acpRow ? (thread.started ?? thread.updated) : thread.started)
                   ? date((acpRow ? (thread.started ?? thread.updated) : thread.started)!)
-                  : "—"}</span
-              >
+                  : "—"}
+              </span>
             </a>
+            <div class="shrink-0 pr-1.5 max-sm:pr-0">
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger>
+                  {#snippet child({ props })}
+                    <button
+                      type="button"
+                      {...props}
+                      class="inline-flex size-8 items-center justify-center rounded-control text-muted opacity-70 transition-colors hover:bg-active hover:text-ink hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:bg-active aria-expanded:text-ink aria-expanded:opacity-100 max-sm:size-11 pointer-coarse:size-11"
+                      aria-label="Thread actions for {name}"
+                      title="More actions"
+                    >
+                      <EllipsisVertical size="0.9375rem" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  {/snippet}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} class="w-40">
+                  <DropdownMenu.Item
+                    class="gap-2"
+                    onSelect={() => {
+                      actionError = undefined;
+                      void hub.togglePin(owner.id, stateId);
+                    }}
+                  >
+                    {#if pinned}
+                      <PinOff size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
+                      <span>Unpin</span>
+                    {:else}
+                      <Pin size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
+                      <span>Pin</span>
+                    {/if}
+                  </DropdownMenu.Item>
+                  {#if canArchive}
+                    <DropdownMenu.Item
+                      class="gap-2"
+                      onSelect={() => {
+                        actionError = undefined;
+                        void hub.archiveThread(owner, thread.id).then((error) => {
+                          if (error) actionError = error;
+                        });
+                      }}
+                    >
+                      <Archive size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
+                      <span>Archive</span>
+                    </DropdownMenu.Item>
+                  {/if}
+                  {#if canDelete}
+                    <DropdownMenu.Separator />
+                    <DropdownMenu.Item
+                      class="gap-2 text-negative data-[highlighted]:text-negative"
+                      onSelect={() => {
+                        actionError = undefined;
+                        pendingDelete = { owner, thread, acp: acpRow };
+                      }}
+                    >
+                      <Trash2 size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
+                      <span>Delete</span>
+                    </DropdownMenu.Item>
+                  {/if}
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+            </div>
           </li>
         {:else}
           <li class="grid justify-items-center gap-2 py-12 text-muted">
@@ -384,8 +514,10 @@
                 query = "";
                 filter = "all";
                 view.workspace = undefined;
-              }}>Clear filters</Button
+              }}
             >
+              Clear filters
+            </Button>
           </li>
         {/each}
       </ul>
@@ -405,3 +537,34 @@
     {/if}
   </div>
 </main>
+
+{#if pendingDelete}
+  <Dialog
+    title="Delete this thread?"
+    onclose={() => {
+      if (!pendingDelete?.pending) pendingDelete = undefined;
+    }}
+  >
+    <p class="mb-2 font-medium wrap-anywhere">{threadName(pendingDelete.thread)}</p>
+    <p>
+      This permanently deletes this thread and any spawned child threads or subagents. This cannot
+      be undone.
+    </p>
+    {#if pendingDelete.error}
+      <Alert class="mt-3">{pendingDelete.error}</Alert>
+    {/if}
+    <div class="mt-4 flex justify-end gap-2">
+      <Button
+        variant="quiet"
+        data-initial-focus
+        disabled={pendingDelete.pending}
+        onclick={() => (pendingDelete = undefined)}
+      >
+        Cancel
+      </Button>
+      <Button variant="danger" disabled={pendingDelete.pending} onclick={confirmDelete}>
+        {pendingDelete.pending ? "Deleting…" : "Delete"}
+      </Button>
+    </div>
+  </Dialog>
+{/if}

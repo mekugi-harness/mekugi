@@ -4,7 +4,7 @@ async (page) => {
     data: { label: "Demo", endpoint: base, token: "fixture" },
   });
   if (!saved.ok()) throw Error(await saved.text());
-  const threads = ["First", "Second", "Third"].map((name, index) => ({
+  const threads = ["First", "Second", "Third", "Fourth"].map((name, index) => ({
     id: name, name, cwd: "/projects/demo", status: { type: "idle" }, updatedAt: 500 - index,
   }));
   const actions = [];
@@ -154,4 +154,23 @@ async (page) => {
   if (JSON.stringify(actions) !== JSON.stringify([
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
   ])) throw Error("Wrong thread actions: " + JSON.stringify(actions));
+
+  // Switch to the All threads workbench, filter by project in the sidebar, and verify thread actions.
+  await page.getByRole("button", { name: "Threads on Demo", exact: true }).click();
+  await page.getByRole("button", { name: /demo/ }).click();
+  const workbenchAction = async (name, label) => {
+    await page.getByRole("button", { name: "Thread actions for " + name, exact: true }).click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  };
+  await workbenchAction("Fourth", "Pin");
+  await workbenchAction("Fourth", "Archive");
+  await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
+  await workbenchAction("First", "Delete");
+  const wbDialog = page.getByRole("dialog", { name: "Delete this thread?" });
+  await wbDialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Thread actions for First", exact: true }).waitFor({ state: "detached" });
+  if (JSON.stringify(actions) !== JSON.stringify([
+    ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
+    ["thread/archive", "Fourth"], ["thread/delete", "First"],
+  ])) throw Error("Wrong workbench thread actions: " + JSON.stringify(actions));
 }
