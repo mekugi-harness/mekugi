@@ -1636,3 +1636,96 @@ test("archiving or deleting the active thread keeps the sidebar thread view open
     select(undefined);
   }
 });
+
+test("ACP attach clears stale activeTurnId on idle snapshot and honors turn/ended after reattach", async (t) => {
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
+  t.mock.method(Connector.prototype, "request", async () => ({}));
+
+  let onState;
+  let onOpen;
+  let onNotification;
+  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    onNotification = listener;
+    return () => {};
+  });
+
+  let snapResponse = {
+    agentId: "agy",
+    sessionId: "sess-reattach",
+    attached: true,
+    activeTurn: true,
+    turnStartedAt: 1700000000000,
+    totalItems: 1,
+    startIndex: 0,
+    hasEarlier: false,
+    items: [{ kind: "user", id: "u-0", text: "hi" }],
+    pendingPermissions: [],
+  };
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "bridge/session/snapshot") return snapResponse;
+    return {};
+  });
+
+  const machine = new Machine("host", "https://example.test", "tok", "m-stale");
+  const acpState = new AcpMachineState(machine);
+  try {
+    acpState.start();
+    onState("open");
+    onOpen({ agents: [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }] });
+    const session = await acpState.attachSession("agy", "sess-reattach");
+    assert.equal(session.activeTurn, true);
+    assert.equal(session.turnStartedAt, 1700000000000);
+
+    // Live agent_message_chunk marks the trailing assistant message streaming,
+    // then bridge/session/turn/ended must finalize streaming and clear activeTurn.
+    onNotification({
+      method: "session/update",
+      params: {
+        agentId: "agy",
+        sessionId: "sess-reattach",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Done." },
+        },
+      },
+    });
+    onNotification({
+      method: "bridge/session/turn/ended",
+      params: {
+        agentId: "agy",
+        sessionId: "sess-reattach",
+        result: { stopReason: "end_turn" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(session.activeTurn, false);
+    assert.equal(session.activeTurnId, undefined);
+    assert.equal(session.turnStartedAt, undefined);
+    const lastItem = session.projection.items.at(-1);
+    assert.equal(lastItem?.kind, "assistant");
+    assert.equal(lastItem?.streaming, false);
+
+    // If a client had a stale activeTurnId and re-attaches to an idle snapshot,
+    // attachSession must clear activeTurnId and turnStartedAt.
+    session.activeTurnId = "stale-turn";
+    session.turnStartedAt = 1700000001000;
+    snapResponse = {
+      ...snapResponse,
+      activeTurn: false,
+      turnStartedAt: undefined,
+    };
+    await acpState.attachSession("agy", "sess-reattach");
+    assert.equal(session.activeTurn, false);
+    assert.equal(session.activeTurnId, undefined);
+    assert.equal(session.turnStartedAt, undefined);
+  } finally {
+    acpState.close();
+    machine.close();
+  }
+});

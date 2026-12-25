@@ -189,6 +189,7 @@ export interface AcpSessionSnapshotResult {
   sessionId: string;
   attached: boolean;
   activeTurn: boolean;
+  turnStartedAt?: number;
   totalItems: number;
   startIndex: number;
   hasEarlier: boolean;

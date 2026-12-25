@@ -659,7 +659,9 @@ export class AcpMachineState {
     const needsProjection =
       notification.method === "session/update" ||
       notification.method === "bridge/permission/request" ||
-      notification.method === "bridge/permission/resolved";
+      notification.method === "bridge/permission/resolved" ||
+      notification.method === "bridge/session/prompt/started" ||
+      notification.method === "bridge/session/turn/ended";
     if (needsProjection && (!acpProjection || this.#pendingNotifications.length)) {
       this.#pendingNotifications.push(notification);
       if (this.#pendingNotifications.length === 1) {
@@ -941,6 +943,15 @@ export class AcpMachineState {
         snapItems.length === 0 && session.activeTurn && session.projection.items.length > 0;
       session.attached = !!snap?.attached;
       session.activeTurn = !!snap?.activeTurn || preserveOptimistic;
+      if (session.activeTurn) {
+        if (snap?.turnStartedAt) {
+          session.turnStartedAt = snap.turnStartedAt;
+          session.lastActivityAt ??= snap.turnStartedAt;
+        }
+      } else {
+        session.activeTurnId = undefined;
+        session.turnStartedAt = undefined;
+      }
       session.totalItems = snap?.totalItems ?? 0;
       session.startIndex = snap?.startIndex ?? 0;
       session.hasEarlier = !!snap?.hasEarlier;

@@ -236,81 +236,87 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 	agent *agentProcess,
 	proc *runningProc,
 	key sessionKey,
+	turnGen uint64,
 	reply rpcMessage,
 	callErr error,
-	notifyEnded bool,
 ) {
 	var (
-		cwd          string
-		nextItem     *QueuedMessage
-		nextForward  jsontext.Value
-		queuedAfter  []QueuedMessage
-		subs         []*wsClient
-		shouldNotify bool
+		cwd         string
+		nextForward jsontext.Value
+		nextGen     uint64
+		hasNext     bool
+		stale       bool
 	)
+
+	var errText string
+	if callErr != nil {
+		errText = callErr.Error()
+	} else if reply.Error != nil {
+		errText = reply.Error.Message
+	}
 
 	b.mu.Lock()
 	if sess, ok := b.sessions[key]; ok {
-		if sess.activePrompts > 0 {
-			sess.activePrompts--
-		}
-		cwd = sess.cwd
-		subs = sess.subscriberSliceLocked()
-		if sess.activePrompts == 0 {
-			if !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
-				coalesced := coalesceQueuedMessages(sess.queued)
-				if fwd, err := buildQueuedPromptForwardParams(key.sessionID, coalesced.Prompt); err == nil {
-					sess.queued = nil
-					sess.activePrompts = 1
-					sess.activeTurn = true
-					sess.turnCancelled = false
-					sess.lastTurnEndedAt = time.Time{}
-					sess.bufferedUpdates = nil
-					sess.recordUserPromptLocked(fwd)
-					nextItem = &coalesced
-					nextForward = fwd
-					queuedAfter = sess.cloneQueuedLocked()
+		if sess.turnGen != turnGen {
+			stale = true
+		} else {
+			if sess.activePrompts > 0 {
+				sess.activePrompts--
+			}
+			cwd = sess.cwd
+			subs := sess.subscriberSliceLocked()
+			if sess.activePrompts == 0 {
+				if !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
+					coalesced := coalesceQueuedMessages(sess.queued)
+					if fwd, err := buildQueuedPromptForwardParams(key.sessionID, coalesced.Prompt); err == nil {
+						sess.queued = nil
+						sess.activePrompts = 1
+						sess.activeTurn = true
+						sess.turnStartedAt = time.Now()
+						sess.turnCancelled = false
+						sess.lastTurnEndedAt = time.Time{}
+						sess.bufferedUpdates = nil
+						sess.recordUserPromptLocked(fwd)
+						nextForward = fwd
+						nextGen = sess.turnGen
+						hasNext = true
+						// Enqueue notifications under b.mu so wire order matches state transitions.
+						b.broadcastQueueChanged(subs, key, sess.cloneQueuedLocked())
+						b.broadcastPromptStarted(subs, key, coalesced)
+					} else {
+						sess.activeTurn = false
+						sess.turnStartedAt = time.Time{}
+						sess.recordedPromptPending = false
+						sess.lastTurnEndedAt = time.Now()
+						b.broadcastTurnEnded(subs, key, reply.Result, errText)
+					}
 				} else {
 					sess.activeTurn = false
+					sess.turnStartedAt = time.Time{}
 					sess.recordedPromptPending = false
 					sess.lastTurnEndedAt = time.Now()
-					queuedAfter = sess.cloneQueuedLocked()
-					shouldNotify = notifyEnded
+					b.broadcastTurnEnded(subs, key, reply.Result, errText)
 				}
-			} else {
-				sess.activeTurn = false
-				sess.recordedPromptPending = false
-				sess.lastTurnEndedAt = time.Now()
-				shouldNotify = notifyEnded
 			}
 		}
 	}
 	b.mu.Unlock()
 
+	if stale {
+		return
+	}
 	if cwd == "" {
 		cwd = agent.cfg.DefaultCwd
 	}
 	b.scheduleRuntimeRefresh(agent.cfg, key.sessionID, cwd)
 	agent.refreshQuotaAsync()
 
-	if nextItem != nil {
-		b.broadcastQueueChanged(subs, key, queuedAfter)
-		b.broadcastPromptStarted(subs, key, *nextItem)
-		b.runServerPrompt(agent, proc, key, nextForward)
-		return
-	}
-	if shouldNotify {
-		var errText string
-		if callErr != nil {
-			errText = callErr.Error()
-		} else if reply.Error != nil {
-			errText = reply.Error.Message
-		}
-		b.broadcastTurnEnded(subs, key, reply.Result, errText)
+	if hasNext {
+		b.runServerPrompt(agent, proc, key, nextGen, nextForward)
 	}
 }
 
-func (b *Bridge) runServerPrompt(agent *agentProcess, proc *runningProc, key sessionKey, forwardParams jsontext.Value) {
+func (b *Bridge) runServerPrompt(agent *agentProcess, proc *runningProc, key sessionKey, turnGen uint64, forwardParams jsontext.Value) {
 	b.turnWG.Add(1)
 	go func() {
 		defer b.turnWG.Done()
@@ -319,12 +325,12 @@ func (b *Bridge) runServerPrompt(agent *agentProcess, proc *runningProc, key ses
 			var err error
 			activeProc, err = agent.ensureProcess(b.ctx, true)
 			if err != nil {
-				b.finishPromptAndMaybeDrain(agent, nil, key, rpcMessage{}, err, true)
+				b.finishPromptAndMaybeDrain(agent, nil, key, turnGen, rpcMessage{}, err)
 				return
 			}
 		}
 		reply, err := activeProc.call(activeProc.ctx, "session/prompt", forwardParams)
-		b.finishPromptAndMaybeDrain(agent, activeProc, key, reply, err, true)
+		b.finishPromptAndMaybeDrain(agent, activeProc, key, turnGen, reply, err)
 	}()
 }
 
@@ -359,6 +365,7 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 	var (
 		startNow    bool
 		forward     jsontext.Value
+		turnGen     uint64
 		subs        []*wsClient
 		queuedAfter []QueuedMessage
 		managedSnap []managedSessionRecord
@@ -379,14 +386,17 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		_, managedSnap, usageUpdate, usageSubs = b.promoteSessionManagedLocked(key, sess, agent.cfg)
 		sess.activePrompts++
 		sess.activeTurn = true
+		sess.turnStartedAt = time.Now()
 		sess.turnCancelled = false
 		sess.lastTurnEndedAt = time.Time{}
 		sess.bufferedUpdates = nil
+		turnGen = sess.turnGen
 		sess.recordUserPromptLocked(fwd)
 		startNow = true
 		forward = fwd
 		subs = sess.subscriberSliceLocked()
 		queuedAfter = sess.cloneQueuedLocked()
+		b.broadcastPromptStarted(subs, key, item)
 	} else {
 		if len(sess.queued) >= maxQueuedMessages {
 			b.mu.Unlock()
@@ -398,6 +408,7 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		sess.queued = append(sess.queued, cloneQueuedMessage(item))
 		subs = sess.subscriberSliceLocked()
 		queuedAfter = sess.cloneQueuedLocked()
+		b.broadcastQueueChanged(subs, key, queuedAfter)
 	}
 	b.mu.Unlock()
 
@@ -406,8 +417,7 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		if usageUpdate != nil {
 			b.broadcastUsageUpdate(usageSubs, key, *usageUpdate)
 		}
-		b.broadcastPromptStarted(subs, key, item)
-		b.runServerPrompt(agent, nil, key, forward)
+		b.runServerPrompt(agent, nil, key, turnGen, forward)
 		if len(msg.ID) > 0 {
 			b.sendResult(client, msg.ID, &struct {
 				Started bool            `json:"started"`
@@ -420,7 +430,6 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		return
 	}
 
-	b.broadcastQueueChanged(subs, key, queuedAfter)
 	if len(msg.ID) > 0 {
 		b.sendResult(client, msg.ID, &struct {
 			Item   QueuedMessage   `json:"item"`
@@ -499,10 +508,9 @@ func (b *Bridge) handleSessionQueueSteer(client *wsClient, msg rpcMessage) {
 	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
 
 	var (
-		taken       QueuedMessage
 		found       bool
 		forward     jsontext.Value
-		subs        []*wsClient
+		turnGen     uint64
 		queuedAfter []QueuedMessage
 	)
 	b.mu.Lock()
@@ -516,20 +524,24 @@ func (b *Bridge) handleSessionQueueSteer(client *wsClient, msg rpcMessage) {
 					b.sendError(client, msg.ID, -32603, "failed to encode prompt params")
 					return
 				}
-				taken = cloneQueuedMessage(item)
+				taken := cloneQueuedMessage(item)
 				sess.queued = append(sess.queued[:i], sess.queued[i+1:]...)
 				sess.activePrompts++
 				sess.activeTurn = true
 				sess.turnCancelled = false
 				sess.lastTurnEndedAt = time.Time{}
 				if sess.activePrompts == 1 {
+					sess.turnStartedAt = time.Now()
 					sess.bufferedUpdates = nil
 				}
+				turnGen = sess.turnGen
 				sess.recordUserPromptLocked(fwd)
 				found = true
 				forward = fwd
-				subs = sess.subscriberSliceLocked()
+				subs := sess.subscriberSliceLocked()
 				queuedAfter = sess.cloneQueuedLocked()
+				b.broadcastQueueChanged(subs, key, queuedAfter)
+				b.broadcastPromptStarted(subs, key, taken)
 				break
 			}
 		}
@@ -540,9 +552,7 @@ func (b *Bridge) handleSessionQueueSteer(client *wsClient, msg rpcMessage) {
 		b.sendError(client, msg.ID, -32000, "This message has already left the queue.")
 		return
 	}
-	b.broadcastQueueChanged(subs, key, queuedAfter)
-	b.broadcastPromptStarted(subs, key, taken)
-	b.runServerPrompt(agent, nil, key, forward)
+	b.runServerPrompt(agent, nil, key, turnGen, forward)
 	if len(msg.ID) > 0 {
 		b.sendResult(client, msg.ID, &struct {
 			Steered bool            `json:"steered"`

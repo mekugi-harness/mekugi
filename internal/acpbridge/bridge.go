@@ -48,6 +48,8 @@ type sessionKey struct {
 type sessionState struct {
 	activeTurn            bool
 	activePrompts         int
+	turnGen               uint64
+	turnStartedAt         time.Time
 	turnCancelled         bool
 	recordedPromptPending bool
 	startedByBridge       bool
@@ -783,13 +785,21 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		}
 		if sessionID != "" {
 			var cwd string
+			key := sessionKey{agentID: agentID, sessionID: sessionID}
 			b.mu.Lock()
-			if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok {
+			if sess, ok := b.sessions[key]; ok {
+				wasActive := sess.activeTurn || sess.activePrompts > 0
+				sess.turnGen++
 				sess.turnCancelled = true
 				sess.activePrompts = 0
 				sess.activeTurn = false
+				sess.turnStartedAt = time.Time{}
+				sess.recordedPromptPending = false
 				sess.lastTurnEndedAt = time.Now()
 				cwd = sess.cwd
+				if wasActive {
+					b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, jsontext.Value(`{"stopReason":"cancelled"}`), "")
+				}
 			}
 			b.mu.Unlock()
 			if cwd == "" {
@@ -945,6 +955,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 // calling WebSocket connection, so browser disconnects do not cancel the turn.
 func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc *runningProc, sessionID string, reqID jsontext.Value, forwardParams jsontext.Value) {
 	key := sessionKey{agentID: agent.cfg.ID, sessionID: sessionID}
+	var turnGen uint64
 	if sessionID != "" {
 		b.mu.Lock()
 		sess := b.getOrCreateSessionLocked(key)
@@ -955,8 +966,10 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		sess.turnCancelled = false
 		sess.lastTurnEndedAt = time.Time{}
 		if sess.activePrompts == 1 {
+			sess.turnStartedAt = time.Now()
 			sess.bufferedUpdates = nil
 		}
+		turnGen = sess.turnGen
 		sess.recordUserPromptLocked(forwardParams)
 		b.mu.Unlock()
 		b.persistManagedSessions(managedSnap)
@@ -976,7 +989,7 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		defer b.turnWG.Done()
 		reply, err := proc.call(proc.ctx, "session/prompt", forwardParams)
 		if sessionID != "" {
-			b.finishPromptAndMaybeDrain(agent, proc, key, reply, err, false)
+			b.finishPromptAndMaybeDrain(agent, proc, key, turnGen, reply, err)
 		} else {
 			agent.refreshQuotaAsync()
 		}
@@ -1290,9 +1303,17 @@ func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 	}
 	for key, sess := range b.sessions {
 		if key.agentID == agentID {
+			wasActive := sess.activeTurn || sess.activePrompts > 0
+			sess.turnGen++
 			sess.turnCancelled = true
 			sess.activePrompts = 0
 			sess.activeTurn = false
+			sess.turnStartedAt = time.Time{}
+			sess.recordedPromptPending = false
+			sess.lastTurnEndedAt = time.Now()
+			if wasActive {
+				b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, nil, "agent process exited")
+			}
 		}
 	}
 	b.mu.Unlock()

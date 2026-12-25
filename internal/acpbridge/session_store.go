@@ -73,6 +73,7 @@ type sessionSnapshotResult struct {
 	SessionID          string                     `json:"sessionId"`
 	Attached           bool                       `json:"attached"`
 	ActiveTurn         bool                       `json:"activeTurn"`
+	TurnStartedAt      int64                      `json:"turnStartedAt,omitempty"`
 	TotalItems         int                        `json:"totalItems"`
 	StartIndex         int                        `json:"startIndex"`
 	HasEarlier         bool                       `json:"hasEarlier"`
@@ -619,11 +620,16 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		flagsCopy = append([]string(nil), sess.runtimeFlags...)
 	}
 
+	var turnStartedAt int64
+	if sess.activeTurn && !sess.turnStartedAt.IsZero() {
+		turnStartedAt = sess.turnStartedAt.UnixMilli()
+	}
 	res := sessionSnapshotResult{
 		AgentID:            params.AgentID,
 		SessionID:          params.SessionID,
 		Attached:           true,
 		ActiveTurn:         sess.activeTurn,
+		TurnStartedAt:      turnStartedAt,
 		TotalItems:         total,
 		StartIndex:         start,
 		HasEarlier:         start > 0,

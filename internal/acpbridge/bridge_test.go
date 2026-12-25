@@ -847,16 +847,40 @@ func TestReconnectReplayDuringActiveTurn(t *testing.T) {
 		t.Fatalf("session/set_mode error: %+v", relResp.Error)
 	}
 
-	var gotAfter bool
-	for range 5 {
+	var gotAfter, gotTurnEnded bool
+	for range 10 {
 		msg := client2.nextMsg()
 		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "after-reconnect") {
 			gotAfter = true
+		}
+		if msg.Method == "bridge/session/turn/ended" && strings.Contains(string(msg.Params), "end_turn") {
+			gotTurnEnded = true
+		}
+		if gotAfter && gotTurnEnded {
 			break
 		}
 	}
 	if !gotAfter {
 		t.Fatal("did not receive after-reconnect update on attached client")
+	}
+	if !gotTurnEnded {
+		t.Fatal("did not receive bridge/session/turn/ended on reconnected client after prompt finished")
+	}
+
+	// Subsequent snapshot must report activeTurn=false and turnStartedAt=0.
+	snapResp := client2.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if snapResp.Error != nil {
+		t.Fatalf("snapshot error: %+v", snapResp.Error)
+	}
+	var snap sessionSnapshotResult
+	if err := json.Unmarshal(snapResp.Result, &snap); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if snap.ActiveTurn || snap.TurnStartedAt != 0 {
+		t.Fatalf("expected idle snapshot after turn ended, got activeTurn=%v turnStartedAt=%d", snap.ActiveTurn, snap.TurnStartedAt)
 	}
 
 	// Detach works cleanly.
@@ -1396,4 +1420,98 @@ func TestSessionRecordUserPromptAndDedupEcho(t *testing.T) {
 	if len(sess.items) != 2 || sess.items[1].Kind != "assistant" || sess.items[1].Text != "hi" {
 		t.Fatalf("after assistant chunk: got %+v", sess.items)
 	}
+}
+
+func TestCancelBroadcastsTurnEndedAndGuardsNextTurn(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client1 := connectBridgeWS(t, b)
+	newResp := client1.call("session/new", map[string]any{"agentId": "agy"})
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	// Start a held turn on client1.
+	client1.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	firstUpdate := client1.nextMsg()
+	if firstUpdate.Method != "session/update" || !strings.Contains(string(firstUpdate.Params), "before-disconnect") {
+		t.Fatalf("expected before-disconnect update, got %+v", firstUpdate)
+	}
+
+	// Second observer attaches via bridge/session/snapshot while activeTurn=true.
+	client2 := connectBridgeWS(t, b)
+	snapResp := client2.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if snapResp.Error != nil {
+		t.Fatalf("snapshot error: %+v", snapResp.Error)
+	}
+	var snap sessionSnapshotResult
+	if err := json.Unmarshal(snapResp.Result, &snap); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if !snap.ActiveTurn || snap.TurnStartedAt == 0 {
+		t.Fatalf("expected activeTurn=true and non-zero turnStartedAt, got %+v", snap)
+	}
+
+	// Cancel the turn; observer client2 must receive bridge/session/turn/ended with stopReason=cancelled.
+	cancelResp := client1.call("session/cancel", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if cancelResp.Error != nil {
+		t.Fatalf("session/cancel error: %+v", cancelResp.Error)
+	}
+
+	var gotCancelled bool
+	for range 5 {
+		msg := client2.nextMsg()
+		if msg.Method == "bridge/session/turn/ended" && strings.Contains(string(msg.Params), "cancelled") {
+			gotCancelled = true
+			break
+		}
+	}
+	if !gotCancelled {
+		t.Fatal("observer did not receive bridge/session/turn/ended on session/cancel")
+	}
+
+	// Start a new turn immediately before releasing the old cancelled prompt's response;
+	// the stale cancelled prompt returning must NOT clear the new turn's active state.
+	key := sessionKey{agentID: "agy", sessionID: newOut.SessionID}
+	b.mu.Lock()
+	sess := b.sessions[key]
+	newGen := sess.turnGen
+	sess.activePrompts = 1
+	sess.activeTurn = true
+	sess.turnCancelled = false
+	b.mu.Unlock()
+
+	// Simulate stale completion from previous generation (newGen - 1).
+	b.finishPromptAndMaybeDrain(b.agents["agy"], nil, key, newGen-1, rpcMessage{Result: jsontext.Value(`{"stopReason":"cancelled"}`)}, nil)
+
+	b.mu.Lock()
+	stillActive := sess.activeTurn && sess.activePrompts == 1
+	b.mu.Unlock()
+	if !stillActive {
+		t.Fatal("stale cancelled prompt completion cleared a newer turn's active state")
+	}
+
+	// Release the held subprocess turn so b.Close() exits cleanly.
+	_ = client2.call("session/set_mode", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
 }
