@@ -47,6 +47,8 @@ type sessionKey struct {
 
 type sessionState struct {
 	activeTurn            bool
+	activePrompts         int
+	turnCancelled         bool
 	recordedPromptPending bool
 	startedByBridge       bool
 	loaded                bool
@@ -74,10 +76,12 @@ type sessionState struct {
 	bufferedUpdates       []jsontext.Value
 	subscribers           map[*wsClient]struct{}
 	pendingPerms          map[string]*pendingPermission
+	queued                []QueuedMessage
+	nextQueueSeq          uint64
 }
 
 func (s *sessionState) isEmptyLocked() bool {
-	return len(s.subscribers) == 0 && !s.activeTurn && !s.loading && !s.loaded && len(s.pendingPerms) == 0 && len(s.bufferedUpdates) == 0
+	return len(s.subscribers) == 0 && !s.activeTurn && !s.loading && !s.loaded && len(s.pendingPerms) == 0 && len(s.bufferedUpdates) == 0 && len(s.queued) == 0
 }
 
 func (s *sessionState) pendingPermissionPayloadsLocked() []PermissionRequestPayload {
@@ -422,6 +426,14 @@ func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
 		b.handleSessionSnapshot(client, msg)
 	case "bridge/session/detach":
 		b.handleSessionDetach(client, msg)
+	case "bridge/session/queue/add":
+		b.handleSessionQueueAdd(client, msg)
+	case "bridge/session/queue/take":
+		b.handleSessionQueueTake(client, msg)
+	case "bridge/session/queue/steer":
+		b.handleSessionQueueSteer(client, msg)
+	case "bridge/session/queue/delete":
+		b.handleSessionQueueDelete(client, msg)
 	case "bridge/permission/respond":
 		b.handlePermissionRespond(client, msg)
 	case "bridge/process/stop":
@@ -611,6 +623,7 @@ func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
 		ActiveTurn         bool                       `json:"activeTurn"`
 		BufferedUpdates    []jsontext.Value           `json:"bufferedUpdates"`
 		PendingPermissions []PermissionRequestPayload `json:"pendingPermissions"`
+		Queued             []QueuedMessage            `json:"queued,omitempty"`
 	}
 
 	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
@@ -626,11 +639,13 @@ func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
 		updates[i] = bytes.Clone(u)
 	}
 	perms := sess.pendingPermissionPayloadsLocked()
+	queued := sess.cloneQueuedLocked()
 	res := attachResult{
 		Attached:           true,
 		ActiveTurn:         sess.activeTurn,
 		BufferedUpdates:    updates,
 		PendingPermissions: perms,
+		Queued:             queued,
 	}
 	b.sendResult(client, msg.ID, &res)
 	b.mu.Unlock()
@@ -762,6 +777,8 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			var cwd string
 			b.mu.Lock()
 			if sess, ok := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; ok {
+				sess.turnCancelled = true
+				sess.activePrompts = 0
 				sess.activeTurn = false
 				sess.lastTurnEndedAt = time.Now()
 				cwd = sess.cwd
@@ -898,9 +915,13 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		b.mu.Lock()
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
+		sess.activePrompts++
 		sess.activeTurn = true
+		sess.turnCancelled = false
 		sess.lastTurnEndedAt = time.Time{}
-		sess.bufferedUpdates = nil
+		if sess.activePrompts == 1 {
+			sess.bufferedUpdates = nil
+		}
 		sess.recordUserPromptLocked(forwardParams)
 		b.mu.Unlock()
 	}
@@ -916,21 +937,10 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		defer b.turnWG.Done()
 		reply, err := proc.call(proc.ctx, "session/prompt", forwardParams)
 		if sessionID != "" {
-			var cwd string
-			b.mu.Lock()
-			if sess, ok := b.sessions[key]; ok {
-				sess.activeTurn = false
-				sess.recordedPromptPending = false
-				sess.lastTurnEndedAt = time.Now()
-				cwd = sess.cwd
-			}
-			b.mu.Unlock()
-			if cwd == "" {
-				cwd = agent.cfg.DefaultCwd
-			}
-			b.scheduleRuntimeRefresh(agent.cfg, sessionID, cwd)
+			b.finishPromptAndMaybeDrain(agent, proc, key, reply, err, false)
+		} else {
+			agent.refreshQuotaAsync()
 		}
-		agent.refreshQuotaAsync()
 		done <- promptOutcome{reply: reply, err: err}
 	}()
 
@@ -1235,6 +1245,8 @@ func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 	}
 	for key, sess := range b.sessions {
 		if key.agentID == agentID {
+			sess.turnCancelled = true
+			sess.activePrompts = 0
 			sess.activeTurn = false
 		}
 	}

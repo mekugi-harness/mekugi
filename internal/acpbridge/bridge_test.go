@@ -359,6 +359,9 @@ func runFakeACPServer() {
 								PermissionResult: outcomeRes,
 							})
 							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: finalRes})
+							default:
+								emitUpdate("echo:" + text)
+								writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: jsontext.Value(`{"stopReason":"end_turn"}`)})
 						}
 					}(msg)
 				}

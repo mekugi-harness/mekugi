@@ -1425,3 +1425,118 @@ test("unsupported ACP bridge/agent/usage clears loading instead of leaving skele
     machine.close();
   }
 });
+
+test("AcpMachineState queues, takes, steers, and handles server-drained turn lifecycle", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  let onState;
+  let onOpen;
+  let onNotification;
+  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
+    onState = state;
+    onOpen = open;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    onNotification = listener;
+    return () => {};
+  });
+  const requests = [];
+  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+    requests.push({ method, params });
+    if (method === "session/list") return { sessions: [] };
+    if (method === "bridge/session/queue/add") {
+      return {
+        item: {
+          id: "q-1",
+          text: params.text,
+          prompt: params.prompt,
+          createdAt: 1000,
+        },
+        queued: [
+          {
+            id: "q-1",
+            text: params.text,
+            prompt: params.prompt,
+            createdAt: 1000,
+          },
+        ],
+      };
+    }
+    if (method === "bridge/session/queue/take") {
+      return {
+        item: {
+          id: "q-1",
+          text: "follow up",
+          images: [{ data: "AA==", mimeType: "image/png" }],
+          prompt: [{ type: "text", text: "follow up" }],
+          createdAt: 1000,
+        },
+        queued: [],
+      };
+    }
+    if (method === "bridge/session/queue/steer") {
+      return { steered: true, queued: [] };
+    }
+    return {};
+  });
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
+
+  const acpState = new AcpMachineState(machine);
+  try {
+    acpState.start();
+    onState("open");
+    onOpen({ agents: [{ id: "agy", label: "Antigravity", kind: "agy", ready: true }] });
+    await new Promise((r) => setTimeout(r, 15));
+
+    await acpState.queuePrompt("agy", "sess-1", "follow up");
+    const session = acpState.getOrCreateSession("agy", "sess-1");
+    assert.equal(session.queued.length, 1);
+    assert.equal(session.queued[0]?.text, "follow up");
+
+    const taken = await acpState.takeQueuedPrompt("agy", "sess-1", "q-1");
+    assert.equal(taken?.text, "follow up");
+    assert.equal(taken?.images?.length, 1);
+    assert.equal(session.queued.length, 0);
+
+    onNotification({
+      method: "bridge/session/queue/changed",
+      params: {
+        agentId: "agy",
+        sessionId: "sess-1",
+        queued: [
+          {
+            id: "q-2",
+            text: "second",
+            prompt: [{ type: "text", text: "second" }],
+            createdAt: 2000,
+          },
+        ],
+      },
+    });
+    assert.equal(session.queued.length, 1);
+
+    await acpState.steerQueuedPrompt("agy", "sess-1", "q-2");
+    assert.equal(session.queued.length, 0);
+    assert.ok(
+      requests.some((r) => r.method === "bridge/session/queue/steer" && r.params.id === "q-2"),
+    );
+
+    onNotification({
+      method: "bridge/session/prompt/started",
+      params: { agentId: "agy", sessionId: "sess-1", text: "second" },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(session.activeTurn, true);
+    assert.ok(session.projection.items.some((it) => it.kind === "user" && it.text === "second"));
+
+    onNotification({
+      method: "bridge/session/turn/ended",
+      params: { agentId: "agy", sessionId: "sess-1", result: { stopReason: "end_turn" } },
+    });
+    assert.equal(session.activeTurn, false);
+    assert.equal(session.stopReason, "end_turn");
+  } finally {
+    acpState.close();
+    machine.close();
+  }
+});

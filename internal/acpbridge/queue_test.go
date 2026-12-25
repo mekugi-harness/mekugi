@@ -1,0 +1,287 @@
+package acpbridge
+
+import (
+	json "encoding/json/v2"
+	"strings"
+	"testing"
+)
+
+func TestSessionQueueAddTakeDrainAndSteer(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	newResp := client.call("session/new", map[string]any{"agentId": "agy"})
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	// Start a held turn and wait for its first update.
+	holdID := client.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	firstUpdate := client.nextMsg()
+	if firstUpdate.Method != "session/update" || !strings.Contains(string(firstUpdate.Params), "before-disconnect") {
+		t.Fatalf("expected before-disconnect update, got %+v", firstUpdate)
+	}
+
+	// Queue two follow-up messages while the turn is active.
+	add1 := client.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"text":      "first queued",
+		"prompt":    []map[string]any{{"type": "text", "text": "first queued"}},
+	})
+	if add1.Error != nil {
+		t.Fatalf("queue/add 1 error: %+v", add1.Error)
+	}
+	var add1Out struct {
+		Item   QueuedMessage   `json:"item"`
+		Queued []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(add1.Result, &add1Out); err != nil {
+		t.Fatalf("unmarshal add1: %v", err)
+	}
+	if add1Out.Item.ID == "" || len(add1Out.Queued) != 1 || add1Out.Queued[0].Text != "first queued" {
+		t.Fatalf("unexpected add1 output: %+v", add1Out)
+	}
+
+	add2 := client.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"text":      "second queued",
+		"images":    []map[string]any{{"data": "AA==", "mimeType": "image/png"}},
+		"prompt":    []map[string]any{{"type": "text", "text": "second queued"}},
+	})
+	if add2.Error != nil {
+		t.Fatalf("queue/add 2 error: %+v", add2.Error)
+	}
+	var add2Out struct {
+		Item   QueuedMessage   `json:"item"`
+		Queued []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(add2.Result, &add2Out); err != nil {
+		t.Fatalf("unmarshal add2: %v", err)
+	}
+	if len(add2Out.Queued) != 2 {
+		t.Fatalf("expected 2 queued messages, got %d", len(add2Out.Queued))
+	}
+
+	// Reattaching client sees both queued messages.
+	client2 := connectBridgeWS(t, b)
+	attachResp := client2.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	var attachOut struct {
+		ActiveTurn bool            `json:"activeTurn"`
+		Queued     []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(attachResp.Result, &attachOut); err != nil {
+		t.Fatalf("unmarshal attach: %v", err)
+	}
+	if !attachOut.ActiveTurn || len(attachOut.Queued) != 2 {
+		t.Fatalf("expected activeTurn=true and 2 queued on attach, got %+v", attachOut)
+	}
+
+	// Take the second queued message for editing; attachments survive intact.
+	takeResp := client2.call("bridge/session/queue/take", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"id":        add2Out.Item.ID,
+	})
+	if takeResp.Error != nil {
+		t.Fatalf("queue/take error: %+v", takeResp.Error)
+	}
+	var takeOut struct {
+		Item   QueuedMessage   `json:"item"`
+		Queued []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(takeResp.Result, &takeOut); err != nil {
+		t.Fatalf("unmarshal take: %v", err)
+	}
+	if takeOut.Item.Text != "second queued" || len(takeOut.Item.Images) != 1 || len(takeOut.Queued) != 1 {
+		t.Fatalf("unexpected take output: %+v", takeOut)
+	}
+
+	// Release the held turn; the remaining queued message must auto-drain and finish.
+	relResp := client2.call("session/set_mode", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
+	if relResp.Error != nil {
+		t.Fatalf("release error: %+v", relResp.Error)
+	}
+
+	var gotHoldResp, gotDrainedStart, gotDrainedReply, gotTurnEnded bool
+	for range 20 {
+		msg := client.nextMsg()
+		switch {
+		case string(msg.ID) == `"` + holdID + `"`:
+			gotHoldResp = true
+		case msg.Method == "bridge/session/prompt/started" && strings.Contains(string(msg.Params), "first queued"):
+			gotDrainedStart = true
+		case msg.Method == "session/update" && strings.Contains(string(msg.Params), "echo:first queued"):
+			gotDrainedReply = true
+		case msg.Method == "bridge/session/turn/ended":
+			gotTurnEnded = true
+		}
+		if gotHoldResp && gotDrainedStart && gotDrainedReply && gotTurnEnded {
+			break
+		}
+	}
+	if !gotHoldResp || !gotDrainedStart || !gotDrainedReply || !gotTurnEnded {
+		t.Fatalf("auto-drain incomplete: hold=%v started=%v reply=%v ended=%v",
+			gotHoldResp, gotDrainedStart, gotDrainedReply, gotTurnEnded)
+	}
+
+	// Queueing on an idle session starts immediately instead of stranding.
+	idleAdd := client2.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"text":      "idle send",
+		"prompt":    []map[string]any{{"type": "text", "text": "idle send"}},
+	})
+	if idleAdd.Error != nil {
+		t.Fatalf("idle queue/add error: %+v", idleAdd.Error)
+	}
+	var idleOut struct {
+		Started bool            `json:"started"`
+		Queued  []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(idleAdd.Result, &idleOut); err != nil {
+		t.Fatalf("unmarshal idleAdd: %v", err)
+	}
+	if !idleOut.Started || len(idleOut.Queued) != 0 {
+		t.Fatalf("expected immediate start on idle session, got %+v", idleOut)
+	}
+}
+
+func TestSessionQueueSteerAndCancelPreservesQueue(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	newResp := client.call("session/new", map[string]any{"agentId": "agy"})
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	// Start a held turn.
+	client.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	_ = client.nextMsg() // before-disconnect
+
+	// Queue two messages: steer the first, cancel the turn, verify the second remains queued.
+	add1 := client.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"text":      "steer now",
+		"prompt":    []map[string]any{{"type": "text", "text": "steer now"}},
+	})
+	var add1Out struct {
+		Item QueuedMessage `json:"item"`
+	}
+	if err := json.Unmarshal(add1.Result, &add1Out); err != nil {
+		t.Fatalf("unmarshal add1: %v", err)
+	}
+	add2 := client.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"text":      "keep after cancel",
+		"prompt":    []map[string]any{{"type": "text", "text": "keep after cancel"}},
+	})
+	if add2.Error != nil {
+		t.Fatalf("add2 error: %+v", add2.Error)
+	}
+
+	observer := connectBridgeWS(t, b)
+	_ = observer.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+
+	steerResp := client.call("bridge/session/queue/steer", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"id":        add1Out.Item.ID,
+	})
+	if steerResp.Error != nil {
+		t.Fatalf("queue/steer error: %+v", steerResp.Error)
+	}
+
+	var gotSteeredReply bool
+	for range 12 {
+		msg := observer.nextMsg()
+		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "echo:steer now") {
+			gotSteeredReply = true
+			break
+		}
+	}
+	if !gotSteeredReply {
+		t.Fatal("expected steered prompt reply while held turn was still open")
+	}
+
+	// Held turn is still active because activePrompts > 0 even after steer prompt returned!
+	attachMid := client.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	var midOut struct {
+		ActiveTurn bool            `json:"activeTurn"`
+		Queued     []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(attachMid.Result, &midOut); err != nil {
+		t.Fatalf("unmarshal attachMid: %v", err)
+	}
+	if !midOut.ActiveTurn || len(midOut.Queued) != 1 || midOut.Queued[0].Text != "keep after cancel" {
+		t.Fatalf("expected activeTurn=true and 1 remaining queued message, got %+v", midOut)
+	}
+
+	// Cancel the held turn; remaining queued message must stay queued (not auto-drained).
+	cancelResp := client.call("session/cancel", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if cancelResp.Error != nil {
+		t.Fatalf("session/cancel error: %+v", cancelResp.Error)
+	}
+	_ = client.call("session/set_mode", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
+
+	attachAfter := client.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	var afterOut struct {
+		ActiveTurn bool            `json:"activeTurn"`
+		Queued     []QueuedMessage `json:"queued"`
+	}
+	if err := json.Unmarshal(attachAfter.Result, &afterOut); err != nil {
+		t.Fatalf("unmarshal attachAfter: %v", err)
+	}
+	if afterOut.ActiveTurn || len(afterOut.Queued) != 1 || afterOut.Queued[0].Text != "keep after cancel" {
+		t.Fatalf("expected activeTurn=false and queued message preserved after cancel, got %+v", afterOut)
+	}
+}

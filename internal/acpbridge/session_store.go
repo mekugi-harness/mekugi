@@ -87,6 +87,7 @@ type sessionSnapshotResult struct {
 	Subagents          []SessionSubagent          `json:"subagents,omitempty"`
 	Processes          []SessionProcess           `json:"processes,omitempty"`
 	PendingPermissions []PermissionRequestPayload `json:"pendingPermissions"`
+	Queued             []QueuedMessage            `json:"queued,omitempty"`
 }
 
 // recordUserPromptLocked appends the user prompt from a live session/prompt
@@ -626,6 +627,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		Subagents:          runtimePayload.Subagents,
 		Processes:          runtimePayload.Processes,
 		PendingPermissions: perms,
+		Queued:             sess.cloneQueuedLocked(),
 	}
 	b.sendResult(client, msg.ID, &res)
 	b.mu.Unlock()
@@ -863,7 +865,7 @@ func (b *Bridge) evictIdleSessionsLocked() {
 	var oldestTime time.Time
 	found := false
 	for k, s := range b.sessions {
-		if len(s.subscribers) > 0 || s.activeTurn || s.loading || len(s.pendingPerms) > 0 {
+		if len(s.subscribers) > 0 || s.activeTurn || s.loading || len(s.pendingPerms) > 0 || len(s.queued) > 0 {
 			continue
 		}
 		if !found || s.lastAccessed.Before(oldestTime) {

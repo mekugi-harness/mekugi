@@ -130,7 +130,7 @@ export type AcpCodeModeOp =
       added?: number;
       removed?: number;
     }
-  | { kind: "run"; command: string; exitCode?: number; output?: string }
+  | { kind: "run"; command: string; workdir?: string; exitCode?: number; output?: string }
   | { kind: "image"; path: string }
   | { kind: "figure"; id: string; title: string };
 
@@ -202,6 +202,7 @@ export interface AcpSessionSnapshotResult {
   subagents?: AcpSessionSubagent[];
   processes?: AcpSessionProcess[];
   pendingPermissions: AcpPendingPermission[];
+  queued?: AcpQueuedMessage[];
 }
 
 export interface AcpPermissionOption {
@@ -320,6 +321,42 @@ export interface AcpAgentUsageResult {
   agents: AcpAgentQuotaSnapshot[];
 }
 
+export interface AcpQueuedImage {
+  data: string;
+  mimeType: string;
+}
+
+export interface AcpQueuedTextAttachment {
+  name: string;
+  text: string;
+  source?: string;
+}
+
+export interface AcpQueuedMessage {
+  id: string;
+  text?: string;
+  images?: AcpQueuedImage[];
+  textAttachments?: AcpQueuedTextAttachment[];
+  prompt: AcpContentBlock[];
+  createdAt: number;
+}
+
+export interface AcpQueueAddResult {
+  started?: boolean;
+  item?: AcpQueuedMessage;
+  queued: AcpQueuedMessage[];
+}
+
+export interface AcpQueueTakeResult {
+  item: AcpQueuedMessage;
+  queued: AcpQueuedMessage[];
+}
+
+export interface AcpQueueSteerResult {
+  steered: boolean;
+  queued: AcpQueuedMessage[];
+}
+
 export interface AcpPromptResult {
   stopReason?: string;
   _meta?: {
@@ -360,6 +397,29 @@ export type AcpNotification =
   | {
       method: "bridge/agent/usage";
       params: AcpAgentQuotaSnapshot;
+    }
+  | {
+      method: "bridge/session/queue/changed";
+      params: { agentId: string; sessionId: string; queued: AcpQueuedMessage[] };
+    }
+  | {
+      method: "bridge/session/prompt/started";
+      params: {
+        agentId: string;
+        sessionId: string;
+        text?: string;
+        images?: AcpQueuedImage[];
+        textAttachments?: AcpQueuedTextAttachment[];
+      };
+    }
+  | {
+      method: "bridge/session/turn/ended";
+      params: {
+        agentId: string;
+        sessionId: string;
+        result?: AcpPromptResult;
+        error?: string;
+      };
     };
 
 export interface AcpRequestOptions {

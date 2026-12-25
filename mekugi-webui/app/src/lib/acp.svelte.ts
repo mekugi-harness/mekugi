@@ -12,6 +12,10 @@ import {
   type AcpModelState,
   type AcpNotification,
   type AcpPromptResult,
+  type AcpQueueAddResult,
+  type AcpQueueSteerResult,
+  type AcpQueueTakeResult,
+  type AcpQueuedMessage,
   type AcpSessionListResult,
   type AcpSessionNewResult,
   type AcpSessionProcess,
@@ -208,6 +212,7 @@ export class AcpSessionState {
   runtimeWorking = $state(false);
   subagents = $state.raw<AcpSessionSubagent[]>([]);
   processes = $state.raw<AcpSessionProcess[]>([]);
+  queued = $state.raw<AcpQueuedMessage[]>([]);
   draftText = $state("");
   draftImages = $state.raw<AcpDraftImage[]>([]);
 
@@ -778,6 +783,96 @@ export class AcpMachineState {
         });
         break;
       }
+
+      case "bridge/session/queue/changed": {
+        const params = notification.params;
+        if (!params?.agentId || !params.sessionId) return;
+        const session = this.getOrCreateSession(params.agentId, params.sessionId);
+        session.queued = params.queued ?? [];
+        break;
+      }
+
+      case "bridge/session/prompt/started": {
+        const params = notification.params;
+        if (!params?.agentId || !params.sessionId || !projection) return;
+        const session = this.getOrCreateSession(params.agentId, params.sessionId);
+        const trimmed = (params.text ?? "").trim();
+        const textAttachments = params.textAttachments ?? [];
+        const displayText =
+          trimmed ||
+          (textAttachments.length ? textAttachments.map((a) => `[File ${a.name}]`).join(" ") : "");
+        const userImages: AcpUserImage[] = (params.images ?? []).map((img) => ({
+          data: img.data,
+          mimeType: img.mimeType,
+        }));
+        session.projection = projection.appendAcpUserMessage(
+          session.projection,
+          displayText,
+          userImages,
+        );
+        if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
+        let lastUserId: string | undefined;
+        for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
+          const item = session.projection.items[idx];
+          if (item?.kind === "user") {
+            lastUserId = item.id;
+            break;
+          }
+        }
+        const turnId = lastUserId ?? "acp-turn-" + String(Date.now());
+        session.activeTurn = true;
+        session.activeTurnId = turnId;
+        session.turnStartedAt = Date.now();
+        session.lastActivityAt = session.turnStartedAt;
+        session.latestDelivery = { itemId: turnId, state: "delivered" };
+        session.error = undefined;
+        session.stopReason = undefined;
+        session.updatedAt = session.turnStartedAt;
+        this.upsertListing(params.agentId, params.sessionId, {
+          title: session.title,
+          updatedAt: session.updatedAt,
+          running: true,
+        });
+        break;
+      }
+
+      case "bridge/session/turn/ended": {
+        const params = notification.params;
+        if (!params?.agentId || !params.sessionId || !projection) return;
+        const session = this.sessions.get(acpSessionKey(params.agentId, params.sessionId));
+        if (!session) return;
+        const turnUsage = params.result?.["_meta"]?.antigravity?.turnUsage;
+        if (turnUsage) {
+          session.turnUsage = turnUsage;
+        }
+        session.projection = projection.finalizeAcpStreaming(session.projection);
+        session.activeTurn = false;
+        session.activeTurnId = undefined;
+        session.turnStartedAt = undefined;
+        session.runtimeWorking = false;
+        session.runtimeActivity = undefined;
+        if (params.error) {
+          session.error = params.error;
+          if (session.latestDelivery) {
+            session.latestDelivery = {
+              ...session.latestDelivery,
+              state: "failed",
+              error: params.error,
+            };
+          }
+        } else {
+          session.stopReason = params.result?.stopReason;
+          if (session.latestDelivery) {
+            session.latestDelivery = { ...session.latestDelivery, state: "read" };
+          }
+        }
+        this.upsertListing(params.agentId, params.sessionId, {
+          title: session.title,
+          running: session.subagents.some((s) => s.state === "working"),
+          waiting: session.projection.pendingPermissions.length,
+        });
+        break;
+      }
     }
   }
 
@@ -837,6 +932,7 @@ export class AcpMachineState {
       session.runtimeWorking = !!snap?.working;
       session.subagents = snap?.subagents ?? [];
       session.processes = snap?.processes ?? [];
+      session.queued = snap?.queued ?? [];
 
       // Preserve an in-flight optimistic user message if bridge/session/snapshot
       // raced ahead of session/prompt on a newly created session.
@@ -969,16 +1065,13 @@ export class AcpMachineState {
     this.#pendingDetach.set(key, timer);
   }
 
-  async sendPrompt(
-    agentId: string,
-    sessionId: string,
+  #buildPromptPayload(
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
-  ): Promise<void> {
-    const session = this.getOrCreateSession(agentId, sessionId);
+  ): { trimmed: string; blocks: AcpContentBlock[]; userImages: AcpUserImage[] } | undefined {
     const trimmed = text.trim();
-    if (!trimmed && !images.length && !textAttachments.length) return;
+    if (!trimmed && !images.length && !textAttachments.length) return undefined;
 
     const textParts: string[] = [];
     if (trimmed) textParts.push(trimmed);
@@ -1000,6 +1093,66 @@ export class AcpMachineState {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
       userImages.push({ data: img.data, mimeType: img.mimeType });
     }
+    return { trimmed, blocks, userImages };
+  }
+
+  async queuePrompt(
+    agentId: string,
+    sessionId: string,
+    text: string,
+    images: AcpDraftImage[] = [],
+    textAttachments: AcpDraftTextAttachment[] = [],
+  ): Promise<void> {
+    const built = this.#buildPromptPayload(text, images, textAttachments);
+    if (!built) return;
+    const session = this.getOrCreateSession(agentId, sessionId);
+    const res = await this.#connector.request<AcpQueueAddResult>("bridge/session/queue/add", {
+      agentId,
+      sessionId,
+      text: built.trimmed,
+      ...(images.length ? { images } : {}),
+      ...(textAttachments.length ? { textAttachments } : {}),
+      prompt: built.blocks,
+    });
+    session.queued = res?.queued ?? [];
+  }
+
+  async takeQueuedPrompt(
+    agentId: string,
+    sessionId: string,
+    id: string,
+  ): Promise<AcpQueuedMessage | undefined> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    const res = await this.#connector.request<AcpQueueTakeResult>("bridge/session/queue/take", {
+      agentId,
+      sessionId,
+      id,
+    });
+    session.queued = res?.queued ?? [];
+    return res?.item;
+  }
+
+  async steerQueuedPrompt(agentId: string, sessionId: string, id: string): Promise<void> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    const res = await this.#connector.request<AcpQueueSteerResult>("bridge/session/queue/steer", {
+      agentId,
+      sessionId,
+      id,
+    });
+    session.queued = res?.queued ?? [];
+  }
+
+  async sendPrompt(
+    agentId: string,
+    sessionId: string,
+    text: string,
+    images: AcpDraftImage[] = [],
+    textAttachments: AcpDraftTextAttachment[] = [],
+  ): Promise<void> {
+    const session = this.getOrCreateSession(agentId, sessionId);
+    const built = this.#buildPromptPayload(text, images, textAttachments);
+    if (!built) return;
+    const { trimmed, blocks, userImages } = built;
 
     const projection = await loadAcpProjection();
     const displayText =

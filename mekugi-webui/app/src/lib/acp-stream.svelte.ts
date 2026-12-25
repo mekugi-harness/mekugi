@@ -17,7 +17,12 @@ import {
   type AcpProjectedTranscript,
   type AcpProjectionState,
 } from "./acp-projection";
-import type { AcpPendingPermission, AcpSessionProcess, AcpSessionSubagent } from "./acp-transport";
+import type {
+  AcpPendingPermission,
+  AcpQueuedMessage,
+  AcpSessionProcess,
+  AcpSessionSubagent,
+} from "./acp-transport";
 import { prepareAttachments } from "./attachments";
 import type { Machine } from "./hub.svelte";
 import type {
@@ -539,14 +544,35 @@ export class AcpStreamAdapter {
     return await state.searchFiles(cwd, query, signal);
   }
 
+  get queued(): AcpQueuedMessage[] {
+    return this.liveSession?.queued ?? [];
+  }
+
   async send(
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
+    queue = false,
   ): Promise<void> {
     const state = this.machineState;
     if (!state) return;
+    if (queue) {
+      await state.queuePrompt(this.agentId, this.threadId, text, images, textAttachments);
+      return;
+    }
     await state.sendPrompt(this.agentId, this.threadId, text, images, textAttachments);
+  }
+
+  async takeQueued(id: string): Promise<AcpQueuedMessage | undefined> {
+    const state = this.machineState;
+    if (!state) return undefined;
+    return await state.takeQueuedPrompt(this.agentId, this.threadId, id);
+  }
+
+  async steerQueued(id: string): Promise<void> {
+    const state = this.machineState;
+    if (!state) return;
+    await state.steerQueuedPrompt(this.agentId, this.threadId, id);
   }
 
   async cancel(): Promise<void> {

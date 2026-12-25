@@ -1,0 +1,527 @@
+package acpbridge
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"fmt"
+	"time"
+)
+
+const maxQueuedMessages = 100
+
+// QueuedImage preserves an attached image for queued-message editing and replay.
+type QueuedImage struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+}
+
+// QueuedTextAttachment preserves an attached text file/excerpt for editing.
+type QueuedTextAttachment struct {
+	Name   string  `json:"name"`
+	Text   string  `json:"text"`
+	Source *string `json:"source,omitempty"`
+}
+
+// QueuedMessage is a server-held follow-up prompt waiting for the active turn
+// on an ACP session to finish, or to be edited/steered by any attached client.
+type QueuedMessage struct {
+	ID              string                 `json:"id"`
+	Text            string                 `json:"text,omitempty"`
+	Images          []QueuedImage          `json:"images,omitempty"`
+	TextAttachments []QueuedTextAttachment `json:"textAttachments,omitempty"`
+	Prompt          []jsontext.Value       `json:"prompt"`
+	CreatedAt       int64                  `json:"createdAt"`
+}
+
+func cloneQueuedMessage(in QueuedMessage) QueuedMessage {
+	out := in
+	if len(in.Images) > 0 {
+		out.Images = append([]QueuedImage(nil), in.Images...)
+	}
+	if len(in.TextAttachments) > 0 {
+		out.TextAttachments = make([]QueuedTextAttachment, len(in.TextAttachments))
+		for i, att := range in.TextAttachments {
+			copied := att
+			if att.Source != nil {
+				v := *att.Source
+				copied.Source = &v
+			}
+			out.TextAttachments[i] = copied
+		}
+	}
+	if len(in.Prompt) > 0 {
+		out.Prompt = make([]jsontext.Value, len(in.Prompt))
+		for i, block := range in.Prompt {
+			out.Prompt[i] = bytes.Clone(block)
+		}
+	}
+	return out
+}
+
+func (s *sessionState) cloneQueuedLocked() []QueuedMessage {
+	if len(s.queued) == 0 {
+		return nil
+	}
+	out := make([]QueuedMessage, len(s.queued))
+	for i, item := range s.queued {
+		out[i] = cloneQueuedMessage(item)
+	}
+	return out
+}
+
+func (s *sessionState) subscriberSliceLocked() []*wsClient {
+	if len(s.subscribers) == 0 {
+		return nil
+	}
+	out := make([]*wsClient, 0, len(s.subscribers))
+	for c := range s.subscribers {
+		out = append(out, c)
+	}
+	return out
+}
+
+func buildQueuedPromptForwardParams(sessionID string, prompt []jsontext.Value) (jsontext.Value, error) {
+	payload := struct {
+		SessionID string           `json:"sessionId"`
+		Prompt    []jsontext.Value `json:"prompt"`
+	}{
+		SessionID: sessionID,
+		Prompt:    prompt,
+	}
+	raw, err := json.Marshal(&payload, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	return jsontext.Value(raw), nil
+}
+
+func (b *Bridge) sendNotificationToClients(clients []*wsClient, method string, params any) {
+	if len(clients) == 0 {
+		return
+	}
+	paramsBytes, err := json.Marshal(params)
+	if err != nil {
+		return
+	}
+	wireMsg, err := json.Marshal(&rpcMessage{
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  paramsBytes,
+	})
+	if err != nil {
+		return
+	}
+	for _, c := range clients {
+		c.trySend(wireMsg)
+	}
+}
+
+func (b *Bridge) broadcastQueueChanged(clients []*wsClient, key sessionKey, queued []QueuedMessage) {
+	if queued == nil {
+		queued = []QueuedMessage{}
+	}
+	b.sendNotificationToClients(clients, "bridge/session/queue/changed", &struct {
+		AgentID   string          `json:"agentId"`
+		SessionID string          `json:"sessionId"`
+		Queued    []QueuedMessage `json:"queued"`
+	}{
+		AgentID:   key.agentID,
+		SessionID: key.sessionID,
+		Queued:    queued,
+	})
+}
+
+func (b *Bridge) broadcastPromptStarted(clients []*wsClient, key sessionKey, item QueuedMessage) {
+	b.sendNotificationToClients(clients, "bridge/session/prompt/started", &struct {
+		AgentID         string                 `json:"agentId"`
+		SessionID       string                 `json:"sessionId"`
+		Text            string                 `json:"text,omitempty"`
+		Images          []QueuedImage          `json:"images,omitempty"`
+		TextAttachments []QueuedTextAttachment `json:"textAttachments,omitempty"`
+	}{
+		AgentID:         key.agentID,
+		SessionID:       key.sessionID,
+		Text:            item.Text,
+		Images:          item.Images,
+		TextAttachments: item.TextAttachments,
+	})
+}
+
+func (b *Bridge) broadcastTurnEnded(clients []*wsClient, key sessionKey, result jsontext.Value, errText string) {
+	b.sendNotificationToClients(clients, "bridge/session/turn/ended", &struct {
+		AgentID   string         `json:"agentId"`
+		SessionID string         `json:"sessionId"`
+		Result    jsontext.Value `json:"result,omitzero"`
+		Error     string         `json:"error,omitempty"`
+	}{
+		AgentID:   key.agentID,
+		SessionID: key.sessionID,
+		Result:    result,
+		Error:     errText,
+	})
+}
+
+func (b *Bridge) finishPromptAndMaybeDrain(
+	agent *agentProcess,
+	proc *runningProc,
+	key sessionKey,
+	reply rpcMessage,
+	callErr error,
+	notifyEnded bool,
+) {
+	var (
+		cwd          string
+		nextItem     *QueuedMessage
+		nextForward  jsontext.Value
+		queuedAfter  []QueuedMessage
+		subs         []*wsClient
+		shouldNotify bool
+	)
+
+	b.mu.Lock()
+	if sess, ok := b.sessions[key]; ok {
+		if sess.activePrompts > 0 {
+			sess.activePrompts--
+		}
+		cwd = sess.cwd
+		subs = sess.subscriberSliceLocked()
+		if sess.activePrompts == 0 {
+			if !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
+				popped := sess.queued[0]
+				sess.queued = sess.queued[1:]
+				if fwd, err := buildQueuedPromptForwardParams(key.sessionID, popped.Prompt); err == nil {
+					sess.activePrompts = 1
+					sess.activeTurn = true
+					sess.turnCancelled = false
+					sess.lastTurnEndedAt = time.Time{}
+					sess.bufferedUpdates = nil
+					sess.recordUserPromptLocked(fwd)
+					nextItem = &popped
+					nextForward = fwd
+					queuedAfter = sess.cloneQueuedLocked()
+				} else {
+					sess.activeTurn = false
+					sess.recordedPromptPending = false
+					sess.lastTurnEndedAt = time.Now()
+					queuedAfter = sess.cloneQueuedLocked()
+					shouldNotify = notifyEnded
+				}
+			} else {
+				sess.activeTurn = false
+				sess.recordedPromptPending = false
+				sess.lastTurnEndedAt = time.Now()
+				shouldNotify = notifyEnded
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	if cwd == "" {
+		cwd = agent.cfg.DefaultCwd
+	}
+	b.scheduleRuntimeRefresh(agent.cfg, key.sessionID, cwd)
+	agent.refreshQuotaAsync()
+
+	if nextItem != nil {
+		b.broadcastQueueChanged(subs, key, queuedAfter)
+		b.broadcastPromptStarted(subs, key, *nextItem)
+		b.runServerPrompt(agent, proc, key, nextForward)
+		return
+	}
+	if shouldNotify {
+		var errText string
+		if callErr != nil {
+			errText = callErr.Error()
+		} else if reply.Error != nil {
+			errText = reply.Error.Message
+		}
+		b.broadcastTurnEnded(subs, key, reply.Result, errText)
+	}
+}
+
+func (b *Bridge) runServerPrompt(agent *agentProcess, proc *runningProc, key sessionKey, forwardParams jsontext.Value) {
+	b.turnWG.Add(1)
+	go func() {
+		defer b.turnWG.Done()
+		activeProc := proc
+		if activeProc == nil {
+			var err error
+			activeProc, err = agent.ensureProcess(b.ctx, true)
+			if err != nil {
+				b.finishPromptAndMaybeDrain(agent, nil, key, rpcMessage{}, err, true)
+				return
+			}
+		}
+		reply, err := activeProc.call(activeProc.ctx, "session/prompt", forwardParams)
+		b.finishPromptAndMaybeDrain(agent, activeProc, key, reply, err, true)
+	}()
+}
+
+func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID         string                 `json:"agentId"`
+		SessionID       string                 `json:"sessionId"`
+		Text            string                 `json:"text,omitempty"`
+		Images          []QueuedImage          `json:"images,omitempty"`
+		TextAttachments []QueuedTextAttachment `json:"textAttachments,omitempty"`
+		Prompt          []jsontext.Value       `json:"prompt"`
+	}
+	if err := json.Unmarshal(msg.Params, &params); err != nil || params.AgentID == "" || params.SessionID == "" || len(params.Prompt) == 0 {
+		b.sendError(client, msg.ID, -32602, "agentId, sessionId, and non-empty prompt are required")
+		return
+	}
+	agent, ok := b.agents[params.AgentID]
+	if !ok {
+		b.sendError(client, msg.ID, -32602, fmt.Sprintf("unknown agentId %q", params.AgentID))
+		return
+	}
+
+	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
+	item := QueuedMessage{
+		Text:            params.Text,
+		Images:          params.Images,
+		TextAttachments: params.TextAttachments,
+		Prompt:          params.Prompt,
+		CreatedAt:       time.Now().UnixMilli(),
+	}
+
+	var (
+		startNow    bool
+		forward     jsontext.Value
+		subs        []*wsClient
+		queuedAfter []QueuedMessage
+	)
+
+	b.mu.Lock()
+	sess := b.getOrCreateSessionLocked(key)
+	sess.subscribers[client] = struct{}{}
+	if !sess.activeTurn && len(sess.queued) == 0 {
+		fwd, err := buildQueuedPromptForwardParams(params.SessionID, item.Prompt)
+		if err != nil {
+			b.mu.Unlock()
+			b.sendError(client, msg.ID, -32603, "failed to encode prompt params")
+			return
+		}
+		sess.activePrompts++
+		sess.activeTurn = true
+		sess.turnCancelled = false
+		sess.lastTurnEndedAt = time.Time{}
+		sess.bufferedUpdates = nil
+		sess.recordUserPromptLocked(fwd)
+		startNow = true
+		forward = fwd
+		subs = sess.subscriberSliceLocked()
+		queuedAfter = sess.cloneQueuedLocked()
+	} else {
+		if len(sess.queued) >= maxQueuedMessages {
+			b.mu.Unlock()
+			b.sendError(client, msg.ID, -32602, "queued message limit reached")
+			return
+		}
+		sess.nextQueueSeq++
+		item.ID = fmt.Sprintf("q-%d", sess.nextQueueSeq)
+		sess.queued = append(sess.queued, cloneQueuedMessage(item))
+		subs = sess.subscriberSliceLocked()
+		queuedAfter = sess.cloneQueuedLocked()
+	}
+	b.mu.Unlock()
+
+	if startNow {
+		b.broadcastPromptStarted(subs, key, item)
+		b.runServerPrompt(agent, nil, key, forward)
+		if len(msg.ID) > 0 {
+			b.sendResult(client, msg.ID, &struct {
+				Started bool            `json:"started"`
+				Queued  []QueuedMessage `json:"queued"`
+			}{
+				Started: true,
+				Queued:  nonNilQueued(queuedAfter),
+			})
+		}
+		return
+	}
+
+	b.broadcastQueueChanged(subs, key, queuedAfter)
+	if len(msg.ID) > 0 {
+		b.sendResult(client, msg.ID, &struct {
+			Item   QueuedMessage   `json:"item"`
+			Queued []QueuedMessage `json:"queued"`
+		}{
+			Item:   item,
+			Queued: nonNilQueued(queuedAfter),
+		})
+	}
+}
+
+func (b *Bridge) handleSessionQueueTake(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID   string `json:"agentId"`
+		SessionID string `json:"sessionId"`
+		ID        string `json:"id"`
+	}
+	if err := json.Unmarshal(msg.Params, &params); err != nil || params.AgentID == "" || params.SessionID == "" || params.ID == "" {
+		b.sendError(client, msg.ID, -32602, "agentId, sessionId, and id are required")
+		return
+	}
+	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
+
+	var (
+		taken       QueuedMessage
+		found       bool
+		subs        []*wsClient
+		queuedAfter []QueuedMessage
+	)
+	b.mu.Lock()
+	if sess, ok := b.sessions[key]; ok {
+		for i, item := range sess.queued {
+			if item.ID == params.ID {
+				taken = cloneQueuedMessage(item)
+				sess.queued = append(sess.queued[:i], sess.queued[i+1:]...)
+				found = true
+				subs = sess.subscriberSliceLocked()
+				queuedAfter = sess.cloneQueuedLocked()
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	if !found {
+		b.sendError(client, msg.ID, -32000, "This message has already left the queue.")
+		return
+	}
+	b.broadcastQueueChanged(subs, key, queuedAfter)
+	if len(msg.ID) > 0 {
+		b.sendResult(client, msg.ID, &struct {
+			Item   QueuedMessage   `json:"item"`
+			Queued []QueuedMessage `json:"queued"`
+		}{
+			Item:   taken,
+			Queued: nonNilQueued(queuedAfter),
+		})
+	}
+}
+
+func (b *Bridge) handleSessionQueueSteer(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID   string `json:"agentId"`
+		SessionID string `json:"sessionId"`
+		ID        string `json:"id"`
+	}
+	if err := json.Unmarshal(msg.Params, &params); err != nil || params.AgentID == "" || params.SessionID == "" || params.ID == "" {
+		b.sendError(client, msg.ID, -32602, "agentId, sessionId, and id are required")
+		return
+	}
+	agent, ok := b.agents[params.AgentID]
+	if !ok {
+		b.sendError(client, msg.ID, -32602, fmt.Sprintf("unknown agentId %q", params.AgentID))
+		return
+	}
+	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
+
+	var (
+		taken       QueuedMessage
+		found       bool
+		forward     jsontext.Value
+		subs        []*wsClient
+		queuedAfter []QueuedMessage
+	)
+	b.mu.Lock()
+	if sess, ok := b.sessions[key]; ok {
+		sess.subscribers[client] = struct{}{}
+		for i, item := range sess.queued {
+			if item.ID == params.ID {
+				fwd, err := buildQueuedPromptForwardParams(params.SessionID, item.Prompt)
+				if err != nil {
+					b.mu.Unlock()
+					b.sendError(client, msg.ID, -32603, "failed to encode prompt params")
+					return
+				}
+				taken = cloneQueuedMessage(item)
+				sess.queued = append(sess.queued[:i], sess.queued[i+1:]...)
+				sess.activePrompts++
+				sess.activeTurn = true
+				sess.turnCancelled = false
+				sess.lastTurnEndedAt = time.Time{}
+				if sess.activePrompts == 1 {
+					sess.bufferedUpdates = nil
+				}
+				sess.recordUserPromptLocked(fwd)
+				found = true
+				forward = fwd
+				subs = sess.subscriberSliceLocked()
+				queuedAfter = sess.cloneQueuedLocked()
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	if !found {
+		b.sendError(client, msg.ID, -32000, "This message has already left the queue.")
+		return
+	}
+	b.broadcastQueueChanged(subs, key, queuedAfter)
+	b.broadcastPromptStarted(subs, key, taken)
+	b.runServerPrompt(agent, nil, key, forward)
+	if len(msg.ID) > 0 {
+		b.sendResult(client, msg.ID, &struct {
+			Steered bool            `json:"steered"`
+			Queued  []QueuedMessage `json:"queued"`
+		}{
+			Steered: true,
+			Queued:  nonNilQueued(queuedAfter),
+		})
+	}
+}
+
+func (b *Bridge) handleSessionQueueDelete(client *wsClient, msg rpcMessage) {
+	var params struct {
+		AgentID   string `json:"agentId"`
+		SessionID string `json:"sessionId"`
+		ID        string `json:"id"`
+	}
+	if err := json.Unmarshal(msg.Params, &params); err != nil || params.AgentID == "" || params.SessionID == "" || params.ID == "" {
+		b.sendError(client, msg.ID, -32602, "agentId, sessionId, and id are required")
+		return
+	}
+	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
+
+	var (
+		changed     bool
+		subs        []*wsClient
+		queuedAfter []QueuedMessage
+	)
+	b.mu.Lock()
+	if sess, ok := b.sessions[key]; ok {
+		for i, item := range sess.queued {
+			if item.ID == params.ID {
+				sess.queued = append(sess.queued[:i], sess.queued[i+1:]...)
+				changed = true
+				subs = sess.subscriberSliceLocked()
+				queuedAfter = sess.cloneQueuedLocked()
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	if changed {
+		b.broadcastQueueChanged(subs, key, queuedAfter)
+	}
+	if len(msg.ID) > 0 {
+		b.sendResult(client, msg.ID, &struct {
+			Queued []QueuedMessage `json:"queued"`
+		}{
+			Queued: nonNilQueued(queuedAfter),
+		})
+	}
+}
+
+func nonNilQueued(in []QueuedMessage) []QueuedMessage {
+	if in == nil {
+		return []QueuedMessage{}
+	}
+	return in
+}

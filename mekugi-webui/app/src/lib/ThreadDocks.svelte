@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
+  import type { AcpQueuedMessage } from "./acp-transport";
   import AgentName from "./AgentName.svelte";
   import { followBottom } from "./follow-bottom";
   import Markdown from "./Markdown.svelte";
@@ -20,13 +21,18 @@
     stream?: Stream | AcpStreamAdapter;
   } = $props();
   const current = $derived(boundStream ?? streams.current);
-  const isAcp = $derived("isAcp" in current);
+  const acpCurrent = $derived("isAcp" in current ? current : undefined);
+  const isAcp = $derived(Boolean(acpCurrent));
   const queued = $derived(isAcp ? [] : semantic.queued);
+  const acpQueued = $derived(acpCurrent?.queued ?? []);
+  const queuedCount = $derived(isAcp ? acpQueued.length : queued.length);
   const error = $derived(isAcp ? undefined : semantic.error);
   const recoveries = $derived(isAcp ? [] : semantic.recoveries);
   const answer = $derived(isAcp ? undefined : semantic.sideAnswer);
   const disabled = $derived(
-    semantic.connection !== "open" || semantic.pending > 0 || semantic.awaitingHookReview,
+    isAcp
+      ? current.connection !== "open"
+      : semantic.connection !== "open" || semantic.pending > 0 || semantic.awaitingHookReview,
   );
   const processes = $derived(current.processes);
   const connected = $derived(
@@ -39,7 +45,7 @@
 
   $effect(() => {
     const node = queueScroller;
-    void queued.length;
+    void queuedCount;
     if (!node) {
       queueScrollable = false;
       return;
@@ -61,6 +67,9 @@
       .join(" ")
       .trim() || "Attachments";
 
+  const acpPreview = (item: AcpQueuedMessage) =>
+    item.text?.trim() || item.textAttachments?.map((a) => a.name).join(", ") || "Attachments";
+
   const processKey = ({ threadId, processId, turnId, itemId }: BackgroundTerminal) =>
     JSON.stringify([threadId, processId, turnId, itemId]);
 
@@ -77,7 +86,7 @@
   }
 </script>
 
-{#if processes.length || processError || queued.length || recoveries.length || error || answer?.exchanges.length}
+{#if processes.length || processError || queuedCount || recoveries.length || error || answer?.exchanges.length}
   <div class="mx-auto w-full max-w-column px-6 pt-2 max-sm:px-4">
     {#if error}
       <Alert class="mb-2">{error}</Alert>
@@ -229,9 +238,9 @@
         {/each}
       </div>
     {/if}
-    {#if queued.length}
+    {#if queuedCount}
       <div class="min-w-0 border-t border-rule pt-2">
-        <p class="text-small font-medium text-muted">Queued ({queued.length})</p>
+        <p class="text-small font-medium text-muted">Queued ({queuedCount})</p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling.) -->
         <div
           bind:this={queueScroller}
@@ -241,13 +250,13 @@
           class="mt-1 max-h-36 overflow-y-auto"
         >
           <ul class="grid grid-cols-1 gap-0.5">
-            {#each queued as item, i (item.id)}
-              {@const summary = preview(item)}
-              <li
-                class="flex min-h-9 min-w-0 items-center gap-1 rounded-control px-2 text-body hover:bg-active focus-within:bg-active"
-              >
-                <span class="min-w-0 flex-1 truncate" title={summary}>{summary}</span>
-                {#if item.kind === "message"}
+            {#if acpCurrent}
+              {#each acpQueued as item, i (item.id)}
+                {@const summary = acpPreview(item)}
+                <li
+                  class="flex min-h-9 min-w-0 items-center gap-1 rounded-control px-2 text-body hover:bg-active focus-within:bg-active"
+                >
+                  <span class="min-w-0 flex-1 truncate" title={summary}>{summary}</span>
                   <Button
                     size="sm"
                     variant="elevated"
@@ -267,15 +276,48 @@
                     tooltip
                     label={`Steer queued message ${i + 1}`}
                     title="Steer"
-                    disabled={disabled || !streams.current.activeTurnId}
-                    onclick={() => {
-                      const turn = streams.current.activeTurnId;
-                      if (turn) void semantic.steerWaiting(item.id, turn);
-                    }}
+                    {disabled}
+                    onclick={() => void acpCurrent.steerQueued(item.id)}
                   />
-                {/if}
-              </li>
-            {/each}
+                </li>
+              {/each}
+            {:else}
+              {#each queued as item, i (item.id)}
+                {@const summary = preview(item)}
+                <li
+                  class="flex min-h-9 min-w-0 items-center gap-1 rounded-control px-2 text-body hover:bg-active focus-within:bg-active"
+                >
+                  <span class="min-w-0 flex-1 truncate" title={summary}>{summary}</span>
+                  {#if item.kind === "message"}
+                    <Button
+                      size="sm"
+                      variant="elevated"
+                      shape="round"
+                      icon="compose"
+                      tooltip
+                      label={`Edit queued message ${i + 1}`}
+                      title="Edit"
+                      {disabled}
+                      onclick={() => onedit("queue", item.id)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="elevated"
+                      shape="round"
+                      icon="send"
+                      tooltip
+                      label={`Steer queued message ${i + 1}`}
+                      title="Steer"
+                      disabled={disabled || !streams.current.activeTurnId}
+                      onclick={() => {
+                        const turn = streams.current.activeTurnId;
+                        if (turn) void semantic.steerWaiting(item.id, turn);
+                      }}
+                    />
+                  {/if}
+                </li>
+              {/each}
+            {/if}
           </ul>
         </div>
       </div>

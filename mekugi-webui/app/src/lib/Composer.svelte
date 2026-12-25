@@ -15,6 +15,7 @@
     attachmentPlaceholder,
     attachmentRanges,
     imageAttachment,
+    labelAttachment,
     prepareAttachments,
     referenceLabel,
     resolveDeferredPathAttachments,
@@ -424,7 +425,7 @@
           text = "";
           items = [];
         }
-        await acpStream.send(cleanedText, images, textAttachments);
+        await acpStream.send(cleanedText, images, textAttachments, queue);
         await tick();
         if (editor === origin) field?.focus();
       } catch (failure) {
@@ -613,6 +614,55 @@
     const origin = editor;
     const owner = machine;
     const target = thread;
+    if (acpStream && source === "queue") {
+      try {
+        const taken = await acpStream.takeQueued(id);
+        if (!taken) return;
+        let nextText = taken.text ?? "";
+        const nextItems: PendingAttachment[] = [];
+        for (let idx = 0; idx < (taken.images?.length ?? 0); idx++) {
+          const img = taken.images![idx];
+          const raw = atob(img.data);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          const ext = img.mimeType.split("/")[1] || "png";
+          const file = new File([bytes], `image-${idx + 1}.${ext}`, { type: img.mimeType });
+          const item: PendingAttachment = { id: newIdentity(), file, image: true };
+          const label = labelAttachment(item, nextText);
+          item.placeholder = label;
+          nextText = nextText ? `${nextText} ${label}` : label;
+          nextItems.push(item);
+        }
+        for (const att of taken.textAttachments ?? []) {
+          const file = new File([att.text], att.name, { type: "text/plain" });
+          const item: PendingAttachment = {
+            id: newIdentity(),
+            file,
+            ...(att.source !== undefined ? { reference: att.source } : {}),
+          };
+          const label = labelAttachment(item, nextText);
+          item.placeholder = label;
+          nextText = nextText ? `${nextText} ${label}` : label;
+          nextItems.push(item);
+        }
+        origin.text = nextText;
+        origin.items = nextItems;
+        origin.skills = [];
+        if (editor === origin && machine === owner && thread === target) {
+          text = nextText;
+          items = nextItems;
+          skills = [];
+          error = undefined;
+          await tick();
+          caret = text.length;
+          field?.focus();
+          field?.setSelectionRange(text.length, text.length);
+        }
+      } catch (failure) {
+        if (machine === owner && thread === target) error = errorText(failure, true);
+      }
+      return;
+    }
     if (source === "queue") await semantic.editWaiting(id);
     else await semantic.recover(id, "edit");
     await tick();
@@ -681,10 +731,9 @@
       event.preventDefault();
       if (canSend) void send();
     } else if (
-      !acpStream &&
       event.key === "Tab" &&
       !event.shiftKey &&
-      (shell || stoppable) &&
+      ((!acpStream && shell) || stoppable) &&
       canSend
     ) {
       event.preventDefault();
