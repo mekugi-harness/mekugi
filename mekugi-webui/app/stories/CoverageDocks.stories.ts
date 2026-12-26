@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
 import { Machine } from "../src/lib/hub.svelte";
 import { semantic, type RecoveryDraft } from "../src/lib/semantic.svelte";
 import { SideAnswer } from "../src/lib/side-answer.svelte";
 import { streams } from "../src/lib/stream.svelte";
 import ThreadDocks from "../src/lib/ThreadDocks.svelte";
 import type { QueuedSubmission, UserInput } from "../src/lib/protocol";
+
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const text: UserInput = {
   type: "text",
@@ -118,7 +120,7 @@ export const BackgroundProcesses: Story = {
         turnId: "turn",
         itemId: "command",
         processId: "8",
-        command: "bun run dev",
+        command: "bun run dev\necho finished",
       },
       {
         threadId: "review",
@@ -136,6 +138,30 @@ export const BackgroundProcesses: Story = {
   async play({ canvas }) {
     await expect(canvas.getByRole("heading", { name: "Active processes" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Stop tail -f build.log" })).toBeDisabled();
+    const button = canvas.getByRole("button", { name: /^bun run dev/ });
+    button.focus();
+    const tip = await canvas.findByRole("tooltip");
+    const measure = button.getBoundingClientRect.bind(button);
+    let reads = 0;
+    button.getBoundingClientRect = () => {
+      reads++;
+      return measure();
+    };
+    try {
+      // Font loading and the initial observer delivery can still move the anchor.
+      await waitFor(async () => {
+        const start = reads;
+        for (let i = 0; i < 4; i++) await frame();
+        await expect(reads).toBe(start);
+      });
+      const before = tip.style.cssText;
+      button.style.transform = "translateY(6px)";
+      await waitFor(() => expect(tip.style.cssText).not.toBe(before));
+    } finally {
+      button.getBoundingClientRect = measure;
+      button.style.transform = "";
+      button.blur();
+    }
   },
 };
 export const SideAnswerComplete: Story = {

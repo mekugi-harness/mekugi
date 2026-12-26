@@ -599,6 +599,8 @@ export function itemToEntry(
     }
     case "commandExecution": {
       if (item.display?.omitFromTranscript) return undefined;
+      // A retained turn can contain hundreds of commands outside the visible page.
+      let values: Value[] | undefined;
       const running = item.status === "inProgress";
       const failed = item.status === "failed" || item.status === "declined";
       return {
@@ -606,7 +608,9 @@ export function itemToEntry(
         kind: "tool",
         running,
         outcome: failed ? "error" : undefined,
-        values: commandValues(item),
+        get values() {
+          return (values ??= commandValues(item));
+        },
       };
     }
     case "fileChange": {
@@ -1104,8 +1108,10 @@ export function buildFeed(
   hooks: readonly HookRecord[] = [],
   {
     indexItem,
+    commandRows,
     partialHistory = false,
   }: {
+    commandRows?: WeakMap<ThreadItem, Entry>;
     indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void;
     partialHistory?: boolean;
   } = {},
@@ -1183,15 +1189,22 @@ export function buildFeed(
       }
       const item = turn.items[i];
       if (item.type === "subAgentActivity" && delivered.has(item.id)) continue;
-      const entry = itemToEntry(
-        item,
-        seq + 1,
-        t + 1,
-        turn.id,
-        "/root",
-        !!liveItemIds?.has(item.id),
-        attachment,
-      );
+      // Updates replace immutable items. Reuse their lazy previews until
+      // replacement or a history prepend changes the row's coordinates.
+      let entry: ProjectedEntry | undefined =
+        item.type === "commandExecution" ? commandRows?.get(item) : undefined;
+      if (!entry || entry.seq !== seq + 1 || entry.turnId !== turn.id) {
+        entry = itemToEntry(
+          item,
+          seq + 1,
+          t + 1,
+          turn.id,
+          "/root",
+          !!liveItemIds?.has(item.id),
+          attachment,
+        );
+        if (entry && item.type === "commandExecution") commandRows?.set(item, entry);
+      }
       if (!entry) continue;
       if (entry.questionReplies) {
         const unmatched: QuestionSummary[] = [];
@@ -1731,7 +1744,9 @@ export class Stream {
   #id?: string;
   #machine = $state.raw<Machine>();
   #turns: Turn[] = [];
-  #entries = $state.raw(new SvelteMap<number, Entry>());
+  #commandRows = new WeakMap<ThreadItem, Entry>();
+  // Only streaming deltas differ from the stable grouping seeds in main.
+  #deltas = $state.raw(new SvelteMap<number, Entry>());
   #deltaTargets = new Map<
     string,
     Map<string, { items: ThreadItem[]; index: number; seq: number }>
@@ -1787,7 +1802,7 @@ export class Stream {
   }
 
   entry(seq: number): Entry | undefined {
-    const entry = this.#entries.get(seq);
+    const entry = this.#deltas.get(seq) ?? this.main.entries[seq];
     if (!entry?.turnId || !entry.itemId || !this.#id) return entry;
     const { turnId, itemId } = entry;
     const target = this.#deltaTargets.get(turnId)?.get(itemId);
@@ -1835,10 +1850,10 @@ export class Stream {
   }
 
   activityDetailsItem(turnId: string, itemId: string) {
-    const entries = this.#entries;
+    const deltas = this.#deltas;
     const target = this.#deltaTargets.get(turnId)?.get(itemId);
     // Subscribe to the row's updates without storing the full output in the row.
-    if (!target || !entries.get(target.seq)) return;
+    if (!target || !(deltas.get(target.seq) ?? this.main.entries[target.seq])) return;
     const item = target.items[target.index];
     return item.type === "userMessage" ||
       item.type === "commandExecution" ||
@@ -3326,6 +3341,7 @@ export class Stream {
     const published = new Set<string>();
     let boundDelivery: { itemId: string; turn: Turn } | undefined;
     const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
+      commandRows: this.#commandRows,
       partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
       indexItem: (turn, index, entry) => {
         const item = turn.items[index];
@@ -3340,7 +3356,7 @@ export class Stream {
         items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
       },
     });
-    this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
+    this.#deltas = new SvelteMap();
     if (published.size)
       this.#echoes = this.#echoes.filter((e) => !e.itemId || !published.has(e.itemId));
     if (boundDelivery && this.latestDelivery) {
@@ -3496,7 +3512,7 @@ export class Stream {
       this.#liveItemIds.has(itemId),
       this.#id,
     );
-    if (entry) this.#entries.set(seq, entry);
+    if (entry) this.#deltas.set(seq, entry);
   }
 
   async close(): Promise<void> {

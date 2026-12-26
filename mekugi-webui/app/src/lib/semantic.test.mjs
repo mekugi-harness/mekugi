@@ -2034,6 +2034,40 @@ test("reconnect joins earlier history, then applies live deltas and keeps the fr
   await stream.close();
 });
 
+test("retained command previews only read visible or replaced output", async () => {
+  let reads = 0;
+  const items = Array.from({ length: 871 }, (_, index) => ({
+    ...approvalCommand(`cmd${index}`, "completed"),
+    get aggregatedOutput() {
+      reads++;
+      return "line\n".repeat(2000);
+    },
+  }));
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("a", { data: [{ id: "t", items }] }),
+  });
+  const stream = new Stream();
+  stream.connect("a", machine);
+  await stream.refresh();
+  const previews = () =>
+    stream.transcriptEntries.map(({ seq }) => stream.entry(seq).values[0].tail.at(-1));
+  assert.equal(previews().length, 40);
+  const initial = reads;
+  const complete = (item) =>
+    machine.emitNotification({
+      method: "item/completed",
+      params: { threadId: "a", turnId: "t", item },
+    });
+  complete({ id: "reply", type: "agentMessage", text: "ok" });
+  const last = stream.transcriptEntries.at(-2);
+  assert.equal(stream.entry(last.seq).values[0].tail.at(-1), "line");
+  const rebuilt = reads;
+  complete({ ...approvalCommand(last.itemId, "completed"), aggregatedOutput: "updated" });
+  assert.deepEqual(stream.entry(last.seq).values[0].tail, ["updated"]);
+  assert.deepEqual({ initial, rebuilt }, { initial: 40, rebuilt: 40 });
+  await stream.close();
+});
+
 test("a tool-heavy turn reveals older retained items without requesting a native page", async () => {
   const items = Array.from({ length: 90 }, (_, index) => ({
     id: `m${index + 1}`,

@@ -15,6 +15,7 @@
     "format:check": "bun fmt --check"
   },
   "dependencies": {
+    "@floating-ui/dom": "1.8.0",
     "@fontsource-variable/ibm-plex-sans": "5.3.0",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "acorn": "8.19.0",

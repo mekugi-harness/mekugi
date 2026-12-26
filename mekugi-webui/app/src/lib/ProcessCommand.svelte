@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { autoUpdate } from "@floating-ui/dom";
   import Code from "./Code.svelte";
   import { observeOverflow } from "./overflow";
   import { newIdentity } from "./transport";
@@ -45,8 +46,8 @@
 
   // While shown, the command follows its button through scrolling, resizing
   // and layout changes, and Escape hides it wherever focus is, before the
-  // page's own Escape handlers act. Reflow elsewhere, such as the composer
-  // growing, moves the button without any event, so it is placed each frame.
+  // page's own Escape handlers act. Observe layout shifts (e.g. composer
+  // growth) without measuring an idle button on every animation frame.
   let open = $state(false);
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || !showing()) return;
@@ -54,17 +55,14 @@
     hide(0);
   }
   $effect(() => {
-    if (!open || !anchor) return;
+    if (!open || !anchor || !tip) return;
     const button = anchor;
-    let frame = 0;
-    const follow = () => {
+    const stop = autoUpdate(button, tip, () => {
       place = beside(button, Math.min(width, innerWidth - 16));
-      frame = requestAnimationFrame(follow);
-    };
-    follow();
+    });
     addEventListener("keydown", onkeydown, true);
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       removeEventListener("keydown", onkeydown, true);
     };
   });
