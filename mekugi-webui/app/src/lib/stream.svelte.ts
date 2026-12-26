@@ -1584,6 +1584,7 @@ export class Stream {
   // Preserve sparse pushes, including clears, across an in-flight subtree read.
   #familyActions = new Map<string, string | null>();
   #readingFamily?: string;
+  #subtreeRead?: Set<string>;
   #rosterCountRead = false;
   #rosterCountsRoot?: string;
   #rosterCountsDirty = false;
@@ -1894,6 +1895,7 @@ export class Stream {
       this.#changesRefreshToken = undefined;
       this.#changesRefreshDirty = false;
       this.#readingFamily = undefined;
+      this.#subtreeRead = undefined;
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
       this.#catchupNotifications = undefined;
@@ -2259,6 +2261,16 @@ export class Stream {
     this.jumps++;
   }
 
+  #discoverAgent(threadId: string): void {
+    if (this.#inFamily(threadId)) return;
+    if (this.#subtreeRead) {
+      this.#subtreeRead.add(threadId);
+      return;
+    }
+    const root = this.family?.root ?? this.#readingFamily ?? this.#id;
+    if (root && this.#machine) void this.#loadSubtree(root, this.#machine, this.#requests.signal);
+  }
+
   async #loadSubtree(
     id: string,
     machine: Machine,
@@ -2266,14 +2278,19 @@ export class Stream {
     options: { refreshLoaded?: boolean; skipThreadId?: string } = {},
   ): Promise<void> {
     this.#readingFamily = id;
+    // Membership signals during this read need at most one trailing snapshot.
+    const joined = new Set<string>();
+    this.#subtreeRead = joined;
     try {
       const response = await machine.request<ThreadListResponse>(
         "thread/subtree/list",
         { threadId: id },
         { signal },
       );
-      if (signal.aborted) return;
+      if (signal.aborted || this.#subtreeRead !== joined) return;
       const threads = response.data ?? [];
+      for (const thread of threads) joined.delete(thread.id);
+      if (joined.size) return;
       if (!threads.length) return;
       const root = threads.find((t) => !t.parentThreadId) ?? threads[0];
       const previous = new Set(this.family?.threads ?? [this.#id]);
@@ -2331,6 +2348,11 @@ export class Stream {
       this.#observeRoles();
     } catch {
       // Subtree listing is optional for single-agent threads.
+    } finally {
+      if (this.#subtreeRead === joined) {
+        this.#subtreeRead = undefined;
+        if (!signal.aborted && joined.size) void this.#loadSubtree(id, machine, signal, options);
+      }
     }
   }
 
@@ -2829,6 +2851,7 @@ export class Stream {
           const threads = this.family?.threads ?? [rootId];
           const added = !threads.includes(started.id);
           if (added) {
+            this.#subtreeRead?.add(started.id);
             this.family = { root: rootId, threads: [...threads, started.id] };
             this.#workspaces.set(started.id, started.cwd);
             if (
@@ -2839,6 +2862,8 @@ export class Stream {
             }
           }
           const nextAgent = threadToAgent(started, 1);
+          if (this.#familyActions.has(started.id))
+            nextAgent.activity = this.#familyActions.get(started.id);
           const existingIdx = this.roster.agents.findIndex((a) => a.thread === started.id);
           const agents =
             existingIdx >= 0
@@ -2931,6 +2956,8 @@ export class Stream {
         const { rootThreadId, threadId, activity } = notification.params;
         if (rootThreadId !== (this.family?.root ?? this.#readingFamily ?? id)) return;
         this.#familyActions.set(threadId, activity);
+        // Family notifications reach us even without the parent's transcript.
+        this.#discoverAgent(threadId);
         this.roster = {
           ...this.roster,
           agents: this.roster.agents.map((agent) =>
@@ -3105,6 +3132,14 @@ export class Stream {
         const targetId = notification.params.threadId;
         const started = notification.method === "item/started";
         const { item, turnId } = notification.params;
+        if (
+          !started &&
+          item.type === "subAgentActivity" &&
+          item.kind === "started" &&
+          this.#inFamily(targetId)
+        ) {
+          this.#discoverAgent(item.agentThreadId);
+        }
         if (
           !started &&
           this.#showsEdit(targetId) &&

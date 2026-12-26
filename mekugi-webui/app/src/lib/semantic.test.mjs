@@ -3019,6 +3019,93 @@ test("turn/completed with summary itemsView preserves existing turn items and tr
   s.close();
 });
 
+test("native spawns and unopened descendants join the live roster without reconnecting", async () => {
+  const root = { id: "root", cwd: "/repo", status: { type: "active", activeFlags: [] }, turns: [] };
+  const child = (id, parentThreadId = root.id) => ({ ...root, id, parentThreadId });
+  const children = ["fleet", "worker", "proof", "review"].map((id) => child(id));
+  const burst = Promise.withResolvers();
+  const nested = Promise.withResolvers();
+  const snapshots = [
+    { data: [root] },
+    burst.promise,
+    { data: [root, ...children] },
+    nested.promise,
+  ];
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread: root }),
+    "thread/subtree/list": () => snapshots.shift(),
+  });
+  const stream = new Stream();
+  const ids = () => stream.roster.agents.map((agent) => agent.thread);
+  const reads = () => machine.requests.filter((r) => r.method === "thread/subtree/list").length;
+  const activity = (threadId, action, rootThreadId = root.id) =>
+    machine.emitNotification({
+      method: "thread/activity/updated",
+      params: { rootThreadId, threadId, activity: action },
+    });
+  stream.connect(root.id, machine);
+  await new Promise(setImmediate);
+  assert.deepEqual(ids(), ["root"]);
+  for (const { id } of children) {
+    const item = {
+      type: "subAgentActivity",
+      kind: "started",
+      id: "spawn-" + id,
+      agentThreadId: id,
+      agentPath: "/root/" + id,
+    };
+    for (const method of ["item/started", "item/completed"]) {
+      machine.emitNotification({ method, params: { threadId: root.id, turnId: "turn", item } });
+    }
+  }
+  assert.equal(stream.main.order.length, 4);
+  assert.equal(reads(), 2);
+  activity("worker", "Reading files");
+  burst.resolve({ data: [root, children[0]] });
+  await new Promise(setImmediate);
+  assert.equal(reads(), 3);
+  assert.deepEqual(ids(), ["root", "fleet", "worker", "proof", "review"]);
+  assert.equal(stream.byName.get("worker").activity, "Reading files");
+
+  activity("stranger", "Writing", "elsewhere");
+  activity("proof", "Waiting for model response");
+  assert.equal(stream.byName.get("proof").activity, "Waiting for model response");
+  assert.equal(reads(), 3);
+  activity("nested", "Writing");
+  activity("nested", null);
+  assert.equal(ids().length, 5);
+  nested.resolve({
+    data: [root, ...children, { ...child("nested", "proof"), extra: { activity: "Thinking" } }],
+  });
+  await new Promise(setImmediate);
+  assert.equal(reads(), 4);
+  assert.deepEqual(ids(), ["root", "fleet", "worker", "proof", "review", "nested"]);
+  assert.equal(stream.byName.get("nested").activity, null);
+});
+
+test("a newly started thread discovers agents and ignores a stale subtree after reconnect", async () => {
+  const root = { id: "root", cwd: "/repo", status: { type: "active", activeFlags: [] }, turns: [] };
+  const worker = { ...root, id: "worker", parentThreadId: root.id };
+  const stale = Promise.withResolvers();
+  const snapshots = [stale.promise, { data: [root, worker] }];
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread: root }),
+    "thread/subtree/list": () => snapshots.shift(),
+  });
+  const stream = new Stream();
+  stream.connect(root.id, machine, { started: { thread: root } });
+  machine.emitNotification({
+    method: "thread/activity/updated",
+    params: { rootThreadId: root.id, threadId: worker.id, activity: "Writing" },
+  });
+  assert.equal(snapshots.length, 1);
+  machine.emitOpen();
+  await new Promise(setImmediate);
+  stale.resolve({ data: [root] });
+  await new Promise(setImmediate);
+  assert.deepEqual(stream.family.threads, ["root", "worker"]);
+});
+
 test("Stream tracks child agent metrics/activity, supports earlier() paging, and normalizes image resource identity", async () => {
   const sha = "a".repeat(64);
   const machine = fakeMachine({
