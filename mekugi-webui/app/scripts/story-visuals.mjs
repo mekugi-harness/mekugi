@@ -123,6 +123,49 @@ async function waitForPaint(page, paired) {
   }
 }
 
+export function serveStorybook(book) {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      const file = resolve(book, "." + decodeURIComponent(path));
+      if (!file.startsWith(book + sep)) return new Response(null, { status: 404 });
+      const body = Bun.file(file);
+      return (await body.exists()) ? new Response(body) : new Response(null, { status: 404 });
+    },
+  });
+}
+
+export async function launchStoryBrowser() {
+  const { chromium } = await import("playwright");
+  // Reusing partially painted tiles makes antialiased edges depend on the
+  // order in which fonts and other asynchronous content arrived.
+  return chromium.launch({ channel: "chromium", args: ["--disable-partial-raster"] });
+}
+
+export async function openStoryPage(context, serverOrigin, path, now) {
+  const page = await context.newPage();
+  // MachineForm prints location.origin. Keep the browser URL stable without
+  // requiring a fixed listening port or allowing requests outside the build.
+  const origin = "http://127.0.0.1:6006";
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (new URL(url).origin !== origin) return route.abort();
+    return route.continue({ url: url.replace(origin, serverOrigin) });
+  });
+  await page.clock.install({ time: new Date(Number(now) - 2000) });
+  await page.clock.pauseAt(now);
+  await page.goto(origin + path, { waitUntil: "load", timeout: 25000 });
+  await page.locator("body.sb-show-main").waitFor({ state: "attached", timeout: 12000 });
+  await page.addStyleTag({
+    content: "*, *::before, *::after { animation: none !important; transition: none !important; }",
+  });
+  await page.waitForFunction(() => document.fonts.ready, null, { timeout: 12000 });
+  await page.clock.runFor(600);
+  return page;
+}
+
 async function capture(browser, origin, { id, tags }, layout, destination) {
   const { width, height, theme } = cases[layout];
   const context = await browser.newContext({
@@ -133,28 +176,13 @@ async function capture(browser, origin, { id, tags }, layout, destination) {
     locale: "en-US",
   });
   try {
-    const page = await context.newPage();
-    await page.route("**/*", (route) => {
-      return new URL(route.request().url()).origin === origin ? route.continue() : route.abort();
-    });
-    const now = new Date("2026-12-17T12:00:00Z");
-    await page.clock.install({ time: new Date(Number(now) - 2000) });
-    await page.clock.pauseAt(now);
-    // Storybook embed mode mounts the authored state without replaying the interactive play test.
-    await page.goto(
-      origin + "/iframe.html?id=" + id + "&viewMode=story&embed=true&globals=theme:" + theme,
-      {
-        waitUntil: "load",
-        timeout: 25000,
-      },
+    // Embed mode mounts the authored state without replaying the interactive play test.
+    const page = await openStoryPage(
+      context,
+      origin,
+      "/iframe.html?id=" + id + "&viewMode=story&embed=true&globals=theme:" + theme,
+      new Date("2026-12-17T12:00:00Z"),
     );
-    await page.locator("body.sb-show-main").waitFor({ state: "attached", timeout: 12000 });
-    await page.addStyleTag({
-      content:
-        "*, *::before, *::after { animation: none !important; transition: none !important; }",
-    });
-    await page.waitForFunction(() => document.fonts.ready, null, { timeout: 12000 });
-    await page.clock.runFor(600);
     const paired = tags?.includes("paired");
     await waitForPaint(page, paired);
     const png = await page.screenshot({
@@ -174,7 +202,7 @@ async function capture(browser, origin, { id, tags }, layout, destination) {
   }
 }
 
-async function render(files, destination, previous, { onBook } = {}) {
+async function render(files, destination, previous, { onBook, verify } = {}) {
   const tmp = await mkdtemp(join(tmpdir(), "mekugi-story-visuals-"));
   let server;
   let browser;
@@ -197,19 +225,11 @@ async function render(files, destination, previous, { onBook } = {}) {
     const graph = await Bun.file(join(book, "story-graph.json")).json();
     const inputs = storyInputs(files, graph, entries, result.ids, result.styles);
     if (!destination) return { ...result, inputs };
-    const { chromium } = await import("playwright");
-    server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const path = new URL(request.url).pathname;
-        const file = resolve(book, "." + decodeURIComponent(path));
-        if (!file.startsWith(book + sep)) return new Response(null, { status: 404 });
-        const body = Bun.file(file);
-        return (await body.exists()) ? new Response(body) : new Response(null, { status: 404 });
-      },
-    });
-    browser = await chromium.launch({ channel: "chromium" });
+    for (const id of verify ?? []) {
+      if (!result.ids.includes(id)) throw Error("Unknown WebUI story: " + id);
+    }
+    server = serveStorybook(book);
+    browser = await launchStoryBrowser();
     await mkdir(destination, { recursive: true });
     const origin = server.url.origin;
     let next = 0;
@@ -217,6 +237,7 @@ async function render(files, destination, previous, { onBook } = {}) {
     const ids = [];
     const snapshots = {};
     for (const id of result.ids) {
+      if (verify?.length && !verify.includes(id)) continue;
       if (needsCapture(previous, chromiumVersion, inputs, id)) {
         ids.push(id);
         snapshots[id] = { inputs: inputs[id] };
@@ -237,6 +258,7 @@ async function render(files, destination, previous, { onBook } = {}) {
     );
     console.log(`Captured ${ids.length} of ${result.ids.length} WebUI stories at both viewports.`);
     const output = { ...result, chromium: chromiumVersion, snapshots };
+    if (verify) return { ...output, inputs };
     if (onBook) await onBook(book, output);
     return output;
   } finally {
@@ -296,7 +318,8 @@ if (import.meta.main) {
         "Stale WebUI story inputs. Run just webui-story-visuals update <review-dir>, review the PNGs and stage test/storybook-visuals.json.",
       );
     if (mode === "check") {
-      const actual = await render(files);
+      const [directory, ...verify] = positional;
+      const actual = await render(files, directory, undefined, { verify });
       if (expected.storyIndex !== actual.storyIndex)
         throw Error("Built Storybook index differs from the reviewed visual record.");
       if (JSON.stringify(expected.styles) !== JSON.stringify(actual.styles))
@@ -310,6 +333,18 @@ if (import.meta.main) {
         )
       )
         throw Error("Storybook visual review does not cover the current authored stories.");
+      if (directory) {
+        if (expected.chromium !== actual.chromium)
+          throw Error("Chromium version differs from the reviewed visual record.");
+        const changed = [];
+        for (const [id, snapshot] of Object.entries(actual.snapshots)) {
+          for (const layout of Object.keys(cases)) {
+            if (expected.snapshots[id][layout] !== snapshot[layout])
+              changed.push(id + "--" + layout);
+          }
+        }
+        if (changed.length) throw Error("Screenshot mismatch: " + changed.join(", "));
+      }
       console.log(
         "Verified the staged Storybook index, styles and review coverage for " +
           actual.ids.length +

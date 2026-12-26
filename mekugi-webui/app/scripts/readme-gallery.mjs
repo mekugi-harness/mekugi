@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { launchStoryBrowser, openStoryPage, serveStorybook } from "./story-visuals.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const root = resolve(app, "../..");
@@ -182,19 +183,8 @@ export async function updateGallery({ book: existingBook } = {}) {
       if ((await build.exited) !== 0) throw Error("Could not build Storybook for README gallery");
     }
 
-    server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const path = new URL(request.url).pathname;
-        const file = resolve(book, "." + decodeURIComponent(path));
-        if (!file.startsWith(book + sep)) return new Response(null, { status: 404 });
-        const body = Bun.file(file);
-        return (await body.exists()) ? new Response(body) : new Response(null, { status: 404 });
-      },
-    });
-    const { chromium } = await import("playwright");
-    browser = await chromium.launch({ channel: "chromium" });
+    server = serveStorybook(book);
+    browser = await launchStoryBrowser();
     const origin = server.url.origin;
     const manifestShots = {};
 
@@ -211,21 +201,12 @@ export async function updateGallery({ book: existingBook } = {}) {
         locale: "en-US",
       });
       try {
-        const page = await context.newPage();
-        await page.route("**/*", (route) =>
-          new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+        const page = await openStoryPage(
+          context,
+          origin,
+          shot.url,
+          new Date("2026-12-22T12:00:00Z"),
         );
-        const now = new Date("2026-12-22T12:00:00Z");
-        await page.clock.install({ time: new Date(Number(now) - 2000) });
-        await page.clock.pauseAt(now);
-        await page.goto(origin + shot.url, { waitUntil: "load", timeout: 25000 });
-        await page.locator("body.sb-show-main").waitFor({ state: "attached", timeout: 12000 });
-        await page.addStyleTag({
-          content:
-            "*, *::before, *::after { animation: none !important; transition: none !important; }",
-        });
-        await page.waitForFunction(() => document.fonts.ready, null, { timeout: 12000 });
-        await page.clock.runFor(600);
         if (shot.kind !== "webui-story") {
           const deadline = performance.now() + 10000;
           for (;;) {

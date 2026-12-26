@@ -105,6 +105,16 @@ story at both sizes, but it does not compare browser pixels. The separate
 `just webui-story-check` runs the play interactions. Unrelated commits run
 neither Storybook gate.
 
+To check for screenshot drift, pass an empty output directory to `check`.
+This forces fresh renders and compares their exact PNG hashes to the record
+without updating it. Use the recorded Chromium version. List story IDs after
+the directory to limit captures, or omit them to render every story.
+
+```sh
+just webui-story-visuals check /tmp/recheck \
+  workspace-settings--add-machine composer-dictation--finishing
+```
+
 To refresh the review record (and any stale README gallery screenshots in the
 same Storybook build) after installing the pinned WebUI dependencies and
 Playwright's Chromium:
