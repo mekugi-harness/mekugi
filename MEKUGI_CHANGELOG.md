@@ -448,7 +448,10 @@ git diff rust-v0.173.0 HEAD
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
   When an item finishes, the roster shows the remaining activity or
-  clears the action. Command waits show `Waiting for a command`. Code
+  clears the action. After three quiet seconds between response items with
+  a dispatched tool, `Waiting for model response` fills an otherwise empty
+  action until the stream advances or ends. Provider deadlines are unchanged.
+  Command waits show `Waiting for a command`. Code
   Mode reports reads and edits from `fs.*`, `utils.replaceFile` and
   `utils.updateJson`. While input streams, the roster names recognized
   tool actions and uses `Preparing a tool call` for unknown calls.

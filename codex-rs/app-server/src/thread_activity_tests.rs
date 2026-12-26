@@ -256,11 +256,19 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     use LiveActivityKind::*;
 
     sender
+        .publish_live_activity(&LiveActivityEvent::ResponseWaitStarted)
+        .await;
+    check(Some("Waiting for model response")).await?;
+    sender
         .send_server_notification(start(command("cmd-1", Running)))
         .await;
     check(Some("Running a command")).await?;
     sender
         .send_server_notification(complete(command("cmd-1", Exited)))
+        .await;
+    check(Some("Waiting for model response")).await?;
+    sender
+        .publish_live_activity(&LiveActivityEvent::ResponseWaitEnded)
         .await;
     check(None).await?;
 

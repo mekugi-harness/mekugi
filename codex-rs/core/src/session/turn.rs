@@ -2495,6 +2495,7 @@ async fn try_run_sampling_request(
     let receiving_span = trace_span!("receiving_stream");
     // Sending the request starts the first item, even before the first stream event arrives.
     let mut between_items = false;
+    let mut waiting_for_response = false;
     let mut stopping_tools = false;
     let mut completed_tools = Vec::new();
     let trigger_steer_preempt = |stream: &mut SamplingStream,
@@ -2580,7 +2581,22 @@ async fn try_run_sampling_request(
                 continue;
             }
             event = receive => event,
+            // A tool can finish before the provider closes its response. Report
+            // a quiet stream without changing its deadline or replaying the call.
+            () = async { tokio::time::sleep(Duration::from_secs(3)).await },
+                if between_items && !in_flight.is_empty() && !waiting_for_response && !stopping_tools => {
+                waiting_for_response = true;
+                sess.send_event(&turn_context, EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitStarted)).await;
+                continue;
+            }
         };
+        if std::mem::take(&mut waiting_for_response) {
+            sess.send_event(
+                &turn_context,
+                EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitEnded),
+            )
+            .await;
+        }
         // Split the existing iteration span without adding another span per streamed delta.
         handle_responses.record(
             "codex.response.receive_wait_ms",
@@ -3231,6 +3247,13 @@ async fn try_run_sampling_request(
             }
         }
     };
+    if waiting_for_response {
+        sess.send_event(
+            &turn_context,
+            EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitEnded),
+        )
+        .await;
+    }
     fs_preview.retire(&sess).await;
     if let Some((_, call_id, _)) = active_tool_argument_diff_consumer {
         finish_draft(call_id).await;

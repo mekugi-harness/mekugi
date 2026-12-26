@@ -92,6 +92,83 @@ async fn start_edit(test: &TestCodex) -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(Some(4_000); "idle_deadline")]
+#[test_case::test_case(None; "provider_completes")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn response_wait_after_tool(idle_timeout: Option<u64>) -> Result<()> {
+    use codex_protocol::protocol::LiveActivityEvent;
+    skip_if_no_network!(Ok(()));
+    let (release, gate) = oneshot::channel();
+    let chunks = vec![
+        StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
+                ev_response_created("first"),
+                ev_custom_tool_call(
+                    "quick",
+                    "exec",
+                    r#"text(await tools.exec_command({cmd:"echo finished"}))"#,
+                ),
+            ]),
+        },
+        StreamingSseChunk {
+            gate: Some(gate),
+            body: sse(vec![ev_completed("first")]),
+        },
+    ];
+    let (server, _) = start_streaming_sse_server(vec![chunks, end_turn()]).await;
+    let test = code_mode_test_builder(&[])
+        .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
+        .with_config(move |config| {
+            config.model_provider.stream_idle_timeout_ms = idle_timeout;
+            config.model_provider.stream_max_retries = Some(1);
+        })
+        .build_with_streaming_server(&server)
+        .await?;
+    start_edit(&test).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::ItemCompleted(item)
+        if matches!(item.item, TurnItem::CommandExecution(_)))
+    })
+    .await;
+    wait_for_event(&test.codex, |event| {
+        matches!(
+            event,
+            EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitStarted)
+        )
+    })
+    .await;
+    assert_eq!(server.requests().await.len(), 1);
+    if idle_timeout.is_none() {
+        release.send(()).unwrap();
+    }
+    wait_for_event(&test.codex, |event| {
+        matches!(
+            event,
+            EventMsg::LiveActivity(LiveActivityEvent::ResponseWaitEnded)
+        )
+    })
+    .await;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let requests = server.requests().await;
+    assert_eq!(requests.len(), 2);
+    let followup: serde_json::Value = serde_json::from_slice(&requests[1])?;
+    let items = followup["input"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item["type"] == "custom_tool_call_output" && item["call_id"] == "quick")
+            .count(),
+        1
+    );
+    test.codex.shutdown_and_wait().await?;
+    server.shutdown().await;
+    Ok(())
+}
+
 async fn next_frame(test: &TestCodex, call: &str) -> PatchApplyUpdatedEvent {
     let event = wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::PatchApplyUpdated(_) | EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))

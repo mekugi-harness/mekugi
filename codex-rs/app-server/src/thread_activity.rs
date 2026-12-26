@@ -35,6 +35,7 @@ struct DraftActivity {
 
 #[derive(Default)]
 struct ActivityState {
+    waiting_for_response: bool,
     live_activities: Vec<ActiveLiveActivity>,
     draft: Option<DraftActivity>,
 }
@@ -86,8 +87,7 @@ impl FamilyActivity {
                     self.resolve_activity(&state, live_items)
                 }
                 ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => {
-                    state.live_activities.clear();
-                    state.draft = None;
+                    *state = ActivityState::default();
                     None
                 }
                 ServerNotification::FileChangePatchUpdated(n) => {
@@ -142,6 +142,8 @@ impl FamilyActivity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match event {
+                LiveActivityEvent::ResponseWaitStarted => state.waiting_for_response = true,
+                LiveActivityEvent::ResponseWaitEnded => state.waiting_for_response = false,
                 LiveActivityEvent::Started { activity_id, kind } => {
                     state.live_activities.push(ActiveLiveActivity {
                         id: activity_id.clone(),
@@ -183,7 +185,13 @@ impl FamilyActivity {
             };
             return Some(label.to_owned());
         }
-        live_items.and_then(|items| items.latest_action(&self.thread))
+        live_items
+            .and_then(|items| items.latest_action(&self.thread))
+            .or_else(|| {
+                state
+                    .waiting_for_response
+                    .then(|| "Waiting for model response".to_owned())
+            })
     }
 
     async fn emit(&self, action: Option<String>, outgoing: &OutgoingMessageSender) {

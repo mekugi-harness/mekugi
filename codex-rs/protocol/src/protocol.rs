@@ -4498,6 +4498,8 @@ pub enum LiveActivityKind {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveActivityEvent {
+    ResponseWaitStarted,
+    ResponseWaitEnded,
     Started {
         activity_id: String,
         kind: LiveActivityKind,
