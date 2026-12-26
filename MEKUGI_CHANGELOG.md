@@ -251,7 +251,10 @@ git diff rust-v0.173.0 HEAD
   Bundled and fallback prompts route inline illustrations to Code Mode figures,
   not Mermaid; exportable figures remain standalone artifacts. Tool help owns
   figure schemas. Visual picker choices use leaf figures; literal copy uses text.
-  Bundled prompts require previewed clarification via `request_user_input_async`
+  Astra defaults to a stripped prompt that delegates routine choices,
+  reuses existing authorization and distinguishes optional clarification
+  from required approval.
+  Full prompts require previewed clarification via `request_user_input_async`
   before editing ambiguous user-visible representations, negative constraints
   with multiple structural fixes, rejected layouts, or unrequested UI/TUI
   snapshot diffs, and require final answers to note unguided decisions.
