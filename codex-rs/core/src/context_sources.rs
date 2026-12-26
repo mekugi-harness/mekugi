@@ -161,6 +161,19 @@ async fn read_sources(
     let mut cached_bytes = 0usize;
     let mut files: HashMap<ResolvedSource, Result<SourceBody, SourceReadError>> = HashMap::new();
     let mut seen = HashSet::new();
+    let mut skill_refs = HashSet::new();
+    let enabled_names = std::cell::LazyCell::new(|| {
+        let mut names = HashSet::new();
+        if let Some(snapshot) = &skills {
+            let catalog = snapshot.outcome();
+            for skill in &catalog.skills {
+                if catalog.is_skill_enabled(skill) {
+                    names.insert(skill.name.as_str());
+                }
+            }
+        }
+        names
+    });
     let mut changes_seen = HashSet::new();
     let mut omitted_change = false;
     let mut output = String::new();
@@ -172,6 +185,9 @@ async fn read_sources(
         pending_bytes -= reference.len();
         if cancellation.is_cancelled() {
             return Err(CodexErr::TurnAborted);
+        }
+        if reference.starts_with('$') && !skill_refs.insert(reference.clone()) {
+            continue;
         }
         let parsed = parse_reference(&reference);
         let target = parsed.as_ref().ok().map(|source| &source.target);
@@ -368,7 +384,7 @@ async fn read_sources(
             continue;
         };
         let nested_base = relative_to.as_ref().unwrap_or(cwd);
-        for nested in scan_references(&body, ReferenceScan::Nested(format)) {
+        for nested in scan_references(&body, ReferenceScan::Nested(format, &enabled_names)) {
             pending_bytes = pending_bytes.saturating_add(nested.len());
             check_capacity(pending_bytes)?;
             pending.push_back((nested, nested_base.clone(), depth + 1));
@@ -810,7 +826,25 @@ pub(crate) fn user_references<'a>(
 
 enum ReferenceScan<'a, 'text> {
     Message(Option<&'a mut HashSet<&'text str>>),
-    Nested(ReferenceFormat),
+    Nested(ReferenceFormat, &'a HashSet<&'a str>),
+}
+
+// Unknown inline shell identifiers in source bodies are not skill requests.
+// Direct selections bypass this filter, as do file and change references.
+fn implicit_variable(scan: &ReferenceScan<'_, '_>, reference: &str, standalone: bool) -> bool {
+    let ReferenceScan::Nested(_, enabled_names) = scan else {
+        return false;
+    };
+    let Some(name) = reference.strip_prefix('$') else {
+        return false;
+    };
+    if name.contains(['/', '#']) || enabled_names.contains(name) {
+        return false;
+    }
+    let identifier = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    name.starts_with(|c: char| c.is_ascii_digit())
+        || name.contains(['.', '=', '|', '&'])
+        || identifier && !standalone
 }
 
 fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<String> {
@@ -841,7 +875,7 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
             continue;
         }
         if marker == b'$'
-            && let ReferenceScan::Nested(format) = scan
+            && let ReferenceScan::Nested(format, _) = scan
         {
             // Consult Markdown only for nested skills. Both scans advance in source byte order.
             let ranges = code.get_or_insert_with(|| format.code_ranges(text).peekable());
@@ -858,7 +892,13 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
         {
             exact_json = true;
             if parse_reference(&decoded).is_ok() {
-                if !is_environment_reference(&decoded) {
+                if !is_environment_reference(&decoded)
+                    && !implicit_variable(
+                        &scan,
+                        &decoded,
+                        matches!(scan, ReferenceScan::Nested(ReferenceFormat::Json, _)),
+                    )
+                {
                     found.push(decoded);
                 }
                 index += size - 1;
@@ -913,7 +953,21 @@ fn scan_references<'a>(text: &'a str, mut scan: ReferenceScan<'_, 'a>) -> Vec<St
             end -= 1;
         }
         if end > start + 1 && !is_environment_reference(&text[start..end]) {
-            found.push(text[start..end].to_string());
+            let standalone = marker == b'$'
+                && (text[..start].ends_with('`')
+                    || text[..start]
+                        .trim_end_matches([' ', '\t'])
+                        .chars()
+                        .next_back()
+                        .is_none_or(|c| matches!(c, '\r' | '\n'))
+                        && text[end..]
+                            .trim_start_matches([' ', '\t'])
+                            .chars()
+                            .next()
+                            .is_none_or(|c| matches!(c, '\r' | '\n')));
+            if !implicit_variable(&scan, &text[start..end], standalone) {
+                found.push(text[start..end].to_string());
+            }
         }
     }
     found

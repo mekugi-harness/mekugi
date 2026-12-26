@@ -105,6 +105,10 @@ resolve beside native source files, or from the workspace for managed skills.
 Skills can select a reference such as `name/references/guide.md` instead of the
 whole skill. Inside selected text, skill mentions in Markdown code spans
 and code blocks stay literal. File and change references still expand there.
+Unknown inline shell names and expressions like `$old` and `$props.id`
+stay literal in nested text. To request a simple skill name even if it
+isn't listed, select it directly, put it alone on a line or use a JSON
+string entry. Skill paths and ranges still expand.
 Captured diffs and unselected lines do not expand references.
 
 Before the next model request, native reset acquires selected sources with the thread's

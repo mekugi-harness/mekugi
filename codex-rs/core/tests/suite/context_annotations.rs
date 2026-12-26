@@ -243,15 +243,13 @@ Read "$first", $later and $later."#;
             .await?;
         test.submit_turn("Read `$parent` and @guide.txt.").await?;
 
-        let outputs = response
-            .single_request()
-            .inputs_of_type("function_call_output");
-        let mut previews = codex_protocol::source_frame::SourcePreviews::default();
-        let receipts = outputs
+        let input = response.single_request().input();
+        let attachment = input
             .iter()
-            .filter_map(|item| item["output"].as_str())
-            .flat_map(|output| previews.receipts(output))
-            .collect::<Vec<_>>();
+            .find(|item| item["content"][0]["text"] == "Tool context: context.attachments")
+            .expect("source attachment");
+        let mut previews = codex_protocol::source_frame::SourcePreviews::default();
+        let receipts = previews.receipts(attachment["content"][1]["text"].as_str().unwrap());
         let bodies = receipts
             .iter()
             .map(|receipt| {

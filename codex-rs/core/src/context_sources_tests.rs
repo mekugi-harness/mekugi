@@ -127,12 +127,55 @@ fn only_nested_skill_markers_treat_code_as_literal() {
         direct
     );
     assert_eq!(
-        scan_references(text, ReferenceScan::Nested(ReferenceFormat::Markdown)),
+        scan_references(
+            text,
+            ReferenceScan::Nested(ReferenceFormat::Markdown, &HashSet::new())
+        ),
         [
             "$after_escape",
             "@file",
             "mchanges:blue1",
             "$plain/references/test.md#L3"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn reload_ignores_incidental_variables_but_keeps_selected_skill_failures() {
+    let (directory, session, step) = tests::fixture().await;
+    let variables = r#"script: echo "$old" $props.id $derived $7== $old"#;
+    std::fs::write(
+        directory.path().join("notes.txt"),
+        format!("{variables}\n@handoff.md"),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("handoff.md"),
+        format!("{variables}\n$missing-skill $missing-skill"),
+    )
+    .unwrap();
+    let mut outcomes = Vec::new();
+    acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@notes.txt".into(), "$explicit".into()],
+        },
+        &CancellationToken::new(),
+        Some(&mut outcomes),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|s| (s.reference.as_str(), s.success))
+            .collect::<Vec<_>>(),
+        [
+            ("@notes.txt", true),
+            ("$explicit", false),
+            ("@handoff.md", true),
+            ("$missing-skill", false)
         ]
     );
 }

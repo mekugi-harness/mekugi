@@ -345,8 +345,8 @@ git diff rust-v0.173.0 HEAD
   report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
   sources through the same native acquisition path. Nested skill mentions
-  in Markdown code spans and blocks stay literal. Direct skill selections
-  and other source references keep their usual behavior.
+  in Markdown code and unknown inline shell variables stay literal.
+  Direct skill selections still diagnose missing skills.
 - User prompts exceeding 256 bytes (when the turn has environments and is not a
   basic/Guardian source) are spilled natively at admission to
   `$SESSION_TMP/user_messages/` while retaining verbatim user text across
