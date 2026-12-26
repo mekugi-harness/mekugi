@@ -539,6 +539,8 @@ git diff rust-v0.173.0 HEAD
 - The private Unix socket adds `/api/dictation` for streaming ChatGPT
   transcription on signed-in OpenAI profiles. This separate WebSocket
   uses `mekugi.dictation.v1` and does not change JSON-RPC or start turns.
+  A target wrapped in `prewarm` connects without starting transcription
+  until `{"start":true}`. Plain targets still start immediately.
 - The private Unix control socket serves a restricted remote-human WebSocket
   endpoint (`/api/control`, negotiating `mekugi.control.v9`), authenticated HTTP
   endpoints for version, content, files, and images, and a local-only

@@ -489,7 +489,9 @@ function attachmentBearing(method: RemoteHumanMethod, params: unknown): boolean 
   return !!input?.some((item) => item.type === "image");
 }
 
-export type DictationTarget = { profile?: string } | { thread: string } | { agentId: string };
+type NativeTarget = { profile?: string } | { thread: string };
+export type DictationTarget = NativeTarget | { agentId: string };
+export type DictationRequest = DictationTarget | { prewarm: NativeTarget };
 
 export class Connector {
   readonly endpoint: string;
@@ -512,7 +514,7 @@ export class Connector {
     return value;
   }
 
-  dictate(target: DictationTarget): WebSocket {
+  dictate(target: DictationRequest): WebSocket {
     const signal = this.#lifetime.signal;
     signal.throwIfAborted();
     const url = new URL(this.endpoint + "/api/dictation");

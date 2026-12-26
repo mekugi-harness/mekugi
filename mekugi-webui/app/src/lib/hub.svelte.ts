@@ -29,7 +29,7 @@ import {
   errorText,
   newIdentity,
   type Connection,
-  type DictationTarget,
+  type DictationRequest,
   type RequestOptions,
   type ResourceKind,
 } from "./transport";
@@ -288,7 +288,7 @@ export class Machine {
     }
   }
 
-  dictate(target: DictationTarget) {
+  dictate(target: DictationRequest) {
     return this.#connector.dictate(target);
   }
 

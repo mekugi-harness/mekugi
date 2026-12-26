@@ -9,7 +9,10 @@
 - Support browser file uploads and execution-machine path attachments within the 32 MiB
   decoded-upload budget per message, with image previews.
 - Preview live dictation in new and existing Codex and Antigravity
-  composers. Show elapsed audio and a waveform inside the composer.
+  composers. On Codex draft focus, briefly preconnect to ChatGPT without
+  starting transcription or capturing audio. Only an explicit dictation
+  action starts recording. Show elapsed audio and a waveform inside the
+  composer.
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.

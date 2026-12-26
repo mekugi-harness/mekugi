@@ -14,6 +14,7 @@ const voice: VoiceControls = {
   error: "",
   levels: [],
   seconds: 0,
+  prewarm: fn(),
   start: fn(),
   stop: fn(),
   cancel: fn(),

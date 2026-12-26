@@ -67,6 +67,9 @@
 
 <form
   data-slot="prompt-input"
+  onfocusin={(event) => {
+    if (event.target instanceof HTMLElement && event.target.isContentEditable) speech.prewarm();
+  }}
   onkeydowncapture={toggleDictation}
   onsubmit={(event) => {
     event.preventDefault();

@@ -153,6 +153,10 @@ Focus a new or existing draft and press **Ctrl+Shift+Space** or choose
 **Dictate**. On Mac, use Control, not Command. Press the shortcut again
 to stop and edit without sending.
 
+Focusing a Codex draft can open a ChatGPT connection for up to 10 seconds.
+This does not activate your microphone or start transcription. If the
+connection expires, Dictate connects normally.
+
 Allow microphone access on HTTPS or localhost. The composer shows your
 words, microphone level and elapsed time as you speak. You can speak when
 recording starts, even while the provider connects. Audio stays in memory

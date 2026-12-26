@@ -40,6 +40,9 @@ async (page) => {
     };
   });
   const targets = [];
+  const warmed = [];
+  let rejectStart = false;
+  let warmedDraft = Promise.withResolvers();
   let result = "Final transcript";
   let hold = false;
   let stopped = Promise.withResolvers();
@@ -47,10 +50,24 @@ async (page) => {
   let audioBytes = 0;
   await page.routeWebSocket("**/api/dictation", (socket) => {
     let sent = false;
+    let target;
     socket.onMessage((raw) => {
       const message = JSON.parse(raw);
       if (message.method === "initialize" && message.params.token === "fixture") {
-        targets.push(message.params.thread ?? "new");
+        target = message.params.prewarm ?? message.params;
+        if (message.params.prewarm) {
+          warmed.push(target.thread ?? "new");
+          warmedDraft.resolve();
+          return;
+        }
+      }
+      if (message.start || message.method === "initialize") {
+        if (message.start && rejectStart) {
+          rejectStart = false;
+          socket.send(JSON.stringify({ failure: "Expired warm connection" }));
+          return;
+        }
+        targets.push([target.thread ?? "new", !!message.start]);
         const admit = () => socket.send(JSON.stringify({ ready: true }));
         if (admission) admission.resolve(admit);
         else admit();
@@ -74,7 +91,12 @@ async (page) => {
   for (const mode of ["new", "demo"]) {
     if (mode === "demo") await page.getByRole("link", { name: /Existing thread/ }).first().click();
     const draft = page.locator(mode === "new" ? "#new-text" : "#composer-text");
+    await button("Dictate").waitFor();
     await draft.click();
+    await warmedDraft.promise;
+    warmedDraft = Promise.withResolvers();
+    if (warmed.at(-1) !== mode || audioBytes || await page.evaluate(() => window.mic?.readyState === "live"))
+      throw Error("Focus should only prewarm the selected target");
     await page.keyboard.type("Keep: ");
     await button("Dictate").waitFor();
     const chord = { key: " ", ctrlKey: true, shiftKey: true };
@@ -104,14 +126,19 @@ async (page) => {
     if (await draft.textContent() !== "Keep: Final transcript") throw Error("Wrong draft: " + await draft.textContent());
     if (!await draft.evaluate((field) => field === document.activeElement)) throw Error("Draft lost focus");
     if (mode === "new") {
+      await warmedDraft.promise;
+      rejectStart = true;
       await button("Dictate").click();
       await page.getByText("Partial transcript").waitFor();
+      if (rejectStart) throw Error("Didn't claim the warmed connection");
       await button("Cancel dictation").click();
       await draft.waitFor();
       if (await draft.textContent() !== "Keep: Final transcript") throw Error("Cancel lost draft");
     }
+    audioBytes = 0;
+    warmedDraft = Promise.withResolvers();
   }
-  if (submissions.length || targets.join() !== "new,new,demo") throw Error("Wrong submission or machine target");
+  if (submissions.length || targets.join() !== "new,true,new,false,demo,true") throw Error("Wrong submission or machine target");
   await page.setViewportSize({ width: 390, height: 844 });
   const draft = page.locator("#composer-text");
   const record = async () => {

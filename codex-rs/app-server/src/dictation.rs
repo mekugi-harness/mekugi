@@ -34,6 +34,14 @@ enum Target {
     Draft { profile: Option<String> },
 }
 
+// Nest the target so older servers reject prewarming instead of starting.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Admission {
+    Prewarm { prewarm: Target },
+    Immediate(Target),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
@@ -256,16 +264,55 @@ impl Draft {
     }
 }
 
+impl Admission {
+    // Either gate can finish first. Keep polling for disconnect even when
+    // Start arrives before the provider handshake completes.
+    #[tracing::instrument(skip_all)]
+    async fn connect<T, F: Future<Output = Result<T>>>(
+        self,
+        socket: &mut (impl futures::Stream<Item = std::result::Result<Message, axum::Error>> + Unpin),
+        open: impl FnOnce(Target) -> F,
+    ) -> Result<Option<T>> {
+        let (target, mut waiting) = match self {
+            Self::Prewarm { prewarm } => (prewarm, true),
+            Self::Immediate(target) => (target, false),
+        };
+        let opening = open(target);
+        tokio::pin!(opening);
+        let mut connected = None;
+        loop {
+            tokio::select! {
+                result = &mut opening, if connected.is_none() => connected = Some(result?),
+                message = socket.next() => {
+                    let Some(Ok(Message::Text(data))) = message else { return Ok(None) };
+                    if !waiting || serde_json::from_str::<Value>(&data).map_err(|_| INVALID)? != json!({"start": true}) {
+                        return Err(INVALID);
+                    }
+                    waiting = false;
+                }
+            }
+            if !waiting && connected.is_some() {
+                return Ok(connected);
+            }
+        }
+    }
+}
+
 #[tracing::instrument(skip_all)]
 async fn session(socket: &mut WebSocket, processor: &ThreadRequestProcessor) -> Result<()> {
     let Ok(Some(Ok(Message::Text(data)))) = timeout(Duration::from_secs(10), socket.recv()).await
     else {
         return Err(INVALID);
     };
-    let target: Target = serde_json::from_str(&data).map_err(|_| INVALID)?;
-    let mut server = tokio::select! {
-        result = timeout(Duration::from_secs(15), open(processor, target)) => result.map_err(|_| FAILURE)??,
-        _ = socket.recv() => return Ok(()),
+    let admission: Admission = serde_json::from_str(&data).map_err(|_| INVALID)?;
+    let Some(mut server) = timeout(
+        Duration::from_secs(15),
+        admission.connect(socket, |target| open(processor, target)),
+    )
+    .await
+    .map_err(|_| FAILURE)??
+    else {
+        return Ok(());
     };
     let start = json!({
         "type": "session.start",
