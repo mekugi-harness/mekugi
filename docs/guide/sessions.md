@@ -138,8 +138,12 @@ request as it looks now.” Mekugi saves the figures with the conversation.
 Reopening a report shows the recorded values. Follow a source link or ask
 for another check to see what changed.
 
-The browser shows interactive figures. The terminal wraps the same data
-to fit the pane and uses text for dense charts and image descriptions.
+In the browser, drag an overflowing diagram or table to pan it. When only
+the width overflows, the mouse wheel scrolls sideways. Click a node to
+inspect its connections, or use **Expand figure** for a larger view.
+
+The terminal wraps the same data to fit the pane and uses text for dense
+charts and image descriptions.
 Opening a saved report never runs the original JavaScript or fetches
 remote images, checks or reviews.
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panFigure } from "../pan";
   import { onMount } from "svelte";
   import type { Model } from "./model";
   import { layout } from "./layout";
@@ -43,6 +44,8 @@
     </div>
     <div
       class="overflow-auto rounded-lg border border-border bg-ground/40"
+      use:panFigure
+      class:cursor-grab={drawing.width + 26 > width || (!expanded && dense)}
       class:compact={!expanded}
       role="group"
       aria-label={model.title + " directed diagram"}

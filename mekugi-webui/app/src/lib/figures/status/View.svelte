@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panFigure } from "../pan";
   import {
     extractStatusCellSortValue,
     nextSortState,
@@ -55,6 +56,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling only when the table overflows.) -->
   <section
     aria-label={model.title}
+    use:panFigure
     class="overflow-x-auto"
     bind:clientWidth={available}
     tabindex={tableWidth > available ? 0 : undefined}

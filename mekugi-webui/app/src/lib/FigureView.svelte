@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panFigure } from "./figures/pan";
   import { onDestroy } from "svelte";
   import CardLinks from "./figures/cards/Links.svelte";
   import CardsView from "./figures/cards/View.svelte";
@@ -181,7 +182,7 @@
         {/each}
       </div>
     {:else if figure.kind === "table"}
-      <div class="overflow-x-auto">
+      <div use:panFigure class="overflow-x-auto">
         <table aria-label={figure.title} class="w-full border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-border text-muted">

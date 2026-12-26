@@ -1,9 +1,12 @@
 import { composeStories } from "@storybook/svelte-vite";
 import { within } from "storybook/test";
 import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import * as approvals from "../stories/Approval.stories";
 import * as display from "../stories/CoverageDisplay.stories";
+import * as diagrams from "../stories/figures/diagram/Diagram.stories";
+import * as tables from "../stories/figures/status/Status.stories";
+import * as figures from "../stories/FigureView.stories";
 import * as machines from "../stories/CoverageMachines.stories";
 import * as models from "../stories/ModelControl.stories";
 import * as threads from "../stories/NewThread.stories";
@@ -63,3 +66,79 @@ for (const [viewport, width, height] of [
     );
   }
 }
+
+const { EventArchitecture, DenseDAG } = composeStories(diagrams);
+
+test.each(["inline", "expanded", "dialog"])(
+  "pan a wide %s diagram without activating nodes",
+  async (view) => {
+    await page.viewport(390, 844);
+    await EventArchitecture.run();
+    const body = within(document.body);
+    const name = "Order events directed diagram";
+    const inline = await body.findByRole("group", { name });
+    if (view === "expanded")
+      await userEvent.click(body.getByRole("button", { name: "Expand diagram" }));
+    if (view === "dialog")
+      await userEvent.click(body.getByRole("button", { name: "Expand figure" }));
+    const frame =
+      view === "dialog"
+        ? await within(await body.findByRole("dialog")).findByRole("group", { name })
+        : inline;
+    const node = within(frame).getByRole("button", { name: "Checkout" });
+    await userEvent.dragAndDrop(node, node, {
+      sourcePosition: { x: 100, y: 24 },
+      targetPosition: { x: 30, y: 24 },
+    });
+    expect(frame.scrollLeft).toBeGreaterThan(0);
+    expect(node).toHaveAttribute("aria-pressed", "false");
+    await userEvent.wheel(frame, { delta: { y: -120 } });
+    await expect.poll(() => frame.scrollLeft).toBe(0);
+    // A wheel notch past the left edge must be free to scroll the transcript.
+    const wheel = new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true });
+    expect(frame.dispatchEvent(wheel)).toBe(true);
+    await userEvent.click(node);
+    expect(node).toHaveAttribute("aria-pressed", "true");
+    await userEvent.wheel(frame, { delta: { y: 90 } });
+    await expect.poll(() => frame.scrollLeft).toBeGreaterThan(0);
+    if (view === "dialog") {
+      await userEvent.click(body.getByRole("button", { name: "Close dialog" }));
+      expect(inline.scrollLeft).toBe(0);
+    }
+  },
+);
+
+test("drag a tall diagram vertically and retain native wheel scrolling", async () => {
+  await page.viewport(720, 844);
+  await DenseDAG.run();
+  const body = within(document.body);
+  await userEvent.click(body.getByRole("button", { name: "Collapse" }));
+  const frame = body.getByRole("group", { name: /directed diagram/ });
+  await userEvent.dragAndDrop(frame, frame, {
+    sourcePosition: { x: 150, y: 300 },
+    targetPosition: { x: 150, y: 200 },
+  });
+  expect(frame.scrollTop).toBeGreaterThan(0);
+  await userEvent.wheel(frame, { delta: { y: -200 } });
+  await expect.poll(() => frame.scrollTop).toBe(0);
+});
+
+const { Table, TrendEightSeries } = composeStories(figures);
+const { StatusTable } = composeStories(tables);
+
+test.each([Table, StatusTable, TrendEightSeries])("pan wide data in $id", async (story) => {
+  await page.viewport(240, 720);
+  await story.run();
+  const body = within(document.body);
+  if (story === TrendEightSeries) await userEvent.click(body.getByText("Show underlying data"));
+  const table = body.getByRole("table");
+  const frame = table.parentElement!;
+  await userEvent.wheel(frame, { delta: { y: 100 } });
+  await expect.poll(() => frame.scrollLeft).toBeGreaterThan(0);
+  const before = frame.scrollLeft;
+  await userEvent.dragAndDrop(frame, frame, {
+    sourcePosition: { x: 30, y: 50 },
+    targetPosition: { x: 90, y: 50 },
+  });
+  expect(frame.scrollLeft).toBeLessThan(before);
+});

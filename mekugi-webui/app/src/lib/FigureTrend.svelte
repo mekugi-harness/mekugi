@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { panFigure } from "./figures/pan";
   import { trendScale, type TrendFigure } from "./figure";
 
   let { figure }: { figure: TrendFigure } = $props();
@@ -237,7 +238,7 @@
     <summary class="min-h-11 cursor-pointer leading-[44px] text-muted hover:text-ink"
       >Show underlying data</summary
     >
-    <div class="mt-1.5 overflow-x-auto">
+    <div use:panFigure class="mt-1.5 overflow-x-auto">
       <table aria-label={figure.title} class="w-full border-collapse text-left">
         <thead>
           <tr class="border-b border-border text-muted">
