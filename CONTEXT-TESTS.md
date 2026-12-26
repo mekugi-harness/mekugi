@@ -4,7 +4,7 @@ Load a specialized guide only when that operation applies:
 
 | Operation | Guide |
 | --- | --- |
-| Native Rust runtime checks/tests | `AGENTS.md#native-validation-and-generation` |
+| Native Rust runtime checks/tests | [Native validation](CONTEXT-NATIVE.md#native-validation-and-generation) |
 | Installed-Codex `codex_e2e` fixtures (local mock providers) | `docs/contributing/testing-host.md` |
 | Live-provider `e2e` fixtures | `docs/contributing/testing-live-codex.md` |
 | Terminal UI snapshots | `docs/contributing/testing-snapshots.md` |

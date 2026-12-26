@@ -2,7 +2,8 @@
 
 Use feature specs in `mekugi-tui/modules/*/SPEC.md`, `docs/index.md` for specs and
 contracts, and `graphify` or source search for file-level lookup. Native Rust runtime owners live in
-`AGENTS.md#native-runtime` (built/tested via `runtime/build.py`; see
+[CONTEXT-NATIVE.md](CONTEXT-NATIVE.md#native-runtime) (built/tested via
+`runtime/build.py`; see
 `docs/contributing/development.md#native-app-server`).
 
 ## Component owners
