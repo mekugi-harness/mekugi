@@ -2258,6 +2258,8 @@ miss("longer outside\nkeep\n chosen line\rchanged", "longer outside\n\nkeep\ncho
      { start: 2, end: 4 });
 miss("repeated\nrepeated", "repeated\nchanged");
 miss("changed\n" + anchor, old);
+miss("alpha before\nalpha after", "alpha current");
+miss("  setting=current", "setting=old");
 miss(source, "alpha\n  be");
 text(utils.replaceText("  foo", "foo", "done"));
 "#,
@@ -2299,7 +2301,9 @@ text(utils.replaceText("  foo", "foo", "done"));
             &format!(r#"replaceText: oldText not found (expected 1 match): "{}"..."#, " ".repeat(80)),
             r#"replaceText: oldText not found in lines 2-4 (expected 1 match): "longer outside\n\nkeep\nchosen line\nstale"; nearest anchor at line 3: " chosen line""#,
             r#"replaceText: oldText not found (expected 1 match): "repeated\nchanged""#,
-            &format!(r#"replaceText: oldText not found (expected 1 match): "{}"...; nearest anchor at line 2: "call(\"x\")\t{}"..."#, "z".repeat(80), "a".repeat(69)),
+            &format!(r#"replaceText: oldText not found (expected 1 match): "{}"...; nearest anchor at line 2: "call(\"x\")\t{}"...; line 1 has "changed""#, "z".repeat(80), "a".repeat(69)),
+            r#"replaceText: oldText not found (expected 1 match): "alpha current""#,
+            r#"replaceText: oldText not found (expected 1 match): "setting=old"; similar line 1: "  setting=current""#,
             r#"replaceText: oldText not found (expected 1 match): "alpha\n  be"; line 3 matches ignoring indentation/CRLF"#,
         ]
         .join("\n")

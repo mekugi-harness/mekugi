@@ -488,7 +488,7 @@ await utils.replaceFile("transform.txt", async content => {
         text_item(&items, /*index*/ 2),
         concat!(
             "Script error:\n",
-            r#"replaceText: oldText not found (expected 1 match): "  miss\r\n"; line 1 matches ignoring indentation/CRLF"#,
+            r#"replaceText: oldText not found (expected 1 match): "  miss\r\n"; line 1 matches ignoring indentation/CRLF; mcat 'mismatch.txt' 1:1"#,
         )
     );
     Ok(())
