@@ -13,12 +13,14 @@
     nav,
     onclose,
     wide = false,
+    fullscreen = false,
   }: {
     title: string;
     children: Snippet;
     nav?: Snippet;
     onclose: () => void;
     wide?: boolean;
+    fullscreen?: boolean;
   } = $props();
   let content = $state<HTMLDivElement | null>(null);
 </script>
@@ -33,8 +35,14 @@
     bind:ref={content}
     showCloseButton={false}
     aria-describedby={undefined}
-    class={wide ? "w-[min(720px,calc(100vw-24px))]" : "w-[min(520px,calc(100vw-24px))]"}
-    onInteractOutside={(event) => event.preventDefault()}
+    class={fullscreen
+      ? "w-[min(1280px,calc(100vw-32px))] max-w-none"
+      : wide
+        ? "w-[min(720px,calc(100vw-24px))]"
+        : "w-[min(520px,calc(100vw-24px))]"}
+    onInteractOutside={(event) => {
+      if (!fullscreen) event.preventDefault();
+    }}
     onOpenAutoFocus={(event) => {
       event.preventDefault();
       (

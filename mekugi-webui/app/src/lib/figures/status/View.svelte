@@ -1,9 +1,32 @@
 <script lang="ts">
+  import {
+    extractStatusCellSortValue,
+    nextSortState,
+    sortTableRows,
+    type TableSort,
+  } from "../../figure-actions";
   import { glyphs, type Model, type State } from "./model";
   import type { Source } from "../shared/model";
-  let { model }: { model: Model } = $props();
+  let {
+    model,
+    sort,
+    onsort,
+  }: {
+    model: Model;
+    sort?: TableSort;
+    onsort?: (column: number) => void;
+  } = $props();
   let available = $state(0);
   let tableWidth = $state(0);
+  let localSort = $state<TableSort>(null);
+  const activeSort = $derived(onsort ? (sort ?? null) : localSort);
+  const displayRows = $derived(
+    model.type === "table" ? sortTableRows(model.rows, activeSort, extractStatusCellSortValue) : [],
+  );
+  function handleSort(column: number) {
+    if (onsort) onsort(column);
+    else localSort = nextSortState(localSort, column);
+  }
 </script>
 
 {#snippet result(state: State)}
@@ -45,12 +68,36 @@
         ><tr
           >{#each model.columns as col, i (i)}<th
               scope="col"
-              class="min-w-24 py-1 pr-3 font-semibold">{col}</th
+              aria-sort={activeSort?.column === i
+                ? activeSort.direction === "asc"
+                  ? "ascending"
+                  : "descending"
+                : "none"}
+              class="min-w-24 py-1 pr-3 font-semibold"
+              ><button
+                type="button"
+                class="group/sort inline-flex items-center gap-1 text-left font-semibold text-ink transition-colors hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onclick={() => handleSort(i)}
+                ><span>{col}</span><span
+                  aria-hidden="true"
+                  class={[
+                    "text-tiny leading-none transition-opacity",
+                    activeSort?.column === i
+                      ? "text-accent-ink opacity-100"
+                      : "text-muted opacity-0 group-hover/sort:opacity-70 group-focus-visible/sort:opacity-70",
+                  ]}
+                  >{activeSort?.column === i
+                    ? activeSort.direction === "asc"
+                      ? "↑"
+                      : "↓"
+                    : "↕"}</span
+                ></button
+              ></th
             >{/each}</tr
         ></thead
       >
       <tbody>
-        {#each model.rows as row, i (i)}
+        {#each displayRows as row, i (i)}
           <tr class="border-t border-border">
             {#each row as cell, j (j)}
               <td class="py-1 pr-3">

@@ -228,3 +228,50 @@ export const DiagramParallelShortcuts: Story = {
     }),
   },
 };
+
+export const TableSortable: Story = {
+  args: { raw: tablePayload },
+  async play({ canvas }) {
+    const buildHeader = canvas.getByRole("columnheader", { name: "Build" });
+    const buildBtn = canvas.getByRole("button", { name: "Build" });
+    await expect(buildHeader).toHaveAttribute("aria-sort", "none");
+
+    await userEvent.click(buildBtn);
+    await expect(buildHeader).toHaveAttribute("aria-sort", "ascending");
+    let rows = canvas.getAllByRole("row");
+    await expect(rows[1]).toHaveTextContent("linux-x64");
+
+    await userEvent.click(buildBtn);
+    await expect(buildHeader).toHaveAttribute("aria-sort", "descending");
+    rows = canvas.getAllByRole("row");
+    await expect(rows[1]).toHaveTextContent("windows-x64");
+
+    await userEvent.click(buildBtn);
+    await expect(buildHeader).toHaveAttribute("aria-sort", "none");
+    rows = canvas.getAllByRole("row");
+    await expect(rows[1]).toHaveTextContent("linux-x64");
+  },
+};
+
+export const TableBare: Story = {
+  args: { raw: tablePayload, bare: true },
+  async play({ canvas }) {
+    await expect(canvas.getByText("CI Build Matrix")).toBeVisible();
+    await expect(canvas.queryByRole("toolbar", { name: "Figure actions" })).toBeNull();
+  },
+};
+
+export const DiagramLightbox: Story = {
+  args: { raw: diagramPayload },
+  async play({ canvas, canvasElement }) {
+    const expandBtn = canvas.getByRole("button", { name: "Expand figure" });
+    await userEvent.click(expandBtn);
+    const doc = canvasElement.ownerDocument;
+    const dialog = doc.querySelector('[role="dialog"]');
+    await expect(dialog).not.toBeNull();
+    const closeBtn = doc.querySelector('[aria-label="Close dialog"]');
+    await expect(closeBtn).not.toBeNull();
+    await userEvent.click(closeBtn as HTMLElement);
+    await expect(doc.querySelector('[role="dialog"]')).toBeNull();
+  },
+};

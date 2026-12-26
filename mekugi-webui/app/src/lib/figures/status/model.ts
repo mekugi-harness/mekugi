@@ -12,7 +12,7 @@ export const glyphs = {
 };
 export type State = keyof typeof glyphs;
 export type Item = { label: string; state: State; detail?: string };
-type Cell =
+export type Cell =
   | string
   | number
   | boolean
