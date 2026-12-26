@@ -40,11 +40,34 @@
         void tick().then(focus);
       };
   });
+
+  function toggleDictation(event: KeyboardEvent) {
+    if (
+      event.key !== " " ||
+      !event.ctrlKey ||
+      !event.shiftKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      !speech.available
+    )
+      return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    if (!speech.phase) speech.start();
+    else if (speech.phase === "recording") speech.stop();
+  }
+
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
 </script>
 
 <form
   data-slot="prompt-input"
+  onkeydowncapture={toggleDictation}
   onsubmit={(event) => {
     event.preventDefault();
     if (!speech.phase) onsubmit();

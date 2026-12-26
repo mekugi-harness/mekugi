@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Loader from "@lucide/svelte/icons/loader-circle";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
-  import { waveformBars, type VoiceControls } from "./dictation.svelte";
+  import { dictationShortcut, waveformBars, type VoiceControls } from "./dictation.svelte";
   import Button from "./ui/Button.svelte";
   import { composerText } from "./ui/styles";
 
@@ -121,7 +121,8 @@
       variant="danger"
       icon={recording ? "stop" : undefined}
       label="Stop dictation"
-      title="Stop and edit"
+      title={recording ? `Stop and edit (${dictationShortcut})` : status}
+      aria-keyshortcuts={recording ? dictationShortcut : undefined}
       tooltip
       disabled={!recording}
       onclick={() => speech.stop()}

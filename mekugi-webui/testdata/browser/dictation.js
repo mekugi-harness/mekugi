@@ -70,12 +70,23 @@ async (page) => {
   });
   await page.goto(base + "/?audio#machine=demo&new=1");
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const toggle = "Control+Shift+Space";
   for (const mode of ["new", "demo"]) {
     if (mode === "demo") await page.getByRole("link", { name: /Existing thread/ }).first().click();
     const draft = page.locator(mode === "new" ? "#new-text" : "#composer-text");
     await draft.click();
     await page.keyboard.type("Keep: ");
-    await button("Dictate").click();
+    await button("Dictate").waitFor();
+    const chord = { key: " ", ctrlKey: true, shiftKey: true };
+    await page.locator("body").dispatchEvent("keydown", chord);
+    await draft.dispatchEvent("keydown", { ...chord, isComposing: true });
+    await draft.dispatchEvent("keydown", { ...chord, altKey: true });
+    if (!await draft.isVisible()) throw Error("Unexpected microphone activation");
+    if (mode === "demo") {
+      await page.keyboard.press("Meta+Shift+d");
+      await page.getByTitle(/Display settings.*: debug/).waitFor();
+    }
+    await page.keyboard.press(toggle);
     await page.getByText("Partial transcript").waitFor().catch(async (error) => {
       throw Error(error.message + " " + await page.locator("body").innerText());
     });
@@ -85,13 +96,22 @@ async (page) => {
     if (!await recording.evaluate((bar) => Array.from(bar.querySelectorAll("[aria-hidden=true] span"))
         .some((sample) => sample.offsetHeight > 6))) throw Error("Tone produced no waveform");
     if (await draft.textContent() !== "Keep: ") throw Error("Preview changed draft");
-    await button(mode === "new" ? "Cancel dictation" : "Stop dictation").click();
+    await recording.dispatchEvent("keydown", { ...chord, repeat: true });
+    if (!await button("Stop dictation").isEnabled()) throw Error("Key repeat stopped recording");
+    await page.keyboard.press(toggle);
     await button("Dictate").waitFor();
     if (await page.evaluate(() => window.mic.readyState) !== "ended") throw Error("Mic still on");
-    const want = mode === "new" ? "Keep: " : "Keep: Final transcript";
-    if (await draft.textContent() !== want) throw Error("Wrong draft: " + await draft.textContent());
+    if (await draft.textContent() !== "Keep: Final transcript") throw Error("Wrong draft: " + await draft.textContent());
+    if (!await draft.evaluate((field) => field === document.activeElement)) throw Error("Draft lost focus");
+    if (mode === "new") {
+      await button("Dictate").click();
+      await page.getByText("Partial transcript").waitFor();
+      await button("Cancel dictation").click();
+      await draft.waitFor();
+      if (await draft.textContent() !== "Keep: Final transcript") throw Error("Cancel lost draft");
+    }
   }
-  if (submissions.length || targets.join() !== "new,demo") throw Error("Wrong submission or machine target");
+  if (submissions.length || targets.join() !== "new,new,demo") throw Error("Wrong submission or machine target");
   await page.setViewportSize({ width: 390, height: 844 });
   const draft = page.locator("#composer-text");
   const record = async () => {

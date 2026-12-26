@@ -16,7 +16,7 @@
   } from "./attachments";
   import CompletionMenu from "./CompletionMenu.svelte";
   import Mic from "@lucide/svelte/icons/mic";
-  import { Dictation } from "./dictation.svelte";
+  import { Dictation, dictationShortcut } from "./dictation.svelte";
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
@@ -1029,6 +1029,8 @@
               shape="round"
               size="lg"
               label="Dictate"
+              title="Dictate ({dictationShortcut})"
+              aria-keyshortcuts={dictationShortcut}
               tooltip
               onclick={() => speech.start()}
             >

@@ -149,11 +149,14 @@ are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
-Choose **Dictate** on a new or existing draft. Allow microphone access
-on HTTPS or localhost. The composer shows your words, microphone level
-and elapsed time as you speak. You can speak when recording starts, even
-while the provider connects. Audio stays in memory until the provider is
-ready. Canceling discards any unsent audio.
+Focus a new or existing draft and press **Ctrl+Shift+Space** or choose
+**Dictate**. On Mac, use Control, not Command. Press the shortcut again
+to stop and edit without sending.
+
+Allow microphone access on HTTPS or localhost. The composer shows your
+words, microphone level and elapsed time as you speak. You can speak when
+recording starts, even while the provider connects. Audio stays in memory
+until the provider is ready. Canceling discards any unsent audio.
 
 - **×** or Esc discards the preview and keeps the original draft.
 - **□** or Enter stops recording. Edit the preview while the final words
