@@ -51,6 +51,8 @@ export type ThreadCardState = {
   machineId: string;
   threadId: string;
   pinned?: boolean;
+  unpinned?: boolean;
+  archived?: boolean;
   readAt?: number;
   // Compare the machine's update time with its own clock, even if the browser is ahead.
   readUpdatedAt?: number;
@@ -58,7 +60,10 @@ export type ThreadCardState = {
   unread?: boolean;
 };
 type ThreadStatePatch = Partial<
-  Pick<ThreadCardState, "pinned" | "readAt" | "readUpdatedAt" | "stateKey" | "unread">
+  Pick<
+    ThreadCardState,
+    "pinned" | "unpinned" | "archived" | "readAt" | "readUpdatedAt" | "stateKey" | "unread"
+  >
 > & { expectedReadAt?: number };
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
 type ListingChange =
@@ -1103,8 +1108,17 @@ class Hub {
 
   #setThreadState(state: ThreadCardState): void {
     const key = threadStateId(state.machineId, state.threadId);
-    if (!!state.pinned !== !!this.threadStates.get(key)?.pinned) this.#pinVersion += 1;
-    if (!state.pinned && !state.readAt && !state.stateKey && !state.unread)
+    const prev = this.threadStates.get(key);
+    if (!!state.pinned !== !!prev?.pinned || !!state.unpinned !== !!prev?.unpinned)
+      this.#pinVersion += 1;
+    if (
+      !state.pinned &&
+      !state.unpinned &&
+      !state.archived &&
+      !state.readAt &&
+      !state.stateKey &&
+      !state.unread
+    )
       this.threadStates.delete(key);
     else this.threadStates.set(key, state);
   }
@@ -1113,8 +1127,39 @@ class Hub {
     return this.threadStates.get(threadStateId(machineId, threadId));
   }
 
-  isPinned(machineId: string, threadId: string): boolean {
-    return !!this.threadState(machineId, threadId)?.pinned;
+  isPinned(machineId: string, threadId: string, remotePinned = false): boolean {
+    const state = this.threadState(machineId, threadId);
+    if (state?.pinned) return true;
+    if (state?.unpinned) return false;
+    return !!remotePinned;
+  }
+
+  isArchived(machineId: string, threadId: string): boolean {
+    return !!this.threadState(machineId, threadId)?.archived;
+  }
+
+  async archiveAcpThread(machineId: string, threadId: string, archived = true): Promise<void> {
+    const current = this.threadState(machineId, threadId);
+    const next: ThreadCardState = {
+      machineId,
+      threadId,
+      ...current,
+      archived,
+    };
+    this.#setThreadState(next);
+    if (
+      archived &&
+      view.machine === machineId &&
+      view.acpAgent &&
+      view.acpSession &&
+      `acp:${view.acpAgent}:${view.acpSession}` === threadId
+    ) {
+      select(machineId);
+    }
+    await this.#enqueueThreadWrite(machineId, threadId, {
+      delete: false,
+      patch: { archived },
+    });
   }
 
   isUnread(machineId: string, thread: Listed): boolean {
@@ -1159,17 +1204,37 @@ class Hub {
       this.#focusedThread = undefined;
   }
 
-  async togglePin(machineId: string, threadId: string): Promise<void> {
+  async togglePin(machineId: string, threadId: string, remotePinned = false): Promise<void> {
     const current = this.threadState(machineId, threadId);
-    const pinned = !current?.pinned;
+    const nextPinned = !this.isPinned(machineId, threadId, remotePinned);
+    if (remotePinned) {
+      const unpinned = !nextPinned;
+      const next: ThreadCardState = {
+        machineId,
+        threadId,
+        ...current,
+        pinned: false,
+        unpinned,
+      };
+      this.#setThreadState(next);
+      await this.#enqueueThreadWrite(machineId, threadId, {
+        delete: false,
+        patch: { pinned: false, unpinned },
+      });
+      return;
+    }
+    const patch: ThreadStatePatch = current?.unpinned
+      ? { pinned: nextPinned, unpinned: false }
+      : { pinned: nextPinned };
     const next: ThreadCardState = {
       machineId,
       threadId,
       ...current,
-      pinned,
+      pinned: nextPinned,
+      unpinned: false,
     };
     this.#setThreadState(next);
-    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { pinned } });
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch });
   }
 
   async markRead(

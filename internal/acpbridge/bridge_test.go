@@ -50,6 +50,8 @@ func runFakeACPServer() {
 		permResponseCh = make(map[string]chan jsontext.Value)
 		sessionSeq     int
 		authedMethod   string
+		speechStopped  = make(chan struct{})
+		speechDraft    bool
 	)
 
 	reader := bufio.NewReaderSize(os.Stdin, 4<<20)
@@ -76,6 +78,36 @@ func runFakeACPServer() {
 				}
 
 				switch msg.Method {
+				case "dictation/open":
+					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{"ready":true}`)})
+				case "dictation/send":
+					var batch struct {
+						Audio [][]byte `json:"audio"`
+						Stop  bool     `json:"stop"`
+					}
+					if json.Unmarshal(msg.Params, &batch) != nil {
+						return
+					}
+					for _, frame := range batch.Audio {
+						if len(frame) != 2 || frame[0] != 0 || frame[1] != 1 {
+							return
+						}
+					}
+					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{}`)})
+					if batch.Stop {
+						close(speechStopped)
+					}
+				case "dictation/read":
+					if !speechDraft {
+						speechDraft = true
+						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{"text":"hi"}`)})
+					} else {
+						go func(id jsontext.Value) {
+							<-speechStopped
+							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: id, Result: jsontext.Value(`{"text":"Hi.","done":true}`)})
+						}(msg.ID)
+					}
+				case "dictation/close":
 				case "initialize":
 					var p acpInitializeParams
 					_ = json.Unmarshal(msg.Params, &p)
@@ -113,6 +145,12 @@ func runFakeACPServer() {
 						MethodID string `json:"methodId"`
 					}
 					_ = json.Unmarshal(msg.Params, &p)
+					if p.MethodID == "gemini-cookies" {
+						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{
+							"authenticated":true,"accounts":[{"id":"demo","connected":true,"usage":{"weekly":{"remainingPercent":75}}}]
+						}`)})
+						continue
+					}
 					if p.MethodID != "oauth-personal" {
 						writeJSON(&rpcMessage{
 							JSONRPC: "2.0",
@@ -415,13 +453,13 @@ func runFakeACPServer() {
 
 func helperAgentConfig(t *testing.T, id, kind string) AgentConfig {
 	t.Helper()
-	t.Setenv(helperEnvVar, "1")
 	autoReview := true
 	return AgentConfig{
 		ID:             id,
 		Label:          "Fake " + id,
 		Kind:           kind,
 		Command:        os.Args[0],
+		Env:            map[string]string{helperEnvVar: "1"},
 		Args:           []string{"-test.run=^TestHelperProcess$"},
 		DefaultCwd:     t.TempDir(),
 		AutoAuthMethod: "oauth-personal",
@@ -611,6 +649,39 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 		}
 	} else if def.SystemPromptAppend != "" {
 		t.Fatalf("expected empty SystemPromptAppend when embedded --agent mekugi is active, got %q", def.SystemPromptAppend)
+	}
+}
+
+func TestGeminiAuthBroadcastsStatusAndUsage(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	observer := connectBridgeWS(t, b)
+	observer.call("bridge/agents/list", map[string]any{})
+	for _, method := range []string{"gemini-cookies", "expired"} {
+		wantReady := method == "gemini-cookies"
+		reply := client.call("authenticate", map[string]any{"agentId": "gemini", "methodId": method})
+		if (reply.Error == nil) != wantReady {
+			t.Fatalf("%s: unexpected reply: %+v", method, reply)
+		}
+		var status struct {
+			Agent AgentInfo `json:"agent"`
+		}
+		msg := observer.nextMsg()
+		if msg.Method != "bridge/agent/status" || json.Unmarshal(msg.Params, &status) != nil ||
+			status.Agent.ID != "gemini" || status.Agent.Ready != wantReady || (status.Agent.Error == "") != wantReady {
+			t.Fatalf("%s: unexpected agent status: %+v", method, msg)
+		}
+		var usage AgentQuotaSnapshot
+		msg = observer.nextMsg()
+		if msg.Method != "bridge/agent/usage" || json.Unmarshal(msg.Params, &usage) != nil ||
+			usage.AgentID != "gemini" || usage.Groups == nil || (len(usage.Groups) > 0) != wantReady {
+			t.Fatalf("%s: unexpected usage: %+v", method, msg)
+		}
 	}
 }
 
@@ -1040,7 +1111,8 @@ func TestServeFigureLocalUpstreamAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	upstreamPayload := `{"type":"table","title":"Upstream"}`
+	upstreamPayload := `{"version":2,"type":"report","title":"Upstream","blocks":[{"type":"text","text":"Details"}]}`
+	wantReport := `{"blocks":[{"type":"text","text":"Details"}],"title":"Upstream","type":"report","version":1}`
 	upstreamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer up-tok" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -1077,7 +1149,7 @@ func TestServeFigureLocalUpstreamAndValidation(t *testing.T) {
 	// Upstream fallback hit
 	rec = httptest.NewRecorder()
 	b.ServeFigure(rec, httptest.NewRequest(http.MethodGet, "/api/acp/figures/fig_remote_2", nil), "fig_remote_2")
-	if rec.Code != http.StatusOK || rec.Body.String() != upstreamPayload ||
+	if rec.Code != http.StatusOK || rec.Body.String() != wantReport ||
 		rec.Header().Get("Cache-Control") != "private, max-age=60" {
 		t.Fatalf("upstream figure mismatch: code=%d body=%q", rec.Code, rec.Body.String())
 	}
@@ -1419,6 +1491,78 @@ func TestSessionRecordUserPromptAndDedupEcho(t *testing.T) {
 	)
 	if len(sess.items) != 2 || sess.items[1].Kind != "assistant" || sess.items[1].Text != "hi" {
 		t.Fatalf("after assistant chunk: got %+v", sess.items)
+	}
+	if sess.title != "hello world" {
+		t.Fatalf("expected provisional title 'hello world', got %q", sess.title)
+	}
+}
+
+func TestBridgeSteerCancelDoesNotClearReplacementTurn(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client := connectBridgeWS(t, b)
+	newResp := client.call("session/new", map[string]any{"agentId": "agy"})
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	// Start a held turn.
+	client.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	_ = client.nextMsg() // before-disconnect update
+
+	// Cancel and immediately start a replacement held turn (steer flow).
+	cancelResp := client.call("session/cancel", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if cancelResp.Error != nil {
+		t.Fatalf("session/cancel error: %+v", cancelResp.Error)
+	}
+	client.send("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+	// Wait until replacement turn is registered as active.
+	b.mu.Lock()
+	sess := b.sessions[sessionKey{agentID: "agy", sessionID: newOut.SessionID}]
+	b.mu.Unlock()
+	if sess == nil {
+		t.Fatal("expected session state")
+	}
+
+	// Release the first held turn; its late completion must NOT clear the replacement turn.
+	_ = client.call("session/set_mode", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
+	time.Sleep(100 * time.Millisecond)
+
+	attachResp := client.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	var attachOut struct {
+		ActiveTurn    bool  `json:"activeTurn"`
+		TurnStartedAt int64 `json:"turnStartedAt"`
+	}
+	if err := json.Unmarshal(attachResp.Result, &attachOut); err != nil {
+		t.Fatalf("unmarshal attach: %v", err)
+	}
+	if !attachOut.ActiveTurn || attachOut.TurnStartedAt == 0 {
+		t.Fatalf("cancelled turn completion cleared replacement turn: %+v", attachOut)
 	}
 }
 

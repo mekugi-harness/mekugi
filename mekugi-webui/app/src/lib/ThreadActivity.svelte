@@ -2,7 +2,15 @@
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type { Stream } from "./stream.svelte";
   import type { Machine } from "./hub.svelte";
-  import { duration, statusText } from "./format";
+  import { statusText } from "./format";
+
+  function liveDuration(ms: number): string {
+    const seconds = Math.floor(Math.max(0, ms + 250) / 1000);
+    if (seconds < 60) return `${seconds}s`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+    return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+  }
   import { Spinner } from "./ui/spinner";
   import Dot from "./ui/Dot.svelte";
   let {
@@ -70,11 +78,11 @@
       >{label}</span
     >
     {#if connecting && connectingSince != null}
-      <span class="shrink-0 tabular-nums">{duration(Math.max(0, now - connectingSince))}</span>
+      <span class="shrink-0 tabular-nums">{liveDuration(Math.max(0, now - connectingSince))}</span>
     {:else if running && !offline && !failed}
-      {#if elapsed != null}<span class="shrink-0 tabular-nums">{duration(elapsed)}</span>{/if}
+      {#if elapsed != null}<span class="shrink-0 tabular-nums">{liveDuration(elapsed)}</span>{/if}
       {#if quiet >= 30000 && !waiting && !stream.retryNotice}
-        <span class="ml-auto shrink-0 tabular-nums">No update for {duration(quiet)}</span>
+        <span class="ml-auto shrink-0 tabular-nums">No update for {liveDuration(quiet)}</span>
       {/if}
     {/if}
   </div>

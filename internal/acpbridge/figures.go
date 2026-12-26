@@ -3,6 +3,7 @@ package acpbridge
 import (
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -100,6 +101,16 @@ func (b *Bridge) fetchUpstreamFigure(parent context.Context, figureID string) ([
 }
 
 func writeFigureJSON(w http.ResponseWriter, data []byte) {
+	// Remote Devboxes still emit the rich figure schema under its former
+	// version number. Normalize only the ACP envelope, not the stored artifact
+	// or the unversioned report blocks. The UI still validates every field.
+	var envelope map[string]jsontext.Value
+	if json.Unmarshal(data, &envelope) == nil && string(envelope["version"]) == "2" {
+		envelope["version"] = jsontext.Value("1")
+		if normalized, err := json.Marshal(envelope, json.Deterministic(true)); err == nil {
+			data = normalized
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

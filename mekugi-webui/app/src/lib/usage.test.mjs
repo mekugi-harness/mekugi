@@ -329,3 +329,71 @@ test("usage localStorage cache persists, validates, and clears Codex and ACP sna
     else globalThis.localStorage = prev;
   }
 });
+
+test("buildSidebarUsageState maps single and multi-account Gemini ACP usage", () => {
+  const m1 = { id: "m1", label: "arch-dev", connection: "open", rateLimitsLoading: false };
+  const single = buildSidebarUsageState([m1], false, m1, [
+    {
+      machineId: "m1",
+      open: true,
+      loading: false,
+      agents: [
+        {
+          agentId: "gemini",
+          label: "Gemini",
+          kind: "gemini",
+          updatedAt: 100,
+          groups: [
+            {
+              id: "alice-example-com",
+              name: "alice@example.com",
+              windows: [
+                { label: "5h", usedPercent: 15, resetsAt: 1_770_000_000 },
+                { label: "Weekly", usedPercent: 25, resetsAt: 1_770_500_000 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.equal(single?.providers?.length, 1);
+  assert.equal(single?.providers?.[0].kind, "gemini");
+  assert.equal(single?.providers?.[0].label, "Gemini");
+  assert.equal(single?.providers?.[0].windows[0].usedPercent, 15);
+
+  const multi = buildSidebarUsageState([m1], false, m1, [
+    {
+      machineId: "m1",
+      open: true,
+      loading: false,
+      agents: [
+        {
+          agentId: "gemini",
+          label: "Gemini",
+          kind: "gemini",
+          updatedAt: 200,
+          groups: [
+            {
+              id: "alice-example-com",
+              name: "alice@example.com",
+              windows: [{ label: "5h", usedPercent: 15 }],
+            },
+            {
+              id: "bob-example-com",
+              name: "bob@example.com",
+              windows: [{ label: "5h", usedPercent: 70 }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    multi?.providers?.map((p) => [p.id, p.label, p.kind]),
+    [
+      ["gemini:alice-example-com", "alice@example.com", "gemini"],
+      ["gemini:bob-example-com", "bob@example.com", "gemini"],
+    ],
+  );
+});

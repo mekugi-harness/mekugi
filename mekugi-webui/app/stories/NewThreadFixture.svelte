@@ -1,5 +1,6 @@
 <script lang="ts">
   import NewThread from "../src/lib/NewThread.svelte";
+  import { AcpMachineState, acp } from "../src/lib/acp.svelte";
   import { Machine, hub } from "../src/lib/hub.svelte";
   import type { Model, ProfileSummary } from "../src/lib/protocol";
   import { TransportError } from "../src/lib/transport";
@@ -43,12 +44,14 @@
     draft,
     profile,
     workspace,
+    geminiProvider = false,
     height = "100dvh",
   }: {
     state: "ready" | "loading" | "failed" | "offline";
     draft: string;
     profile?: string;
     workspace: string;
+    geminiProvider?: boolean;
     height?: string;
   } = $props();
 
@@ -112,7 +115,25 @@
 
   $effect.pre(() => {
     hub.machines = [target];
+    if (geminiProvider) {
+      const acpState = new AcpMachineState(target);
+      acpState.connection = "open";
+      acpState.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+      acpState.agentAuthDetails.set("gemini", { defaultAccountId: "ada@example.org" });
+      acpState.agentConfigHints.set("gemini", {
+        models: {
+          currentModelId: "2",
+          availableModels: [
+            { modelId: "1", name: "Gemini 3 Flash", description: "Fast everyday reasoning" },
+            { modelId: "2", name: "Gemini 3 Pro", description: "Deep coding and analysis" },
+          ],
+        },
+      });
+      acpState.ensureCatalog = async () => {};
+      acp.machines.set(target.id, acpState);
+    }
     return () => {
+      acp.machines.delete(target.id);
       hub.machines = [];
     };
   });

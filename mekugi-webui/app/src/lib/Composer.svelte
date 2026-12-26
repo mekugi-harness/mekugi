@@ -254,8 +254,11 @@
   let composing = $state(false);
   function dictationTarget() {
     if (shell || disabled || asking || !thread) return;
-    if (acpStream)
-      return acpStream.agentKind === "agy" ? { agentId: acpStream.agentId } : undefined;
+    if (acpStream) {
+      const { agentKind, agentId, threadId } = acpStream;
+      if (agentKind === "gemini") return { agentId, sessionId: threadId };
+      return agentKind === "agy" ? { agentId } : undefined;
+    }
     return { thread };
   }
   function applyDictation(value: string, submit: boolean, caret?: number) {
@@ -856,8 +859,14 @@
               onselection={recordSelection}
               {onkeydown}
               onpaste={(event) => {
-                const files = event.clipboardData?.files;
-                if (!files?.length || disabled || shell) return;
+                if (disabled || shell) return;
+                const files = event.clipboardData?.files?.length
+                  ? Array.from(event.clipboardData.files)
+                  : Array.from(event.clipboardData?.items ?? [])
+                      .filter((item) => item.kind === "file")
+                      .map((item) => item.getAsFile())
+                      .filter((file): file is File => file !== null);
+                if (!files.length) return;
                 if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
                 tray?.add(files);
               }}

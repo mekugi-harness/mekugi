@@ -57,6 +57,18 @@ test("consecutive settled edits sum existing ×N counts from multi-edit cells", 
   assert.match(html, /×6/);
 });
 
+const retained = (seq, itemId) => ({
+  seq,
+  position: seq,
+  turnId: "turn-1",
+  itemId,
+  content: { turnId: "turn-1", itemId },
+  agent: "/root",
+  kind: "tool",
+  retainedFileChange: true,
+  values: [],
+});
+
 test("consecutive retained code-mode file edits coalesce after receipt hydration", () => {
   const receipts = new Map([
     ["fc-1", [{ kind: "op", verb: "Edit", path: "NowView.svelte", label: "+1 −1" }]],
@@ -65,17 +77,6 @@ test("consecutive retained code-mode file edits coalesce after receipt hydration
     ["fc-4", [{ kind: "op", verb: "Edit", path: "WorkDetailView.svelte", label: "+1 −1" }]],
     ["fc-5", [{ kind: "op", verb: "Edit", path: "WorkDetailView.svelte", label: "+1 −1" }]],
   ]);
-  const retained = (seq, itemId) => ({
-    seq,
-    position: seq,
-    turnId: "turn-1",
-    itemId,
-    content: { turnId: "turn-1", itemId },
-    agent: "/root",
-    kind: "tool",
-    retainedFileChange: true,
-    values: [],
-  });
   const entries = [
     retained(1, "fc-1"),
     retained(2, "fc-2"),

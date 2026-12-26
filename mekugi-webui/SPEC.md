@@ -8,8 +8,10 @@
   dialog parity.
 - Support browser file uploads and execution-machine path attachments within the 32 MiB
   decoded-upload budget per message, with image previews.
-- Preview live dictation in new and existing Codex and Antigravity
-  composers. On Codex draft focus, briefly preconnect to ChatGPT without
+- Preview dictation in new and existing Codex, Antigravity and Gemini
+  composers. Show interim text as the provider supplies it. Use Gemini
+  Web speech with the draft's selected account or the chat's owner.
+  On Codex draft focus, briefly preconnect to ChatGPT without
   starting transcription or capturing audio. Only an explicit dictation
   action starts recording. Show elapsed audio and a waveform inside the
   composer.

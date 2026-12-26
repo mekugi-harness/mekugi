@@ -9,7 +9,7 @@ export type UsageWindow = {
 export type UsageProviderCard = {
   id: string;
   label: string;
-  kind: "codex" | "agy" | "acp";
+  kind: "codex" | "agy" | "gemini" | "acp";
   windows: UsageWindow[];
   loading?: boolean;
   stale?: boolean;

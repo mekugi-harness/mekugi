@@ -22,14 +22,21 @@ func (c *Connector) dictation(w http.ResponseWriter, r *http.Request) {
 		_ = controlapi.WriteDictation(ws.ctx, ws.conn, controlapi.DictationEvent{Failure: message})
 	}
 	delete(ws.params, "token")
-	if raw, agy := ws.params["agentId"]; agy {
+	if raw, agent := ws.params["agentId"]; agent {
 		var agentID string
-		if c.acp == nil || len(ws.params) != 1 || json.Unmarshal(raw, &agentID) != nil || agentID == "" {
-			fail("Antigravity dictation is unavailable.")
+		if c.acp == nil || json.Unmarshal(raw, &agentID) != nil || agentID == "" {
+			fail("Agent dictation is unavailable.")
 			return
 		}
 		ws.stopInitialize()
-		if err := c.acp.ServeDictation(ws.ctx, agentID, ws.conn); err != nil && ws.ctx.Err() == nil {
+		delete(ws.params, "agentId")
+		var err error
+		if len(ws.params) == 0 {
+			err = c.acp.ServeDictation(ws.ctx, agentID, ws.conn)
+		} else {
+			err = c.acp.ServeGeminiDictation(ws.ctx, agentID, ws.params, ws.conn)
+		}
+		if err != nil && ws.ctx.Err() == nil {
 			fail(err.Error())
 		}
 		return

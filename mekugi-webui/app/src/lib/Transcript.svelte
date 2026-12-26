@@ -765,14 +765,12 @@
         item={expanded.item}
         loading={expanded.loading}
         error={expanded.error}
-        onopenpane={
-          onselect
-            ? () => {
-                closeInline(row.id);
-                onselect(entry);
-              }
-            : undefined
-        }
+        onopenpane={onselect
+          ? () => {
+              closeInline(row.id);
+              onselect(entry);
+            }
+          : undefined}
       />
     {/if}
   </div>

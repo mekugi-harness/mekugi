@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect } from "storybook/test";
 import SidebarFixture from "./SidebarFixture.svelte";
 
 const now = Date.now();
@@ -95,3 +96,25 @@ export const Empty: Story = { args: { threads: [] } };
 export const Loading: Story = { args: { threads: [], status: "loading" } };
 export const ListFailed: Story = { args: { status: "failed" } };
 export const NoMachines: Story = { args: { status: "unconfigured" } };
+export const WithGeminiThreads: Story = {
+  tags: ["webui-only"],
+  args: {
+    geminiThreads: [
+      {
+        id: "gem-1",
+        title: "Audit Gemini ACP icons",
+        workspace: "/projects/atlas",
+        status: { running: true },
+        updated: now,
+      },
+    ],
+  },
+  async play({ canvas }) {
+    await expect(await canvas.findByText("Audit Gemini ACP icons")).toBeVisible();
+    const geminiMarks = canvas
+      .getByText("Audit Gemini ACP icons")
+      .closest("li, a, button, div")
+      ?.parentElement?.querySelectorAll('svg[data-brand="gemini"]');
+    await expect((geminiMarks?.length ?? 0) >= 1).toBe(true);
+  },
+};

@@ -437,3 +437,54 @@ func TestCoalesceQueuedMessagesPreservesAttachments(t *testing.T) {
 		t.Fatalf("expected merged trailing text block %q, got %q (ok=%v)", "two\nthree", got, ok)
 	}
 }
+
+func TestDirectSessionPromptBroadcastsTurnEnded(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	client1 := connectBridgeWS(t, b)
+	client2 := connectBridgeWS(t, b)
+
+	newResp := client1.call("session/new", map[string]any{"agentId": "agy"})
+	if newResp.Error != nil {
+		t.Fatalf("session/new error: %+v", newResp.Error)
+	}
+	var newOut struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(newResp.Result, &newOut); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+
+	attachResp := client2.call("bridge/session/attach", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+	})
+	if attachResp.Error != nil {
+		t.Fatalf("attach error: %+v", attachResp.Error)
+	}
+
+	promptResp := client1.call("session/prompt", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hello direct"}},
+	})
+	if promptResp.Error != nil {
+		t.Fatalf("session/prompt error: %+v", promptResp.Error)
+	}
+
+	var gotTurnEnded bool
+	for range 10 {
+		msg := client2.nextMsg()
+		if msg.Method == "bridge/session/turn/ended" {
+			gotTurnEnded = true
+			break
+		}
+	}
+	if !gotTurnEnded {
+		t.Fatalf("expected subscribed client2 to receive bridge/session/turn/ended on direct session/prompt completion")
+	}
+}

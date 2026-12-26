@@ -210,4 +210,12 @@ func TestThreadStatePartialPatchPreservesUnmentionedFields(t *testing.T) {
 	if got.Pinned || got.ReadAt != 2000 || got.StateKey != "idle" {
 		t.Fatalf("unpin patch erased readAt/stateKey: %+v", got)
 	}
+	got = putRaw("{\"archived\":true,\"unpinned\":true}")
+	if !got.Archived || !got.Unpinned || got.ReadAt != 2000 {
+		t.Fatalf("archived/unpinned patch failed: %+v", got)
+	}
+	got = putRaw("{\"archived\":false,\"unpinned\":false}")
+	if got.Archived || got.Unpinned || got.ReadAt != 2000 {
+		t.Fatalf("clearing archived/unpinned failed: %+v", got)
+	}
 }

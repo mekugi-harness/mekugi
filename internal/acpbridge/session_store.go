@@ -27,11 +27,12 @@ type sessionUsage struct {
 // singleflight session/load so a failed or canceled reload never wipes
 // previously committed session state.
 type sessionTranscript struct {
-	items        []sessionItem
-	toolIndex    map[string]int
-	usage        *sessionUsage
-	usageRawSize int64
-	usageSeq     uint64
+	ownedDevboxCells map[string]int64
+	items            []sessionItem
+	toolIndex        map[string]int
+	usage            *sessionUsage
+	usageRawSize     int64
+	usageSeq         uint64
 }
 
 // updateSideEffect carries disk-backed enrichment work discovered under b.mu
@@ -74,6 +75,7 @@ type sessionSnapshotResult struct {
 	Attached           bool                       `json:"attached"`
 	ActiveTurn         bool                       `json:"activeTurn"`
 	TurnStartedAt      int64                      `json:"turnStartedAt,omitempty"`
+	LastActivityAt     int64                      `json:"lastActivityAt,omitempty"`
 	TotalItems         int                        `json:"totalItems"`
 	StartIndex         int                        `json:"startIndex"`
 	HasEarlier         bool                       `json:"hasEarlier"`
@@ -123,10 +125,19 @@ func (s *sessionState) recordUserPromptLocked(forwardParams jsontext.Value) {
 	if textBuf.Len() == 0 && len(images) == 0 {
 		return
 	}
+	text := textBuf.String()
+	if s.title == "" && text != "" {
+		clean := strings.Join(strings.Fields(text), " ")
+		if runes := []rune(clean); len(runes) > 60 {
+			s.title = strings.TrimSpace(string(runes[:60]))
+		} else {
+			s.title = clean
+		}
+	}
 	s.items = append(s.items, sessionItem{
 		Kind:   "user",
 		ID:     "acp-user-" + strconv.Itoa(len(s.items)+1),
-		Text:   textBuf.String(),
+		Text:   text,
 		Images: images,
 	})
 	s.recordedPromptPending = true
@@ -153,12 +164,14 @@ func (s *sessionState) applyUpdateLocked(
 
 	itemsPtr := &s.items
 	toolIdxPtr := &s.toolIndex
+	cells := &s.ownedDevboxCells
 	usagePtr := &s.usage
 	usageRawSizePtr := &s.usageRawSize
 	usageSeqPtr := &s.usageSeq
 	if s.loading && s.staging != nil {
 		itemsPtr = &s.staging.items
 		toolIdxPtr = &s.staging.toolIndex
+		cells = &s.staging.ownedDevboxCells
 		usagePtr = &s.staging.usage
 		usageRawSizePtr = &s.staging.usageRawSize
 		usageSeqPtr = &s.staging.usageSeq
@@ -249,6 +262,10 @@ func (s *sessionState) applyUpdateLocked(
 
 	case "tool_call", "tool_call_update":
 		var u struct {
+			DevboxCell *struct {
+				CellID    string `json:"cellId"`
+				StartedMs int64 `json:"startedMs"`
+			} `json:"devboxCell"`
 			ToolCallID string         `json:"toolCallId"`
 			Name       string         `json:"name"`
 			Title      string         `json:"title"`
@@ -263,6 +280,12 @@ func (s *sessionState) applyUpdateLocked(
 		}
 		if json.Unmarshal(update, &u) != nil || u.ToolCallID == "" {
 			return nil, nil
+		}
+		if c := u.DevboxCell; cfg.Kind == "gemini" && c != nil && c.CellID != "" && c.StartedMs > 0 {
+			if *cells == nil {
+				*cells = make(map[string]int64)
+			}
+			(*cells)[c.CellID] = c.StartedMs
 		}
 		if *toolIdxPtr == nil {
 			*toolIdxPtr = make(map[string]int)
@@ -620,9 +643,12 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		flagsCopy = append([]string(nil), sess.runtimeFlags...)
 	}
 
-	var turnStartedAt int64
+	var turnStartedAt, lastActivityAt int64
 	if sess.activeTurn && !sess.turnStartedAt.IsZero() {
 		turnStartedAt = sess.turnStartedAt.UnixMilli()
+	}
+	if !sess.lastActivityAt.IsZero() {
+		lastActivityAt = sess.lastActivityAt.UnixMilli()
 	}
 	res := sessionSnapshotResult{
 		AgentID:            params.AgentID,
@@ -630,6 +656,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		Attached:           true,
 		ActiveTurn:         sess.activeTurn,
 		TurnStartedAt:      turnStartedAt,
+		LastActivityAt:     lastActivityAt,
 		TotalItems:         total,
 		StartIndex:         start,
 		HasEarlier:         start > 0,
@@ -690,7 +717,7 @@ func (b *Bridge) ensureSessionLoaded(
 			}
 		}
 
-		staleExternal := !sess.activeTurn && hasExtMod && !extMod.Equal(sess.externalModTime)
+		staleExternal := !sess.activeTurn && (adapter.AlwaysReloadWhenIdle() || (hasExtMod && !extMod.Equal(sess.externalModTime)))
 		if sess.loaded && !forceRefresh && !staleExternal {
 			b.mu.Unlock()
 			return nil
@@ -855,6 +882,7 @@ func (b *Bridge) runServerSideSessionLoad(
 	b.mu.Lock()
 	sess.items = staging.items
 	sess.toolIndex = staging.toolIndex
+	sess.ownedDevboxCells = staging.ownedDevboxCells
 	sess.usage = finalUsage
 	sess.usageRawSize = stagedRawSize
 	if finalUsage != nil {

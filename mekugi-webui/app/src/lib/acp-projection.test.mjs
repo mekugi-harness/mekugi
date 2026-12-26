@@ -3,7 +3,9 @@ import { afterEach, test } from "node:test";
 const projectAcpToEntries = (projection, figures, activeTurnId) =>
   projectAcpTranscript(projection, figures, activeTurnId).entries;
 
-import {
+globalThis.location ??= new URL("http://localhost/");
+globalThis.addEventListener ??= () => {};
+const {
   acpCatalogToModels,
   appendAcpUserMessage,
   applyAcpPermissionRequest,
@@ -17,7 +19,7 @@ import {
   parseAcpFigureSegments,
   projectAcpTranscript,
   snapshotItemsToProjectedItems,
-} from "./acp-projection.ts";
+} = await import("./acp-projection.ts");
 import { AcpConnector, acpSubprotocol } from "./acp-transport.ts";
 import { EMPTY_SELECTION, parseSelection, selectionHash } from "./transport.ts";
 
@@ -48,6 +50,38 @@ test("parseAcpFigureSegments extracts standalone mekugi:figure links and keeps s
     { kind: "figure", id: "tput_9999", label: "Throughput" },
     { kind: "markdown", text: "Done." },
   ]);
+});
+
+test("Gemini search-wrapped figure links render once during streaming and replay", () => {
+  const link =
+    "[Figure: Architecture (branch)](https://www.google.com/search?q=mekugi:figure/fig_1234)";
+  const text = link + "\n\nDetails";
+  const raw = JSON.stringify({ type: "bar", title: "Architecture" });
+  let live = createAcpProjectionState();
+  for (const part of [text.slice(0, 42), text.slice(42)]) {
+    live = applyAcpSessionUpdate(live, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: part },
+    });
+  }
+  const items = snapshotItemsToProjectedItems([{ kind: "assistant", id: "reply", text }]);
+  for (const state of [live, { ...createAcpProjectionState(), items }]) {
+    const entries = projectAcpToEntries(state, { fig_1234: { status: "ready", raw } });
+    assert.deepEqual(
+      entries.map((entry) => [entry.kind, entry.text]),
+      [
+        ["figure", raw],
+        ["final", "Details"],
+      ],
+    );
+  }
+  for (const example of [
+    link.replace("google.com", "example.com"),
+    link.replace("1234)", "1234&other=1)"),
+    "See " + link,
+  ]) {
+    assert.deepEqual(parseAcpFigureSegments(example), [{ kind: "markdown", text: example }]);
+  }
 });
 
 test("parseAcpFigureSegments ignores figure links inside fenced code blocks and supports inline mekugi-figure fences", () => {
@@ -430,6 +464,221 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
   assert.equal(fsEntry?.values?.length, 1);
   assert.equal(fsEntry?.values?.[0]?.verb, "Edit");
   assert.equal(fsEntry?.values?.[0]?.path, "a.ts");
+});
+
+function devboxExec(toolCallId, code) {
+  return {
+    toolCallId,
+    title: "Mekugi Devbox: exec",
+    status: "completed",
+    rawInput: { ServerName: "Mekugi Devbox", ToolName: "exec", Arguments: { code } },
+  };
+}
+
+test("Gemini Devbox groups labeled multiline reads and searches live and on reopen", async () => {
+  const { groupTools } = await import("./tool-activity.ts");
+  const files = [
+    "internal/acpbridge/figures.go",
+    "internal/acpbridge/gemini/provider.ts",
+    "internal/acpbridge/gemini/devbox-mcp.ts",
+    "mekugi-webui/app/src/lib/gemini-extension-bridge.ts",
+  ];
+  const cmd = [
+    'echo "=== figures.go ==="',
+    "cat internal/acpbridge/figures.go",
+    'echo "=== provider.ts ==="',
+    "cat internal/acpbridge/gemini/provider.ts",
+    'echo "=== devbox-mcp.ts ==="',
+    "cat internal/acpbridge/gemini/devbox-mcp.ts",
+    'echo "=== gemini-extension-bridge.ts (head 80) ==="',
+    "head -n 80 mekugi-webui/app/src/lib/gemini-extension-bridge.ts",
+    'echo "=== acpbridge key symbols ==="',
+    'rg -n "^func |^type " internal/acpbridge/runtime.go internal/acpbridge/figures.go',
+  ].join("\n");
+  const tool = {
+    ...devboxExec("inspect", "text(await tools.exec_command({ cmd: String.raw`" + cmd + "` }));"),
+    rawOutput: {
+      text: "Wall time: 0.04 seconds\nScript completed\nOutput:\n=== figures.go ===\n...",
+    },
+  };
+  const started = applyAcpSessionUpdate(createAcpProjectionState(), {
+    sessionUpdate: "tool_call",
+    toolCallId: tool.toolCallId,
+    title: tool.title,
+    kind: "execute",
+    status: "in_progress",
+  });
+  const live = applyAcpSessionUpdate(started, { sessionUpdate: "tool_call_update", ...tool });
+  const items = snapshotItemsToProjectedItems([
+    { kind: "tool", id: tool.toolCallId, toolKind: "execute", ...tool },
+  ]);
+  for (const state of [live, { ...createAcpProjectionState(), items }]) {
+    const [entry] = projectAcpToEntries(state);
+    const steps = entry.values.filter((v) => !v.batchExit);
+    assert.deepEqual(
+      steps.map((v) => v.verb),
+      ["Read", "Read", "Read", "Read", "Search"],
+    );
+    assert.deepEqual(
+      steps.flatMap((v) => v.reads ?? []),
+      files.map((path) => ({ path })),
+    );
+    assert.deepEqual(steps.at(-1).search, {
+      query: "^func |^type ",
+      targets: ["internal/acpbridge/runtime.go", "internal/acpbridge/figures.go"],
+    });
+    const { grouped } = groupTools([{ entry, id: entry.itemId }], [""], "default", (e) => e);
+    assert.deepEqual(
+      [...grouped[0].activity.counts],
+      [
+        ["read step", 4],
+        ["search step", 1],
+      ],
+    );
+    assert.equal(entry.values.at(-1).tail, undefined);
+  }
+});
+
+test("Devbox hides only the injected sandbox declaration and treats argv as data", () => {
+  const preamble = [
+    "const sbx = Object.freeze({",
+    '  list: () => tools.sbx_call({op: "list"}),',
+    '  get: (name) => tools.sbx_call({op: "get", name}),',
+    "});",
+  ].join("\n");
+  const script = "text(await sbx.list());";
+  const userCode = 'const sbx = Object.freeze({ title: "});" });\ntext(sbx.title);';
+  const path = "file; echo '=== title ==='";
+  const code = [
+    "// @exec: {}\n" + preamble + "\n" + script,
+    userCode,
+    preamble + "\nawait tools.exec_command({argv: " + JSON.stringify(["cat", path]) + "});",
+  ];
+  const items = snapshotItemsToProjectedItems(
+    code.map((source, i) => ({
+      kind: "tool",
+      id: "sbx-" + i,
+      toolKind: "execute",
+      ...devboxExec("sbx-" + i, source),
+    })),
+  );
+  const [js, user, read] = projectAcpToEntries({ ...createAcpProjectionState(), items });
+  assert.equal(items[0].codeMode.summary, script);
+  assert.equal(js.values[0].code, "// @exec: {}\n" + script);
+  assert.equal(user.values[0].code, userCode);
+  assert.deepEqual(read.values[0].reads, [{ path }]);
+});
+
+test("ACP shell receipts omit only literal headings and keep the command outcome", () => {
+  const command = [
+    "# heading before a read",
+    String.raw`printf '\n=== First ===\n'; cat 'a;b.txt'`,
+    String.raw`printf '%s\n' '### second ###' && head -n 4 b.txt`,
+    String.raw`echo -e "\n--- Source ---"; rg 'if' src`,
+    'echo "Files:"; ls',
+  ].join("\n");
+  const items = snapshotItemsToProjectedItems(
+    [0, 2].map((exitCode) => ({
+      kind: "tool",
+      id: "receipt-" + exitCode,
+      title: "MCP Tool exec",
+      status: "completed",
+      mekugiOps: [{ kind: "run", command, exitCode, output: exitCode ? "ls: missing" : "data" }],
+    })),
+  );
+  const [ok, failed] = projectAcpToEntries({ ...createAcpProjectionState(), items });
+  assert.deepEqual(
+    ok.values.map((v) => v.verb),
+    ["Read", "Search", "List"],
+  );
+  assert.deepEqual(ok.values[0].reads, [{ path: "a;b.txt" }, { path: "b.txt" }]);
+  assert.equal(ok.values.at(-1).tail, undefined);
+  assert.deepEqual(
+    failed.values.slice(0, -1).map((v) => v.verb),
+    ["Read", "Read", "Search", "List"],
+  );
+  const exit = failed.values.at(-1);
+  assert.equal(exit.batchExit, true);
+  assert.equal(exit.exitCode, 2);
+  assert.equal(exit.failed, true);
+  assert.deepEqual(exit.tail, ["ls: missing"]);
+});
+
+function acpExecutionSteps(title) {
+  const state = applyAcpSessionUpdate(createAcpProjectionState(), {
+    sessionUpdate: "tool_call",
+    toolCallId: "cmd",
+    title,
+    kind: "execute",
+    status: "completed",
+  });
+  return projectAcpToEntries(state)[0].values.filter((v) => !v.batchExit);
+}
+
+test("ACP execute uses Bash words for section labels, patterns and literal filenames", () => {
+  const steps = acpExecutionSteps(
+    [
+      'echo "Git status"; git status',
+      "printf 'Source files\\n'; cat -n *.go src/{a,b}.ts",
+      "echo --- && rg 'if|while' . 2>/dev/null || true",
+      'echo "Build checks passed."',
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    steps.map((v) => v.verb),
+    ["Inspect", "Read", "Search"],
+  );
+  assert.deepEqual(steps[1].reads, [{ path: "*.go" }, { path: "src/{a,b}.ts" }]);
+  assert.deepEqual(steps[2].search, { query: "if|while", targets: ["."] });
+});
+
+test("ACP execute keeps real output visible and does not split opaque shell scripts", () => {
+  for (const print of [
+    'echo "=== HEADER ===" > out',
+    'echo "=== $USER ==="',
+    'echo "$(cat a)"',
+    'echo "---" *.txt "---"',
+    'echo "---" {one,two} "---"',
+    'printf "=== %d ===" 42',
+    'printf "=== title ===" 2>/dev/null',
+    'echo "=== TITLE ===" | head',
+    String.raw`printf '%s\n' "$USER"`,
+    "echo done",
+  ]) {
+    const steps = acpExecutionSteps(print + "\ncat notes.txt");
+    assert.deepEqual(
+      steps.map((v) => v.verb),
+      ["Ran", "Read"],
+      print,
+    );
+    assert.equal(steps[0].code, print);
+  }
+  assert.deepEqual(
+    acpExecutionSteps('echo "=== A ==="; echo "=== B ==="').map((v) => v.verb),
+    ["Ran", "Ran"],
+  );
+  assert.deepEqual(acpExecutionSteps("cat a |\nhead")[0].reads, [{ path: "a" }]);
+  assert.deepEqual(acpExecutionSteps("cat a \\\n b")[0].reads, [{ path: "a" }, { path: "b" }]);
+  for (const script of [
+    'echo "=== A ==="',
+    "if true; then\ncat a\nfi",
+    "cat <<EOF\ncat a\nEOF",
+    "echo 'one\ncat a\ntwo'",
+    "cat 'unfinished\ncat b",
+    'cat "$(make-path)"',
+    "cat a > copy",
+    "cat a | tee copy",
+    "cat a || touch missing",
+    "cat {a,$(make-path)}.go",
+    "cat a 2> errors.log",
+    "cat a & cat b",
+  ]) {
+    const steps = acpExecutionSteps(script);
+    assert.deepEqual(
+      steps.map((v) => [v.verb, v.code]),
+      [["Ran", script]],
+    );
+  }
 });
 
 test("projectAcpToEntries classifies piped inspection commands, fs calls, and builtin tools for Codex hierarchy and suppresses unmatched JSON tails", async () => {
@@ -1489,4 +1738,42 @@ test("projectAcpTranscript projects native mekugiItems through stream itemToEntr
   assert.ok(errEntry);
   assert.equal(errEntry.kind, "error");
   assert.equal(errEntry.values?.[0]?.label, "exec script failed");
+});
+
+test("projects String.raw template variables inside Promise.allSettled exec_command without Run JavaScript fallback", () => {
+  const events = [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "tc_raw_1",
+      title: "Mekugi Devbox: exec",
+      kind: "execute",
+      status: "completed",
+      rawInput: {
+        ServerName: "Mekugi Devbox",
+        ToolName: "exec",
+        Arguments: {
+          code: [
+            "const readCmd = String.raw`ls -la /mnt/imgpack`;",
+            "const statsCmd = String.raw`find /mnt/imgpack -maxdepth 2`;",
+            "const [rRes, sRes] = await Promise.allSettled([",
+            "  tools.exec_command({ cmd: readCmd, yield_time_ms: 10000 }),",
+            "  tools.exec_command({ cmd: statsCmd, yield_time_ms: 15000 }),",
+            "]);",
+            "text(rRes.status === 'fulfilled' ? rRes.value : rRes.reason);",
+          ].join("\n"),
+        },
+      },
+      rawOutput: { text: "Wall time: 0.05 seconds\nScript completed\nOutput:\nok" },
+    },
+  ];
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Check imgpack");
+  for (const ev of events) state = applyAcpSessionUpdate(state, ev);
+  const entries = projectAcpToEntries(state);
+  const json = JSON.stringify(entries);
+  assert.ok(!json.includes("Run JavaScript"), "must not fall back to Run JavaScript: " + json);
+  assert.ok(
+    json.includes("/mnt/imgpack"),
+    "must project the resolved String.raw shell commands: " + json,
+  );
 });

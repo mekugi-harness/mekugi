@@ -40,7 +40,7 @@
     subtitle?: string;
     machine?: string;
     icon?: IconName;
-    backend?: "mekugi" | "agy" | "acp";
+    backend?: "mekugi" | "agy" | "gemini" | "acp";
     tone?: "running" | "alert" | "none";
     waiting?: number;
     current?: boolean;
@@ -103,6 +103,7 @@
       }
       if (acp.isOpen(machine.id)) {
         for (const row of acp.forMachine(machine.id)?.rows ?? []) {
+          if (hub.isArchived(machine.id, row.stateId)) continue;
           const s = row.thread;
           const title = threadName(s);
           const workspace = s.workspace ? basename(s.workspace) : undefined;

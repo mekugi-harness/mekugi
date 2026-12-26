@@ -1,6 +1,12 @@
-import { parse as parseJs, type AnyNode } from "acorn";
-import { walk } from "estree-walker";
-import { parse as parseShell, quote as quoteShell, type ParseEntry } from "shell-quote";
+import { parse as parseJs, type AnyNode as AstNode, type Program } from "acorn";
+import { walk, type Node as WalkNode } from "estree-walker";
+import {
+  parse as parseBash,
+  type Command,
+  type CommandArgument,
+  type Redirection,
+  type WordPart,
+} from "unbash";
 import { commandTail, parseCommandLineRange } from "./command";
 import type { Read, Value } from "./protocol";
 
@@ -26,6 +32,7 @@ export interface AcpCodeModeOutputParsed {
 export interface AcpCodeModeCell {
   mode: "exec" | "wait";
   code?: string;
+  analysis?: AnalyzedScript;
   cellId?: string;
   workdir?: string;
   box?: string;
@@ -231,7 +238,7 @@ function shouldShowInlineTail(
 }
 
 type ExtractedAction =
-  | { index: number; kind: "command"; cmd: string; workdir?: string }
+  | { index: number; kind: "command"; cmd: string | string[]; workdir?: string }
   | {
       index: number;
       kind: "fs";
@@ -247,11 +254,9 @@ interface AnalyzedScript {
   hasTextSummary: boolean;
 }
 
-type AstNode = AnyNode & { start?: number; end?: number };
-
 function unwrapChain(node: AstNode | null | undefined): AstNode | undefined {
   if (!node) return undefined;
-  return node.type === "ChainExpression" ? (node.expression as AstNode) : node;
+  return node.type === "ChainExpression" ? node.expression : node;
 }
 
 function memberKey(node: AstNode): string | undefined {
@@ -279,8 +284,8 @@ function propertyKey(prop: AstNode): string | undefined {
 function objectProperty(obj: AstNode, name: string): AstNode | undefined {
   if (obj.type !== "ObjectExpression") return undefined;
   for (const prop of obj.properties) {
-    if (prop.type === "Property" && propertyKey(prop as AstNode) === name) {
-      return prop.value as AstNode;
+    if (prop.type === "Property" && propertyKey(prop) === name) {
+      return prop.value;
     }
   }
   return undefined;
@@ -304,21 +309,49 @@ function evalStaticString(
   if (node.type === "Identifier") {
     return bindings.get(node.name);
   }
-  if (node.type === "TemplateLiteral") {
+  const raw = node.type === "TaggedTemplateExpression" && isMemberCall(node.tag, "String", "raw");
+  const template = raw ? node.quasi : node;
+  if (template?.type === "TemplateLiteral") {
     let out = "";
-    for (let i = 0; i < node.quasis.length; i++) {
-      out += node.quasis[i].value.cooked ?? node.quasis[i].value.raw;
-      if (i < node.expressions.length) {
-        const part = evalStaticString(node.expressions[i] as AstNode, bindings);
+    for (let i = 0; i < template.quasis.length; i++) {
+      const { value } = template.quasis[i];
+      out += raw ? value.raw : (value.cooked ?? value.raw);
+      if (i < template.expressions.length) {
+        const part = evalStaticString(template.expressions[i], bindings);
         if (part === undefined) return undefined;
         out += part;
       }
     }
     return out;
   }
+  if (node.type === "CallExpression") {
+    const callee = unwrapChain(node.callee);
+    if (
+      callee?.type === "MemberExpression" &&
+      memberKey(callee) === "join" &&
+      callee.object.type === "ArrayExpression"
+    ) {
+      const sep = node.arguments.length === 0 ? "," : evalStaticString(node.arguments[0], bindings);
+      if (sep !== undefined) {
+        const parts = callee.object.elements.map((el) => evalStaticString(el, bindings));
+        if (parts.every((part) => part !== undefined)) return parts.join(sep);
+      }
+    }
+    if (isMemberCall(callee, "JSON", "stringify") && node.arguments.length >= 1) {
+      const arg = node.arguments[0];
+      const s = evalStaticString(arg, bindings);
+      if (s !== undefined) return JSON.stringify(s);
+      if (
+        arg.type === "Literal" &&
+        (typeof arg.value === "number" || typeof arg.value === "boolean" || arg.value === null)
+      ) {
+        return JSON.stringify(arg.value);
+      }
+    }
+  }
   if (node.type === "BinaryExpression" && node.operator === "+") {
-    const left = evalStaticString(node.left as AstNode, bindings);
-    const right = evalStaticString(node.right as AstNode, bindings);
+    const left = evalStaticString(node.left, bindings);
+    const right = evalStaticString(node.right, bindings);
     if (left !== undefined && right !== undefined) return left + right;
   }
   return undefined;
@@ -326,12 +359,12 @@ function evalStaticString(
 
 function isExecWrapperFunction(fn: AstNode, paramName: string): boolean {
   let delegates = false;
-  walk(fn as never, {
+  walk(fn as WalkNode, {
     enter(node) {
-      const n = node as unknown as AstNode;
+      const n = node as AstNode;
       if (n.type !== "CallExpression") return;
-      if (!isMemberCall(n.callee as AstNode, "tools", "exec_command")) return;
-      const arg0 = n.arguments[0] as AstNode | undefined;
+      if (!isMemberCall(n.callee, "tools", "exec_command")) return;
+      const arg0 = n.arguments[0];
       if (!arg0 || arg0.type !== "ObjectExpression") return;
       const cmdVal = objectProperty(arg0, "cmd");
       if (cmdVal?.type === "Identifier" && cmdVal.name === paramName) {
@@ -342,8 +375,44 @@ function isExecWrapperFunction(fn: AstNode, paramName: string): boolean {
   return delegates;
 }
 
-function analyzeCodeModeScript(code: string): AnalyzedScript {
-  let program: AnyNode;
+// The Devbox transport prepends sandbox helpers after an optional @exec
+// pragma. Omit that declaration only from the view, never the raw tool input.
+function isDevboxPreamble(node: AstNode): boolean {
+  if (
+    node.type !== "VariableDeclaration" ||
+    node.kind !== "const" ||
+    node.declarations.length !== 1
+  )
+    return false;
+  const { id, init } = node.declarations[0];
+  if (
+    id.type !== "Identifier" ||
+    id.name !== "sbx" ||
+    init?.type !== "CallExpression" ||
+    !isMemberCall(init.callee, "Object", "freeze") ||
+    init.arguments.length !== 1
+  )
+    return false;
+  const obj = init.arguments[0];
+  return (
+    obj.type === "ObjectExpression" &&
+    obj.properties.length > 0 &&
+    obj.properties.every(
+      (prop) =>
+        prop.type === "Property" &&
+        prop.value.type === "ArrowFunctionExpression" &&
+        prop.value.body.type === "CallExpression" &&
+        isMemberCall(prop.value.body.callee, "tools", "sbx_call"),
+    )
+  );
+}
+
+export function analyzeCodeModeScript(
+  code: string | undefined,
+  title: string,
+): Pick<AcpCodeModeCell, "code" | "summary" | "analysis"> {
+  if (!code) return { code, summary: title || "exec" };
+  let program: Program;
   try {
     program = parseJs(code, {
       ecmaVersion: "latest",
@@ -352,25 +421,24 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
       allowReturnOutsideFunction: true,
     });
   } catch {
-    return {
-      actions: [],
-      hasDynamicExec: false,
-      hasFigureHelp: false,
-      hasFigureCall: false,
-      hasTextSummary: false,
-    };
+    return { code, summary: code.trim().split("\n", 1)[0] || title || "exec" };
   }
+  const first = program.body[0];
+  const preamble = first && isDevboxPreamble(first) ? program.body.shift() : undefined;
+  const body = program.body[0];
+  const summary = (body ? code.slice(body.start).split("\n", 1)[0].trim() : "") || title || "exec";
+  if (preamble) code = code.slice(0, preamble.start) + code.slice(preamble.end).trimStart();
 
   const bindings = new Map<string, string>();
   const wrapperNames = new Set<string>();
   const wrapperNodes = new Set<AstNode>();
 
   // Pass 1: collect top-level static string bindings and exec_command helper wrappers.
-  walk(program as never, {
+  walk(program as WalkNode, {
     enter(node) {
-      const n = node as unknown as AstNode;
+      const n = node as AstNode;
       if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) {
-        const init = n.init as AstNode;
+        const init = n.init;
         const val = evalStaticString(init, bindings);
         if (val !== undefined && !bindings.has(n.id.name)) {
           bindings.set(n.id.name, val);
@@ -405,18 +473,18 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
   let hasTextSummary = false;
 
   // Pass 2: walk CallExpressions in AST source order (skipping wrapper bodies).
-  walk(program as never, {
+  walk(program as WalkNode, {
     enter(node) {
-      const n = node as unknown as AstNode;
+      const n = node as AstNode;
       if (wrapperNodes.has(n)) {
         this.skip();
         return;
       }
       if (n.type !== "CallExpression") return;
 
-      const callee = unwrapChain(n.callee as AstNode);
+      const callee = unwrapChain(n.callee);
       if (!callee) return;
-      const index = n.start ?? actions.length;
+      const index = n.start;
 
       if (isMemberCall(callee, "figure", "help")) {
         hasFigureHelp = true;
@@ -432,7 +500,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
       }
 
       if (isMemberCall(callee, "tools", "exec_command")) {
-        const arg0 = n.arguments[0] as AstNode | undefined;
+        const arg0 = n.arguments[0];
         if (arg0?.type === "ObjectExpression") {
           const workdir = evalStaticString(objectProperty(arg0, "workdir"), bindings);
           const cmdProp = objectProperty(arg0, "cmd");
@@ -443,18 +511,9 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
           }
           const argvProp = objectProperty(arg0, "argv");
           if (argvProp?.type === "ArrayExpression") {
-            const parts: string[] = [];
-            let ok = true;
-            for (const el of argvProp.elements) {
-              const s = evalStaticString(el as AstNode | null, bindings);
-              if (s === undefined) {
-                ok = false;
-                break;
-              }
-              parts.push(s);
-            }
-            if (ok && parts.length) {
-              actions.push({ index, kind: "command", cmd: quoteShell(parts), workdir });
+            const parts = argvProp.elements.map((el) => evalStaticString(el, bindings));
+            if (parts.length && parts.every((part) => part !== undefined)) {
+              actions.push({ index, kind: "command", cmd: parts, workdir });
               return;
             }
           }
@@ -464,7 +523,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
       }
 
       if (callee.type === "Identifier" && wrapperNames.has(callee.name)) {
-        const arg0 = n.arguments[0] as AstNode | undefined;
+        const arg0 = n.arguments[0];
         const cmd = evalStaticString(arg0, bindings);
         if (cmd !== undefined) {
           actions.push({ index, kind: "command", cmd });
@@ -477,7 +536,7 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
       // Extract native `fs.*` and `utils.*` file operations so mixed JS cells show
       // their actual file reads/edits instead of hiding them behind shell calls.
       if (isMemberCall(callee, "fs", "readFile")) {
-        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        const path = evalStaticString(n.arguments[0], bindings);
         if (path) actions.push({ index, kind: "fs", verb: "Read", path });
         return;
       }
@@ -486,23 +545,23 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
         isMemberCall(callee, "utils", "replaceFile") ||
         isMemberCall(callee, "utils", "updateJson")
       ) {
-        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        const path = evalStaticString(n.arguments[0], bindings);
         if (path) actions.push({ index, kind: "fs", verb: "Edit", path });
         return;
       }
       if (isMemberCall(callee, "fs", "copyFile")) {
-        const dest = evalStaticString(n.arguments[1] as AstNode | undefined, bindings);
+        const dest = evalStaticString(n.arguments[1], bindings);
         if (dest) actions.push({ index, kind: "fs", verb: "Edit", path: dest });
         return;
       }
       if (isMemberCall(callee, "fs", "rm")) {
-        const path = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
+        const path = evalStaticString(n.arguments[0], bindings);
         if (path) actions.push({ index, kind: "fs", verb: "Delete", path });
         return;
       }
       if (isMemberCall(callee, "fs", "rename")) {
-        const oldPath = evalStaticString(n.arguments[0] as AstNode | undefined, bindings);
-        const newPath = evalStaticString(n.arguments[1] as AstNode | undefined, bindings);
+        const oldPath = evalStaticString(n.arguments[0], bindings);
+        const newPath = evalStaticString(n.arguments[1], bindings);
         if (oldPath && newPath) {
           actions.push({ index, kind: "fs", verb: "Move", path: `${oldPath} => ${newPath}` });
         }
@@ -511,17 +570,19 @@ function analyzeCodeModeScript(code: string): AnalyzedScript {
   });
 
   actions.sort((a, b) => a.index - b.index);
-  return { actions, hasDynamicExec, hasFigureHelp, hasFigureCall, hasTextSummary };
+  return {
+    code,
+    summary,
+    analysis: { actions, hasDynamicExec, hasFigureHelp, hasFigureCall, hasTextSummary },
+  };
 }
 
-export interface ParsedShellSegment {
+interface ShellStep {
   display: string;
-  primaryTokens: string[];
-  hasWriteOrComplexOp: boolean;
+  argv?: string[];
+  standalone?: boolean;
 }
 
-const SHELL_CONTROL_WORDS = new Set(["for", "while", "until", "if", "case", "select", "function"]);
-const WRITE_REDIRECT_OPS = new Set([">", ">>", ">|", "<>", "<", "<&"]);
 const READ_ONLY_PIPE_FILTERS = new Set([
   "head",
   "tail",
@@ -539,180 +600,162 @@ const READ_ONLY_PIPE_FILTERS = new Set([
   "nl",
 ]);
 
-function formatShellEntry(entry: ParseEntry): string | undefined {
-  if (typeof entry === "string") {
-    return /[\s"'`\\$|&;<>()[\]*?~#]/.test(entry) ? quoteShell([entry]) : entry;
-  }
-  if ("op" in entry) {
-    if (entry.op === "glob") return entry.pattern;
-    return entry.op;
-  }
-  return undefined;
+function literalPart(part: WordPart): boolean {
+  return (
+    part.type === "Literal" ||
+    part.type === "SingleQuoted" ||
+    part.type === "AnsiCQuoted" ||
+    (part.type === "DoubleQuoted" && part.parts.every((child) => child.type === "Literal"))
+  );
 }
 
-function isVisualEchoSeparator(tokens: readonly string[]): boolean {
-  if (tokens[0] !== "echo" && tokens[0] !== "printf") return false;
-  if (tokens.length < 2) return true;
-  const body = tokens.slice(1).join(" ").trim();
-  return /^[-=─━*#\s]+(?:[A-Za-z0-9 _:/-]+[-=─━*#\s]+)?$/.test(body) && body.includes("--");
+function literalWord(arg: CommandArgument): boolean {
+  return arg.type === "Word" && (!arg.parts || arg.parts.every(literalPart));
 }
 
-// Strip benign stderr redirects (e.g. `2>/dev/null`, `2>&1`) and check whether
-// any remaining redirect writes to a real file.
-function stripBenignRedirects(entries: readonly ParseEntry[]): {
-  tokens: string[];
-  hasWriteOrComplexOp: boolean;
-} {
-  const tokens: string[] = [];
-  let hasWriteOrComplexOp = false;
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (typeof entry === "object" && "comment" in entry) continue;
-
-    // Detect `2>/dev/null` or `2>&1` (shell-quote parses `2`, {op: ">"}, `/dev/null`
-    // or `2`, {op: ">&"}, `1`).
-    const nextEntry = entries[i + 1];
-    if (entry === "2" && typeof nextEntry === "object" && nextEntry && "op" in nextEntry) {
-      const op = nextEntry.op;
-      const target = entries[i + 2];
-      if ((op === ">&" && target === "1") || (op === ">" && target === "/dev/null")) {
-        i += 2;
-        continue;
-      }
-      if (op === ">" && target === "&" && entries[i + 3] === "1") {
-        i += 3;
-        continue;
-      }
-    }
-
-    if (typeof entry === "string") {
-      tokens.push(entry);
-    } else if ("op" in entry) {
-      if (entry.op === "glob") {
-        tokens.push(entry.pattern);
-      } else if (
-        WRITE_REDIRECT_OPS.has(entry.op) ||
-        entry.op === ">&" ||
-        entry.op === "&" ||
-        entry.op === "(" ||
-        entry.op === ")"
-      ) {
-        hasWriteOrComplexOp = true;
-      }
-    }
-  }
-
-  return { tokens, hasWriteOrComplexOp };
+function quietStderr(r: Redirection): boolean {
+  return (
+    r.type === "Redirect" &&
+    r.descriptor?.type === "FileDescriptor" &&
+    r.descriptor.value === 2 &&
+    !!r.target &&
+    literalWord(r.target) &&
+    ((r.operator === ">" && r.target.value === "/dev/null") ||
+      (r.operator === ">&" && r.target.value === "1"))
+  );
 }
 
-export function parseShellSegments(cmd: string): ParsedShellSegment[] {
-  const trimmed = cmd.trim();
-  if (!trimmed) return [];
+// Patterns can describe read targets, but never prove a print is decorative.
+function displayPart(part: WordPart): boolean {
+  return (
+    literalPart(part) ||
+    ((part.type === "Glob" || part.type === "BraceExpansion") &&
+      (!part.parts || part.parts.every(literalPart)))
+  );
+}
 
-  const entries = parseShell(trimmed, (name) => `$${name}`);
-
-  // Keep multiline scripts or control-flow blocks intact as a single Ran segment.
-  const hasControlWord = entries.some((e) => typeof e === "string" && SHELL_CONTROL_WORDS.has(e));
-  if (trimmed.includes("\n") || hasControlWord) {
-    return [{ display: trimmed, primaryTokens: [], hasWriteOrComplexOp: true }];
+function displayArgv(command: Command): string[] | undefined {
+  const { name, prefix, redirects } = command;
+  if (!name || !literalWord(name) || prefix.length || !redirects.every(quietStderr)) return;
+  const argv = [name.value];
+  for (const arg of command.args) {
+    if (arg.type !== "Word" || (arg.parts && !arg.parts.every(displayPart))) return;
+    argv.push(arg.value);
   }
+  return argv;
+}
 
-  const groups: ParseEntry[][] = [];
-  let current: ParseEntry[] = [];
-  let parenDepth = 0;
+// Only top-level commands are activity steps. Never walk into substitutions,
+// heredocs, loops or branches and present their contents as separate actions.
+function shellSteps(script: string): ShellStep[] | undefined {
+  const ast = parseBash(script);
+  if (ast.errors?.length) return;
 
-  for (const entry of entries) {
-    if (typeof entry === "object" && "comment" in entry) continue;
-    if (typeof entry === "object" && "op" in entry) {
-      if (entry.op === "(") {
-        parenDepth++;
-        current.push(entry);
-        continue;
-      }
-      if (entry.op === ")" && parenDepth > 0) {
-        parenDepth--;
-        current.push(entry);
-        continue;
-      }
-      if (parenDepth === 0 && (entry.op === "&&" || entry.op === ";")) {
-        if (current.length) {
-          groups.push(current);
-          current = [];
-        }
-        continue;
-      }
-    }
-    current.push(entry);
-  }
-  if (current.length) groups.push(current);
-
-  const parsed = groups.map((group) => {
-    const displayParts: string[] = [];
-    for (const entry of group) {
-      const formatted = formatShellEntry(entry);
-      if (formatted) displayParts.push(formatted);
-    }
-
-    // Drop trailing `|| echo ...` or `|| true` fallback when classifying primary stage,
-    // unless the fallback itself performs redirects or writes.
-    const orIdx = group.findIndex((e) => typeof e === "object" && "op" in e && e.op === "||");
-    let mainGroup = group;
-    let complexOr = false;
-    if (orIdx >= 0) {
-      const fallback = group.slice(orIdx + 1);
-      const fbFirst = typeof fallback[0] === "string" ? fallback[0] : "";
-      const fbRedirects = stripBenignRedirects(fallback);
+  const steps: ShellStep[] = [];
+  for (const { command, background } of ast.commands) {
+    if (background) return;
+    const list = command.type === "AndOr" ? command.commands : [command];
+    for (const [i, node] of list.entries()) {
+      const stages = node.type === "Pipeline" ? node.commands : [node];
+      // HereDoc bodies extend beyond the AST command's source range.
       if (
-        !fbRedirects.hasWriteOrComplexOp &&
-        (fbFirst === "echo" || fbFirst === "printf" || fbFirst === "true" || fbFirst === ":")
-      ) {
-        mainGroup = group.slice(0, orIdx);
-      } else {
-        complexOr = true;
+        !stages.every(
+          (c): c is Command =>
+            c.type === "Command" && !c.redirects.some((r) => r.type === "HereDoc"),
+        )
+      )
+        return;
+      const [primary, ...filters] = stages.map(displayArgv);
+      const standalone =
+        node.type === "Command" && !node.redirects.length && node.args.every(literalWord);
+      if (command.type === "AndOr" && command.operators[i - 1] === "||") {
+        if (!standalone || primary?.length !== 1 || !["true", ":"].includes(primary[0])) return;
+        continue;
       }
+      const transparent =
+        node.type !== "Pipeline" ||
+        (!node.prefixes.length &&
+          node.operators.every((op) => op === "|") &&
+          filters.every((args) => args && READ_ONLY_PIPE_FILTERS.has(args[0].split("/").at(-1)!)));
+      steps.push({
+        display: script.slice(node.pos, node.end),
+        argv: transparent ? primary : undefined,
+        standalone,
+      });
     }
-
-    // Split pipeline stages at `|`.
-    const stages: ParseEntry[][] = [];
-    let stage: ParseEntry[] = [];
-    for (const entry of mainGroup) {
-      if (typeof entry === "object" && "op" in entry && entry.op === "|") {
-        stages.push(stage);
-        stage = [];
-      } else {
-        stage.push(entry);
-      }
-    }
-    if (stage.length) stages.push(stage);
-
-    const primary = stripBenignRedirects(stages[0] ?? []);
-    let hasWriteOrComplexOp = primary.hasWriteOrComplexOp || complexOr;
-    for (let s = 1; s < stages.length; s++) {
-      const pipeStage = stripBenignRedirects(stages[s]);
-      const stageBin = pipeStage.tokens[0]?.split("/").at(-1) ?? "";
-      if (pipeStage.hasWriteOrComplexOp || !READ_ONLY_PIPE_FILTERS.has(stageBin)) {
-        hasWriteOrComplexOp = true;
-        break;
-      }
-    }
-
-    return {
-      display: groups.length === 1 ? trimmed : displayParts.join(" "),
-      primaryTokens: primary.tokens,
-      hasWriteOrComplexOp,
-    };
-  });
-
-  // Drop pure delimiter `echo ---` rows when accompanied by real commands so
-  // consecutive inspection commands group cleanly like Codex.
-  if (parsed.length > 1) {
-    const filtered = parsed.filter(
-      (seg) => seg.hasWriteOrComplexOp || !isVisualEchoSeparator(seg.primaryTokens),
-    );
-    if (filtered.length) return filtered;
   }
-  return parsed;
+  return steps;
+}
+
+function headingTitle(words: string[]): boolean {
+  return /^[A-Z]/.test(words[0]) && words.every((word) => /^[A-Za-z][A-Za-z/-]*$/.test(word));
+}
+
+// Match the native command_display heading policy on literal argv only.
+// No shell syntax is inferred from rendered command text.
+function decorativePrint({ argv, standalone }: ShellStep, next?: ShellStep): boolean {
+  if (!standalone || !argv) return false;
+  const bin = argv[0].split("/").at(-1);
+  const args = argv.slice(1);
+  let text: string;
+  if (bin === "echo") {
+    let i = 0;
+    while (/^-[enE]+$/.test(args[i])) i++;
+    if (args[i] === "--") i++;
+    text = args.slice(i).join(" ");
+  } else if (bin === "printf" && args.length === 1 && !args[0].includes("%")) {
+    text = args[0];
+  } else if (
+    bin === "printf" &&
+    args.length === 2 &&
+    (args[0] === "%s\\n" || args[0] === "\\n%s\\n")
+  ) {
+    text = args[1];
+  } else return false;
+
+  const label = text.replaceAll("\\n", "\n").trim();
+  if (!label || label.includes("\n") || label.includes("\r") || label.includes("\\")) return false;
+  if (["---", "===", "###"].some((s) => label.startsWith(s) && label.endsWith(s))) return true;
+  if (label.length > 1 && label.endsWith(":")) return true;
+  if (bin === "printf" && (args.length !== 1 || !text.endsWith("\\n"))) return false;
+
+  const words = label.split(" ");
+  for (const suffix of [" checks passed.", " evidence remains available."]) {
+    if (label.endsWith(suffix) && headingTitle(label.slice(0, -suffix.length).split(" ")))
+      return true;
+  }
+  if (
+    text.startsWith("\\n") &&
+    text.endsWith("\\n") &&
+    (words.length === 1 ? /^[A-Z][A-Z/-]+$/.test(label) : headingTitle(words))
+  )
+    return true;
+  const following = next?.argv?.[0].split("/").at(-1);
+  return (
+    !!following &&
+    !["echo", "printf", "mrun"].includes(following) &&
+    words.length > 1 &&
+    /[A-Za-z]/.test(label) &&
+    words.every((word) => /^[A-Za-z0-9][A-Za-z0-9/-]*$/.test(word))
+  );
+}
+
+export function classifyShellCommand(
+  cmd: string | string[],
+  running: boolean,
+  workdir?: string,
+): Value[] {
+  // exec_command's argv form is already tokenized. Never reinterpret arguments as shell syntax.
+  if (Array.isArray(cmd))
+    return [classifyShellSegment({ display: cmd.join(" "), argv: cmd }, running, workdir)];
+  const script = cmd.trim();
+  if (!script) return [];
+  const steps = shellSteps(script);
+  if (!steps?.length) return [classifyShellSegment({ display: script }, running, workdir)];
+  const visible = steps.filter((step, i) => !decorativePrint(step, steps[i + 1]));
+  return (visible.length ? visible : steps).map((step) =>
+    classifyShellSegment(step, running, workdir),
+  );
 }
 
 function skillNameFromPath(path: string): string | undefined {
@@ -838,15 +881,13 @@ const FD_VALUED_FLAGS = new Set([
   "--changed-before",
 ]);
 
-export function classifyShellSegment(
-  segment: ParsedShellSegment,
+function classifyShellSegment(
+  { display, argv: tokens }: ShellStep,
   running: boolean,
   workdir?: string,
 ): Value {
-  const { display, primaryTokens: tokens, hasWriteOrComplexOp } = segment;
-  const bin = tokens[0]?.split("/").at(-1) ?? "";
-
-  if (!hasWriteOrComplexOp) {
+  if (tokens) {
+    const bin = tokens[0].split("/").at(-1) ?? "";
     if (bin === "skills-mgr") {
       const sub = tokens[1];
       const target = tokens[2];
@@ -908,7 +949,11 @@ export function classifyShellSegment(
           options = false;
           continue;
         }
-        if (options && (tok === "-n" || tok === "-c" || tok === "--lines")) {
+        if (
+          options &&
+          (bin === "head" || bin === "tail") &&
+          ["-n", "-c", "--lines", "--bytes"].includes(tok)
+        ) {
           i++;
           continue;
         }
@@ -1220,16 +1265,6 @@ export function classifyShellSegment(
     ) {
       return { kind: "op", verb: "Inspect", code: display, lang: "bash", workdir, running };
     }
-  } else if (bin === "git") {
-    let subIdx = 1;
-    while (subIdx < tokens.length && tokens[subIdx].startsWith("-")) {
-      if (tokens[subIdx] === "-C" || tokens[subIdx] === "-c") subIdx += 2;
-      else subIdx += 1;
-    }
-    const sub = tokens[subIdx] ?? "";
-    if (["status", "log", "diff", "show", "rev-parse", "branch"].includes(sub)) {
-      return { kind: "op", verb: "Inspect", code: display, lang: "bash", workdir, running };
-    }
   }
 
   return {
@@ -1336,16 +1371,13 @@ function computeCodeModeValues(
     };
   }
 
-  const code = cell.code ?? "";
-  const { actions, hasDynamicExec, hasFigureHelp, hasFigureCall, hasTextSummary } = code
-    ? analyzeCodeModeScript(code)
-    : {
-        actions: [],
-        hasDynamicExec: false,
-        hasFigureHelp: false,
-        hasFigureCall: false,
-        hasTextSummary: false,
-      };
+  const {
+    actions = [],
+    hasDynamicExec,
+    hasFigureHelp,
+    hasFigureCall,
+    hasTextSummary = false,
+  } = cell.analysis ?? {};
 
   // Pure figure.help() capability check matches Codex's "Checked visualization capabilities".
   if (hasFigureHelp && !actions.length && !hasDynamicExec && !hasFigureCall && !diffs.length) {
@@ -1431,9 +1463,12 @@ function computeCodeModeValues(
       }
     } else {
       lastEdit = undefined;
-      const wd = action.workdir ?? cell.workdir;
-      for (const seg of parseShellSegments(action.cmd)) {
-        opValues.push(classifyShellSegment(seg, running, wd));
+      for (const value of classifyShellCommand(
+        action.cmd,
+        running,
+        action.workdir ?? cell.workdir,
+      )) {
+        opValues.push(value);
       }
     }
   }
@@ -1492,6 +1527,26 @@ function computeCodeModeValues(
       ...tailFields,
     });
     return { entryKind: "tool", values: stepValues };
+  }
+
+  if (!cell.code?.trim()) {
+    const tailFields = shouldShowInlineTail(formattedTail, false) ? formattedTail : {};
+    return {
+      entryKind: "tool",
+      values: [
+        {
+          kind: "op",
+          verb: running ? "Running" : "Ran",
+          label: cell.box ? `Mekugi Devbox · ${cell.box}` : "Mekugi Devbox",
+          workdir: cell.workdir,
+          duration: cell.durationMs,
+          running,
+          failed,
+          exitCode: running || failed ? undefined : 0,
+          ...tailFields,
+        },
+      ],
+    };
   }
 
   // Fallback for pure JavaScript cells (e.g. figure(), dynamic scripts).

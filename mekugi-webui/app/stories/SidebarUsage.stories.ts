@@ -191,3 +191,49 @@ export const UnsupportedProvider: Story = {
     await expect(canvas.queryByLabelText("Usage limits")).not.toBeInTheDocument();
   },
 };
+
+export const GeminiMultiAccount: Story = {
+  args: {
+    usage: {
+      providers: [
+        {
+          id: "codex",
+          label: "Codex",
+          kind: "codex",
+          windows: [
+            { label: "5h", usedPercent: 18, resetsAt: nowSec + 1 * 3600 + 32 * 60 },
+            { label: "Weekly", usedPercent: 41, resetsAt: nowSec + 3 * 86400 + 6 * 3600 },
+          ],
+        },
+        {
+          id: "gemini:dev-example-com",
+          label: "dev@example.com",
+          kind: "gemini",
+          windows: [
+            { label: "5h", usedPercent: 15, resetsAt: nowSec + 2 * 3600 + 5 * 60 },
+            { label: "Weekly", usedPercent: 25, resetsAt: nowSec + 5 * 86400 },
+          ],
+        },
+        {
+          id: "gemini:backup-example-com",
+          label: "backup@example.com",
+          kind: "gemini",
+          windows: [
+            { label: "5h", usedPercent: 84, resetsAt: nowSec + 45 * 60 },
+            { label: "Weekly", usedPercent: 50, resetsAt: nowSec + 5 * 86400 },
+          ],
+        },
+      ],
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByLabelText("Usage limits")).toBeVisible();
+    await expect(canvas.getByText("dev@example.com")).toBeVisible();
+    await expect(canvas.getByText("backup@example.com")).toBeVisible();
+    await expect(canvas.getByText("85%")).toBeVisible();
+    await expect(canvas.getByText("16%")).toBeVisible();
+    await expect(
+      document.body.querySelectorAll('svg[data-brand="gemini"]').length,
+    ).toBeGreaterThanOrEqual(2);
+  },
+};

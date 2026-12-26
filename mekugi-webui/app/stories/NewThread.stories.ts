@@ -207,3 +207,27 @@ export const LiveMarkdownEditing: Story = {
     await expect(field.querySelectorAll("ul > li")[1]).toHaveTextContent("Second");
   },
 };
+
+export const GeminiProvider: Story = {
+  tags: ["webui-only"],
+  args: { geminiProvider: true },
+  async play({ canvas, userEvent }) {
+    await expect(canvas.getByTitle("Execution machine")).toBeVisible();
+    const trigger = await canvas.findByRole("button", { name: /Model settings: Atlas/ });
+    await userEvent.click(trigger);
+    const body = trigger.ownerDocument.body;
+    const dialog = within(await within(body).findByRole("dialog", { name: "Model settings" }));
+    const geminiTab = dialog.getByRole("tab", { name: "Gemini" });
+    await expect(geminiTab.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
+    await expect(geminiTab.querySelector("img")).toBeNull();
+    await userEvent.click(geminiTab);
+    await expect(await dialog.findByText("Gemini 3 Pro")).toBeVisible();
+    const geminiTrigger = await canvas.findByRole("button", {
+      name: /Model settings: Gemini 3 Pro/,
+    });
+    await expect(geminiTrigger.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
+    await expect(geminiTrigger.querySelector("img")).toBeNull();
+    await expect(canvas.getByRole("button", { name: "Dictate" })).toBeVisible();
+    await expect(canvas.queryByTitle("Execution machine")).toBeNull();
+  },
+};

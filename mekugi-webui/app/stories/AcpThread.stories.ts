@@ -6,6 +6,7 @@ import {
   applyAcpSessionUpdate,
   createAcpProjectionState,
   finalizeAcpStreaming,
+  snapshotItemsToProjectedItems,
 } from "../src/lib/acp-projection";
 import AcpThreadFixture from "./AcpThreadFixture.svelte";
 
@@ -207,6 +208,83 @@ export const IdleWithCodeModeAndFigure: Story = {
   },
 };
 
+export const GeminiReopenedDevboxAndFigure: Story = {
+  tags: ["webui-only"],
+  args: {
+    agentId: "gemini",
+    sessionId: "c_gemini_steps",
+    fixture: {
+      agentKind: "gemini",
+      agentLabel: "Gemini",
+      title: "Bridge latency",
+      cwd: "/home/yusing/projects/mekugi",
+      activeTurn: false,
+      projection: {
+        ...createAcpProjectionState(),
+        items: snapshotItemsToProjectedItems([
+          { kind: "user", id: "prompt", text: "Check the bridge and chart the latency." },
+          {
+            kind: "tool",
+            id: "inspect",
+            title: "Mekugi Devbox: exec",
+            toolKind: "execute",
+            status: "completed",
+            rawInput: {
+              ServerName: "Mekugi Devbox",
+              ToolName: "exec",
+              Arguments: {
+                code: [
+                  "const cmd = String.raw`echo '=== figures.go ==='",
+                  "cat internal/acpbridge/figures.go",
+                  "printf '\\n=== provider.ts ===\\n'",
+                  "head -n 80 internal/acpbridge/gemini/provider.ts",
+                  "echo '=== key symbols ==='",
+                  'rg -n "^func |^type " internal/acpbridge/runtime.go`;',
+                  "text(await tools.exec_command({ cmd }));",
+                ].join("\n"),
+              },
+            },
+            rawOutput: {
+              text: "Wall time: 0.032 seconds\nScript completed\nOutput:\n=== figures.go ===\npackage acpbridge",
+            },
+          },
+          {
+            kind: "tool",
+            id: "test",
+            title: "Mekugi Devbox: exec",
+            toolKind: "execute",
+            status: "completed",
+            rawInput: {
+              ServerName: "Mekugi Devbox",
+              ToolName: "exec",
+              Arguments: {
+                code: "text(await tools.exec_command({ cmd: 'go test ./internal/acpbridge' }));",
+              },
+            },
+            rawOutput: { text: "Wall time: 0.145 seconds\nScript completed\nOutput:\nok" },
+          },
+          {
+            kind: "assistant",
+            id: "reply",
+            text: "[Figure: Bridge (ACP)](https://www.google.com/search?q=mekugi:figure/acp_lat_01)\n\nThe exec cell took 85 ms.",
+          },
+        ]),
+      },
+      figures: { acp_lat_01: { status: "ready", raw: sampleFigureJson } },
+    },
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    const inspection = canvas.getByText(/2 read steps · 1 search step/);
+    await userEvent.click(inspection);
+    await expect(canvasElement).toHaveTextContent("figures.go");
+    await expect(canvasElement).toHaveTextContent("provider.ts");
+    await expect(canvasElement).not.toHaveTextContent("=== figures.go ===");
+    await expect(canvasElement).toHaveTextContent("go test ./internal/acpbridge");
+    await expect(canvas.getByText("ACP Bridge Latency by Operation")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Dictate" })).toBeVisible();
+  },
+};
+
 export const ActiveWithPendingPermission: Story = {
   args: {
     sessionId: "sess-agy-02",
@@ -227,5 +305,115 @@ export const ActiveWithPendingPermission: Story = {
     await expect(canvas.getByRole("button", { name: "Allow always" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Reject" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Interrupt turn" })).toBeVisible();
+  },
+};
+
+function buildGeminiLiveProjection() {
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(
+    state,
+    "Run the integration suite on arch-dev and check subagent status.",
+  );
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "agent_thought_chunk",
+    content: {
+      type: "text",
+      text: "Running the Go test suite via Mekugi Devbox Code Mode while a subagent audits Storybook coverage.",
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "gem-exec-1",
+    title: "MCP Tool exec",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: {
+      ServerName: "mekugi-mcp",
+      ToolName: "exec",
+      Arguments: {
+        box: "arch-dev",
+        code: "text(await tools.exec_command({ cmd: 'go test -race ./internal/acpbridge/...' }));",
+      },
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "gem-sub-1",
+    title: "MCP Tool invoke_subagent",
+    kind: "other",
+    status: "in_progress",
+    rawInput: {
+      ServerName: "mekugi-mcp",
+      ToolName: "invoke_subagent",
+      Arguments: {
+        role: "Storybook Auditor",
+        description: "Verify Gemini icons across all Storybook stories",
+      },
+    },
+  });
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "config_option_update",
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "2",
+        options: [
+          { value: "1", name: "Gemini 3 Flash" },
+          { value: "2", name: "Gemini 3 Pro" },
+        ],
+      },
+    ],
+  });
+  return state;
+}
+
+export const GeminiLiveTurnWithQueue: Story = {
+  tags: ["webui-only"],
+  args: {
+    agentId: "gemini",
+    sessionId: "c_gemini_live_01",
+    fixture: {
+      agentLabel: "Gemini",
+      agentKind: "gemini",
+      title: "Verify Gemini ACP runtime",
+      cwd: "/home/yusing/projects/mekugi",
+      activeTurn: true,
+      activeTurnId: "acp-turn-gem-1",
+      turnStartedAt: Date.now() - 12000,
+      lastActivityAt: Date.now() - 500,
+      latestDelivery: { itemId: "acp-turn-gem-1", state: "read" },
+      projection: buildGeminiLiveProjection(),
+      processes: [
+        {
+          processId: "arch-dev:cell-42",
+          mcpSessionId: "arch-dev",
+          command: "go test -race ./internal/acpbridge/...",
+          stoppable: true,
+        },
+      ],
+      queued: [
+        {
+          id: "acp-q-1",
+          text: "Also rebuild the preview server once tests pass.",
+          images: [],
+          textAttachments: [],
+          prompt: [],
+          createdAt: Date.now() - 2000,
+        },
+      ],
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await expect(canvas.getByText("Active processes")).toBeVisible();
+    await expect(canvas.getByText("Queued (1)")).toBeVisible();
+    await expect(
+      canvas.getByText("Also rebuild the preview server once tests pass."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: /Model settings: Gemini 3 Pro/ }),
+    ).toBeVisible();
+    await expect(canvasElement.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
   },
 };

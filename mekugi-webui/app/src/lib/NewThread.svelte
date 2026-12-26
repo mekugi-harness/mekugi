@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
-  import { acp, readImageFileAsAcpDraft, type AcpDraftImage } from "./acp.svelte";
+  import {
+    acp,
+    readImageFileAsAcpDraft,
+    selectBestGeminiAccount,
+    type AcpDraftImage,
+    type AcpGeminiAccountInfo,
+  } from "./acp.svelte";
   import { acpCatalogToModels } from "./acp-catalog";
   import Attachments from "./Attachments.svelte";
   import {
@@ -76,7 +82,8 @@
   let loadingCatalog = $state(!cachedModels);
   let catalogLoaded = false;
   const acpState = $derived(acp.forMachine(machine.id));
-  const acpAgents = $derived(acpState?.readyAgents ?? []);
+  const acpAgents = $derived(acpState?.selectableAgents ?? []);
+
   let selectedBackend = $state<string>(
     untrack(() => (view.newAcp && view.acpAgent ? view.acpAgent : "mekugi")),
   );
@@ -99,7 +106,46 @@
   let acpConfigs = $state<Record<string, string>>({});
   let acpImages = $state<AcpDraftImage[]>([]);
   let acpFileInput = $state<HTMLInputElement>();
+  let selectedGeminiAccount = $state<string>("");
+  const probedGeminiAgents = new Set<string>();
   const acpSupportsImage = $derived(!!activeAcpAgent?.agentCapabilities?.promptCapabilities?.image);
+  const isGeminiWeb = $derived(activeAcpAgent?.kind === "gemini");
+
+  $effect(() => {
+    const state = acpState;
+    if (!state || state.connection !== "open") return;
+    if (activeAcpAgent?.kind === "gemini" && activeAcpAgent.ready) {
+      const key = `${machine.id}:${activeAcpAgent.id}`;
+      if (!probedGeminiAgents.has(key)) {
+        probedGeminiAgents.add(key);
+        void state.refreshAgentAuthStatus(activeAcpAgent.id);
+      }
+    }
+  });
+
+  const geminiAuthDetails = $derived(
+    activeAcpAgent?.kind === "gemini"
+      ? acpState?.agentAuthDetails.get(activeAcpAgent.id)
+      : undefined,
+  );
+  const geminiAccounts = $derived(
+    (geminiAuthDetails?.accounts ?? []).filter((acc) => acc.connected),
+  );
+  const bestGeminiAccount = $derived(selectBestGeminiAccount(geminiAccounts));
+  const activeGeminiAccountId = $derived.by(() => {
+    if (!geminiAccounts.length) return geminiAuthDetails?.defaultAccountId || undefined;
+    if (selectedGeminiAccount && geminiAccounts.some((acc) => acc.id === selectedGeminiAccount)) {
+      return selectedGeminiAccount;
+    }
+    return bestGeminiAccount?.id ?? geminiAuthDetails?.defaultAccountId ?? geminiAccounts[0]?.id;
+  });
+
+  function formatGeminiAccountUsage(acc: AcpGeminiAccountInfo): string | undefined {
+    const parts: string[] = [];
+    if (acc.usage?.fiveHour) parts.push(`5h ${acc.usage.fiveHour.remainingPercent}%`);
+    if (acc.usage?.weekly) parts.push(`wk ${acc.usage.weekly.remainingPercent}%`);
+    return parts.length ? `${parts.join(" · ")} left` : undefined;
+  }
 
   $effect(() => {
     const state = acpState;
@@ -120,8 +166,10 @@
       list.push({
         id: agent.id,
         label: agent.label,
-        kind: agent.kind === "agy" ? "agy" : "mekugi",
+        kind: agent.kind,
         models: cat.models,
+        ready: agent.ready,
+        error: agent.error || acpState?.agentCatalogErrors.get(agent.id) || undefined,
       });
     }
     return list;
@@ -314,8 +362,11 @@
       // A new thread's workspace can change independently of its profile.
       void workspace;
       if (shell || busy || !connected) return;
-      if (selectedBackend !== "mekugi")
+      if (selectedBackend !== "mekugi") {
+        if (activeAcpAgent?.kind === "gemini" && activeGeminiAccountId)
+          return { agentId: activeAcpAgent.id, accountId: activeGeminiAccountId };
         return activeAcpAgent?.kind === "agy" ? { agentId: activeAcpAgent.id } : undefined;
+      }
       if (
         models &&
         !loadingCatalog &&
@@ -506,6 +557,7 @@
         acpImages,
         {
           modeId: acpMode || undefined,
+          accountId: activeAcpAgent.kind === "gemini" ? activeGeminiAccountId : undefined,
           configSelections: Object.keys(acpConfigs).length ? acpConfigs : undefined,
         },
       );
@@ -680,8 +732,8 @@
       class="mb-7 grid justify-items-center gap-2 text-center max-sm:mb-0 max-sm:max-w-80 max-sm:place-self-center max-sm:py-6"
     >
       {#if activeAcpAgent}
-        {#if activeAcpAgent.kind === "agy"}
-          <AgyMark size={36} kind="agy" class="mb-1" />
+        {#if activeAcpAgent.kind === "agy" || activeAcpAgent.kind === "gemini"}
+          <AgyMark size={36} kind={activeAcpAgent.kind} class="mb-1" />
         {:else}
           <span
             class="mb-1 flex size-9 items-center justify-center rounded-card bg-raised text-ink"
@@ -704,43 +756,45 @@
     </div>
     <div class="min-w-0 max-sm:px-4">
       <div class="mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 text-muted">
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Picker
-            class="min-w-0 shrink"
-            label="Machine"
-            title="Execution machine"
-            icon="monitor"
-            value={machine.id}
-            groups={[
-              {
-                choices: hub.machines.map((candidate) => ({
-                  value: candidate.id,
-                  label: candidate.label,
-                  detail: candidate.endpoint,
-                  disabled: candidate.connection !== "open",
-                  tone: candidate.state.tone || "idle",
-                })),
-              },
-            ]}
-            disabled={busy}
-            confirmed
-            onchange={(nextMachine) => {
-              if (
-                activeAcpAgent &&
-                acp.readyAgents(nextMachine).some((a) => a.id === activeAcpAgent.id)
-              ) {
-                composeAcp(nextMachine, activeAcpAgent.id);
-              } else {
-                compose(nextMachine);
-              }
-            }}
-          />
-        </div>
+        {#if !isGeminiWeb}
+          <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Picker
+              class="min-w-0 shrink"
+              label="Machine"
+              title="Execution machine"
+              icon="monitor"
+              value={machine.id}
+              groups={[
+                {
+                  choices: hub.machines.map((candidate) => ({
+                    value: candidate.id,
+                    label: candidate.label,
+                    detail: candidate.endpoint,
+                    disabled: candidate.connection !== "open",
+                    tone: candidate.state.tone || "idle",
+                  })),
+                },
+              ]}
+              disabled={busy}
+              confirmed
+              onchange={(nextMachine) => {
+                if (
+                  activeAcpAgent &&
+                  acp.readyAgents(nextMachine).some((a) => a.id === activeAcpAgent.id)
+                ) {
+                  composeAcp(nextMachine, activeAcpAgent.id);
+                } else {
+                  compose(nextMachine);
+                }
+              }}
+            />
+          </div>
+        {/if}
         {#if models || activeAcpAgent || (connected && workspaces.length > 0)}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
             class="min-w-0 shrink"
-            label="Workspace on {machine.label}"
+            label={isGeminiWeb ? "Workspace" : `Workspace on ${machine.label}`}
             title={workspace}
             icon="folder"
             entry="Workspace path"
@@ -801,6 +855,7 @@
           skillText = replacement;
         }}
       />
+
       <ComposerCard
         {speech}
         {sendable}
@@ -859,18 +914,24 @@
             skills={activeAcpAgent ? [] : skills}
             {onkeydown}
             onpaste={(event) => {
-              const files = event.clipboardData?.files;
-              if (!files?.length || busy || shell) return;
+              if (busy || shell) return;
+              const rawFiles = event.clipboardData?.files?.length
+                ? Array.from(event.clipboardData.files)
+                : Array.from(event.clipboardData?.items ?? [])
+                    .filter((item) => item.kind === "file")
+                    .map((item) => item.getAsFile())
+                    .filter((file): file is File => file !== null);
+              if (!rawFiles.length) return;
               if (activeAcpAgent) {
                 if (!acpSupportsImage) return;
-                const imgs = Array.from(files).filter((f) => f.type.startsWith("image/"));
+                const imgs = rawFiles.filter((f) => f.type.startsWith("image/"));
                 if (!imgs.length) return;
                 if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
                 void addAcpImages(imgs);
                 return;
               }
               if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-              tray?.add(files);
+              tray?.add(rawFiles);
             }}
             disabled={busy}
             placeholder={shell
@@ -998,6 +1059,27 @@
                   }}
                 >
                   {#snippet extra()}
+                    {#if activeAcpAgent?.kind === "gemini" && geminiAccounts.length > 0}
+                      <Picker
+                        label="Account"
+                        title="Gemini account"
+                        value={activeGeminiAccountId ?? ""}
+                        groups={[
+                          {
+                            choices: geminiAccounts.map((acc) => ({
+                              value: acc.id,
+                              label: acc.email || acc.id,
+                              detail: formatGeminiAccountUsage(acc),
+                            })),
+                          },
+                        ]}
+                        disabled={busy}
+                        confirmed
+                        onchange={(val) => {
+                          selectedGeminiAccount = val;
+                        }}
+                      />
+                    {/if}
                     {#if activeAcpAgent && activeAcpCatalog.modes.length}
                       <Picker
                         label="Mode"

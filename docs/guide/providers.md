@@ -18,3 +18,21 @@ A configured Responses endpoint is not a promise of support for every model,
 reasoning format, image or auxiliary tool. Unsupported operations retain the
 provider's error. CLIProxyAPI integration and release-specific validation are
 not yet provided.
+
+## Gemini Web session context
+
+Mekugi uses Gemini’s **Task** (Work) mode for every model, including
+prompts with images. It never switches to Chat. Task has no thinking-level
+selector.
+
+On the first prompt of a new Gemini Web session, the connector sends the full
+contents of these files to Google, including any private sections:
+
+- `~/.agents/memories/CORE.md` and `~/.agents/memories/INDEX.md`
+- `~/.codex/AGENTS.md`
+- `AGENTS.md` in the selected workspace
+
+The paths refer to the connector host. Mekugi skips missing files and paths
+that contain a symlink. Review the files before using Gemini Web. Google can
+store them with the message and show them in Gemini history. Mekugi shows
+only your prompt in the live and reopened transcript.

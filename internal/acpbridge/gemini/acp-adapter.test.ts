@@ -1,0 +1,1103 @@
+import { setSystemTime } from "bun:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GeminiAcpAdapter, selectBestGeminiAccount } from "./acp-adapter";
+import {
+  decodeProcessSessionFrame,
+  encodeProcessSessionDisconnect,
+  parseProtoFields,
+  prependWorkspaceContext,
+  visibleGeminiPrompt,
+} from "./gemini-web";
+import { resolveDevboxMcp } from "./devbox-mcp";
+
+function makeBootstrapHtml(email = "dev@example.com"): string {
+  return `<html><script>{"SNlM0e":"xsrf123","cfb2h":"boq_bl_1","FdrFJe":"999","TuX5cc":"en","oPEP7c":"${email}","d2zJAe":"apiKey1","VVlN6d":"speechKey","PI9WOb":"srvTok1"}</script></html>`;
+}
+
+function batchRpcBody(rpcId: string, innerPayload: unknown): string {
+  const envelope = JSON.stringify([["wrb.fr", rpcId, JSON.stringify(innerPayload)]]);
+  return `)]}'\n\n${envelope}\n`;
+}
+
+// 1. resolveDevboxMcp unit checks
+assert.equal(
+  resolveDevboxMcp([
+    { id: "tool:drive", name: "Google Drive", insertText: "Google Drive", category: "Connectors" },
+  ]),
+  null,
+);
+assert.equal(
+  resolveDevboxMcp([
+    { id: "custom_mcp__abc", name: "Mekugi Devbox", insertText: "Mekugi Devbox", category: "Connectors" },
+  ])?.id,
+  "custom_mcp__abc",
+);
+assert.equal(
+  resolveDevboxMcp(
+    [
+      { id: "custom_mcp__one", name: "Other MCP", insertText: "Other MCP", category: "Connectors" },
+      { id: "custom_mcp__two", name: "Custom Box", insertText: "Custom Box", category: "Connectors" },
+    ],
+    { mcpId: "custom_mcp:two" },
+  )?.id,
+  "custom_mcp__two",
+);
+
+// Build mock protobuf response frames matching real /v1/processSession wire format
+const pbVar = (n: number) => {
+  const out: number[] = [];
+  let v = n;
+  while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v >>>= 7; }
+  out.push(v);
+  return out;
+};
+const pbV = (f: number, v: number) => [...pbVar((f << 3) | 0), ...pbVar(v)];
+const pbB = (f: number, b: number[]) => [...pbVar((f << 3) | 2), ...pbVar(b.length), ...b];
+const pbS = (f: number, s: string) => pbB(f, Array.from(new TextEncoder().encode(s)));
+const wrapPsFrame = (doneFlag: number, inner44: number[]) =>
+  Buffer.from(
+    pbB(2, [
+      ...pbV(1, 1),
+      ...pbB(7, pbB(1, [...pbV(1, doneFlag), ...pbB(4, pbB(4, inner44))])),
+    ]),
+  ).toString("base64");
+
+const psFrameThought = wrapPsFrame(0, [
+  ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps00000000000001")]),
+  ...pbB(5, [
+    ...pbS(1, "rc_ps00000000000001"),
+    ...pbB(37, pbB(1, pbS(1, "Thinking step..."))),
+  ]),
+]);
+const psFrameText1 = wrapPsFrame(0, [
+  ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps00000000000001")]),
+  ...pbB(5, [...pbS(1, "rc_ps00000000000001"), ...pbB(2, pbS(1, "Hello"))]),
+]);
+const psFrameText2 = wrapPsFrame(0, [
+  ...pbB(5, [...pbS(1, "rc_ps00000000000001"), ...pbB(2, pbS(1, "Hello world\n\n"))]),
+]);
+const psFrameTextDone = wrapPsFrame(1, [
+  ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps00000000000001")]),
+  ...pbB(5, [...pbS(1, "rc_ps00000000000001"), ...pbB(2, pbS(1, "Hello world"))]),
+]);
+const psFrameToken = wrapPsFrame(0, [
+  ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps00000000000001")]),
+  ...pbS(26, "AwAAAAAAAAAQTOKEN1"),
+]);
+
+type Fields = ReturnType<typeof parseProtoFields>;
+
+function child(fields: Fields, ...tags: number[]): Fields {
+  for (const tag of tags) {
+    const bytes = fields.get(tag)?.[0];
+    assert.ok(bytes instanceof Uint8Array, `expected message in field ${tag}`);
+    fields = parseProtoFields(bytes);
+  }
+  return fields;
+}
+
+function stringField(fields: Fields, tag: number): string {
+  const bytes = fields.get(tag)?.[0];
+  assert.ok(bytes instanceof Uint8Array);
+  return new TextDecoder().decode(bytes);
+}
+
+const png = { type: "image", data: "AQID", mimeType: "image/png" };
+const jpeg = { type: "image", data: "BAU=", mimeType: "image/jpeg" };
+
+class TaskChannel {
+  readonly headers: Fields[] = [];
+  readonly setups: Fields[] = [];
+  readonly prompts: Fields[] = [];
+  readonly uploads: unknown[] = [];
+  readonly replies: string[][] = [];
+  disconnects = 0;
+  terminates = 0;
+  beforeReply?: Promise<void>;
+  onPrompt?: (text: string) => void;
+  rejectOpen = false;
+  rejectPoll?: ReturnType<typeof Promise.withResolvers<void>>;
+
+  async handle(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === "/upload") {
+      const file = (await req.formData()).get("file");
+      assert.ok(file instanceof File);
+      this.uploads.push({
+        name: file.name,
+        mimeType: file.type,
+        data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+        authUser: url.searchParams.get("authuser"),
+        slot: req.headers.get("x-goog-authuser"),
+      });
+      return new Response(`/contrib_service/ttl_1d/${file.name}`);
+    }
+    if (url.pathname !== "/v1/processSession") return new Response("not found", { status: 404 });
+    if (url.searchParams.get("TYPE") === "terminate") {
+      this.terminates++;
+      return new Response("");
+    }
+    if (req.method === "POST") {
+      const body = await req.text();
+      if (body === "count=0") {
+        const headers = url.searchParams.get("$httpHeaders") ?? "";
+        const model = headers.match(/x-goog-ext-525001261-bin:([^\r\n]+)/i)?.[1] ?? "";
+        this.headers.push(parseProtoFields(Buffer.from(model, "base64")));
+        if (this.rejectOpen) {
+          this.rejectOpen = false;
+          return new Response("expired", { status: 401 });
+        }
+        return new Response('51\n[[0,["c","sid_ps_1","",8,15,30000]]]\n', {
+          headers: { "x-http-session-id": "gsid_ps_1" },
+        });
+      }
+      const params = new URLSearchParams(body);
+      const fields = parseProtoFields(Buffer.from(params.get("req0___data__") ?? "", "base64"));
+      if (fields.has(1)) this.setups.push(child(fields, 1));
+      if (fields.has(2)) {
+        this.prompts.push(child(fields, 2, 9));
+        this.onPrompt?.(this.text(-1));
+        this.rejectPoll?.resolve();
+      }
+      if (fields.has(4)) this.disconnects++;
+      return new Response("8\n[1,2,7]\n");
+    }
+
+    if (this.rejectPoll) {
+      await this.rejectPoll.promise;
+      this.rejectPoll = undefined;
+      return new Response("expired", { status: 403 });
+    }
+    const chunk = (seq: number, data: string) => {
+      const s = JSON.stringify([[seq, [data]]]);
+      return `${s.length}\n${s}`;
+    };
+    const aid = Number(url.searchParams.get("AID"));
+    // Neon can send only heartbeats for over 90s before its first answer.
+    if (!this.replies.length && aid < 3) {
+      setSystemTime(Date.now() + 32_000);
+      return new Response(chunk(aid + 1, "noop"));
+    }
+    await this.beforeReply;
+    const frames = this.replies.shift() ?? [
+      psFrameThought,
+      psFrameText1,
+      wrapPsFrame(0, pbB(5, pbB(2, pbS(1, "Hello ")))),
+      psFrameText2,
+      psFrameTextDone,
+    ];
+    return new Response([...frames, psFrameToken].map((frame, i) => chunk(aid + i + 1, frame)).join(""));
+  }
+
+  text(turn: number) {
+    return stringField(this.prompts.at(turn)!, 1);
+  }
+
+  checkTurn(turn: number, mode: number, expectedImages: string[] = []) {
+    const setup = this.setups.at(turn)!;
+    const fields = child(setup, 8, 5, 1);
+    assert.deepEqual(this.headers.at(turn)!.get(15), [mode]);
+    assert.deepEqual(fields.get(80), [mode]);
+    assert.deepEqual(fields.get(50), [40]);
+    assert.deepEqual(fields.get(84), [1]);
+    assert.deepEqual(fields.get(81), [1]);
+
+    const images = child(fields, 1).get(4) ?? [];
+    const prompt = this.prompts.at(turn)!;
+    assert.equal(images.length, expectedImages.length);
+    if (!images.length) {
+      assert.equal(prompt.has(3), false);
+    } else {
+      assert.equal(prompt.get(3)?.length, 1);
+      assert.deepEqual(child(prompt, 3).get(3), images);
+      const ids = new Set<string>();
+      for (const [index, bytes] of images.entries()) {
+        assert.ok(bytes instanceof Uint8Array);
+        const image = parseProtoFields(bytes);
+        const file = child(image, 1);
+        const mime = expectedImages[index]!;
+        const filename = `image-${index + 1}.${mime.split("/")[1]}`;
+        assert.equal(stringField(image, 2), filename);
+        assert.equal(stringField(file, 1), `/contrib_service/ttl_1d/${filename}`);
+        assert.deepEqual(file.get(2), [1]);
+        assert.equal(stringField(file, 4), mime);
+        const id = stringField(file, 5);
+        assert.match(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+        ids.add(id);
+      }
+      assert.equal(ids.size, images.length);
+    }
+    return fields;
+  }
+}
+
+const tempRoot = await mkdtemp(join(await realpath(tmpdir()), "mekugi-gemini-acp-test-"));
+const cookieFile = join(tempRoot, "cookies.json");
+const journal = join(tempRoot, "devbox-exec-history.jsonl");
+const startedMs = Date.parse("2026-01-01T00:00:00.000Z");
+const commands = ["git status", "rg -n TODO src"];
+const records = commands.map((cmd, i) => ({
+  startedMs,
+  finishedMs: startedMs + (i + 1) * 10,
+  code: [
+    'const sbx = Object.freeze({ list: () => tools.sbx_call({ op: "list" }) });',
+    `text(await tools.exec_command({cmd: "${cmd}"}))`,
+  ].join("\n"),
+  output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
+}));
+const emitted: Record<string, unknown>[] = [];
+let hasDevboxMcp = false;
+const channel = new TaskChannel();
+const permission = Promise.withResolvers<void>();
+const speechPosts: URLSearchParams[] = [];
+const speechSlots: string[] = [];
+const speechFrame = (seq: number, bytes: number[]) => {
+  const batch = JSON.stringify([[seq, [Buffer.from(bytes).toString("base64")]]]);
+  return batch.length + "\n" + batch;
+};
+
+const server = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/speech") {
+      assert.equal(req.headers.get("x-goog-api-key"), "speechKey");
+      if (url.searchParams.has("CVER")) {
+        speechSlots.push(req.headers.get("x-goog-authuser")!);
+        return new Response('[[0,["c","speech-id"]]]', { headers: { "x-http-session-id": "gsid" } });
+      }
+      if (req.method === "GET") {
+        const partial = pbB(1253625, pbB(1, pbB(4, pbB(14, pbS(1, "hello")))));
+        const final = pbB(1253625, pbB(1, pbB(3, pbB(3, pbS(1, "Hello.")))));
+        return new Response(speechFrame(1, partial) + speechFrame(2, final) + speechFrame(3, pbV(1, 1)));
+      }
+      if (!url.searchParams.has("TYPE")) speechPosts.push(new URLSearchParams(await req.text()));
+      return new Response("");
+    }
+    const authMatch = url.pathname.match(/^\/(?:u\/(\d+)\/)?(app|_\/BardChatUi\/data\/batchexecute)$/);
+    const authUserIdx = authMatch?.[1] ? Number(authMatch[1]) : 0;
+    if (authMatch?.[2] === "app") {
+      const emailBySlot: Record<number, string> = {
+        0: "dev@example.com",
+        1: "nomcp@example.com",
+        2: "high@example.com",
+        3: "free@example.com",
+      };
+      // Google redirects out-of-range /u/3 back to slot 0 email.
+      const email = emailBySlot[authUserIdx] ?? "dev@example.com";
+      return new Response(makeBootstrapHtml(email), { headers: { "content-type": "text/html" } });
+    }
+    if (authMatch?.[2] === "_/BardChatUi/data/batchexecute") {
+      const rpcids = url.searchParams.get("rpcids") ?? "";
+      if (rpcids === "otAQ7b") {
+        // Model catalog: mode 1 (Flash), mode 2 (Pro)
+        const row1: unknown[] = Array.from({ length: 18 }, () => null);
+        row1[0] = "hash_flash";
+        row1[11] = "Flash";
+        row1[17] = 1;
+        const row2: unknown[] = Array.from({ length: 18 }, () => null);
+        row2[0] = "hash_pro";
+        row2[11] = "Pro";
+        row2[17] = 2;
+        const payload: unknown[] = Array.from({ length: 18 }, () => null);
+        payload[0] = 1;
+        payload[15] = [row1, row2];
+        if (authUserIdx === 3) {
+          payload[15] = [row1];
+          payload[16] = [];
+          payload[17] = [];
+        } else {
+          payload[16] = [8];
+          payload[17] = [19];
+        }
+        return new Response(batchRpcBody("otAQ7b", payload));
+      }
+      if (rpcids === "SFvMZb") {
+        const slotHasDevbox = hasDevboxMcp && authUserIdx !== 1;
+        const rows = slotHasDevbox
+          ? [["devbox-1", null, "Mekugi Devbox", "Remote V8 devbox", null, null, [1]]]
+          : [["other-1", null, "Other Connector", "Not devbox", null, null, [1]]];
+        return new Response(batchRpcBody("SFvMZb", [rows]));
+      }
+      if (rpcids === "hNvQHb") {
+        const body = await req.text();
+        if (body.includes("c_ps00000000000001") || body.includes("c_other")) {
+          const cid = body.includes("c_ps00000000000001") ? "c_ps00000000000001" : "c_other";
+          const reply = Array(5).fill(null);
+          reply[4] = records.map((record, index) => {
+            const step = Array(18).fill(null);
+            const entry = Array(10).fill(null);
+            entry[4] = "Mekugi Devbox";
+            entry[7] = [["custom_mcp__devbox-1", "exec"]];
+            entry[9] = cid + "-step-" + index;
+            step[12] = [[entry]];
+            step[17] = record.startedMs * 1000;
+            return step;
+          });
+          return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_steps"], null, [["Check"]], reply]]]));
+        }
+        if (body.includes("c_missing_code5")) {
+          const envelope = JSON.stringify([["wrb.fr", "hNvQHb", null, null, null, [5]]]);
+          return new Response(`)]}'\n\n${envelope}\n`);
+        }
+      }
+      return new Response(batchRpcBody(rpcids, [[]]));
+    }
+    if (url.pathname === "/RotateCookiesPage" || url.pathname === "/RotateCookies") {
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    }
+    return channel.handle(req);
+  },
+});
+
+try {
+  const origin = `http://127.0.0.1:${server.port}`;
+  const adapter = new GeminiAcpAdapter({
+    instructionHome: tempRoot,
+    devboxJournalPath: journal,
+    cookieFile,
+    endpoints: {
+      geminiOrigin: origin,
+      speechUrl: origin + "/speech",
+      processSessionUrl: `${origin}/v1/processSession`,
+      uploadUrl: `${origin}/upload`,
+      rotatePageUrl: `${origin}/RotateCookiesPage`,
+      rotateCookiesUrl: `${origin}/RotateCookies`,
+    },
+    emit: (msg) => {
+      emitted.push(msg);
+      if (msg.method === "session/request_permission") permission.resolve();
+    },
+  });
+
+  // 2. initialize
+  await adapter.handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize" });
+  const initResp = emitted.pop() as { result: { agentInfo: { name: string } } };
+  assert.equal(initResp.result.agentInfo.name, "gemini");
+
+  // 3. authenticate fails closed when Mekugi Devbox MCP is missing
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "authenticate",
+    params: {
+      methodId: "gemini-cookies",
+      cookies: "SAPISID=abc123; __Secure-1PSID=psid_1",
+    },
+  });
+  const failAuth = emitted.pop() as { error?: { message: string } };
+  assert.match(failAuth.error?.message ?? "", /Mekugi Devbox/);
+
+  // 4. authenticate succeeds once Mekugi Devbox MCP is enabled
+  hasDevboxMcp = true;
+  await adapter.handleMessage({ jsonrpc: "2.0", id: 3, method: "authenticate" });
+  const okAuth = emitted.pop() as { result: { authenticated: boolean; devboxMcp: { id: string } } };
+  assert.equal(okAuth.result.authenticated, true);
+  assert.equal(okAuth.result.devboxMcp.id, "custom_mcp__devbox-1");
+
+  // 5. session/new + session/set_config_option
+  await adapter.handleMessage({ jsonrpc: "2.0", id: 4, method: "session/new" });
+  const newResp = emitted.pop() as { result: { sessionId: string } };
+  const sid = newResp.result.sessionId;
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 5,
+    method: "session/set_config_option",
+    params: { sessionId: sid, configId: "model", value: "2" },
+  });
+  emitted.pop();
+
+  // 6. session/prompt auto-injects Mekugi Devbox without manual @mention or prompt harness
+  const toolStatus = (status: number) => wrapPsFrame(0, pbB(7, pbB(2, [
+    ...pbS(1, "custom_mcp__devbox-1"),
+    ...pbB(2, pbS(3, "Mekugi Devbox")),
+    ...pbV(3, status),
+  ])));
+  setSystemTime(startedMs + 200);
+  // Use the actual prompt's marker, just as a Devbox client would. An
+  // unmarked record and another chat both have equally close timestamps.
+  const prompt = Promise.withResolvers<string>();
+  channel.onPrompt = prompt.resolve;
+  channel.beforeReply = prompt.promise.then(async (text) => {
+    const marker = text.split("\n").find((line) => line.startsWith("// mekugi-chat:"));
+    assert.ok(marker);
+    const unmarked = { ...records[0], code: "legacy()" };
+    const other = { ...records[0], code: "// mekugi-chat:other\nother()" };
+    for (const record of records) record.code = record.code.replace("\n", "\n" + marker + "\n");
+    await writeFile(journal, [unmarked, other, ...records].map((v) => JSON.stringify(v)).join("\n"));
+  });
+  const resultText = "Done.\n\n[Figure: Status](mekugi:figure/fig_1234567890abcdef)";
+  channel.replies.push([
+    toolStatus(1),
+    toolStatus(4),
+    // The final exec has no terminal frame before the answer.
+    toolStatus(1),
+    wrapPsFrame(0, pbB(5, [
+      ...pbB(2, pbS(1, resultText + "\n\nhttp://googleusercontent.com/lmdx_content/abc123")),
+      ...pbB(37, pbB(1, pbS(1, "Inspecting repository status... Done."))),
+    ])),
+    wrapPsFrame(1, pbB(5, pbB(2, pbS(1, resultText)))),
+  ]);
+  emitted.length = 0;
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 6,
+    method: "session/prompt",
+    params: { sessionId: sid, prompt: [{ type: "text", text: "Check git status" }] },
+  });
+  const promptResp = emitted.at(-1) as { result: { stopReason: string } };
+  assert.equal(promptResp.result.stopReason, "end_turn");
+
+  assert.equal(
+    channel.text(0).split("\n\n<mekugi-session-context>")[0],
+    "[Use Mekugi Devbox for shell, files, and figures]\n\nCheck git status",
+  );
+  assert.equal(channel.checkTurn(0, 2).has(72), false);
+  assert.equal(stringField(child(channel.setups[0]!, 1), 2), "hash_pro");
+
+  const updates = emitted.filter((m) => m.method === "session/update") as {
+    params: {
+      update: {
+        sessionUpdate: string;
+        content?: { text: string };
+        toolCallId?: string;
+        status?: string;
+        rawInput?: { ServerName?: string; ToolName?: string; Arguments?: { code?: string } };
+        rawOutput?: { text?: string };
+        devboxCell?: { cellId: string; startedMs: number };
+      };
+    };
+  }[];
+  assert.ok(
+    updates.some(
+      (u) =>
+        u.params.update.sessionUpdate === "agent_thought_chunk" &&
+        u.params.update.content?.text.includes("Inspecting repository status"),
+    ),
+  );
+  assert.ok(
+    updates.some(
+      (u) =>
+        u.params.update.sessionUpdate === "tool_call" &&
+        u.params.update.status === "in_progress" &&
+        u.params.update.rawInput?.ServerName === "Mekugi Devbox" &&
+        u.params.update.rawInput?.ToolName === "exec",
+    ),
+  );
+  assert.ok(
+    updates.some(
+      (u) =>
+        u.params.update.sessionUpdate === "tool_call_update" &&
+        u.params.update.status === "completed",
+    ),
+  );
+  const msgChunks = updates
+    .filter((u) => u.params.update.sessionUpdate === "agent_message_chunk")
+    .map((u) => u.params.update.content?.text ?? "")
+    .join("");
+  assert.equal(msgChunks, "Done.\n\n[Figure: Status](mekugi:figure/fig_1234567890abcdef)");
+
+  setSystemTime();
+  const projected = (events: typeof updates) => events
+    .map(({ params }) => params.update)
+    .filter((update) => update.sessionUpdate === "tool_call_update")
+    .map((update) => [update.rawInput?.Arguments?.code, update.rawOutput?.text]);
+  const expected = records.map((record) => [record.code, record.output]);
+  assert.deepEqual(projected(updates), expected);
+  const cells = (events: typeof updates) => events.flatMap(({ params }) => params.update.devboxCell ?? []);
+  assert.deepEqual(cells(updates), [{ cellId: "local-1", startedMs }]);
+  for (const sessionId of ["c_other", sid, "c_other"]) {
+    emitted.length = 0;
+    await adapter.handleMessage({
+      jsonrpc: "2.0", id: 61, method: "session/load", params: { sessionId },
+    });
+    assert.equal(emitted.pop()?.error, undefined, sessionId);
+    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
+    assert.deepEqual(projected(replay), sessionId === sid ? expected : [[undefined, undefined], [undefined, undefined]]);
+    assert.deepEqual(cells(replay), sessionId === sid ? cells(updates) : []);
+  }
+
+  // 7. authenticate statusOnly & clear
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "authenticate",
+    params: { statusOnly: true },
+  });
+  const statusResp = emitted.pop() as {
+    result: { authenticated: boolean; email: string; accounts: { id: string }[] };
+  };
+  assert.equal(statusResp.result.authenticated, true);
+  assert.equal(statusResp.result.email, "dev@example.com");
+  assert.equal(statusResp.result.accounts.length, 1);
+
+  // 8. selectBestGeminiAccount picks highest combined remaining 5h + weekly usage
+  const best = selectBestGeminiAccount([
+    {
+      id: "low@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 80, remainingPercent: 20 },
+        weekly: { usedPercent: 50, remainingPercent: 50 },
+        fetchedAt: 1,
+      },
+    },
+    {
+      id: "high@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 10, remainingPercent: 90 },
+        weekly: { usedPercent: 20, remainingPercent: 80 },
+        fetchedAt: 1,
+      },
+    },
+    {
+      id: "offline@example.com",
+      connected: false,
+      usage: {
+        fiveHour: { usedPercent: 0, remainingPercent: 100 },
+        weekly: { usedPercent: 0, remainingPercent: 100 },
+        fetchedAt: 1,
+      },
+    },
+  ]);
+  assert.equal(best?.id, "high@example.com");
+
+  // 8b. authenticate with discoverAllAccounts discovers all /u/N slots, skips missing MCP, stops on wrap
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 80,
+    method: "authenticate",
+    params: {
+      cookies: "__Secure-1PSID=test; SAPISID=test; __Secure-1PAPISID=test; __Secure-3PAPISID=test",
+      discoverAllAccounts: true,
+    },
+  });
+  const discResp = emitted.pop() as {
+    result: {
+      authenticated: boolean;
+      discoveredCount: number;
+      connectedEmails: string[];
+      skippedAccounts: Array<{ email: string; reason: string }>;
+      accounts: Array<{ id: string; connected: boolean }>;
+    };
+  };
+  assert.equal(discResp.result.authenticated, true);
+  assert.equal(discResp.result.discoveredCount, 2);
+  assert.deepEqual(discResp.result.connectedEmails, ["dev@example.com", "high@example.com"]);
+  assert.equal(discResp.result.skippedAccounts.length, 2);
+  assert.equal(discResp.result.skippedAccounts[0].email, "nomcp@example.com");
+  assert.equal(discResp.result.skippedAccounts[1].email, "free@example.com");
+  assert.match(discResp.result.skippedAccounts[1].reason, /Free plan excluded/i);
+  assert.equal(discResp.result.accounts.length, 2);
+
+  // Dictation follows the chosen draft account or the loaded session, never the default.
+  const speech = async (method: string, params: Record<string, unknown> = {}) => {
+    await adapter.handleMessage({ id: 800, method: "dictation/" + method, params: { id: "mic", ...params } });
+    return emitted.pop() as { result: unknown; error?: unknown };
+  };
+  assert.ok((await speech("open", { sessionId: "unknown" })).error);
+  assert.ok((await speech("open", { accountId: "unknown" })).error);
+  assert.deepEqual((await speech("open", { sessionId: sid })).result, { ready: true });
+  await adapter.handleMessage({ method: "dictation/close", params: { id: "mic" } });
+  assert.ok((await speech("send", { audio: ["AQIDBA=="] })).error);
+  assert.deepEqual((await speech("open", { accountId: "high@example.com" })).result, { ready: true });
+  assert.deepEqual(speechSlots, ["0", "2"]);
+  assert.deepEqual((await speech("send", { audio: ["AQIDBA=="], stop: true })).result, {});
+  const setup = parseProtoFields(Buffer.from(speechPosts[1]!.get("req0___data__")!, "base64"));
+  assert.deepEqual([...setup.get(293100)![0] as Uint8Array], [21, 0, 0, 122, 70, 24, 0, 32, 1]);
+  assert.equal(speechPosts[2]!.get("ofs"), "1");
+  assert.equal(speechPosts[2]!.get("req0___data__"), "6o6PAQYKBAECAwQ=");
+  assert.equal(speechPosts[2]!.get("req1___data__"), "GAE=");
+  assert.deepEqual((await speech("read")).result, { text: "hello" });
+  assert.deepEqual((await speech("read")).result, { text: "Hello." });
+  assert.deepEqual((await speech("read")).result, { text: "Hello.", done: true });
+  await adapter.handleMessage({ method: "dictation/close", params: { id: "mic" } });
+
+  // 8b-2. authenticate with selectedAuthUsers syncs only chosen slots
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 801,
+    method: "authenticate",
+    params: {
+      cookies: "__Secure-1PSID=test; SAPISID=test; __Secure-1PAPISID=test; __Secure-3PAPISID=test",
+      discoverAllAccounts: true,
+      selectedAuthUsers: [2],
+    },
+  });
+  const selResp = emitted.pop() as {
+    result: {
+      discoveredCount: number;
+      connectedEmails: string[];
+    };
+  };
+  assert.equal(selResp.result.discoveredCount, 1);
+  assert.deepEqual(selResp.result.connectedEmails, ["high@example.com"]);
+
+  // 8c. session/load on a stale gemini-draft: mapping whose remote cid returns hNvQHb code 5 recovers cleanly
+  const staleDraftId = "gemini-draft:stale-code5-test";
+  await (adapter as unknown as { draftMapStore: { setMapping: (d: string, c: string, a?: string) => Promise<void> } })
+    .draftMapStore.setMapping(staleDraftId, "c_missing_code5", "dev@example.com");
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 81,
+    method: "session/load",
+    params: { sessionId: staleDraftId },
+  });
+  const loadRecovered = emitted.pop() as {
+    result?: { sessionId: string; configOptions: unknown[] };
+    error?: unknown;
+  };
+  assert.equal(loadRecovered.error, undefined);
+  assert.equal(loadRecovered.result?.sessionId, staleDraftId);
+  assert.ok(Array.isArray(loadRecovered.result?.configOptions));
+  const afterEntry = await (adapter as unknown as { draftMapStore: { resolveEntry: (d: string) => Promise<unknown> } })
+    .draftMapStore.resolveEntry(staleDraftId);
+  assert.equal(afterEntry, undefined);
+
+  // 8d. Gemini Web confirmation card triggers session/request_permission and resumes on Allow
+  emitted.length = 0;
+  await adapter.handleMessage({ jsonrpc: "2.0", id: 82, method: "session/new" });
+  const confirmSessResp = emitted.pop() as { result: { sessionId: string } };
+  const confirmSessionId = confirmSessResp.result.sessionId;
+  const url = "http://googleusercontent.com/action_card_content/confirm-uuid-1";
+  const button = (label: string) => [...pbS(1, label), ...pbB(2, pbS(4, label))];
+  const card = [
+    ...pbS(2, "Ardia Browser"),
+    ...pbS(3, "Let Gemini share info to complete your task?"),
+    ...pbB(7, button("Allow")),
+    ...pbB(9, button("Don't allow")),
+    ...pbB(12, [...pbS(2, "Details"), ...pbS(3, "Tool: Browser repl\n• Code: test()")]),
+  ];
+  const entry = [...pbB(1, pbS(1, url)), ...pbB(154, card)];
+  channel.replies.push(
+    [wrapPsFrame(1, pbB(5, [...pbB(2, pbS(1, url)), ...pbB(13, pbB(35, entry))]))],
+    [wrapPsFrame(1, pbB(5, pbB(2, pbS(1, "Approved and completed."))))],
+  );
+  const promptPromise = adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 83,
+    method: "session/prompt",
+    params: {
+      sessionId: confirmSessionId,
+      prompt: [{ type: "text", text: "Review this image" }, png],
+    },
+  });
+  await Promise.race([permission.promise, promptPromise]);
+  const permReq = emitted.find((m) => m.method === "session/request_permission") as {
+    id: string;
+    params: {
+      toolCall?: { title?: string; kind?: string; rawInput?: { details?: string } };
+      options?: Array<{ optionId: string; name: string; kind: string }>;
+    };
+  } | undefined;
+  assert.ok(permReq, "expected session/request_permission to be emitted for confirmation card");
+  assert.equal(permReq.params.toolCall?.title, "Let Gemini share info to complete your task?");
+  assert.equal(permReq.params.toolCall?.kind, "Ardia Browser");
+  assert.match(permReq.params.toolCall?.rawInput?.details ?? "", /Browser repl/);
+  assert.deepEqual(
+    permReq.params.options?.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
+    [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "deny", name: "Don't allow", kind: "reject_once" },
+    ],
+  );
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: permReq.id,
+    result: { outcome: { outcome: "selected", optionId: "allow" } },
+  });
+  await promptPromise;
+  const confirmChunks = emitted
+    .filter((m) => (m as { method?: string }).method === "session/update")
+    .map((m) => (m as { params?: { update?: { sessionUpdate?: string; content?: { text?: string } } } }).params?.update)
+    .filter((u) => u?.sessionUpdate === "agent_message_chunk")
+    .map((u) => u?.content?.text ?? "")
+    .join("");
+  assert.equal(confirmChunks, "Approved and completed.");
+  channel.checkTurn(-2, 1, [png.mimeType]);
+  const resumed = channel.checkTurn(-1, 1);
+  assert.equal(channel.text(-1), "Allow");
+  assert.equal(stringField(child(resumed, 72), 1), "c_ps00000000000001");
+
+  // 9. An image-only prompt uploads under the chosen secondary account.
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 84,
+    method: "session/new",
+    params: { accountId: "high@example.com" },
+  });
+  const imageSession = emitted.pop()?.result as { sessionId: string };
+  channel.replies.push([psFrameTextDone]);
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 85,
+    method: "session/prompt",
+    params: { sessionId: imageSession.sessionId, prompt: [png] },
+  });
+  assert.deepEqual(emitted.at(-1)?.result, { stopReason: "end_turn" });
+  channel.checkTurn(-1, 1, [png.mimeType]);
+  assert.equal(visibleGeminiPrompt(channel.text(-1)), "");
+  assert.deepEqual(channel.uploads.at(-1), {
+    name: "image-1.png", data: png.data, mimeType: png.mimeType, authUser: "2", slot: "2",
+  });
+
+  await adapter.handleMessage({
+    jsonrpc: "2.0",
+    id: 8,
+    method: "authenticate",
+    params: { clear: true },
+  });
+  const clearResp = emitted.pop() as { result: { authenticated: boolean; cleared: boolean } };
+  assert.equal(clearResp.result.authenticated, false);
+  assert.equal(clearResp.result.cleared, true);
+
+  // Verify workspace context injection & history stripping helpers
+  const withWorkspace = prependWorkspaceContext("fix the bug", "/home/yusing/projects/demo");
+  assert.equal(withWorkspace, "[Workspace: /home/yusing/projects/demo]\n\nfix the bug");
+  assert.equal(
+    prependWorkspaceContext("check /home/yusing/projects/demo/main.go", "/home/yusing/projects/demo"),
+    "check /home/yusing/projects/demo/main.go",
+  );
+  assert.equal(
+    visibleGeminiPrompt(
+      "[Use Mekugi Devbox for shell, files, and figures]\n\n[Workspace: /home/yusing/projects/demo]\n\nfix the bug",
+    ),
+    "fix the bug",
+  );
+
+  // 10. /v1/processSession protobuf encode/decode & multi-turn WebChannel stream
+  assert.equal(encodeProcessSessionDisconnect().length, 4);
+
+  const decodedThought = decodeProcessSessionFrame(psFrameThought);
+  assert.equal(decodedThought?.cid, "c_ps00000000000001");
+  assert.equal(decodedThought?.thought, "Thinking step...");
+  assert.equal(decodedThought?.done, false);
+  const decodedDone = decodeProcessSessionFrame(psFrameTextDone);
+  assert.equal(decodedDone?.done, true);
+  assert.equal(decodedDone?.text, "Hello world");
+  assert.equal(decodeProcessSessionFrame(psFrameToken)?.token, "AwAAAAAAAAAQTOKEN1");
+  assert.equal(decodeProcessSessionFrame("noop"), null);
+
+  const workspace = join(tempRoot, "project");
+  const memories = join(tempRoot, ".agents", "memories");
+  const globalDir = join(tempRoot, ".codex");
+  await mkdir(workspace);
+  await mkdir(memories, { recursive: true });
+  await mkdir(globalDir);
+  const instructions = [
+    [join(memories, "CORE.md"), "Private core guidance\n<!-- public-config:omit -->\nKeep this too"],
+    [join(memories, "INDEX.md"), "Memory index"],
+    [join(globalDir, "AGENTS.md"), "Global guidance"],
+    [join(workspace, "AGENTS.md"), "Project guidance 日本語"],
+  ] as const;
+  for (const [path, text] of instructions) await writeFile(path, text);
+
+  const ps = new TaskChannel();
+  const psServer = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/app") {
+        const html = `<html><script>WIZ_global_data={"SNlM0e":"tok_ps","cfb2h":"bl_ps","FdrFJe":"777","oPEP7c":"ps@example.com","d2zJAe":"api_key_ps","PI9WOb":"srv_tok_ps"}</script></html>`;
+        return new Response(html, { status: 200, headers: { "content-type": "text/html" } });
+      }
+      if (url.pathname === "/_/BardChatUi/data/batchexecute") {
+        const rpc = url.searchParams.get("rpcids") ?? "";
+        if (rpc === "otAQ7b") {
+          const helium = Array(18).fill(null);
+          helium[0] = "56fdd199312815e2";
+          helium[11] = "Helium";
+          helium[17] = 1;
+          const neon = Array(18).fill(null);
+          neon[0] = "hash_neon";
+          neon[11] = "Neon";
+          neon[17] = 3;
+          const payload: unknown[] = Array.from({ length: 18 }, () => null);
+          payload[0] = 1;
+          payload[15] = [helium, neon];
+          payload[16] = [8];
+          payload[17] = [19];
+          return new Response(batchRpcBody("otAQ7b", payload), { status: 200 });
+        }
+        if (rpc === "hNvQHb") {
+          const body = await req.text();
+          const turn = (mode: number, prompt: string, files: unknown[] = []) => {
+            const reply = Array(25).fill(null);
+            reply[0] = [["rc_loaded", ["OK"]]];
+            reply[24] = mode;
+            return [["c_loaded", "r_loaded"], null, [[prompt, null, null, null, [[null, null, null, files]]]], reply];
+          };
+          if (body.includes("c_images")) {
+            const file = (name: string) => {
+              const entry = Array(12).fill(null);
+              entry[3] = "https://lh3.googleusercontent.com/" + name;
+              entry[11] = "image/png";
+              return entry;
+            };
+            return new Response(batchRpcBody(rpc, [[
+              turn(3, "", [file("expired")]),
+              turn(3, "", [file("green")]),
+              turn(3, ps.text(0), [file("blue"), file("oversize"), file("redirect"), file("green")]),
+            ]]));
+          }
+          const unavailable = body.includes("c_unavailable");
+          const turns = [
+            turn(unavailable ? 99 : 3, ps.text(1)),
+            turn(unavailable ? 3 : 1, ps.text(0)),
+          ];
+          return new Response(batchRpcBody(rpc, [turns]));
+        }
+        if (rpc === "SFvMZb") {
+          const rows = [["devbox-1", null, "Mekugi Devbox", "Remote V8 devbox", null, null, [1]]];
+          return new Response(batchRpcBody(rpc, [rows]));
+        }
+        return new Response(batchRpcBody(rpc, []), { status: 200 });
+      }
+      return ps.handle(req);
+    },
+  });
+  const psOrigin = `http://127.0.0.1:${psServer.port}`;
+  const psAdapter = new GeminiAcpAdapter({
+    instructionHome: tempRoot,
+    devboxJournalPath: journal,
+    cookieFile: "",
+    endpoints: {
+      geminiOrigin: psOrigin,
+      processSessionUrl: `${psOrigin}/v1/processSession`,
+      uploadUrl: `${psOrigin}/upload`,
+      rotatePageUrl: `${origin}/RotateCookiesPage`,
+      rotateCookiesUrl: `${origin}/RotateCookies`,
+    },
+    emit: (msg) => emitted.push(msg),
+  });
+  try {
+    await psAdapter.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "authenticate",
+      params: { cookies: "SAPISID=abc123; __Secure-1PSID=psid_1" },
+    });
+    assert.equal(emitted.pop()?.error, undefined);
+    await psAdapter.handleMessage({
+      jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: workspace },
+    });
+    const { sessionId } = emitted.pop()?.result as { sessionId: string };
+    await psAdapter.handleMessage({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "session/set_config_option",
+      params: { sessionId, configId: "model", value: "3" },
+    });
+    assert.equal(emitted.pop()?.error, undefined);
+    setSystemTime(new Date("2026-01-01T00:00:00.123Z"));
+    for (const [turn, text] of ["Say hello", "Follow up"].entries()) {
+      const sentAt = Date.now();
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 4 + turn,
+        method: "session/prompt",
+        params: {
+          sessionId,
+          prompt: [{ type: "text", text }, ...(turn === 0 ? [png, jpeg] : [])],
+        },
+      });
+      const response = emitted.pop();
+      assert.equal(response?.error, undefined);
+      assert.deepEqual(response?.result, { stopReason: "end_turn" });
+      const chunks = emitted.filter((m) => m.method === "session/update") as typeof updates;
+      const content = (kind: string) =>
+        chunks
+          .filter((u) => u.params.update.sessionUpdate === kind)
+          .map((u) => u.params.update.content?.text);
+      assert.deepEqual(content("agent_thought_chunk"), ["Thinking step..."]);
+      assert.deepEqual(content("agent_message_chunk"), ["Hello", " ", "world\n\n"]);
+
+      for (const [path, body] of instructions) {
+        assert.equal(ps.text(turn).includes(path), turn === 0);
+        assert.equal(ps.text(turn).includes(body), turn === 0);
+        assert.ok(!JSON.stringify(emitted).includes(path));
+      }
+      assert.ok(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"));
+      assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
+
+      ps.checkTurn(turn, 3, turn === 0 ? [png.mimeType, jpeg.mimeType] : []);
+      const timing = child(ps.headers[turn]!, 20);
+      const timestamp = parseProtoFields(timing.get(2)![0] as Uint8Array);
+      assert.deepEqual(timestamp.get(1), [Math.floor(sentAt / 1000)]);
+      assert.deepEqual(timestamp.get(2), [123_000_000]);
+    }
+    assert.equal(ps.setups.length, 2);
+    assert.deepEqual(ps.uploads, [
+      { name: "image-1.png", data: png.data, mimeType: png.mimeType, authUser: null, slot: "0" },
+      { name: "image-2.jpeg", data: jpeg.data, mimeType: jpeg.mimeType, authUser: null, slot: "0" },
+    ]);
+    for (const setup of ps.setups) {
+      assert.equal(stringField(child(setup, 1), 2), "hash_neon");
+    }
+    const continuation = child(ps.setups[1]!, 8, 5, 1, 72);
+    assert.equal(stringField(continuation, 1), "c_ps00000000000001");
+    assert.equal(stringField(continuation, 8), "AwAAAAAAAAAQTOKEN1");
+    assert.equal(ps.disconnects, 2);
+    assert.equal(ps.terminates, 2);
+
+    const rejection = "I'm having a hard time fulfilling your request. Can I help you with something else instead?";
+    for (const finalText of [rejection, "OK"]) {
+      ps.replies.push([rejection, finalText].map((text, index) =>
+        wrapPsFrame(index, pbB(5, pbB(2, pbS(1, text)))),
+      ));
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Reply with just: OK" }] },
+      });
+      const response = emitted.pop();
+      const chunks = emitted.filter((m) => m.method === "session/update") as typeof updates;
+      const messages = chunks
+        .filter((u) => u.params.update.sessionUpdate === "agent_message_chunk")
+        .map((u) => u.params.update.content?.text);
+      if (finalText === rejection) {
+        const error = response?.error as { code: number; message: string };
+        assert.equal(error.code, -32000);
+        assert.ok(error.message.includes("Neon"));
+        assert.ok(error.message.includes(rejection));
+        assert.deepEqual(messages, []);
+      } else {
+        assert.deepEqual(response?.result, { stopReason: "end_turn" });
+        assert.deepEqual(messages, ["OK"]);
+      }
+    }
+    assert.equal(ps.setups.length, 4);
+    assert.equal(ps.disconnects, 4);
+    assert.equal(ps.terminates, 4);
+
+    for (const [cid, mode] of [["c_loaded", "3"], ["c_unavailable", "1"]]) {
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "session/load",
+        params: { sessionId: cid },
+      });
+      const loaded = emitted.pop()?.result as {
+        configOptions: { id: string; currentValue: string }[];
+      };
+      assert.equal(loaded.configOptions.find((c) => c.id === "model")?.currentValue, mode);
+      const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
+      assert.deepEqual(
+        replay.filter((u) => u.params.update.sessionUpdate === "user_message_chunk")
+          .map((u) => u.params.update.content?.text),
+        ["Say hello", "Follow up"],
+      );
+    }
+
+    const originalFetch = globalThis.fetch;
+    const requested: string[] = [];
+    try {
+      globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin === psOrigin || url.origin === origin) return originalFetch(input, init);
+        requested.push(url.hostname + url.pathname + ":" + url.searchParams.get("authuser"));
+        const headers = { "content-type": "image/png" };
+        switch (url.pathname) {
+          case "/blue=s512":
+            return Response.redirect("https://lh3.google.com/blue?authuser=9");
+          case "/blue":
+            return new Response("blue", { headers });
+          case "/green=s512":
+            return new Response("green", { headers });
+          case "/oversize=s512":
+            return new Response(new Uint8Array((1 << 20) + 1), { headers });
+          case "/redirect=s512":
+            return Response.redirect("https://untrusted.invalid/private");
+          default:
+            return new Response("", { status: 404 });
+        }
+      }, originalFetch);
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0", id: 71, method: "session/load", params: { sessionId: "c_images" },
+      });
+      assert.equal(emitted.pop()?.error, undefined);
+      const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
+      const image = (color: string) => ({
+        type: "image", mimeType: "image/png", data: Buffer.from(color).toString("base64"),
+      });
+      assert.deepEqual(replay.map(({ params }) => params.update.content), [
+        image("blue"), image("green"), { type: "text", text: "Say hello" },
+        { type: "text", text: "OK" },
+        image("green"), { type: "text", text: "OK" },
+        { type: "text", text: "[Image unavailable]" }, { type: "text", text: "OK" },
+      ]);
+      assert.ok(requested.includes("lh3.google.com/blue:0"));
+      assert.ok(requested.every((s) => !s.includes("untrusted") && s.endsWith(":0")));
+      assert.ok(!JSON.stringify(emitted).includes("googleusercontent.com"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const linked = join(tempRoot, "linked");
+    await mkdir(linked);
+    const outside = join(tempRoot, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "AGENTS.md"), "Do not upload this");
+    await symlink(join(outside, "AGENTS.md"), join(linked, "AGENTS.md"));
+    const nested = join(linked, "nested");
+    await symlink(outside, nested);
+    for (const cwd of [linked, nested]) {
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0", id: 8, method: "session/new", params: { cwd },
+      });
+      const draft = emitted.pop()?.result as { sessionId: string };
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0", id: 9, method: "session/prompt",
+        params: { sessionId: draft.sessionId, prompt: [{ type: "text", text: "Hello" }] },
+      });
+      assert.equal(emitted.pop()?.error, undefined);
+      ps.checkTurn(-1, 1);
+      assert.ok(ps.text(-1).includes("Global guidance"));
+      assert.ok(!ps.text(-1).includes("Do not upload this"));
+    }
+
+    // Reopen a stale empty handshake, but never resend a submitted image.
+    const headersBefore = ps.headers.length;
+    const promptsBefore = ps.prompts.length;
+    const uploadsBefore = ps.uploads.length;
+    ps.rejectOpen = true;
+    ps.rejectPoll = Promise.withResolvers<void>();
+    await psAdapter.handleMessage({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "session/prompt",
+      params: { sessionId, prompt: [{ type: "text", text: "Now this one" }, jpeg] },
+    });
+    const failure = emitted.pop()?.error as { code: number; message: string };
+    assert.equal(failure.code, -32001);
+    assert.match(failure.message, /processSession rejected \(HTTP 403\)/);
+    assert.equal(ps.headers.length, headersBefore + 2);
+    assert.equal(ps.uploads.length, uploadsBefore + 1);
+    assert.equal(ps.prompts.length, promptsBefore + 1);
+    const followUp = ps.checkTurn(-1, 3, [jpeg.mimeType]);
+    assert.equal(stringField(child(followUp, 72), 1), "c_ps00000000000001");
+    assert.equal(visibleGeminiPrompt(ps.text(-1)), "Now this one");
+  } finally {
+    setSystemTime();
+    psAdapter.close();
+    psServer.stop(true);
+  }
+
+  adapter.close();
+  console.log(
+    "PASS: GeminiAcpAdapter init, Devbox MCP gate, live thoughts/tools, multi-account selection, status/clear, Neon Task streaming, and figure pass-through",
+  );
+} finally {
+  setSystemTime();
+  server.stop(true);
+  await rm(tempRoot, { recursive: true, force: true });
+}

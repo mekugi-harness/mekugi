@@ -19,8 +19,10 @@
   (omit for default) to the private socket, without the token. A native
   target inside `prewarm` waits for `{"start":true}` on the same socket
   before starting transcription. Plain targets start immediately. An AGY
-  agent ID instead selects the local CLI language server. Never fall back
-  to another provider. Closing the socket cancels the recording.
+  agent ID selects the local CLI language server. Gemini requires its
+  agent ID and exactly one of `accountId` (draft) or `sessionId` (loaded
+  chat). The signed-in adapter owns the Google speech stream. Never fall
+  back to another provider. Closing the socket cancels the recording.
 - Generates and locks one persistent random token in a private file (never printed or put in URLs,
   cookies, or diagnostics). WebSocket connections authenticate in the bounded first `initialize`
   message; HTTP resource endpoints use `Authorization: Bearer`. Configured `--origin` values are

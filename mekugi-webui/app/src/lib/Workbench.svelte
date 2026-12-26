@@ -89,7 +89,7 @@
     const others: WorkbenchRow[] = [];
     for (const item of all) {
       const stateId = item.acp ? item.acp.stateId : item.thread.id;
-      (hub.isPinned(item.owner.id, stateId) ? pinned : others).push(item);
+      (hub.isPinned(item.owner.id, stateId, item.acp?.pinned) ? pinned : others).push(item);
     }
     const byUpdate = (a: WorkbenchRow, b: WorkbenchRow) =>
       (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
@@ -97,10 +97,34 @@
     others.sort(byUpdate);
     return pinned.concat(others);
   });
-  const scoped = $derived(
+  let provider = $state<string>("all");
+  const providerScoped = $derived(
     view.workspace
       ? threads.filter(({ thread }) => matchesWorkspace(thread.workspace, view.workspace!))
       : threads,
+  );
+  const providers = $derived.by(() => {
+    const countsByKey = new Map<string, { id: string; label: string; count: number }>();
+    for (const row of providerScoped) {
+      const id = row.acp ? `acp:${row.acp.agentId}` : "mekugi";
+      const providerLabel = row.acp ? row.acp.agentLabel : "Mekugi";
+      const existing = countsByKey.get(id);
+      if (existing) existing.count += 1;
+      else countsByKey.set(id, { id, label: providerLabel, count: 1 });
+    }
+    return [...countsByKey.values()];
+  });
+  $effect(() => {
+    if (provider !== "all" && !providers.some((p) => p.id === provider)) {
+      provider = "all";
+    }
+  });
+  const scoped = $derived(
+    provider === "all"
+      ? providerScoped
+      : providerScoped.filter((row) =>
+          provider === "mekugi" ? !row.acp : `acp:${row.acp?.agentId}` === provider,
+        ),
   );
   const counts = $derived(activityCounts(scoped.map((row) => row.thread)));
   const filters = $derived([
@@ -111,12 +135,14 @@
   const results = $derived.by(() => {
     const term = query.trim().toLowerCase();
     return scoped.filter(
-      ({ thread: s, owner }) =>
+      ({ thread: s, owner, acp: acpRow }) =>
         (filter === "all" || filter === activity(s)) &&
         (!term ||
           [
             threadName(s),
             machine ? undefined : owner.label,
+            acpRow?.agentLabel,
+            acpRow?.agentKind,
             s.description,
             s.workspace,
             s.id,
@@ -318,6 +344,32 @@
           />
         </div>
       </div>
+      {#if providers.length > 1}
+        <div
+          class="mt-3 flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Filter by provider"
+        >
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-chip border px-2.5 py-1 text-small font-medium transition-colors aria-pressed:border-accent aria-pressed:bg-accent/10 aria-pressed:text-ink border-rule text-muted hover:text-ink"
+            aria-pressed={provider === "all"}
+            onclick={() => (provider = "all")}
+          >
+            All <span class="tabular-nums opacity-70">{providerScoped.length}</span>
+          </button>
+          {#each providers as item (item.id)}
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-chip border px-2.5 py-1 text-small font-medium transition-colors aria-pressed:border-accent aria-pressed:bg-accent/10 aria-pressed:text-ink border-rule text-muted hover:text-ink"
+              aria-pressed={provider === item.id}
+              onclick={() => (provider = item.id)}
+            >
+              {item.label} <span class="tabular-nums opacity-70">{item.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if actionError}
         <Alert class="mt-3">{actionError}</Alert>
       {/if}

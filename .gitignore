@@ -104,3 +104,4 @@ node_modules/
 graphify-out/
 .kagami/
 /.worktrees/
+extensions/*/dist/

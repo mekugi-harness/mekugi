@@ -14,6 +14,14 @@ const { commandValues, commandFileLookup, parseCommandLineRange, resolveCommandP
 const { editEntryPaths, isEditEntry, isView, responseText } = await load("$lib/kinds.ts");
 const { preferences } = await load("$lib/preferences.svelte.ts");
 const { buildFeed, hookRunToEntry, itemToEntry, streams } = await load("$lib/stream.svelte.ts");
+// App reads the viewport both at module initialization and during SSR.
+const desktop = () => ({ matches: true, addEventListener() {} });
+const initialMedia = globalThis.matchMedia;
+globalThis.matchMedia = desktop;
+const { default: App } = await load("/src/App.svelte").finally(() => {
+  globalThis.matchMedia = initialMedia;
+});
+const { hub, Machine } = await load("$lib/hub.svelte.ts");
 const { default: ValueRow } = await load("$lib/ValueRow.svelte");
 
 const view = (values, kind = "tool") =>
@@ -62,12 +70,10 @@ test("roster renders the current action and edit counts for each agent", async (
   ).toMatchSnapshot();
 });
 
-test("sidebar shows machine restart and exhausted recovery states", async () => {
+test("sidebar shows machine restart and exhausted recovery states", () => {
   // Other files stub a narrow viewport, where the sidebar is a closed drawer.
   const media = globalThis.matchMedia;
-  globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
-  const { default: App } = await load("/src/App.svelte");
-  const { hub, Machine } = await load("$lib/hub.svelte.ts");
+  globalThis.matchMedia = desktop;
   const machine = new Machine("Build machine", "https://machine.example", "fixture", "build");
   const previous = hub.machines;
   hub.machines = [machine];

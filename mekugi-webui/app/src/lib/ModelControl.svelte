@@ -1,11 +1,15 @@
 <script lang="ts" module>
   import type { Model } from "./protocol";
 
+  export type ModelProviderKind = "mekugi" | "agy" | "gemini" | "acp";
+
   export interface ModelProviderGroup {
     id: string;
     label: string;
-    kind: "mekugi" | "agy";
+    kind: ModelProviderKind;
     models: Model[];
+    ready?: boolean;
+    error?: string;
   }
 </script>
 
@@ -17,6 +21,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import AgyMark from "./AgyMark.svelte";
   import Mark from "./Mark.svelte";
+  import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import * as Dialog from "./ui/dialog";
   import RadioChoices from "./ui/RadioChoices.svelte";
@@ -78,7 +83,7 @@
     disabled?: boolean;
     providers?: ModelProviderGroup[];
     activeProvider?: string;
-    providerKind?: "mekugi" | "agy";
+    providerKind?: ModelProviderKind;
     onprovider?: (providerId: string) => void;
     onmodel: (model: string, providerId?: string) => void;
     oneffort: (effort: string) => void;
@@ -96,7 +101,14 @@
       : [
           {
             id: activeProvider ?? providerKind,
-            label: providerKind === "agy" ? "Antigravity" : "Mekugi",
+            label:
+              providerKind === "agy"
+                ? "Antigravity"
+                : providerKind === "gemini"
+                  ? "Gemini"
+                  : providerKind === "acp"
+                    ? "ACP"
+                    : "Mekugi",
             kind: providerKind,
             models,
           },
@@ -128,7 +140,21 @@
   });
 
   const activeGroup = $derived(groups.find((g) => g.id === selectedProviderId) ?? groups[0]);
-  const currentKind = $derived<"mekugi" | "agy">(activeGroup?.kind ?? providerKind);
+  const activeRailGroup = $derived(
+    activeRail === "favorites" ? undefined : groups.find((g) => g.id === activeRail),
+  );
+  const activeRailError = $derived.by(() => {
+    if (!activeRailGroup) return undefined;
+    const raw = activeRailGroup.error?.trim();
+    if (raw) return raw.replace(/^authenticate:\s*/i, "");
+    if (activeRailGroup.ready === false) {
+      return activeRailGroup.kind === "gemini"
+        ? "Gemini session expired or not signed in."
+        : `${activeRailGroup.label} is not ready.`;
+    }
+    return undefined;
+  });
+  const currentKind = $derived<ModelProviderKind>(activeGroup?.kind ?? providerKind);
 
   const current = $derived(
     (activeGroup?.models ?? models).find((item) => item.id === model || item.model === model) ??
@@ -150,7 +176,7 @@
 
   interface ModelRow {
     providerId: string;
-    kind: "mekugi" | "agy";
+    kind: ModelProviderKind;
     id: string;
     label: string;
     favKey: string;
@@ -222,9 +248,9 @@
   });
 </script>
 
-{#snippet providerIcon(kind: "mekugi" | "agy", size = 15)}
-  {#if kind === "agy"}
-    <AgyMark {size} kind="agy" />
+{#snippet providerIcon(kind: ModelProviderKind, size = 15)}
+  {#if kind === "agy" || kind === "gemini" || kind === "acp"}
+    <AgyMark {size} {kind} />
   {:else}
     <Mark {size} />
   {/if}
@@ -288,12 +314,13 @@
       <div class="hidden h-px w-6 bg-(--mk-edge) sm:my-0.5 sm:block" aria-hidden="true"></div>
       {#each groups as group (group.id)}
         {@const active = activeRail === group.id}
+        {@const hasError = group.ready === false || !!group.error}
         <button
           type="button"
           role="tab"
           aria-selected={active}
           aria-label={group.label}
-          title={group.label}
+          title={hasError ? `${group.label} (needs attention)` : group.label}
           class={[
             "relative flex size-9 items-center justify-center rounded-control transition-colors max-sm:size-11",
             active ? "bg-ui-muted text-ink" : "text-muted hover:bg-ui-muted/60 hover:text-ink",
@@ -301,6 +328,12 @@
           onclick={() => selectRail(group.id)}
         >
           {@render providerIcon(group.kind, 17)}
+          {#if hasError}
+            <span
+              class="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-error"
+              aria-hidden="true"
+            ></span>
+          {/if}
           {#if active}
             <span
               class="hidden sm:block absolute top-1.5 right-[-5px] bottom-1.5 w-0.5 rounded-full bg-accent"
@@ -331,9 +364,18 @@
         class="flex-1 overflow-y-auto overscroll-contain p-1.5 sm:max-h-60"
       >
         {#if railRows.length === 0}
-          <p class="px-2.5 py-4 text-small text-muted">
-            {activeRail === "favorites" ? "Star models to pin them here." : "No matching models."}
-          </p>
+          {#if activeRailError}
+            <div class="p-2">
+              <Alert>
+                {activeRailError}{#if activeRailGroup?.kind === "gemini" && !/extension|cookie/i.test(activeRailError)}{" "}Sync
+                  fresh Google cookies via the browser extension.{/if}
+              </Alert>
+            </div>
+          {:else}
+            <p class="px-2.5 py-4 text-small text-muted">
+              {activeRail === "favorites" ? "Star models to pin them here." : "No matching models."}
+            </p>
+          {/if}
         {:else}
           {#each railRows as row, idx (row.favKey)}
             {@const isSelected =

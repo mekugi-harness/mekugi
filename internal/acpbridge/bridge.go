@@ -7,7 +7,9 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,6 +76,7 @@ type sessionState struct {
 	lastRuntimeJSON       []byte
 	runtimeRefreshPending bool
 	externalModTime       time.Time
+	lastActivityAt        time.Time
 	lastTurnEndedAt       time.Time
 	lastAccessed          time.Time
 	bufferedUpdates       []jsontext.Value
@@ -81,6 +84,7 @@ type sessionState struct {
 	pendingPerms          map[string]*pendingPermission
 	queued                []QueuedMessage
 	nextQueueSeq          uint64
+	ownedDevboxCells      map[string]int64
 }
 
 func (s *sessionState) isEmptyLocked() bool {
@@ -591,27 +595,11 @@ func (b *Bridge) handleAgentUsage(client *wsClient, msg rpcMessage) {
 	b.sendResult(client, msg.ID, &agentUsageResult{Agents: out})
 }
 
-func (b *Bridge) broadcastAgentUsage(snap *AgentQuotaSnapshot) {
-	if snap == nil {
-		return
-	}
-	paramsBytes, err := json.Marshal(snap)
-	if err != nil {
-		return
-	}
-	wireMsg, err := json.Marshal(&rpcMessage{
-		JSONRPC: "2.0",
-		Method:  "bridge/agent/usage",
-		Params:  paramsBytes,
-	})
-	if err != nil {
-		return
-	}
+func (b *Bridge) broadcast(method string, params any) {
 	b.mu.Lock()
-	for client := range b.clients {
-		client.trySend(wireMsg)
-	}
+	clients := slices.Collect(maps.Keys(b.clients))
 	b.mu.Unlock()
+	b.sendNotificationToClients(clients, method, params)
 }
 
 func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
@@ -631,6 +619,8 @@ func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
 	type attachResult struct {
 		Attached           bool                       `json:"attached"`
 		ActiveTurn         bool                       `json:"activeTurn"`
+		TurnStartedAt      int64                      `json:"turnStartedAt,omitempty"`
+		LastActivityAt     int64                      `json:"lastActivityAt,omitempty"`
 		BufferedUpdates    []jsontext.Value           `json:"bufferedUpdates"`
 		PendingPermissions []PermissionRequestPayload `json:"pendingPermissions"`
 		Queued             []QueuedMessage            `json:"queued,omitempty"`
@@ -650,9 +640,18 @@ func (b *Bridge) handleSessionAttach(client *wsClient, msg rpcMessage) {
 	}
 	perms := sess.pendingPermissionPayloadsLocked()
 	queued := sess.cloneQueuedLocked()
+	var turnStartedAt, lastActivityAt int64
+	if !sess.turnStartedAt.IsZero() {
+		turnStartedAt = sess.turnStartedAt.UnixMilli()
+	}
+	if !sess.lastActivityAt.IsZero() {
+		lastActivityAt = sess.lastActivityAt.UnixMilli()
+	}
 	res := attachResult{
 		Attached:           true,
 		ActiveTurn:         sess.activeTurn,
+		TurnStartedAt:      turnStartedAt,
+		LastActivityAt:     lastActivityAt,
 		BufferedUpdates:    updates,
 		PendingPermissions: perms,
 		Queued:             queued,
@@ -837,13 +836,34 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		return
 	}
 	if reply.Error != nil {
+		if reply.Error.Code == -32001 {
+			reason := strings.TrimSpace(reply.Error.Message)
+			if reason == "" {
+				reason = "Authentication expired. Re-authenticate to continue."
+			}
+			agent.applyAuthentication(proc, reason, nil)
+		}
 		b.sendRPCError(client, msg.ID, reply.Error)
 		return
 	}
 
 	switch msg.Method {
 	case "authenticate":
-		agent.markReady()
+		var authRes struct {
+			Authenticated *bool  `json:"authenticated"`
+			Cleared       bool   `json:"cleared"`
+			Error         string `json:"error"`
+		}
+		var reason string
+		if json.Unmarshal(reply.Result, &authRes) == nil && authRes.Authenticated != nil && !*authRes.Authenticated {
+			reason = strings.TrimSpace(authRes.Error)
+			if authRes.Cleared {
+				reason = "Signed out. Import Google session cookies to connect."
+			} else if reason == "" {
+				reason = "Gemini session expired. Sync Google cookies via the browser extension."
+			}
+		}
+		agent.applyAuthentication(proc, reason, reply.Result)
 	case "session/new", "session/load", "session/resume", "session/fork":
 		if sid := extractSessionID(reply.Result, sessionID); sid != "" {
 			b.subscribeClient(client, agentID, sid)
@@ -961,12 +981,14 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
 		_, managedSnap, usageUpdate, usageSubs := b.promoteSessionManagedLocked(key, sess, agent.cfg)
+		now := time.Now()
 		sess.activePrompts++
 		sess.activeTurn = true
 		sess.turnCancelled = false
+		sess.lastActivityAt = now
 		sess.lastTurnEndedAt = time.Time{}
 		if sess.activePrompts == 1 {
-			sess.turnStartedAt = time.Now()
+			sess.turnStartedAt = now
 			sess.bufferedUpdates = nil
 		}
 		turnGen = sess.turnGen
@@ -1140,6 +1162,7 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 				return
 			}
 			if curSess.activeTurn {
+				curSess.lastActivityAt = time.Now()
 				if len(curSess.bufferedUpdates) >= maxBufferedUpdates {
 					copy(curSess.bufferedUpdates, curSess.bufferedUpdates[1:])
 					curSess.bufferedUpdates[len(curSess.bufferedUpdates)-1] = bytes.Clone(enrichedParams)
@@ -1290,7 +1313,6 @@ func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 		agentID, sessionID, requestID string
 	}
 	var toResolve []resolvedItem
-
 	b.mu.Lock()
 	for id, perm := range b.pendingPerms {
 		if perm.proc == proc {

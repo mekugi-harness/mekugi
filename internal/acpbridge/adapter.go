@@ -18,16 +18,21 @@ type agentAdapter interface {
 	ResolveSessionContextWindow(cfg AgentConfig, modelID string, reportedSize int64, used int64, startedByBridge bool) int64
 	RecoverLoadedUsage(cfg AgentConfig, sessionID string) (used int64, modelID string, ok bool)
 	ExternalModTime(cfg AgentConfig, sessionID string) (time.Time, bool)
+	AlwaysReloadWhenIdle() bool
 	ReconcileSessionState(cfg AgentConfig, modes jsontext.Value, configOptions jsontext.Value, startedByBridge bool, effectiveWindow int64) (jsontext.Value, jsontext.Value, []string)
 	SupportsQuota() bool
-	FetchQuota(ctx context.Context, cfg AgentConfig) ([]AgentQuotaGroup, error)
+	FetchQuota(ctx context.Context, agent *agentProcess, forceRefresh bool) ([]AgentQuotaGroup, error)
 }
 
 func adapterForKind(kind string) agentAdapter {
-	if kind == "agy" {
+	switch kind {
+	case "agy":
 		return agyAdapter{}
+	case "gemini":
+		return geminiAdapter{}
+	default:
+		return defaultAdapter{}
 	}
-	return defaultAdapter{}
 }
 
 type defaultAdapter struct{}
@@ -56,6 +61,10 @@ func (defaultAdapter) ExternalModTime(AgentConfig, string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+func (defaultAdapter) AlwaysReloadWhenIdle() bool {
+	return false
+}
+
 func (defaultAdapter) ReconcileSessionState(_ AgentConfig, modes jsontext.Value, configOptions jsontext.Value, _ bool, _ int64) (jsontext.Value, jsontext.Value, []string) {
 	return modes, configOptions, nil
 }
@@ -64,8 +73,24 @@ func (defaultAdapter) SupportsQuota() bool {
 	return false
 }
 
-func (defaultAdapter) FetchQuota(context.Context, AgentConfig) ([]AgentQuotaGroup, error) {
+func (defaultAdapter) FetchQuota(context.Context, *agentProcess, bool) ([]AgentQuotaGroup, error) {
 	return nil, nil
+}
+
+type geminiAdapter struct {
+	defaultAdapter
+}
+
+func (geminiAdapter) AlwaysReloadWhenIdle() bool {
+	return true
+}
+
+func (geminiAdapter) SupportsQuota() bool {
+	return true
+}
+
+func (geminiAdapter) FetchQuota(ctx context.Context, agent *agentProcess, forceRefresh bool) ([]AgentQuotaGroup, error) {
+	return fetchGeminiQuota(ctx, agent, forceRefresh)
 }
 
 type agyAdapter struct{}
@@ -198,8 +223,12 @@ func (agyAdapter) SupportsQuota() bool {
 	return true
 }
 
-func (agyAdapter) FetchQuota(ctx context.Context, cfg AgentConfig) ([]AgentQuotaGroup, error) {
-	return fetchAgyQuota(ctx, cfg)
+func (agyAdapter) FetchQuota(ctx context.Context, agent *agentProcess, _ bool) ([]AgentQuotaGroup, error) {
+	return fetchAgyQuota(ctx, agent.cfg)
+}
+
+func (agyAdapter) AlwaysReloadWhenIdle() bool {
+	return false
 }
 
 func (agyAdapter) ExternalModTime(cfg AgentConfig, sessionID string) (time.Time, bool) {

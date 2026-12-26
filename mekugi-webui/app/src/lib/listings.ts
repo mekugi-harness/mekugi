@@ -45,7 +45,9 @@ export function projectLabels(
   const projects = new Map<string, Map<string, string[]>>();
   for (const [path, owners] of paths) {
     const name = basename(path) || path;
-    const owner = [...owners].sort().join(", ");
+    const labels = [...owners];
+    labels.sort();
+    const owner = labels.join(", ");
     const machines = projects.get(name) ?? new Map<string, string[]>();
     const siblings = machines.get(owner) ?? [];
     siblings.push(path);

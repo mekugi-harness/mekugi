@@ -34,7 +34,7 @@
     thread: Listed;
     project?: string;
     machine: string;
-    backend?: { kind: "mekugi" | "agy" | "acp"; label?: string };
+    backend?: { kind: "mekugi" | "agy" | "gemini" | "acp"; label?: string };
     href?: string;
     current: boolean;
     now: number;
@@ -113,7 +113,8 @@
       {#if backend && backend.kind !== "mekugi"}
         <span
           class="inline-flex shrink-0 items-center text-muted"
-          title={backend.label ?? (backend.kind === "agy" ? "Antigravity" : "ACP")}
+          title={backend.label ??
+            (backend.kind === "agy" ? "Antigravity" : backend.kind === "gemini" ? "Gemini" : "ACP")}
         >
           <AgyMark size={14} kind={backend.kind} />
         </span>

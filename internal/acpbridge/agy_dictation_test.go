@@ -19,17 +19,16 @@ import (
 	"time"
 )
 
-func testDictation(t *testing.T, pcm []byte) []string {
+func testDictation(t *testing.T, pcm []byte, serve func(context.Context, *websocket.Conn) error) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
-	b := &Bridge{agents: map[string]*agentProcess{"agy": {cfg: AgentConfig{Kind: "agy", Command: "agy", Args: []string{"acp"}}}}}
 	result := make(chan error, 1)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err == nil {
 			defer conn.CloseNow()
-			err = b.ServeDictation(ctx, "agy", conn)
+			err = serve(ctx, conn)
 		}
 		result <- err
 	}))
@@ -143,7 +142,10 @@ func TestAgyDictation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cli-server.json"), []byte(discovery), 0600); err != nil {
 		t.Fatal(err)
 	}
-	drafts := testDictation(t, []byte{0, 1})
+	b := &Bridge{agents: map[string]*agentProcess{"agy": {cfg: AgentConfig{Kind: "agy", Command: "agy", Args: []string{"acp"}}}}}
+	drafts := testDictation(t, []byte{0, 1}, func(ctx context.Context, conn *websocket.Conn) error {
+		return b.ServeDictation(ctx, "agy", conn)
+	})
 	if strings.Join(drafts, "|") != "hello|hello world|hello world" {
 		t.Fatal(drafts)
 	}

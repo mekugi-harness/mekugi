@@ -460,6 +460,32 @@ Inspect `process.jsonl` for timestamps, PID, build and exit evidence; read
 `stderr.previous.log` before `stderr.log` for the retained tail. Stderr is bounded
 to 1 MiB per server. These files are unsanitized and expire after 14 inactive days.
 
+For **Gemini Web**, check Task mode separately from answer delivery.
+A model ID alone does not identify the mode. This offline test checks
+the Task fields, image references and follow-up turns sent through ACP:
+
+```sh
+bun internal/acpbridge/gemini/acp-adapter.test.ts
+```
+
+For a **live** check, run this from the checkout on the connector host.
+Use the connector's trusted HTTP(S) URL, its bearer token file path (not
+the token), and a synced Google account with Neon:
+
+```sh
+bun scripts/test-gemini-neon.ts --live "$url" "$token_file" "$email"
+```
+
+The default prompt expects `OK`. Append `--images` to send two synthetic
+PNGs instead and check that Neon names their colors in order. Both checks
+require a streamed answer, `end_turn`, and a reopened Web UI snapshot
+with Neon, the original prompt and the answer.
+
+Each run sends one real prompt and the
+[session instructions](../guide/providers.md#gemini-web-session-context)
+to Google. It consumes quota and can leave a saved conversation, even on
+failure. The script never deletes conversations.
+
 ## Profile live sessions
 
 For reported live CPU/RAM faults, identify the affected binary, retained history/store scale,

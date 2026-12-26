@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -232,29 +231,21 @@ func (a *agentProcess) ensureProcess(ctx context.Context, retryAfterInitFailure 
 func (a *agentProcess) spawnAndInit() (*runningProc, error) {
 	procCtx, procCancel := context.WithCancel(a.bridge.ctx)
 	cmd := exec.CommandContext(procCtx, a.cfg.Command, a.cfg.Args...)
-	if a.cfg.Kind == "agy" {
-		var overrideVal string
-		if a.cfg.ContextWindow > 0 {
-			overrideVal = strconv.FormatInt(a.cfg.ContextWindow, 10)
-		} else if a.cfg.ContextWindowPercent > 0 {
-			overrideVal = strconv.FormatFloat(a.cfg.ContextWindowPercent, 'f', -1, 64) + "%"
-		}
-		overridePrefix := agyAutoCompactOverrideEnv + "="
-		envFactsPrefix := agyEnvironmentFactsEnv + "="
-		baseEnv := os.Environ()
-		env := make([]string, 0, len(baseEnv)+2)
-		for _, kv := range baseEnv {
-			if strings.HasPrefix(kv, envFactsPrefix) {
-				continue
+	if a.cfg.Kind == "agy" || len(a.cfg.Env) > 0 {
+		// exec.Cmd uses the last occurrence of each environment key.
+		env := cmd.Environ()
+		for k, v := range a.cfg.Env {
+			if key := strings.TrimSpace(k); key != "" {
+				env = append(env, key+"="+v)
 			}
-			if overrideVal != "" && strings.HasPrefix(kv, overridePrefix) {
-				continue
-			}
-			env = append(env, kv)
 		}
-		env = append(env, envFactsPrefix+"1")
-		if overrideVal != "" {
-			env = append(env, overridePrefix+overrideVal)
+		if a.cfg.Kind == "agy" {
+			env = append(env, agyEnvironmentFactsEnv+"=1")
+			if a.cfg.ContextWindow > 0 {
+				env = append(env, agyAutoCompactOverrideEnv+"="+strconv.FormatInt(a.cfg.ContextWindow, 10))
+			} else if a.cfg.ContextWindowPercent > 0 {
+				env = append(env, agyAutoCompactOverrideEnv+"="+strconv.FormatFloat(a.cfg.ContextWindowPercent, 'f', -1, 64)+"%")
+			}
 		}
 		cmd.Env = env
 	}
@@ -397,13 +388,33 @@ func (a *agentProcess) spawnAndInit() (*runningProc, error) {
 	return proc, nil
 }
 
-func (a *agentProcess) markReady() {
+// Apply only replies from the current child. A failed sign-in clears Gemini
+// usage on every connected client, just like an explicit sign-out.
+func (a *agentProcess) applyAuthentication(proc *runningProc, reason string, result jsontext.Value) {
+	var groups []AgentQuotaGroup
+	var err error
+	if a.cfg.Kind == "gemini" && reason == "" {
+		groups, err = parseGeminiAuthQuotaGroups(result)
+	}
+	var usage *AgentQuotaSnapshot
 	a.mu.Lock()
-	if a.proc != nil {
-		a.ready = true
-		a.lastErr = ""
+	if a.proc != proc {
+		a.mu.Unlock()
+		return
+	}
+	a.ready = reason == ""
+	a.lastErr = reason
+	if a.cfg.Kind == "gemini" && err == nil {
+		usage = a.setQuotaLocked(groups)
 	}
 	a.mu.Unlock()
+
+	a.bridge.broadcast("bridge/agent/status", &struct {
+		Agent AgentInfo `json:"agent"`
+	}{Agent: a.snapshot()})
+	if usage != nil {
+		a.bridge.broadcast("bridge/agent/usage", usage)
+	}
 }
 
 func (a *agentProcess) close() {

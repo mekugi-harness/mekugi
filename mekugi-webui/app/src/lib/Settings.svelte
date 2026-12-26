@@ -2,6 +2,7 @@
   import Palette from "@lucide/svelte/icons/palette";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Monitor from "@lucide/svelte/icons/monitor";
+  import Sparkles from "@lucide/svelte/icons/sparkles";
   import type { Machine } from "./hub.svelte";
   import { provideSettings, useSettings, type SettingsPage } from "./settings-context";
 
@@ -9,6 +10,7 @@
     { name: "Appearance", icon: Palette, group: "Preferences" },
     { name: "Conversation", icon: MessageSquare, group: null },
     { name: "Machines", icon: Monitor, group: "Connections" },
+    { name: "Agents", icon: Sparkles, group: null },
   ] as const;
   export { provideSettings, useSettings, type SettingsPage };
 </script>
@@ -17,6 +19,7 @@
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import MachineSettings from "./MachineSettings.svelte";
+  import AgentSettings from "./AgentSettings.svelte";
   import DisplaySettings from "./DisplaySettings.svelte";
   import { appearance } from "./theme.svelte";
   import { preferences } from "./preferences.svelte";
@@ -190,6 +193,8 @@
             >
               {#if page === "Machines"}
                 <MachineSettings focus={recovery} {onclose} />
+              {:else if page === "Agents"}
+                <AgentSettings />
               {:else}
                 <DisplaySettings appearancePage={page === "Appearance"} />
                 {#if page === "Appearance" && appearance.storageError}

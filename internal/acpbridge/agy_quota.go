@@ -227,39 +227,50 @@ func (a *agentProcess) getQuota(ctx context.Context, forceRefresh bool) (*AgentQ
 		a.mu.Unlock()
 
 		fetchCtx, cancel := context.WithTimeout(a.bridge.ctx, agentQuotaFetchTimeout)
-		groups, err := adapter.FetchQuota(fetchCtx, a.cfg)
+		groups, err := adapter.FetchQuota(fetchCtx, a, forceRefresh)
 		cancel()
 
-		var snap *AgentQuotaSnapshot
 		a.mu.Lock()
-		if err == nil && len(groups) > 0 {
-			snap = &AgentQuotaSnapshot{
-				AgentID:   a.cfg.ID,
-				Label:     a.cfg.Label,
-				Kind:      a.cfg.Kind,
-				Groups:    groups,
-				UpdatedAt: time.Now().UnixMilli(),
-			}
-			a.quota = cloneQuotaSnapshot(snap)
-			a.quotaFetchedAt = time.Now()
-		} else if a.quota != nil {
-			snap = cloneQuotaSnapshot(a.quota)
-		}
 		a.quotaFetching = nil
 		close(ch)
-		a.mu.Unlock()
-
 		if err != nil {
-			if snap != nil {
-				return snap, true, nil
+			cached := cloneQuotaSnapshot(a.quota)
+			a.mu.Unlock()
+			if cached != nil {
+				return cached, true, nil
 			}
 			return nil, true, err
 		}
-		if snap != nil {
-			a.bridge.broadcastAgentUsage(snap)
+		changed := len(groups) > 0 || a.quota != nil
+		snap := a.setQuotaLocked(groups)
+		a.mu.Unlock()
+
+		if changed {
+			a.bridge.broadcast("bridge/agent/usage", snap)
+		}
+		if len(groups) == 0 {
+			return nil, true, nil
 		}
 		return snap, true, nil
 	}
+}
+
+// An empty snapshot clears subscribers' usage but is not a cache hit.
+func (a *agentProcess) setQuotaLocked(groups []AgentQuotaGroup) *AgentQuotaSnapshot {
+	a.quotaFetchedAt = time.Now()
+	snap := &AgentQuotaSnapshot{
+		AgentID:   a.cfg.ID,
+		Label:     a.cfg.Label,
+		Kind:      a.cfg.Kind,
+		Groups:    groups,
+		UpdatedAt: a.quotaFetchedAt.UnixMilli(),
+	}
+	if len(groups) == 0 {
+		a.quota = nil
+	} else {
+		a.quota = cloneQuotaSnapshot(snap)
+	}
+	return snap
 }
 
 func (a *agentProcess) refreshQuotaAsync() {

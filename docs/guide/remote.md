@@ -176,8 +176,12 @@ Canceling cannot recall audio already streamed to the provider.
   allow `in_app_dictation`.
 - Antigravity uses the signed-in default CLI account on the connector
   machine. Run `agy server start` there first. The shared server is
-  separate from the session's ACP process. Other ACP agents do not
-  support dictation.
+  separate from the session's ACP process.
+- Gemini sends audio to Gemini Web speech recognition using the selected
+  account for a new draft or the conversation's account when reopening.
+  No other provider takes over if that account is unavailable.
+
+Other ACP agents do not support dictation.
 
 Allow WebSocket upgrades for `/api/dictation` through the connector proxy.
 
@@ -273,6 +277,40 @@ icon and sharing pin and unread state.
   optional `--acp-mcp-token-file PATH`) to connect `agy` to an external
   `mekugi-mcp` server instead of the built-in helper, and `--acp-figure-dir PATH`
   to override the local directory served by `/api/acp/figures/`.
+
+### Gemini Web
+
+Before using Gemini in the Mekugi Web UI, connect
+[Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
+to **each paid Gemini account**. Open Gemini Web → Settings → Connected
+Apps → Custom apps, add your MCP endpoint as **Mekugi Devbox**, and
+complete authorization. Mekugi checks for this connection during sync.
+
+On the connector host, install Bun and point `mekugi connector --acp-config`
+at a JSON file like this. Replace the example path with the absolute path
+to the adapter in your Mekugi checkout:
+
+```json
+{
+  "agents": [{
+    "id": "gemini",
+    "label": "Gemini",
+    "kind": "gemini",
+    "autoAuthMethod": "gemini-cookies",
+    "command": "bun",
+    "args": ["/path/to/mekugi/internal/acpbridge/gemini/acp-adapter.ts"]
+  }]
+}
+```
+
+[Sync the account](../../extensions/mekugi-gemini-sync/README.md) and
+review [what Google receives](providers.md#gemini-web-session-context)
+before starting a chat.
+
+Mekugi asks Gemini to include a chat label in each Devbox script.
+Commands and outputs from the local journal appear only when the label
+matches. Older or unmarked calls can show just the tool name. Stop is
+available only for a matching live cell after Devbox reports its ID.
 
 ### Feature scope compared to native Codex
 

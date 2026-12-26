@@ -1,7 +1,9 @@
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import ListFilter from "@lucide/svelte/icons/list-filter";
+  import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { SvelteSet } from "svelte/reactivity";
   import { acp, type AcpListedRow } from "./acp.svelte";
@@ -19,6 +21,7 @@
 
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
+  import * as DropdownMenu from "./ui/dropdown-menu";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -72,7 +75,7 @@
     stateId: string;
     owner: Machine;
     thread: Listed;
-    backend: { kind: "mekugi" | "agy" | "acp"; label: string };
+    backend: { kind: "mekugi" | "agy" | "gemini" | "acp"; label: string };
     acp?: AcpListedRow;
   };
 
@@ -98,7 +101,7 @@
     const pinned: UnifiedRow[] = [];
     const others: UnifiedRow[] = [];
     for (const item of all) {
-      (hub.isPinned(item.owner.id, item.stateId) ? pinned : others).push(item);
+      (hub.isPinned(item.owner.id, item.stateId, item.acp?.pinned) ? pinned : others).push(item);
     }
     const byUpdate = (a: UnifiedRow, b: UnifiedRow) =>
       (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
@@ -106,18 +109,43 @@
     others.sort(byUpdate);
     return pinned.concat(others);
   });
+  let provider = $state<string>("all");
+  const providers = $derived.by(() => {
+    const map = new Map<string, { id: string; label: string; count: number }>();
+    for (const item of threads) {
+      const id = item.acp ? `acp:${item.acp.agentId}` : "mekugi";
+      const label = item.acp ? item.acp.agentLabel : "Mekugi";
+      const existing = map.get(id);
+      if (existing) existing.count += 1;
+      else map.set(id, { id, label, count: 1 });
+    }
+    return [...map.values()];
+  });
+  $effect(() => {
+    if (provider !== "all" && !providers.some((p) => p.id === provider)) {
+      provider = "all";
+    }
+  });
+  const filteredThreads = $derived(
+    provider === "all"
+      ? threads
+      : threads.filter((item) =>
+          provider === "mekugi" ? !item.acp : `acp:${item.acp?.agentId}` === provider,
+        ),
+  );
   const SIDEBAR_PAGE_SIZE = 50;
   let visibleLimit = $state(SIDEBAR_PAGE_SIZE);
   $effect(() => {
     void machine?.id;
     void hub.allMachines;
+    void provider;
     visibleLimit = SIDEBAR_PAGE_SIZE;
   });
 
   const visibleThreads = $derived.by((): UnifiedRow[] => {
-    if (threads.length <= visibleLimit) return threads;
-    const slice = threads.slice(0, visibleLimit);
-    const active = threads.find((item) =>
+    if (filteredThreads.length <= visibleLimit) return filteredThreads;
+    const slice = filteredThreads.slice(0, visibleLimit);
+    const active = filteredThreads.find((item) =>
       item.acp
         ? machine === item.owner &&
           view.acpAgent === item.acp.agentId &&
@@ -127,12 +155,12 @@
     if (active && !slice.includes(active)) slice.push(active);
     return slice;
   });
-  const hasMoreThreads = $derived(visibleThreads.length < threads.length);
+  const hasMoreThreads = $derived(visibleThreads.length < filteredThreads.length);
   function onSidebarScroll(event: Event & { currentTarget: HTMLElement }) {
     if (!inThreadView || !hasMoreThreads) return;
     const el = event.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
-      visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE);
+      visibleLimit = Math.min(filteredThreads.length, visibleLimit + SIDEBAR_PAGE_SIZE);
     }
   }
 
@@ -203,6 +231,53 @@
         <Mark /><span class="truncate">Mekugi</span>
       </span>
       <div class="flex shrink-0 items-center gap-1 text-muted">
+        {#if providers.length > 1}
+          {@const activeProvider = providers.find((item) => item.id === provider)}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger>
+              {#snippet child({ props })}
+                <button
+                  {...props}
+                  type="button"
+                  class="relative inline-flex size-8 items-center justify-center rounded-control transition-colors hover:bg-hover hover:text-ink {provider !==
+                  'all'
+                    ? 'text-accent'
+                    : 'text-muted'}"
+                  aria-label={activeProvider
+                    ? `Filter threads (${activeProvider.label})`
+                    : "Filter threads by provider"}
+                  title={activeProvider
+                    ? `Filter: ${activeProvider.label}`
+                    : "Filter threads by provider"}
+                >
+                  <ListFilter size="1rem" strokeWidth={1.75} aria-hidden="true" />
+                  {#if provider !== "all"}
+                    <span
+                      class="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+                      aria-hidden="true"
+                    ></span>
+                  {/if}
+                </button>
+              {/snippet}
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} class="w-40">
+              <DropdownMenu.Item class="gap-2" onSelect={() => (provider = "all")}>
+                <span class="flex-1">All</span>
+                {#if provider === "all"}
+                  <Check size="0.875rem" strokeWidth={2} aria-hidden="true" class="text-accent" />
+                {/if}
+              </DropdownMenu.Item>
+              {#each providers as item (item.id)}
+                <DropdownMenu.Item class="gap-2" onSelect={() => (provider = item.id)}>
+                  <span class="flex-1">{item.label}</span>
+                  {#if provider === item.id}
+                    <Check size="0.875rem" strokeWidth={2} aria-hidden="true" class="text-accent" />
+                  {/if}
+                </DropdownMenu.Item>
+              {/each}
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+        {/if}
         <Button
           variant="quiet"
           icon="search"
@@ -237,6 +312,23 @@
         <span>New thread</span>
       </button>
     {/if}
+    {#if machine || hub.allMachines}
+      {@const scope = hub.allMachines ? "all machines" : (machine?.label ?? "machine")}
+      <button
+        type="button"
+        class="{row} navigation-row min-h-9 text-body text-(--mk-ink)"
+        aria-current={!inThreadView ? "page" : undefined}
+        aria-label="Threads on {scope}"
+        title="View all threads on {scope}"
+        onclick={() => {
+          select(hub.allMachines ? undefined : machine?.id);
+          onnavigate();
+        }}
+      >
+        <MessagesSquare size="1.0625rem" strokeWidth={1.65} aria-hidden="true" class="text-muted" />
+        <span>Threads</span>
+      </button>
+    {/if}
   </div>
   <div
     class="relative mt-2 -mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
@@ -244,20 +336,6 @@
   >
     {#if machine || hub.allMachines}
       {#if machine && inThreadView}
-        {@const scope = hub.allMachines ? "all machines" : machine.label}
-        <button
-          type="button"
-          class="{row} {section} navigation-row mb-1 min-h-8 hover:text-ink"
-          aria-label="Threads on {scope}"
-          title="View all threads on {scope}"
-          onclick={() => {
-            select(hub.allMachines ? undefined : machine.id);
-            onnavigate();
-          }}
-        >
-          <span class="flex-1">Threads</span>
-          <ListFilter aria-hidden="true" size="0.9375rem" strokeWidth={1.65} />
-        </button>
         {#if hub.allMachines}
           {#if !threads.length}<p class={heading}>No open threads</p>{/if}
         {:else if machine.listError && machine.connection === "open"}
@@ -295,16 +373,19 @@
                 {thread}
                 {backend}
                 {now}
-                pinned={hub.isPinned(owner.id, stateId)}
+                pinned={hub.isPinned(owner.id, stateId, acpRow?.pinned)}
                 unread={hub.isUnread(owner.id, thread)}
                 onnavigate={() => {
                   if (acpRow) acp.focusSession(owner.id, acpRow.agentId, acpRow.sessionId, thread);
                   else hub.focusThread(owner.id, thread.id, thread);
                   onnavigate();
                 }}
-                onpin={() => void hub.togglePin(owner.id, stateId)}
+                onpin={() => void hub.togglePin(owner.id, stateId, acpRow?.pinned)}
                 onarchive={acpRow
-                  ? undefined
+                  ? () => {
+                      actionError = undefined;
+                      void hub.archiveAcpThread(owner.id, stateId, true);
+                    }
                   : () => {
                       actionError = undefined;
                       void hub.archiveThread(owner, thread.id).then((error) => {
@@ -332,7 +413,7 @@
             onclick={() =>
               (visibleLimit = Math.min(threads.length, visibleLimit + SIDEBAR_PAGE_SIZE))}
           >
-            Show more ({threads.length - visibleThreads.length} remaining)
+            Show more ({filteredThreads.length - visibleThreads.length} remaining)
           </button>
         {/if}
       {:else if workspaces.length}

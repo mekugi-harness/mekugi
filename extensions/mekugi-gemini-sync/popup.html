@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mekugi Gemini Sync</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div class="brand">
+          <svg class="spark" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"
+            />
+          </svg>
+          <div>
+            <h1>Mekugi Gemini Sync</h1>
+            <p class="subtitle">Multi-account Google session bridge</p>
+          </div>
+        </div>
+      </header>
+
+      <section class="status-grid" aria-label="Connection status">
+        <div class="status-row">
+          <span class="label">Google session</span>
+          <span id="google-status" class="pill muted">Checking…</span>
+        </div>
+        <div class="status-row">
+          <span class="label">Active tab</span>
+          <span id="mekugi-status" class="pill muted">Checking…</span>
+        </div>
+      </section>
+
+      <section id="account-picker" class="picker" hidden aria-label="Google accounts to sync">
+        <div class="picker-head">
+          <span class="picker-title">Accounts to sync</span>
+          <button id="toggle-all-btn" class="link-btn" type="button">Select all</button>
+        </div>
+        <div id="account-list" class="account-list"></div>
+      </section>
+
+      <section class="autosync" aria-label="Automatic background sync">
+        <div class="autosync-row">
+          <label class="autosync-toggle">
+            <input id="autosync-enabled" type="checkbox" checked />
+            <span>Auto-sync in background</span>
+          </label>
+          <select id="autosync-interval" class="autosync-select" aria-label="Auto-sync interval">
+            <option value="15">Every 15m</option>
+            <option value="30">Every 30m</option>
+            <option value="60">Every 60m</option>
+          </select>
+        </div>
+        <div id="autosync-meta" class="account-meta">Checks on cookie rotation &amp; periodically</div>
+      </section>
+
+      <div id="alert" class="alert" hidden></div>
+      <div id="results" class="results" hidden></div>
+
+      <footer class="actions">
+        <button id="sync-btn" class="btn primary" disabled>Sync selected accounts</button>
+        <button id="copy-btn" class="btn quiet" disabled>Copy cookies JSON</button>
+      </footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

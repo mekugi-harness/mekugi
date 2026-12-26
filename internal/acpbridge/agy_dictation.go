@@ -217,36 +217,27 @@ func (b *Bridge) ServeDictation(ctx context.Context, agentID string, conn *webso
 }
 
 func (d agyDaemon) sendAudio(ctx context.Context, transport *http.Transport, id string, conn *websocket.Conn, stopping chan<- struct{}) error {
-	var total, seq int
+	var recording pcmRecording
 	for {
-		typ, data, err := conn.Read(ctx)
-		if err != nil || typ != websocket.MessageText {
+		frame, err := recording.read(ctx, conn)
+		if err != nil {
 			return errAgyDictation
 		}
-		var frame controlapi.DictationFrame
-		if json.Unmarshal(data, &frame, json.RejectUnknownMembers(true)) != nil {
-			return errAgyDictation
-		}
-		if frame.Stop && seq > 0 && len(frame.Audio) == 0 {
+		if frame.Stop {
 			close(stopping)
 			_, err = d.audioRPC(ctx, transport, "EndAudioSession", struct {
 				ID   string `json:"sessionId"`
 				Last int    `json:"lastSequenceNumber"`
-			}{id, seq - 1})
+			}{id, recording.frames - 1})
 			return err
-		}
-		total += len(frame.Audio)
-		if frame.Stop || len(frame.Audio) == 0 || len(frame.Audio)%2 != 0 || total > controlapi.DictationLimit {
-			return errAgyDictation
 		}
 		_, err = d.audioRPC(ctx, transport, "SendAudioChunk", struct {
 			ID   string `json:"sessionId"`
 			Data []byte `json:"data"`
 			Seq  int    `json:"sequenceNumber"`
-		}{id, frame.Audio, seq})
+		}{id, frame.Audio, recording.frames - 1})
 		if err != nil {
 			return err
 		}
-		seq++
 	}
 }

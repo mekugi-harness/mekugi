@@ -14,13 +14,13 @@ import {
   type AcpToolLocation,
 } from "./acp-transport";
 import {
+  analyzeCodeModeScript,
   asJsonRecord,
-  classifyShellSegment,
+  classifyShellCommand,
   extractMcpEnvelope,
   formatCommandTail,
   isQuietInspectionVerb,
   parseCodeModeOutput,
-  parseShellSegments,
   normalizeCodeModeOpPath,
   projectCodeModeValues,
   projectMcpToolValue,
@@ -125,7 +125,7 @@ export interface AcpProjectionState {
 }
 
 const STANDALONE_FIGURE_LINK_RE =
-  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
+  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\((?:https:\/\/www\.google\.com\/search\?q=)?mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
 const STANDALONE_FIGURE_TAG_RE = /^[ \t]*<MekugiFigure\s+([^>]*?)\/>[ \t]*\r?$/;
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -316,18 +316,6 @@ export function parseAcpFigureSegments(source: string): AcpTextSegment[] {
 
   flushMarkdown(source.length);
   return segments;
-}
-
-function firstNonEmptyLine(text: string): string {
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed && !trimmed.startsWith("//")) return trimmed;
-  }
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed) return trimmed;
-  }
-  return "";
 }
 
 function extractOutputFromRaw(rawOutput: unknown): {
@@ -563,10 +551,9 @@ export function detectCodeModeCell(
     };
   }
 
-  const summary = (code ? firstNonEmptyLine(code) : "") || title || "exec";
   return {
     mode: "exec",
-    code,
+    ...analyzeCodeModeScript(code, title),
     workdir,
     box,
     stdout,
@@ -576,7 +563,6 @@ export function detectCodeModeCell(
     scriptFailed: parsedCodeModeOut.scriptFailed || undefined,
     errorText: parsedCodeModeOut.errorText,
     figures,
-    summary,
   };
 }
 
@@ -875,70 +861,15 @@ function projectCodeModeReceiptOps(
         const cmdFailed = op.exitCode !== undefined && op.exitCode !== 0;
         if (cmdFailed) hadCmdError = true;
         const exitCode = op.exitCode ?? (running ? undefined : 0);
-        const segs = parseShellSegments(op.command);
-        if (segs.length === 1) {
-          const classified = classifyShellSegment(segs[0], running, op.workdir);
-          const showTail = cmdFailed || !isQuietInspectionVerb(classified.verb);
-          const prev = values.at(-1);
-          if (
-            !cmdFailed &&
-            classified.kind === "reads" &&
-            classified.verb === "Read" &&
-            classified.reads?.length &&
-            prev &&
-            prev.kind === "reads" &&
-            prev.verb === "Read" &&
-            prev.reads &&
-            !prev.failed &&
-            prev.workdir === classified.workdir
-          ) {
-            prev.reads.push(...classified.reads);
-          } else {
-            values.push({
-              ...classified,
-              failed: cmdFailed,
-              exitCode,
-              ...(showTail && op.output ? formatCommandTail(op.output) : {}),
-            });
-          }
-        } else if (segs.length > 1) {
-          const classified = segs.map((seg) => classifyShellSegment(seg, running, op.workdir));
-          const allQuiet = !cmdFailed && classified.every((v) => isQuietInspectionVerb(v.verb));
-          if (allQuiet) {
-            for (const step of classified) {
-              const prev = values.at(-1);
-              if (
-                step.kind === "reads" &&
-                step.verb === "Read" &&
-                step.reads?.length &&
-                prev &&
-                prev.kind === "reads" &&
-                prev.verb === "Read" &&
-                prev.reads &&
-                !prev.failed &&
-                prev.workdir === step.workdir
-              ) {
-                prev.reads.push(...step.reads);
-              } else {
-                values.push({ ...step, failed: false, exitCode });
-              }
-            }
-          } else {
-            for (const step of classified) {
-              values.push(step);
-            }
-            values.push({
-              kind: "op",
-              verb: running ? "Running" : "Ran",
-              workdir: op.workdir,
-              batchExit: true,
-              running,
-              failed: cmdFailed,
-              exitCode,
-              ...(op.output ? formatCommandTail(op.output) : {}),
-            });
-          }
-        } else {
+        const steps = classifyShellCommand(op.command, running, op.workdir);
+        const quiet =
+          steps.length > 0 && !cmdFailed && steps.every((v) => isQuietInspectionVerb(v.verb));
+        const result = {
+          failed: cmdFailed,
+          exitCode,
+          ...(!quiet && op.output ? formatCommandTail(op.output) : {}),
+        };
+        if (!steps.length) {
           values.push({
             kind: "op",
             verb: running ? "Running" : "Ran",
@@ -946,10 +877,37 @@ function projectCodeModeReceiptOps(
             lang: "sh",
             workdir: op.workdir,
             running,
-            failed: cmdFailed,
-            exitCode,
-            ...(op.output ? formatCommandTail(op.output) : {}),
+            ...result,
           });
+        } else if (steps.length > 1 && !quiet) {
+          for (const step of steps) values.push(step);
+          values.push({
+            kind: "op",
+            verb: running ? "Running" : "Ran",
+            workdir: op.workdir,
+            batchExit: true,
+            running,
+            ...result,
+          });
+        } else {
+          for (const step of steps) {
+            const prev = values.at(-1);
+            if (
+              !cmdFailed &&
+              step.kind === "reads" &&
+              step.verb === "Read" &&
+              step.reads?.length &&
+              prev?.kind === "reads" &&
+              prev.verb === "Read" &&
+              prev.reads &&
+              !prev.failed &&
+              prev.workdir === step.workdir
+            ) {
+              prev.reads.push(...step.reads);
+            } else {
+              values.push({ ...step, ...result });
+            }
+          }
         }
         break;
       }
@@ -1952,9 +1910,9 @@ export function projectAcpTranscript(
             ...(failed && outText ? formatCommandTail(outText) : {}),
           });
         } else if (kindLower === "execute" || kindLower === "exec") {
-          const segs = parseShellSegments(titleTrim);
-          if (segs.length === 1) {
-            const v = classifyShellSegment(segs[0], running);
+          const steps = classifyShellCommand(titleTrim, running);
+          if (steps.length === 1) {
+            const v = steps[0];
             const tailFields =
               failed || (v.verb === "Ran" && outText) ? formatCommandTail(outText) : {};
             values.push({
@@ -1963,11 +1921,10 @@ export function projectAcpTranscript(
               exitCode: running || failed ? undefined : 0,
               ...tailFields,
             });
-          } else if (segs.length > 1) {
-            for (const seg of segs) {
-              values.push(classifyShellSegment(seg, running));
-            }
-            const tailFields = outText ? formatCommandTail(outText) : {};
+          } else if (steps.length > 1) {
+            for (const step of steps) values.push(step);
+            const quiet = !failed && steps.every((v) => isQuietInspectionVerb(v.verb));
+            const tailFields = !quiet && outText ? formatCommandTail(outText) : {};
             values.push({
               kind: "op",
               verb: running ? "Running" : "Ran",

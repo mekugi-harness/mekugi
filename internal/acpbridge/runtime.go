@@ -1,17 +1,20 @@
 package acpbridge
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -97,10 +100,26 @@ func (b *Bridge) collectSessionRuntime(ctx context.Context, cfg AgentConfig, ses
 		SessionID: sessionID,
 	}
 
-	// 1. Live processes from built-in code_mode_mcp (stoppable).
+	// Gemini invokes Devbox, not the connector's built-in Code Mode MCP.
+	// Only a chat-scoped yield receipt establishes ownership. A matching
+	// workspace or overlapping turn cannot identify the originating chat.
+	if cfg.Kind == "gemini" {
+		live := readLocalDevboxActiveCells()
+		b.mu.Lock()
+		if sess := b.sessions[sessionKey{agentID: cfg.ID, sessionID: sessionID}]; sess != nil {
+			for _, cell := range live {
+				if cell.startedMs > 0 && sess.ownedDevboxCells[cell.proc.ProcessID] == cell.startedMs {
+					payload.Processes = append(payload.Processes, cell.proc)
+				}
+			}
+		}
+		b.mu.Unlock()
+		return payload
+	}
+
 	procs := b.fetchCodeModeMCPProcesses(ctx, sessionID, cwd)
 
-	// 2. For agy sessions, discover persisted subagents and external activity/tasks.
+	// For agy sessions, discover persisted subagents and external activity/tasks.
 	if cfg.Kind == "agy" {
 		subs := discoverAgySubagents(cfg, sessionID)
 		if len(subs) > 0 {
@@ -211,6 +230,28 @@ func (b *Bridge) handleProcessStop(client *wsClient, msg rpcMessage) {
 		strings.ContainsAny(params.MCPSessionID, `/\`) || strings.Contains(params.MCPSessionID, "..") ||
 		strings.ContainsAny(params.ProcessID, `/\`) || strings.Contains(params.ProcessID, "..") {
 		b.sendError(client, msg.ID, -32602, "valid mcpSessionId and processId are required")
+		return
+	}
+	agent := b.agents[params.AgentID]
+	if params.MCPSessionID == "devbox" || (agent != nil && agent.cfg.Kind == "gemini") {
+		if agent == nil || agent.cfg.Kind != "gemini" || params.SessionID == "" || params.MCPSessionID != "devbox" {
+			b.sendError(client, msg.ID, -32602, "a Gemini session and Devbox cell are required")
+			return
+		}
+		current := b.collectSessionRuntime(client.ctx, agent.cfg, params.SessionID, agent.cfg.DefaultCwd)
+		if !slices.ContainsFunc(current.Processes, func(p SessionProcess) bool {
+			return p.Stoppable && p.ProcessID == params.ProcessID
+		}) {
+			b.sendError(client, msg.ID, -32602, "no matching stoppable cell in this session")
+			return
+		}
+		stopped, err := stopLocalDevboxCell(params.ProcessID)
+		if err != nil {
+			b.sendError(client, msg.ID, -32000, fmt.Sprintf("stop devbox process failed: %v", err))
+			return
+		}
+		b.sendResult(client, msg.ID, map[string]any{"stopped": stopped})
+		b.refreshAndPushRuntime(b.ctx, agent.cfg, params.SessionID, agent.cfg.DefaultCwd)
 		return
 	}
 	base := b.codeModeMCPBaseURL()
@@ -722,4 +763,93 @@ func readAgyTranscriptTailRows(path string, maxBytes int64) []agyTranscriptTailL
 		}
 	}
 	return rows
+}
+
+func mekugiStateDir() string {
+	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
+		return filepath.Join(base, "mekugi")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", "mekugi")
+	}
+	return ""
+}
+
+type localDevboxCell struct {
+	proc      SessionProcess
+	startedMs int64
+}
+
+func readLocalDevboxActiveCells() []localDevboxCell {
+	stateDir := mekugiStateDir()
+	if stateDir == "" {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(stateDir, "devbox-active-cells.json"))
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	var parsed struct {
+		UpdatedMs int64 `json:"updatedMs"`
+		Cells     []struct {
+			CellID    string `json:"cellId"`
+			Command   string `json:"command"`
+			Workdir   string `json:"workdir"`
+			StartedMs int64  `json:"startedMs"`
+			Stoppable bool   `json:"stoppable"`
+		} `json:"cells"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	out := make([]localDevboxCell, 0, len(parsed.Cells))
+	for _, c := range parsed.Cells {
+		if c.CellID == "" {
+			continue
+		}
+		cmd := strings.TrimSpace(c.Command)
+		if cmd == "" {
+			cmd = "devbox exec"
+		}
+		out = append(out, localDevboxCell{
+			proc: SessionProcess{
+				ProcessID:    c.CellID,
+				MCPSessionID: "devbox",
+				Command:      cmd,
+				Workdir:      c.Workdir,
+				Stoppable:    c.Stoppable,
+			},
+			startedMs: c.StartedMs,
+		})
+	}
+	return out
+}
+
+func stopLocalDevboxCell(cellID string) (bool, error) {
+	stateDir := mekugiStateDir()
+	if stateDir == "" {
+		return false, fmt.Errorf("mekugi state dir unavailable")
+	}
+	sockPath := filepath.Join(stateDir, "devbox-control.sock")
+	conn, err := net.DialTimeout("unix", sockPath, 3*time.Second)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintf(conn, "%s\n", cellID); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return false, err
+	}
+	resp := strings.TrimSpace(line)
+	if resp == "OK" {
+		return true, nil
+	}
+	if strings.HasPrefix(resp, "ERR") {
+		return false, fmt.Errorf("%s", resp)
+	}
+	return true, nil
 }

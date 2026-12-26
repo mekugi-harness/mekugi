@@ -127,3 +127,109 @@ export const UnmatchedFavoritesFallback: Story = {
     );
   },
 };
+
+const geminiModels = [
+  {
+    ...models[0]!,
+    id: "1",
+    model: "1",
+    displayName: "Gemini 3 Flash",
+    description: "Fast everyday reasoning",
+    isDefault: true,
+    supportedReasoningEfforts: [],
+  },
+  {
+    ...models[0]!,
+    id: "2",
+    model: "2",
+    displayName: "Gemini 3 Pro",
+    description: "Deep coding and analysis",
+    isDefault: false,
+    supportedReasoningEfforts: [],
+  },
+];
+
+const multiProviders = [
+  { id: "mekugi", label: "Mekugi", kind: "mekugi" as const, models },
+  { id: "agy", label: "Antigravity", kind: "agy" as const, models: [models[0]!] },
+  { id: "gemini", label: "Gemini", kind: "gemini" as const, models: geminiModels },
+];
+
+export const MultiProviderGemini: Story = {
+  tags: ["webui-only"],
+  args: {
+    providers: multiProviders,
+    activeProvider: "gemini",
+    providerKind: "gemini",
+    models: geminiModels,
+    model: "2",
+    effort: "",
+    open: true,
+  },
+  async play({ canvasElement }) {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    const trigger = await page.findByRole("button", { name: /Model settings: Gemini 3 Pro/ });
+    await expect(trigger.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
+    await expect(trigger.querySelector("img")).toBeNull();
+    const dialog = within(await page.findByRole("dialog", { name: "Model settings" }));
+    await expect(dialog.getByText("Gemini 3 Pro")).toBeVisible();
+    const geminiTab = dialog.getByRole("tab", { name: "Gemini" });
+    await expect(geminiTab.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
+    await expect(geminiTab.querySelector("img")).toBeNull();
+  },
+};
+
+export const GeminiSingleProvider: Story = {
+  tags: ["webui-only"],
+  args: {
+    providerKind: "gemini",
+    models: geminiModels,
+    model: "1",
+    effort: "",
+    open: true,
+  },
+  async play({ canvasElement }) {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    const trigger = await page.findByRole("button", { name: /Model settings: Gemini 3 Flash/ });
+    await expect(trigger.querySelector('svg[data-brand="gemini"]')).not.toBeNull();
+    await expect(trigger.querySelector("img")).toBeNull();
+    const dialog = within(await page.findByRole("dialog", { name: "Model settings" }));
+    await expect(dialog.getByText("Gemini 3 Flash")).toBeVisible();
+    await expect(dialog.queryByText("Mekugi")).toBeNull();
+  },
+};
+
+export const GeminiCookieExpired: Story = {
+  tags: ["webui-only"],
+  args: {
+    providers: [
+      { id: "mekugi", label: "Mekugi", kind: "mekugi" as const, models },
+      {
+        id: "gemini",
+        label: "Gemini",
+        kind: "gemini" as const,
+        models: [],
+        ready: false,
+        error:
+          "authenticate: Gemini Web session is not signed in (SNlM0e missing). Import fresh Google session cookies.",
+      },
+    ],
+    activeProvider: "gemini",
+    providerKind: "gemini",
+    models: [],
+    model: "",
+    effort: "",
+    open: true,
+  },
+  async play({ canvasElement }) {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    const dialog = within(await page.findByRole("dialog", { name: "Model settings" }));
+    await expect(dialog.getByRole("alert")).toHaveTextContent(
+      /Gemini Web session is not signed in.*Import fresh Google session cookies/i,
+    );
+    await expect(dialog.queryByText("No matching models.")).toBeNull();
+  },
+};

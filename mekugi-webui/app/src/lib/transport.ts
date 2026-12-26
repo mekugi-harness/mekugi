@@ -490,7 +490,9 @@ function attachmentBearing(method: RemoteHumanMethod, params: unknown): boolean 
 }
 
 type NativeTarget = { profile?: string } | { thread: string };
-export type DictationTarget = NativeTarget | { agentId: string };
+export type DictationTarget =
+  | NativeTarget
+  | { agentId: string; accountId?: string; sessionId?: string };
 export type DictationRequest = DictationTarget | { prewarm: NativeTarget };
 
 export class Connector {

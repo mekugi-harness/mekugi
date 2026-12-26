@@ -14,6 +14,8 @@ type ThreadState struct {
 	MachineID     string `json:"machineId"`
 	ThreadID      string `json:"threadId"`
 	Pinned        bool   `json:"pinned,omitempty"`
+	Unpinned      bool   `json:"unpinned,omitempty"`
+	Archived      bool   `json:"archived,omitempty"`
 	ReadUpdatedAt *int64 `json:"readUpdatedAt,omitempty"`
 	ReadAt        int64  `json:"readAt,omitempty"`
 	StateKey      string `json:"stateKey,omitempty"`
@@ -21,7 +23,7 @@ type ThreadState struct {
 }
 
 func (s ThreadState) isEmpty() bool {
-	return !s.Pinned && s.ReadAt == 0 && s.StateKey == "" && !s.Unread
+	return !s.Pinned && !s.Unpinned && !s.Archived && s.ReadAt == 0 && s.StateKey == "" && !s.Unread
 }
 
 type threadStatePatch struct {
@@ -30,6 +32,8 @@ type threadStatePatch struct {
 	ReadUpdatedAt  *int64  `json:"readUpdatedAt,omitempty"`
 	ExpectedReadAt *int64  `json:"expectedReadAt,omitempty"`
 	Pinned         *bool   `json:"pinned,omitempty"`
+	Unpinned       *bool   `json:"unpinned,omitempty"`
+	Archived       *bool   `json:"archived,omitempty"`
 	ReadAt         *int64  `json:"readAt,omitempty"`
 	StateKey       *string `json:"stateKey,omitempty"`
 	Unread         *bool   `json:"unread,omitempty"`
@@ -79,6 +83,12 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 		}
 		if patch.Pinned != nil {
 			merged.Pinned = *patch.Pinned
+		}
+		if patch.Unpinned != nil {
+			merged.Unpinned = *patch.Unpinned
+		}
+		if patch.Archived != nil {
+			merged.Archived = *patch.Archived
 		}
 		// A background tab can report the same event after another tab has
 		// acknowledged it. Merge pins independently of the read cursor.

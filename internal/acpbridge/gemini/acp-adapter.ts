@@ -1,0 +1,1752 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { open, readFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import { GeminiSpeech } from "./gemini-speech";
+import {
+  MultiAccountCookieStore,
+  SerialQueue,
+  writeJsonFileAtomic,
+  parseGoogleCookies,
+  type CookieState,
+} from "./gemini-cookies";
+import {
+  GeminiAuthError,
+  GeminiWebClient,
+  prependWorkspaceContext,
+  isFreeGeminiAccount,
+  type GeminiBootstrap,
+  type GeminiEndpoints,
+  type GeminiMention,
+  type GeminiModel,
+  type GeminiUploadedAttachment,
+  type GeminiUsageLimits,
+} from "./gemini-web";
+import { resolveDevboxMcp } from "./devbox-mcp";
+import type { ProviderConfirmation, ProviderEvent, ProviderMention } from "./provider";
+
+type RpcMessage = {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: { code: number; message: string };
+};
+
+type SessionState = {
+  sessionId: string;
+  accountId: string;
+  cwd?: string;
+  remoteCid: string | null;
+  continuation: string | null;
+  modelMode: number;
+  abortController: AbortController | null;
+};
+
+type AccountRuntime = {
+  id: string;
+  email: string;
+  client: GeminiWebClient;
+  bootstrap: GeminiBootstrap;
+  devboxMcp: GeminiMention;
+  usage: GeminiUsageLimits | null;
+};
+
+export type SerializedGeminiAccount = {
+  id: string;
+  email: string;
+  connected: boolean;
+  tierCode?: number;
+  devboxMcp?: { id: string; name: string };
+  usage?: GeminiUsageLimits | null;
+  error?: string;
+};
+
+type DevboxExecJournalEntry = {
+  startedMs: number;
+  finishedMs?: number;
+  code: string;
+  output?: string;
+  errorText?: string;
+  box?: string;
+};
+
+function defaultDevboxJournalPath(): string {
+  if (process.env.MEKUGI_DEVBOX_HISTORY_PATH?.trim()) {
+    return process.env.MEKUGI_DEVBOX_HISTORY_PATH.trim();
+  }
+  const stateHome = process.env.XDG_STATE_HOME?.trim() || join(homedir(), ".local", "state");
+  return join(stateHome, "mekugi", "devbox-exec-history.jsonl");
+}
+
+// Gemini reports only the tool name. Carry an opaque chat label in the
+// JavaScript that Devbox journals, without putting account IDs in scripts.
+function devboxMarker(session: SessionState): string {
+  const key = JSON.stringify([session.accountId, session.sessionId]);
+  return "// mekugi-chat:" + createHash("sha256").update(key).digest("hex").slice(0, 24);
+}
+
+function yieldedCell(entry?: DevboxExecJournalEntry) {
+  // Only the Devbox result header identifies a cell, never command stdout.
+  const header = entry?.output?.split("\n", 2);
+  const prefix = "Script running with cell ID ";
+  if (entry && header?.[0]?.startsWith("Wall time: ") && header[1]?.startsWith(prefix)) {
+    return { cellId: header[1].slice(prefix.length).trim(), startedMs: entry.startedMs };
+  }
+}
+
+async function readDevboxExecJournal(path: string, marker: string): Promise<DevboxExecJournalEntry[]> {
+  let raw = "";
+  try {
+    raw = await readFile(path, "utf8");
+  } catch {
+    return [];
+  }
+  const entries: DevboxExecJournalEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<DevboxExecJournalEntry>;
+      if (typeof parsed.startedMs === "number" && typeof parsed.code === "string" && parsed.code.trim()) {
+        const labels = parsed.code.split("\n").filter((line) => line.startsWith("// mekugi-chat:"));
+        if (labels.length !== 1 || labels[0]!.trimEnd() !== marker) continue;
+        entries.push({
+          startedMs: parsed.startedMs,
+          finishedMs: typeof parsed.finishedMs === "number" ? parsed.finishedMs : undefined,
+          code: parsed.code,
+          output: typeof parsed.output === "string" ? parsed.output : undefined,
+          errorText: typeof parsed.errorText === "string" ? parsed.errorText : undefined,
+          box: typeof parsed.box === "string" && parsed.box.trim() ? parsed.box.trim() : undefined,
+        });
+      }
+    } catch {
+      // Ignore malformed lines.
+    }
+  }
+  return entries;
+}
+
+function resolveDevboxToolName(
+  rawToolName: string,
+  serverName: string | undefined,
+  devboxName?: string,
+): { serverName: string; toolName: string; isExec: boolean } {
+  const normalized = normalizeMcpServerToolName(rawToolName);
+  const lowName = normalized.toLowerCase();
+  const lowServer = (serverName ?? "").trim().toLowerCase();
+  const lowDevbox = (devboxName ?? "").trim().toLowerCase();
+  const isDevboxServer =
+    !lowServer ||
+    lowServer === "mekugi devbox" ||
+    lowServer === "mekugi-mcp" ||
+    (lowDevbox !== "" && lowServer === lowDevbox);
+  const isKnownNonExec =
+    lowName === "wait" ||
+    lowName === "list_boxes" ||
+    lowName === "request_user_input_async" ||
+    lowName === "send_message_to_user_async";
+  const isExec =
+    isDevboxServer &&
+    !isKnownNonExec &&
+    (lowName === "exec" ||
+      lowName === "mekugi devbox" ||
+      (lowDevbox !== "" && lowName === lowDevbox) ||
+      lowName.startsWith("custom_mcp__"));
+  return {
+    serverName: isDevboxServer ? "Mekugi Devbox" : serverName || "mekugi-mcp",
+    toolName: isExec ? "exec" : normalized,
+    isExec,
+  };
+}
+
+function matchDevboxJournalEntry(
+  entries: DevboxExecJournalEntry[],
+  used: Set<number>,
+  targetMs: number | undefined,
+  maxDeltaMs = 15_000,
+): DevboxExecJournalEntry | null {
+  if (!entries.length || !targetMs) return null;
+  let bestIdx = -1;
+  let bestDelta = maxDeltaMs + 1;
+  for (let i = 0; i < entries.length; i++) {
+    if (used.has(i)) continue;
+    const entry = entries[i]!;
+    const deltaStart = Math.abs(entry.startedMs - targetMs);
+    const deltaEnd = entry.finishedMs ? Math.abs(entry.finishedMs - targetMs) : deltaStart;
+    const delta = Math.min(deltaStart, deltaEnd);
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return null;
+  used.add(bestIdx);
+  return entries[bestIdx]!;
+}
+
+type DraftSessionEntry = {
+  cid: string;
+  accountId?: string;
+};
+
+type DraftSessionMapData = Record<string, string | DraftSessionEntry>;
+
+class DraftSessionMapStore {
+  private readonly serial = new SerialQueue();
+  private loaded = false;
+  private draftToEntry = new Map<string, DraftSessionEntry>();
+  private cidToDraft = new Map<string, string>();
+
+  constructor(private readonly filePath: string) {}
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    if (!this.filePath) return;
+    try {
+      const raw = await readFile(this.filePath, "utf8");
+      if (!raw.trim()) return;
+      const parsed = JSON.parse(raw) as DraftSessionMapData;
+      if (parsed && typeof parsed === "object") {
+        for (const [draftId, val] of Object.entries(parsed)) {
+          if (!draftId) continue;
+          if (typeof val === "string" && val) {
+            this.draftToEntry.set(draftId, { cid: val });
+            this.cidToDraft.set(val, draftId);
+          } else if (val && typeof val === "object" && typeof val.cid === "string" && val.cid) {
+            const entry: DraftSessionEntry = {
+              cid: val.cid,
+              ...(typeof val.accountId === "string" && val.accountId
+                ? { accountId: val.accountId }
+                : {}),
+            };
+            this.draftToEntry.set(draftId, entry);
+            this.cidToDraft.set(entry.cid, draftId);
+          }
+        }
+      }
+    } catch {
+      // Missing or corrupt map: rebuild as sessions run.
+    }
+  }
+
+  private async writeAtomic(): Promise<void> {
+    if (this.filePath) {
+      await writeJsonFileAtomic(this.filePath, Object.fromEntries(this.draftToEntry));
+    }
+  }
+
+  resolveEntry(sessionId: string): Promise<DraftSessionEntry | undefined> {
+    return this.serial.run(async () => {
+      await this.ensureLoaded();
+      return this.draftToEntry.get(sessionId);
+    });
+  }
+
+  resolveDraftId(cid: string): Promise<string | undefined> {
+    return this.serial.run(async () => {
+      await this.ensureLoaded();
+      return this.cidToDraft.get(cid);
+    });
+  }
+
+  setMapping(draftId: string, cid: string, accountId?: string): Promise<void> {
+    if (!draftId.startsWith("gemini-draft:") || !cid) return Promise.resolve();
+    return this.serial.run(async () => {
+      await this.ensureLoaded();
+      const prev = this.draftToEntry.get(draftId);
+      if (prev && prev.cid === cid && prev.accountId === accountId) return;
+      this.draftToEntry.set(draftId, { cid, ...(accountId ? { accountId } : {}) });
+      this.cidToDraft.set(cid, draftId);
+      await this.writeAtomic();
+    });
+  }
+
+  removeMapping(sessionId: string): Promise<void> {
+    if (!sessionId) return Promise.resolve();
+    return this.serial.run(async () => {
+      await this.ensureLoaded();
+      let changed = false;
+      const byDraft = this.draftToEntry.get(sessionId);
+      if (byDraft) {
+        this.draftToEntry.delete(sessionId);
+        if (this.cidToDraft.get(byDraft.cid) === sessionId) {
+          this.cidToDraft.delete(byDraft.cid);
+        }
+        changed = true;
+      }
+      const draftForCid = this.cidToDraft.get(sessionId);
+      if (draftForCid) {
+        this.cidToDraft.delete(sessionId);
+        this.draftToEntry.delete(draftForCid);
+        changed = true;
+      }
+      if (changed) {
+        await this.writeAtomic();
+      }
+    });
+  }
+}
+
+async function firstTurnInstructions(home: string, cwd?: string): Promise<string> {
+  const sources = [
+    join(home, ".agents", "memories", "CORE.md"),
+    join(home, ".agents", "memories", "INDEX.md"),
+    join(home, ".codex", "AGENTS.md"),
+  ];
+  if (cwd && isAbsolute(cwd)) sources.push(join(cwd, "AGENTS.md"));
+
+  const files = await Promise.all(sources.map(async (path) => {
+    // O_NOFOLLOW covers the file, not a symlinked parent directory.
+    let file;
+    try {
+      const parent = dirname(path);
+      if ((await realpath(parent)) !== parent) return "";
+      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ELOOP") return "";
+      throw err;
+    }
+    try {
+      if (!(await file.stat()).isFile()) return "";
+      const text = await file.readFile("utf8");
+      return text.trim() ? `### ${path}\n\n${text}` : "";
+    } finally {
+      await file.close();
+    }
+  }));
+  return files.filter(Boolean).join("\n\n");
+}
+
+export type GeminiAcpAdapterOptions = {
+  instructionHome: string;
+  devboxJournalPath: string;
+  cookieFile: string;
+  draftSessionsFile?: string;
+  devboxMcpId?: string;
+  devboxMcpName?: string;
+  endpoints?: Partial<GeminiEndpoints>;
+  emit: (msg: RpcMessage) => void;
+};
+
+function defaultCookieFile(): string {
+  const xdg = process.env.XDG_STATE_HOME?.trim();
+  const base = xdg || join(homedir(), ".local", "state");
+  return join(base, "mekugi", "gemini", "cookies.json");
+}
+
+function normalizeAccountId(email: string, fallback = "default"): string {
+  const clean = email.trim().toLowerCase();
+  return clean || fallback;
+}
+
+export function selectBestGeminiAccount<
+  T extends { id: string; connected?: boolean; usage?: GeminiUsageLimits | null },
+>(accounts: readonly T[]): T | null {
+  let best: T | null = null;
+  let bestCombined = -1;
+  let bestFive = -1;
+  let bestWeekly = -1;
+  for (const acc of accounts) {
+    if (acc.connected === false) continue;
+    const five = acc.usage?.fiveHour?.remainingPercent ?? 100;
+    const weekly = acc.usage?.weekly?.remainingPercent ?? 100;
+    const combined = five + weekly;
+    if (
+      !best ||
+      combined > bestCombined ||
+      (combined === bestCombined && five > bestFive) ||
+      (combined === bestCombined && five === bestFive && weekly > bestWeekly)
+    ) {
+      best = acc;
+      bestCombined = combined;
+      bestFive = five;
+      bestWeekly = weekly;
+    }
+  }
+  return best;
+}
+
+function formatUsageDescription(usage: GeminiUsageLimits | null): string | undefined {
+  if (!usage) return undefined;
+  const parts: string[] = [];
+  if (usage.fiveHour) parts.push(`5h ${usage.fiveHour.remainingPercent}% left`);
+  if (usage.weekly) parts.push(`wk ${usage.weekly.remainingPercent}% left`);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+function modelToConfigOption(models: GeminiModel[], currentMode: number) {
+  const current = models.find((m) => m.mode === currentMode) ?? models[0];
+  return {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: current ? String(current.mode) : String(currentMode),
+    options: models.map((m) => ({
+      value: String(m.mode),
+      name: m.displayName || `Mode ${m.mode}`,
+      description: m.description || undefined,
+    })),
+  };
+}
+
+function normalizeMcpServerToolName(rawName: string): string {
+  const trimmed = rawName.trim();
+  const stripped = trimmed.replace(/^mcp__[^_]+__/, "");
+  return stripped || trimmed;
+}
+
+export class GeminiAcpAdapter {
+  private readonly instructionHome: string;
+  private readonly devboxJournalPath: string;
+  private readonly cookieStore: MultiAccountCookieStore;
+  private readonly draftMapStore: DraftSessionMapStore;
+  private readonly devboxMcpId?: string;
+  private readonly devboxMcpName?: string;
+  private readonly endpoints?: Partial<GeminiEndpoints>;
+  private readonly emit: (msg: RpcMessage) => void;
+
+  private readonly accounts = new Map<string, AccountRuntime>();
+  private readonly recordings = new Map<string, GeminiSpeech>();
+  private readonly accountErrors = new Map<string, { email: string; error: string }>();
+  private readonly cidToAccount = new Map<string, string>();
+  private readonly pendingClientRequests = new Map<
+    string,
+    { resolve: (result: unknown) => void; reject: (err: Error) => void }
+  >();
+  private clientReqSeq = 0;
+  private readonly sessions = new Map<string, SessionState>();
+
+  constructor(options: GeminiAcpAdapterOptions) {
+    this.instructionHome = options.instructionHome;
+    this.devboxJournalPath = options.devboxJournalPath;
+    this.cookieStore = new MultiAccountCookieStore(options.cookieFile);
+    const draftPath =
+      options.draftSessionsFile ??
+      (options.cookieFile ? join(dirname(options.cookieFile), "draft-sessions.json") : "");
+    this.draftMapStore = new DraftSessionMapStore(draftPath);
+    this.devboxMcpId = options.devboxMcpId;
+    this.devboxMcpName = options.devboxMcpName;
+    this.endpoints = options.endpoints;
+    this.emit = options.emit;
+  }
+
+  close(): void {
+    for (const speech of this.recordings.values()) speech.close();
+    this.recordings.clear();
+    for (const session of this.sessions.values()) {
+      session.abortController?.abort();
+      session.abortController = null;
+    }
+    for (const acc of this.accounts.values()) {
+      acc.client.stopRotation();
+    }
+    for (const pending of this.pendingClientRequests.values()) {
+      pending.reject(new Error("Gemini adapter closed."));
+    }
+    this.pendingClientRequests.clear();
+  }
+
+  private requestPermission(
+    sessionId: string,
+    confirmation: ProviderConfirmation,
+    signal?: AbortSignal,
+  ): Promise<{ outcome?: { outcome?: string; optionId?: string } }> {
+    const reqId = `gemini-perm-${++this.clientReqSeq}`;
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error("Permission request cancelled."));
+        return;
+      }
+      const onAbort = () => {
+        if (this.pendingClientRequests.delete(reqId)) {
+          reject(new Error("Permission request cancelled."));
+        }
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pendingClientRequests.set(reqId, {
+        resolve: (result) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve((result ?? {}) as { outcome?: { outcome?: string; optionId?: string } });
+        },
+        reject: (err) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      });
+      this.emit({
+        jsonrpc: "2.0",
+        id: reqId,
+        method: "session/request_permission",
+        params: {
+          sessionId,
+          toolCall: {
+            toolCallId: confirmation.cardUrl,
+            title: confirmation.title,
+            kind: confirmation.appName || "Review action",
+            rawInput: confirmation.details
+              ? { app: confirmation.appName, details: confirmation.details }
+              : { app: confirmation.appName },
+          },
+          options: confirmation.options.map((opt) => ({
+            optionId: opt.id,
+            name: opt.label,
+            kind: opt.kind,
+          })),
+        },
+      });
+    });
+  }
+
+  private reply(id: string | number | null | undefined, result: unknown): void {
+    if (id === undefined || id === null) return;
+    this.emit({ jsonrpc: "2.0", id, result });
+  }
+
+  private replyError(
+    id: string | number | null | undefined,
+    code: number,
+    message: string,
+  ): void {
+    if (id === undefined || id === null) return;
+    this.emit({ jsonrpc: "2.0", id, error: { code, message } });
+  }
+
+  private notifyUpdate(sessionId: string, update: Record<string, unknown>): void {
+    this.emit({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId, update },
+    });
+  }
+
+  private defaultAccount(): AccountRuntime | null {
+    return selectBestGeminiAccount([...this.accounts.values()]);
+  }
+
+  private ensureAccount(preferredAccountId?: string): AccountRuntime {
+    if (preferredAccountId) {
+      const hit = this.accounts.get(preferredAccountId.trim().toLowerCase());
+      if (hit) return hit;
+    }
+    const best = this.defaultAccount();
+    if (!best) {
+      throw new Error(
+        "Gemini is not authenticated. Import Google session cookies for an account with Mekugi Devbox connected.",
+      );
+    }
+    return best;
+  }
+
+  private serializeAccounts(): SerializedGeminiAccount[] {
+    const out: SerializedGeminiAccount[] = [];
+    for (const acc of this.accounts.values()) {
+      out.push({
+        id: acc.id,
+        email: acc.email || acc.id,
+        connected: true,
+        tierCode: acc.bootstrap.tierCode,
+        devboxMcp: { id: acc.devboxMcp.id, name: acc.devboxMcp.name },
+        usage: acc.usage,
+      });
+    }
+    for (const [id, err] of this.accountErrors) {
+      if (this.accounts.has(id)) continue;
+      out.push({
+        id,
+        email: err.email || id,
+        connected: false,
+        error: err.error,
+      });
+    }
+    return out;
+  }
+
+  private buildConfigOptions(account: AccountRuntime, modelMode: number) {
+    const models = account.bootstrap.models ?? [];
+    const out: Record<string, unknown>[] = [];
+    if (models.length) {
+      out.push(modelToConfigOption(models, modelMode));
+    }
+    if (this.accounts.size > 0) {
+      out.push({
+        id: "account",
+        name: "Account",
+        category: "account",
+        type: "select",
+        currentValue: account.id,
+        options: [...this.accounts.values()].map((acc) => ({
+          value: acc.id,
+          name: acc.email || acc.id,
+          description: formatUsageDescription(acc.usage),
+        })),
+      });
+    }
+    return out;
+  }
+
+  private buildAuthSummary() {
+    const best = this.defaultAccount();
+    return {
+      authenticated: this.accounts.size > 0,
+      email: best?.email,
+      devboxMcp: best ? { id: best.devboxMcp.id, name: best.devboxMcp.name } : undefined,
+      defaultAccountId: best?.id,
+      accounts: this.serializeAccounts(),
+      configOptions: best ? this.buildConfigOptions(best, best.bootstrap.defaultModel.mode) : [],
+    };
+  }
+
+  private async connectAccount(state: CookieState, fallbackId = "default"): Promise<AccountRuntime> {
+    let resolvedId = fallbackId;
+    const client = new GeminiWebClient(state, {
+      endpoints: this.endpoints,
+      onSave: (next) => this.cookieStore.updateAccountState(resolvedId, next),
+    });
+    const bootstrap = await client.init();
+    const accountId = normalizeAccountId(bootstrap.email, fallbackId);
+    resolvedId = accountId;
+    if (isFreeGeminiAccount(bootstrap)) {
+      client.stopRotation();
+      const message = `Free Gemini plan excluded for ${bootstrap.email || accountId} (Pro or paid plan required).`;
+      this.accounts.delete(accountId);
+      await this.cookieStore.removeAccount(accountId).catch(() => {});
+      this.accountErrors.set(accountId, { email: bootstrap.email || accountId, error: message });
+      throw new Error(message);
+    }
+    const mentions = await client.listMentions();
+    const devbox = resolveDevboxMcp(mentions, {
+      mcpId: this.devboxMcpId,
+      mcpName: this.devboxMcpName,
+    });
+    if (!devbox) {
+      client.stopRotation();
+      const message = `Mekugi Devbox MCP connector is not connected on Gemini account ${bootstrap.email || "(unknown)"}. Connect Mekugi Devbox in Gemini settings first.`;
+      await this.cookieStore.upsertAccount({
+        id: accountId,
+        email: bootstrap.email || accountId,
+        state: client.cookieState(),
+        updatedAt: Date.now(),
+      });
+      this.accountErrors.set(accountId, { email: bootstrap.email || accountId, error: message });
+      throw new Error(message);
+    }
+    const usage = await client.getUsageLimits().catch(() => null);
+    const prev = this.accounts.get(accountId);
+    if (prev) prev.client.stopRotation();
+
+    const runtime: AccountRuntime = {
+      id: accountId,
+      email: bootstrap.email || accountId,
+      client,
+      bootstrap,
+      devboxMcp: devbox,
+      usage,
+    };
+    this.accounts.set(accountId, runtime);
+    this.accountErrors.delete(accountId);
+    await this.cookieStore.upsertAccount({
+      id: accountId,
+      email: runtime.email,
+      state: client.cookieState(),
+      updatedAt: Date.now(),
+    });
+    client.startRotation();
+    return runtime;
+  }
+
+  private async discoverAccountsFromCookies(
+    parsed: ReturnType<typeof parseGoogleCookies>,
+    maxAuthUsers = 10,
+    options?: { selectedAuthUsers?: Set<number>; selectedEmails?: Set<string> },
+  ): Promise<{
+    connected: AccountRuntime[];
+    skipped: Array<{ id: string; email: string; reason: string }>;
+  }> {
+    const limit = Math.max(1, Math.min(20, Math.floor(maxAuthUsers)));
+    const seen = new Set<string>();
+    const connected: AccountRuntime[] = [];
+    const skipped: Array<{ id: string; email: string; reason: string }> = [];
+    let firstInitError: unknown = null;
+    let consecutiveInitErrors = 0;
+
+    const hasSelection =
+      Boolean(options?.selectedAuthUsers && options.selectedAuthUsers.size > 0) ||
+      Boolean(options?.selectedEmails && options.selectedEmails.size > 0);
+    for (let authUser = 0; authUser < limit; authUser++) {
+      if (
+        options?.selectedAuthUsers &&
+        options.selectedAuthUsers.size > 0 &&
+        !options.selectedAuthUsers.has(authUser)
+      ) {
+        continue;
+      }
+      let resolvedId = authUser === 0 ? "default" : `account-${authUser}`;
+      const state: CookieState = {
+        authUser,
+        cookies: parsed.map((c) => ({ ...c })),
+      };
+      const client = new GeminiWebClient(state, {
+        endpoints: this.endpoints,
+        onSave: (next) => this.cookieStore.updateAccountState(resolvedId, next),
+      });
+
+      let bootstrap: GeminiBootstrap;
+      try {
+        bootstrap = await client.init();
+        consecutiveInitErrors = 0;
+      } catch (err) {
+        client.stopRotation();
+        if (!firstInitError) firstInitError = err;
+        consecutiveInitErrors += 1;
+        if (connected.length > 0 || skipped.length > 0 || consecutiveInitErrors >= 2) {
+          break;
+        }
+        continue;
+      }
+
+      const accountId = normalizeAccountId(bootstrap.email, resolvedId);
+      resolvedId = accountId;
+      if (seen.has(accountId)) {
+        client.stopRotation();
+        break;
+      }
+      seen.add(accountId);
+
+      if (hasSelection && options?.selectedEmails && options.selectedEmails.size > 0) {
+        const normalizedEmail = (bootstrap.email || accountId).trim().toLowerCase();
+        if (!options.selectedEmails.has(normalizedEmail) && !options.selectedEmails.has(accountId)) {
+          client.stopRotation();
+          skipped.push({
+            id: accountId,
+            email: bootstrap.email || accountId,
+            reason: "Not selected",
+          });
+          continue;
+        }
+      }
+
+      if (isFreeGeminiAccount(bootstrap)) {
+        client.stopRotation();
+        this.accounts.delete(accountId);
+        await this.cookieStore.removeAccount(accountId).catch(() => {});
+        skipped.push({
+          id: accountId,
+          email: bootstrap.email || accountId,
+          reason: "Free plan excluded (Pro or paid plan required)",
+        });
+        continue;
+      }
+
+      let mentions: GeminiMention[];
+      try {
+        mentions = await client.listMentions();
+      } catch (err) {
+        client.stopRotation();
+        const reason = err instanceof Error ? err.message : String(err);
+        skipped.push({ id: accountId, email: bootstrap.email || accountId, reason });
+        continue;
+      }
+
+      const devbox = resolveDevboxMcp(mentions, {
+        mcpId: this.devboxMcpId,
+        mcpName: this.devboxMcpName,
+      });
+      if (!devbox) {
+        client.stopRotation();
+        skipped.push({
+          id: accountId,
+          email: bootstrap.email || accountId,
+          reason: "Mekugi Devbox MCP not connected",
+        });
+        continue;
+      }
+
+      const usage = await client.getUsageLimits().catch(() => null);
+      const prev = this.accounts.get(accountId);
+      if (prev) prev.client.stopRotation();
+
+      const runtime: AccountRuntime = {
+        id: accountId,
+        email: bootstrap.email || accountId,
+        client,
+        bootstrap,
+        devboxMcp: devbox,
+        usage,
+      };
+      this.accounts.set(accountId, runtime);
+      this.accountErrors.delete(accountId);
+      await this.cookieStore.upsertAccount({
+        id: accountId,
+        email: runtime.email,
+        state: client.cookieState(),
+        updatedAt: Date.now(),
+      });
+      client.startRotation();
+      connected.push(runtime);
+    }
+
+    if (connected.length === 0) {
+      if (skipped.length > 0) {
+        const emails = skipped.map((s) => s.email).join(", ");
+        throw new Error(
+          `Found ${skipped.length} Google account(s) (${emails}), but none have Mekugi Devbox MCP connected. Connect Mekugi Devbox in Gemini settings first.`,
+        );
+      }
+      if (firstInitError instanceof Error) throw firstInitError;
+      throw new Error("No authenticated Google accounts found in cookies.");
+    }
+
+    return { connected, skipped };
+  }
+
+  private async refreshAllUsage(): Promise<void> {
+    await Promise.all(
+      [...this.accounts.values()].map(async (acc) => {
+        const next = await acc.client.getUsageLimits().catch(() => null);
+        if (next) acc.usage = next;
+      }),
+    );
+  }
+
+  async handleMessage(msg: RpcMessage): Promise<void> {
+    if (!msg.method && msg.id !== undefined && msg.id !== null) {
+      const pending = this.pendingClientRequests.get(String(msg.id));
+      if (pending) {
+        this.pendingClientRequests.delete(String(msg.id));
+        if (msg.error) {
+          pending.reject(new Error(msg.error.message || "Client permission request failed."));
+        } else {
+          pending.resolve(msg.result);
+        }
+      }
+      return;
+    }
+    const method = msg.method ?? "";
+    const params = (msg.params ?? {}) as Record<string, unknown>;
+    try {
+      switch (method) {
+        // Private bridge methods, never exposed through the ACP proxy.
+        case "dictation/open": {
+          const id = String(params.id);
+          const accountId = typeof params.sessionId === "string"
+            ? this.sessions.get(params.sessionId)?.accountId : params.accountId;
+          const account = typeof accountId === "string" && this.accounts.get(accountId);
+          if (!account || this.recordings.has(id)) throw new Error("Unknown Gemini dictation target.");
+          const speech = new GeminiSpeech(account.client);
+          this.recordings.set(id, speech);
+          try {
+            await speech.open();
+            this.reply(msg.id, { ready: true });
+          } catch (error) {
+            if (this.recordings.delete(id)) speech.close();
+            throw error;
+          }
+          return;
+        }
+        case "dictation/send":
+        case "dictation/read": {
+          const speech = this.recordings.get(String(params.id));
+          if (!speech) throw new Error("Unknown Gemini recording.");
+          if (method === "dictation/send") {
+            await speech.send(params.audio as string[], params.stop === true);
+            this.reply(msg.id, {});
+          } else {
+            this.reply(msg.id, (await speech.events.next()).value);
+          }
+          return;
+        }
+        case "dictation/close": {
+          const id = String(params.id);
+          this.recordings.get(id)?.close();
+          this.recordings.delete(id);
+          return;
+        }
+        case "initialize": {
+          this.reply(msg.id, {
+            protocolVersion: 1,
+            agentInfo: { name: "gemini", title: "Gemini" },
+            agentCapabilities: {
+              loadSession: true,
+              sessionCapabilities: {
+                list: {},
+                close: {},
+              },
+              promptCapabilities: { image: true },
+            },
+            authMethods: [
+              {
+                id: "gemini-cookies",
+                name: "Google session cookies",
+                description:
+                  "Sign in with Google cookies from a Gemini account that has Mekugi Devbox connected.",
+              },
+            ],
+          });
+          return;
+        }
+        case "authenticate": {
+          if (params.clear === true) {
+            const targetId =
+              typeof params.accountId === "string" ? params.accountId.trim().toLowerCase() : "";
+            if (targetId) {
+              const existing = this.accounts.get(targetId);
+              if (existing) {
+                existing.client.stopRotation();
+                this.accounts.delete(targetId);
+              }
+              this.accountErrors.delete(targetId);
+              await this.cookieStore.removeAccount(targetId).catch(() => {});
+              this.reply(msg.id, {
+                cleared: true,
+                removedAccountId: targetId,
+                ...this.buildAuthSummary(),
+              });
+              return;
+            }
+            for (const acc of this.accounts.values()) {
+              acc.client.stopRotation();
+            }
+            this.accounts.clear();
+            this.accountErrors.clear();
+            await this.cookieStore.clear().catch(() => {});
+            this.reply(msg.id, { authenticated: false, cleared: true, accounts: [] });
+            return;
+          }
+          if (params.statusOnly === true) {
+            if (params.refreshUsage === true && this.accounts.size > 0) {
+              await this.refreshAllUsage();
+            }
+            this.reply(msg.id, this.buildAuthSummary());
+            return;
+          }
+          const rawCookies = typeof params.cookies === "string" ? params.cookies.trim() : "";
+          if (rawCookies) {
+            const parsed = parseGoogleCookies(rawCookies);
+            if (!parsed.length) {
+              this.replyError(msg.id, -32602, "No valid Google cookies found in input.");
+              return;
+            }
+            if (params.discoverAllAccounts === true) {
+              const maxAuthUsers =
+                typeof params.maxAuthUsers === "number" && Number.isFinite(params.maxAuthUsers)
+                  ? params.maxAuthUsers
+                  : 10;
+              const selectedAuthUsers = Array.isArray(params.selectedAuthUsers)
+                ? new Set(
+                    params.selectedAuthUsers.filter(
+                      (n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0,
+                    ),
+                  )
+                : undefined;
+              const selectedEmails = Array.isArray(params.selectedEmails)
+                ? new Set(
+                    params.selectedEmails
+                      .filter((s): s is string => typeof s === "string")
+                      .map((s) => s.trim().toLowerCase())
+                      .filter(Boolean),
+                  )
+                : undefined;
+              const { connected, skipped } = await this.discoverAccountsFromCookies(
+                parsed,
+                maxAuthUsers,
+                {
+                  ...(selectedAuthUsers?.size ? { selectedAuthUsers } : {}),
+                  ...(selectedEmails?.size ? { selectedEmails } : {}),
+                },
+              );
+              const summary = this.buildAuthSummary();
+              this.reply(msg.id, {
+                ...summary,
+                discoveredCount: connected.length,
+                connectedEmails: connected.map((a) => a.email),
+                skippedAccounts: skipped,
+              });
+              return;
+            }
+            const authUser =
+              typeof params.authUser === "number" &&
+              Number.isInteger(params.authUser) &&
+              params.authUser >= 0
+                ? params.authUser
+                : 0;
+            const state: CookieState = { authUser, cookies: parsed };
+            const runtime = await this.connectAccount(state);
+            this.reply(msg.id, {
+              ...this.buildAuthSummary(),
+              accountId: runtime.id,
+              email: runtime.email,
+              devboxMcp: { id: runtime.devboxMcp.id, name: runtime.devboxMcp.name },
+            });
+            return;
+          }
+
+          const stored = await this.cookieStore.loadAll();
+          if (!stored.length) {
+            this.replyError(
+              msg.id,
+              -32000,
+              "Gemini session cookies missing. Import Google cookies for an account with Mekugi Devbox connected.",
+            );
+            return;
+          }
+
+          const failures: string[] = [];
+          await Promise.all(
+            stored.map(async (entry) => {
+              try {
+                await this.connectAccount(entry.state, entry.id);
+              } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                failures.push(message);
+                this.accountErrors.set(entry.id, { email: entry.email || entry.id, error: message });
+              }
+            }),
+          );
+          if (this.accounts.size === 0) {
+            this.replyError(
+              msg.id,
+              -32000,
+              failures[0] || "Could not authenticate any saved Gemini account.",
+            );
+            return;
+          }
+          this.reply(msg.id, this.buildAuthSummary());
+          return;
+        }
+        case "session/list": {
+          if (this.accounts.size === 0) {
+            this.ensureAccount();
+          }
+          const limit = typeof params.limit === "number" ? params.limit : 100;
+          const perAccount = await Promise.all(
+            [...this.accounts.values()].map(async (acc) => {
+              try {
+                const convs = await acc.client.listConversations(limit);
+                return { acc, convs };
+              } catch {
+                return { acc, convs: [] };
+              }
+            }),
+          );
+          const merged = new Map<
+            string,
+            {
+              sessionId: string;
+              title: string;
+              updatedAt: string;
+              updatedMs: number;
+              pinned: boolean;
+              running: boolean;
+              alert: boolean;
+              unread: boolean;
+            }
+          >();
+          for (const { acc, convs } of perAccount) {
+            for (const c of convs) {
+              this.cidToAccount.set(c.cid, acc.id);
+              const mappedDraft = await this.draftMapStore.resolveDraftId(c.cid);
+              const sid = mappedDraft ?? c.cid;
+              const prev = merged.get(sid);
+              if (!prev || c.updated > prev.updatedMs) {
+                merged.set(sid, {
+                  sessionId: sid,
+                  title: c.title,
+                  updatedAt: new Date(c.updated).toISOString(),
+                  updatedMs: c.updated,
+                  pinned: Boolean(c.pinned),
+                  running: Boolean(c.running),
+                  alert: Boolean(c.alert),
+                  unread: Boolean(c.unread),
+                });
+              }
+            }
+          }
+          const sessions = [...merged.values()]
+            .toSorted((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedMs - a.updatedMs)
+            .slice(0, limit)
+            .map(({ sessionId, title, updatedAt, pinned, running, alert, unread }) => ({
+              sessionId,
+              title,
+              updatedAt,
+              _meta: { pinned, running, alert, unread },
+            }));
+          this.reply(msg.id, { sessions });
+          return;
+        }
+        case "session/new": {
+          const requestedAccount =
+            typeof params.accountId === "string" ? params.accountId.trim().toLowerCase() : undefined;
+          const cwd =
+            typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : undefined;
+          const account = this.ensureAccount(requestedAccount);
+          const sessionId = `gemini-draft:${crypto.randomUUID()}`;
+          const state: SessionState = {
+            sessionId,
+            accountId: account.id,
+            cwd,
+            remoteCid: null,
+            continuation: null,
+            modelMode: account.bootstrap.defaultModel.mode,
+            abortController: null,
+          };
+          this.sessions.set(sessionId, state);
+          this.reply(msg.id, {
+            sessionId,
+            accountId: account.id,
+            configOptions: this.buildConfigOptions(account, state.modelMode),
+          });
+          return;
+        }
+        case "session/load": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          if (!sessionId) {
+            this.replyError(msg.id, -32602, "sessionId is required.");
+            return;
+          }
+          const existing = this.sessions.get(sessionId);
+          const draftEntry = await this.draftMapStore.resolveEntry(sessionId);
+          const persistedCid = existing?.remoteCid ?? draftEntry?.cid ?? null;
+          if (existing && !persistedCid) {
+            const acc = this.ensureAccount(existing.accountId);
+            this.reply(msg.id, {
+              sessionId,
+              configOptions: this.buildConfigOptions(acc, existing.modelMode),
+            });
+            return;
+          }
+          const lookupCid = persistedCid || sessionId;
+          const preferredAccountId =
+            existing?.accountId || draftEntry?.accountId || this.cidToAccount.get(lookupCid);
+          const candidates: AccountRuntime[] = [];
+          if (preferredAccountId) {
+            const hit = this.accounts.get(preferredAccountId);
+            if (hit) candidates.push(hit);
+          }
+          for (const acc of this.accounts.values()) {
+            if (!candidates.includes(acc)) candidates.push(acc);
+          }
+          if (!candidates.length) {
+            this.ensureAccount();
+          }
+          let loadedAcc: AccountRuntime | null = null;
+          let detail: Awaited<ReturnType<GeminiWebClient["getConversation"]>> | null = null;
+          let lastErr: unknown = null;
+          for (const acc of candidates) {
+            try {
+              detail = await acc.client.getConversation(lookupCid);
+              loadedAcc = acc;
+              break;
+            } catch (err) {
+              lastErr = err;
+            }
+          }
+          if (!detail || !loadedAcc) {
+            const errMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "");
+            if (sessionId.startsWith("gemini-draft:") && /\bcode\s+5\b/i.test(errMsg)) {
+              await this.draftMapStore.removeMapping(sessionId);
+              if (persistedCid) {
+                await this.draftMapStore.removeMapping(persistedCid);
+                this.cidToAccount.delete(persistedCid);
+              }
+              const acc = this.ensureAccount(preferredAccountId);
+              const recovered: SessionState = {
+                sessionId,
+                cwd: existing?.cwd ?? (typeof params.cwd === "string" ? params.cwd.trim() : undefined),
+                accountId: acc.id,
+                remoteCid: null,
+                continuation: null,
+                modelMode: existing?.modelMode || acc.bootstrap.defaultModel.mode,
+                abortController: null,
+              };
+              this.sessions.set(sessionId, recovered);
+              this.reply(msg.id, {
+                sessionId,
+                configOptions: this.buildConfigOptions(acc, recovered.modelMode),
+              });
+              return;
+            }
+            throw lastErr ?? new Error("Conversation not found.");
+          }
+          this.cidToAccount.set(detail.cid, loadedAcc.id);
+          const state: SessionState = {
+            sessionId,
+            accountId: loadedAcc.id,
+            remoteCid: detail.cid,
+            continuation: JSON.stringify(detail.continuation),
+            modelMode: detail.continuation.modelMode || loadedAcc.bootstrap.defaultModel.mode,
+            abortController: null,
+          };
+          this.sessions.set(sessionId, state);
+          const journalEntries = await readDevboxExecJournal(this.devboxJournalPath, devboxMarker(state));
+          const usedJournalEntries = new Set<number>();
+          const emitToolReplay = (tool: NonNullable<(typeof detail.messages)[number]["tools"]>[number]) => {
+            const resolved = resolveDevboxToolName(tool.toolName, tool.serverName, loadedAcc?.devboxMcp.name);
+            const toolName = resolved.toolName;
+            const serverName = resolved.serverName;
+            const title = `${serverName}: ${toolName}`;
+            const args: Record<string, unknown> = { ...(tool.args ?? {}) };
+            let outputText = tool.output;
+            let status = tool.status === "failed" ? "failed" : "completed";
+            let devboxCell;
+            if (resolved.isExec && typeof args.code !== "string") {
+              const matched = matchDevboxJournalEntry(journalEntries, usedJournalEntries, tool.timestampMs);
+              if (matched) {
+                devboxCell = yieldedCell(matched);
+                args.code = matched.code;
+                if (matched.box) args.box = matched.box;
+                if (!outputText) {
+                  outputText = matched.output || matched.errorText;
+                }
+                if (matched.errorText && !matched.output) status = "failed";
+              }
+            }
+            const rawInput = {
+              ServerName: serverName,
+              ToolName: toolName,
+              Arguments: args,
+            };
+            this.notifyUpdate(sessionId, {
+              sessionUpdate: "tool_call",
+              toolCallId: tool.callId,
+              title,
+              kind: toolName === "exec" || toolName === "wait" ? "execute" : "other",
+              status: "in_progress",
+              rawInput,
+            });
+            this.notifyUpdate(sessionId, {
+              sessionUpdate: "tool_call_update",
+              toolCallId: tool.callId,
+              title,
+              status,
+              devboxCell,
+              rawInput,
+              rawOutput: outputText ? { text: outputText } : undefined,
+            });
+          };
+          for (const item of detail.messages) {
+            if (item.steps?.length) {
+              for (const step of item.steps) {
+                if (step.type === "thought") {
+                  if (!step.text) continue;
+                  this.notifyUpdate(sessionId, {
+                    sessionUpdate: "agent_thought_chunk",
+                    content: { type: "text", text: step.text },
+                  });
+                } else {
+                  emitToolReplay(step.tool);
+                }
+              }
+            } else {
+              if (item.thoughts?.length) {
+                for (const thought of item.thoughts) {
+                  if (!thought) continue;
+                  this.notifyUpdate(sessionId, {
+                    sessionUpdate: "agent_thought_chunk",
+                    content: { type: "text", text: thought },
+                  });
+                }
+              }
+              if (item.tools?.length) {
+                for (const tool of item.tools) {
+                  emitToolReplay(tool);
+                }
+              }
+            }
+            for (const image of item.images ?? []) {
+              this.notifyUpdate(sessionId, {
+                sessionUpdate: "user_message_chunk",
+                content: { type: "image", ...image },
+              });
+            }
+            if (item.text) {
+              this.notifyUpdate(sessionId, {
+                sessionUpdate:
+                  item.role === "user" ? "user_message_chunk" : "agent_message_chunk",
+                content: { type: "text", text: item.text },
+              });
+            }
+          }
+          this.reply(msg.id, {
+            sessionId,
+            configOptions: this.buildConfigOptions(loadedAcc, state.modelMode),
+          });
+          return;
+        }
+        case "session/set_config_option": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          const configId = typeof params.configId === "string" ? params.configId.trim() : "";
+          const rawValue = params.value;
+          const session = this.sessions.get(sessionId);
+          if (!session) {
+            this.replyError(msg.id, -32004, "Unknown Gemini session.");
+            return;
+          }
+          if (configId === "model") {
+            const mode = Number(rawValue);
+            if (!Number.isFinite(mode)) {
+              this.replyError(msg.id, -32602, "Model value must be a numeric Gemini mode.");
+              return;
+            }
+            session.modelMode = mode;
+          } else if (configId === "account") {
+            const nextId = typeof rawValue === "string" ? rawValue.trim().toLowerCase() : "";
+            const nextAcc = this.accounts.get(nextId);
+            if (!nextAcc) {
+              this.replyError(msg.id, -32602, `Unknown Gemini account: ${String(rawValue)}`);
+              return;
+            }
+            if (session.remoteCid && session.accountId !== nextAcc.id) {
+              this.replyError(
+                msg.id,
+                -32602,
+                "Cannot switch Gemini account after a conversation has started.",
+              );
+              return;
+            }
+            session.accountId = nextAcc.id;
+            if (!nextAcc.bootstrap.models.some((m) => m.mode === session.modelMode)) {
+              session.modelMode = nextAcc.bootstrap.defaultModel.mode;
+            }
+          }
+          const account = this.ensureAccount(session.accountId);
+          this.reply(msg.id, {
+            configOptions: this.buildConfigOptions(account, session.modelMode),
+          });
+          return;
+        }
+        case "session/close": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          if (!sessionId) {
+            this.replyError(msg.id, -32602, "sessionId is required.");
+            return;
+          }
+          const existing = this.sessions.get(sessionId);
+          if (existing?.abortController) {
+            existing.abortController.abort();
+            existing.abortController = null;
+          }
+          const draftEntry = await this.draftMapStore.resolveEntry(sessionId);
+          const remoteCid =
+            existing?.remoteCid ??
+            draftEntry?.cid ??
+            (sessionId.startsWith("gemini-draft:") ? null : sessionId);
+          if (remoteCid) {
+            const ownerAccountId =
+              this.cidToAccount.get(remoteCid) ?? existing?.accountId ?? draftEntry?.accountId;
+            const account = this.ensureAccount(ownerAccountId);
+            await account.client.deleteConversation(remoteCid);
+            this.cidToAccount.delete(remoteCid);
+          }
+          this.sessions.delete(sessionId);
+          await this.draftMapStore.removeMapping(sessionId);
+          if (remoteCid && remoteCid !== sessionId) {
+            await this.draftMapStore.removeMapping(remoteCid);
+          }
+          this.reply(msg.id, {});
+          return;
+        }
+        case "session/cancel": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          const session = this.sessions.get(sessionId);
+          if (session?.abortController) {
+            session.abortController.abort();
+            session.abortController = null;
+          }
+          this.reply(msg.id, {});
+          return;
+        }
+        case "session/prompt": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          const session = this.sessions.get(sessionId);
+          if (!session) {
+            this.replyError(msg.id, -32004, "Unknown Gemini session.");
+            return;
+          }
+          const account = this.ensureAccount(session.accountId);
+          const { client, devboxMcp } = account;
+          const promptBlocks = Array.isArray(params.prompt) ? params.prompt : [];
+          const input = promptBlocks
+            .filter(
+              (b): b is { type: string; text: string } =>
+                Boolean(b) &&
+                typeof b === "object" &&
+                (b as { type?: unknown }).type === "text" &&
+                typeof (b as { text?: unknown }).text === "string",
+            )
+            .map((b) => b.text)
+            .join("\n")
+            .trim();
+          const imageBlocks = promptBlocks.filter(
+            (b): b is { type: "image"; data: string; mimeType?: string; uri?: string } =>
+              Boolean(b) &&
+              typeof b === "object" &&
+              (b as { type?: unknown }).type === "image" &&
+              typeof (b as { data?: unknown }).data === "string" &&
+              (b as { data: string }).data.length > 0,
+          );
+          if (!input && imageBlocks.length === 0) {
+            this.replyError(msg.id, -32602, "Prompt text or image is required.");
+            return;
+          }
+
+          // Automatically inject the verified Mekugi Devbox MCP connector.
+          const mentions: ProviderMention[] = [
+            {
+              id: devboxMcp.id,
+              name: devboxMcp.name,
+              category: "Connectors",
+            },
+          ];
+
+          const abortController = new AbortController();
+          session.abortController = abortController;
+          const hadRemoteCidBeforeTurn = Boolean(session.remoteCid);
+          let sawDone = false;
+          let emittedText = "";
+          let emittedThought = "";
+          const startedTools = new Set<string>();
+          const activeTools = new Map<
+            string,
+            { toolName: string; rawInput: Record<string, unknown>; startedAtMs: number }
+          >();
+          const marker = devboxMarker(session);
+          const claimedJournalKeys = new Set<string>();
+          const hydratedTools = new Set<string>();
+          let stopReason = "end_turn";
+
+          // Strictly match at most ONE journal entry to an actual Devbox tool call
+          // emitted by THIS session within its exact [startedAtMs, completedAtMs] window.
+          const hydrateSingleDevboxTool = async (
+            callId: string,
+            windowStartMs: number,
+            windowEndMs: number,
+          ): Promise<boolean> => {
+            if (!callId || hydratedTools.has(callId) || !startedTools.has(callId)) {
+              return false;
+            }
+            const entries = await readDevboxExecJournal(this.devboxJournalPath, marker);
+            let best: DevboxExecJournalEntry | null = null;
+            let bestDist = Infinity;
+            for (const e of entries) {
+              const key = `${e.startedMs}:${e.finishedMs ?? 0}`;
+              if (claimedJournalKeys.has(key)) continue;
+              if (e.startedMs < windowStartMs - 1_500 || e.startedMs > windowEndMs + 1_500) continue;
+              const dist = Math.abs(e.startedMs - windowStartMs);
+              if (dist < bestDist) {
+                bestDist = dist;
+                best = e;
+              }
+            }
+            if (!best) return false;
+            const key = `${best.startedMs}:${best.finishedMs ?? 0}`;
+            claimedJournalKeys.add(key);
+            const devboxCell = yieldedCell(best);
+            hydratedTools.add(callId);
+            const rawInput = {
+              ServerName: "Mekugi Devbox",
+              ToolName: "exec",
+              Arguments: {
+                code: best.code,
+                ...(best.box ? { box: best.box } : {}),
+              },
+            };
+            const outputText = best.output || best.errorText;
+            const status = best.errorText && !best.output ? "failed" : "completed";
+            activeTools.delete(callId);
+            this.notifyUpdate(sessionId, {
+              sessionUpdate: "tool_call_update",
+              toolCallId: callId,
+              title: "Mekugi Devbox: exec",
+              status,
+              devboxCell,
+              rawInput,
+              rawOutput: outputText ? { text: outputText } : undefined,
+            });
+            return true;
+          };
+
+          try {
+            const attachments: GeminiUploadedAttachment[] = [];
+            for (let i = 0; i < imageBlocks.length; i++) {
+              const block = imageBlocks[i]!;
+              const mimeType =
+                typeof block.mimeType === "string" && block.mimeType.trim()
+                  ? block.mimeType.trim()
+                  : "image/png";
+              const bytes = Buffer.from(block.data, "base64");
+              const ext = mimeType.startsWith("image/") ? mimeType.slice("image/".length).split("+")[0] || "png" : "png";
+              const name = `image-${i + 1}.${ext}`;
+              attachments.push(await client.uploadFile(bytes, mimeType, name));
+            }
+            const context = hadRemoteCidBeforeTurn
+              ? ""
+              : await firstTurnInstructions(this.instructionHome, session.cwd);
+            const instructions = [
+              context,
+              "Include this exact comment line in every Mekugi Devbox exec script for this chat:",
+              marker,
+            ].filter(Boolean).join("\n");
+            let currentInput =
+              !hadRemoteCidBeforeTurn && session.cwd
+                ? prependWorkspaceContext(input, session.cwd)
+                : input;
+            let currentMentions: ProviderMention[] | undefined = mentions;
+            let currentAttachments: GeminiUploadedAttachment[] | undefined =
+              attachments.length ? attachments : undefined;
+            for (let confirmStep = 0; confirmStep < 6; confirmStep++) {
+            let pendingConfirmation: ProviderConfirmation | null = null;
+            const stream = client.stream(currentInput, session.continuation, {
+              modelMode: session.modelMode,
+              mentions: currentMentions,
+              instructions: confirmStep === 0 ? instructions : undefined,
+              attachments: currentAttachments,
+              signal: abortController.signal,
+            });
+            try {
+            for await (const ev of stream as AsyncIterable<ProviderEvent>) {
+              if (abortController.signal.aborted) {
+                stopReason = "cancelled";
+                break;
+              }
+              if (ev.type === "thought") {
+                const delta =
+                  emittedThought && ev.text.startsWith(emittedThought)
+                    ? ev.text.slice(emittedThought.length)
+                    : ev.text;
+                emittedThought =
+                  emittedThought && ev.text.startsWith(emittedThought)
+                    ? ev.text
+                    : emittedThought + delta;
+                if (delta) {
+                  this.notifyUpdate(sessionId, {
+                    sessionUpdate: "agent_thought_chunk",
+                    content: { type: "text", text: delta },
+                  });
+                }
+              } else if (ev.type === "tool") {
+                const resolved = resolveDevboxToolName(ev.tool.toolName, "Mekugi Devbox", devboxMcp.name);
+                const toolName = resolved.toolName;
+                const args = ev.tool.args ?? {};
+                const outputText = ev.tool.output;
+                const isActive = ev.tool.status === "pending" || ev.tool.status === "in_progress";
+                const rawInput = {
+                  ServerName: resolved.serverName,
+                  ToolName: toolName,
+                  Arguments: args,
+                };
+                if (!startedTools.has(ev.tool.callId)) {
+                  startedTools.add(ev.tool.callId);
+                  this.notifyUpdate(sessionId, {
+                    sessionUpdate: "tool_call",
+                    toolCallId: ev.tool.callId,
+                    title: `${resolved.serverName}: ${toolName}`,
+                    kind: toolName === "exec" || toolName === "wait" ? "execute" : "other",
+                    status: isActive ? ev.tool.status : "in_progress",
+                    rawInput,
+                  });
+                }
+                if (isActive) {
+                  const existing = activeTools.get(ev.tool.callId);
+                  activeTools.set(ev.tool.callId, {
+                    toolName,
+                    rawInput,
+                    startedAtMs: existing?.startedAtMs ?? Date.now(),
+                  });
+                } else {
+                  const startedAtMs = activeTools.get(ev.tool.callId)?.startedAtMs ?? Date.now();
+                  const hydrated =
+                    resolved.isExec && typeof args.code !== "string"
+                      ? await hydrateSingleDevboxTool(ev.tool.callId, startedAtMs, Date.now())
+                      : false;
+                  if (!hydrated) {
+                    activeTools.delete(ev.tool.callId);
+                    this.notifyUpdate(sessionId, {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: ev.tool.callId,
+                      title: `${resolved.serverName}: ${toolName}`,
+                      status: ev.tool.status,
+                      rawInput,
+                      rawOutput: outputText ? { text: outputText } : undefined,
+                    });
+                  }
+                }
+              } else if (ev.type === "append") {
+                emittedText += ev.text;
+                this.notifyUpdate(sessionId, {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: ev.text },
+                });
+              } else if (ev.type === "replace") {
+                let delta = "";
+                if (!emittedText) {
+                  delta = ev.text;
+                  emittedText = ev.text;
+                } else if (ev.text.startsWith(emittedText)) {
+                  delta = ev.text.slice(emittedText.length);
+                  emittedText = ev.text;
+                } else if (emittedText.startsWith(ev.text) || emittedText.includes(ev.text)) {
+                  // Shorter or trimmed revision of already-emitted text: never duplicate.
+                } else if (ev.text.includes(emittedText)) {
+                  const idx = ev.text.indexOf(emittedText);
+                  delta = ev.text.slice(idx + emittedText.length);
+                  emittedText = ev.text;
+                } else if (ev.text.length > emittedText.length) {
+                  let common = 0;
+                  const maxLen = Math.min(emittedText.length, ev.text.length);
+                  while (common < maxLen && emittedText[common] === ev.text[common]) common++;
+                  if (common >= Math.floor(emittedText.length * 0.35)) {
+                    delta = ev.text.slice(emittedText.length);
+                    emittedText = ev.text;
+                  } else if (emittedText.length < 40) {
+                    delta = `\n\n${ev.text}`;
+                    emittedText = ev.text;
+                  } else {
+                    // Revised full snapshot with different prefix: advance watermark without repeating.
+                    emittedText = ev.text;
+                  }
+                }
+                if (delta) {
+                  this.notifyUpdate(sessionId, {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: delta },
+                  });
+                }
+              } else if (ev.type === "confirmation") {
+                pendingConfirmation = ev.confirmation;
+              } else if (ev.type === "continuation" || ev.type === "done") {
+                if (ev.type === "done") sawDone = true;
+                session.continuation = ev.continuation;
+                try {
+                  const parsed = JSON.parse(ev.continuation) as { cid?: string };
+                  if (parsed.cid) {
+                    session.remoteCid = parsed.cid;
+                    this.cidToAccount.set(parsed.cid, account.id);
+                    if (ev.type === "done" || hadRemoteCidBeforeTurn || emittedText.length > 0) {
+                      await this.draftMapStore.setMapping(sessionId, parsed.cid, account.id);
+                    }
+                  }
+                } catch {
+                  // Leave remoteCid untouched for opaque continuations.
+                }
+              }
+            }
+            } finally {
+              // stream complete
+            }
+            if (!pendingConfirmation || abortController.signal.aborted) {
+              break;
+            }
+            const permResp = await this.requestPermission(
+              sessionId,
+              pendingConfirmation,
+              abortController.signal,
+            );
+            const outcome = permResp?.outcome;
+            const chosen =
+              outcome?.outcome === "selected" && outcome.optionId
+                ? pendingConfirmation.options.find((o) => o.id === outcome.optionId)
+                : pendingConfirmation.options.find((o) => o.kind === "reject_once");
+            if (!chosen) {
+              stopReason = "cancelled";
+              break;
+            }
+            currentInput = chosen.replyText;
+            currentMentions = undefined;
+            currentAttachments = undefined;
+            }
+          } catch (err) {
+            if (abortController.signal.aborted) {
+              stopReason = "cancelled";
+            } else if (err instanceof GeminiAuthError) {
+              this.replyError(msg.id, -32001, err.message);
+              return;
+            } else {
+              throw err;
+            }
+          } finally {
+            for (const [callId, meta] of activeTools) {
+              // Task can end without a terminal tool frame. Match only at
+              // the observed start, not across the remaining answer.
+              if (
+                sawDone && stopReason === "end_turn" && !abortController.signal.aborted &&
+                meta.toolName === "exec" &&
+                await hydrateSingleDevboxTool(callId, meta.startedAtMs, meta.startedAtMs)
+              ) continue;
+              this.notifyUpdate(sessionId, {
+                sessionUpdate: "tool_call_update",
+                toolCallId: callId,
+                title: `MCP Tool ${meta.toolName}`,
+                status: stopReason === "cancelled" ? "failed" : "completed",
+                rawInput: meta.rawInput,
+              });
+            }
+            activeTools.clear();
+            if (!hadRemoteCidBeforeTurn && !sawDone && !emittedText) {
+              if (session.remoteCid) {
+                this.cidToAccount.delete(session.remoteCid);
+              }
+              session.remoteCid = null;
+              session.continuation = null;
+            }
+            if (session.abortController === abortController) {
+              session.abortController = null;
+            }
+          }
+
+          // Refresh usage in the background so future account selection stays current.
+          void account.client
+            .getUsageLimits()
+            .then((next) => {
+              if (next) account.usage = next;
+            })
+            .catch(() => {});
+
+          this.reply(msg.id, { stopReason });
+          return;
+        }
+        default: {
+          this.replyError(msg.id, -32601, `Unsupported method: ${method}`);
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.replyError(msg.id, -32000, message);
+    }
+  }
+}
+
+if (import.meta.main) {
+  const adapter = new GeminiAcpAdapter({
+    instructionHome: homedir(),
+    devboxJournalPath: defaultDevboxJournalPath(),
+    cookieFile: process.env.GEMINI_COOKIE_FILE?.trim() || defaultCookieFile(),
+    devboxMcpId: process.env.GEMINI_DEVBOX_MCP_ID?.trim() || undefined,
+    devboxMcpName: process.env.GEMINI_DEVBOX_MCP_NAME?.trim() || undefined,
+    emit: (msg) => {
+      process.stdout.write(`${JSON.stringify(msg)}\n`);
+    },
+  });
+
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed: RpcMessage;
+    try {
+      parsed = JSON.parse(trimmed) as RpcMessage;
+    } catch {
+      return;
+    }
+    void adapter.handleMessage(parsed);
+  });
+  rl.on("close", () => {
+    adapter.close();
+  });
+}

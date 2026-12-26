@@ -1107,6 +1107,19 @@
                     Approval needed
                   </span>
                 </div>
+                {#if perm.params.toolCall?.rawInput}
+                  {@const raw = perm.params.toolCall.rawInput as Record<string, unknown>}
+                  {@const detailText =
+                    typeof raw === "string"
+                      ? raw
+                      : typeof raw?.details === "string"
+                        ? raw.details
+                        : JSON.stringify(raw, null, 2)}
+                  {#if detailText}
+                    <pre
+                      class="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-control border border-rule bg-surface px-3 py-2 font-mono text-xs text-ink">{detailText}</pre>
+                  {/if}
+                {/if}
                 <div class="flex flex-wrap items-center gap-1.5">
                   {#each perm.params.options as opt (opt.optionId)}
                     <Button

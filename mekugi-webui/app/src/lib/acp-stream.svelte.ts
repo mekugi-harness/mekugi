@@ -41,7 +41,7 @@ import type { Connection } from "./transport";
 
 export interface AcpStreamFixture {
   agentLabel?: string;
-  agentKind?: "agy" | "acp";
+  agentKind?: "agy" | "gemini" | "acp";
   title?: string;
   cwd?: string;
   contextWindow?: number;
@@ -56,6 +56,7 @@ export interface AcpStreamFixture {
   runtimeWorking?: boolean;
   subagents?: AcpSessionSubagent[];
   processes?: AcpSessionProcess[];
+  queued?: AcpQueuedMessage[];
   latestDelivery?: { itemId: string; clientId?: string; state: DeliveryState; error?: string };
   error?: string;
 }
@@ -105,7 +106,7 @@ export class AcpStreamAdapter {
     return this.#fixture?.agentLabel ?? this.agentInfo?.label ?? "Antigravity";
   }
 
-  get agentKind(): "agy" | "acp" {
+  get agentKind(): "agy" | "gemini" | "acp" {
     return this.#fixture?.agentKind ?? this.agentInfo?.kind ?? "agy";
   }
 
@@ -545,7 +546,7 @@ export class AcpStreamAdapter {
   }
 
   get queued(): AcpQueuedMessage[] {
-    return this.liveSession?.queued ?? [];
+    return this.#fixture?.queued ?? this.liveSession?.queued ?? [];
   }
 
   async send(

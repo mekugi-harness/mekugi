@@ -59,7 +59,7 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, AGY dictation |
+| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, AGY and Gemini dictation |
 | `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
 | `internal/headless` | Noninteractive automation client and JSONL host evidence |

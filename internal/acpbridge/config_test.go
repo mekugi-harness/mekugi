@@ -136,3 +136,20 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		}
 	}
 }
+
+
+func TestLoadConfigAgentEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "acp.json")
+	raw := []byte(`{"agents":[{"id":"gemini","kind":"gemini","command":"bun","args":["adapter.ts"],"env":{"HTTPS_PROXY":"http://127.0.0.1:8888"}}]}`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if len(cfg.Agents) != 1 || cfg.Agents[0].Env["HTTPS_PROXY"] != "http://127.0.0.1:8888" {
+		t.Fatalf("unexpected agent env: %+v", cfg.Agents)
+	}
+}

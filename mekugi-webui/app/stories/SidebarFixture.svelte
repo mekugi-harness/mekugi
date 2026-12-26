@@ -2,7 +2,8 @@
   import Sidebar from "../src/lib/Sidebar.svelte";
   import type { SidebarUsageState } from "../src/lib/usage";
   import { provideSettings } from "../src/lib/Settings.svelte";
-  import { hub, Machine, threadStateId, type ThreadCardState } from "../src/lib/hub.svelte";
+  import { AcpMachineState, acp, acpThreadStateId } from "../src/lib/acp.svelte";
+  import { hub, Machine, threadStateId } from "../src/lib/hub.svelte";
   import type { Listed } from "../src/lib/protocol";
   import { view } from "../src/lib/view.svelte";
 
@@ -16,6 +17,7 @@
     pinnedIds = [],
     unreadIds = [],
     usage,
+    geminiThreads = [],
   }: {
     machine: string;
     extraMachines?: string[];
@@ -26,6 +28,7 @@
     pinnedIds?: string[];
     unreadIds?: string[];
     usage?: SidebarUsageState;
+    geminiThreads?: Listed[];
   } = $props();
 
   const noop = () => {};
@@ -52,6 +55,23 @@
       return extra;
     });
     hub.machines = status === "unconfigured" ? [] : [target, ...others];
+    if (geminiThreads.length > 0 && status !== "unconfigured") {
+      const acpState = new AcpMachineState(target);
+      acpState.connection = "open";
+      acpState.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+      acpState.rows = geminiThreads.map((t) => ({
+        key: `${target.id}\0gemini\0${t.id}`,
+        stateId: acpThreadStateId("gemini", t.id),
+        owner: target,
+        agentId: "gemini",
+        agentLabel: "Gemini",
+        agentKind: "gemini",
+        sessionId: t.id,
+        thread: t,
+        canClose: true,
+      }));
+      acp.machines.set(target.id, acpState);
+    }
     hub.threadStates.clear();
     for (const id of new Set([...pinnedIds, ...unreadIds])) {
       hub.threadStates.set(threadStateId(target.id, id), {
@@ -65,6 +85,7 @@
     view.allMachines = !workspaceList && others.length > 0;
     view.session = workspaceList ? undefined : selected;
     return () => {
+      acp.machines.delete(target.id);
       hub.machines = [];
       hub.threadStates.clear();
       view.allMachines = undefined;

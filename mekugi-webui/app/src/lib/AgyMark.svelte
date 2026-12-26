@@ -5,7 +5,7 @@
     class: extra = "",
   }: {
     size?: number;
-    kind?: "agy" | "acp";
+    kind?: "agy" | "gemini" | "acp";
     class?: string;
   } = $props();
 
@@ -15,6 +15,7 @@
 {#if kind === "agy"}
   <!-- Official colored Antigravity mark -->
   <svg
+    data-brand="agy"
     width={size}
     height={size}
     viewBox="0 0 24 24"
@@ -252,9 +253,33 @@
       </filter>
     </defs>
   </svg>
+{:else if kind === "gemini"}
+  <!-- Gemini four-point sparkle mark -->
+  <svg
+    data-brand="gemini"
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    class={["shrink-0", extra]}
+  >
+    <path
+      d="M12 2C12.7 7.1 16.9 11.3 22 12C16.9 12.7 12.7 16.9 12 22C11.3 16.9 7.1 12.7 2 12C7.1 11.3 11.3 7.1 12 2Z"
+      fill="url(#{uid}-gem)"
+    />
+    <defs>
+      <linearGradient id="{uid}-gem" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#4E8DF5" />
+        <stop offset="0.55" stop-color="#9B72CB" />
+        <stop offset="1" stop-color="#D96570" />
+      </linearGradient>
+    </defs>
+  </svg>
 {:else}
   <!-- Minimal monochrome generic ACP protocol glyph -->
   <svg
+    data-brand="acp"
     width={size}
     height={size}
     viewBox="0 0 24 24"

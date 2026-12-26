@@ -7,9 +7,10 @@ blade.
 **Mekugi is a fast, source-grounded workspace for Codex and ACP agents.** It
 keeps long sessions and multi-agent workflows lean, observable, and surgically
 reversible, with Codex in charge of execution and approvals, and runs Agent
-Client Protocol (ACP) agents including Antigravity (`agy`) alongside native
-threads in the browser UI. OS-level sandboxing has been removed; auto-review
-(guardian), human approvals, and the shell guard remain the active guardrails.
+Client Protocol (ACP) agents such as Antigravity (`agy`) and Gemini Web
+alongside native threads in the browser. OS-level sandboxing has been
+removed; auto-review (guardian), human approvals, and the shell guard
+remain the active guardrails.
 
 [Screenshots](#screenshots) · [Why Mekugi](#why-mekugi) · [Install](#install) ·
 [Quick start](#quick-start) · [Guides](#guides) · [Documentation](#documentation)
@@ -144,6 +145,17 @@ Captured from synthetic sessions across the terminal and browser clients.
   for JS execution receipts, inline figures, and auto-review; pass
   `--acp-agy=false` to disable or `--acp-config <file.json>` to add other stdio
   ACP agents.
+- **Gemini Web in the browser.** Use Task mode for text and images,
+  reopen conversations, and dictate drafts with Gemini Web speech.
+  **First, set up [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
+  on each paid Gemini account you plan to use.** In Gemini Web, add the
+  MCP endpoint under Settings → Connected Apps → Custom apps and
+  authorize it. Account sync alone does not set up Devbox.
+  Then [configure the connector](docs/guide/remote.md#gemini-web) and
+  [sync the account](extensions/mekugi-gemini-sync/README.md) in Mekugi.
+  Before your first prompt, review the
+  [instruction files sent to Google](docs/guide/providers.md#gemini-web-session-context),
+  including private sections.
 - **Full session lifecycle, `/persistent` mode & provider profiles:**
   - [Resume, fork, or rewind](docs/guide/sessions.md) sessions, inspect
     per-agent usage and cost (`/session`), toggle `/persistent` reasoning on
@@ -235,7 +247,8 @@ Closing the UI leaves threads running. See
   source reads, and review by change ID.
 - [Approvals and guards](docs/guide/approvals.md): Codex approvals, remote-write/sudo guards, and GPG passphrase entry.
 - [Server, connector and browser](docs/guide/remote.md): remote control, browser UI, ACP/Antigravity (`agy`) bridge, and Docker deployment.
-- [Providers](docs/guide/providers.md): custom Responses providers.
+- [Providers](docs/guide/providers.md): custom Responses providers and
+  Gemini Web session context.
 - [Launch and automation](docs/guide/launch.md): launch options, execution policy, and headless runs.
 - [Configuration and metrics](docs/guide/configuration.md): settings file, flags, metrics, and integrations.
 

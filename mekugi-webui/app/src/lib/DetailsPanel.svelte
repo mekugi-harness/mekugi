@@ -288,11 +288,7 @@
             {/if}
           </div>
         {/each}
-      {:else if
-        item.type === "functionCallOutput" &&
-        item.namespace === "context" &&
-        (item.name === "attachments" || item.name === "preload")
-      }
+      {:else if item.type === "functionCallOutput" && item.namespace === "context" && (item.name === "attachments" || item.name === "preload")}
         <SourceDetails sources={item.sourceReceipts ?? []} output={item.output} />
       {:else if item.type === "agentMail" && item.sourceReceipts?.length}
         <Markdown text={item.text} codeHeaders />
