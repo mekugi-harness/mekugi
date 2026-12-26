@@ -39,6 +39,44 @@ export const AttachedFile: Story = {
     await expect(canvas.getByRole("button", { name: /Remove.*reconnect.md/ })).toBeVisible();
   },
 };
+export const RejectedAttachment: Story = {
+  args: { mode: "working", attachedFile: true },
+  async play({ canvas, userEvent }) {
+    const steer = canvas.getByRole("button", { name: "Steer turn" });
+    await waitFor(() => expect(steer).toBeEnabled());
+    const file = new File([new ArrayBuffer(32 * 1024 * 1024 + 1)], "IMG_5928 copy.mov");
+    await userEvent.upload(canvas.getByLabelText("Upload files"), file);
+    await userEvent.click(steer);
+    await expect(await canvas.findByText(/Uploads exceed the 32 MiB limit/)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Dismiss error" }));
+    await expect(canvas.getByRole("textbox")).toHaveFocus();
+    await expect(canvas.queryByText(/Uploads exceed the 32 MiB limit/)).not.toBeInTheDocument();
+    await userEvent.click(steer);
+    await expect(await canvas.findByText(/Uploads exceed the 32 MiB limit/)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Remove IMG_5928 copy.mov" }));
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("textbox")).toHaveTextContent("Keep the reconnect list visible.");
+    await expect(canvas.getByRole("button", { name: "Remove reconnect.md" })).toBeVisible();
+    await expect(steer).toBeEnabled();
+  },
+};
+export const RestoredDraftError: Story = {
+  args: {
+    draft: "Check the notes.",
+    attachedFile: true,
+    draftError: "Could not read reconnect.md.",
+  },
+  async play({ canvas, userEvent }) {
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "Could not read reconnect.md.",
+    );
+    const field = canvas.getByRole("textbox");
+    await userEvent.click(field);
+    await userEvent.keyboard("!");
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Remove reconnect.md" })).toBeVisible();
+  },
+};
 export const SlashCompletions: Story = {
   args: { draft: "/" },
   async play({ canvas }) {

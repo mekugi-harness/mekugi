@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import type { InitialInput } from "../src/lib/attachments";
   import ThreadDocks from "../src/lib/ThreadDocks.svelte";
   import type { VoiceControls } from "../src/lib/dictation.svelte";
   import Composer from "../src/lib/Composer.svelte";
@@ -10,6 +11,7 @@
 
   let {
     draft,
+    draftError,
     speech,
     mode = "ready",
     attachedFile = false,
@@ -18,6 +20,7 @@
     connecting = false,
   }: {
     draft: string;
+    draftError?: string;
     speech?: VoiceControls;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
     attachedFile?: boolean;
@@ -65,6 +68,7 @@
     ],
   };
 
+  let initial = $state<InitialInput>();
   let composer = $state<ReturnType<typeof Composer>>();
   const queue = ["First follow-up", "Second follow-up"].map((text, i) => ({
     id: String(i),
@@ -150,6 +154,15 @@
     };
     editor.text = draft + (attachedFile ? " " + item.placeholder : "");
     editor.items = attachedFile ? [item] : [];
+    initial = draftError
+      ? {
+          started: { thread: { id: "preview" } } as InitialInput["started"],
+          text: editor.text,
+          items: editor.items,
+          attachments: [],
+          draftError,
+        }
+      : undefined;
   });
 </script>
 
@@ -166,7 +179,8 @@
         input={{ stoppable: mode === "working" }}
         agent={mode === "delegate" ? "/root/check" : "/root"}
         role={mode === "delegate" ? "Reviewer" : undefined}
-        oninitial={() => {}}
+        {initial}
+        oninitial={() => (initial = undefined)}
         oneOffOpen={false}
         inOneOff={mode === "one-off"}
         ononeoff={async () => undefined}

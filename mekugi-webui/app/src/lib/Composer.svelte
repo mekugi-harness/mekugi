@@ -26,6 +26,7 @@
   import ComposerPresets from "./ComposerPresets.svelte";
   import Mic from "@lucide/svelte/icons/mic";
   import { Dictation, dictationShortcut, type VoiceControls } from "./dictation.svelte";
+  import ComposerError from "./ComposerError.svelte";
   import DraftField from "./DraftField.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import CompletionMenu from "./CompletionMenu.svelte";
@@ -112,7 +113,13 @@
   let submitted = $state<ReturnType<typeof semantic.editor>>();
   let overwrite = $state<{ source: "queue" | "recovery"; id: string }>();
   let progress = $state("");
-  let error = $state<string>();
+  // Keep a reported error only until this draft changes.
+  let error = $derived.by((): string | undefined => {
+    void editor;
+    void text;
+    void items;
+    return undefined;
+  });
   let settingsError = $state<string>();
   let tray = $state<ReturnType<typeof Attachments>>();
   let field = $state<ReturnType<typeof DraftField>>();
@@ -756,7 +763,11 @@
 </script>
 
 <div class="@container mx-auto w-full max-w-column px-6 pt-2 pb-4 max-sm:px-4 max-sm:pb-safe-2">
-  {#if error}<Alert class="mb-2">{error}</Alert>{/if}
+  {#if error}
+    <div class="mb-2">
+      <ComposerError bind:error focus={() => field?.focus()} />
+    </div>
+  {/if}
   <CompletionMenu
     bind:this={menu}
     {machine}

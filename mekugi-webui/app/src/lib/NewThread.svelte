@@ -17,6 +17,7 @@
   import CompletionMenu from "./CompletionMenu.svelte";
   import Mic from "@lucide/svelte/icons/mic";
   import { Dictation, dictationShortcut } from "./dictation.svelte";
+  import ComposerError from "./ComposerError.svelte";
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
@@ -289,7 +290,13 @@
   const emptyShell = $derived(shell && !text.slice(1).trim());
   let items = $state<PendingAttachment[]>(savedDraft.items);
   let pathing = $state(false);
-  let error = $state<string>();
+  // Keep a reported error only until this draft changes.
+  let error = $derived.by((): string | undefined => {
+    void acpImages;
+    void text;
+    void items;
+    return undefined;
+  });
   let progress = $state("");
   let controller = $state<AbortController>();
   let tray = $state<ReturnType<typeof Attachments>>();
@@ -469,14 +476,16 @@
     if (!acpSupportsImage) return;
     error = undefined;
     const next = [...acpImages];
+    let failure: string | undefined;
     for (const file of Array.from(files)) {
       try {
         next.push(await readImageFileAsAcpDraft(file));
       } catch (err) {
-        error = err instanceof Error ? err.message : "Could not attach image.";
+        failure = err instanceof Error ? err.message : "Could not attach image.";
       }
     }
     acpImages = next;
+    error = failure;
   }
 
   async function startAcp() {
@@ -1053,8 +1062,10 @@
         </InputGroup.Addon>
       </ComposerCard>
       <div class="px-1 text-small has-[>*]:pt-2.5" aria-live="polite">
-        {#if error || presetError}
-          <Alert>{error ?? presetError}</Alert>
+        {#if error}
+          <ComposerError bind:error focus={() => field?.focus()} />
+        {:else if presetError}
+          <Alert>{presetError}</Alert>
         {:else if progress}
           <p class="text-muted">{progress}</p>
         {:else if !connected}

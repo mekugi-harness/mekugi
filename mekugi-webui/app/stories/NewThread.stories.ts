@@ -22,6 +22,21 @@ export const Ready: Story = {
     ).toBeVisible();
   },
 };
+export const RejectedAttachment: Story = {
+  args: { draft: "Keep this draft." },
+  async play({ canvas, userEvent }) {
+    await canvas.findByRole("button", { name: /Model settings: Atlas/ });
+    const file = new File([new ArrayBuffer(32 * 1024 * 1024 + 1)], "IMG_5928 copy.mov");
+    await userEvent.upload(canvas.getByLabelText("Upload files"), file);
+    await userEvent.click(canvas.getByRole("button", { name: "Start thread" }));
+    await expect(await canvas.findByText(/Uploads exceed the 32 MiB limit/)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Remove IMG_5928 copy.mov" }));
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("textbox", { name: "First message" })).toHaveTextContent(
+      "Keep this draft.",
+    );
+  },
+};
 export const ProfileDraft: Story = {
   args: { profile: "juniper-quick", draft: "Continue reviewing the staged changes." },
   async play({ canvas }) {
