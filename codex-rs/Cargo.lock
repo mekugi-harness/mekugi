@@ -1478,6 +1478,7 @@ dependencies = [
  "codex-utils-pty",
  "codex-web-search-extension",
  "codex-websocket-auth",
+ "codex-websocket-client",
  "core_test_support",
  "flate2",
  "futures",

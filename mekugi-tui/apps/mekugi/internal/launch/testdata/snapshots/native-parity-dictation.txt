@@ -1,0 +1,17 @@
+mekugi-app-server/test
+
+
+
+
+
+
+
+
+
+
+1 running agent · F5 stop · Esc cancel · Check the weather in London
+────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

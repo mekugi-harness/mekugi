@@ -1477,6 +1477,33 @@
         ]
       },
       {
+        "id": "native-parity-dictation",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-dictation.txt",
+        "snapshotHash": "6647bb8a6705e5da2d6b7983c8a1ccfdc49777d485760a10856987216bae8fc1",
+        "fixture": "TestUISnapshotNativeDictation",
+        "columns": 88,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[1mmekugi-app-server/test\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[36m1 running agent\u001b[0m\u001b[2m · \u001b[22m\u001b[39mF5 stop · Esc cancel · Check the weather in London\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39m\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mgpt-5 (medium) · standard\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22m↓\u001b[2m roster\u001b[22m\u001b[2m • \u001b[22m→\u001b[2m diff\u001b[22m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-expansion-0-compact",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-expansion-0-compact.txt",
@@ -2497,7 +2524,7 @@
         "id": "native-parity-session-shortcuts",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-session-shortcuts.txt",
-        "snapshotHash": "2b56eaa38b4c4644321c7b7dec75159a4338ed378f01e29f6b44e13d3c9fcf42",
+        "snapshotHash": "9644628697a2e690aa28a8d3c6c5d6663c59f064c99fce47e97255ad3906f1c5",
         "fixture": "TestUISnapshotNativeSessionShortcuts",
         "columns": 132,
         "rows": [
@@ -2517,7 +2544,7 @@
           "\u001b[1G\u001b[0m  \u001b[36mctrl+z / ctrl+y\u001b[0m       Undo / redo                    \u001b[36mesc\u001b[0m                   Interrupt, keep draft\u001b[0m",
           "\u001b[1G\u001b[0m  \u001b[36mctrl+v\u001b[0m                Paste image                    \u001b[36mctrl+b 1–3\u001b[0m            Main / toggle Diff / Agents\u001b[0m",
           "\u001b[1G\u001b[0m  \u001b[36mctrl+g\u001b[0m                External editor                \u001b[36mctrl+b e / r\u001b[0m          Pin next live edit / follow live\u001b[0m",
-          "\u001b[1G\u001b[0m                                                       \u001b[36mctrl+b q\u001b[0m              Approvals, then questions\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36mF5\u001b[0m                    Start / stop dictation         \u001b[36mctrl+b q\u001b[0m              Approvals, then questions\u001b[0m",
           "\u001b[1G\u001b[0m                                                       \u001b[36mctrl+b !\u001b[0m              Error details\u001b[0m",
           "\u001b[1G\u001b[0m                                                       \u001b[36mctrl+b p\u001b[0m              Presets\u001b[0m",
           "\u001b[1G\u001b[0m                                                       \u001b[36mctrl+b R\u001b[0m              Reload and keep drafts\u001b[0m",
