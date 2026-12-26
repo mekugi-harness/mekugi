@@ -199,13 +199,20 @@ impl CommandDisplay {
         }
     }
 
-    /// Classifies retained displays that predate semantic step subjects or structured details.
+    /// Restore missing details and revisit variable-path reads cached as runs.
     pub fn restore_step_display(&mut self) {
         if self.skill_reads.is_empty() && !self.script.is_empty() {
             self.skill_reads = confirmed_skill_reads(&self.script);
         }
-        if (!self.step_subjects.is_empty() && !self.step_details.is_empty())
-            || self.script.is_empty() && self.segments.is_empty()
+        if self.script.is_empty() && self.segments.is_empty() {
+            return;
+        }
+        let possible_variable_read = self.step_kinds.contains(&CommandStepKind::Run)
+            && self.script.contains('$')
+            && self.script.contains("mcat");
+        if !self.step_subjects.is_empty()
+            && !self.step_details.is_empty()
+            && !possible_variable_read
         {
             return;
         }
@@ -1325,8 +1332,11 @@ fn search_command_step(program: &str, args: &[String]) -> Option<StepClassificat
 }
 
 fn shell_step(script: &str) -> StepClassification {
-    if let Some(argv) = display_command_words(script)
-        && let Some(step) = authored_command_step(&argv)
+    if let Some(argv) = display_command_words(script, |words| {
+        unwrap_command_wrappers(words)
+            .and_then(|argv| argv.first())
+            .is_some_and(|program| Path::new(program).ends_with("mcat"))
+    }) && let Some(step) = authored_command_step(&argv)
     {
         return step;
     }

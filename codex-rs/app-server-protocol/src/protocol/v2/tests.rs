@@ -3441,6 +3441,19 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
     for (script, kind) in [
         ("cat src.rs", CommandStepKind::Read),
         (
+            "mcat $HOME/.agents/memories/workflows/FRONTEND.md",
+            CommandStepKind::Read,
+        ),
+        (r#"mcat "${HOME}/my file.md""#, CommandStepKind::Read),
+        (r#"mcat "$HOME"/notes.md"#, CommandStepKind::Read),
+        ("mcat $SESSION_TMP/result", CommandStepKind::Read),
+        ("mcat $FILE", CommandStepKind::Read),
+        ("timeout 1 mcat ${SESSION_TMP}/out", CommandStepKind::Read),
+        ("mcat ${DIR:-$(pwd)}/a", CommandStepKind::Run),
+        (r#"mcat "$DIR/$(pwd)""#, CommandStepKind::Run),
+        ("mcat $HOME/$(pwd)", CommandStepKind::Run),
+        ("mcat $HOME/a > out", CommandStepKind::Run),
+        (
             "msymbol --workspace sub def src.rs Thing",
             CommandStepKind::Read,
         ),
@@ -3486,6 +3499,28 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
         let display = command_display(&argv, None, None, "").expect("command display");
         assert_eq!(display.step_kinds, vec![kind], "{script}");
     }
+
+    let mut cached: CommandDisplay = serde_json::from_value(json!({
+        "script": "mcat $SESSION_TMP/report.md 1:2",
+        "segments": [],
+        "stepKinds": ["run"],
+        "stepSubjects": [null],
+        "stepDetails": [null],
+        "effectiveCwd": null,
+    }))
+    .expect("cached command");
+    cached.restore_step_display();
+    assert_eq!(cached.step_kinds, vec![CommandStepKind::Read]);
+    assert_eq!(
+        cached.step_details,
+        vec![Some(CommandStepDetail::Reads {
+            targets: vec![CommandReadTarget {
+                path: "$SESSION_TMP/report.md".into(),
+                ranges: vec!["1:2".into()],
+            }],
+            non_file: false,
+        })]
+    );
 
     let globbed_rg = command_display(
         &[

@@ -96,17 +96,23 @@ pub fn parse_shell_script_into_commands(script: &str) -> Option<Vec<Vec<String>>
 }
 
 /// Source words of one simple command for display classification, allowing
-/// home-relative paths, glob/brace patterns, and stderr-only redirections
+/// home-relative paths, named variables in mcat operands, glob/brace patterns,
+/// and stderr-only redirections
 /// (`2>/dev/null`, `2>&1`). These are not runtime arguments and must not be
 /// used for approval decisions.
-pub fn display_command_words(script: &str) -> Option<Vec<String>> {
-    command_words_with_parser(script, parse_display_shell_word)
+pub fn display_command_words(
+    script: &str,
+    accepts_variable_paths: fn(&[String]) -> bool,
+) -> Option<Vec<String>> {
+    command_words_with_parser(script, |words, node, src| {
+        parse_display_shell_word(node, src, || accepts_variable_paths(words))
+    })
 }
 
 /// Extracts literal command words for a single simple command, rejecting globs,
 /// brace expansions, and variable/command substitutions.
 pub fn literal_command_words(script: &str) -> Option<Vec<String>> {
-    command_words_with_parser(script, parse_literal_shell_word)
+    command_words_with_parser(script, |_, node, src| parse_literal_shell_word(node, src))
 }
 
 /// Extracts the leftmost literal command name from a shell snippet, even when
@@ -133,7 +139,7 @@ pub fn leading_command_name(script: &str) -> Option<String> {
 
 fn command_words_with_parser(
     script: &str,
-    parse_arg: fn(Node<'_>, &str) -> Option<String>,
+    parse_arg: impl Fn(&[String], Node<'_>, &str) -> Option<String>,
 ) -> Option<Vec<String>> {
     let tree = try_parse_shell(script)?;
     let root = tree.root_node();
@@ -166,7 +172,7 @@ fn command_words_with_parser(
             words.push(command_name);
             found_command_name = true;
         } else if found_command_name {
-            words.push(parse_arg(child, script)?);
+            words.push(parse_arg(&words, child, script)?);
         } else {
             return None;
         }
@@ -185,7 +191,27 @@ fn is_harmless_stderr_redirect(node: Node<'_>, src: &str) -> bool {
     )
 }
 
-fn parse_display_shell_word(node: Node<'_>, src: &str) -> Option<String> {
+// Keep plain variable references as authored. Parameter operators, array
+// subscripts and command substitutions can have effects even in double quotes.
+fn is_named_variable(node: Node<'_>, src: &str) -> bool {
+    if !matches!(node.kind(), "simple_expansion" | "expansion") {
+        return false;
+    }
+    let Some(name) = node.named_child(0) else {
+        return false;
+    };
+    let text = &src[node.byte_range()];
+    let variable = &src[name.byte_range()];
+    name.kind() == "variable_name"
+        && (text.strip_prefix('$') == Some(variable)
+            || text.strip_prefix("${").and_then(|s| s.strip_suffix('}')) == Some(variable))
+}
+
+fn parse_display_shell_word(
+    node: Node<'_>,
+    src: &str,
+    accepts_variable_paths: impl Fn() -> bool + Copy,
+) -> Option<String> {
     match node.kind() {
         "word" | "number" => is_display_word_or_number(node, src)
             .then(|| node.utf8_text(src.as_bytes()).ok().map(str::to_owned))
@@ -194,13 +220,34 @@ fn parse_display_shell_word(node: Node<'_>, src: &str) -> Option<String> {
             let text = node.utf8_text(src.as_bytes()).ok()?;
             (!text.contains(['$', '`', '\\', '\n'])).then(|| text.to_owned())
         }
+        "simple_expansion" | "expansion"
+            if accepts_variable_paths() && is_named_variable(node, src) =>
+        {
+            Some(src[node.byte_range()].to_owned())
+        }
+        "string" if accepts_variable_paths() => {
+            let mut cursor = node.walk();
+            if node
+                .named_children(&mut cursor)
+                .all(|part| part.kind() == "string_content" || is_named_variable(part, src))
+                && !src[node.byte_range()].contains('\\')
+            {
+                Some(src[node.start_byte() + 1..node.end_byte() - 1].to_owned())
+            } else {
+                parse_double_quoted_string(node, src)
+            }
+        }
         "string" => parse_double_quoted_string(node, src),
         "raw_string" => parse_raw_string(node, src),
         "concatenation" => {
             let mut concatenated = String::new();
             let mut cursor = node.walk();
             for part in node.named_children(&mut cursor) {
-                concatenated.push_str(&parse_display_shell_word(part, src)?);
+                concatenated.push_str(&parse_display_shell_word(
+                    part,
+                    src,
+                    accepts_variable_paths,
+                )?);
             }
             (!concatenated.is_empty()).then_some(concatenated)
         }
@@ -1196,6 +1243,7 @@ mod tests {
 
     #[test]
     fn display_command_words_allows_globs_and_stderr_redirects_only() {
+        let display_command_words = |script: &str| display_command_words(script, |_| false);
         assert_eq!(
             display_command_words(
                 "rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh .gemini .local 2>/dev/null"
