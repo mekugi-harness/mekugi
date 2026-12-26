@@ -316,8 +316,8 @@
       )
         return { profile: profile || undefined };
     },
-    (value, submit) => {
-      if (!field?.insertDictation(value)) return;
+    (value, submit, position) => {
+      if (!field?.insertDictation(value, position)) return;
       if (submit && ready && !/^[!/]/.test(text.trimStart())) void start();
     },
   );

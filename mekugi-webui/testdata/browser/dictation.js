@@ -42,16 +42,22 @@ async (page) => {
   const targets = [];
   let result = "Final transcript";
   let hold = false;
-  const stopped = Promise.withResolvers();
+  let stopped = Promise.withResolvers();
+  let admission;
+  let audioBytes = 0;
   await page.routeWebSocket("**/api/dictation", (socket) => {
     let sent = false;
     socket.onMessage((raw) => {
       const message = JSON.parse(raw);
       if (message.method === "initialize" && message.params.token === "fixture") {
         targets.push(message.params.thread ?? "new");
-        socket.send(JSON.stringify({ ready: true }));
-      } else if (message.audio && !sent) {
+        const admit = () => socket.send(JSON.stringify({ ready: true }));
+        if (admission) admission.resolve(admit);
+        else admit();
+      } else if (message.audio) {
         const pcm = atob(message.audio);
+        audioBytes += pcm.length;
+        if (sent) return;
         if (pcm.length % 2 || !/[^\0]/.test(pcm)) throw Error("Expected PCM16 tone");
         sent = true;
         socket.send(JSON.stringify({ text: "Partial transcript" }));
@@ -114,8 +120,70 @@ async (page) => {
   await draft.waitFor();
   if (await draft.textContent() !== result || submissions.length) throw Error("Command was not kept for review");
   await draft.fill("");
-  result = "Send only these words";
+  // An abandoned connection cannot send its buffered audio to a retry.
+  admission = Promise.withResolvers();
+  audioBytes = 0;
+  await button("Dictate").click();
+  await admission.promise;
+  await page.getByRole("timer").filter({ hasText: "0:01" }).waitFor();
+  await button("Cancel dictation").click();
+  await draft.waitFor();
+  if (audioBytes || await page.evaluate(() => window.mic.readyState !== "ended")) throw Error("Leaked capture");
+
+  // Stop before admission. More than 3 s of base64 PCM exceeds the socket
+  // high-water mark. No audio goes out early or gets dropped on drain.
+  admission = Promise.withResolvers();
+  audioBytes = 0;
+  result = "Early words";
+  await button("Dictate").click();
+  const admit = await admission.promise;
+  await page.getByRole("timer").filter({ hasText: "0:04" }).waitFor();
+  await button("Stop dictation").click();
+  await page.waitForFunction(() => window.mic.readyState === "ended");
+  if (audioBytes) throw Error("Sent before ready");
+  admission = undefined;
+  admit();
+  await draft.waitFor();
+  if (audioBytes < 4 * 16000 * 2 || await draft.textContent() !== result) throw Error("Lost buffered speech");
+  await draft.fill("");
+
   hold = true;
+  for (const [edit, final, want] of [
+    ["", "Revised text", "Revised text"],
+    ["Edited transcript", "Partial transcript today", "Edited transcript today"],
+    ["Partial transcript!", "Revised text", "Revised text!"],
+    ["My wording", "Different words", "My wording"],
+  ]) {
+    result = final;
+    await record();
+    await button("Stop dictation").click();
+    const release = await stopped.promise;
+    const pending = page.getByRole("textbox", { name: "Edit dictation" });
+    await pending.waitFor();
+    if (await pending.inputValue() !== "Partial transcript" ||
+        !await pending.evaluate((e) => document.activeElement === e)) throw Error("Not editable on Stop");
+    if (edit) await pending.fill(edit);
+    if (await draft.textContent() || await button("Send dictation").isEnabled()) throw Error("Premature commit");
+    release();
+    await draft.waitFor();
+    if (await draft.textContent() !== want || submissions.length) throw Error("Lost edits: " + await draft.textContent());
+    if (edit === "My wording") await page.getByText(/Final transcript: Different words/).waitFor();
+    await draft.fill("");
+    stopped = Promise.withResolvers();
+  }
+
+  result = "Must be discarded";
+  await record();
+  await button("Stop dictation").click();
+  const late = await stopped.promise;
+  await page.getByRole("textbox", { name: "Edit dictation" }).fill("Discard my edit");
+  await page.keyboard.press("Escape");
+  await draft.waitFor();
+  late();
+  if (await draft.textContent() || submissions.length) throw Error("Cancelled edit committed");
+  stopped = Promise.withResolvers();
+
+  result = "Send only these words";
   await record();
   await button("Send dictation").click();
   const finish = await stopped.promise;

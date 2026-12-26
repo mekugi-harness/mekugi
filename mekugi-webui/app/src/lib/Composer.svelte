@@ -251,8 +251,8 @@
       return acpStream.agentKind === "agy" ? { agentId: acpStream.agentId } : undefined;
     return { thread };
   }
-  function applyDictation(value: string, submit: boolean) {
-    if (!field?.insertDictation(value)) return;
+  function applyDictation(value: string, submit: boolean, caret?: number) {
+    if (!field?.insertDictation(value, caret)) return;
     if (submit && canSend && !/^[!/]/.test(text.trimStart())) void send();
   }
   const prediction = $derived(

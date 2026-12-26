@@ -21,7 +21,7 @@ try {
   for (const viewport of [1280, 390]) {
     await page.setViewportSize({ width: viewport, height: viewport === 390 ? 844 : 800 });
     for (const theme of ["dark", "light"]) {
-      for (const state of ["ready", "listening", "partial"]) {
+      for (const state of ["ready", "listening", "partial", "editing"]) {
         const id = "composer-dictation--" + state;
         const path = join(destination, viewport + "-" + theme + "-" + state + ".png");
         await page.goto(
@@ -38,6 +38,7 @@ try {
         // fonts.ready also resolves when the web font failed and Chromium used a fallback.
         const samples = [state === "ready" ? form.getByRole("textbox") : form.getByRole("timer")];
         if (state === "partial") samples.push(form.locator(".partial"));
+        if (state === "editing") samples.push(form.getByRole("textbox"));
         for (const sample of samples) {
           await sample.waitFor();
           await sample.evaluate(async (node) => {

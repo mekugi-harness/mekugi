@@ -34,8 +34,11 @@ across coordinated updates while preserving those requirements.
 - **Dictation**: one authenticated WebSocket per recording, bound to
   the selected machine and draft. After `ready`, send base64 mono PCM16
   (little-endian, 16 kHz) in `audio` messages, then `stop: true`.
-  Each `text` replaces the preview. Insert only the stopped result
-  (`done: true`), never a partial or a failure. Discard on target change.
+  Capture may start before `ready` with a bounded local buffer. Flush in
+  order, including Stop. Each `text` replaces the live preview. Stop makes
+  the preview editable separately from the draft. Reconcile edits only on
+  `done: true`; never auto-send edits, a partial or a failure. Discard on
+  target change.
 - **Server-side machine storage**: machine identities, labels, connector URLs, and tokens save on
   the `mekugi web` host in a private `0600` JSON file (updated per machine ID so concurrent tabs
   do not clobber unrelated machines). Removing a machine deletes its token and closes/cancels its

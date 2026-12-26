@@ -4,6 +4,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import { waveformBars, type VoiceControls } from "./dictation.svelte";
   import Button from "./ui/Button.svelte";
+  import { composerText } from "./ui/styles";
 
   let {
     speech,
@@ -36,7 +37,20 @@
     if (preview && speech.text) preview.scrollTop = preview.scrollHeight;
   });
 
+  function edit(node: HTMLTextAreaElement) {
+    speech.editor = node;
+    node.value = speech.text;
+    node.focus({ preventScroll: true });
+    node.setSelectionRange(node.value.length, node.value.length);
+    return {
+      destroy: () => {
+        speech.editor = undefined;
+      },
+    };
+  }
+
   function key(event: KeyboardEvent) {
+    if (event.isComposing) return;
     if (!(event.target instanceof Node) || !controls.contains(event.target)) return;
     if (event.key === "Escape") speech.cancel();
     else if (event.key === "Enter" && event.target === controls) speech.stop();
@@ -56,7 +70,20 @@
   tabindex="-1"
 >
   <span class="sr-only" role="status">{status}</span>
-  {#if draft || speech.text}
+  {#if speech.phase === "editing"}
+    <div class="mt-3">
+      <textarea
+        use:edit
+        aria-label="Edit dictation"
+        dir="auto"
+        class={[composerText, "min-h-12 rounded-control text-base focus-visible:outline-accent"]}
+        oncompositionstart={() => (speech.composing = true)}
+        oncompositionend={() => {
+          speech.composing = false;
+          speech.finish();
+        }}></textarea>
+    </div>
+  {:else if draft || speech.text}
     <div
       class="mx-5 mt-3 max-h-[min(25dvh,5.5rem)] overflow-y-auto text-base leading-[1.375rem] wrap-anywhere whitespace-pre-wrap text-ink"
       bind:this={preview}

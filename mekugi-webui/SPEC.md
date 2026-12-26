@@ -10,7 +10,8 @@
   decoded-upload budget per message, with image previews.
 - Preview live dictation in new and existing Codex and Antigravity
   composers. Show elapsed audio and a waveform inside the composer.
-  Stop inserts the final text without submission. Only the dedicated
+  Stop allows immediate preview edits and inserts the reconciled final
+  text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.
 - Edit composer attachment placeholders as indivisible units.
 - Preserve queued edits across browser and native clients, including retraction for editing and

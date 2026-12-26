@@ -2,7 +2,7 @@ import type { Machine } from "./hub.svelte";
 import type { DictationTarget } from "./transport";
 import worklet from "./pcm-worklet.js?url&no-inline";
 
-export type Phase = "connecting" | "recording" | "finishing";
+export type Phase = "connecting" | "recording" | "editing" | "finishing";
 
 export const waveformBars = 160;
 const disconnected = "Dictation disconnected. Try again.";
@@ -16,16 +16,24 @@ export class Dictation {
   seconds = $state(0);
   #samples = 0;
   #submit = false;
+  #sentStop = false;
+  editor?: HTMLTextAreaElement;
+  composing = false;
+  #final?: string;
   #socket?: WebSocket;
   #audio?: AudioContext;
   #recorder?: AudioWorkletNode;
   #stream?: MediaStream;
+  #pending: (ArrayBuffer | null)[] = [];
+  #ready = false;
+  #startup?: ReturnType<typeof setTimeout>;
+  #retry?: ReturnType<typeof setTimeout>;
   #timer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private owner: () => Machine,
     private target: () => DictationTarget | undefined,
-    private insert: (text: string, submit: boolean) => void,
+    private insert: (text: string, submit: boolean, caret?: number) => void,
   ) {
     // Retire even when a new session uses the same provider.
     $effect(() => {
@@ -49,12 +57,24 @@ export class Dictation {
   }
 
   cancel(error = "") {
+    if (error && this.editor && this.editor.value !== this.text) {
+      error += " Your edits: " + this.editor.value;
+    }
+    clearTimeout(this.#startup);
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
+    this.#ready = false;
+    this.#pending = [];
     clearTimeout(this.#timer);
     this.#release();
     this.#socket?.close();
     this.#socket = undefined;
     this.phase = undefined;
     this.#submit = false;
+    this.#sentStop = false;
+    this.#final = undefined;
+    this.editor = undefined;
+    this.composing = false;
     this.#samples = 0;
     this.levels = [];
     this.seconds = 0;
@@ -84,9 +104,9 @@ export class Dictation {
   stop(submit = false) {
     if (this.phase !== "recording") return;
     this.#submit = submit;
-    this.phase = "finishing";
+    this.phase = !submit && this.text ? "editing" : "finishing";
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.cancel(disconnected), 20000);
+    this.#timer = setTimeout(() => this.cancel(disconnected), 40000);
     this.#recorder?.port.postMessage("stop", []);
   }
 
@@ -100,13 +120,14 @@ export class Dictation {
     this.error = "";
     this.phase = "connecting";
     try {
-      // Resume under the user's activation, but don't open the mic until admitted.
+      // Capture locally during admission. Only ready authorizes transmission.
       const audio = (this.#audio = new AudioContext({ sampleRate: 16000 }));
       const socket = (this.#socket = this.owner().dictate(target));
       void audio.resume().catch(() => {
         if (socket === this.#socket) this.cancel(unavailable);
       });
-      this.#timer = setTimeout(() => this.cancel("Dictation timed out."), 40000);
+      this.#startup = setTimeout(() => this.cancel("Dictation timed out."), 40000);
+      void this.#capture(socket, audio);
       socket.addEventListener("close", () => {
         if (socket === this.#socket) this.cancel(disconnected);
       });
@@ -115,17 +136,21 @@ export class Dictation {
         try {
           const event = JSON.parse(data);
           if (typeof event.failure === "string") return this.cancel(event.failure);
-          if (event.ready && this.phase === "connecting") {
-            void this.#capture(socket, audio);
+          if (event.ready && !this.#ready) {
+            this.#ready = true;
+            if (this.phase !== "connecting") clearTimeout(this.#startup);
+            this.#flush(socket);
           } else if (event.done) {
-            if (this.phase !== "finishing") return this.cancel(disconnected);
-            const final = event.text?.trim();
-            if (!final) return this.cancel("No speech detected. Try again.");
-            const submit = this.#submit;
-            this.cancel();
-            this.insert(final, submit);
-          } else if (typeof event.text === "string") {
+            if (!this.#sentStop) return this.cancel(disconnected);
+            this.#final = event.text?.trim();
+            if (!this.#final) return this.cancel("No speech detected. Try again.");
+            clearTimeout(this.#timer);
+            this.#socket = undefined;
+            socket.close();
+            this.finish();
+          } else if (typeof event.text === "string" && this.phase !== "editing") {
             this.text = event.text;
+            if (this.phase === "finishing" && !this.#submit && this.text) this.phase = "editing";
           }
         } catch {
           this.cancel(disconnected);
@@ -133,6 +158,60 @@ export class Dictation {
       });
     } catch {
       this.cancel(unavailable);
+    }
+  }
+
+  // Keep the original draft untouched until done. A late final must not
+  // replace typing or tear down an active input method composition.
+  finish() {
+    const final = this.#final;
+    if (!final || this.composing) return;
+    const submit = this.#submit;
+    const editor = this.editor;
+    const base = this.text;
+    const edited = editor?.value ?? base;
+    let caret = editor?.selectionStart;
+    let result = final;
+    let notice = "";
+    if (edited !== base && edited !== final) {
+      if (edited.startsWith(base)) {
+        result = final + edited.slice(base.length);
+        if (caret !== undefined && caret >= base.length) caret += final.length - base.length;
+      } else if (final.startsWith(base)) {
+        result = edited + final.slice(base.length);
+      } else {
+        result = edited;
+        notice = "Kept your edits. Final transcript: " + final;
+      }
+    } else if (caret === base.length) {
+      caret = final.length;
+    }
+    this.cancel();
+    this.error = notice;
+    if (result) this.insert(result, submit, caret);
+  }
+
+  #flush(socket: WebSocket) {
+    if (!this.#ready || this.#retry !== undefined) return;
+    while (this.#pending.length) {
+      if (socket.readyState !== WebSocket.OPEN) return this.cancel(disconnected);
+      // A few seconds of queued audio exceed the live socket's high-water mark.
+      if (socket.bufferedAmount > 128 * 1024) {
+        this.#retry = setTimeout(() => {
+          this.#retry = undefined;
+          this.#flush(socket);
+        }, 25);
+        return;
+      }
+      const data = this.#pending.shift();
+      if (!data) {
+        this.#sentStop = true;
+        socket.send(JSON.stringify({ stop: true }));
+        clearTimeout(this.#timer);
+        this.#timer = setTimeout(() => this.cancel(disconnected), 20000);
+        return;
+      }
+      socket.send(JSON.stringify({ audio: btoa(String.fromCharCode(...new Uint8Array(data))) }));
     }
   }
 
@@ -159,23 +238,17 @@ export class Dictation {
       });
       recorder.port.addEventListener("message", ({ data }: MessageEvent<ArrayBuffer | null>) => {
         if (this.#socket !== socket) return;
-        if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 128 * 1024) {
-          return this.cancel(disconnected);
-        }
-        if (!data) {
-          this.#release();
-          socket.send(JSON.stringify({ stop: true }));
-        } else {
-          this.#meter(data);
-          socket.send(
-            JSON.stringify({ audio: btoa(String.fromCharCode(...new Uint8Array(data))) }),
-          );
-        }
+        // Worklet frames are 100 ms, followed by a short tail and a stop marker.
+        if (this.#pending.length >= 402) return this.cancel(disconnected);
+        if (data) this.#meter(data);
+        else this.#release();
+        this.#pending.push(data);
+        this.#flush(socket);
       });
       recorder.port.start();
       audio.createMediaStreamSource(stream).connect(recorder);
       this.phase = "recording";
-      clearTimeout(this.#timer);
+      if (this.#ready) clearTimeout(this.#startup);
       this.#timer = setTimeout(() => this.stop(), 200000);
     } catch {
       if (this.#socket === socket) this.cancel(unavailable);
@@ -185,5 +258,16 @@ export class Dictation {
 
 export type VoiceControls = Pick<
   Dictation,
-  "available" | "phase" | "text" | "error" | "seconds" | "levels" | "start" | "cancel" | "stop"
+  | "editor"
+  | "composing"
+  | "finish"
+  | "available"
+  | "phase"
+  | "text"
+  | "error"
+  | "seconds"
+  | "levels"
+  | "start"
+  | "cancel"
+  | "stop"
 >;

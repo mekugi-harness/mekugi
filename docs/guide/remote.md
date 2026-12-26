@@ -151,10 +151,14 @@ you can [answer a subset and return to the rest](terminal-ui.md#answering-questi
 
 Choose **Dictate** on a new or existing draft. Allow microphone access
 on HTTPS or localhost. The composer shows your words, microphone level
-and elapsed time as you speak.
+and elapsed time as you speak. You can speak when recording starts, even
+while the provider connects. Audio stays in memory until the provider is
+ready. Canceling discards any unsent audio.
 
 - **×** or Esc discards the preview and keeps the original draft.
-- **□** or Enter stops recording and inserts the final text for editing.
+- **□** or Enter stops recording. Edit the preview while the final words
+  arrive. If the provider revises text you changed, Mekugi keeps your edits
+  and shows the final transcript for comparison.
 - **↑** stops recording and sends the draft once the final text arrives.
   Commands beginning with `!` or `/` stay in the editor for review.
 

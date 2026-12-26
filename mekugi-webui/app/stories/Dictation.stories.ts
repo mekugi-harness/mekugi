@@ -17,6 +17,8 @@ const voice: VoiceControls = {
   start: fn(),
   stop: fn(),
   cancel: fn(),
+  composing: false,
+  finish: fn(),
 };
 const partial = {
   ...voice,
@@ -58,6 +60,15 @@ export const LongTranscript: Story = {
         partial.text +
         " and compare them with the version in production. Include any steps we need to take before upgrading, then send me a short summary of the changes that affect our users.",
     },
+  },
+};
+export const Editing: Story = {
+  args: { speech: { ...partial, phase: "editing" } },
+  async play({ canvas }) {
+    await expect(await canvas.findByRole("textbox", { name: "Edit dictation" })).toHaveValue(
+      partial.text,
+    );
+    await expect(canvas.getByRole("button", { name: "Send dictation" })).toBeDisabled();
   },
 };
 export const Finishing: Story = {
