@@ -260,6 +260,7 @@ mod rollout_budget;
 mod rollout_reconstruction;
 mod sampling_interrupt;
 pub(crate) use sampling_interrupt::SamplingInterrupt;
+pub(crate) mod feature_history;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
 pub(crate) mod startup_prewarm;
@@ -2901,6 +2902,9 @@ impl Session {
             }
             None => None,
         };
+        if let Some(write) = self.observe_features(&event) {
+            write.await;
+        }
         self.services.mcp_runtime.observe_event(&event.msg);
         let (before_event, after_event) = match realtime_history.as_mut() {
             Some(history) => {
@@ -4001,11 +4005,20 @@ impl Session {
                     .metadata
                     .as_ref()
                     .is_some_and(|m| m.user_input_order.is_some())
-                && let Some(mut question) = state.attach_answered_questions(first)
             {
-                Self::stamp_response_item_for_history(&mut question, &turn_context.sub_id);
-                self.assign_missing_response_item_id(&mut question);
-                items.insert(0, ResponseItemEnvelope::new(question));
+                let carry = state.attach_answered_questions(first);
+                if let Some(meta) = &first.metadata {
+                    self.feature_history.count(
+                        &turn_context.sub_id,
+                        "answers",
+                        meta.answered_async_questions.len() as u64,
+                    );
+                }
+                if let Some(mut question) = carry {
+                    Self::stamp_response_item_for_history(&mut question, &turn_context.sub_id);
+                    self.assign_missing_response_item_id(&mut question);
+                    items.insert(0, ResponseItemEnvelope::new(question));
+                }
             }
             let pending_orders = turn_context
                 .extension_data
@@ -4760,7 +4773,8 @@ impl Session {
         }
         if let Some(delivery) = delivery.take() {
             if let Some((sender, operation)) = delivery.result_operation() {
-                self.services.local_agent_runtime.record_feature_use(
+                self.services.local_agent_runtime.record_feature_delivery(
+                    self.thread_id,
                     sender,
                     operation,
                     codex_protocol::feature_use::FeatureUseEvent::FinalDelivered {

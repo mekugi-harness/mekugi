@@ -440,6 +440,15 @@ where
         }
         Err(error) => Err(error.to_string()),
     };
+    session.feature_history.mcp(
+        &turn.sub_id,
+        &invocation.server,
+        match &event_result {
+            Ok(data) if data.is_error.unwrap_or(false) => "toolError",
+            Ok(_) => "ok",
+            Err(_) => "resourceError",
+        },
+    );
     notify_mcp_tool_call_completed(
         session,
         turn,

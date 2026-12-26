@@ -137,6 +137,33 @@ history and the UI. See the [projection contract](../../mekugi-tui/backends/code
 
 ## Metrics
 
+For a local history report without starting a session or reading rollouts:
+
+```sh
+mekugi metrics features --since 72h
+mekugi metrics features --since 7d --group-by model
+```
+
+The default window is 72 hours, by turn end time. Each row shows its total,
+the number of session families using it and the largest single family's
+contribution. Resumed turns and delegates count toward the original family.
+Root and agent outcomes are per turn, not assessments of answer quality.
+Grouping attributes operations to the turn's first responding model and
+tokens to the model on each response. Zero rows are omitted. Cache rates
+use only inputs with an explicit cached-token count, including zero.
+Coverage counts those responses against all observed responses. MCP
+outcomes separate approval decisions from tool and transport errors.
+Script failure counts use runtime results. Their categories are estimates
+based on diagnostics, not structured exception types.
+
+Only new, settled, non-ephemeral turns are recorded, excluding internal
+sessions and private reviewers. The server writes one private snapshot per
+turn under `$CODEX_HOME/feature-use/v1` (default `~/.codex/feature-use/v1`).
+These files contain timestamps, session and thread IDs, client, model and
+server names, outcomes and counts. No message, command, file path, tool
+argument or error body is saved here. History is best effort and independent
+of rollout retention. Delete the directory to clear it.
+
 `/session` shows launch-wide observed usage, coverage, and request timing.
 Its Features tab compares the displayed thread's use of model-facing features with the
 sum over all of its descendant agents. Each family lists its total beside the uses and

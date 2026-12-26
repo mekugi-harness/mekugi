@@ -506,12 +506,13 @@ mod tests {
             session
                 .services
                 .local_agent_runtime
-                .feature_use
-                .set(Arc::new({
-                    let facts = facts.clone();
-                    move |fact| facts.lock().unwrap().push(fact)
-                }))
-                .is_ok()
+                .install_feature_use_recorder(
+                    {
+                        let facts = facts.clone();
+                        move |_, fact| facts.lock().unwrap().push(fact)
+                    },
+                    |_| Default::default()
+                )
         );
         for truncated in [false, true] {
             let mut item = delivery(1, 1, "context", 1, 2);

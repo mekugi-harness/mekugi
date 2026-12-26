@@ -116,6 +116,9 @@ impl CodeModeExecuteHandler {
             )
             .await
             .map_err(FunctionCallError::RespondToModel)?;
+        exec.session
+            .feature_history
+            .count(&exec.turn.sub_id, "exec", 1);
         let cell_id = started_cell.cell_id.clone();
         tracing::Span::current().record("cell.id", trace_id(cell_id.as_str()));
         telemetry.cell_id = Some(cell_id.to_string());

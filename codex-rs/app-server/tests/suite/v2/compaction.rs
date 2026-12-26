@@ -856,6 +856,17 @@ async fn new_context_and_child_preload_acquire_retained_edit_bytes() -> Result<(
     let child_request = child.single_request();
     assert!(child_request.body_contains_text("+immutable reset bytes"));
     assert!(!child_request.body_contains_text("unrelated live bytes"));
+    let snapshots = feature_snapshots(&home)?;
+    assert!(snapshots.iter().all(|s| s["session"] == id));
+    let children: Vec<_> = snapshots.iter().filter(|s| s["thread"] != id).collect();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["outcome"], "completed");
+    let spawn = snapshots
+        .iter()
+        .find(|s| s["native"]["spawns"] == 1)
+        .expect("spawn turn");
+    assert_eq!(spawn["native"]["spawnPreloads"], 1);
+    assert_eq!(spawn["turn"]["counts"]["exec"], 1);
     Ok(())
 }
 
@@ -866,6 +877,8 @@ async fn self_reset_feature_facts_are_native_and_read_only() -> Result<()> {
     let home = TempDir::new()?;
     let source = home.path().join("reload.txt");
     std::fs::write(&source, "native reset preload marker")?;
+    let mut answer = responses::ev_completed_with_tokens("answer", 200);
+    answer["response"]["usage"]["input_tokens_details"] = json!({"cached_tokens":0});
     let mock = responses::mount_sse_sequence(
         &server,
         vec![
@@ -878,11 +891,11 @@ async fn self_reset_feature_facts_are_native_and_read_only() -> Result<()> {
                     })
                     .to_string(),
                 ),
-                responses::ev_completed("reset"),
+                responses::ev_completed_with_tokens("reset", 100),
             ]),
             responses::sse(vec![
                 responses::ev_assistant_message("answer", "reset complete"),
-                responses::ev_completed("answer"),
+                answer,
             ]),
         ],
     )
@@ -917,7 +930,34 @@ async fn self_reset_feature_facts_are_native_and_read_only() -> Result<()> {
         let counts: FeatureUseReadResponse = app_server.read_response(read).await?;
         assert_eq!(counts.threads[&thread], expected);
     }
+    let snapshots = feature_snapshots(&home)?;
+    assert_eq!(snapshots.len(), 1);
+    let snapshot = &snapshots[0];
+    assert_eq!(snapshot["thread"], thread);
+    assert_eq!(snapshot["session"], thread);
+    assert_eq!(snapshot["native"], serde_json::to_value(expected)?);
+    assert_eq!(snapshot["turn"]["counts"]["reloadSourcesLoaded"], 1);
+    let usage = &snapshot["turn"]["models"]["mock-model"];
+    assert_eq!(usage["requests"], 2);
+    assert_eq!(usage["input"], 300);
+    assert_eq!(usage["cache_reports"], 1);
+    assert_eq!(usage["cache_input"], 200);
+    assert_eq!(usage["cached"], 0);
     Ok(())
+}
+
+fn feature_snapshots(home: &TempDir) -> Result<Vec<serde_json::Value>> {
+    let mut snapshots = Vec::new();
+    for day in std::fs::read_dir(home.path().join("feature-use/v1"))? {
+        for file in std::fs::read_dir(day?.path())? {
+            let data = std::fs::read_to_string(file?.path())?;
+            assert!(!data.contains("marker"));
+            assert!(!data.contains("reload.txt"));
+            assert!(!data.contains("Reset and reload"));
+            snapshots.push(serde_json::from_str::<serde_json::Value>(&data)?);
+        }
+    }
+    Ok(snapshots)
 }
 
 #[tokio::test]

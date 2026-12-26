@@ -82,11 +82,15 @@ impl RequestUserInputAsyncHandler {
                 return Err(FunctionCallError::RespondToModel(err.into_message()));
             }
         };
+        let mut with_options = 0;
+        let mut recommendations = 0;
         let mut preview_text_options = 0u64;
         let mut preview_figure_options = 0u64;
         for question in &args.questions {
             if let Some(options) = &question.options {
+                with_options += 1;
                 for option in options {
+                    recommendations += u64::from(option.recommended);
                     match option.preview {
                         Some(QuestionOptionPreview::Text { .. }) => {
                             preview_text_options = preview_text_options.saturating_add(1);
@@ -108,6 +112,12 @@ impl RequestUserInputAsyncHandler {
                 preview_figure_options,
             },
         );
+        session
+            .feature_history
+            .count(&turn.sub_id, "questionsWithOptions", with_options);
+        session
+            .feature_history
+            .count(&turn.sub_id, "recommendations", recommendations);
         let ids = session.allocate_question_ids(args.questions.len()).await;
         let questions = args
             .questions

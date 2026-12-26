@@ -60,6 +60,7 @@ func newFlags(stderr io.Writer, config *Config) *flag.FlagSet {
 		fmt.Fprintln(stderr, "       mekugi connector [--listen ADDRESS] [--socket PATH] [--token-file PATH] [--origin URL]")
 		fmt.Fprintln(stderr, "       mekugi web [--listen ADDRESS] [--machines-file PATH]")
 		fmt.Fprintln(stderr, "       mekugi server <status|stop|restart> [--socket PATH] [--force] [--timeout DURATION]")
+		fmt.Fprintln(stderr, "       mekugi metrics features [--since 72h] [--group-by model]")
 		flags.PrintDefaults()
 	}
 	flags.StringVar(&config.ANSIFaint, "ansi-faint", "auto", "dim text: auto (detect mosh), on (ANSI faint), or off (fixed colors)")

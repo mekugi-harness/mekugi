@@ -131,6 +131,9 @@ impl CodeModeWaitHandler {
                     args.max_tokens,
                     exec.turn.config.code_mode.experimental_show_cell_overhead,
                 );
+                exec.session
+                    .feature_history
+                    .count(&exec.turn.sub_id, "wait", 1);
                 let wait_response = if args.terminate {
                     exec.session
                         .services

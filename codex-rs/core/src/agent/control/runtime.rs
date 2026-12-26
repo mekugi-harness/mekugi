@@ -218,8 +218,11 @@ impl Drop for AgentTreeTeardownGuard {
     }
 }
 
-pub(crate) type FeatureUseRecorder =
-    Arc<dyn Fn(codex_protocol::feature_use::FeatureUseFact) + Send + Sync>;
+pub(crate) struct FeatureUseRecorder {
+    record: Box<dyn Fn(ThreadId, codex_protocol::feature_use::FeatureUseFact) + Send + Sync>,
+    pub(crate) drain:
+        Box<dyn Fn(ThreadId) -> codex_protocol::feature_use::FeatureUseCounts + Send + Sync>,
+}
 
 /// Local tree state, kept separate from the shared agent operation interface.
 #[derive(Clone)]
@@ -277,18 +280,49 @@ impl LocalAgentRuntime {
         runtime
     }
 
+    pub(crate) fn install_feature_use_recorder(
+        &self,
+        record: impl Fn(ThreadId, codex_protocol::feature_use::FeatureUseFact) + Send + Sync + 'static,
+        drain: impl Fn(ThreadId) -> codex_protocol::feature_use::FeatureUseCounts
+        + Send
+        + Sync
+        + 'static,
+    ) -> bool {
+        self.feature_use
+            .set(FeatureUseRecorder {
+                record: Box::new(record),
+                drain: Box::new(drain),
+            })
+            .is_ok()
+    }
+
     pub(crate) fn record_feature_use(
         &self,
         thread_id: ThreadId,
         operation: impl Into<String>,
         event: codex_protocol::feature_use::FeatureUseEvent,
     ) {
-        if let Some(record) = self.feature_use.get() {
-            record(codex_protocol::feature_use::FeatureUseFact {
-                thread_id: thread_id.to_string(),
-                operation: operation.into(),
-                event,
-            });
+        self.record_feature_delivery(thread_id, thread_id, operation, event);
+    }
+
+    // A final answer reaches its recipient after the sender's turn has closed.
+    // Persist it with the receiving turn; live accounting still credits the actor.
+    pub(crate) fn record_feature_delivery(
+        &self,
+        recipient: ThreadId,
+        thread_id: ThreadId,
+        operation: impl Into<String>,
+        event: codex_protocol::feature_use::FeatureUseEvent,
+    ) {
+        if let Some(recorder) = self.feature_use.get() {
+            (recorder.record)(
+                recipient,
+                codex_protocol::feature_use::FeatureUseFact {
+                    thread_id: thread_id.to_string(),
+                    operation: operation.into(),
+                    event,
+                },
+            );
         }
     }
 

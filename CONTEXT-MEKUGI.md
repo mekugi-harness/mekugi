@@ -11,7 +11,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 - **Native (`codex-rs`)**: family admission (app-server), root/child execution,
   coordination (`core/src/{agent,thread_manager}`), direct provider requests and
   usage (model client, `core/src/session/usage_metrics.rs`, and
-  `app-server/src/request_processors/token_usage_replay.rs`), retained edits and private Git tree comparison (`change-history`),
+  `app-server/src/request_processors/token_usage_replay.rs`),
+  local feature history (`core/src/session/feature_history.rs`,
+  `app-server/src/feature_use.rs`, offline `launch/metrics.go`),
+  retained edits and private Git tree comparison (`change-history`),
   ChatGPT transcription (`app-server/src/dictation.rs`),
   file and image resources (`app-server/src/http_resources.rs`), Markdown
   image capture (`app-server/src/transcript_images.rs`), retained session

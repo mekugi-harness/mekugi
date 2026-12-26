@@ -2570,12 +2570,13 @@ async fn rejected_btw_records_rejection_without_message_acceptance() {
         session
             .services
             .local_agent_runtime
-            .feature_use
-            .set(Arc::new({
-                let facts = facts.clone();
-                move |fact| facts.lock().unwrap().push(fact)
-            }))
-            .is_ok()
+            .install_feature_use_recorder(
+                {
+                    let facts = facts.clone();
+                    move |_, fact| facts.lock().unwrap().push(fact)
+                },
+                |_| Default::default()
+            )
     );
     let result = SendMessageHandlerV2
         .handle(invocation(

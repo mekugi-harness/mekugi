@@ -41,7 +41,9 @@ git diff rust-v0.173.0 HEAD
   `permissionProfile` fields; child commands receive no synthetic
   network-isolation marker.
 - The stock product analytics and OpenTelemetry export pipelines are absent.
-  Local tracing and Mekugi's per-launch feature-use accounting remain.
+  Local tracing and per-launch feature-use accounting remain. Retained turns
+  also write private, content-free counter snapshots under
+  `$CODEX_HOME/feature-use/v1`; this adds no RPC or rollout requirements.
 - The runtime does not load stock cloud configuration bundles or expose
   Apps connectors. Configured MCP servers remain available. External
   agent migration and user verification RPCs report unsupported; the

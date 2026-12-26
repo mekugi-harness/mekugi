@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	launchoptions "github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch/options"
 )
@@ -24,6 +25,8 @@ func Run() (exitCode int) {
 			return RunConnector(ctx, os.Args[2:], os.Stderr)
 		case "web":
 			return RunWeb(ctx, os.Args[2:], os.Stderr)
+		case "metrics":
+			return runMetrics(os.Args[2:], time.Now(), os.Stdout, os.Stderr)
 		case "server":
 			return RunServer(ctx, os.Args[2:], os.Stdout, os.Stderr)
 		}

@@ -348,16 +348,20 @@ impl CodexThread {
         self.session.services.local_agent_runtime.away_mode.clear()
     }
 
+    /// Install one recorder for the tree. Record credits the actor for live
+    /// totals; drain takes only deltas settled on the given recipient.
     pub fn install_feature_use_recorder(
         &self,
-        record: impl Fn(codex_protocol::feature_use::FeatureUseFact) + Send + Sync + 'static,
+        record: impl Fn(ThreadId, codex_protocol::feature_use::FeatureUseFact) + Send + Sync + 'static,
+        drain: impl Fn(ThreadId) -> codex_protocol::feature_use::FeatureUseCounts
+        + Send
+        + Sync
+        + 'static,
     ) -> bool {
         self.session
             .services
             .local_agent_runtime
-            .feature_use
-            .set(Arc::new(record))
-            .is_ok()
+            .install_feature_use_recorder(record, drain)
     }
 
     pub async fn generate_title(

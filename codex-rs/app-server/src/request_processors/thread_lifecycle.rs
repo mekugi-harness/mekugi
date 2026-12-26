@@ -396,13 +396,22 @@ pub(super) async fn ensure_conversation_listener(
         .await;
     {
         let mut root_state = root_state.lock().await;
-        if conversation.install_feature_use_recorder(move |fact| {
-            if let Ok(mut features) = feature_use.lock() {
-                features.record(fact);
-            } else {
-                tracing::warn!("native feature accounting unavailable");
-            }
-        }) {
+        let pending = Arc::clone(&feature_use);
+        if conversation.install_feature_use_recorder(
+            move |recipient, fact| {
+                if let Ok(mut features) = feature_use.lock() {
+                    features.record(recipient.to_string(), fact);
+                } else {
+                    tracing::warn!("native feature accounting unavailable");
+                }
+            },
+            move |thread| {
+                pending
+                    .lock()
+                    .map(|mut features| features.take_pending(&thread.to_string()))
+                    .unwrap_or_default()
+            },
+        ) {
             root_state.control_owner = Some(connection_id);
         }
     }

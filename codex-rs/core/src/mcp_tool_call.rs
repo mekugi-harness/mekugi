@@ -213,6 +213,8 @@ pub(crate) async fn handle_mcp_tool_call(
     let (prepared_call, metadata) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
+            sess.feature_history
+                .mcp(&turn_context.sub_id, &invocation.server, "preparation");
             let result = notify_mcp_tool_call_skip(
                 sess.as_ref(),
                 turn_context.as_ref(),
@@ -233,6 +235,8 @@ pub(crate) async fn handle_mcp_tool_call(
     let item_metadata = McpToolCallItemMetadata::from_tool_metadata(&server, &metadata);
 
     let Some(approval_policy) = mcp_tool_approval_policy(&prepared_call, &metadata) else {
+        sess.feature_history
+            .mcp(&turn_context.sub_id, &invocation.server, "policy");
         let result = notify_mcp_tool_call_skip(
             sess.as_ref(),
             turn_context.as_ref(),
@@ -311,7 +315,19 @@ pub(crate) async fn handle_mcp_tool_call(
                 )
                 .await;
             }
-            ReviewDecision::Denied { rejection, .. } => {
+            ReviewDecision::Denied {
+                rejection,
+                explicit,
+            } => {
+                let outcome = match approval.source {
+                    Some(ApprovalResolutionSource::User) if explicit => "user",
+                    Some(ApprovalResolutionSource::Hook | ApprovalResolutionSource::Guardian) => {
+                        "policy"
+                    }
+                    _ => "denied",
+                };
+                sess.feature_history
+                    .mcp(&turn_context.sub_id, &invocation.server, outcome);
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),
@@ -324,6 +340,11 @@ pub(crate) async fn handle_mcp_tool_call(
                 .await
             }
             ReviewDecision::TimedOut => {
+                sess.feature_history.mcp(
+                    &turn_context.sub_id,
+                    &invocation.server,
+                    "approvalTimeout",
+                );
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),
@@ -339,6 +360,13 @@ pub(crate) async fn handle_mcp_tool_call(
                 .await
             }
             ReviewDecision::Abort => {
+                let outcome = match approval.cancellation_reason {
+                    Some(McpApprovalCancellationReason::User) => "user",
+                    Some(McpApprovalCancellationReason::NonInteractive) => "policy",
+                    Some(McpApprovalCancellationReason::Interrupted) | None => "cancelled",
+                };
+                sess.feature_history
+                    .mcp(&turn_context.sub_id, &invocation.server, outcome);
                 let message = match approval.cancellation_reason {
                     // Older clients do not send provenance. Preserve their
                     // cancellation behavior without assigning them a user reason.
@@ -748,6 +776,14 @@ async fn handle_approved_mcp_tool_call(
     }
     .instrument(span)
     .await;
+    let outcome = match &result {
+        Ok(data) if data.is_error.unwrap_or(false) => "toolError",
+        Ok(_) => "ok",
+        Err(_) if admission_error.is_some() => "admission",
+        Err(_) => request_error_code.unwrap_or("other"),
+    };
+    sess.feature_history
+        .mcp(&turn_context.sub_id, &invocation.server, outcome);
     if let Some(error) = admission_error {
         notify_mcp_tool_call_completed(
             sess,

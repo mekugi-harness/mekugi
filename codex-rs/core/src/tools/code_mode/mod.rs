@@ -745,6 +745,9 @@ pub(super) fn record_code_mode_figure_use(
 /// Publish transcript media without copying image payloads into notifications.
 #[tracing::instrument(skip_all)]
 async fn emit_media_items(exec: &ExecContext, call_id: &str, response: &RuntimeResponse) {
+    exec.session
+        .feature_history
+        .script(&exec.turn.sub_id, response);
     let (content_items, figure_usage) = match response {
         RuntimeResponse::Yielded {
             content_items,

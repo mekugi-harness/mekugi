@@ -6,11 +6,12 @@ use std::mem::{Discriminant, discriminant};
 #[derive(Default)]
 pub(crate) struct FeatureUse {
     counts: BTreeMap<String, FeatureUseCounts>,
+    pending: BTreeMap<String, FeatureUseCounts>,
     receipts: HashSet<(String, String, Discriminant<FeatureUseEvent>)>,
 }
 
 impl FeatureUse {
-    pub(crate) fn record(&mut self, fact: FeatureUseFact) {
+    pub(crate) fn record(&mut self, recipient: String, fact: FeatureUseFact) {
         // A late abort can repeat a committed reset with a canceled disposition.
         // Self-reset completion and failure share one terminal receipt; BTW's
         // independent dispatch/rejection/failure facts still keep separate keys.
@@ -26,8 +27,20 @@ impl FeatureUse {
         {
             return;
         }
-        let counts = self.counts.entry(fact.thread_id).or_default();
-        match fact.event {
+        // One admission decision for both views. Draining a turn never resets launch totals.
+        Self::apply(
+            self.pending.entry(recipient).or_default(),
+            fact.event.clone(),
+        );
+        Self::apply(self.counts.entry(fact.thread_id).or_default(), fact.event);
+    }
+
+    pub(crate) fn take_pending(&mut self, thread: &str) -> FeatureUseCounts {
+        self.pending.remove(thread).unwrap_or_default()
+    }
+
+    fn apply(counts: &mut FeatureUseCounts, event: FeatureUseEvent) {
+        match event {
             FeatureUseEvent::OutputDeduplicated { bytes, tokens } => {
                 counts.output_deduplication_bytes += bytes;
                 counts.output_deduplication_tokens += tokens;
@@ -186,15 +199,18 @@ mod tests {
                 operation: operation.to_string(),
                 event,
             };
-            features.record(fact.clone());
-            features.record(fact);
+            features.record("recipient".into(), fact.clone());
+            features.record("recipient".into(), fact);
         }
         // Abort cleanup cannot turn an already committed completion into failure.
-        features.record(FeatureUseFact {
-            thread_id: "actor".into(),
-            operation: "2".into(),
-            event: FeatureUseEvent::SelfResetFailed,
-        });
+        features.record(
+            "recipient".into(),
+            FeatureUseFact {
+                thread_id: "actor".into(),
+                operation: "2".into(),
+                event: FeatureUseEvent::SelfResetFailed,
+            },
+        );
         let expected = FeatureUseCounts {
             output_deduplication_bytes: 512,
             output_deduplication_tokens: 128,
@@ -240,6 +256,12 @@ mod tests {
             async_preview_figure_options: 3,
             async_preview_figure_rejected_requests: 1,
         };
+        assert_eq!(features.take_pending("recipient"), expected);
+        assert_eq!(
+            features.take_pending("recipient"),
+            FeatureUseCounts::default()
+        );
+        assert_eq!(features.take_pending("actor"), FeatureUseCounts::default());
         for _ in 0..2 {
             let snapshot = features.read(vec!["actor".into(), "recipient".into()]);
             assert_eq!(snapshot["actor"], expected);

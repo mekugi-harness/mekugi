@@ -591,13 +591,14 @@ async fn run_compact_task_inner(
         &TurnItem::ContextCompaction(compaction.clone()),
     )
     .await;
-    let reload = match sess.reload_selection().await {
+    let selection = sess.reload_selection().await;
+    let reload = match &selection {
         Some(selection) => {
             let mut sources = Vec::new();
             crate::context_sources::acquire_selection(
                 sess,
                 step_context,
-                &selection,
+                selection,
                 cancellation_token,
                 Some(&mut sources),
             )
@@ -626,6 +627,19 @@ async fn run_compact_task_inner(
             .filter(|source| !source.success)
             .count() as u64;
         if failed > 0 {
+            if let Some(selection) = &selection {
+                let selected: std::collections::HashSet<_> = selection.sources.iter().collect();
+                let nested = receipt
+                    .sources
+                    .iter()
+                    .filter(|source| !source.success && !selected.contains(&source.reference))
+                    .count();
+                sess.feature_history.count(
+                    &turn_context.sub_id,
+                    "nestedReloadFailures",
+                    nested as u64,
+                );
+            }
             sess.services.local_agent_runtime.record_feature_use(
                 sess.thread_id,
                 compaction.id.clone(),
