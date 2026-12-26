@@ -87,7 +87,7 @@ pub(crate) struct NormalizedQuestionInput {
 pub(crate) fn question_parameters() -> JsonSchema {
     let mut preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
     preview_figure.description = Some(
-        "Leaf Code Mode figure object (no report; call text(figure.help()) first). Exclusive with preview."
+        "For visual choices, show the same example per option as a leaf figure. Call text(figure.help()) first. No report or preview."
             .into(),
     );
 
@@ -104,7 +104,7 @@ pub(crate) fn question_parameters() -> JsonSchema {
             (
                 "preview".into(),
                 JsonSchema::string(Some(
-                    "Plain text or Markdown picker preview (no HTML) for appearance or interaction choices, showing the same concrete example under each option. Exclusive with preview_figure."
+                    "Literal copy or Markdown (no HTML). Show the same example per option. Exclusive with preview_figure."
                         .into(),
                 )),
             ),
