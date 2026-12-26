@@ -138,16 +138,15 @@
 
   const projects = $derived(
     projectLabels(
-      (inThreadView ? visibleThreads : threads).flatMap(({ thread: { workspace } }) =>
-        workspace ? [workspace] : [],
-      ),
+      (inThreadView ? visibleThreads : threads).map(({ thread, owner }) => ({
+        workspace: thread.workspace,
+        machine: hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label,
+      })),
+      inThreadView ? "thread" : "workspace",
     ),
   );
   const workspaces = $derived(
     inThreadView ? [] : workspaceGroups(threads.map((row) => row.thread)),
-  );
-  const workspaceLabels = $derived(
-    inThreadView ? new Map<string, string>() : projectLabels(workspaces.map((group) => group.path)),
   );
   const expandedWorkspaces = new SvelteSet<string>();
   let actionError = $state<string>();
@@ -352,7 +351,7 @@
           >
         </button>
         {#each workspaces as group, index (group.path)}
-          {@const label = workspaceLabels.get(group.path) || group.path}
+          {@const label = projects.get(group.path) || group.path}
           {#if group.worktrees.length}
             {@const open = expandedWorkspaces.has(group.path)}
             {@const groupId = `workspace-worktrees-${index}`}

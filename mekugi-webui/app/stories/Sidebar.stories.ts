@@ -86,6 +86,7 @@ export const WorkspacesWithWorktrees: Story = {
         workspace: "/home/yusing/projects/netcup/seeuu/.worktrees/dot-fast-20261220",
       },
       { ...thread, id: "g1", workspace: "/home/yusing/projects/netcup/godoxy" },
+      { ...thread, id: "r1", workspace: "/work/release/.worktrees/review" },
     ],
   },
 };

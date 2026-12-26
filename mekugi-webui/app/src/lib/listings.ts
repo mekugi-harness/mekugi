@@ -28,19 +28,45 @@ export function activityCounts(threads: Listed[]) {
   return counts;
 }
 
-// Preserve enough of a path to distinguish projects that share a basename.
-export function projectLabels(workspaces: Iterable<string>) {
-  const labels = new Map<string, string>();
-  const first = new Map<string, string>();
-  for (const path of workspaces) {
+// Workspace filters are keyed by path. Keep all owners of a shared path together.
+export function projectLabels(
+  entries: Iterable<{ workspace?: string; machine: string }>,
+  mode: "workspace" | "thread",
+) {
+  const paths = new Map<string, Set<string>>();
+  for (const { workspace, machine } of entries) {
+    if (!workspace) continue;
+    const path = mode === "workspace" ? workspaceRoot(workspace) : workspace;
+    const owners = paths.get(path) ?? new Set<string>();
+    owners.add(machine);
+    paths.set(path, owners);
+  }
+
+  const projects = new Map<string, Map<string, string[]>>();
+  for (const [path, owners] of paths) {
     const name = basename(path) || path;
-    const other = first.get(name);
-    if (other && other !== path) {
-      labels.set(other, other);
-      labels.set(path, path);
-    } else {
-      first.set(name, path);
-      labels.set(path, name);
+    const owner = [...owners].sort().join(", ");
+    const machines = projects.get(name) ?? new Map<string, string[]>();
+    const siblings = machines.get(owner) ?? [];
+    siblings.push(path);
+    machines.set(owner, siblings);
+    projects.set(name, machines);
+  }
+
+  const labels = new Map<string, string>();
+  for (const [name, machines] of projects) {
+    for (const [owner, siblings] of machines) {
+      // Thread cards already show their machine on a separate line.
+      const suffix = mode === "workspace" && machines.size > 1 ? ` · ${owner}` : "";
+      const parents = siblings.map((path) => path.split("/").at(-2));
+      const short = suffix && new Set(parents).size === siblings.length;
+      siblings.forEach((path, index) => {
+        let label = name;
+        if (siblings.length > 1) {
+          label = short && parents[index] ? `${parents[index]}/${name}` : path;
+        }
+        labels.set(path, label + suffix);
+      });
     }
   }
   return labels;
@@ -61,6 +87,10 @@ export function parseWorktree(path: string): { parent: string; name: string } | 
   const name = match[2];
   if (!parent || !name) return undefined;
   return { parent, name };
+}
+
+function workspaceRoot(workspace: string) {
+  return parseWorktree(workspace)?.parent ?? normalizeWorkspacePath(workspace);
 }
 
 export function workspaceGroups(threads: Iterable<Pick<Listed, "workspace">>): WorkspaceGroup[] {

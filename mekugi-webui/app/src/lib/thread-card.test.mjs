@@ -14,7 +14,34 @@ const now = Date.UTC(2026, 11, 15, 4);
 
 test("project labels expose colliding paths but not unnecessary parent directories", () => {
   const paths = ["/src/studio", "/fork/studio", "/project/atlas-api"];
-  expect([...projectLabels(paths).values()]).toEqual(["/src/studio", "/fork/studio", "atlas-api"]);
+  expect([
+    ...projectLabels(
+      paths.map((workspace) => ({ workspace, machine: "local" })),
+      "workspace",
+    ).values(),
+  ]).toEqual(["/src/studio", "/fork/studio", "atlas-api"]);
+});
+
+test("workspace labels identify different machines, including worktree-only roots", () => {
+  const rows = [
+    { workspace: "/linux/studio/.worktrees/review", machine: "arch-dev" },
+    { workspace: "/mac/studio", machine: "mac-mini" },
+    { workspace: "/linux/studio", machine: "arch-dev" },
+    { workspace: "/shared/api", machine: "arch-dev" },
+    { workspace: "/shared/api", machine: "mac-mini" },
+  ];
+  expect(Object.fromEntries(projectLabels(rows, "workspace"))).toEqual({
+    "/linux/studio": "studio · arch-dev",
+    "/mac/studio": "studio · mac-mini",
+    "/shared/api": "api",
+  });
+  expect(projectLabels(rows, "thread").get("/mac/studio")).toBe("studio");
+  const mixed = projectLabels(
+    [...rows, { workspace: "/drive/studio", machine: "mac-mini" }],
+    "workspace",
+  );
+  expect(mixed.get("/mac/studio")).toBe("mac/studio · mac-mini");
+  expect(mixed.get("/drive/studio")).toBe("drive/studio · mac-mini");
 });
 
 test("recency shows elapsed time in a single unit, including clock skew", () => {
