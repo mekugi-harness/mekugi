@@ -1,2 +1,3 @@
 # Production reachability only. Test-inclusive reachability has no exceptions.
-# Add explicit symbols only when externally invoked outside Go workspace packages.
+# replay.rs calls this entrypoint from a script assembled for V8.
+codex-rs/code-mode-runtime/src/runtime/replay_hooks.js:replayHooks
