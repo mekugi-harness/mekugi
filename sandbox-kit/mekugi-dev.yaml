@@ -2,12 +2,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.0.0"
+version: "1.1.0"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
   linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.99.1 with
-  clippy/rustfmt/rust-src, mold, cargo-nextest, Node.js 26.13 LTS,
+  clippy/rustfmt/rust-src, mold, cargo-nextest, cargo-cas-restore, Node.js 26.13 LTS,
   Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, ripgrep, Docker Engine,
   and native Linux build libraries).
 sourceUrl: https://github.com/mekugi-harness/mekugi
@@ -72,6 +72,7 @@ provides:
   - "just@${{ kit.args.justVersion }}"
   - "golangci-lint@${{ kit.args.golangciLintVersion }}"
   - "deadcode@${{ kit.args.deadcodeVersion }}"
+  - "cargo-cas-restore@0.5.3"
   - "cargo-nextest@${{ kit.args.nextestVersion }}"
   - "uv@${{ kit.args.uvVersion }}"
 
@@ -160,6 +161,12 @@ capabilities:
   - type: com.docker.sandbox/volume@1
     optional: true
     config:
+      path: /home/agent/.cache/rust/cas
+      mode: "0755"
+
+  - type: com.docker.sandbox/volume@1
+    optional: true
+    config:
       path: /home/agent/.bun/install/cache
       mode: "0755"
 
@@ -182,6 +189,7 @@ capabilities:
               /home/agent/go/pkg/mod \
               /home/agent/.cargo/registry \
               /home/agent/.cargo/git \
+              /home/agent/.cache/rust/cas \
               /home/agent/.bun/install/cache \
               /home/agent/.cache/uv
             do
@@ -206,7 +214,8 @@ capabilities:
         toolchain for Mekugi (`mekugi-tui`, `mekugi-webui`, and the native Rust
         runtime in `codex-rs`): Go (CGO), `golangci-lint`, `deadcode`, Rust
         (`clippy`, `rustfmt`, `rust-src`), `mold`,
-        `cargo-nextest`, Node.js, Bun, Just, Python 3, `uv`, `ripgrep`,
+        `cargo-nextest`, `cargo-cas-restore`, Node.js, Bun, Just, Python 3,
+        `uv`, `ripgrep`,
         clang/gcc/cmake, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`, and Docker Engine.
 
         Run `just --list` from the repository root for recipes (`just build`,

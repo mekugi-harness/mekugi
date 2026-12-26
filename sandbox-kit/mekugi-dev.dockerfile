@@ -203,6 +203,31 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
  && rustc --version | grep -q "${RUST_TOOLCHAIN}" \
  && cargo --version
 
+# 8. Pin the build-script freshness and large-test admission fixes by commit.
+RUN cargo install --locked --git https://github.com/yusing/cargo-cas-restore \
+      --rev fa4b0ca7cb830cd46873cf4303a62dc242c31121 cargo-cas-restore \
+ && test "$(cargo-cas-restore --version)" = 0.5.3 \
+ && mkdir -p /home/agent/.cache/rust/cas
+
+ENV RUSTC_WRAPPER=/home/agent/.cargo/bin/cargo-cas-restore \
+    CARGO_CAS_ALLOW_INCREMENTAL=1 \
+    CARGO_CAS_DIR=/home/agent/.cache/rust/cas
+
+# Check incremental reuse without shipping build artifacts or a prefilled CAS.
+RUN --mount=type=tmpfs,target=/tmp <<'SCRIPT'
+set -eu
+cd /tmp
+export CARGO_CAS_DIR=/tmp/cas CARGO_CAS_LOG=/tmp/cas.jsonl
+cargo new --lib --vcs none cache_probe
+cd cache_probe
+cargo build --offline --target-dir first
+cargo build --offline --target-dir second
+grep -q '"event":"hit"' "$CARGO_CAS_LOG"
+: > "$CARGO_CAS_LOG"
+cargo build --offline --target-dir second
+test ! -s "$CARGO_CAS_LOG"
+SCRIPT
+
 # Transition: runtimes predating dockerd@1 start the engine for this label.
 LABEL org.opencontainers.image.source="https://github.com/mekugi-harness/mekugi"
 LABEL org.opencontainers.image.licenses="MIT AND Apache-2.0"

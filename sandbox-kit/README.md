@@ -21,7 +21,19 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
 - **Rust 1.99.1** via `rustup` (`clippy`, `rustfmt`, `rust-src` matching [`codex-rs/rust-toolchain.toml`](../codex-rs/rust-toolchain.toml)), `mold` linker, `cargo-nextest` 0.9.152
 - **Node.js 26.13.1** (LTS) and **Bun 1.4.4**
 - **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`
-- **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`), optional Docker-in-Docker (`dockerd@1`, `privileged@1`), optional persistent cache volumes (`volume@1` for Go modules, Cargo registry/git, Bun, and `uv`), and a scoped `network-policy@1` egress allowlist (Go, Cargo/rustup, GitHub/prebuilt V8, npm/Bun, PyPI, Ubuntu/Docker apt, Docker Hub, and GHCR)
+- **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`),
+  optional Docker-in-Docker (`dockerd@1`, `privileged@1`), optional persistent
+  cache volumes (`volume@1` for Go modules, Cargo registry/git, Rust artifacts,
+  Bun, and `uv`), and a scoped `network-policy@1` egress allowlist (Go,
+  Cargo/rustup, GitHub/prebuilt V8, npm/Bun, PyPI, Ubuntu/Docker apt,
+  Docker Hub, and GHCR)
+
+Cargo uses [cargo-cas-restore](https://github.com/yusing/cargo-cas-restore)
+by default, including for incremental builds. The optional cache volume
+at `/home/agent/.cache/rust/cas` preserves artifacts across restarts.
+Run `cargo-cas-restore stats --detail` to inspect reuse or
+`cargo-cas-restore gc` to trim the cache. Set `CARGO_CAS_DISABLE=1` for
+a build without restoration or publication.
 
 Browser-based WebUI tests (`MEKUGI_TEST_WEBUI_BROWSER=1`) require Chrome and
 `agent-browser`, which are not bundled in this image.
@@ -83,7 +95,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.0.0 \
+  --tag docker.io/yusing/mekugi-dev:1.1.0 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -101,7 +113,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.99.1 \
-  --tag docker.io/yusing/mekugi-dev:1.0.0 \
+  --tag docker.io/yusing/mekugi-dev:1.1.0 \
   --push
 ```
 
