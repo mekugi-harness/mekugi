@@ -19,7 +19,20 @@ use crate::ChangeHistoryStore;
 use crate::FileEvidence;
 use crate::exclusions::EvidenceExclusions;
 
+mod checkout;
 mod compare;
+
+pub use checkout::GitAction;
+pub use checkout::GitActivity;
+
+/// One immutable private tree with eligibility rules and optional Git metadata.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GitSnapshot {
+    token: String,
+    activity: GitActivity,
+    checkouts: checkout::Checkouts,
+}
+
 #[cfg(test)]
 mod git_tree_tests;
 
@@ -55,7 +68,8 @@ impl GitWorkspace {
         root: &Path,
         private: &Path,
         readable: impl Fn(&Path) -> bool,
-    ) -> io::Result<String> {
+        activity: GitActivity,
+    ) -> io::Result<GitSnapshot> {
         fs::create_dir_all(private)?;
         let lock = File::options()
             .create(true)
@@ -152,15 +166,19 @@ impl GitWorkspace {
                 .args(["hash-object", "-w", "--stdin", "--no-filters"])
                 .stdin(rules),
         )?)?;
-        Ok(format!("{tree}:{rules}"))
+        Ok(GitSnapshot {
+            token: format!("{tree}:{rules}"),
+            checkouts: checkout::Checkouts::capture(root, &activity, &readable),
+            activity,
+        })
     }
 
     /// Stage changed bytes from the pinned trees, without re-reading the workspace.
     pub fn compare(
         root: &Path,
         private: &Path,
-        before: &str,
-        after: &str,
+        before: &GitSnapshot,
+        after: &GitSnapshot,
         store: &ChangeHistoryStore,
     ) -> io::Result<Vec<FileEvidence>> {
         compare::compare(root, private, before, after, store)

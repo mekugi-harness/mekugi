@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
+use super::GitAction;
+use super::GitActivity;
+use super::GitSnapshot;
 use super::GitWorkspace;
 use super::checked;
 use super::git;
@@ -38,11 +41,15 @@ impl Fixture {
         }
     }
 
-    fn snapshot(&self) -> String {
-        GitWorkspace::snapshot(&self.root, &self.private, |_| true).expect("snapshot")
+    fn snapshot(&self) -> GitSnapshot {
+        self.capture(GitActivity::default())
     }
 
-    fn compare(&self, before: &str, after: &str) -> Vec<FileEvidence> {
+    fn capture(&self, activity: GitActivity) -> GitSnapshot {
+        GitWorkspace::snapshot(&self.root, &self.private, |_| true, activity).expect("snapshot")
+    }
+
+    fn compare(&self, before: &GitSnapshot, after: &GitSnapshot) -> Vec<FileEvidence> {
         GitWorkspace::compare(&self.root, &self.private, before, after, &self.store)
             .expect("compare")
     }
@@ -110,6 +117,154 @@ fn discovers_only_actual_worktree_roots() {
         GitWorkspace::discover(&child).expect("submodule-style gitfile"),
         Some(child)
     );
+}
+
+#[test]
+fn worktree_transitions_exclude_only_clean_git_files() {
+    let f = Fixture::new();
+    f.write("tracked", "initial\n");
+    f.write("other", "original\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "initial"]);
+    let activity = GitActivity {
+        worktrees: true,
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    let nested = ".worktrees/upload tray";
+    git_in(&f.root, &["worktree", "add", "--detach", nested, "HEAD"]);
+    let added = f.capture(activity.clone());
+    assert!(f.compare(&before, &added).is_empty());
+
+    f.write(".worktrees/upload tray/other", "edited\n");
+    f.write("sibling", "real edit\n");
+    let edited = f.capture(activity.clone());
+    for baseline in [&before, &added] {
+        let changes = f.compare(baseline, &edited);
+        assert_eq!(
+            changes
+                .iter()
+                .map(|f| f.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            [".worktrees/upload tray/other", "sibling"]
+        );
+    }
+    git_in(&f.root, &["worktree", "move", nested, "moved"]);
+    let moved = f.capture(activity.clone());
+    let changes = f.compare(&edited, &moved);
+    assert_eq!(
+        changes
+            .iter()
+            .map(|f| f.rel_path.as_str())
+            .collect::<Vec<_>>(),
+        [".worktrees/upload tray/other", "moved/other"]
+    );
+    git_in(&f.root, &["worktree", "remove", "--force", "moved"]);
+    let removed = f.capture(activity);
+    let changes = f.compare(&moved, &removed);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].rel_path, "moved/other");
+    // Comparisons also work when the original checkout no longer exists.
+    assert!(f.compare(&before, &added).is_empty());
+}
+
+#[test]
+fn cherry_pick_and_rebase_keep_unrelated_edits() {
+    let f = Fixture::new();
+    f.write("base", "old\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "base"]);
+    git_in(&f.root, &["branch", "topic"]);
+    f.write("incoming", "upstream\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "upstream"]);
+    git_in(&f.root, &["branch", "upstream"]);
+    git_in(&f.root, &["switch", "topic"]);
+    f.write("local", "local\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "local"]);
+    let activity = GitActivity {
+        update: true,
+        ..Default::default()
+    };
+    for action in ["cherry-pick", "rebase"] {
+        git_in(&f.root, &["reset", "--hard", "topic"]);
+        git_in(&f.root, &["switch", "--detach", "topic"]);
+        let before = f.capture(activity.clone());
+        git_in(&f.root, &[action, "upstream"]);
+        f.write("base", "edited\n");
+        let changes = f.compare(&before, &f.capture(activity.clone()));
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].rel_path, "base");
+        assert_eq!(
+            f.bytes(&changes[0].after),
+            FileSnapshot::Present(b"edited\n".to_vec())
+        );
+    }
+}
+
+#[test]
+fn moving_head_keeps_dirty_bytes_even_when_index_entry_is_unchanged() {
+    let f = Fixture::new();
+    f.write("tracked", "base\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "base"]);
+    f.write("incoming", "new\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "next"]);
+    f.write("tracked", "dirty\n");
+    let activity = GitActivity {
+        update: true,
+        standalone: Some((GitAction::Restore, f.root.clone())),
+        ..Default::default()
+    };
+    let before = f.capture(activity.clone());
+    git_in(&f.root, &["reset", "--hard", "HEAD~1"]);
+    let files = f.compare(&before, &f.capture(activity));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "tracked");
+    assert_eq!(
+        f.bytes(&files[0].before),
+        FileSnapshot::Present(b"dirty\n".to_vec())
+    );
+}
+
+#[test]
+fn standalone_git_actions_verify_index_and_stash() {
+    let f = Fixture::new();
+    f.write("tracked", "base\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "base"]);
+    f.write("tracked", "dirty\n");
+    f.write("untracked", "local\n");
+    for (action, args) in [
+        (GitAction::StashPush, ["stash", "push"]),
+        (GitAction::StashApply, ["stash", "pop"]),
+        (GitAction::Restore, ["restore", "tracked"]),
+        (GitAction::Clean, ["clean", "-f"]),
+    ] {
+        let activity = GitActivity {
+            standalone: Some((action, f.root.clone())),
+            ..Default::default()
+        };
+        let before = f.capture(activity.clone());
+        git_in(&f.root, &args);
+        let after = f.capture(activity);
+        assert_ne!(before.token, after.token);
+        assert!(f.compare(&before, &after).is_empty(), "{action:?}");
+    }
+}
+
+#[test]
+fn normal_commit_and_staging_are_not_checkout_evidence() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    f.write("authored", "original\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "authored"]);
+    let files = f.compare(&before, &f.snapshot());
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].rel_path, "authored");
 }
 
 #[test]
@@ -198,13 +353,14 @@ fn honors_exclusions_across_nested_checkouts_and_ignore_changes() {
     f.write("local.env", "already present");
     f.write("old-visible", "already present");
     let allowed = |path: &Path| !path.ends_with("tracked") && !path.ends_with("secret");
-    let before = GitWorkspace::snapshot(&f.root, &f.private, allowed)
+    let before = GitWorkspace::snapshot(&f.root, &f.private, allowed, GitActivity::default())
         .expect("ignored contents need no read");
     f.write(".gitignore", "build/\nold-visible\n");
     f.write("nested.local", "outside");
     f.write("nested/local", "modified");
     f.write("nested/secret", "never snapshot");
-    let after = GitWorkspace::snapshot(&f.root, &f.private, allowed).expect("snapshot");
+    let after = GitWorkspace::snapshot(&f.root, &f.private, allowed, GitActivity::default())
+        .expect("snapshot");
     let paths: Vec<_> = f
         .compare(&before, &after)
         .into_iter()
@@ -278,11 +434,11 @@ fn direct_and_linked_fifo_ignore_rules_are_unverifiable() {
     f.write("secret", "requires verified rules");
     let rules = f.root.join(".ignore");
     make_fifo(&rules);
-    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true, GitActivity::default()).is_err());
 
     fs::rename(&rules, f.root.join("rules")).unwrap();
     std::os::unix::fs::symlink("rules", &rules).unwrap();
-    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true, GitActivity::default()).is_err());
 }
 
 #[cfg(unix)]
@@ -293,15 +449,25 @@ fn linked_ignore_rules_only_read_an_admitted_workspace_file() {
     f.write("secret", "excluded contents");
     let link = f.root.join(".ignore");
     std::os::unix::fs::symlink("rules", &link).expect("link rules");
-    GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with("secret"))
-        .expect("linked rule excludes the secret before reading it");
-    let denied = GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with("rules"));
+    GitWorkspace::snapshot(
+        &f.root,
+        &f.private,
+        |p| !p.ends_with("secret"),
+        GitActivity::default(),
+    )
+    .expect("linked rule excludes the secret before reading it");
+    let denied = GitWorkspace::snapshot(
+        &f.root,
+        &f.private,
+        |p| !p.ends_with("rules"),
+        GitActivity::default(),
+    );
     assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     let outside = f._dir.path().join("rules");
     fs::write(&outside, "secret\n").unwrap();
     fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(outside, link).unwrap();
-    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true, GitActivity::default()).is_err());
 }
 
 #[test]
@@ -311,8 +477,13 @@ fn failed_acquisition_and_store_errors_cannot_establish_absence() {
     let before = f.snapshot();
     f.write("file", "after");
     for denied in ["file", ".gitignore"] {
-        let error = GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with(denied))
-            .expect_err("must be incomplete");
+        let error = GitWorkspace::snapshot(
+            &f.root,
+            &f.private,
+            |p| !p.ends_with(denied),
+            GitActivity::default(),
+        )
+        .expect_err("must be incomplete");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
     let after = f.snapshot();

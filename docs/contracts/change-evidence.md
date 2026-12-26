@@ -162,7 +162,7 @@ linked worktrees qualify. Ask Git for the worktree root and compare it
 to the resolved cwd. Merely finding a repository in a parent directory
 does not qualify. If the session starts at the qualifying root `/repo`,
 keep comparing `/repo` even if a later turn or command uses `/repo/src`
-as its cwd. Do not parse the command or follow its `cd`. Outside a
+as its cwd. Never follow a command's `cd` to change that root. Outside a
 qualifying session, run the shell normally without a shell diff. This
 gate does not apply to explicit fs operations.
 
@@ -211,6 +211,20 @@ miss a dirty file when the submodule commit stays unchanged. Rewind the
 recorded file change without resetting the checkout or moving its HEAD.
 The comparison records file contents, executable bits and symlink
 targets, not empty directories or other Unix permission changes.
+
+Recognize Git operations separately from authored shell edits. Use command
+words only to select metadata checks. For worktree add, move or removal
+and HEAD updates (including cherry-pick, rebase, merge, pull, checkout,
+switch, reset and revert), omit a path only when both its raw modes and
+blob IDs match the Git transition for that checkout. Treat a newly
+registered or removed checkout as empty on its absent side. Keep residual
+writes, including changes in the very same checkout and shell invocation.
+Never exclude a directory by name or suppress an entire shell script.
+
+For standalone restores, clean and stash operations without HEAD movement,
+check the relevant index or stash instead. If metadata is unavailable or
+does not explain a change, retain the shell evidence. Apply this before
+publishing new records, not as a filter on already retained history.
 
 Skip sockets, named pipes and devices without opening them. A special
 file at either endpoint cannot prove absence. If it replaces an eligible

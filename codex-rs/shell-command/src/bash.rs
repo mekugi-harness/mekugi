@@ -388,6 +388,39 @@ pub fn parse_shell_lc_plain_commands(command: &[String]) -> Option<Vec<Vec<Strin
 pub(crate) fn parse_shell_lc_literal_commands(command: &[String]) -> Option<Vec<Vec<String>>> {
     let (_, script) = extract_bash_command(command)?;
     let tree = try_parse_shell(script)?;
+    Some(
+        command_nodes(&tree)?
+            .into_iter()
+            .filter_map(|node| parse_literal_command_from_node(node, script))
+            .collect(),
+    )
+}
+
+/// Candidate Git arguments across compound commands and recognized wrappers.
+/// Unlike the lossy literal scanner, abandon hints on dynamic arguments:
+/// omitting a value in `git -C "$dir" commit` would hide the commit.
+pub fn git_command_hints(script: &str) -> Vec<Vec<String>> {
+    if !script.contains("git") {
+        return Vec::new();
+    }
+    let Some(tree) = try_parse_shell(script) else {
+        return Vec::new();
+    };
+    let mut hints = Vec::new();
+    for node in command_nodes(&tree).unwrap_or_default() {
+        let Some(words) = parse_plain_command_from_node(node, script) else {
+            return Vec::new();
+        };
+        if let Some((exe, args)) = unwrap_exec_wrappers(&words).and_then(<[_]>::split_first)
+            && Path::new(exe).ends_with("git")
+        {
+            hints.push(args.to_vec());
+        }
+    }
+    hints
+}
+
+fn command_nodes(tree: &Tree) -> Option<Vec<Node<'_>>> {
     let root = tree.root_node();
     if root.has_error() {
         return None;
@@ -396,10 +429,8 @@ pub(crate) fn parse_shell_lc_literal_commands(command: &[String]) -> Option<Vec<
     let mut commands = Vec::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "command"
-            && let Some(command) = parse_literal_command_from_node(node, script)
-        {
-            commands.push(command);
+        if node.kind() == "command" {
+            commands.push(node);
         }
 
         let mut cursor = node.walk();
@@ -997,6 +1028,20 @@ mod tests {
 
     fn parse_seq(src: &str) -> Option<Vec<Vec<String>>> {
         parse_shell_script_into_commands(src)
+    }
+
+    #[test]
+    fn git_hints_do_not_shift_expanded_arguments_into_command_positions() {
+        for script in [
+            r#"git reset --soft HEAD && git -C "$dir" commit -am edit"#,
+            r#"git checkout main; git "$action" -am edit"#,
+        ] {
+            assert!(git_command_hints(script).is_empty(), "{script}");
+        }
+        assert_eq!(
+            git_command_hints("git -C repo rebase main && printf edit > file"),
+            [vec!["-C", "repo", "rebase", "main"]]
+        );
     }
 
     #[test]

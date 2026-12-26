@@ -7,6 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
 
+use super::GitSnapshot;
 use super::checked;
 use super::git_error;
 use super::input;
@@ -74,16 +75,19 @@ impl<'a> Blob<'a> {
 pub(super) fn compare(
     root: &Path,
     private: &Path,
-    before: &str,
-    after: &str,
+    before: &GitSnapshot,
+    after: &GitSnapshot,
     store: &ChangeHistoryStore,
 ) -> io::Result<Vec<FileEvidence>> {
-    if before == after {
+    if before.token == after.token {
         return Ok(Vec::new());
     }
     let repo = private.join("index.git");
-    let mut before = Endpoint::load(&repo, root, before)?;
-    let mut after = Endpoint::load(&repo, root, after)?;
+    let old_checkouts = &before.checkouts;
+    let new_checkouts = &after.checkouts;
+    let changes = old_checkouts.changes(new_checkouts, root, &before.activity);
+    let mut before = Endpoint::load(&repo, root, &before.token)?;
+    let mut after = Endpoint::load(&repo, root, &after.token)?;
     let diff = checked(private_git(&repo).args([
         "diff-tree",
         "-r",
@@ -127,6 +131,11 @@ pub(super) fn compare(
                 "cannot capture replacement involving a special file: {}",
                 absolute.display()
             )));
+        }
+        if changes.matches(&path, raw)
+            || old_checkouts.matches_index(new_checkouts, &path, new_mode, new_oid)
+        {
+            continue;
         }
         transitions.push(Transition {
             path,

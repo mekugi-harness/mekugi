@@ -115,6 +115,11 @@ still have a diff. A running command has no final diff, and a command
 that changes nothing gets no ID. Interactive user shell (`!`) does not
 produce its own records.
 
+When you add a Git worktree, Mekugi omits the checkout's unchanged files
+from new edit records. It also checks Git transitions such as rebase and
+cherry-pick. Other edits made in the same command still count. When
+Mekugi cannot verify the Git change, it keeps the file in the diff.
+
 Shell capture excludes paths matched by workspace `.ignore` or `.gitignore`
 rules, even if tracked; `fs` captures every admitted edit regardless of
 ignore files. Exclusion affects shell evidence, not what can change.

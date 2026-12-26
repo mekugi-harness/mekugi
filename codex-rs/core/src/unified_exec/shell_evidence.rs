@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use codex_change_history::{
-    CapturedEvidence, ChangeHistoryStore, ChangeRecord, ChangeSourceKind, GitWorkspace,
+    CapturedEvidence, ChangeHistoryStore, ChangeRecord, ChangeSourceKind, GitAction, GitActivity,
+    GitSnapshot, GitWorkspace,
 };
 use codex_file_system::FileSystemSandboxContext;
 use codex_protocol::SessionId;
@@ -14,6 +15,70 @@ use codex_utils_path_uri::PathUri;
 use super::{ExecCommandRequest, UnifiedExecContext};
 use crate::change_evidence::{IndexStamp, Operation, index_stamp};
 use crate::environment_selection::TurnEnvironmentSnapshot;
+
+/// Command names only select which Git facts to check. Never drop a whole
+/// shell interval: even a successful checkout can also contain real edits.
+fn git_activity(script: &str, cwd: &PathUri) -> GitActivity {
+    use codex_shell_command::bash::{git_command_hints, literal_command_words};
+    use codex_shell_command::git_argv::scan_git_invocation;
+
+    let mut activity = GitActivity::default();
+    let hints = git_command_hints(script);
+    for args in &hints {
+        let Some(inv) = scan_git_invocation(args, &[]) else {
+            continue;
+        };
+        let sub = inv.command.as_str();
+        match sub {
+            // A newly authored commit can make an unrelated edit look like
+            // a clean HEAD transition. Retain ambiguous compound scripts.
+            "commit" => return GitActivity::default(),
+            "worktree"
+                if matches!(
+                    inv.rest.first().map(String::as_str),
+                    Some("add" | "move" | "remove" | "repair" | "prune" | "lock" | "unlock")
+                ) =>
+            {
+                activity.worktrees = true
+            }
+            "checkout" | "reset" | "switch" | "merge" | "rebase" | "pull" | "cherry-pick"
+            | "revert" => activity.update = true,
+            _ => {}
+        }
+        let action = match sub {
+            "restore" | "checkout" | "reset" => GitAction::Restore,
+            "clean" if !inv.rest.iter().any(|s| s == "--dry-run" || s == "-n") => GitAction::Clean,
+            "stash" => match inv.rest.first().map(String::as_str) {
+                None | Some("push" | "save") => GitAction::StashPush,
+                Some("pop" | "apply") => GitAction::StashApply,
+                _ => continue,
+            },
+            _ => continue,
+        };
+        // With no HEAD transition, require a single literal invocation. An
+        // unexecuted conditional or a second writer is not enough evidence.
+        if hints.len() == 1
+            && literal_command_words(script).is_some()
+            && let Ok(cwd) = cwd.to_abs_path()
+            && !inv
+                .globals
+                .iter()
+                .any(|arg| arg.starts_with("--git-dir") || arg.starts_with("--work-tree"))
+        {
+            let mut dir = cwd.as_path().to_owned();
+            let mut globals = inv.globals.iter();
+            while let Some(arg) = globals.next() {
+                if arg.as_str() == "-C"
+                    && let Some(path) = globals.next()
+                {
+                    dir.push(path);
+                }
+            }
+            activity.standalone = Some((action, dir));
+        }
+    }
+    activity
+}
 
 #[derive(Clone)]
 struct Root {
@@ -92,15 +157,19 @@ impl ShellEvidenceRoots {
             root.workspace.clone(),
         );
         operation.metadata.summary = Some(request.prepared.hook_command.clone());
+        let activity = git_activity(&request.prepared.hook_command, &request.prepared.cwd);
+        let scan_activity = activity.clone();
         let scan_root = root.clone();
         let scan_sandbox = sandbox.clone();
-        let before = tokio::task::spawn_blocking(move || scan_root.snapshot(&scan_sandbox))
-            .await
-            .map_err(io::Error::other)
-            .and_then(|r| r);
+        let before =
+            tokio::task::spawn_blocking(move || scan_root.snapshot(&scan_sandbox, scan_activity))
+                .await
+                .map_err(io::Error::other)
+                .and_then(|r| r);
         Some(ShellInterval {
             root,
             sandbox,
+            activity,
             before,
             operation,
         })
@@ -108,7 +177,11 @@ impl ShellEvidenceRoots {
 }
 
 impl Root {
-    fn snapshot(&self, sandbox: &FileSystemSandboxContext) -> io::Result<String> {
+    fn snapshot(
+        &self,
+        sandbox: &FileSystemSandboxContext,
+        activity: GitActivity,
+    ) -> io::Result<GitSnapshot> {
         let policy = sandbox.permissions.file_system_sandbox_policy();
         let matcher = policy.prepare_local_matching(&sandbox.policy_context())?;
         let readable = |path: &Path| {
@@ -117,7 +190,7 @@ impl Root {
                     && matcher.is_read_denied(&uri).is_ok_and(|denied| !denied)
             })
         };
-        GitWorkspace::snapshot(&self.workspace, &self.private, readable)
+        GitWorkspace::snapshot(&self.workspace, &self.private, readable, activity)
     }
 }
 
@@ -152,7 +225,8 @@ impl ShellChangeWatch {
 struct ShellInterval {
     root: Root,
     sandbox: FileSystemSandboxContext,
-    before: io::Result<String>,
+    activity: GitActivity,
+    before: io::Result<GitSnapshot>,
     operation: Operation,
 }
 
@@ -167,7 +241,7 @@ impl ShellInterval {
                 return Err(io::Error::other("shell exit was not confirmed"));
             }
             let before = self.before?;
-            let after = self.root.snapshot(&self.sandbox)?;
+            let after = self.root.snapshot(&self.sandbox, self.activity)?;
             if before == after {
                 return Ok(Vec::new());
             }

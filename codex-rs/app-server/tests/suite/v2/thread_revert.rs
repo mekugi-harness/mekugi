@@ -535,17 +535,27 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
     skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
     let workspace = TempDir::new()?;
     let root = workspace.path();
-    let init = std::process::Command::new("git")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["init", "--quiet"])
-        .current_dir(root)
-        .output()?;
-    assert!(
-        init.status.success(),
-        "{}",
-        String::from_utf8_lossy(&init.stderr)
-    );
+    init_capture_workspace(root)?;
+    std::fs::write(root.join("tracked"), "original")?;
+    for args in [vec!["add", "tracked"], vec!["commit", "-m", "initial"]] {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     std::fs::create_dir(root.join("tree"))?;
     std::fs::write(root.join("tree/data"), b"\xff\0before")?;
     std::fs::write(root.join(".ignore"), "private\n")?;
@@ -562,6 +572,8 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
     };
     let script = format!(
         r#"{fs_step}
+           const checkout = await tools.exec_command({{cmd:"export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; git worktree add --detach '.worktrees/upload tray' HEAD && cd '.worktrees/upload tray' && git ls-files | head"}});
+           if (checkout.exit_code !== 0) throw Error(checkout.output);
            const run = await tools.exec_command({{cmd:"printf '\\0changed' > shell.bin; printf 'shell-ignored' > private; read answer; exit 7", tty:true}});
            const during = await tools.exec_command({{cmd:"mchanges --list"}});
            if (!during.output.includes("agent_fs") || during.output.includes("git_shell")) throw Error(during.output);
@@ -674,6 +686,10 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
         assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\x80\0original");
         // Git shell capture still honors .ignore, so shell-written private is untouched.
         assert_eq!(std::fs::read(root.join("private"))?, b"shell-ignored");
+        assert_eq!(
+            std::fs::read(root.join(".worktrees/upload tray/tracked"))?,
+            b"original"
+        );
     }
     Ok(())
 }

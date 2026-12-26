@@ -97,7 +97,10 @@ git diff rust-v0.173.0 HEAD
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
   runs in sessions started at a Git worktree root compare private Git
-  trees across the command's execution. Comparisons skip sockets, named
+  trees across the command's execution. Verified Git transitions, such
+  as adding a linked worktree or rebasing, do not create edit receipts
+  or enter rewind. Other changes in the same command remain eligible.
+  Comparisons skip sockets, named
   pipes and devices. Replacing a file or symlink with one of these entries
   or vice versa leaves shell evidence incomplete. Interactive user shell is
   not tracked. Old patch, shell-write, user-shell and VCS diagnostic records
