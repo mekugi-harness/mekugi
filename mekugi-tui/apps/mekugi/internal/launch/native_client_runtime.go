@@ -43,6 +43,7 @@ type nativeClientRuntime struct {
 }
 
 type nativeClientMessage struct {
+	dictation   *dictationUpdate
 	reconnected nativeSessionConnection
 	event       *sessionapi.NativeEvent
 	clipboard   *nativeClipboardResult
@@ -143,6 +144,8 @@ func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
 		next.ownedImages, next.unknown = c.ownedImages, c.unknown
 	case message.event != nil:
 		c.accept(*message.event)
+	case message.dictation != nil:
+		c.updateDictation(*message.dictation)
 	case message.clipboard != nil:
 		c.clipboardResult(*message.clipboard)
 	case message.restoration != nil:

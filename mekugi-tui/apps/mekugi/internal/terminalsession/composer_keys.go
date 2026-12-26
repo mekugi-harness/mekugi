@@ -63,6 +63,7 @@ func (m *Main) editKey(draft composer.Draft, key string) (composer.Action, bool)
 // ComposerInput carries one targeted application operation or editor action.
 // Local secret editing returns only its outcome, never its text.
 type ComposerInput struct {
+	Dictate   bool
 	Editor    sessionpresentation.EditorIntent
 	Command   sessionpresentation.ComposerIntent
 	LocalEdit composer.ActionKind
@@ -102,6 +103,8 @@ func (m *Main) ComposerKey(key string, prompts *Prompts, transcript *activityui.
 		return ComposerInput{}
 	case "\x07":
 		operation = sessionpresentation.EditExternally
+	case "\x1b[15~":
+		return ComposerInput{Dictate: true}
 	case "\x16":
 		operation = sessionpresentation.AttachClipboard
 	case "\x03":

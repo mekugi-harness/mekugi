@@ -31,6 +31,11 @@ across coordinated updates while preserving those requirements.
   large content and images. Answers to server requests go back on the control connection,
   including images associated with individual question answers. Credentials never enter URLs,
   cookies, or UI-host requests.
+- **Dictation**: one authenticated WebSocket per recording, bound to
+  the selected machine and draft. After `ready`, send base64 mono PCM16
+  (little-endian, 16 kHz) in `audio` messages, then `stop: true`.
+  Each `text` replaces the preview. Insert only the stopped result
+  (`done: true`), never a partial or a failure. Discard on target change.
 - **Server-side machine storage**: machine identities, labels, connector URLs, and tokens save on
   the `mekugi web` host in a private `0600` JSON file (updated per machine ID so concurrent tabs
   do not clobber unrelated machines). Removing a machine deletes its token and closes/cancels its

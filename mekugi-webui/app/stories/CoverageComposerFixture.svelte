@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import ThreadDocks from "../src/lib/ThreadDocks.svelte";
+  import type { VoiceControls } from "../src/lib/dictation.svelte";
   import Composer from "../src/lib/Composer.svelte";
   import { Machine } from "../src/lib/hub.svelte";
   import { semantic } from "../src/lib/semantic.svelte";
@@ -9,6 +10,7 @@
 
   let {
     draft,
+    speech,
     mode = "ready",
     attachedFile = false,
     waiting = false,
@@ -16,6 +18,7 @@
     connecting = false,
   }: {
     draft: string;
+    speech?: VoiceControls;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
     attachedFile?: boolean;
     waiting?: boolean;
@@ -157,6 +160,7 @@
       <Composer
         bind:this={composer}
         {machine}
+        {speech}
         now={61000}
         thread="preview"
         input={{ stoppable: mode === "working" }}

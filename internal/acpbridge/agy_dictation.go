@@ -1,0 +1,252 @@
+package acpbridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mekugi-harness/mekugi/internal/controlapi"
+)
+
+var (
+	errAgyServer    = errors.New("Start the signed-in AGY server on this machine with agy server start.")
+	errAgyDictation = errors.New("AGY dictation failed. Check account access and try again.")
+)
+
+type agyDaemon struct {
+	Schema   int    `json:"schemaVersion"`
+	Protocol int    `json:"protocolVersion"`
+	PID      int    `json:"pid"`
+	Port     int    `json:"port"`
+	CSRF     string `json:"csrfToken"`
+}
+
+// Use the shared CLI server for the same default AGY account, never a URL
+// or credential supplied by the browser. Custom data roots are separate accounts.
+func (b *Bridge) dictationServer(id string) (agyDaemon, error) {
+	agent := b.agents[id]
+	if agent == nil || agent.cfg.Kind != "agy" || filepath.Base(agent.cfg.Command) != "agy" {
+		return agyDaemon{}, errors.New("Dictation requires an Antigravity CLI agent.")
+	}
+	for _, arg := range agent.cfg.Args {
+		flag, _, _ := strings.Cut(strings.ReplaceAll(arg, "_", "-"), "=")
+		switch strings.TrimLeft(flag, "-") {
+		case "gemini-dir", "app-data-dir", "cli-dir-name":
+			return agyDaemon{}, errors.New("Dictation requires the default AGY account directory.")
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return agyDaemon{}, errAgyServer
+	}
+	file, err := os.OpenFile(filepath.Join(home, ".gemini", "antigravity-cli", "daemon", "cli-server.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return agyDaemon{}, errAgyServer
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return agyDaemon{}, errAgyServer
+	}
+	var server agyDaemon
+	if json.UnmarshalRead(io.LimitReader(file, 64<<10), &server) != nil ||
+		server.Schema != 1 || server.Protocol != 1 || server.PID <= 0 ||
+		server.Port < 1 || server.Port > 65535 || server.CSRF == "" || syscall.Kill(server.PID, 0) != nil {
+		return agyDaemon{}, errAgyServer
+	}
+	return server, nil
+}
+
+type agyAudioEvent struct {
+	Ready *struct {
+		ID string `json:"sessionId"`
+	} `json:"ready"`
+	Transcription *struct {
+		Text  string `json:"text"`
+		Final bool   `json:"isFinal"`
+	} `json:"transcription"`
+	Complete *struct{} `json:"complete"`
+	Error    *struct{} `json:"error"`
+}
+
+// Connect server streams have a flags byte and big-endian length per
+// envelope. HTTP 200 alone does not indicate a successful end of stream.
+func nextAudioEvent(r io.Reader) (agyAudioEvent, bool, error) {
+	var header [5]byte
+	var event agyAudioEvent
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return event, false, errAgyDictation
+	}
+	size := binary.BigEndian.Uint32(header[1:])
+	if size > 256<<10 || (header[0] != 0 && header[0] != 2) {
+		return event, false, errAgyDictation
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(r, data); err != nil || json.Unmarshal(data, &event) != nil || event.Error != nil {
+		return event, false, errAgyDictation
+	}
+	return event, header[0] == 2, nil
+}
+
+func (d agyDaemon) audioRPC(ctx context.Context, transport *http.Transport, method string, body any) (io.ReadCloser, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, errAgyDictation
+	}
+	stream := method == "StreamAudioTranscription"
+	contentType := "application/json"
+	if stream {
+		contentType = "application/connect+json"
+		payload = append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(payload))), payload...)
+	}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/%s", d.Port, method)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, errAgyDictation
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set("X-Codeium-Csrf-Token", d.CSRF)
+	res, err := transport.RoundTrip(req)
+	if err != nil {
+		return nil, errAgyServer
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, errAgyDictation
+	}
+	if stream {
+		return res.Body, nil
+	}
+	defer res.Body.Close()
+	var reply struct{}
+	if json.UnmarshalRead(io.LimitReader(res.Body, 4096), &reply) != nil {
+		return nil, errAgyDictation
+	}
+	return nil, nil
+}
+
+// ServeDictation owns one cancellable AGY audio session, not an ACP turn.
+func (b *Bridge) ServeDictation(ctx context.Context, agentID string, conn *websocket.Conn) error {
+	server, err := b.dictationServer(agentID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	transport := &http.Transport{ResponseHeaderTimeout: 15 * time.Second}
+	defer transport.CloseIdleConnections()
+	stream, err := server.audioRPC(ctx, transport, "StreamAudioTranscription", struct {
+		Mime string `json:"mimeType"`
+	}{"audio/pcm;rate=16000"})
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+	startup := time.AfterFunc(15*time.Second, cancel)
+	first, end, err := nextAudioEvent(stream)
+	startup.Stop()
+	if err != nil || end || first.Ready == nil || first.Ready.ID == "" {
+		return errAgyDictation
+	}
+	if err := controlapi.WriteDictation(ctx, conn, controlapi.DictationEvent{Ready: true}); err != nil {
+		return err
+	}
+	// Reads and writes must progress independently: the server may revise
+	// the draft while a chunk is in flight or while the microphone is quiet.
+	sent := make(chan error, 1)
+	stopping := make(chan struct{})
+	go func() {
+		err := server.sendAudio(ctx, transport, first.Ready.ID, conn, stopping)
+		sent <- err
+		close(sent)
+		if err != nil {
+			cancel()
+		}
+	}()
+	defer func() { cancel(); <-sent }()
+	var draft string
+	complete, final := false, false
+	for {
+		event, end, err := nextAudioEvent(stream)
+		if err != nil {
+			return err
+		}
+		if end {
+			if !complete || (!final && draft != "") {
+				return errAgyDictation
+			}
+			select {
+			case <-stopping:
+				if err := <-sent; err != nil {
+					return err
+				}
+			default:
+				return errAgyDictation
+			}
+			return controlapi.WriteDictation(ctx, conn, controlapi.DictationEvent{Text: draft, Done: true})
+		}
+		if u := event.Transcription; u != nil {
+			// AGY sends cumulative drafts, not deltas.
+			if len(u.Text) > 64<<10 {
+				return errAgyDictation
+			}
+			final = u.Final
+			if draft != u.Text {
+				draft = u.Text
+				if err := controlapi.WriteDictation(ctx, conn, controlapi.DictationEvent{Text: draft}); err != nil {
+					return err
+				}
+			}
+		}
+		if event.Complete != nil {
+			complete = true
+		}
+	}
+}
+
+func (d agyDaemon) sendAudio(ctx context.Context, transport *http.Transport, id string, conn *websocket.Conn, stopping chan<- struct{}) error {
+	var total, seq int
+	for {
+		typ, data, err := conn.Read(ctx)
+		if err != nil || typ != websocket.MessageText {
+			return errAgyDictation
+		}
+		var frame controlapi.DictationFrame
+		if json.Unmarshal(data, &frame, json.RejectUnknownMembers(true)) != nil {
+			return errAgyDictation
+		}
+		if frame.Stop && seq > 0 && len(frame.Audio) == 0 {
+			close(stopping)
+			_, err = d.audioRPC(ctx, transport, "EndAudioSession", struct {
+				ID   string `json:"sessionId"`
+				Last int    `json:"lastSequenceNumber"`
+			}{id, seq - 1})
+			return err
+		}
+		total += len(frame.Audio)
+		if frame.Stop || len(frame.Audio) == 0 || len(frame.Audio)%2 != 0 || total > controlapi.DictationLimit {
+			return errAgyDictation
+		}
+		_, err = d.audioRPC(ctx, transport, "SendAudioChunk", struct {
+			ID   string `json:"sessionId"`
+			Data []byte `json:"data"`
+			Seq  int    `json:"sequenceNumber"`
+		}{id, frame.Audio, seq})
+		if err != nil {
+			return err
+		}
+		seq++
+	}
+}

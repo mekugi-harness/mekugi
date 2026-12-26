@@ -275,9 +275,24 @@
     }
   });
 
+  export function insertDictation(text: string) {
+    if (!view || disabled || shell) return false;
+    const { to } = view.state.selection;
+    const tr = view.state.tr.insertText(text, to);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(to + text.length)));
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+
   export function focus() {
     if (shell) textarea?.focus();
     else view?.focus();
+  }
+
+  export function dictationOffset() {
+    if (!view) return value.length;
+    const map = lastSerialized ?? serializeDoc(view.state.doc);
+    return map.posToOffset(view.state.selection.to);
   }
 
   export function selectionStart() {

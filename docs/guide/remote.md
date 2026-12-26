@@ -149,6 +149,27 @@ are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
+Choose **Dictate** on a new or existing draft. Allow microphone access
+on HTTPS or localhost. The composer shows your words, microphone level
+and elapsed time as you speak.
+
+- **×** or Esc discards the preview and keeps the original draft.
+- **□** or Enter stops recording and inserts the final text for editing.
+- **↑** stops recording and sends the draft once the final text arrives.
+  Commands beginning with `!` or `/` stay in the editor for review.
+
+Recording stops after 3 minutes and 20 seconds without sending the draft.
+Canceling cannot recall audio already streamed to the provider.
+
+- Codex uses ChatGPT sign-in on the OpenAI profile. The profile must
+  allow `in_app_dictation`.
+- Antigravity uses the signed-in default CLI account on the connector
+  machine. Run `agy server start` there first. The shared server is
+  separate from the session's ACP process. Other ACP agents do not
+  support dictation.
+
+Allow WebSocket upgrades for `/api/dictation` through the connector proxy.
+
 On a new thread, type `@` and a filename to search a listed workspace.
 For a new workspace, enter the path after `@` and select **Attach path**.
 Mekugi checks the path when the thread starts. Type `- `, `1. ` or `> `

@@ -114,3 +114,7 @@ func TestBrowserEditReceipts(t *testing.T) {
 func TestBrowserPermissionReconnect(t *testing.T) {
 	runBrowserFixture(t, "permission-reconnect")
 }
+
+func TestBrowserDictation(t *testing.T) {
+	runBrowserFixture(t, "dictation")
+}

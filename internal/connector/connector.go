@@ -273,6 +273,10 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.acpFigure(w, r)
 		return
 	}
+	if r.URL.Path == controlapi.DictationPath {
+		c.dictation(w, r)
+		return
+	}
 	if r.URL.Path == controlapi.ACPPath {
 		if c.acp == nil {
 			http.NotFound(w, r)

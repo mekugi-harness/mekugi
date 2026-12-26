@@ -1,10 +1,18 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
+  import type { VoiceControls } from "../dictation.svelte";
+  import VoiceInput from "../VoiceInput.svelte";
+  import Alert from "./Alert.svelte";
   import * as InputGroup from "./input-group";
 
   // Prompt Input's shared frame; draft, attachment and submission ownership
   // stays with the composer rather than a separate chat transport.
   let {
+    speech,
+    draft,
+    offset,
+    sendable,
+    focus,
     accepts,
     onfiles,
     onsubmit,
@@ -12,6 +20,11 @@
     shell = false,
     children,
   }: {
+    speech: VoiceControls;
+    draft: string;
+    offset: number;
+    sendable: boolean;
+    focus: () => void;
     accepts: boolean;
     onfiles: (files: FileList) => void;
     onsubmit: () => void;
@@ -20,6 +33,13 @@
     children: Snippet;
   } = $props();
   let dragging = $state(false);
+  const speaking = $derived(!!speech.phase);
+  $effect(() => {
+    if (speaking)
+      return () => {
+        void tick().then(focus);
+      };
+  });
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
 </script>
 
@@ -27,10 +47,10 @@
   data-slot="prompt-input"
   onsubmit={(event) => {
     event.preventDefault();
-    onsubmit();
+    if (!speech.phase) onsubmit();
   }}
   ondragover={(event) => {
-    if (!hasFiles(event) || !accepts) return;
+    if (!hasFiles(event) || !accepts || speech.phase) return;
     event.preventDefault();
     dragging = true;
   }}
@@ -39,15 +59,21 @@
       dragging = false;
   }}
   ondrop={(event) => {
-    if (!hasFiles(event) || !accepts) return;
+    if (!hasFiles(event) || !accepts || speech.phase) return;
     event.preventDefault();
     dragging = false;
     if (event.dataTransfer?.files) onfiles(event.dataTransfer.files);
   }}
 >
+  {#if speech.error}<Alert class="mb-2">{speech.error}</Alert>{/if}
+  {#if speech.phase}
+    <VoiceInput {speech} {draft} {offset} {sendable} />
+  {/if}
+  <!-- Preserve the editor selection, undo history and attachment tray while speaking. -->
   <InputGroup.Root
     class={[
       "h-auto flex-col items-stretch rounded-composer border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
+      speech.phase && "hidden",
       dragging
         ? "border-dashed border-accent bg-accent-tint shadow-none"
         : (shell || invalid) && "border-negative",

@@ -41,6 +41,9 @@ Durable invariants and gotchas for `mekugi-webui/app` (Svelte 5 + Tailwind v4).
     '^TestBrowser(AsyncQuestions|SessionRenderMatrix)$'
   ```
 
+- Dictation review: from `app/`, run `bun run build:storybook` then
+  `bun scripts/preview-composer.mjs <dir>`. Inspect the full 2× composers
+  at desktop and phone widths in both themes, not just the waveform.
 - Storybook visual review: `just webui-story-visuals update <dir> --with-gallery`
   refreshes `test/storybook-visuals.json` and stale `docs/assets/gallery/` shots in one
   Storybook build (`pre-commit` also auto-updates and stages them on normal commits; set

@@ -489,6 +489,8 @@ function attachmentBearing(method: RemoteHumanMethod, params: unknown): boolean 
   return !!input?.some((item) => item.type === "image");
 }
 
+export type DictationTarget = { profile?: string } | { thread: string } | { agentId: string };
+
 export class Connector {
   readonly endpoint: string;
   #token: string;
@@ -508,6 +510,30 @@ export class Connector {
     const value = token.trim();
     if (!value || /\s/.test(value)) throw new Error("Enter this machine's bearer token.");
     return value;
+  }
+
+  dictate(target: DictationTarget): WebSocket {
+    const signal = this.#lifetime.signal;
+    signal.throwIfAborted();
+    const url = new URL(this.endpoint + "/api/dictation");
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const protocol = "mekugi.dictation.v1";
+    const socket = new WebSocket(url, protocol);
+    const close = () => socket.close();
+    signal.addEventListener("abort", close, { once: true });
+    socket.addEventListener("open", () => {
+      if (signal.aborted || socket.protocol !== protocol) return close();
+      socket.send(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { ...target, token: this.#token },
+        }),
+      );
+    });
+    socket.addEventListener("close", () => signal.removeEventListener("abort", close));
+    return socket;
   }
 
   authorize(token: string): void {

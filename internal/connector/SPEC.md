@@ -14,6 +14,11 @@
   on the execution machine's private `mekugi-app-server` Unix socket; `mekugi-app-server` enforces
   remote-human authority, blocking native startup invocation and private secret prompts (`sudo`
   password / GPG passphrase).
+- `/api/dictation` negotiates `mekugi.dictation.v1` for one live recording.
+  Authenticate as for control. Pass a native thread or new draft profile
+  (omit for default) to the private socket, without the token. An AGY
+  agent ID instead selects the local CLI language server. Never fall back
+  to another provider. Closing the socket cancels the recording.
 - Generates and locks one persistent random token in a private file (never printed or put in URLs,
   cookies, or diagnostics). WebSocket connections authenticate in the bounded first `initialize`
   message; HTTP resource endpoints use `Authorization: Bearer`. Configured `--origin` values are

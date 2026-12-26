@@ -141,6 +141,10 @@ func (c *nativeClient) drainInput() {
 
 func (c *nativeClient) dispatch(event terminalsession.Input) {
 	c.dirty = true
+	if c.dictation != nil && event.Kind == terminalsession.KeyInput && c.dictationKey(event.Text) {
+		c.refresh(time.Now())
+		return
+	}
 	if event.Kind == terminalsession.PasteEnd {
 		defer func() { c.pasteEditor = nil }()
 	}
@@ -458,6 +462,11 @@ func (c *nativeClient) menu(menu terminalsession.MenuResult, next *terminalsessi
 }
 
 func (c *nativeClient) composer(input terminalsession.ComposerInput) {
+	if input.Dictate {
+		c.beginDictation()
+		c.refresh(time.Now())
+		return
+	}
 	editor, target := c.selectedEditor()
 	if input.Err != nil {
 		c.notice = input.Err.Error()

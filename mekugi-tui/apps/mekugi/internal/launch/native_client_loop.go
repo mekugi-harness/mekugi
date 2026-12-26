@@ -164,6 +164,7 @@ type nativeClientCall struct {
 }
 
 type nativeClient struct {
+	dictation              *nativeDictation
 	ctx                    context.Context
 	workers                sync.WaitGroup
 	connection             nativeSessionConnection
@@ -314,6 +315,14 @@ func (c *nativeClient) refreshView(now time.Time) {
 	c.feedback.Expire(now)
 	if c.feedback.Text != "" {
 		frame.View.Status.SetFeedback(sessionpresentation.Label{Text: c.feedback.Text, Alert: c.feedback.Alert}, 0)
+	}
+	if d := c.dictation; d != nil {
+		if c.canDictate() && d.thread == view.Input.ID && d.editor == editor && d.revision == target.Revision && d.attachment == view.Version.Attachment {
+			frame.View.Draft.Prediction = ""
+			frame.View.Status.SetFeedback(sessionpresentation.Label{Text: d.status()}, 0)
+		} else {
+			c.cancelDictation()
+		}
 	}
 	if c.reconnecting {
 		frame.View.Status.SetFeedback(sessionpresentation.Label{Text: "Reconnecting…"}, 0)

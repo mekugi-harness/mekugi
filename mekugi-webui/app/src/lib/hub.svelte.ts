@@ -29,6 +29,7 @@ import {
   errorText,
   newIdentity,
   type Connection,
+  type DictationTarget,
   type RequestOptions,
   type ResourceKind,
 } from "./transport";
@@ -285,6 +286,10 @@ export class Machine {
       this.rateLimits = cached.rateLimits;
       this.rateLimitsUpdatedAt = cached.updatedAt;
     }
+  }
+
+  dictate(target: DictationTarget) {
+    return this.#connector.dictate(target);
   }
 
   saved(): SavedMachine {

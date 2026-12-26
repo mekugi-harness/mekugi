@@ -15,6 +15,8 @@
     type PendingAttachment,
   } from "./attachments";
   import CompletionMenu from "./CompletionMenu.svelte";
+  import Mic from "@lucide/svelte/icons/mic";
+  import { Dictation } from "./dictation.svelte";
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
@@ -299,6 +301,26 @@
     activeAcpAgent ? acpState?.connection === "open" : machine.connection === "open",
   );
   const busy = $derived(!!controller);
+  const speech = new Dictation(
+    () => machine,
+    () => {
+      // A new thread's workspace can change independently of its profile.
+      void workspace;
+      if (shell || busy || !connected) return;
+      if (selectedBackend !== "mekugi")
+        return activeAcpAgent?.kind === "agy" ? { agentId: activeAcpAgent.id } : undefined;
+      if (
+        models &&
+        !loadingCatalog &&
+        profiles?.find((p) => (p.id ?? "") === profile)?.providerId === "openai"
+      )
+        return { profile: profile || undefined };
+    },
+    (value, submit) => {
+      if (!field?.insertDictation(value)) return;
+      if (submit && ready && !/^[!/]/.test(text.trimStart())) void start();
+    },
+  );
   const sendingMessage = $derived(busy && !shell && !text.startsWith("/"));
   const activeItems = $derived(activeAttachments(text, items));
   onDestroy(() => {
@@ -491,6 +513,7 @@
   }
 
   async function start() {
+    if (speech.phase) return;
     if (activeAcpAgent) {
       await startAcp();
       return;
@@ -627,18 +650,15 @@
       void start();
     }
   }
+  const sendable = $derived(
+    connected &&
+      !busy &&
+      !!workspace.trim() &&
+      (!!activeAcpAgent ||
+        (!loadingCatalog && !fileRequest && !tray?.checkingPath() && !!models && !emptyShell)),
+  );
   const ready = $derived(
-    activeAcpAgent
-      ? connected && !busy && !!workspace.trim() && (!!text.trim() || !!acpImages.length)
-      : connected &&
-          !busy &&
-          !loadingCatalog &&
-          !fileRequest &&
-          !tray?.checkingPath() &&
-          !!models &&
-          !!workspace.trim() &&
-          !emptyShell &&
-          (!!text.trim() || !!activeItems.length),
+    sendable && (!!text.trim() || (activeAcpAgent ? !!acpImages.length : !!activeItems.length)),
   );
 </script>
 
@@ -733,7 +753,7 @@
                 })),
               },
             ]}
-            disabled={busy}
+            disabled={busy || !!speech.phase}
           />
         {/if}
       </div>
@@ -766,13 +786,18 @@
         {workspace}
         models={activeAcpAgent ? undefined : models}
         effort={activeAcpAgent ? undefined : effort}
-        disabled={busy || !connected}
+        disabled={busy || !connected || !!speech.phase}
         onskill={(replacement, skill) => {
           skills = [...skillsAfterEdit(skillText, replacement, skills), skill];
           skillText = replacement;
         }}
       />
       <ComposerCard
+        {speech}
+        {sendable}
+        draft={text}
+        offset={speech.phase ? (field?.dictationOffset() ?? text.length) : 0}
+        focus={() => field?.focus()}
         {shell}
         accepts={activeAcpAgent ? !busy && acpSupportsImage : !busy && !shell}
         onfiles={(files) => {
@@ -998,6 +1023,18 @@
           {/if}
           {#if !models && !acpAgents.length}<span class="flex-1 max-sm:hidden"></span>{/if}
           {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
+          {#if speech.available && !speech.phase}
+            <Button
+              variant="quiet"
+              shape="round"
+              size="lg"
+              label="Dictate"
+              tooltip
+              onclick={() => speech.start()}
+            >
+              <Mic class="size-5" aria-hidden="true" />
+            </Button>
+          {/if}
           <Button
             type="submit"
             variant="primary"
@@ -1009,7 +1046,7 @@
                 ? `Start ${activeAcpAgent.label} session`
                 : "Start thread"}
             size="lg"
-            disabled={!ready}
+            disabled={!ready || !!speech.phase}
           />
         </InputGroup.Addon>
       </ComposerCard>

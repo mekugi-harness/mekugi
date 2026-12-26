@@ -62,6 +62,18 @@ native session naming, and
 
 ## Composer
 
+With an OpenAI profile signed in to ChatGPT and `in_app_dictation`
+enabled, press **F5** to dictate for up to 3 minutes and 20 seconds.
+Press **F5** again or Enter to stop and insert editable text, or Esc to
+discard it. The status line previews your words. Typing another edit
+cancels recording. Audio streams to ChatGPT as you speak, not on Send.
+
+The terminal uses `ffmpeg` on the machine running the TUI. It needs
+microphone permission and the default PulseAudio input on Linux
+(including PipeWire's PulseAudio service) or AVFoundation on macOS.
+Over SSH, use the [browser microphone](remote.md) or forward PulseAudio
+and set `PULSE_SERVER` on Linux.
+
 - Enter steers; Tab queues. A shell-mode command queued while work is busy runs
   after that work settles rather than injecting its result into the active turn.
   Type `?` in an empty draft for shortcuts.

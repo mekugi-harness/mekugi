@@ -24,6 +24,8 @@
     type PendingAttachment,
   } from "./attachments";
   import ComposerPresets from "./ComposerPresets.svelte";
+  import Mic from "@lucide/svelte/icons/mic";
+  import { Dictation, type VoiceControls } from "./dictation.svelte";
   import DraftField from "./DraftField.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import CompletionMenu from "./CompletionMenu.svelte";
@@ -70,6 +72,7 @@
     asking = false,
     unavailable,
     acpStream,
+    speech = new Dictation(() => machine, dictationTarget, applyDictation),
   }: {
     machine: Machine;
     thread: string;
@@ -87,6 +90,7 @@
     asking?: boolean;
     unavailable?: string;
     acpStream?: AcpStreamAdapter;
+    speech?: VoiceControls;
   } = $props();
 
   const stream = $derived(streams.current);
@@ -241,6 +245,16 @@
     unavailable ? undefined : (activeStream.retryNotice ?? activeStream.notice),
   );
   let composing = $state(false);
+  function dictationTarget() {
+    if (shell || disabled || asking || !thread) return;
+    if (acpStream)
+      return acpStream.agentKind === "agy" ? { agentId: acpStream.agentId } : undefined;
+    return { thread };
+  }
+  function applyDictation(value: string, submit: boolean) {
+    if (!field?.insertDictation(value)) return;
+    if (submit && canSend && !/^[!/]/.test(text.trimStart())) void send();
+  }
   const prediction = $derived(
     !acpStream && !inOneOff && !text && !composing && !disabled && !asking && !stoppable
       ? semantic.prediction
@@ -263,11 +277,9 @@
       ? presetCatalog.slots
       : undefined,
   );
+  const sendable = $derived(!disabled && !fileRequest && !tray?.checkingPath());
   const canSend = $derived(
-    !disabled &&
-      !fileRequest &&
-      !tray?.checkingPath() &&
-      (shell ? !!command.trim() : !!text.trim() || !!activeItems.length),
+    !speech.phase && sendable && (shell ? !!command.trim() : !!text.trim() || !!activeItems.length),
   );
 
   let menu = $state<ReturnType<typeof CompletionMenu>>();
@@ -369,6 +381,7 @@
     onStarted?: InitialInput["onstarted"],
   ) {
     if (controller || fileRequest || tray?.checkingPath() || !bound) return;
+    if (speech.phase) return;
     let bodyText = text;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
@@ -755,7 +768,7 @@
     bind:fileRequest
     bind:error
     thread={acpStream ? undefined : thread}
-    {disabled}
+    disabled={disabled || !!speech.phase}
     bind:wantsSkills
     {presetsAvailable}
     {presetSlots}
@@ -782,6 +795,11 @@
   </p>
   <ThreadActivity stream={activeStream as never} {machine} {now} {asking} />
   <ComposerCard
+    {speech}
+    {sendable}
+    draft={text}
+    offset={speech.phase ? (field?.dictationOffset() ?? text.length) : 0}
+    focus={() => field?.focus()}
     {shell}
     accepts={!disabled && !shell}
     onfiles={(files) => tray?.add(files)}
@@ -928,7 +946,7 @@
             />
           {/if}
         </div>
-        <div class="flex min-w-0 items-center gap-1">
+        <div class="flex min-w-0 items-center gap-1 max-[350px]:gap-0">
           {#if role}
             <Tag color={stream.roleColor(role)} class="max-w-24 max-sm:hidden">
               <span class="truncate">{role}</span>
@@ -961,6 +979,18 @@
                 : semantic.connection !== "open"}
               onclick={() => void stop()}
             />
+          {/if}
+          {#if speech.available && !speech.phase}
+            <Button
+              variant="quiet"
+              shape="round"
+              size="lg"
+              label="Dictate"
+              tooltip
+              onclick={() => speech.start()}
+            >
+              <Mic class="size-5" aria-hidden="true" />
+            </Button>
           {/if}
           <Button
             type="submit"

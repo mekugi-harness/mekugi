@@ -29,6 +29,7 @@ func Keybindings(theme diffrender.Theme, width, height int) []string {
 			{"ctrl+z / ctrl+y", "Undo / redo"},
 			{"ctrl+v", "Paste image"},
 			{"ctrl+g", "External editor"},
+			{"F5", "Start / stop dictation"},
 		}},
 		{"Session", [][2]string{
 			{"enter", "Send / steer"},

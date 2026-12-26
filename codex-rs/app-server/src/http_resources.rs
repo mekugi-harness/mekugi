@@ -37,6 +37,9 @@ use sha2::Digest;
 use sha2::Sha256;
 use tokio::io::AsyncReadExt;
 
+#[path = "dictation.rs"]
+mod dictation;
+
 #[path = "transcript_images.rs"]
 pub(crate) mod transcript_images;
 
@@ -134,6 +137,7 @@ pub(crate) fn router(
     Router::new()
         .route("/daemon/status", get(daemon_status_handler))
         .route("/api/version", get(version_handler))
+        .route("/api/dictation", get(dictation::upgrade))
         .route("/api/resources/{kind}", post(resource_handler))
         .with_state(ResourceState {
             thread_processor,

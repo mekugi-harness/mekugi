@@ -11,6 +11,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   coordination (`core/src/{agent,thread_manager}`), direct provider requests and
   usage (model client, `core/src/session/usage_metrics.rs`, and
   `app-server/src/request_processors/token_usage_replay.rs`), retained edits and private Git tree comparison (`change-history`),
+  ChatGPT transcription (`app-server/src/dictation.rs`),
   file and image resources (`app-server/src/http_resources.rs`), Markdown
   image capture (`app-server/src/transcript_images.rs`), retained session
   images (`utils/image/src/retained.rs`),
@@ -57,7 +58,7 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP agent lifecycle, session caching, and `/api/acp` bridge |
+| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, AGY dictation |
 | `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
 | `internal/headless` | Noninteractive automation client and JSONL host evidence |
