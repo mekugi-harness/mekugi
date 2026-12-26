@@ -118,6 +118,7 @@ export interface AcpConfigOption {
 }
 
 export interface AcpSessionNewResult {
+  geminiContext?: boolean;
   sessionId: string;
   modes?: AcpModeState;
   models?: AcpModelState;

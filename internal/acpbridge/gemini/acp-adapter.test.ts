@@ -861,7 +861,8 @@ try {
     },
   });
   const psOrigin = `http://127.0.0.1:${psServer.port}`;
-  const psAdapter = new GeminiAcpAdapter({
+  const makeAdapter = () => new GeminiAcpAdapter({
+    draftSessionsFile: join(tempRoot, "ps-drafts.json"),
     instructionHome: tempRoot,
     devboxJournalPath: journal,
     cookieFile: "",
@@ -874,6 +875,7 @@ try {
     },
     emit: (msg) => emitted.push(msg),
   });
+  const psAdapter = makeAdapter();
   try {
     await psAdapter.handleMessage({
       jsonrpc: "2.0",
@@ -923,6 +925,8 @@ try {
         assert.ok(!JSON.stringify(emitted).includes(path));
       }
       assert.ok(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"));
+      assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
+      assert.match(ps.text(turn), /^\/\/ mekugi-chat:[0-9a-f]{24}$/m);
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 
       ps.checkTurn(turn, 3, turn === 0 ? [png.mimeType, jpeg.mimeType] : []);
@@ -1063,6 +1067,38 @@ try {
       ps.checkTurn(-1, 1);
       assert.ok(ps.text(-1).includes("Global guidance"));
       assert.ok(!ps.text(-1).includes("Do not upload this"));
+    }
+
+    await psAdapter.handleMessage({
+      jsonrpc: "2.0", id: 80, method: "session/new",
+      params: { cwd: workspace, geminiContext: false },
+    });
+    const plain = emitted.pop()?.result as { sessionId: string; geminiContext: boolean };
+    assert.equal(plain.geminiContext, false);
+    const reopened = makeAdapter();
+    try {
+      for (const [turn, client] of [psAdapter, psAdapter, reopened].entries()) {
+        if (client === reopened) {
+          await client.handleMessage({
+            jsonrpc: "2.0", id: 81, method: "authenticate",
+            params: { cookies: "SAPISID=abc123; __Secure-1PSID=psid_1" },
+          });
+          assert.equal(emitted.pop()?.error, undefined);
+          await client.handleMessage({
+            jsonrpc: "2.0", id: 82, method: "session/load", params: { sessionId: plain.sessionId },
+          });
+          assert.equal(emitted.pop()?.error, undefined);
+        }
+        const text = `Plain message ${turn}`;
+        await client.handleMessage({
+          jsonrpc: "2.0", id: 83 + turn, method: "session/prompt",
+          params: { sessionId: plain.sessionId, prompt: [{ type: "text", text }] },
+        });
+        assert.equal(emitted.pop()?.error, undefined);
+        assert.equal(ps.text(-1), text);
+      }
+    } finally {
+      reopened.close();
     }
 
     // Reopen a stale empty handshake, but never resend a submitted image.

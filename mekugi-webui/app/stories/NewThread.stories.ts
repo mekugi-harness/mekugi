@@ -208,6 +208,17 @@ export const LiveMarkdownEditing: Story = {
   },
 };
 
+export const GeminiContext: Story = {
+  tags: ["webui-only"],
+  args: { startGemini: true },
+  async play({ canvas, userEvent }) {
+    const context = await canvas.findByRole("button", { name: "Mekugi context" });
+    await expect(context).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(context);
+    await expect(context).toHaveAttribute("aria-pressed", "false");
+  },
+};
+
 export const GeminiProvider: Story = {
   tags: ["webui-only"],
   args: { geminiProvider: true },

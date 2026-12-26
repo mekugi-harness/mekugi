@@ -37,6 +37,7 @@ type RpcMessage = {
 };
 
 type SessionState = {
+  geminiContext: boolean;
   sessionId: string;
   accountId: string;
   cwd?: string;
@@ -189,6 +190,7 @@ function matchDevboxJournalEntry(
 }
 
 type DraftSessionEntry = {
+  geminiContext?: boolean;
   cid: string;
   accountId?: string;
 };
@@ -220,6 +222,7 @@ class DraftSessionMapStore {
           } else if (val && typeof val === "object" && typeof val.cid === "string" && val.cid) {
             const entry: DraftSessionEntry = {
               cid: val.cid,
+              ...(val.geminiContext === false ? { geminiContext: false } : {}),
               ...(typeof val.accountId === "string" && val.accountId
                 ? { accountId: val.accountId }
                 : {}),
@@ -243,7 +246,7 @@ class DraftSessionMapStore {
   resolveEntry(sessionId: string): Promise<DraftSessionEntry | undefined> {
     return this.serial.run(async () => {
       await this.ensureLoaded();
-      return this.draftToEntry.get(sessionId);
+      return this.draftToEntry.get(this.cidToDraft.get(sessionId) ?? sessionId);
     });
   }
 
@@ -254,13 +257,13 @@ class DraftSessionMapStore {
     });
   }
 
-  setMapping(draftId: string, cid: string, accountId?: string): Promise<void> {
+  setMapping(draftId: string, cid: string, accountId: string, geminiContext = true): Promise<void> {
     if (!draftId.startsWith("gemini-draft:") || !cid) return Promise.resolve();
     return this.serial.run(async () => {
       await this.ensureLoaded();
       const prev = this.draftToEntry.get(draftId);
       if (prev && prev.cid === cid && prev.accountId === accountId) return;
-      this.draftToEntry.set(draftId, { cid, ...(accountId ? { accountId } : {}) });
+      this.draftToEntry.set(draftId, { cid, accountId, geminiContext });
       this.cidToDraft.set(cid, draftId);
       await this.writeAtomic();
     });
@@ -1090,6 +1093,7 @@ export class GeminiAcpAdapter {
           const state: SessionState = {
             sessionId,
             accountId: account.id,
+            geminiContext: params.geminiContext !== false,
             cwd,
             remoteCid: null,
             continuation: null,
@@ -1100,6 +1104,7 @@ export class GeminiAcpAdapter {
           this.reply(msg.id, {
             sessionId,
             accountId: account.id,
+            geminiContext: state.geminiContext,
             configOptions: this.buildConfigOptions(account, state.modelMode),
           });
           return;
@@ -1112,6 +1117,10 @@ export class GeminiAcpAdapter {
           }
           const existing = this.sessions.get(sessionId);
           const draftEntry = await this.draftMapStore.resolveEntry(sessionId);
+          // An interrupted first turn may leave no mapping. Never upload
+          // local files on recovery without knowing the draft's preference.
+          const geminiContext = existing?.geminiContext ??
+            (draftEntry ? draftEntry.geminiContext !== false : !sessionId.startsWith("gemini-draft:"));
           const persistedCid = existing?.remoteCid ?? draftEntry?.cid ?? null;
           if (existing && !persistedCid) {
             const acc = this.ensureAccount(existing.accountId);
@@ -1157,6 +1166,7 @@ export class GeminiAcpAdapter {
               }
               const acc = this.ensureAccount(preferredAccountId);
               const recovered: SessionState = {
+                geminiContext,
                 sessionId,
                 cwd: existing?.cwd ?? (typeof params.cwd === "string" ? params.cwd.trim() : undefined),
                 accountId: acc.id,
@@ -1178,6 +1188,7 @@ export class GeminiAcpAdapter {
           const state: SessionState = {
             sessionId,
             accountId: loadedAcc.id,
+            geminiContext,
             remoteCid: detail.cid,
             continuation: JSON.stringify(detail.continuation),
             modelMode: detail.continuation.modelMode || loadedAcc.bootstrap.defaultModel.mode,
@@ -1485,7 +1496,8 @@ export class GeminiAcpAdapter {
               const name = `image-${i + 1}.${ext}`;
               attachments.push(await client.uploadFile(bytes, mimeType, name));
             }
-            const context = hadRemoteCidBeforeTurn
+            const firstWithContext = session.geminiContext && !hadRemoteCidBeforeTurn;
+            const context = !firstWithContext
               ? ""
               : await firstTurnInstructions(this.instructionHome, session.cwd);
             const instructions = [
@@ -1494,10 +1506,10 @@ export class GeminiAcpAdapter {
               marker,
             ].filter(Boolean).join("\n");
             let currentInput =
-              !hadRemoteCidBeforeTurn && session.cwd
+              firstWithContext && session.cwd
                 ? prependWorkspaceContext(input, session.cwd)
                 : input;
-            let currentMentions: ProviderMention[] | undefined = mentions;
+            let currentMentions = session.geminiContext ? mentions : undefined;
             let currentAttachments: GeminiUploadedAttachment[] | undefined =
               attachments.length ? attachments : undefined;
             for (let confirmStep = 0; confirmStep < 6; confirmStep++) {
@@ -1505,7 +1517,7 @@ export class GeminiAcpAdapter {
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
               mentions: currentMentions,
-              instructions: confirmStep === 0 ? instructions : undefined,
+              instructions: session.geminiContext && confirmStep === 0 ? instructions : undefined,
               attachments: currentAttachments,
               signal: abortController.signal,
             });
@@ -1629,7 +1641,7 @@ export class GeminiAcpAdapter {
                     session.remoteCid = parsed.cid;
                     this.cidToAccount.set(parsed.cid, account.id);
                     if (ev.type === "done" || hadRemoteCidBeforeTurn || emittedText.length > 0) {
-                      await this.draftMapStore.setMapping(sessionId, parsed.cid, account.id);
+                      await this.draftMapStore.setMapping(sessionId, parsed.cid, account.id, session.geminiContext);
                     }
                   }
                 } catch {

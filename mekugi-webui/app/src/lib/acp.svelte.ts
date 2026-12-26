@@ -1572,6 +1572,7 @@ export class AcpMachineState {
     options?: {
       modeId?: string;
       accountId?: string;
+      geminiContext?: boolean;
       configSelections?: Record<string, string>;
     },
   ): Promise<{ sessionId: string } | { error: string }> {
@@ -1580,10 +1581,14 @@ export class AcpMachineState {
         agentId,
         cwd,
         mcpServers: [],
+        ...(options?.geminiContext === false ? { geminiContext: false } : {}),
         ...(options?.accountId ? { accountId: options.accountId } : {}),
       });
       if (!created?.sessionId) {
         return { error: "ACP agent did not return a session ID." };
+      }
+      if (options?.geminiContext === false && created.geminiContext !== false) {
+        return { error: "Update the Gemini connector to start a chat without Mekugi context." };
       }
       const sessionId = created.sessionId;
       const now = Date.now();

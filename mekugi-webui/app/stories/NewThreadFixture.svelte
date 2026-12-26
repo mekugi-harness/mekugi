@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { view } from "../src/lib/view.svelte";
   import NewThread from "../src/lib/NewThread.svelte";
   import { AcpMachineState, acp } from "../src/lib/acp.svelte";
   import { Machine, hub } from "../src/lib/hub.svelte";
@@ -45,6 +47,7 @@
     profile,
     workspace,
     geminiProvider = false,
+    startGemini = false,
     height = "100dvh",
   }: {
     state: "ready" | "loading" | "failed" | "offline";
@@ -52,6 +55,7 @@
     profile?: string;
     workspace: string;
     geminiProvider?: boolean;
+    startGemini?: boolean;
     height?: string;
   } = $props();
 
@@ -115,7 +119,9 @@
 
   $effect.pre(() => {
     hub.machines = [target];
-    if (geminiProvider) {
+    const previous = untrack(() => ({ acpAgent: view.acpAgent, newAcp: view.newAcp }));
+    if (startGemini) Object.assign(view, { acpAgent: "gemini", newAcp: true });
+    if (geminiProvider || startGemini) {
       const acpState = new AcpMachineState(target);
       acpState.connection = "open";
       acpState.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
@@ -133,6 +139,7 @@
       acp.machines.set(target.id, acpState);
     }
     return () => {
+      Object.assign(view, previous);
       acp.machines.delete(target.id);
       hub.machines = [];
     };

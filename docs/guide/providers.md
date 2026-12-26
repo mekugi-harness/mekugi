@@ -25,8 +25,15 @@ Mekugi uses Gemini’s **Task** (Work) mode for every model, including
 prompts with images. It never switches to Chat. Task has no thinking-level
 selector.
 
-On the first prompt of a new Gemini Web session, the connector sends the full
-contents of these files to Google, including any private sections:
+In the new Gemini composer, turn off **Mekugi context** (`</>` icon)
+before sending for a plain conversation. This skips the workspace path,
+instruction files, Devbox request and chat label for the whole thread,
+including when reopened. It does not change Google's Task mode.
+
+With context on (the default), each prompt asks Gemini to use Mekugi
+Devbox and include a chat label in scripts. Only the first prompt adds
+the workspace path and sends the full contents of these files to Google,
+including any private sections:
 
 - `~/.agents/memories/CORE.md` and `~/.agents/memories/INDEX.md`
 - `~/.codex/AGENTS.md`

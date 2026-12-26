@@ -21,6 +21,7 @@
     type PendingAttachment,
   } from "./attachments";
   import CompletionMenu from "./CompletionMenu.svelte";
+  import CodeXml from "@lucide/svelte/icons/code-xml";
   import Mic from "@lucide/svelte/icons/mic";
   import { Dictation, dictationShortcut } from "./dictation.svelte";
   import ComposerError from "./ComposerError.svelte";
@@ -106,6 +107,7 @@
   let acpConfigs = $state<Record<string, string>>({});
   let acpImages = $state<AcpDraftImage[]>([]);
   let acpFileInput = $state<HTMLInputElement>();
+  let geminiContext = $state(true);
   let selectedGeminiAccount = $state<string>("");
   const probedGeminiAgents = new Set<string>();
   const acpSupportsImage = $derived(!!activeAcpAgent?.agentCapabilities?.promptCapabilities?.image);
@@ -557,6 +559,7 @@
         acpImages,
         {
           modeId: acpMode || undefined,
+          geminiContext: isGeminiWeb ? geminiContext : undefined,
           accountId: activeAcpAgent.kind === "gemini" ? activeGeminiAccountId : undefined,
           configSelections: Object.keys(acpConfigs).length ? acpConfigs : undefined,
         },
@@ -968,6 +971,22 @@
                 disabled={busy}
                 onclick={() => acpFileInput?.click()}
               />
+            {/if}
+            {#if isGeminiWeb}
+              <Button
+                variant={geminiContext ? "primary" : "quiet"}
+                label="Mekugi context"
+                title={geminiContext
+                  ? "On: send workspace, instruction files and Devbox guidance to Gemini"
+                  : "Off: send only your messages and attachments to Gemini"}
+                aria-pressed={geminiContext}
+                tooltip
+                disabled={busy}
+                shape="round"
+                onclick={() => (geminiContext = !geminiContext)}
+              >
+                <CodeXml class="size-4" aria-hidden="true" />
+              </Button>
             {/if}
           {:else if shell}
             <Button

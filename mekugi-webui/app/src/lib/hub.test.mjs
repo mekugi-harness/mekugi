@@ -1442,6 +1442,25 @@ test("unsupported ACP bridge/agent/usage clears loading instead of leaving skele
   }
 });
 
+test("Gemini opt-out requires acknowledgement before sending a prompt", async (t) => {
+  const state = new AcpMachineState(new Machine("Alpha", "https://alpha.example", "fixture", "m1"));
+  const requests = [];
+  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+    requests.push({ method, params });
+    return { sessionId: "legacy" };
+  });
+  const result = await state.createAndSend("gemini", "/repo", "hello", [], {
+    geminiContext: false,
+  });
+  assert.match(result.error, /Update the Gemini connector/);
+  assert.deepEqual(requests, [
+    {
+      method: "session/new",
+      params: { agentId: "gemini", cwd: "/repo", mcpServers: [], geminiContext: false },
+    },
+  ]);
+});
+
 test("AcpMachineState queues, takes, steers, and handles server-drained turn lifecycle", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   let onState;
