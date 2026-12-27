@@ -244,8 +244,8 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				const image = field?.querySelector('[data-draft-attachment]');
 				if (!image) return false;
 				const start = new Range();
-				start.setStart(field.firstChild, 0);
-				start.setEnd(field.firstChild, 1);
+				start.setStart(image.previousSibling, 0);
+				start.setEnd(image.previousSibling, 1);
 				const label = new Range();
 				label.selectNodeContents(image);
 				return label.getClientRects().length === 1 &&
@@ -255,7 +255,8 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				steps.evaluate(`(() => {
 				const field = document.querySelector('#composer-text');
 				field.focus();
-				document.getSelection().collapse(field.lastChild, 0);
+				const image = field.querySelector('[data-draft-attachment]');
+				document.getSelection().collapse(image.nextSibling, 0);
 			})()`)
 				steps.press("Shift+ArrowLeft")
 				steps.waitFor(fmt.Sprintf(`document.getSelection().toString() === %q`, imagePlaceholder))
@@ -357,7 +358,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				{"Keep this browser edit", "keep.txt", "Keep edits"},
 				{"Undo this browser edit", "undo.txt", "Revert edits"},
 			} {
-				idle := `!!document.querySelector('#composer-text:enabled') && !document.querySelector('button[aria-label="Interrupt turn"]')`
+				idle := `!!document.querySelector('#composer-text[contenteditable=true]') && !document.querySelector('button[aria-label="Interrupt turn"]')`
 				path := filepath.Join(manualWorkspace, test.path)
 				cmd := "printf captured > '" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 				if test.action == "Keep edits" {
@@ -458,7 +459,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				steps.action("page.locator(%q).focus()", "#composer-text")
 				steps.press("Tab")
 				steps.waitFor(fmt.Sprintf(`document.activeElement?.id === 'composer-text' &&
-				document.activeElement.value === %q && !document.querySelector('button[aria-label="Interrupt turn"]')`, provider.prediction))
+				document.activeElement.textContent === %q && !document.querySelector('button[aria-label="Interrupt turn"]')`, provider.prediction))
 				steps.fill("#composer-text", "")
 				steps.action("page.getByRole(%q, { name: %q }).click()", "button", "Display settings")
 				steps.click(`[aria-label="Predictions"][aria-checked="true"]`)
@@ -467,7 +468,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 				steps.waitText(provider.prediction)
 				steps.clickRole("button", provider.prediction)
 				steps.waitFor(fmt.Sprintf(`document.activeElement?.id === 'composer-text' &&
-				document.activeElement.value === %q`, provider.prediction))
+				document.activeElement.textContent === %q`, provider.prediction))
 				steps.fill("#composer-text", "")
 				steps.action("page.getByRole(%q, { name: %q }).click()", "button", "Display settings")
 				steps.click(`[aria-label="Predictions"][aria-checked="true"]`)
@@ -483,7 +484,7 @@ func checkDraftImageToken(browser *browserSteps, selector, prefix, placeholder s
 		const field = document.querySelector(%q);
 		const image = field?.querySelector('[data-draft-attachment]');
 		return image?.textContent === %q && field.querySelectorAll('[data-draft-attachment]').length === 1 &&
-			field.firstChild.nodeType === Node.TEXT_NODE && field.firstChild.data === %q &&
+			image.previousSibling.nodeType === Node.TEXT_NODE && image.previousSibling.data === %q &&
 			image.classList.contains('text-marker-image') &&
 			getComputedStyle(image).fontWeight === '600' && !image.isContentEditable &&
 			field.textContent === %q;
@@ -537,10 +538,11 @@ func checkComposerPresets(t *testing.T, browser *browserSteps) {
 		browser.waitFor(`!document.querySelector('[data-slot=dialog-content]')`)
 	}
 
+	// Chromium fills two paragraphs; the Markdown draft separates them with a blank line.
 	browser.fill("#composer-text", "Review carefully.\nKeep this line.")
 	open()
 	browser.press("1")
-	browser.waitFor(`document.querySelector('[data-slot=dialog-content] textarea')?.value === 'Review carefully.\nKeep this line.'`)
+	browser.waitFor(`document.querySelector('[data-slot=dialog-content] textarea')?.value === 'Review carefully.\n\nKeep this line.'`)
 	browser.fillLabel("Label", "你好")
 	browser.fillLabel("Prompt or slash command", "!echo not a preset")
 	button("Save")
@@ -550,12 +552,12 @@ func checkComposerPresets(t *testing.T, browser *browserSteps) {
 		return dialog.querySelector('textarea')?.value === '!echo not a preset' &&
 			dialog.querySelector('input[name=label]')?.value === '你好';
 	})()`)
-	browser.fillLabel("Prompt or slash command", "Review carefully.\nKeep this line.")
+	browser.fillLabel("Prompt or slash command", "Review carefully.\n\nKeep this line.")
 	button("Save")
 	browser.waitText("你好")
 	browser.press("Escape")
 	browser.waitFor(`!document.querySelector('[data-slot=dialog-content]')`)
-	browser.waitFor(`document.querySelector('#composer-text').value === 'Review carefully.\nKeep this line.'`)
+	browser.waitFor(`document.querySelector('#composer-text').innerText === 'Review carefully.\n\nKeep this line.'`)
 	open()
 	button("Edit preset 1")
 	browser.fillLabel("Label", "你好 renamed")
@@ -567,15 +569,15 @@ func checkComposerPresets(t *testing.T, browser *browserSteps) {
 	button("Replace preset 1")
 	browser.waitText("你好 renamed")
 	browser.press("1")
-	browser.waitFor(`!document.querySelector('[data-slot=dialog-content]') && document.querySelector('#composer-text').value === 'Review carefully.'`)
+	browser.waitFor(`!document.querySelector('[data-slot=dialog-content]') && document.querySelector('#composer-text').innerText === 'Review carefully.'`)
 
 	browser.fill("#composer-text", "日本語 $你好 afterwards")
-	browser.evaluate(`(() => { const f = document.querySelector('#composer-text'); f.setSelectionRange(7, 7); f.dispatchEvent(new Event('select', { bubbles: true })); })()`)
+	browser.evaluate(`getSelection().collapse(document.querySelector('#composer-text p').firstChild, 7)`)
 	browser.waitText("你好 renamed")
 	browser.press("Enter")
 	browser.waitFor(`(() => {
 		const f = document.querySelector('#composer-text');
-		return f.value === '日本語 Review carefully. afterwards' && f.selectionStart === 21 &&
+		return f.textContent === '日本語 Review carefully. afterwards' && getSelection().anchorOffset === 21 &&
 			!document.querySelector('[aria-label="Attachments"]');
 	})()`)
 	open()

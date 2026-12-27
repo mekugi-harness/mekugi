@@ -165,7 +165,7 @@ async (page) => {
     throw new Error("Expected only the command in the shell field and highlight");
   await actions.getByRole("button", { name: "Exit shell", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "composer-text" &&
-    document.activeElement.value === "date");
+    document.activeElement.textContent === "date");
   await draft.fill("");
   await page.setViewportSize({ width: 1280, height: 900 });
   await draft.pressSequentially("!");

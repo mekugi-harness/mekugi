@@ -338,10 +338,10 @@ async (page) => {
 
   await open(0);
   await button("New thread", workbench).click();
-  check(await page.locator("#new-text").inputValue() === "", "First draft crossed machines");
+  check(await page.locator("#new-text").textContent() === "", "First draft crossed machines");
   await open(1);
   await button("New thread", workbench).click();
-  check(await page.locator("#new-text").inputValue() === "Only on Runner", "First draft lost");
+  check(await page.locator("#new-text").textContent() === "Only on Runner", "First draft lost");
   acceptStart = true;
   await button("Start thread").click();
   await title("New package").waitFor();
@@ -360,6 +360,7 @@ async (page) => {
     await page.getByText(name + " reply", { exact: true }).waitFor();
     const attached = page.locator("[data-entry]").filter({ hasText: "@same.txt" });
     await attached.getByText("@same.txt", { exact: true }).click();
+    await attached.getByRole("button", { name: /Open in Details/ }).click();
     await details.getByText(name + " attachment contents", { exact: true }).waitFor();
   };
   await checkTurn("Runner");
@@ -416,19 +417,19 @@ async (page) => {
   check(await liveDiff(settings).getAttribute("aria-checked") === "true",
     "Settings did not reflect quick display");
   await button("Close dialog", settings).click();
-  check(page.url() === sessionURL && await page.locator("#composer-text").inputValue() === "Studio draft",
+  check(page.url() === sessionURL && await page.locator("#composer-text").textContent() === "Studio draft",
     "Settings changed the selected thread or draft");
   await open(1);
   await thread("Build Linux").click();
   await title("Build Linux packages").waitFor();
-  check(await page.locator("#composer-text").inputValue() === "", "Chat draft crossed machines");
+  check(await page.locator("#composer-text").textContent() === "", "Chat draft crossed machines");
   check(JSON.stringify(messages.filter((m) => m[1] === "thread/resume").map((m) => m.slice(0, 3))) ===
     JSON.stringify([[0, "thread/resume", "shared"], [1, "thread/resume", "shared"]]),
     "Wrong resume target");
   await open(0);
   await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
-  check(await page.locator("#composer-text").inputValue() === "Studio draft", "Chat draft lost");
+  check(await page.locator("#composer-text").textContent() === "Studio draft", "Chat draft lost");
 
   await open(2);
   await title("Connection unavailable").waitFor();

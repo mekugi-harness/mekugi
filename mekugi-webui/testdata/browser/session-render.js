@@ -463,9 +463,14 @@ async (page) => {
     if (line.closest('[data-ai-element="tool"]') && matchMedia("(width >= 40rem)").matches)
       centers.push(line.nextElementSibling.querySelector("code"));
     const positions = centers.map(midpoint);
+    const offset = Math.max(...positions) - Math.min(...positions);
+    if (element.querySelector('[data-kind="reasoning"]')) {
+      if (details) throw new Error("Thoughts should expand without a separate Details action");
+      return { offset };
+    }
     const box = details.getBoundingClientRect();
     return {
-      offset: Math.max(...positions) - Math.min(...positions),
+      offset,
       target: Math.min(box.width, box.height),
       contained: box.top >= element.getBoundingClientRect().top,
     };
@@ -489,14 +494,16 @@ async (page) => {
       await inspection.waitFor();
       const spacing = () => progress.evaluate(async (row) => {
         await document.fonts.ready;
-        const prose = row.querySelector(".prose").getBoundingClientRect();
+        // On phones the actions sit below the text, inside the same entry.
+        const progressBox = row.getBoundingClientRect();
         const summary = row.nextElementSibling.querySelector("summary").getBoundingClientRect();
-        const prompts = Array.from(document.querySelectorAll('[data-slot="bubble-content"]'),
-          (bubble) => bubble.getBoundingClientRect());
+        const bubbles = document.querySelectorAll('[data-slot="bubble-content"]');
+        const prompts = Array.from(bubbles,
+          (bubble) => bubble.closest("[data-entry]").getBoundingClientRect());
         return {
-          readGap: Math.round(summary.top - prose.bottom),
+          readGap: Math.round(summary.top - progressBox.bottom),
           promptGap: Math.round(prompts[1].top - prompts[0].bottom),
-          promptHeight: Math.round(prompts[1].height),
+          promptHeight: Math.round(bubbles[1].getBoundingClientRect().height),
         };
       });
       const rhythm = await spacing();
@@ -505,7 +512,8 @@ async (page) => {
         await row.scrollIntoViewIfNeeded();
         const geometry = await activityGeometry(row);
         offsets.push(geometry.offset);
-        if (geometry.offset > 1 || !geometry.contained || (device === "Phone" && geometry.target < 44))
+        if (geometry.offset > 1 || ("target" in geometry &&
+          (!geometry.contained || (device === "Phone" && geometry.target < 44))))
           throw new Error("The activity Details marker is off its heading or loses its touch target: " +
             JSON.stringify(geometry));
       }
@@ -687,6 +695,7 @@ async (page) => {
 
       const attached = page.locator("[data-entry]").filter({ hasText: "@delivery.txt" });
       await attached.getByText("@delivery.txt", {exact:true}).click();
+      await attached.getByRole("button", { name: /Open in Details/ }).click();
       await details.getByRole("img", { name: "Image 2" }).evaluate((img) => img.decode());
       if (palette === "dark") {
         const trigger = details.getByRole("button", { name: "Open Image 2" });
