@@ -12,22 +12,22 @@
     },
     "webui-machines": {
       "file": "webui-machines.webp",
-      "source": "74f3c5d82b92b6dfff4a691549cddbade77cac27b54fc627a86d6167a4c49fc4",
+      "source": "8de63f8061be7293e0391625fb049b97c4d496dde48e27d595271747133e489d",
       "webp": "bc05e0dbb915c4862d37ff0353b10b3c69888e3e518ae44900603b2709b7df67"
     },
     "webui-profiles": {
       "file": "webui-profiles.webp",
-      "source": "1fa2ead32ed52ba6b41a5754857e7728e56ca23d8500270ec088039c418d3505",
+      "source": "3333ce27660982371e8a72389acda18f65de7f61fbed2d04628547f56aefcbe4",
       "webp": "c4623dc2e3e96e33da44bc18eba001126f867f175b8e14707168989866aa89e8"
     },
     "webui-figures": {
       "file": "webui-figures.webp",
-      "source": "9d659cedf923a8682c4f7d52a56e7adeb650c08153eb3d2e5b6e9f777c7baaf7",
+      "source": "655fb5fcf2f9a16d732d6564bca0f62cf9b4d1b64dd4bc04a3f76a3ce202e45a",
       "webp": "8bfd832e10a7a7301ec346c7d9d30ef2c9ad4392c7d3a34a83811efdaa08bc6a"
     },
     "webui-changes": {
       "file": "webui-changes.webp",
-      "source": "beb423aa40902986f8f5f847b44918d07b8459b48057605fc22bc537a83273d0",
+      "source": "f85fe4af777a96e5f2de521c63259479057f9c6192721c5a4785a94a9fa9a8b0",
       "webp": "afc31889d995573d2baa7cb091656fc586fefc818a75b5a9ef534a12d3acfcdb"
     }
   }

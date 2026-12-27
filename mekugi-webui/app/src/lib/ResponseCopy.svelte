@@ -1,19 +1,17 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import Button from "./ui/Button.svelte";
   import Icon from "./ui/Icon.svelte";
   import { rowAction } from "./ui/styles";
 
-  // The inline transcript action and the labeled dock action share feedback.
   let {
     text,
-    variant = "dock",
+    variant,
     label: actionLabel,
     copied: copiedMessage,
     resolveText,
   }: {
     text: string;
-    variant?: "dock" | "inline" | "code";
+    variant: "inline" | "code";
     label?: string;
     copied?: string;
     resolveText?: () => Promise<string>;
@@ -60,29 +58,13 @@
   </p>
 {/snippet}
 
-{#if variant !== "dock"}
-  <button
-    type="button"
-    class={[rowAction, feedback === "failed" ? "text-negative" : "text-muted"]}
-    aria-label={label}
-    title={label}
-    onclick={copy}
-  >
-    <Icon name={icon} size={15} />
-  </button>
-  {@render status()}
-{:else}
-  <div class="mt-1 flex flex-wrap items-center gap-2">
-    <Button
-      variant={feedback === "failed" ? "quiet-danger" : "quiet"}
-      size="sm"
-      {icon}
-      {label}
-      class={feedback
-        ? ""
-        : "opacity-0 group-hover/entry:opacity-100 focus-visible:opacity-100 touch:opacity-100"}
-      onclick={copy}
-    />
-    {@render status()}
-  </div>
-{/if}
+<button
+  type="button"
+  class={[rowAction, feedback === "failed" ? "text-negative" : "text-muted"]}
+  aria-label={label}
+  title={label}
+  onclick={copy}
+>
+  <Icon name={icon} size={15} />
+</button>
+{@render status()}

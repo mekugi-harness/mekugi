@@ -164,37 +164,90 @@ export const BackgroundProcesses: Story = {
     }
   },
 };
+function sideAnswer(body = "") {
+  if (!semantic.machine) throw new Error("Dock fixture machine was not mounted.");
+  const answer = new SideAnswer(semantic.machine, "preview");
+  answer.exchanges = [
+    {
+      id: 0,
+      question: "What happens if the browser closes?",
+      messages: body ? new Map([["answer", body]]) : new Map(),
+    },
+  ];
+  semantic.sideAnswer = answer;
+  return answer;
+}
+
+const complete = "The thread keeps running on the execution machine.";
+
 export const SideAnswerComplete: Story = {
   beforeEach() {
-    const machine = semantic.machine;
-    if (!machine) throw new Error("Dock fixture machine was not mounted.");
-    const answer = new SideAnswer(machine, "preview");
-    answer.exchanges = [
-      {
-        id: 0,
-        question: "What happens if the browser closes?",
-        messages: new Map([["answer", "The thread keeps running on the execution machine."]]),
-      },
-    ];
-    semantic.sideAnswer = answer;
+    sideAnswer(complete);
   },
   async play({ canvas }) {
     await expect(canvas.getByRole("region", { name: "Side answer" })).toHaveTextContent(
       "keeps running",
     );
+    await expect(canvas.getByRole("button", { name: "Copy response" })).toBeEnabled();
   },
 };
+
+export const SideAnswerFollowUp: Story = {
+  beforeEach() {
+    sideAnswer(complete).exchanges.push({
+      id: 1,
+      question: "How do I get back to it?",
+      messages: new Map([["follow-up", "Open **Sessions** and select the running thread."]]),
+    });
+  },
+  async play({ canvas }) {
+    await expect(canvas.getAllByRole("article")).toHaveLength(2);
+    await expect(canvas.getByText(/2 turns/)).toBeVisible();
+  },
+};
+
+export const SideAnswerPending: Story = {
+  beforeEach() {
+    sideAnswer().busy = true;
+  },
+};
+
+export const SideAnswerStreaming: Story = {
+  beforeEach() {
+    sideAnswer("The thread keeps running").busy = true;
+  },
+  async play({ canvas }) {
+    const article = canvas.getByRole("article");
+    const copy = canvas.getByRole("button", { name: "Copy response" });
+    await expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      article.getBoundingClientRect().bottom,
+    );
+  },
+};
+
+export const SideAnswerFailed: Story = {
+  beforeEach() {
+    sideAnswer().error = "The execution machine disconnected.";
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("disconnected");
+  },
+};
+
+export const SideAnswerClosing: Story = {
+  beforeEach() {
+    sideAnswer(complete).closing = true;
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("button", { name: "Close answer" })).toBeDisabled();
+  },
+};
+
 export const SideAnswerRetrying: Story = {
   beforeEach() {
-    const machine = semantic.machine;
-    if (!machine) throw new Error("Dock fixture machine was not mounted.");
-    const answer = new SideAnswer(machine, "preview");
-    answer.exchanges = [
-      { id: 0, question: "What happens if the browser closes?", messages: new Map() },
-    ];
+    const answer = sideAnswer();
     answer.busy = true;
     answer.retryNotice = "Reconnecting to the execution machine…";
-    semantic.sideAnswer = answer;
   },
   async play({ canvas }) {
     await expect(canvas.getByRole("status")).toHaveTextContent("Reconnecting");

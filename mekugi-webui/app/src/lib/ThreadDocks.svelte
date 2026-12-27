@@ -92,47 +92,108 @@
       <Alert class="mb-2">{error}</Alert>
     {/if}
     {#if answer?.exchanges.length}
-      <section
-        class="mb-2 rounded-float bg-raised px-3.5 py-2.5 shadow-xs"
-        aria-label="Side answer"
-      >
-        <header class="mb-1 flex items-center justify-between">
-          <h2 class="text-small font-semibold text-muted">By the way</h2>
+      {@const retry = answer.busy && !answer.error && answer.retryNotice}
+      <section class="mb-2 rounded-float bg-raised px-4 pt-3 pb-3.5" aria-label="Side answer">
+        <header class="mb-2.5 flex items-center gap-2 text-small text-muted">
+          <span
+            class={[
+              "inline-flex items-center gap-1.5 rounded-chip px-1.5 py-0.5 font-mono text-tiny font-medium",
+              answer.error
+                ? "bg-negative-tint text-negative-ink"
+                : "bg-accent-tint text-accent-ink",
+            ]}
+          >
+            {#if answer.busy && !answer.error && !answer.closing}
+              <span
+                aria-hidden="true"
+                class={[
+                  "size-1.5 rounded-full motion-safe:animate-pulse",
+                  retry ? "bg-working" : "bg-accent",
+                ]}
+              ></span>
+            {/if}
+            /btw
+          </span>
+          <h2 class="font-medium">By the way</h2>
+          {#if answer.exchanges.length > 1}
+            <span class="tabular-nums">· {answer.exchanges.length} turns</span>
+          {/if}
+          {#if answer.closing}
+            <span role="status">Closing…</span>
+          {:else if answer.busy && !retry && !answer.error}
+            <span class="sr-only" role="status">Answering…</span>
+          {/if}
           <Button
             variant="quiet"
             size="sm"
             icon="close"
             label="Close answer"
-            class="max-sm:min-h-11"
+            class="ml-auto max-sm:min-h-11"
             disabled={answer.closing || semantic.connection !== "open"}
             onclick={() => void answer.close()}
           />
         </header>
         {#key answer}
           <div
-            class="max-h-[24dvh] overflow-y-auto overscroll-contain scroll-py-1 p-1 -m-1"
+            class="max-h-[24dvh] overflow-y-auto overscroll-contain scroll-py-1"
             use:followBottom
           >
-            <div class="flex flex-col gap-2">
-              {#each answer.exchanges as exchange (exchange.id)}
-                <div class="text-muted"><Markdown text={exchange.question} /></div>
-                {#each [...exchange.messages] as [id, text] (id)}
-                  <div class="group/entry">
-                    <Markdown {text} />
-                    {#if text.trim()}<ResponseCopy {text} />{/if}
-                  </div>
-                {/each}
+            <div>
+              {#each answer.exchanges as exchange, i (exchange.id)}
+                {@const latest = i === answer.exchanges.length - 1}
+                {@const messages = [...exchange.messages].filter(([, text]) => text.trim())}
+                <article
+                  class="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 not-first:mt-3 not-first:border-t not-first:border-rule not-first:pt-3"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="text-center font-mono text-small leading-[1.375rem] font-semibold text-accent-ink select-none"
+                    >❯</span
+                  >
+                  <Markdown quiet text={exchange.question} />
+                  {#if messages.length || (latest && (answer.busy || answer.error))}
+                    <span
+                      aria-hidden="true"
+                      class={[
+                        "my-0.5 w-0.5 justify-self-center rounded-full",
+                        latest && answer.error
+                          ? "bg-negative"
+                          : latest && retry
+                            ? "bg-working/65"
+                            : "bg-accent/52",
+                      ]}
+                    ></span>
+                    <div class="grid min-w-0 gap-1.5 wrap-anywhere">
+                      {#each messages as [id, text] (id)}
+                        <div
+                          class="side-message relative min-w-0 pr-9 max-sm:pr-13 pointer-coarse:pr-13"
+                        >
+                          <Markdown {text} />
+                          <ResponseCopy {text} variant="inline" />
+                        </div>
+                      {/each}
+                      {#if latest}
+                        {#if answer.error}
+                          <p class="text-sm text-negative" role="alert">{answer.error}</p>
+                        {:else if answer.busy}
+                          {#if !messages.length}
+                            <div class="grid gap-2 py-1" aria-hidden="true">
+                              <span class="h-3 w-4/5 rounded-chip bg-active"></span>
+                              <span class="h-3 w-1/2 rounded-chip bg-active"></span>
+                            </div>
+                          {/if}
+                          {#if retry && !answer.closing}
+                            <p class="text-small text-working-ink" role="status">{retry}</p>
+                          {/if}
+                        {/if}
+                      {/if}
+                    </div>
+                  {/if}
+                </article>
               {/each}
             </div>
           </div>
         {/key}
-        {#if answer.error}
-          <Alert class="mt-1">{answer.error}</Alert>
-        {:else if answer.closing || answer.busy}
-          <p class="mt-1 text-small text-muted" role="status">
-            {answer.closing ? "Closing…" : (answer.retryNotice ?? "Answering…")}
-          </p>
-        {/if}
       </section>
     {/if}
     {#if processError}
@@ -324,3 +385,18 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .side-message > :global(button) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    max-height: 100%;
+  }
+
+  @media (hover: hover) {
+    .side-message:not(:hover) > :global(button:not(:focus-visible)) {
+      opacity: 0;
+    }
+  }
+</style>
