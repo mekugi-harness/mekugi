@@ -389,7 +389,29 @@ Start a summary-free context window to continue unfinished work or switch to a n
   "type": "function"
 }
 
-## tools[5]: web_search
+## tools[5]: function/switch_project
+Move this thread to another project from the next step, including resume. Call alone before any recorded workspace edit, after shells and cells finish. For one command use workdir.
+
+{
+  "name": "switch_project",
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "cwd": {
+        "description": "Absolute directory.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "cwd"
+    ],
+    "type": "object"
+  },
+  "strict": false,
+  "type": "function"
+}
+
+## tools[6]: web_search
 
 {
   "external_web_access": true,

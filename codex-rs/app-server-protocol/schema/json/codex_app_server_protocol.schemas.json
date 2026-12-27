@@ -29704,6 +29704,16 @@
       "ThreadSettingsUpdatedNotification": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
+          "instructionSources": {
+            "description": "Loaded instruction paths on a workspace change. An empty list clears prior sources.",
+            "items": {
+              "$ref": "#/definitions/v2/LegacyAppPathString"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "threadId": {
             "type": "string"
           },

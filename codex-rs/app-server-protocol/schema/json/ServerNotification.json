@@ -7735,6 +7735,16 @@
     },
     "ThreadSettingsUpdatedNotification": {
       "properties": {
+        "instructionSources": {
+          "description": "Loaded instruction paths on a workspace change. An empty list clears prior sources.",
+          "items": {
+            "$ref": "#/definitions/LegacyAppPathString"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "threadId": {
           "type": "string"
         },
