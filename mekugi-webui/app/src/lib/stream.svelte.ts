@@ -1858,6 +1858,13 @@ export class Stream {
     const rows = order.slice(this.#hiddenEntries).map((seq) => entries[seq]);
     return this.#echoes.length ? rows.concat(this.#echoes) : rows;
   });
+  // Full loaded entry list (including rows currently above #hiddenEntries) so the
+  // transcript scrubber includes the opening turn and earlier loaded messages.
+  allTranscriptEntries = $derived.by(() => {
+    const { order, entries } = this.main;
+    const rows = order.map((seq) => entries[seq]);
+    return this.#echoes.length ? rows.concat(this.#echoes) : rows;
+  });
   get latestFollowUp(): Entry | undefined {
     const offer = this.main.latestFollowUp;
     if (!this.#echoes.length && offer?.turnId === this.latestCompletedTurnId) return offer;

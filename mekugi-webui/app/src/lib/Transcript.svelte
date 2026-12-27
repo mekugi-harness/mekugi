@@ -21,6 +21,13 @@
   import Path from "./Path.svelte";
   import { preferences } from "./preferences.svelte";
   import ReferenceSelection from "./ReferenceSelection.svelte";
+  import TranscriptScrubber from "./TranscriptScrubber.svelte";
+  import {
+    extractLandmarks,
+    extractLandmarkSnippet,
+    findActiveLandmarkIndexByProbe,
+    type ScrubberLandmark,
+  } from "./transcript-scrubber";
   import ResponseCopy from "./ResponseCopy.svelte";
   import type { Entry, ThreadItem } from "./protocol";
   import { errorText } from "./transport";
@@ -85,6 +92,7 @@
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let jumping = false;
   let jumpGuardTimer: ReturnType<typeof setTimeout> | undefined;
+  let jumpSettleFrame: number | undefined;
   let inlineOpen = $state<Record<string, { item?: ThreadItem; loading?: boolean; error?: string }>>(
     {},
   );
@@ -278,6 +286,23 @@
   });
   const rows = $derived(filtered.rows);
   const lastRow = $derived(rows.at(-1));
+  const landmarkEntries = $derived(
+    transcript &&
+      "allTranscriptEntries" in transcript &&
+      transcript.allTranscriptEntries.length >= entries.length
+      ? transcript.allTranscriptEntries
+      : entries,
+  );
+  const landmarks = $derived(
+    extractLandmarks(
+      landmarkEntries.map((entry) => ({ id: rowIdentity(entry), entry: structuralEntry(entry) })),
+      { lazySnippets: true },
+    ),
+  );
+  const landmarkEntriesById = $derived(
+    new Map(landmarkEntries.map((entry) => [rowIdentity(entry), entry])),
+  );
+  let activeLandmarkIndex = $state(0);
   // Latest rows are already visible at the bottom on initial open.
   const eager = $derived(new Set(rows.slice(-12).map((row) => row.id)));
   $effect(() => {
@@ -451,6 +476,10 @@
     pinned = false;
     jumping = true;
     clearTimeout(jumpGuardTimer);
+    if (jumpSettleFrame !== undefined) {
+      cancelAnimationFrame(jumpSettleFrame);
+      jumpSettleFrame = undefined;
+    }
     const computeTop = () => {
       const viewRect = viewport.getBoundingClientRect();
       const rowRect = row.getBoundingClientRect();
@@ -470,7 +499,6 @@
     }
     viewport.scrollTo({ top: targetTop, behavior: preferredScrollBehavior() });
     const settle = () => {
-      jumping = false;
       if (scroller === viewport && row.isConnected) {
         // Deferred rows expanding during smooth scroll can shift the target;
         // recenter once if it landed outside the visible band.
@@ -481,7 +509,11 @@
         }
         if (source) source.scroll = readingPosition(viewport);
       }
-      requestAnimationFrame(() => row.removeAttribute("data-anchor-layout"));
+      jumpSettleFrame = requestAnimationFrame(() => {
+        jumpSettleFrame = undefined;
+        jumping = false;
+        row.removeAttribute("data-anchor-layout");
+      });
     };
     const onScrollEnd = () => {
       clearTimeout(jumpGuardTimer);
@@ -569,7 +601,9 @@
     if (pinned) {
       cancelScrollMeasure();
       source.scroll = { top: viewport.scrollTop, pinned: true };
+      if (landmarks.length) activeLandmarkIndex = landmarks.length - 1;
     } else if (scrollMeasureFrame === undefined) {
+      if (!jumping) syncActiveLandmark(viewport);
       source.scroll = readingPosition(viewport);
       scrollMeasureDirty = false;
       scrollMeasureFrame = requestAnimationFrame(() => {
@@ -583,6 +617,7 @@
           !viewport.closest("[inert]")
         ) {
           source.scroll = readingPosition(viewport);
+          if (!jumping) syncActiveLandmark(viewport);
         }
       });
     } else {
@@ -678,9 +713,78 @@
     return () => observer.disconnect();
   });
 
-  function jumpToLatest() {
+  function syncActiveLandmark(viewport: HTMLElement) {
+    if (landmarks.length < 2) {
+      activeLandmarkIndex = 0;
+      return;
+    }
+    if (jumping) return;
+    if (pinned) {
+      activeLandmarkIndex = landmarks.length - 1;
+      return;
+    }
+    // Scrubber is hidden on narrow viewports (max-sm); skip DOM measurement there.
+    if (typeof window !== "undefined" && window.innerWidth < 640) return;
+    const viewRect = viewport.getBoundingClientRect();
+    const anchorOffset = viewport.scrollTop + viewport.clientHeight * 0.28;
+    activeLandmarkIndex = findActiveLandmarkIndexByProbe(
+      landmarks.length,
+      (index) => {
+        const landmark = landmarks[index];
+        const node = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
+        if (!node || !viewport.contains(node)) return undefined;
+        return viewport.scrollTop + node.getBoundingClientRect().top - viewRect.top;
+      },
+      anchorOffset,
+    );
+  }
+
+  function resolveLandmarkSnippet(landmark: ScrubberLandmark): string {
+    const entry = landmarkEntriesById.get(landmark.id);
+    if (!entry) return landmark.snippet;
+    return extractLandmarkSnippet(currentEntry(entry));
+  }
+
+  function selectLandmark(
+    landmark: ScrubberLandmark,
+    index: number,
+    options: { instant?: boolean },
+  ) {
+    activeLandmarkIndex = index;
+    if (options.instant) {
+      const viewport = scroller;
+      const node = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
+      if (viewport && node && viewport.contains(node)) {
+        pinned = false;
+        const viewRect = viewport.getBoundingClientRect();
+        const rowRect = node.getBoundingClientRect();
+        const targetTop = Math.max(0, viewport.scrollTop + rowRect.top - viewRect.top - 24);
+        viewport.scrollTop = targetTop;
+      }
+      return;
+    }
+    void jumpToEntry({ turnId: landmark.turnId, itemId: landmark.itemId, seq: landmark.seq });
+  }
+
+  $effect(() => {
+    const count = landmarks.length;
+    if (count === 0) {
+      activeLandmarkIndex = 0;
+    } else if (pinned) {
+      activeLandmarkIndex = count - 1;
+    } else if (activeLandmarkIndex >= count) {
+      activeLandmarkIndex = count - 1;
+    }
+  });
+
+  function jumpToLatest(options?: { instant?: boolean }) {
     pinned = true;
-    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: preferredScrollBehavior() });
+    if (!scroller) return;
+    if (options?.instant) {
+      scroller.scrollTop = scroller.scrollHeight;
+    } else {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: preferredScrollBehavior() });
+    }
   }
 </script>
 
@@ -902,7 +1006,10 @@
     >
       <div
         bind:this={contentEl}
-        class="mx-auto w-full max-w-column px-6 pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-4"
+        class={[
+          "mx-auto w-full max-w-column px-6 pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-4",
+          landmarks.length >= 2 && "pl-20 @min-[62rem]:pl-6 max-sm:pl-4",
+        ]}
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>
@@ -945,11 +1052,21 @@
   {#if onreference}
     <ReferenceSelection root={scroller} {onreference} />
   {/if}
+  {#if landmarks.length >= 2}
+    <TranscriptScrubber
+      {landmarks}
+      activeIndex={activeLandmarkIndex}
+      {pinned}
+      resolveSnippet={resolveLandmarkSnippet}
+      onselect={selectLandmark}
+      onlatest={jumpToLatest}
+    />
+  {/if}
   {#if !pinned}
     <button
       type="button"
       class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3.5 text-small font-medium text-ink shadow-float backdrop-blur-sm transition-colors hover:border-control hover:bg-raised max-sm:h-11"
-      onclick={jumpToLatest}
+      onclick={() => jumpToLatest()}
     >
       <Icon name="down" size={14} /> Latest
     </button>
