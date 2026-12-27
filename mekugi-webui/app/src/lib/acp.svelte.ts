@@ -16,6 +16,7 @@ import {
   type AcpQueueSteerResult,
   type AcpQueueTakeResult,
   type AcpQueuedMessage,
+  type AcpSessionCapabilities,
   type AcpSessionListResult,
   type AcpSessionNewResult,
   type AcpSessionProcess,
@@ -132,8 +133,86 @@ export interface AcpListedRow {
   agentKind: "agy" | "gemini" | "acp";
   sessionId: string;
   thread: Listed;
-  canClose: boolean;
   pinned?: boolean;
+}
+
+export class AcpThreadActions {
+  constructor(
+    readonly machine: Machine,
+    readonly agentId: string,
+    readonly threadId: string,
+    private readonly cwd?: string,
+    private readonly fixture?: {
+      sessionCapabilities?: AcpSessionCapabilities;
+      agentLabel?: string;
+      agentKind?: AcpListedRow["agentKind"];
+    },
+  ) {}
+
+  get workspace() {
+    return this.cwd ?? this.agentInfo?.defaultCwd;
+  }
+
+  get stateId() {
+    return acpThreadStateId(this.agentId, this.threadId);
+  }
+
+  get machineState(): AcpMachineState | undefined {
+    if (this.fixture) return undefined;
+    return acp.machines.get(this.machine.id);
+  }
+
+  get agentInfo() {
+    return this.machineState?.agents.find((a) => a.id === this.agentId);
+  }
+
+  get sessionCapabilities() {
+    return (
+      this.fixture?.sessionCapabilities ?? this.agentInfo?.agentCapabilities?.sessionCapabilities
+    );
+  }
+
+  get localRename() {
+    return this.agentKind !== "gemini" && !this.sessionCapabilities?.setTitle;
+  }
+
+  get canRename() {
+    return this.localRename || !!this.sessionCapabilities?.setTitle;
+  }
+
+  async rename(title: string) {
+    const state = this.machineState;
+    if (!state) return "Machine disconnected.";
+    if (this.localRename) return hub.renameAcpThread(this.machine.id, this.stateId, title);
+    return state.renameSession(this.agentId, this.threadId, title);
+  }
+
+  get canFork() {
+    return this.agentKind !== "gemini" && !!this.sessionCapabilities?.fork;
+  }
+
+  async fork() {
+    if (!this.canFork) return { error: "This agent does not support forking." };
+    const state = this.machineState;
+    if (!state) return { error: "Machine disconnected." };
+    return state.forkSession(this.agentId, this.threadId, this.workspace);
+  }
+
+  get canClose() {
+    return !!this.sessionCapabilities?.close;
+  }
+
+  get agentLabel(): string {
+    return this.fixture?.agentLabel ?? this.agentInfo?.label ?? "Antigravity";
+  }
+
+  get agentKind(): "agy" | "gemini" | "acp" {
+    return this.fixture?.agentKind ?? this.agentInfo?.kind ?? "agy";
+  }
+}
+
+export function listedActions(row: AcpListedRow) {
+  return new AcpThreadActions(row.owner, row.agentId, row.sessionId, row.thread.workspace);
 }
 
 export interface AcpFigureState {
@@ -707,7 +786,6 @@ export class AcpMachineState {
       agentLabel: agent.label,
       agentKind: agent.kind,
       sessionId: summary.sessionId,
-      canClose: !!agent.agentCapabilities?.sessionCapabilities?.close,
       pinned: summary.pinned || undefined,
       thread: {
         id: stateId,
@@ -1617,14 +1695,49 @@ export class AcpMachineState {
     }
   }
 
+  localTitle(agentId: string, alias: string | undefined) {
+    if (!alias) return;
+    const agent = this.agent(agentId);
+    if (agent && agent.kind !== "gemini" && !agent.agentCapabilities?.sessionCapabilities?.setTitle)
+      return alias;
+  }
+
+  async forkSession(
+    agentId: string,
+    sessionId: string,
+    cwd?: string,
+  ): Promise<{ id: string } | { error: string }> {
+    try {
+      const branch = await this.#connector.request<AcpSessionNewResult>("session/fork", {
+        agentId,
+        sessionId,
+        cwd,
+        mcpServers: [],
+      });
+      if (!branch?.sessionId || branch.sessionId === sessionId)
+        return { error: "The agent did not return a new thread." };
+      this.upsertListing(agentId, branch.sessionId, { cwd, updatedAt: Date.now() });
+      return { id: branch.sessionId };
+    } catch (error) {
+      return { error: errorText(error, true) };
+    }
+  }
+
   async renameSession(
     agentId: string,
     sessionId: string,
     title: string,
   ): Promise<string | undefined> {
     try {
-      // The adapter publishes the confirmed title through session_info_update.
-      await this.#connector.request("session/set_title", { agentId, sessionId, title });
+      const result = await this.#connector.request<{ title?: string }>("session/set_title", {
+        agentId,
+        sessionId,
+        title,
+      });
+      // List-only clients are not subscribed to session_info_update.
+      const key = this.#rowKey(agentId, sessionId);
+      if (this.rows.some((row) => row.key === key))
+        this.upsertListing(agentId, sessionId, { title: result?.title ?? title });
     } catch (error) {
       return errorText(error, true);
     }
@@ -1638,7 +1751,8 @@ export class AcpMachineState {
       const rowKey = this.#rowKey(agentId, sessionId);
       this.rows = this.rows.filter((r) => r.key !== rowKey);
       const stateId = acpThreadStateId(agentId, sessionId);
-      void hub.forgetThreadState(this.machine.id, stateId);
+      if (this.agent(agentId)?.kind === "gemini")
+        void hub.forgetThreadState(this.machine.id, stateId);
       if (
         view.machine === this.machine.id &&
         view.acpAgent === agentId &&
@@ -1766,7 +1880,10 @@ class AcpStore {
       const state = this.machines.get(machine.id);
       if (!state?.rows.length) continue;
       for (const row of state.rows) {
-        if (!hub.isArchived(machine.id, row.stateId)) out.push(row);
+        const card = hub.threadState(machine.id, row.stateId);
+        if (card?.archived) continue;
+        const title = state.localTitle(row.agentId, card?.alias);
+        out.push(title ? { ...row, thread: { ...row.thread, title } } : row);
       }
     }
     return out;

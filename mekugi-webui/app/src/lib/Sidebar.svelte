@@ -7,7 +7,7 @@
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import SquarePen from "@lucide/svelte/icons/square-pen";
   import { SvelteSet } from "svelte/reactivity";
-  import { acp, type AcpListedRow } from "./acp.svelte";
+  import { acp, listedActions, type AcpListedRow } from "./acp.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import type { Listed } from "./protocol";
   import { projectLabels, threadName, workspaceGroups } from "./listings";
@@ -21,8 +21,8 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
 
   import Button from "./ui/Button.svelte";
-  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import * as DropdownMenu from "./ui/dropdown-menu";
+  import ThreadActions from "./ThreadActions.svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -179,7 +179,6 @@
   );
   const expandedWorkspaces = new SvelteSet<string>();
   let actionError = $state<string>();
-  let pendingDelete = $state<DeleteTarget>();
   function toggleWorkspace(path: string) {
     if (expandedWorkspaces.has(path)) {
       expandedWorkspaces.delete(path);
@@ -360,29 +359,22 @@
                   else hub.focusThread(owner.id, thread.id, thread);
                   onnavigate();
                 }}
-                onpin={() => void hub.togglePin(owner.id, stateId, acpRow?.pinned)}
-                onarchive={async () => {
-                  actionError = undefined;
-                  actionError = acpRow
-                    ? await hub.archiveAcpThread(owner.id, stateId)
-                    : await hub.archiveThread(owner, thread.id);
-                }}
-                ondelete={acpRow && !acpRow.canClose
-                  ? undefined
-                  : () => {
-                      actionError = undefined;
-                      pendingDelete = {
-                        owner,
-                        threadId: acpRow?.sessionId ?? thread.id,
-                        agentId: acpRow?.agentId,
-                        title: threadName(thread),
-                      };
-                    }}
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
                 {current}
                 {href}
-              />
+              >
+                {#snippet actions()}<ThreadActions
+                    machine={owner}
+                    id={thread.id}
+                    title={threadName(thread)}
+                    agent={acpRow ? listedActions(acpRow) : undefined}
+                    remotePinned={acpRow?.pinned}
+                    available={!!href}
+                    onfork={onnavigate}
+                    onerror={(error) => (actionError = error)}
+                  />{/snippet}
+              </ThreadCard>
             </li>
           {/each}
         </ul>
@@ -546,10 +538,6 @@
       {appearance.storageError}
     </p>{/if}
 </nav>
-
-{#if pendingDelete}
-  <DeleteThread target={pendingDelete} onclose={() => (pendingDelete = undefined)} />
-{/if}
 
 <style>
   .navigation-crown {

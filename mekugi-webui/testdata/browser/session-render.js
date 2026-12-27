@@ -617,14 +617,6 @@ async (page) => {
       await disclosure.click();
       await features.waitFor();
       if (closed === await caret()) throw new Error("Features marker did not rotate");
-      for (const name of ["Rename", "Fork", "Archive"]) {
-        const action = panel.getByRole("button", { name, exact: true });
-        if (!await action.evaluate((button) => {
-          const style = getComputedStyle(button);
-          return style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-            style.backgroundColor !== getComputedStyle(button.closest('[role="dialog"]')).backgroundColor;
-        })) throw new Error(name + " lacks a visible button surface");
-      }
       const featureTable = await features.ariaSnapshot();
       const layout = await features.evaluate(async (table) => {
         await document.fonts.ready;
@@ -640,10 +632,7 @@ async (page) => {
         const cellsFit = cells.every((cell) => cell.scrollWidth <= cell.clientWidth);
         popover.scrollTop = popover.scrollHeight;
         const tail = popover.getBoundingClientRect().bottom;
-        const canReachTail = popover.scrollTop > 0 &&
-          Array.from(popover.querySelectorAll("button")).some((button) =>
-            button.textContent.trim() === "Archive" &&
-              button.getBoundingClientRect().bottom <= tail);
+        const canReachTail = table.getBoundingClientRect().bottom <= tail + 1;
         popover.scrollTop = 0;
         return {
           contained,
@@ -667,7 +656,7 @@ async (page) => {
         "long paths stay inside the popover": pathsFit,
         "popover and Features table contained": layout.contained,
         "Features labels and counts fit their cells": layout.cellsFit,
-        "popover scrolls to its footer": layout.canReachTail,
+        "last Features row is reachable": layout.canReachTail,
       })) {
         if (!passed) throw new Error(`${label}: ${check}`);
       }
@@ -681,12 +670,20 @@ async (page) => {
         `  Transcript: ${transcript.proseWidth}px, ${transcript.proseLines} prose lines; code scrolls locally\n` +
         `  Prompts: ${rhythm.promptGap}px apart; progress to inspection: ${rhythm.readGap}px\n` +
         `  Activity offsets (thought, wrapped command, group, failure): ${offsets.join(" / ")}px\n` +
-        `  Popover: ${layout.panelWidth}px; long paths elided; footer reachable\n` +
+        `  Popover: ${layout.panelWidth}px; long paths elided; last row reachable\n` +
         `  Features columns: ${layout.columns.join(" / ")}px\n` +
         `  Popover background / ink: ${layout.background} / ${layout.ink}\n`,
       );
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "hidden" });
+
+      const actions = page.getByRole("button", { name: "Thread actions", exact: true });
+      await actions.click();
+      const menu = page.getByRole("menu", { name: "Thread actions" });
+      await menu.getByRole("menuitem", { name: "Delete" }).waitFor();
+      cases.push((await menu.ariaSnapshot()).replace(/^/gm, "  ") + "\n");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
 
       const details = page.locator("#activity-details");
       await answer.getByRole("button", { name: "Details", exact: true }).press("Enter");

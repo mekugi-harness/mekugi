@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import ThreadActions from "./ThreadActions.svelte";
+  import * as DropdownMenu from "./ui/dropdown-menu";
   import { shortcuts } from "./shortcuts.svelte";
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
@@ -7,7 +10,6 @@
   import AgyMark from "./AgyMark.svelte";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
-  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
@@ -37,10 +39,8 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
-  import Field from "./ui/Field.svelte";
   import SessionTitle from "./SessionTitle.svelte";
-  import { input as inputStyle } from "./ui/styles";
-  import { open, selectAcp, show, view } from "./view.svelte";
+  import { selectAcp, show, view } from "./view.svelte";
 
   let {
     machine,
@@ -75,15 +75,8 @@
   let selectedLink = $state<DetailLink>();
   let focusChangePath = $state<string>();
   let hiddenHooks = $state(0);
-  let pendingDelete = $state<DeleteTarget>();
-  let renameOpen = $state(false);
   let contextOpen = $state(false);
-  let renameValue = $state("");
-  let savingName = $state(false);
-  let suggestingTitle = $state(false);
-  let renameError = $state<string | undefined>();
   let forkError = $state<string>();
-  let forking = $state(false);
   let wall = $state(Date.now());
   // Measure before the dock consumes space so toggling it cannot change its own breakpoint.
   let paneWidth = $state(0);
@@ -237,14 +230,8 @@
       inspectorOpener = undefined;
       selectedEntry = undefined;
       selectedLink = undefined;
-      pendingDelete = undefined;
-      renameOpen = false;
       contextOpen = false;
-      suggestingTitle = false;
-      renameError = undefined;
-      savingName = false;
       forkError = undefined;
-      forking = false;
     });
     return () => {
       hub.clearThreadFocus(owner.id, main);
@@ -295,7 +282,7 @@
     }
   });
 
-  const session = $derived(acpStream ? acpStream.session : stream.session);
+  const session = $derived(acpAgent ? acpStream?.session : stream.session);
   const sessionTitle = $derived(
     acpStream
       ? acpStream.session.title ||
@@ -610,11 +597,13 @@
   }
 
   const currentSession = $derived(!!session && session.thread === displayed);
+  const pinId = $derived(acpStream?.stateId ?? displayed);
+  const remotePinned = $derived(
+    acpStream?.machineState?.rows.find((row) => row.stateId === pinId)?.pinned,
+  );
+  const canAct = $derived(currentSession && activeStream.connection === "open");
   const canArchive = $derived(
-    currentSession &&
-      !!composer &&
-      activeStream.connection === "open" &&
-      (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
+    canAct && !!composer && (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
   );
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
@@ -645,20 +634,6 @@
         if (selectedEntry || selectedLink) showInspector("details");
       } else showInspector("agents");
     }
-  }
-
-  async function forkThread() {
-    if (forking) return;
-    const source = id;
-    const owner = machine;
-    forking = true;
-    forkError = undefined;
-    const res = await semantic.fork();
-    if (source !== view.session || owner.id !== view.machine || source !== id || owner !== machine)
-      return;
-    forking = false;
-    if ("id" in res) open(res.id);
-    else forkError = res.error;
   }
 
   async function openOneOff(draft: Omit<InitialInput, "started" | "onstarted">) {
@@ -771,35 +746,6 @@
     if (next < 0) return;
     event.preventDefault();
     tabs[next]?.focus();
-  }
-
-  async function saveRename() {
-    const trimmed = renameValue.trim();
-    if (!trimmed || savingName) return;
-    savingName = true;
-    renameError = undefined;
-    const err = acpStream ? await acpStream.rename(trimmed) : await semantic.rename(trimmed);
-    savingName = false;
-    if (err) {
-      renameError = err;
-      return;
-    }
-    renameOpen = false;
-  }
-
-  async function requestSuggestedTitle() {
-    if (suggestingTitle || savingName) return;
-    suggestingTitle = true;
-    renameError = undefined;
-    const result = await semantic.suggestTitle();
-    suggestingTitle = false;
-    if (result.error) {
-      renameError = result.error;
-      return;
-    }
-    if (result.title) {
-      renameValue = result.title;
-    }
   }
 </script>
 
@@ -915,65 +861,31 @@
                 <SessionFeatures {machine} thread={session.thread} />
               {/if}
             </SessionInfo>
-            <div
-              class="flex flex-wrap items-center justify-between gap-2 border-t border-rule px-4 py-2.5"
-            >
-              <div class="flex items-center gap-1.5">
-                {#if !acpStream || acpStream.canRename}
-                  <Button
-                    size="sm"
-                    disabled={!currentSession || activeStream.connection !== "open"}
-                    onclick={() => {
-                      close();
-                      renameValue = title;
-                      renameError = undefined;
-                      renameOpen = true;
-                    }}
-                  >
-                    Rename
-                  </Button>{/if}
-                {#if !acpStream}<Button
-                    size="sm"
-                    disabled={forking}
-                    onclick={() => void forkThread()}
-                  >
-                    {forking ? "Forking…" : "Fork"}
-                  </Button>{/if}
-              </div>
-              <div class="flex items-center gap-1.5">
-                {#if !showingSide && (!acpStream || acpStream.canClose)}
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={!currentSession || activeStream.connection !== "open"}
-                    onclick={() => {
-                      close();
-                      pendingDelete = {
-                        owner: machine,
-                        threadId: displayed,
-                        agentId: acpStream?.agentId,
-                        title,
-                      };
-                    }}>Delete</Button
-                  >
-                {/if}
-                <Button
-                  size="sm"
-                  variant="danger"
-                  title={"Archive (" + shortcuts.label("Archive thread") + ")"}
-                  disabled={!canArchive}
-                  onclick={() => {
-                    close();
-                    composer?.openArchive();
-                  }}
-                >
-                  Archive
-                </Button>
-              </div>
-            </div>
-            {#if forkError}<Alert class="mx-4 mb-3">{forkError}</Alert>{/if}
           {/snippet}
         </SessionTitle>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            {#snippet child({ props })}
+              <Button variant="quiet" shape="icon" label="Thread actions" {...props}>
+                <Ellipsis size={16} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
+            {/snippet}
+          </DropdownMenu.Trigger>
+          {#key machine.id + ":" + pinId}
+            <ThreadActions
+              {machine}
+              id={displayed}
+              {title}
+              agent={acpStream}
+              {remotePinned}
+              side={showingSide}
+              onerror={(error) => (forkError = error)}
+              disabled={!canAct}
+              archiveDisabled={!canArchive}
+              onarchive={() => composer?.openArchive()}
+            />
+          {/key}
+        </DropdownMenu.Root>
       {:else}
         <h1 class="min-w-0 truncate text-base font-semibold max-sm:sr-only" {title}>{title}</h1>
       {/if}
@@ -984,6 +896,8 @@
       {/if}
     </div>
   </header>
+
+  {#if forkError}<Alert class="mx-4 mt-3">{forkError}</Alert>{/if}
 
   {#if oneOff}
     {@const conversationTab =
@@ -1388,45 +1302,5 @@
 {#if contextOpen && ContextBreakdownModal}
   <Dialog wide title="Context usage" onclose={() => (contextOpen = false)}>
     <ContextBreakdownModal {machine} thread={displayed} onclose={() => (contextOpen = false)} />
-  </Dialog>
-{/if}
-
-{#if pendingDelete}<DeleteThread
-    target={pendingDelete}
-    onclose={() => (pendingDelete = undefined)}
-  />{/if}
-{#if renameOpen}
-  <Dialog title="Rename thread on {machine.label}" onclose={() => (renameOpen = false)}>
-    <form
-      onsubmit={(event) => {
-        event.preventDefault();
-        void saveRename();
-      }}
-    >
-      <Field label="Thread name">
-        <input class={inputStyle} bind:value={renameValue} required autocomplete="off" />
-      </Field>
-      {#if renameError}<Alert class="mt-2">{renameError}</Alert>{/if}
-      <div class="mt-4 flex items-center justify-between gap-2">
-        {#if !acpStream}<Button
-            variant="quiet"
-            icon="thought"
-            disabled={savingName || suggestingTitle}
-            onclick={() => void requestSuggestedTitle()}
-          >
-            {suggestingTitle ? "Suggesting…" : "Suggest title"}
-          </Button>{/if}
-        <div class="flex justify-end gap-2">
-          <Button variant="quiet" onclick={() => (renameOpen = false)}>Cancel</Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={savingName || suggestingTitle || !renameValue.trim()}
-          >
-            {savingName ? "Saving…" : "Save"}
-          </Button>
-        </div>
-      </div>
-    </form>
   </Dialog>
 {/if}

@@ -11,7 +11,8 @@ across coordinated updates while preserving those requirements.
   `/api/machines` (`GET`, `PUT /api/machines/{id}`, `DELETE /api/machines/{id}`,
   `Cache-Control: no-store`). It never proxies machine APIs or runs sessions. Index and manifest
   revalidate; hashed assets cache indefinitely.
-- **Thread cards** store pins and read status in private
+- **Thread cards** store pins, read status, ACP archive flags and
+  names for ACP agents without native rename in private
   `thread-state.json` beside the machines file. `GET /api/threads/state`
   lists saved states. `PUT /api/threads/state/{machineId}/{threadId}`
   merges supplied fields and returns the saved state. Reads store the

@@ -230,8 +230,7 @@ export const GeminiReopenedDevboxAndFigure: Story = {
     fixture: {
       agentKind: "gemini",
       agentLabel: "Gemini",
-      canClose: true,
-      canRename: true,
+      sessionCapabilities: { close: {}, setTitle: {} },
       title: "Bridge latency",
       cwd: "/home/yusing/projects/mekugi",
       activeTurn: false,
@@ -303,11 +302,36 @@ export const GeminiReopenedDevboxAndFigure: Story = {
 
 export const GeminiActions: Story = {
   tags: ["webui-only"],
-  args: { ...GeminiReopenedDevboxAndFigure.args, details: true },
+  args: { ...GeminiReopenedDevboxAndFigure.args, actions: true },
   async play() {
     const body = within(document.body);
-    for (const name of ["Rename", "Archive", "Delete"])
-      await expect(await body.findByRole("button", { name })).toBeEnabled();
+    for (const name of ["Pin", "Rename", "Archive", "Delete"])
+      await expect(await body.findByRole("menuitem", { name })).not.toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    await expect(body.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+  },
+};
+
+export const AgyActions: Story = {
+  tags: ["webui-only"],
+  args: {
+    actions: true,
+    fixture: {
+      ...IdleWithCodeModeAndFigure.args!.fixture!,
+      sessionCapabilities: { close: {}, fork: {} },
+    },
+  },
+  async play({ userEvent }) {
+    const body = within(document.body);
+    for (const name of ["Pin", "Rename", "Fork", "Archive", "Close"])
+      await expect(await body.findByRole("menuitem", { name })).not.toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    await userEvent.click(body.getByRole("menuitem", { name: "Close" }));
+    await expect(await body.findByRole("dialog", { name: "Close this thread?" })).toBeVisible();
   },
 };
 

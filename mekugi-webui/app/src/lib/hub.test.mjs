@@ -74,6 +74,7 @@ globalThis.fetch = async (url, init = {}) => {
       const merged = { ...prev, ...patch, machineId, threadId };
       if (
         !merged.archived &&
+        !merged.alias &&
         !merged.pinned &&
         !merged.readAt &&
         !merged.stateKey &&
@@ -101,7 +102,7 @@ globalThis.history = { pushState: (_state, _title, url) => (location.hash = url)
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select, selectAcp } = await import("./view.svelte.ts");
-const { acp, AcpMachineState } = await import("./acp.svelte.ts");
+const { acp, AcpMachineState, listedActions } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
 const { AcpStreamAdapter } = await import("./acp-stream.svelte.ts");
 const { Connector, TransportError } = await import("./transport.ts");
@@ -1492,6 +1493,59 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   checkPin(false);
 });
 
+test("AGY uses a saved WebUI name and forks the original session in its workspace", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "agy-host");
+  const state = new AcpMachineState(machine);
+  acp.machines.set(machine.id, state);
+  t.after(() => {
+    state.close();
+    acp.machines.delete(machine.id);
+  });
+  state.connection = "open";
+  state.agents = [
+    {
+      id: "custom-agy",
+      kind: "agy",
+      ready: true,
+      label: "Antigravity",
+      agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
+    },
+  ];
+  const stream = new AcpStreamAdapter(machine, "custom-agy", "source");
+  let branch = "source";
+  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+    if (method === "session/list")
+      return { sessions: [{ sessionId: "source", title: "Original", cwd: "/work" }] };
+    if (method === "bridge/session/snapshot")
+      return { attached: true, items: [], title: "Original" };
+    if (method === "session/close") return {};
+    assert.equal(method, "session/fork");
+    assert.deepEqual(params, {
+      agentId: "custom-agy",
+      sessionId: "source",
+      cwd: "/work",
+      mcpServers: [],
+    });
+    return { sessionId: branch };
+  });
+  await state.refreshSessions(true);
+  await state.attachSession("custom-agy", "source");
+  assert.equal(await stream.rename("My review"), undefined);
+  await state.refreshSessions(true);
+  assert.equal(acp.listedRows([machine])[0].thread.title, "My review");
+  blockedWrite = true;
+  assert.ok(await stream.rename("Not saved"));
+  blockedWrite = false;
+  assert.equal(stream.session.title, "My review");
+  assert.ok((await stream.fork()).error);
+  assert.equal(state.rows.length, 1);
+  branch = "child";
+  assert.deepEqual(await stream.fork(), { id: "child" });
+  assert.equal(state.rows.find((row) => row.sessionId === "child").thread.workspace, "/work");
+  assert.equal(await state.closeSession("custom-agy", "source"), undefined);
+  assert.equal((await restore()).threadState(machine.id, stream.stateId)?.alias, "My review");
+});
+
 test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "title-host");
   const state = new AcpMachineState(machine);
@@ -1515,17 +1569,20 @@ test("Gemini renames reach the adapter and only archive state is saved locally",
       label: "Gemini",
       kind: "gemini",
       ready: true,
-      agentCapabilities: { sessionCapabilities: { setTitle: {} } },
+      agentCapabilities: { sessionCapabilities: { setTitle: {}, fork: {} } },
     },
   ];
   const stream = new AcpStreamAdapter(machine, "gemini", "chat");
   assert.equal(stream.canRename, true);
+  assert.equal(stream.canFork, false);
+  assert.ok((await stream.fork()).error);
   let title = "Original";
   t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
     if (method === "session/list") return { sessions: [{ sessionId: "chat", title }] };
     if (method === "bridge/session/snapshot") return { attached: true, items: [], title };
     if (method !== "session/set_title" || params.title === "Rejected")
       throw new TransportError("Gemini refused the rename", "refused");
+    if (params.title === "From list") return { title: "Confirmed list title" };
     assert.deepEqual(params, { agentId: "gemini", sessionId: "chat", title: "New name" });
     title = params.title;
     notify({
@@ -1541,6 +1598,8 @@ test("Gemini renames reach the adapter and only archive state is saved locally",
   await state.refreshSessions(true);
   const id = state.rows[0].stateId;
   const rows = () => acp.listedRows([machine]);
+  assert.equal(await listedActions(rows()[0]).rename("From list"), undefined);
+  assert.equal(rows()[0].thread.title, "Confirmed list title");
   await state.attachSession("gemini", "chat");
   assert.equal(stream.session.title, "Original");
   assert.equal(await stream.rename("New name"), undefined);
@@ -1722,7 +1781,6 @@ test("archiving or deleting the active thread keeps the sidebar thread view open
       agentKind: "agy",
       agentLabel: "Antigravity",
       sessionId: "s1",
-      canClose: true,
       thread: { id: "s1", title: "ACP thread", status: {}, updated: 300 },
     },
   ];

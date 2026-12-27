@@ -186,8 +186,12 @@ func TestThreadStatePartialPatchPreservesUnmentionedFields(t *testing.T) {
 		return got
 	}
 
-	got := putRaw("{\"pinned\":true}")
-	if !got.Pinned {
+	got := putRaw(`{"alias":"Branch title"}`)
+	if got.Alias != "Branch title" {
+		t.Fatalf("alias not saved: %+v", got)
+	}
+	got = putRaw("{\"pinned\":true}")
+	if !got.Pinned || got.Alias != "Branch title" {
 		t.Fatalf("expected pinned=true, got %+v", got)
 	}
 	got = putRaw("{\"readAt\":2000,\"stateKey\":\"idle\",\"unread\":false}")

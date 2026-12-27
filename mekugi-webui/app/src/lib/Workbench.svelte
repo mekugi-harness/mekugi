@@ -1,12 +1,10 @@
 <script lang="ts">
-  import Archive from "@lucide/svelte/icons/archive";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Pin from "@lucide/svelte/icons/pin";
-  import PinOff from "@lucide/svelte/icons/pin-off";
-  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import ThreadActions from "./ThreadActions.svelte";
   import AgyMark from "./AgyMark.svelte";
   import AutoPage from "./AutoPage.svelte";
-  import { acp, type AcpListedRow } from "./acp.svelte";
+  import { acp, listedActions, type AcpListedRow } from "./acp.svelte";
   import { basename, date, statusText } from "./format";
   import { hub, type Machine } from "./hub.svelte";
   import { activity, activityCounts, matchesWorkspace, threadName } from "./listings";
@@ -16,7 +14,6 @@
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
-  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import Dot from "./ui/Dot.svelte";
   import * as DropdownMenu from "./ui/dropdown-menu";
   import Icon from "./ui/Icon.svelte";
@@ -40,7 +37,6 @@
   let query = $state("");
   let filter = $state<"all" | "attention" | "working">("all");
   let actionError = $state<string>();
-  let pendingDelete = $state<DeleteTarget>();
   const label = $derived(machine?.label ?? "All machines");
   const targets = $derived(machine ? [machine] : hub.machines);
   const refreshing = $derived(targets.some((target) => target.refreshing));
@@ -387,8 +383,6 @@
             : owner.connection === "open"
               ? hub.threadLink(row)
               : undefined}
-          {@const canArchive = !!href}
-          {@const canDelete = (!acpRow || acpRow.canClose) && !!href}
           <li class="group flex items-center gap-1 rounded-card has-[a[href]]:hover:bg-raised">
             <a
               class="{columns} min-h-12 min-w-0 flex-1 rounded-card px-3 py-2.5 no-underline max-sm:px-1"
@@ -490,59 +484,15 @@
                     </button>
                   {/snippet}
                 </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} class="w-40">
-                  <DropdownMenu.Item
-                    class="gap-2"
-                    onSelect={() => {
-                      actionError = undefined;
-                      void hub.togglePin(owner.id, stateId, acpRow?.pinned);
-                    }}
-                  >
-                    {#if pinned}
-                      <PinOff size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                      <span>Unpin</span>
-                    {:else}
-                      <Pin size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                      <span>Pin</span>
-                    {/if}
-                  </DropdownMenu.Item>
-                  {#if canArchive}
-                    <DropdownMenu.Item
-                      class="gap-2"
-                      onSelect={() => {
-                        actionError = undefined;
-                        void (
-                          acpRow
-                            ? hub.archiveAcpThread(owner.id, stateId)
-                            : hub.archiveThread(owner, thread.id)
-                        ).then((error) => {
-                          if (error) actionError = error;
-                        });
-                      }}
-                    >
-                      <Archive size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                      <span>Archive</span>
-                    </DropdownMenu.Item>
-                  {/if}
-                  {#if canDelete}
-                    <DropdownMenu.Separator />
-                    <DropdownMenu.Item
-                      class="gap-2 text-negative data-[highlighted]:text-negative"
-                      onSelect={() => {
-                        actionError = undefined;
-                        pendingDelete = {
-                          owner,
-                          threadId: acpRow?.sessionId ?? thread.id,
-                          agentId: acpRow?.agentId,
-                          title: threadName(thread),
-                        };
-                      }}
-                    >
-                      <Trash2 size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                      <span>Delete</span>
-                    </DropdownMenu.Item>
-                  {/if}
-                </DropdownMenu.Content>
+                <ThreadActions
+                  machine={owner}
+                  id={thread.id}
+                  title={name}
+                  agent={acpRow ? listedActions(acpRow) : undefined}
+                  remotePinned={acpRow?.pinned}
+                  available={!!href}
+                  onerror={(error) => (actionError = error)}
+                />
               </DropdownMenu.Root>
             </div>
           </li>
@@ -577,7 +527,3 @@
     {/if}
   </div>
 </main>
-
-{#if pendingDelete}
-  <DeleteThread target={pendingDelete} onclose={() => (pendingDelete = undefined)} />
-{/if}

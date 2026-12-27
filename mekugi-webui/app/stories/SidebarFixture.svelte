@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Sidebar from "../src/lib/Sidebar.svelte";
   import type { SidebarUsageState } from "../src/lib/usage";
   import { provideSettings } from "../src/lib/Settings.svelte";
@@ -8,6 +9,7 @@
   import { view } from "../src/lib/view.svelte";
 
   let {
+    actions = false,
     machine,
     extraMachines = [],
     threads,
@@ -20,6 +22,7 @@
     usage,
     geminiThreads = [],
   }: {
+    actions?: boolean;
     machine: string;
     extraMachines?: string[];
     threads: Listed[];
@@ -32,6 +35,14 @@
     usage?: SidebarUsageState;
     geminiThreads?: Listed[];
   } = $props();
+
+  let container: HTMLDivElement;
+  onMount(() => {
+    if (actions)
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Thread actions for "]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
 
   const noop = () => {};
   provideSettings(noop);
@@ -61,7 +72,15 @@
     if (geminiThreads.length > 0 && status !== "unconfigured") {
       const acpState = new AcpMachineState(target);
       acpState.connection = "open";
-      acpState.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+      acpState.agents = [
+        {
+          id: "gemini",
+          label: "Gemini",
+          kind: "gemini",
+          ready: true,
+          agentCapabilities: { sessionCapabilities: { close: {}, setTitle: {} } },
+        },
+      ];
       acpState.rows = geminiThreads.map((t) => ({
         key: `${target.id}\0gemini\0${t.id}`,
         stateId: acpThreadStateId("gemini", t.id),
@@ -71,7 +90,6 @@
         agentKind: "gemini",
         sessionId: t.id,
         thread: t,
-        canClose: true,
       }));
       acp.machines.set(target.id, acpState);
     }
@@ -97,6 +115,6 @@
   });
 </script>
 
-<div style="width: min(17rem, 100%); height: 100dvh;">
+<div bind:this={container} style="width: min(17rem, 100%); height: 100dvh;">
   <Sidebar onhide={noop} onmachines={noop} onswitcher={noop} onnavigate={noop} {usage} />
 </div>

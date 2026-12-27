@@ -21,6 +21,16 @@ async (page) => {
         if (id === undefined) return;
         const thread = threads.find((t) => t.id === params?.threadId);
         if (method === "initialize") return send({ id, result: { userAgent: "Cards fixture" } });
+        if (method === "thread/name/set") {
+          thread.name = params.name;
+          notify("thread/name/updated", { threadId: thread.id, threadName: params.name });
+          return send({ id, result: {} });
+        }
+        if (method === "thread/fork") {
+          const branch = { ...thread, id: thread.id + "-fork", name: thread.name + " fork" };
+          threads.push(branch);
+          return send({ id, result: { thread: branch } });
+        }
         if (method === "thread/resume")
           return send({ id, result: { thread, model: "fixture", initialTurnsPage: { data: [] } } });
         if (method === "thread/archive" || method === "thread/delete") {
@@ -153,12 +163,38 @@ async (page) => {
   await second.getByRole("link").click();
   await page.locator("#composer-text").waitFor();
   const current = page.url();
-  await page.getByRole("button", {name:"Session details", exact:true}).click();
-  const details = page.getByRole("dialog", {name:"Session details"});
-  await details.getByRole("button", {name:"Delete", exact:true}).waitFor();
+  const trigger = page.getByRole("button", {name:"Thread actions", exact:true});
+  await trigger.click();
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+  await page.locator(".navigation-thread[data-pinned]").filter({ hasText: "Second" }).waitFor();
+  await action("Second", "Unpin");
+  await action("First", "Rename");
+  const rowName = page.getByRole("textbox", { name: "Thread name" });
+  if (await rowName.inputValue() !== "First") throw Error("Inactive row used active title");
+  await rowName.fill("Edited first");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await card(page, "Edited first").waitFor();
+  if (page.url() !== current) throw Error("Rename changed the active transcript");
+  await action("Edited first", "Rename");
+  await rowName.fill("First");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await card(page, "First").waitFor();
+  await trigger.press("Enter");
+  const menu = page.getByRole("menu", {name:"Thread actions"});
+  await menu.getByRole("menuitem", {name:"Rename"}).click();
+  const name = page.getByRole("textbox", {name:"Thread name"});
+  await name.waitFor();
+  if (await name.inputValue() !== "Second") throw Error("Wrong rename target");
   await page.keyboard.press("Escape");
-  await details.waitFor({state:"hidden"});
+  await name.waitFor({state:"hidden"});
+  await page.waitForFunction(() => document.activeElement?.ariaLabel === "Thread actions");
+  await trigger.click();
+  await menu.getByRole("menuitem", {name:"Delete"}).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   const archive = page.getByRole("dialog", { name: "Archive thread?" });
+  await trigger.click();
+  await menu.getByRole("menuitem", {name:"Archive"}).click();
+  await archive.getByRole("button", { name: "Cancel" }).click();
   await page.keyboard.press("Control+Shift+e");
   await archive.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -176,7 +212,13 @@ async (page) => {
   if (await archive.count()) throw Error("Old shortcut still active");
   await page.keyboard.press("Control+Shift+j");
   await archive.getByRole("button", { name: "Cancel" }).click();
-  await action("Second", "Archive");
+  const archiveItem = menu.getByRole("menuitem", { name: "Archive", exact: true });
+  await trigger.click();
+  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await page.keyboard.press("Escape");
+  await second.getByRole("button").click();
+  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await page.keyboard.press("Control+Shift+j");
   await second.waitFor({ state: "detached" });
   await page.locator("#composer-text").waitFor();
   await card(page, "First").waitFor();
@@ -194,6 +236,9 @@ async (page) => {
   await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
   await card(page, "First").waitFor();
 
+  await action("First", "Fork");
+  await page.getByRole("heading", { name: "First fork", exact: true }).waitFor();
+
   // Switch to the All threads workbench, filter by project in the sidebar, and verify thread actions.
   await page.getByRole("button", { name: "Threads on Demo", exact: true }).click();
   await page.getByRole("button", { name: /demo/ }).click();
@@ -202,7 +247,9 @@ async (page) => {
     await page.getByRole("menuitem", { name: label, exact: true }).click();
   };
   await workbenchAction("Fourth", "Pin");
-  await workbenchAction("Fourth", "Archive");
+  await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).click();
+  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await page.keyboard.press("Control+Shift+j");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
   await workbenchAction("First", "Delete");
   const wbDialog = page.getByRole("dialog", { name: "Delete this thread?" });
@@ -212,4 +259,40 @@ async (page) => {
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
     ["thread/archive", "Shortcut"], ["thread/archive", "Fourth"], ["thread/delete", "First"],
   ])) throw Error("Wrong workbench thread actions: " + JSON.stringify(actions));
+
+  const agent = {
+    id: "review", label: "Antigravity", kind: "agy", ready: true, defaultCwd: "/work",
+    agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
+  };
+  await page.routeWebSocket("**/api/acp", (socket) => {
+    socket.onMessage((raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      const reply = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "initialize") return reply({ agents: [agent] });
+      if (method === "session/list")
+        return reply({ sessions: [{ sessionId: "source", title: "Source" }] });
+      if (method === "session/fork" && params.agentId === agent.id && params.sessionId === "source")
+        return reply({ sessionId: "branch" });
+      if (method === "bridge/session/snapshot")
+        return reply({ attached: true, title: params.sessionId === "branch" ? "Branch" : "Source", items: [] });
+      reply({});
+    });
+  });
+  await page.goto(base + "/?agent#machine=demo&acp=review&session=source");
+  await page.getByRole("heading", { name: "Source", exact: true }).waitFor();
+  await trigger.click();
+  await menu.getByRole("menuitem", { name: "Rename" }).click();
+  const info = page.getByRole("button", { name: "Where is the name saved?" });
+  await info.press("Enter");
+  const hint = page.getByText(/saved in Mekugi only/);
+  await hint.waitFor();
+  await page.keyboard.press("Escape");
+  await hint.waitFor({ state: "hidden" });
+  await name.fill("Review notes");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("heading", { name: "Review notes" }).waitFor();
+  await trigger.click();
+  await menu.getByRole("menuitem", { name: "Fork" }).click();
+  await page.getByRole("heading", { name: "Branch", exact: true }).waitFor();
+  await card(page, "Review notes").waitFor();
 }

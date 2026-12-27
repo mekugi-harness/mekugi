@@ -15,6 +15,7 @@ type ThreadState struct {
 	ThreadID      string `json:"threadId"`
 	Pinned        bool   `json:"pinned,omitempty"`
 	Unpinned      bool   `json:"unpinned,omitempty"`
+	Alias         string `json:"alias,omitempty"`
 	Archived      bool   `json:"archived,omitempty"`
 	ReadUpdatedAt *int64 `json:"readUpdatedAt,omitempty"`
 	ReadAt        int64  `json:"readAt,omitempty"`
@@ -23,7 +24,7 @@ type ThreadState struct {
 }
 
 func (s ThreadState) isEmpty() bool {
-	return !s.Pinned && !s.Unpinned && !s.Archived && s.ReadAt == 0 && s.StateKey == "" && !s.Unread
+	return !s.Pinned && !s.Unpinned && !s.Archived && s.Alias == "" && s.ReadAt == 0 && s.StateKey == "" && !s.Unread
 }
 
 type threadStatePatch struct {
@@ -33,6 +34,7 @@ type threadStatePatch struct {
 	ExpectedReadAt *int64  `json:"expectedReadAt,omitempty"`
 	Pinned         *bool   `json:"pinned,omitempty"`
 	Unpinned       *bool   `json:"unpinned,omitempty"`
+	Alias          *string `json:"alias,omitempty"`
 	Archived       *bool   `json:"archived,omitempty"`
 	ReadAt         *int64  `json:"readAt,omitempty"`
 	StateKey       *string `json:"stateKey,omitempty"`
@@ -86,6 +88,9 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 		}
 		if patch.Unpinned != nil {
 			merged.Unpinned = *patch.Unpinned
+		}
+		if patch.Alias != nil {
+			merged.Alias = strings.TrimSpace(*patch.Alias)
 		}
 		if patch.Archived != nil {
 			merged.Archived = *patch.Archived

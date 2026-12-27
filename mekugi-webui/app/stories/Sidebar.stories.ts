@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import SidebarFixture from "./SidebarFixture.svelte";
 
 const now = Date.now();
@@ -50,6 +50,15 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Threads: Story = {};
+export const ThreadActions: Story = {
+  tags: ["webui-only"],
+  args: { actions: true },
+  async play() {
+    const menu = within(await within(document.body).findByRole("menu", { name: "Thread actions" }));
+    for (const name of ["Pin", "Rename", "Fork", "Archive", "Delete"])
+      await expect(menu.getByRole("menuitem", { name })).toBeVisible();
+  },
+};
 export const Sleeping: Story = {
   args: {
     wakeups: {

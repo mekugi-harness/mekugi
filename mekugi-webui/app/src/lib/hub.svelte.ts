@@ -53,6 +53,7 @@ export type ThreadCardState = {
   pinned?: boolean;
   unpinned?: boolean;
   archived?: boolean;
+  alias?: string;
   readAt?: number;
   // Compare the machine's update time with its own clock, even if the browser is ahead.
   readUpdatedAt?: number;
@@ -62,7 +63,14 @@ export type ThreadCardState = {
 type ThreadStatePatch = Partial<
   Pick<
     ThreadCardState,
-    "pinned" | "unpinned" | "archived" | "readAt" | "readUpdatedAt" | "stateKey" | "unread"
+    | "pinned"
+    | "unpinned"
+    | "archived"
+    | "alias"
+    | "readAt"
+    | "readUpdatedAt"
+    | "stateKey"
+    | "unread"
   >
 > & { expectedReadAt?: number };
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
@@ -1129,6 +1137,7 @@ class Hub {
       !state.pinned &&
       !state.unpinned &&
       !state.archived &&
+      !state.alias &&
       !state.readAt &&
       !state.stateKey &&
       !state.unread
@@ -1150,6 +1159,16 @@ class Hub {
 
   isArchived(machineId: string, threadId: string): boolean {
     return !!this.threadState(machineId, threadId)?.archived;
+  }
+
+  async renameAcpThread(
+    machineId: string,
+    threadId: string,
+    alias: string,
+  ): Promise<string | undefined> {
+    await this.#enqueueThreadWrite(machineId, threadId, { delete: false, patch: { alias } });
+    if (this.threadState(machineId, threadId)?.alias !== alias)
+      return "The thread name could not be saved.";
   }
 
   async archiveAcpThread(machineId: string, threadId: string): Promise<string | undefined> {

@@ -1288,31 +1288,36 @@ export class ThreadControl {
     }
   }
 
-  async rename(name: string): Promise<string | undefined> {
-    const id = this.#id;
-    const machine = this.#machine;
-    if (!id || !machine) return "Open a thread on an execution machine first.";
+  async rename(
+    { machine, id }: { machine: Machine; id: string },
+    name: string,
+  ): Promise<string | undefined> {
     const stream = streams.current;
-    this.pending++;
+    const active = machine === this.#machine && id === this.#id;
+    if (active) this.pending++;
     try {
       const params: ThreadSetNameParams = { threadId: id, name };
       await machine.request("thread/name/set", params);
-      if (stream.session?.thread === id) {
+      if (active && stream.session?.thread === id) {
         stream.session = { ...stream.session, title: name };
       }
       return undefined;
     } catch (err) {
       return errorText(err, true);
     } finally {
-      this.pending = Math.max(0, this.pending - 1);
+      if (active) this.pending = Math.max(0, this.pending - 1);
     }
   }
 
-  async suggestTitle(): Promise<{ title?: string; description?: string; error?: string }> {
-    const id = this.#id;
-    const machine = this.#machine;
-    if (!id || !machine) return { error: "Open a thread on an execution machine first." };
-    this.pending++;
+  async suggestTitle({
+    machine,
+    id,
+  }: {
+    machine: Machine;
+    id: string;
+  }): Promise<{ title?: string; description?: string; error?: string }> {
+    const active = machine === this.#machine && id === this.#id;
+    if (active) this.pending++;
     try {
       const params: ThreadTitleSuggestParams = { threadId: id };
       const response = await machine.request<ThreadTitleSuggestResponse>(
@@ -1325,7 +1330,7 @@ export class ThreadControl {
     } catch (err) {
       return { error: errorText(err, true) };
     } finally {
-      this.pending = Math.max(0, this.pending - 1);
+      if (active) this.pending = Math.max(0, this.pending - 1);
     }
   }
 
@@ -1435,21 +1440,25 @@ export class ThreadControl {
     return "Choose a model for persistent mode from the composer.";
   }
 
-  async fork(lastTurnId?: string): Promise<{ id: string } | { error: string }> {
-    const id = this.#id;
-    const machine = this.#machine;
-    if (!id || !machine) return { error: "Open a thread on an execution machine first." };
-    this.pending++;
+  async fork({
+    machine,
+    id,
+  }: {
+    machine: Machine;
+    id: string;
+  }): Promise<{ id: string } | { error: string }> {
+    const active = machine === this.#machine && id === this.#id;
+    if (active) this.pending++;
     try {
       const response = await machine.request<ThreadForkResponse>("thread/fork", {
         threadId: id,
-        lastTurnId: lastTurnId ?? null,
+        lastTurnId: null,
       });
       return { id: response.thread.id };
     } catch (err) {
       return { error: errorText(err, true) };
     } finally {
-      this.pending = Math.max(0, this.pending - 1);
+      if (active) this.pending = Math.max(0, this.pending - 1);
     }
   }
 

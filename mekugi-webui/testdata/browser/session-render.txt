@@ -275,51 +275,99 @@ Desktop, light, 1280×900
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"
 
 Desktop, dark, 1280×900
   Sidebar: docked
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"
 
 Tablet, light, 820×900
   Sidebar: closed drawer
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"
 
 Tablet, dark, 820×900
   Sidebar: closed drawer
   Transcript: 732px, 3 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"
 
 Phone, light, 390×844
   Sidebar: closed drawer
   Transcript: 358px, 7 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"
 
 Phone, dark, 390×844
   Sidebar: closed drawer
   Transcript: 358px, 7 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
-  Popover: 360px; long paths elided; footer reachable
+  Popover: 360px; long paths elided; last row reachable
   Features columns: 161 / 64 / 97px
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
+
+  - menu "Thread actions":
+    - menuitem "Pin"
+    - menuitem "Rename"
+    - menuitem "Fork"
+    - menuitem "Archive"
+    - separator
+    - menuitem "Delete"

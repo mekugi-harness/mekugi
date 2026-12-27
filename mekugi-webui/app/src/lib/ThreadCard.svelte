@@ -14,7 +14,6 @@
 
 <script lang="ts">
   import AgyMark from "./AgyMark.svelte";
-  import Archive from "@lucide/svelte/icons/archive";
   import Bell from "@lucide/svelte/icons/bell";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Folder from "@lucide/svelte/icons/folder";
@@ -22,8 +21,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MoonStar from "@lucide/svelte/icons/moon-star";
   import Pin from "@lucide/svelte/icons/pin";
-  import PinOff from "@lucide/svelte/icons/pin-off";
-  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import type { Snippet } from "svelte";
   import { basename, date, duration, statusText } from "./format";
   import { activity, threadName, updateAge } from "./listings";
   import Mark from "./Mark.svelte";
@@ -43,9 +41,7 @@
     pinned = false,
     unread = false,
     onnavigate,
-    onpin,
-    onarchive,
-    ondelete,
+    actions,
   }: {
     thread: Listed;
     project?: string;
@@ -58,12 +54,9 @@
     pinned?: boolean;
     unread?: boolean;
     onnavigate: () => void;
-    onpin?: () => void;
-    onarchive?: () => void;
-    ondelete?: () => void;
+    actions?: Snippet;
   } = $props();
 
-  const hasActions = $derived(!!(onpin || onarchive || ondelete));
   const name = $derived(threadName(thread));
   const mark = $derived.by(() => {
     const label = basename(thread.workspace ?? "");
@@ -118,7 +111,7 @@
         }
       : undefined}
   >
-    <span class="metadata" class:pr-6={hasActions} class:touch-actions={hasActions}>
+    <span class="metadata" class:pr-6={!!actions} class:touch-actions={!!actions}>
       {#if mark}
         <span class="monogram" data-tone={mark.tone} aria-hidden="true">{mark.initials}</span>
       {:else}
@@ -167,7 +160,7 @@
       {/if}
     </span>
   </a>
-  {#if hasActions}
+  {#if actions}
     <div class="thread-actions">
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
@@ -183,37 +176,7 @@
             </button>
           {/snippet}
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} class="w-40">
-          {#if onpin}
-            <DropdownMenu.Item class="gap-2" onSelect={onpin}>
-              {#if pinned}
-                <PinOff size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                <span>Unpin</span>
-              {:else}
-                <Pin size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-                <span>Pin</span>
-              {/if}
-            </DropdownMenu.Item>
-          {/if}
-          {#if onarchive && href}
-            <DropdownMenu.Item class="gap-2" onSelect={onarchive}>
-              <Archive size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-              <span>Archive</span>
-            </DropdownMenu.Item>
-          {/if}
-          {#if ondelete && href}
-            {#if onpin || onarchive}
-              <DropdownMenu.Separator />
-            {/if}
-            <DropdownMenu.Item
-              class="gap-2 text-negative data-[highlighted]:text-negative"
-              onSelect={ondelete}
-            >
-              <Trash2 size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
-              <span>Delete</span>
-            </DropdownMenu.Item>
-          {/if}
-        </DropdownMenu.Content>
+        {@render actions()}
       </DropdownMenu.Root>
     </div>
   {/if}

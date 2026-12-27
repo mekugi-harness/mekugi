@@ -13,14 +13,14 @@
     machineLabel = "arch-dev",
     agentId = "agy",
     sessionId = "sess-agy-01",
-    details = false,
+    actions = false,
     height = "100dvh",
   }: {
     fixture: AcpStreamFixture;
     machineLabel?: string;
     agentId?: string;
     sessionId?: string;
-    details?: boolean;
+    actions?: boolean;
     height?: string;
   } = $props();
 
@@ -31,8 +31,10 @@
   });
   let container: HTMLDivElement;
   onMount(() => {
-    if (details)
-      container.querySelector<HTMLButtonElement>('button[aria-label="Session details"]')?.click();
+    if (actions)
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Thread actions"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
   const acpAdapter = $derived(new AcpStreamAdapter(machine, agentId, sessionId, fixture));
 </script>

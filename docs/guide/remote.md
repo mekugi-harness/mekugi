@@ -96,12 +96,21 @@ configured. Opening a thread keeps the combined list.
 Choose a machine when starting a new thread or use the footer to narrow
 the list to one machine.
 
-Use the menu next to a thread’s age to pin, unpin, archive or delete it.
-Open the thread title to rename, archive or delete it. Renaming a
-Gemini conversation changes its name in Gemini itself. Archiving
-hides it in Mekugi without stopping Gemini or closing the transcript.
-Deletion requires confirmation and deletes the conversation in Gemini.
-For native threads, deletion includes spawned child threads.
+Open **Thread actions** beside the title or on a thread in either list
+to pin or unpin, rename, fork, archive, close or delete it. You can rename
+a listed thread without leaving the current one. Fork opens the new thread.
+
+- **Mekugi:** Fork opens a new thread with the original history. Deleting
+  a thread also deletes its spawned children.
+- **Antigravity:** Fork opens a new session in the same workspace. Rename
+  saves the name in Mekugi. Close ends the session, not its saved history.
+- **Gemini:** Rename and Delete change the conversation in Gemini itself.
+  Fork is unavailable.
+
+Archive and Delete ask for confirmation in the title menu. Archiving an
+ACP thread hides it in Mekugi without closing the session. Other ACP
+agents offer Fork and Close when supported. If an agent cannot rename
+a thread, Mekugi stores the name instead.
 
 **Ctrl+Shift+E** (**Cmd+Shift+E** on Mac) opens archive confirmation.
 To change a shortcut, open **Settings > Shortcuts**, select the current
@@ -268,7 +277,7 @@ originating thread. A refused first message leaves the opened thread
 available with its draft.
 
 Closing the page or disconnecting a machine leaves its work running. Use
-**Archive** in native Session details or type `/archive` to stop active work and
+**Thread actions > Archive** or type `/archive` to stop active native work and
 archive the thread after confirmation. If a request loses its acknowledgement,
 check that machine's state before resubmitting. The browser does not retry
 mutations automatically.

@@ -1,11 +1,9 @@
 import { untrack } from "svelte";
 import {
-  acp,
   acpSessionKey,
-  acpThreadStateId,
+  AcpThreadActions,
   type AcpDraftImage,
   type AcpDraftTextAttachment,
-  type AcpMachineState,
   type AcpSessionState,
 } from "./acp.svelte";
 import {
@@ -21,11 +19,12 @@ import type {
   AcpContentBlock,
   AcpPendingPermission,
   AcpQueuedMessage,
+  AcpSessionCapabilities,
   AcpSessionProcess,
   AcpSessionSubagent,
 } from "./acp-transport";
 import { prepareAttachments } from "./attachments";
-import type { Machine } from "./hub.svelte";
+import { hub, type Machine } from "./hub.svelte";
 import type {
   Agent,
   BackgroundTerminal,
@@ -41,8 +40,7 @@ import type { QuestionAnswer } from "./semantic.svelte";
 import type { Connection } from "./transport";
 
 export interface AcpStreamFixture {
-  canClose?: boolean;
-  canRename?: boolean;
+  sessionCapabilities?: AcpSessionCapabilities;
   agentLabel?: string;
   agentKind?: "agy" | "gemini" | "acp";
   title?: string;
@@ -64,11 +62,8 @@ export interface AcpStreamFixture {
   error?: string;
 }
 
-export class AcpStreamAdapter {
+export class AcpStreamAdapter extends AcpThreadActions {
   readonly isAcp = true as const;
-  readonly machine: Machine;
-  readonly agentId: string;
-  readonly threadId: string;
   readonly #fixture?: AcpStreamFixture;
   scroll?: { top: number; pinned: boolean; anchor?: { id: string; offset: number } };
   readonly jumps = 0;
@@ -86,50 +81,17 @@ export class AcpStreamAdapter {
   #cachedEntryBySeq?: Map<number, Entry>;
 
   constructor(machine: Machine, agentId: string, sessionId: string, fixture?: AcpStreamFixture) {
-    this.machine = machine;
-    this.agentId = agentId;
-    this.threadId = sessionId;
+    super(machine, agentId, sessionId, undefined, fixture);
     this.#fixture = fixture;
   }
 
-  get machineState(): AcpMachineState | undefined {
-    if (this.#fixture) return undefined;
-    return acp.machines.get(this.machine.id);
+  override get workspace() {
+    return this.session.workspace;
   }
 
   get liveSession(): AcpSessionState | undefined {
     if (this.#fixture) return undefined;
     return this.machineState?.sessions.get(acpSessionKey(this.agentId, this.threadId));
-  }
-
-  get agentInfo() {
-    return this.machineState?.agents.find((a) => a.id === this.agentId);
-  }
-
-  get canRename() {
-    return (
-      this.#fixture?.canRename ?? !!this.agentInfo?.agentCapabilities?.sessionCapabilities?.setTitle
-    );
-  }
-
-  async rename(title: string) {
-    const state = this.machineState;
-    if (!state) return "Machine disconnected.";
-    return state.renameSession(this.agentId, this.threadId, title);
-  }
-
-  get canClose() {
-    return (
-      this.#fixture?.canClose ?? !!this.agentInfo?.agentCapabilities?.sessionCapabilities?.close
-    );
-  }
-
-  get agentLabel(): string {
-    return this.#fixture?.agentLabel ?? this.agentInfo?.label ?? "Antigravity";
-  }
-
-  get agentKind(): "agy" | "gemini" | "acp" {
-    return this.#fixture?.agentKind ?? this.agentInfo?.kind ?? "agy";
   }
 
   get projection(): AcpProjectionState | undefined {
@@ -269,6 +231,10 @@ export class AcpStreamAdapter {
       thread: this.threadId,
       title:
         this.#fixture?.title ??
+        this.machineState?.localTitle(
+          this.agentId,
+          hub.threadState(this.machine.id, this.stateId)?.alias,
+        ) ??
         this.liveSession?.title ??
         this.projection?.title ??
         this.agentLabel,
@@ -520,10 +486,6 @@ export class AcpStreamAdapter {
       map.set(agent.name, agent);
     }
     return map;
-  }
-
-  get stateId(): string {
-    return acpThreadStateId(this.agentId, this.threadId);
   }
 
   roleColor(): string | undefined {

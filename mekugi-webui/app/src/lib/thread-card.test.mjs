@@ -108,9 +108,7 @@ test("thread cards expose tridot quick actions outside the link and render unrea
       pinned: true,
       unread: true,
       onnavigate() {},
-      onpin() {},
-      onarchive() {},
-      ondelete() {},
+      actions() {},
     },
   }).body;
   expect(html.match(/<a\b/g)).toHaveLength(1);

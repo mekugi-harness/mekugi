@@ -3458,7 +3458,7 @@ test("ThreadControl.suggestTitle requests thread/title/suggest without renaming"
   });
   const control = new ThreadControl();
   control.connect("t1", machine);
-  const suggestion = await control.suggestTitle();
+  const suggestion = await control.suggestTitle({ machine, id: "t1" });
   assert.deepEqual(suggestion, {
     title: "Fix login 500 error",
     description: "Auth login endpoint 500 error debugging",

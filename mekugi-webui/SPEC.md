@@ -72,6 +72,10 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
   inline selection Reference, active-process bar with Stop,
   and Retry/Edit/Discard recovery for rejected submissions.
+  The title, sidebar and workbench share a thread menu with Pin or Unpin,
+  Rename, Fork (except Gemini and agents without fork support), Archive
+  and Delete or Close when supported. List actions target their own row.
+  Session details stay on the title.
   The inspector hosts Agents, Changes (per-caller composed diffs), and Details.
   It opens at the bottom in portrait or on phones, and on the right otherwise.
   Narrow panes use an overlay instead of a dock. Live edits stream
