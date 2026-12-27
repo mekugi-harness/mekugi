@@ -1258,10 +1258,11 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	for _, rec := range records {
 		entry := rec.entry
 		replies.correlate(rec, entries, &entry)
-		entry.Spans = slices.Clone(entry.Spans)
-		entry.Images = slices.Clone(entry.Images)
-		entry.Outputs = maps.Clone(entry.Outputs)
-		if last := len(entry.Values) - 1; rec.itemType == "commandExecution" && last > 0 && entry.Values[last].BatchExit {
+		// Records replace published slices on write. Only detach values here
+		// when decorating a command or edit for this particular frame.
+		last := len(entry.Values) - 1
+		batchExit := rec.itemType == "commandExecution" && last > 0 && entry.Values[last].BatchExit
+		if batchExit {
 			// Keep the invocation's outcome, timing, approval, output, and captured changes
 			// on its final step without painting a synthetic combined-output row.
 			batch := rec.entry.Values[last]
@@ -1279,14 +1280,12 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 			tail.Duration = batch.Duration
 			tail.Started = batch.Started
 			tail.Ended = batch.Ended
-		} else {
-			entry.Values = slices.Clone(entry.Values)
 		}
 		if rec.itemType == "fileChange" && len(entry.Values) == 0 {
 			receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
-			for _, edit := range receipt.edits {
-				edit.Effect = false
-				entry.Values = append(entry.Values, edit)
+			entry.Values = slices.Clone(receipt.edits)
+			for i := range entry.Values {
+				entry.Values[i].Effect = false
 			}
 			activity.Identify(entry.Values, rec.seq)
 		}
@@ -1295,6 +1294,13 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 			approval := c.itemApprovals[key]
 			if pendingApprovals[key] {
 				approval = "Pending Approval"
+			}
+			var edits []activity.Value
+			if rec.itemType == "commandExecution" {
+				edits = c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}].edits
+			}
+			if !batchExit && len(rec.entry.Values) != 0 && (approval != "" || len(edits) > 0) {
+				entry.Values = slices.Clone(entry.Values)
 			}
 			if approval != "" {
 				values := entry.Values
@@ -1305,19 +1311,18 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 					applyDirectActivityApproval(&values[i], approval)
 				}
 			}
-			if rec.itemType == "commandExecution" {
-				receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
+			if len(edits) != 0 {
 				tail := &entry.Values[len(entry.Values)-1]
 				// A quiet run with one settled edit can name its result directly.
 				// Otherwise the command owns the actor label and its effects nest below it.
-				if len(receipt.edits) == 1 && receipt.edits[0].EditAction != "" &&
+				if len(edits) == 1 && edits[0].EditAction != "" &&
 					len(entry.Values) == 1 && tail.Verb == "Run" && tail.Exited && !tail.FailedOutcome() &&
 					tail.Output == 0 && tail.Approval == "" && len(tail.Changes) == 0 {
-					edit := receipt.edits[0]
+					edit := edits[0]
 					edit.Source, edit.UserShell, edit.Effect = rec.seq, tail.UserShell, false
 					entry.Values[0] = edit
 				} else {
-					for _, edit := range receipt.edits {
+					for _, edit := range edits {
 						edit.Source = rec.seq
 						entry.Values = append(entry.Values, edit)
 					}

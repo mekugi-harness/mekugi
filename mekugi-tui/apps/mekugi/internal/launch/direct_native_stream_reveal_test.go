@@ -32,6 +32,7 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 		return len(entries) == 2 && strings.HasSuffix(entries[0].Text, "MILESTONE. OK 🚀") &&
 			slices.Equal(entries[1].Values[0].Tail, []string{"compile", "package", "verify"})
 	})
+	liveVersion := live.Frame.Main.Entries[1].Outputs[1]
 	capture := func(ev sessionapi.NativeEvent) string {
 		return ansi.Strip(strings.Join(f.rows(ev, width, height), "\n"))
 	}
@@ -83,6 +84,11 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 	complete := f.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.Main.Entries[0].ItemComplete && ev.Frame.Main.Entries[1].ItemComplete
 	})
+	previous := live.Frame.Main.Entries[1]
+	if previous.Outputs[1] != liveVersion || previous.Values[0].TailOmitted != 1 ||
+		!slices.Equal(previous.Values[0].Tail, []string{"compile", "package", "verify"}) {
+		t.Fatal("later output rewrote the previously published command")
+	}
 	if got := capture(complete); !strings.Contains(got, "Review complete.") ||
 		!strings.Contains(got, "final diagnostic") || strings.Contains(got, "unconfirmed") {
 		t.Fatalf("completion did not paint authoritative content immediately:\n%s", got)

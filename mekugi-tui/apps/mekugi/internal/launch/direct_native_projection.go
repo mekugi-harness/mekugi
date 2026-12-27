@@ -32,9 +32,17 @@ func directCommandTail(output string) ([]string, int) {
 	if output == "" {
 		return nil, 0
 	}
-	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
-	omitted := max(0, len(lines)-directCommandTailLimit)
-	lines = lines[omitted:]
+	// Split only the visible suffix. Published tails outlive individual deltas.
+	output = strings.TrimSuffix(output, "\n")
+	omitted := max(0, strings.Count(output, "\n")+1-directCommandTailLimit)
+	if omitted > 0 {
+		start := len(output)
+		for range directCommandTailLimit {
+			start = strings.LastIndexByte(output[:start], '\n')
+		}
+		output = strings.Clone(output[start+1:])
+	}
+	lines := strings.Split(output, "\n")
 	for i, line := range lines {
 		lines[i] = textsanitize.Safe(directOutputLine(line), false)
 	}
@@ -59,6 +67,12 @@ func directOutputLine(line string) string {
 		line = line[at+1:]
 	}
 	return line
+}
+
+// The native adapter has one output slot per record. Replace its version
+// map rather than rewriting frames already handed to the renderer.
+func (rec *directItemRecord) advanceOutput() {
+	rec.entry.Outputs = map[int]int{1: rec.entry.Outputs[1] + 1}
 }
 
 func (c *directNativeConnection) handleServerMessage(msg appserver.Message) {
@@ -395,6 +409,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			rec := c.ensureItemLocked(threadID, p.TurnID, p.ItemID, "commandExecution", "tool")
 			rec.output += p.Delta
 			if len(rec.entry.Values) > 0 {
+				rec.entry.Values = slices.Clone(rec.entry.Values)
 				result := &rec.entry.Values[0]
 				if rec.itemType == "commandExecution" {
 					result = &rec.entry.Values[len(rec.entry.Values)-1]
@@ -402,10 +417,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				result.Output = 1
 				result.Tail, result.TailOmitted = directCommandTail(rec.output)
 			}
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
+			rec.advanceOutput()
 			rec.entry.Revision++
 			c.refreshCommandDetailsLocked(rec)
 			c.updateProcessDetailsLocked()
@@ -1649,10 +1661,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		if rec.output != "" {
 			val.Output = 1
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
+			rec.advanceOutput()
 		}
 		var actions []binding.CommandAction
 		if display == nil || len(display.StepKinds) == 0 {
@@ -1871,10 +1880,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		if rec.output != "" {
 			val.Output = 1
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
+			rec.advanceOutput()
 		}
 		rec.entry.Values = []activity.Value{val}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
@@ -1929,10 +1935,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		if rec.output != "" {
 			val.Output = 1
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
+			rec.advanceOutput()
 		}
 		rec.entry.Values = []activity.Value{val}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
@@ -2016,10 +2019,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.output = failure.Message
 			val.Tail, val.TailOmitted = directCommandTail(rec.output)
 			val.Output = 1
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
+			rec.advanceOutput()
 		}
 		rec.entry.Values = []activity.Value{val}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
@@ -2894,10 +2894,7 @@ func (c *directNativeConnection) projectHookRunRecordLocked(rec *directItemRecor
 	}
 	if rec.output != "" {
 		val.Output = 1
-		if rec.entry.Outputs == nil {
-			rec.entry.Outputs = map[int]int{}
-		}
-		rec.entry.Outputs[1]++
+		rec.advanceOutput()
 	}
 	rec.entry.Kind = "hook"
 	rec.entry.Values = []activity.Value{val}

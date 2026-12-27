@@ -1549,6 +1549,42 @@ func TestDirectNativeUserMessageProjectsImageParts(t *testing.T) {
 	}
 }
 
+func TestDirectNativePublicationCost(t *testing.T) {
+	conn := &directNativeConnection{
+		wire:       &nativeAppServerWire{},
+		mainThread: "main",
+		items:      make(map[string][]*directItemRecord),
+		itemsByID:  make(map[directItemKey]*directItemRecord),
+		events:     make(chan sessionapi.NativeEvent, 1),
+	}
+	measure := func(count int) float64 {
+		turn := directWireTurn{ID: "turn", Status: "completed"}
+		for i := range count {
+			turn.Items = append(turn.Items, jsontext.Value(fmt.Sprintf(
+				`{"id":"cmd-%d","type":"commandExecution","command":"date","status":"completed","exitCode":0,"aggregatedOutput":"today"}`, i)))
+		}
+		conn.hydrateThreadTurnsLocked("main", []directWireTurn{turn})
+		allocs := testing.AllocsPerRun(10, conn.publishLocked)
+		if got := len((<-conn.events).Frame.Main.Entries); got != count {
+			t.Fatalf("published %d entries, want %d", got, count)
+		}
+		return allocs
+	}
+	small, large := measure(1), measure(128)
+	t.Logf("frame allocations with 1 and 128 settled commands: %.0f, %.0f", small, large)
+	if large > small+5 {
+		t.Fatal("publication allocations grew with unchanged history")
+	}
+}
+
+func BenchmarkDirectCommandTail(b *testing.B) {
+	output := strings.Repeat("line\n", 10000)
+	b.ReportAllocs()
+	for b.Loop() {
+		directCommandTail(output)
+	}
+}
+
 func TestDirectNativeProjectionPopulatesEntryValues(t *testing.T) {
 	conn := &directNativeConnection{
 		wire:          &nativeAppServerWire{userAgent: "mekugi/0.172.0"},
