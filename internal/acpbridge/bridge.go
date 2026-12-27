@@ -758,8 +758,9 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		_ = json.Unmarshal(rawSessionID, &sessionID)
 	}
 
-	if msg.Method == "session/new" || msg.Method == "session/load" {
-		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, msg.Method == "session/new", b.environmentFactsBin); err != nil {
+	startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
+	if startedHere || msg.Method == "session/load" {
+		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, startedHere, b.environmentFactsBin); err != nil {
 			b.sendError(client, msg.ID, -32602, err.Error())
 			return
 		}
@@ -866,10 +867,14 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		}
 		agent.applyAuthentication(proc, reason, reply.Result)
 	case "session/new", "session/load", "session/resume", "session/fork":
-		if sid := extractSessionID(reply.Result, sessionID); sid != "" {
+		sid := extractSessionID(reply.Result, sessionID)
+		if msg.Method == "session/fork" && (sid == "" || sid == sessionID) {
+			b.sendError(client, msg.ID, -32000, "Agent did not return a new session ID for the fork.")
+			return
+		}
+		if sid != "" {
 			b.subscribeClient(client, agentID, sid)
 			adapter := adapterForKind(agent.cfg.Kind)
-			startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
 			key := sessionKey{agentID: agentID, sessionID: sid}
 			var fields struct {
 				Modes         jsontext.Value `json:"modes"`
@@ -895,7 +900,8 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			if startedHere {
 				_, managedSnap = b.markSessionManagedLocked(key)
 				sess.startedByBridge = true
-				sess.loaded = true
+				// A fork has inherited history to replay on its first snapshot.
+				sess.loaded = msg.Method == "session/new"
 				sess.lastAccessed = time.Now()
 				if modelID != "" {
 					sess.usageModel = modelID
@@ -1504,7 +1510,7 @@ func extractSessionID(result jsontext.Value, fallback string) string {
 }
 
 func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, cfg AgentConfig, isNew bool, envFactsBin string) error {
-	// Fill defaultCwd on session/new when omitted.
+	// Fill defaultCwd on session/new and session/fork when omitted.
 	if isNew && cfg.DefaultCwd != "" {
 		if rawCwd, ok := params["cwd"]; !ok || len(rawCwd) == 0 || string(rawCwd) == "null" || string(rawCwd) == `""` {
 			encoded, err := json.Marshal(cfg.DefaultCwd)
@@ -1541,7 +1547,8 @@ func mergeSessionParams(ctx context.Context, params map[string]jsontext.Value, c
 			}
 		}
 		var acpSessionID string
-		if rawSID, ok := params["sessionId"]; ok && len(rawSID) > 0 && string(rawSID) != "null" {
+		// A fork's sessionId identifies the parent, not the new MCP client.
+		if rawSID, ok := params["sessionId"]; !isNew && ok && len(rawSID) > 0 && string(rawSID) != "null" {
 			_ = json.Unmarshal(rawSID, &acpSessionID)
 		}
 		for _, srv := range cfg.MCPServers {

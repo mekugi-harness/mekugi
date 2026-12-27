@@ -179,10 +179,13 @@ func runFakeACPServer() {
 					})
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 
-				case "session/new":
+				case "session/new", "session/fork":
 					mu.Lock()
 					sessionSeq++
 					sid := fmt.Sprintf("sess-%d", sessionSeq)
+					if msg.Method == "session/fork" {
+						sid = "snapshot-paginated"
+					}
 					mu.Unlock()
 					res, _ := json.Marshal(&struct {
 						SessionID    string         `json:"sessionId"`
@@ -775,6 +778,24 @@ EOF
 	}
 	if newOut.EchoParams.Meta.Antigravity.AutoReview == nil || !*newOut.EchoParams.Meta.Antigravity.AutoReview {
 		t.Fatalf("expected autoReview=true, got %+v", newOut.EchoParams.Meta.Antigravity.AutoReview)
+	}
+
+	fork := client.call("session/fork", map[string]any{"agentId": "agy", "sessionId": newOut.SessionID})
+	var branch struct {
+		SessionID  string `json:"sessionId"`
+		EchoParams struct {
+			Parent     string            `json:"sessionId"`
+			MCPServers []MCPServerConfig `json:"mcpServers"`
+		} `json:"echoParams"`
+	}
+	if fork.Error != nil || json.Unmarshal(fork.Result, &branch) != nil || branch.EchoParams.Parent != newOut.SessionID ||
+		len(branch.EchoParams.MCPServers) != 1 || branch.EchoParams.MCPServers[0].Name != "mekugi-devbox" {
+		t.Fatalf("fork lost parent or configured tools: %s, %+v", fork.Result, fork.Error)
+	}
+	snapshot := client.call("bridge/session/snapshot", map[string]any{"agentId": "agy", "sessionId": branch.SessionID})
+	var history sessionSnapshotResult
+	if snapshot.Error != nil || json.Unmarshal(snapshot.Result, &history) != nil || len(history.Items) == 0 {
+		t.Fatalf("fork missing inherited history: %s, %+v", snapshot.Result, snapshot.Error)
 	}
 
 	// session/load also merges mcpServers and _meta.antigravity
