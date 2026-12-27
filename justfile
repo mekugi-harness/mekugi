@@ -309,6 +309,7 @@ test-browser-renders:
         TestBrowserEditReceipts \
         TestBrowserFleet \
         TestBrowserAgentRoster \
+        TestBrowserMarkdownImages \
         TestBrowserThreadCards \
         TestBrowserHookTrust \
         TestBrowserLiveDiff \

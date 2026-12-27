@@ -51,6 +51,7 @@ type updateSideEffect struct {
 // sessionItem is a normalized, chunk-collapsed ACP transcript entry cached
 // server-side in acpbridge so browsers only fetch paginated tail snapshots.
 type sessionItem struct {
+	toolMessage string // Markdown published by an async message tool.
 	Kind       string           `json:"kind"` // "user" | "thought" | "assistant" | "tool"
 	ID         string           `json:"id"`
 	Text       string           `json:"text,omitempty"`
@@ -318,6 +319,9 @@ func (s *sessionState) applyUpdateLocked(
 			it.RawInput = bytes.Clone(u.RawInput)
 		} else if len(it.RawInput) == 0 && len(u.Args) > 0 && u.Args.Kind() != 'n' {
 			it.RawInput = bytes.Clone(u.Args)
+		}
+		if u.Title != "" || u.Name != "" || len(u.RawInput) > 0 || len(u.Args) > 0 {
+			it.toolMessage = asyncToolMessage(it)
 		}
 		if len(u.RawOutput) > 0 && u.RawOutput.Kind() != 'n' {
 			it.RawOutput = bytes.Clone(u.RawOutput)

@@ -5,7 +5,13 @@
   import MarkdownImage from "./MarkdownImage.svelte";
   import ResponseCopy from "./ResponseCopy.svelte";
   import { highlightWithin } from "./highlight";
-  import { block, inline as renderInline, userBlock } from "./markdown";
+  import {
+    markdownImages,
+    type MarkdownImages,
+    block,
+    inline as renderInline,
+    userBlock,
+  } from "./markdown";
 
   // Rendered Markdown from recorded messages, styled by the prose component
   // class since no template declares its elements.
@@ -39,6 +45,7 @@
         ? userBlock(text, spans)
         : block(text, context, breaks),
   );
+  const imageStream = getContext<(() => MarkdownImages) | undefined>(markdownImages);
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
   let linkError = $state<string>();
   let selectedImage = $state<{ path: string; trigger: HTMLElement }>();
@@ -56,7 +63,7 @@
           target.replaceChildren();
           return mount(MarkdownImage, {
             target,
-            props: { source, label, itemId: id, linked: !!target.closest("a") },
+            props: { imageStream, source, label, itemId: id, linked: !!target.closest("a") },
           });
         },
       );
@@ -207,6 +214,7 @@
 {#if selectedImage}
   {#key selectedImage}
     <MarkdownImage
+      {imageStream}
       source={encodeURI(selectedImage.path)}
       label={selectedImage.path}
       {itemId}

@@ -138,10 +138,14 @@ reset ignores it).
 
 In the browser, Markdown images appear inline. Select a local screenshot
 or a link to a PNG, JPEG, GIF or WebP file to open the image viewer.
-Links to files in the session's `SESSION_TMP` directory work alongside
+In Codex sessions, links to files in `SESSION_TMP` work alongside
 workspace links.
 
-When a message arrives, the execution machine can fetch public HTTP(S)
+In ACP sessions, local images must still exist in the workspace or the
+current Antigravity conversation's brain directory. Remote images remain
+links. The browser never loads a remote image directly from the transcript.
+
+In Codex sessions, the execution machine can fetch public HTTP(S)
 images and save verified copies with the session. Selecting a remote
 image opens its original URL. Reopening a conversation uses saved copies
 without contacting the image host. An older local image can still open

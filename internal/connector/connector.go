@@ -63,7 +63,7 @@ type Options struct {
 	InitializeTimeout time.Duration
 	// EnsureServer restores this connector's configured daemon after an upstream loss.
 	EnsureServer func(context.Context) error
-	// ACPBridge enables /api/acp and /api/acp/figures/* when non-nil.
+	// ACPBridge enables /api/acp and its resources when non-nil.
 	ACPBridge *acpbridge.Bridge
 }
 
@@ -265,12 +265,12 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.resource(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, controlapi.ACPFiguresPath) {
+	if r.URL.Path == controlapi.ACPMarkdownImagePath || strings.HasPrefix(r.URL.Path, controlapi.ACPFiguresPath) {
 		if c.acp == nil {
 			http.NotFound(w, r)
 			return
 		}
-		c.acpFigure(w, r)
+		c.acpResource(w, r)
 		return
 	}
 	if r.URL.Path == controlapi.DictationPath {

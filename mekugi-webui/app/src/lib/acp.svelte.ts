@@ -1785,6 +1785,10 @@ export class AcpMachineState {
     }
   }
 
+  markdownImage(agentId: string, sessionId: string, path: string, signal: AbortSignal) {
+    return this.#connector.fetchMarkdownImage(agentId, sessionId, path, signal);
+  }
+
   loadFigure(figureId: string): void {
     const shouldFetch = untrack(() => {
       const existing = this.figures.get(figureId);

@@ -16,15 +16,27 @@ import (
 // scripted native JSON-RPC, without an installed runtime or model connection.
 func runBrowserFixture(t *testing.T, name string) []byte {
 	t.Helper()
+	return runBrowserAt(t, name, nil)
+}
+
+func runBrowserAt(t *testing.T, name string, setup func(*testing.T, string, string)) []byte {
+	t.Helper()
 	if os.Getenv("MEKUGI_TEST_WEBUI_BROWSER") != "1" {
 		t.Skip("set MEKUGI_TEST_WEBUI_BROWSER=1 after just webui")
+	}
+	var opts Options
+	if setup != nil {
+		opts.MachinesFile = filepath.Join(t.TempDir(), "machines.json")
 	}
 	playwright, err := filepath.Abs("app/node_modules/.bin/playwright")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(NewHandler(Options{}))
+	server := httptest.NewServer(NewHandler(opts))
 	t.Cleanup(server.Close)
+	if setup != nil {
+		setup(t, server.URL, opts.MachinesFile)
+	}
 	workspace := t.TempDir()
 	session := "-s=mekugi-" + name + "-" + server.Listener.Addr().String()
 	// Session names double as filesystem names in playwright-cli.

@@ -826,6 +826,27 @@ export class AcpConnector {
     });
   }
 
+  async fetchMarkdownImage(
+    agentId: string,
+    sessionId: string,
+    path: string,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    // ACP has no retained remote copies. Never fetch a transcript URL directly.
+    if (/^https?:\/\//i.test(path)) throw new Error("No saved image.");
+    const response = await fetch(`${this.endpoint}/api/acp/markdown-image`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.#token}` },
+      body: new URLSearchParams({ agentId, sessionId, path }),
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.any([signal, this.#lifetime.signal]),
+    });
+    if (!response.ok) throw new Error("Image unavailable.");
+    return response.blob();
+  }
+
   async fetchFigure(id: string, signal?: AbortSignal): Promise<string> {
     if (!FIGURE_ID_RE.test(id)) {
       throw new TransportError("Invalid figure identifier.", "refused", 400);

@@ -1,5 +1,8 @@
 import MarkdownIt, { type Env, type Token } from "markdown-it";
 
+export const markdownImages = Symbol("markdownImages");
+export type MarkdownImages = Pick<import("./stream.svelte").Stream, "markdownImage">;
+
 // Recorded text is untrusted. Local links use the machine's shared file
 // interaction instead of navigating the browser filesystem.
 const encoder = new TextEncoder();

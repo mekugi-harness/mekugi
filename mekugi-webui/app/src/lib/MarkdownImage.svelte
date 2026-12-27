@@ -1,15 +1,18 @@
 <script lang="ts">
   import { Skeleton } from "./ui/skeleton";
   import ImageViewer from "./ImageViewer.svelte";
+  import type { MarkdownImages } from "./markdown";
   import { streams } from "./stream.svelte";
 
   let {
+    imageStream,
     source,
     label,
     itemId,
     onclose,
     linked = false,
   }: {
+    imageStream?: () => MarkdownImages;
     source: string;
     label: string;
     itemId?: string;
@@ -25,7 +28,7 @@
     let objectURL: string | undefined;
     url = undefined;
     failed = false;
-    void streams.current
+    void (imageStream?.() ?? streams.current)
       .markdownImage(source, itemId, controller.signal)
       .then((blob) => {
         if (!controller.signal.aborted) url = objectURL = URL.createObjectURL(blob);

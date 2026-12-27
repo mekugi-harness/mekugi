@@ -1,0 +1,76 @@
+package acpbridge
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMarkdownImageScope(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := filepath.Join(home, "work")
+	brain := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	artifact := filepath.Join(brain, "active", "proposal.png")
+	other := filepath.Join(brain, "other", "proposal.png")
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{artifact, other, filepath.Join(home, "outside.png"),
+		filepath.Join(cwd, "not published.png"), filepath.Join(cwd, "tool image.png")} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(other, filepath.Join(cwd, "escape.png")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "text.png"), []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := sessionKey{agentID: "agy", sessionID: "active"}
+	sess := &sessionState{cwd: cwd, items: []sessionItem{
+		{Kind: "assistant", Text: "![proposal](" + artifact + ") ![other](" + other + ") ![](../outside.png) ![](escape.png) ![](text.png)"},
+	}}
+	sess.applyUpdateLocked([]byte(`{"sessionUpdate":"tool_call","toolCallId":"message","rawInput":{
+		"ToolName":"send_message_to_user_async","Arguments":{"message":"![tool](tool%20image.png)"},
+		"message":"![not published](not%20published.png)"}}`), AgentConfig{}, false)
+	b := &Bridge{
+		agents:   map[string]*agentProcess{"agy": {cfg: AgentConfig{Kind: "agy"}}},
+		sessions: map[sessionKey]*sessionState{key: sess},
+	}
+	for _, tc := range []struct {
+		path, session string
+		status        int
+	}{
+		{artifact, "active", 200},
+		{"tool%20image.png", "active", 200},
+		{artifact, "unknown", 404},
+		{other, "active", 404},
+		{"not%20published.png", "active", 404},
+		{"../outside.png", "active", 404},
+		{"escape.png", "active", 404},
+		{"text.png", "active", 404},
+		{"https://example.invalid/x.png", "active", 404},
+	} {
+		body := url.Values{"agentId": {"agy"}, "sessionId": {tc.session}, "path": {tc.path}}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		b.ServeMarkdownImage(rec, req)
+		if rec.Code != tc.status || (tc.status == 200 && (!bytes.Equal(rec.Body.Bytes(), data.Bytes()) || rec.Header().Get("Content-Type") != "image/png")) {
+			t.Errorf("%s %s: got %d (%s), want %d", tc.session, tc.path, rec.Code, rec.Header().Get("Content-Type"), tc.status)
+		}
+	}
+}

@@ -1,0 +1,45 @@
+async (page) => {
+  const base = new URL(page.url()).origin;
+  page.setDefaultTimeout(15000);
+  const thread = { id: "native", name: "Native", cwd: "/work", status: { type: "idle" }, turns: [] };
+  const turn = { id: "turn", status: "completed", items: [
+    { type: "agentMessage", id: "answer", text: "![Native](native.png)" },
+  ] };
+  await page.routeWebSocket("**/api/control", socket => {
+    socket.onMessage(raw => {
+      const { id, method } = JSON.parse(raw);
+      if (id === undefined) return;
+      const send = result => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "initialize") return send({ userAgent: "Image fixture" });
+      if (method === "thread/resume") return send({ thread, initialTurnsPage: { data: [turn] } });
+      send({ data: ["thread/list", "thread/subtree/list"].includes(method) ? [thread] : [] });
+    });
+  });
+  const requests = [];
+  await page.route("**/api/resources/attachment-image", async route => {
+    const { thread, body } = route.request().postDataJSON();
+    requests.push({ thread, body });
+    await route.fulfill({ response: await page.request.get(base + "/icon-64.png") });
+  });
+  const verify = async (name, width) => {
+    const image = page.getByRole("img", { name, exact: true });
+    const actual = await image.evaluate(async img => { await img.decode(); return img.naturalWidth; });
+    if (actual !== width || !await image.isVisible()) throw Error(name + ": " + actual);
+  };
+  const remote = "https://example.invalid/image.png";
+  let contacted = false;
+  await page.route(remote, route => { contacted = true; return route.abort(); });
+  await page.goto(base + "/?agy#machine=demo&acp=review&session=source", { waitUntil: "commit" });
+  await verify("Proposal", 180);
+  await verify("Workspace", 64);
+  await page.getByText("Image unavailable · Missing", { exact: true }).waitFor();
+  await page.locator('a[href="' + remote + '"]').getByText("Image unavailable · Remote").waitFor();
+  if (contacted || requests.length) throw Error("ACP image used the wrong host");
+  await page.getByRole("button", { name: "Open Proposal" }).click();
+  await page.getByRole("dialog", { name: "Proposal" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.goto(base + "/?native#machine=demo&thread=native");
+  await verify("Native", 64);
+  if (!requests.some(({ thread, body }) => thread === "native" && body.markdown &&
+    body.itemId === "answer" && body.path === "native.png")) throw Error(JSON.stringify(requests));
+}

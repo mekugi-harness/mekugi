@@ -32,6 +32,7 @@
   import SessionFeatures from "./SessionFeatures.svelte";
   import type ContextBreakdownComponent from "./ContextBreakdown.svelte";
   import SessionInfo from "./SessionInfo.svelte";
+  import { markdownImages } from "./markdown";
   import { streams } from "./stream.svelte";
   import ThreadDocks from "./ThreadDocks.svelte";
   import Transcript from "./Transcript.svelte";
@@ -125,6 +126,7 @@
         : undefined),
   );
   const activeStream = $derived(acpStream ?? stream);
+  setContext(markdownImages, () => activeStream);
   const firstInput = $derived(showingSide ? oneOff?.initial : initial);
   const transcriptEntries = $derived.by(() => {
     if (acpStream) return acpStream.transcriptEntries;

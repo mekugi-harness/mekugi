@@ -13,12 +13,13 @@ import (
 // Control RPC is independent of the Codex host protocol. Both local and remote
 // clients use these envelopes; the admitted endpoint establishes authority.
 const (
-	RPCPath         = "/api/control"
-	RPCSubprotocol  = "mekugi.control.v" + ProtocolVersion
-	ACPPath         = "/api/acp"
-	ACPFiguresPath  = "/api/acp/figures/"
-	ACPSubprotocol  = "mekugi.acp.v1"
-	RPCMessageLimit = InputBodyLimit + (64 << 10)
+	RPCPath              = "/api/control"
+	RPCSubprotocol       = "mekugi.control.v" + ProtocolVersion
+	ACPPath              = "/api/acp"
+	ACPMarkdownImagePath = "/api/acp/markdown-image"
+	ACPFiguresPath       = "/api/acp/figures/"
+	ACPSubprotocol       = "mekugi.acp.v1"
+	RPCMessageLimit      = InputBodyLimit + (64 << 10)
 	// RPCPublicationLimit bounds one server-to-client message, including its
 	// envelope. Relays must admit it so a large publication reaches its client.
 	RPCPublicationLimit = 64 << 20

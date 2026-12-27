@@ -97,17 +97,21 @@ func (c *Connector) resource(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (c *Connector) acpFigure(w http.ResponseWriter, r *http.Request) {
+func (c *Connector) acpResource(w http.ResponseWriter, r *http.Request) {
+	method := http.MethodGet
+	if r.URL.Path == controlapi.ACPMarkdownImagePath {
+		method = http.MethodPost
+	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 	}
 	if r.Method == http.MethodOptions {
-		w.Header().Set("Access-Control-Allow-Methods", "GET")
+		w.Header().Set("Access-Control-Allow-Methods", method)
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.Method != http.MethodGet {
+	if r.Method != method {
 		http.NotFound(w, r)
 		return
 	}
@@ -116,6 +120,10 @@ func (c *Connector) acpFigure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == controlapi.ACPMarkdownImagePath {
+		c.acp.ServeMarkdownImage(w, r.WithContext(ctx))
+		return
+	}
 	figureID := strings.TrimPrefix(r.URL.Path, controlapi.ACPFiguresPath)
 	c.acp.ServeFigure(w, r.WithContext(ctx), figureID)
 }

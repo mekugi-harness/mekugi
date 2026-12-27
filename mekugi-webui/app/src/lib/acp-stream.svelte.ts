@@ -492,6 +492,16 @@ export class AcpStreamAdapter extends AcpThreadActions {
     return undefined;
   }
 
+  async markdownImage(
+    path: string,
+    _itemId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    const state = this.machineState;
+    if (!state) throw new Error("The image's machine is disconnected.");
+    return state.markdownImage(this.agentId, this.threadId, path, signal);
+  }
+
   syncFigures(): void {
     const state = this.machineState;
     const proj = this.projection;
