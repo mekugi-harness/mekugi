@@ -2736,6 +2736,15 @@ pub struct ThreadStatusChangedNotification {
     pub status: ThreadStatus,
 }
 
+/// Loaded threads with unanswered async questions, independent of turn status.
+/// Replaces the previous set without exposing question content to other subscribers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadPendingQuestionsChangedNotification {
+    pub thread_ids: Vec<String>,
+}
+
 /// Replacement snapshot of the earliest pending wake-up per thread.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

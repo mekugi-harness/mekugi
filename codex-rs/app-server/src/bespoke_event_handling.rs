@@ -1338,6 +1338,16 @@ pub(crate) async fn apply_bespoke_event_handling(
             }
         }
         EventMsg::ItemCompleted(mut event) => {
+            if matches!(&event.item, CoreTurnItem::UserMessage(_))
+                || matches!(&event.item, CoreTurnItem::AgentMessage(message) if message.questions.is_some())
+            {
+                thread_watch_manager
+                    .set_pending_questions(
+                        &conversation_id.to_string(),
+                        conversation.has_pending_async_questions().await,
+                    )
+                    .await;
+            }
             let process_changed = matches!(
                 &event.item,
                 CoreTurnItem::CommandExecution(item) if item.process_id.is_some()

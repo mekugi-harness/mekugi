@@ -656,6 +656,13 @@ async fn start_listener(
                 .upsert_thread(&conversation_id.to_string())
                 .await;
         }
+        listener_task_context
+            .thread_watch_manager
+            .set_pending_questions(
+                &conversation_id.to_string(),
+                conversation.has_pending_async_questions().await,
+            )
+            .await;
         let thread_status_rx = listener_task_context
             .thread_watch_manager
             .subscribe(conversation_id)

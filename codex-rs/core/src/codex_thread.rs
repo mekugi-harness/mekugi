@@ -330,6 +330,10 @@ impl CodexThread {
         self.session.session_id().into()
     }
 
+    pub async fn has_pending_async_questions(&self) -> bool {
+        self.session.has_pending_async_questions().await
+    }
+
     pub fn away_mode(&self) -> crate::AwayModeState {
         self.session.services.local_agent_runtime.away_mode.state()
     }

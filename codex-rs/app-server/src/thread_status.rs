@@ -1,3 +1,4 @@
+use crate::outgoing_message::ConnectionId;
 #[cfg(test)]
 use crate::outgoing_message::OutgoingEnvelope;
 #[cfg(test)]
@@ -5,9 +6,11 @@ use crate::outgoing_message::OutgoingMessage;
 use crate::outgoing_message::OutgoingMessageSender;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadActiveFlag;
+use codex_app_server_protocol::ThreadPendingQuestionsChangedNotification;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadStatusChangedNotification;
 use codex_protocol::ThreadId;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -18,6 +21,7 @@ use tokio::sync::watch;
 #[derive(Clone)]
 pub(crate) struct ThreadWatchManager {
     state: Arc<Mutex<ThreadWatchState>>,
+    pending_questions: Arc<Mutex<BTreeSet<String>>>,
     outgoing: Option<Arc<OutgoingMessageSender>>,
     running_turn_count_tx: watch::Sender<usize>,
 }
@@ -74,6 +78,7 @@ impl ThreadWatchManager {
         let (running_turn_count_tx, _running_turn_count_rx) = watch::channel(0);
         Self {
             state: Arc::new(Mutex::new(ThreadWatchState::default())),
+            pending_questions: Default::default(),
             outgoing: None,
             running_turn_count_tx,
         }
@@ -83,8 +88,45 @@ impl ThreadWatchManager {
         let (running_turn_count_tx, _running_turn_count_rx) = watch::channel(0);
         Self {
             state: Arc::new(Mutex::new(ThreadWatchState::default())),
+            pending_questions: Default::default(),
             outgoing: Some(outgoing),
             running_turn_count_tx,
+        }
+    }
+
+    // Serialize snapshot delivery with changes, including connection replay.
+    // Async prompts can outlive a turn and must not keep a thread running.
+    pub(crate) async fn set_pending_questions(&self, thread_id: &str, pending: bool) {
+        let mut ids = self.pending_questions.lock().await;
+        let changed = if pending {
+            ids.insert(thread_id.to_owned())
+        } else {
+            ids.remove(thread_id)
+        };
+        if changed {
+            self.send_questions(&ids, &[]).await;
+        }
+    }
+
+    pub(crate) async fn replay_questions(&self, connection: ConnectionId) {
+        let ids = self.pending_questions.lock().await;
+        if !ids.is_empty() {
+            self.send_questions(&ids, &[connection]).await;
+        }
+    }
+
+    async fn send_questions(&self, ids: &BTreeSet<String>, targets: &[ConnectionId]) {
+        if let Some(outgoing) = &self.outgoing {
+            outgoing
+                .send_server_notification_to_connections(
+                    targets,
+                    ServerNotification::ThreadPendingQuestionsChanged(
+                        ThreadPendingQuestionsChangedNotification {
+                            thread_ids: ids.iter().cloned().collect(),
+                        },
+                    ),
+                )
+                .await;
         }
     }
 
@@ -105,6 +147,7 @@ impl ThreadWatchManager {
     }
 
     pub(crate) async fn remove_thread(&self, thread_id: &str) {
+        self.set_pending_questions(thread_id, false).await;
         let thread_id = thread_id.to_string();
         self.mutate_and_publish(move |state| state.remove_thread(&thread_id))
             .await;
@@ -162,6 +205,7 @@ impl ThreadWatchManager {
     }
 
     pub(crate) async fn note_thread_shutdown(&self, thread_id: &str) {
+        self.set_pending_questions(thread_id, false).await;
         self.update_runtime_for_thread(thread_id, |runtime| {
             runtime.running = false;
             runtime.pending_permission_requests = 0;
@@ -736,6 +780,57 @@ mod tests {
         manager.note_thread_shutdown(INTERACTIVE_THREAD_ID).await;
         assert!(count.has_changed().expect("watch remains open"));
         assert_eq!(*count.borrow_and_update(), 0);
+    }
+
+    #[tokio::test]
+    async fn unanswered_questions_survive_turn_completion_and_replay_until_answered() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let manager =
+            ThreadWatchManager::new_with_outgoing(Arc::new(OutgoingMessageSender::new(tx)));
+        manager.note_turn_started(INTERACTIVE_THREAD_ID).await;
+        recv_status_changed_notification(&mut rx).await;
+        manager
+            .set_pending_questions(INTERACTIVE_THREAD_ID, true)
+            .await;
+        let snapshot = |message: OutgoingMessage| {
+            let OutgoingMessage::AppServerNotification(envelope) = message else {
+                panic!("expected notification")
+            };
+            let ServerNotification::ThreadPendingQuestionsChanged(snapshot) = envelope.notification
+            else {
+                panic!("expected pending questions")
+            };
+            snapshot.thread_ids
+        };
+        let OutgoingEnvelope::Broadcast { message } = rx.try_recv().unwrap() else {
+            panic!("expected broadcast")
+        };
+        assert_eq!(snapshot(message), vec![INTERACTIVE_THREAD_ID]);
+        manager
+            .note_turn_completed(INTERACTIVE_THREAD_ID, false)
+            .await;
+        assert_eq!(
+            recv_status_changed_notification(&mut rx).await.status,
+            ThreadStatus::Idle
+        );
+        manager.replay_questions(ConnectionId(9)).await;
+        let OutgoingEnvelope::ToConnection {
+            connection_id,
+            message,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected replay")
+        };
+        assert_eq!(connection_id, ConnectionId(9));
+        assert_eq!(snapshot(message), vec![INTERACTIVE_THREAD_ID]);
+        manager
+            .set_pending_questions(INTERACTIVE_THREAD_ID, false)
+            .await;
+        let OutgoingEnvelope::Broadcast { message } = rx.try_recv().unwrap() else {
+            panic!("expected broadcast")
+        };
+        assert!(snapshot(message).is_empty());
     }
 
     #[tokio::test]

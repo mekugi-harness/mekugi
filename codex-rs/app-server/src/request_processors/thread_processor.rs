@@ -4657,6 +4657,9 @@ impl ThreadRequestProcessor {
         self.thread_state_manager
             .connection_initialized(connection_id, capabilities)
             .await;
+        self.thread_watch_manager
+            .replay_questions(connection_id)
+            .await;
     }
 
     pub(crate) async fn connection_closed(&self, connection_id: ConnectionId) {

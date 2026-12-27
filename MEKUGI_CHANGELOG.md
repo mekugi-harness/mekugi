@@ -208,6 +208,9 @@ git diff rust-v0.173.0 HEAD
   apply to child reports, answer-only forks, samples, or schema-bound
   responses. The headless client identifies itself as `mekugi-headless`
   to keep automation free of interactive suggestions.
+- `thread/pendingQuestions/changed` lists loaded threads with unanswered
+  async questions, including on reconnect when nonempty. Clients can
+  show attention without treating idle threads as running.
 - Both question tools share rich options (preview and explicit recommendation)
   and support optional headings and free-text-only questions. Runtime-assigned
   qN IDs continue

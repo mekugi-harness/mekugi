@@ -19,6 +19,10 @@ use std::collections::BTreeMap;
 pub(crate) type PendingAsyncQuestions = BTreeMap<String, (Option<u64>, AsyncUserInputQuestion)>;
 
 impl Session {
+    pub(crate) async fn has_pending_async_questions(&self) -> bool {
+        !self.state.lock().await.pending_async_questions.is_empty()
+    }
+
     #[tracing::instrument(skip_all)]
     pub(crate) async fn remember_async_questions(&self, questions: &[AsyncUserInputQuestion]) {
         let mut state = self.state.lock().await;

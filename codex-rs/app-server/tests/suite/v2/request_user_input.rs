@@ -6,6 +6,7 @@ use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::ThreadAwayModeAction;
 use codex_app_server_protocol::ThreadAwayModeParams;
 use codex_app_server_protocol::ThreadAwayModeResponse;
+use codex_app_server_protocol::ThreadPendingQuestionsChangedNotification;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -91,7 +92,13 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
     assert_eq!(set.state.root_thread_id, thread.id);
     release_question.send(()).expect("the provider is waiting");
 
-    timeout(DEFAULT_READ_TIMEOUT, async {
+    let pending: ThreadPendingQuestionsChangedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_notification("thread/pendingQuestions/changed"),
+    )
+    .await??;
+    assert_eq!(pending.thread_ids, vec![thread.id.clone()]);
+    let question_id = timeout(DEFAULT_READ_TIMEOUT, async {
         loop {
             if let JSONRPCMessage::Notification(note) = app.read_next_message().await?
                 && note.method == "item/completed"
@@ -100,7 +107,9 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
                         && params["item"]["questions"][0]["question"] == question
                 })
             {
-                return Ok::<_, anyhow::Error>(());
+                return Ok::<_, anyhow::Error>(
+                    note.params.unwrap()["item"]["questions"][0]["id"].clone(),
+                );
             }
         }
     })
@@ -115,6 +124,8 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
         "provider must not see a continuation while Away",
     );
 
+    let answers = json!([{"id": question_id, "other": "Proceed now"}]);
+    let reply = format!("<question_answers>{answers}</question_answers>");
     let _: TurnSteerResponse = app
         .request(|request_id| ClientRequest::TurnSteer {
             request_id,
@@ -122,20 +133,26 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
                 thread_id: thread.id.clone(),
                 expected_turn_id: turn.id.clone(),
                 input: vec![V2UserInput::Text {
-                    text: "Proceed now".into(),
+                    text: reply.clone(),
                     text_elements: vec![],
                 }],
                 ..Default::default()
             },
         })
         .await?;
+    let answered: ThreadPendingQuestionsChangedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_notification("thread/pendingQuestions/changed"),
+    )
+    .await??;
+    assert!(answered.thread_ids.is_empty());
     timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
     let follow_up: serde_json::Value = serde_json::from_slice(&server.requests().await[1])?;
     let input = follow_up["input"].as_array().expect("provider input");
     assert!(
         input
             .iter()
-            .any(|item| { item["role"] == "user" && item["content"][0]["text"] == "Proceed now" })
+            .any(|item| { item["role"] == "user" && item["content"][0]["text"] == reply })
     );
     let cleared: ThreadAwayModeResponse = app
         .request(|request_id| ClientRequest::ThreadAwayMode {
