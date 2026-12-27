@@ -51,6 +51,8 @@ git diff rust-v0.173.0 HEAD
   Apps connectors. Configured MCP servers remain available. External
   agent migration and user verification RPCs report unsupported; the
   cross-environment file-copy extension is absent.
+- Native config editing omits stock terminal preference and Windows
+  sandbox setters. Config parsing and generic path edits are unchanged.
 - Native config writers, including plugin and marketplace edits, lock the
   resolved target across processes using a file such as `config.toml.lock`.
   A stale `expectedVersion` on `config/value/write` or `config/batchWrite`
