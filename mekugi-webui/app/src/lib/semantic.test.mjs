@@ -4467,6 +4467,7 @@ for (const text of ["!inspect logs", "/archive"]) {
       assert.ok(await control.sendInput(text, [], { followUp: offer }));
       const turns = machine.requests.filter((r) => r.method === "turn/start");
       assert.equal(turns.length, 1);
+      assert.equal(turns[0].params.expectedPreviousTurnId, turn.id);
       assert.deepEqual(turns[0].params.input, [{ type: "text", text, text_elements: [] }]);
       assert.equal(stream.transcriptEntries.at(-1).text, text);
       assert.equal(editor.text, "Keep this");
@@ -5072,6 +5073,45 @@ test("sendInput recovers once if turn/start races with unload and returns thread
     assert.equal(starts, 2);
     assert.equal(clientIds[0], clientIds[1]);
     assert.equal(stream.attached, true);
+  } finally {
+    control.release();
+    await stream.close();
+    streams.current = previous;
+  }
+});
+
+test("a retry of a restored action cannot steer a newer turn", async () => {
+  storage.clear();
+  const page = transcriptTurnPage(1, 1, null);
+  page.data[0].items[0].text =
+    "Ready.\n<follow_up_actions><action>Deploy</action></follow_up_actions>";
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("restored", page),
+    "turn/start": () => {
+      throw new TransportError("No response", "refused");
+    },
+  });
+  const previous = streams.current;
+  const stream = (streams.current = new Stream());
+  const control = new ThreadControl();
+  stream.connect("restored", machine);
+  control.connect("restored", machine);
+  try {
+    await stream.refresh();
+    await control.reviewHooks(true);
+    assert.equal(control.followUp.turnId, "t1");
+    assert.ok(await control.sendInput("Deploy", [], { followUp: control.followUp }));
+    machine.emitNotification({
+      method: "turn/started",
+      params: { threadId: "restored", turn: { id: "t2", status: "inProgress", items: [] } },
+    });
+    assert.equal(stream.activeTurnId, "t2");
+    await control.recover(control.recoveries[0].id, "retry");
+    const requests = machine.requests.filter((r) => r.method?.startsWith("turn/"));
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].method, "turn/start");
+    assert.equal(requests[0].params.expectedPreviousTurnId, "t1");
+    assert.deepEqual(requests[1], requests[0]);
   } finally {
     control.release();
     await stream.close();

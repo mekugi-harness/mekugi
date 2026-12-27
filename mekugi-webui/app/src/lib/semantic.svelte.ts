@@ -99,6 +99,7 @@ export type RewindPreview = { changeIds: string[]; reason: string | null };
 
 export type RecoveryDraft = {
   id: string;
+  expectedPreviousTurnId?: string;
   clientUserMessageId?: string;
   input: UserInput[];
   shell?: string;
@@ -980,6 +981,7 @@ export class ThreadControl {
     if (options.followUp) {
       // A suggestion is literal user text, never a command or the editor draft.
       if (
+        !options.followUp.turnId ||
         this.followUp !== options.followUp ||
         !options.followUp.followUps?.actions.some((a) => a.query === text)
       )
@@ -1016,7 +1018,8 @@ export class ThreadControl {
       responsesapiClientMetadata: options.restored?.responsesapiClientMetadata,
       input,
       shell,
-      queued: !!options.queue,
+      expectedPreviousTurnId: options.followUp?.turnId,
+      queued: !options.followUp && !!options.queue,
     };
     const activeTurn = stream.activeTurnId;
     this.pending++;
@@ -1077,12 +1080,15 @@ export class ThreadControl {
           draft.input,
         );
         try {
-          if (activeTurn) {
+          // Retrying a follow-up must not steer work started on another client.
+          if (activeTurn && !draft.expectedPreviousTurnId) {
             const params: TurnSteerParams = { ...common, expectedTurnId: activeTurn };
             await machine.request("turn/steer", params, { signal });
             streams.current.markSent(machine, threadId, common.clientUserMessageId, activeTurn);
           } else {
-            const params: TurnStartParams = common;
+            const params: TurnStartParams = draft.expectedPreviousTurnId
+              ? { ...common, expectedPreviousTurnId: draft.expectedPreviousTurnId }
+              : common;
             try {
               const { turn } = await machine.request<TurnStartResponse>("turn/start", params, {
                 signal,
