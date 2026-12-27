@@ -43,6 +43,13 @@
             "audio"
           ],
           "type": "string"
+        },
+        {
+          "description": "Hosted video reads in user turns.",
+          "enum": [
+            "video"
+          ],
+          "type": "string"
         }
       ]
     },

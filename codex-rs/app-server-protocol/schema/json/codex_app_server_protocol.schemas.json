@@ -12481,6 +12481,30 @@
           },
           {
             "properties": {
+              "execution": {
+                "$ref": "#/definitions/v2/VideoExecution"
+              },
+              "file_id": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "input_video_reference"
+                ],
+                "title": "InputVideoReferenceContentItemType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "execution",
+              "file_id",
+              "type"
+            ],
+            "title": "InputVideoReferenceContentItem",
+            "type": "object"
+          },
+          {
+            "properties": {
               "annotations": {
                 "items": true,
                 "type": [
@@ -16435,6 +16459,13 @@
             "description": "Audio attachments included in user turns.",
             "enum": [
               "audio"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "Hosted video reads in user turns.",
+            "enum": [
+              "video"
             ],
             "type": "string"
           }
@@ -31668,6 +31699,52 @@
             "type": "object"
           },
           {
+            "description": "Browser upload. The URL must be an inline base64 data URL.",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "file"
+                ],
+                "title": "FileUserInputType",
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "url"
+            ],
+            "title": "FileUserInput",
+            "type": "object"
+          },
+          {
+            "description": "File on the execution machine, captured before admission.",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "localFile"
+                ],
+                "title": "LocalFileUserInputType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "type"
+            ],
+            "title": "LocalFileUserInput",
+            "type": "object"
+          },
+          {
             "properties": {
               "name": {
                 "type": "string"
@@ -31723,6 +31800,13 @@
           "low",
           "medium",
           "high"
+        ],
+        "type": "string"
+      },
+      "VideoExecution": {
+        "description": "Hosted reads use the same execution mode on the reference and tool.",
+        "enum": [
+          "server"
         ],
         "type": "string"
       },

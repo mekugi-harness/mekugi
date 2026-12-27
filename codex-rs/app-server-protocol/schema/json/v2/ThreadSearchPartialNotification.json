@@ -4382,6 +4382,52 @@
           "type": "object"
         },
         {
+          "description": "Browser upload. The URL must be an inline base64 data URL.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "file"
+              ],
+              "title": "FileUserInputType",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "type",
+            "url"
+          ],
+          "title": "FileUserInput",
+          "type": "object"
+        },
+        {
+          "description": "File on the execution machine, captured before admission.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "localFile"
+              ],
+              "title": "LocalFileUserInputType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "type"
+          ],
+          "title": "LocalFileUserInput",
+          "type": "object"
+        },
+        {
           "properties": {
             "name": {
               "type": "string"

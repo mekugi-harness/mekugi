@@ -176,6 +176,30 @@
         },
         {
           "properties": {
+            "execution": {
+              "$ref": "#/definitions/VideoExecution"
+            },
+            "file_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "input_video_reference"
+              ],
+              "title": "InputVideoReferenceContentItemType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "execution",
+            "file_id",
+            "type"
+          ],
+          "title": "InputVideoReferenceContentItem",
+          "type": "object"
+        },
+        {
+          "properties": {
             "annotations": {
               "items": true,
               "type": [
@@ -1476,6 +1500,13 @@
           "type": "object"
         }
       ]
+    },
+    "VideoExecution": {
+      "description": "Hosted reads use the same execution mode on the reference and tool.",
+      "enum": [
+        "server"
+      ],
+      "type": "string"
     }
   },
   "properties": {
