@@ -2107,6 +2107,7 @@ fn fill_missing_thread_item_metadata_preserves_identity_and_prefers_state_git_fi
                 .expect("valid git remote URL"),
         ),
         source: None,
+        thread_source: None,
         history_mode: Default::default(),
         attached_to_thread_id: None,
         parent_thread_id: None,
@@ -2142,6 +2143,7 @@ fn fill_missing_thread_item_metadata_preserves_identity_and_prefers_state_git_fi
                 .expect("valid git remote URL"),
         ),
         source: Some(SessionSource::Exec),
+        thread_source: Some(ThreadSource::User),
         history_mode: Default::default(),
         attached_to_thread_id: None,
         parent_thread_id: None,
@@ -2182,6 +2184,7 @@ fn fill_missing_thread_item_metadata_preserves_identity_and_prefers_state_git_fi
         Some("https://example.com/state.git")
     );
     assert_eq!(item.source, Some(SessionSource::Exec));
+    assert_eq!(item.thread_source, Some(ThreadSource::User));
     assert_eq!(item.agent_nickname.as_deref(), Some("state-agent"));
     assert_eq!(item.agent_role.as_deref(), Some("state-role"));
     assert_eq!(item.model_provider.as_deref(), Some("state-provider"));

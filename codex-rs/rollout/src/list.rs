@@ -44,6 +44,7 @@ use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::user_message_preview;
 use serde_json::Value;
 
@@ -91,6 +92,8 @@ pub struct ThreadItem {
     pub git_origin_url: Option<SanitizedGitUrl>,
     /// Session source from session metadata.
     pub source: Option<SessionSource>,
+    /// Creation source used to distinguish internal forks from user threads.
+    pub thread_source: Option<ThreadSource>,
     /// Persisted thread history contract selected when this thread was created.
     pub history_mode: ThreadHistoryMode,
     /// Parent of a persisted attached thread.
@@ -139,6 +142,7 @@ struct HeadTailSummary {
     git_sha: Option<String>,
     git_origin_url: Option<SanitizedGitUrl>,
     source: Option<SessionSource>,
+    thread_source: Option<ThreadSource>,
     history_mode: ThreadHistoryMode,
     parent_thread_id: Option<ThreadId>,
     agent_nickname: Option<String>,
@@ -715,6 +719,7 @@ async fn build_thread_item(
             git_sha,
             git_origin_url,
             source,
+            thread_source: summary.thread_source,
             history_mode,
             parent_thread_id,
             agent_nickname,
@@ -937,6 +942,7 @@ fn read_head_summary(
                             .history_base
                             .is_some_and(|base| base.end_ordinal_exclusive > 0)
                         && !session_meta_line.meta.source.is_non_root_agent();
+                    summary.thread_source = session_meta_line.meta.thread_source;
                     summary.history_mode = session_meta_line.meta.history_mode;
                     summary.parent_thread_id = session_meta_line.meta.parent_thread_id;
                     summary.agent_nickname = session_meta_line.meta.agent_nickname.clone();

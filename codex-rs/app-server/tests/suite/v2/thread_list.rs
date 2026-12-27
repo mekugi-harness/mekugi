@@ -4,6 +4,7 @@ use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_fake_parented_rollout_with_source;
 use app_test_support::create_fake_rollout;
+use app_test_support::create_fake_rollout_with_session_and_thread_source;
 use app_test_support::create_fake_rollout_with_source;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_repeating_assistant;
@@ -45,6 +46,7 @@ use codex_protocol::protocol::GitInfo as CoreGitInfo;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource as CoreSessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::ThreadSource;
 use codex_rollout::RolloutItem;
 use codex_rollout::append_rollout_item_to_path;
 use codex_rollout::read_session_meta_line;
@@ -3691,6 +3693,21 @@ async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads()
         CoreSessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())),
     )?;
 
+    let mut side_threads = Vec::new();
+    for kind in ["mekugi_btw", "mekugi_side", "mekugi_side_question"] {
+        let id = create_fake_rollout_with_session_and_thread_source(
+            codex_home.path(),
+            "2025-02-04T10-00-00",
+            "2025-02-04T10:00:00Z",
+            "Side thread",
+            Some("mock_provider"),
+            /*git_info*/ None,
+            CoreSessionSource::Cli,
+            Some(ThreadSource::Feature(kind.to_string())),
+        )?;
+        side_threads.push((id, kind));
+    }
+
     let mut mcp = init_mcp(codex_home.path()).await?;
     let set_name_req = mcp
         .send_raw_request(
@@ -3700,38 +3717,40 @@ async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads()
         .await?;
     let _: serde_json::Value = mcp.read_response(set_name_req).await?;
 
-    let compact_req = mcp
-        .send_raw_request(
-            "thread/list",
-            Some(json!({
-                "compact": true,
-                "modelProviders": ["mock_provider"],
-                "sourceKinds": ["cli", "subAgentOther"],
-            })),
-        )
-        .await?;
-    let compact_res: ThreadListResponse = mcp.read_response(compact_req).await?;
-    assert!(!compact_res.data.iter().any(|t| t.id == guardian_id));
-    assert_eq!(compact_res.data.len(), 2);
+    for db_only in [false, true] {
+        let compact_req = mcp
+            .send_raw_request(
+                "thread/list",
+                Some(json!({
+                    "compact": true,
+                    "useStateDbOnly": db_only,
+                    "modelProviders": ["mock_provider"],
+                    "sourceKinds": ["cli", "subAgentOther"],
+                })),
+            )
+            .await?;
+        let compact_res: ThreadListResponse = mcp.read_response(compact_req).await?;
+        assert_eq!(compact_res.data.len(), 2, "useStateDbOnly={db_only}");
 
-    let named = compact_res
-        .data
-        .iter()
-        .find(|t| t.id == named_id)
-        .expect("named thread");
-    assert_eq!(named.name.as_deref(), Some("Short title"));
-    assert_eq!(named.preview, "");
-    assert!(named.git_info.is_none());
-    assert!(named.path.is_none());
+        let named = compact_res
+            .data
+            .iter()
+            .find(|t| t.id == named_id)
+            .expect("named thread");
+        assert_eq!(named.name.as_deref(), Some("Short title"));
+        assert_eq!(named.preview, "");
+        assert!(named.git_info.is_none());
+        assert!(named.path.is_none());
 
-    let unnamed = compact_res
-        .data
-        .iter()
-        .find(|t| t.id == unnamed_id)
-        .expect("unnamed thread");
-    assert_eq!(unnamed.preview.chars().count(), 240);
-    assert!(unnamed.git_info.is_none());
-    assert!(unnamed.path.is_none());
+        let unnamed = compact_res
+            .data
+            .iter()
+            .find(|t| t.id == unnamed_id)
+            .expect("unnamed thread");
+        assert_eq!(unnamed.preview.chars().count(), 240);
+        assert!(unnamed.git_info.is_none());
+        assert!(unnamed.path.is_none());
+    }
 
     let full_req = mcp
         .send_raw_request(
@@ -3744,7 +3763,18 @@ async fn thread_list_compact_strips_heavy_fields_and_excludes_internal_threads()
         )
         .await?;
     let full_res: ThreadListResponse = mcp.read_response(full_req).await?;
-    assert_eq!(full_res.data.len(), 3);
+    assert_eq!(full_res.data.len(), 3 + side_threads.len());
+    for (id, kind) in side_threads {
+        let side = full_res
+            .data
+            .iter()
+            .find(|t| t.id == id)
+            .expect("side thread");
+        assert_eq!(
+            side.thread_source.clone().map(String::from).as_deref(),
+            Some(kind)
+        );
+    }
     assert!(full_res.data.iter().any(|t| t.id == guardian_id));
     let full_named = full_res
         .data

@@ -634,6 +634,7 @@ git diff rust-v0.173.0 HEAD
   `preview` for named threads (capping unnamed `preview` to 240 characters)
   and exclude internal threads (`guardian_review`, `mekugi_btw`,
   `mekugi_side`, `mekugi_side_question`, and guardian sub-agents) server-side.
+  Both SQLite and rollout listings preserve the saved `threadSource`.
   `updatedAfter` filters threads to an inclusive Unix-second lower bound on
   `updatedAt` and terminates `updated_at` descending pagination once older
   threads are reached.
