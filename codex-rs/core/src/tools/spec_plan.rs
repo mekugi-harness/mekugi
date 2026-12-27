@@ -1371,6 +1371,13 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         ));
     }
 
+    if exec_enabled(registry) {
+        registry.add_with_exposure(
+            crate::tools::handlers::SwitchProject,
+            ToolExposure::DirectModelOnly,
+        );
+    }
+
     if context.wakeups_enabled && exec_enabled(registry) {
         registry.add_with_exposure(
             crate::tools::handlers::ScheduleWakeup,

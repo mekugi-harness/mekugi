@@ -4702,6 +4702,7 @@ mod tests {
         let notification =
             ServerNotification::ThreadSettingsUpdated(v2::ThreadSettingsUpdatedNotification {
                 thread_id: "thr_123".to_string(),
+                instruction_sources: None,
                 thread_settings: v2::ThreadSettings {
                     disabled_plugin_ids: Vec::new(),
                     environments: Some(Vec::new()),

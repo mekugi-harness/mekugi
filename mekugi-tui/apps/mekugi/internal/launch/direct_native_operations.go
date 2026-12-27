@@ -722,6 +722,7 @@ func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.
 	}
 	c.mu.Lock()
 	c.sideThread = sideID
+	c.observeThreadMetaLocked(sideID, resp.Thread, resp.Model, resp.ReasoningEffort, resp.ServiceTier, cmp.Or(resp.Cwd, resp.Thread.Cwd, c.workspace), true)
 	// The fork shares Main's account quota even if Main later resumes another family.
 	c.sideRateLimits = quota
 	c.sideFirstTurn = ""
@@ -750,6 +751,7 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	delete(c.firstInputs, sideID)
+	delete(c.threadMeta, sideID)
 	c.sideThread = ""
 	c.sideRateLimits = nil
 	c.sideFirstTurn = ""

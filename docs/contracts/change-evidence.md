@@ -166,6 +166,12 @@ as its cwd. Never follow a command's `cd` to change that root. Outside a
 qualifying session, run the shell normally without a shell diff. This
 gate does not apply to explicit fs operations.
 
+An explicit `switch_project` replaces the session-start root for this
+thread only. Rediscover the Git root using the same eligibility rules.
+Require idle shells and cells and no published workspace-scoped file for
+this thread in the session change store, even after a revert or restart.
+Other threads' records and ephemeral files don't lock this thread.
+
 Use Git's index and object store privately, outside the workspace. Keep
 the user's index, objects, refs and configuration untouched. Select the
 private Git paths and comparison settings independently of inherited Git

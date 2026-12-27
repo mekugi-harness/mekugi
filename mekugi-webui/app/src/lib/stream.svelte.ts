@@ -3140,10 +3140,13 @@ export class Stream {
         break;
       }
       case "thread/settings/updated": {
-        if (notification.params.threadId !== id || !this.session) return;
-        const settings = notification.params.threadSettings;
+        const { threadId, threadSettings: settings } = notification.params;
+        if (settings.cwd && (threadId === id || this.#workspaces.has(threadId)))
+          this.#workspaces.set(threadId, settings.cwd);
+        if (threadId !== id || !this.session) return;
         this.session = {
           ...this.session,
+          workspace: settings.cwd || this.session.workspace,
           model: settings.model || this.session.model,
           effort: settings.effort ?? undefined,
           serviceTier: settings.serviceTier ?? undefined,

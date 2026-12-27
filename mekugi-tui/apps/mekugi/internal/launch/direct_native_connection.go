@@ -758,7 +758,12 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.clearMenuLocked()
 		c.dismissedComp = completion.Target{}
 		c.displayGen++
-		clear(c.threadMeta)
+		// One-off stays attached even when Main moves to another family.
+		for id := range c.threadMeta {
+			if id != c.sideThread {
+				delete(c.threadMeta, id)
+			}
+		}
 		if len(c.subscribedChildren) > 0 {
 			c.signalDisplayLocked()
 		}
@@ -1044,7 +1049,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		},
 		Resume:    c.resumeView,
 		Menu:      cloneMenuView(c.menu),
-		Panel:     clonePanelView(c.panel),
+		Panel:     c.panelViewLocked(),
 		Version:   sessionpresentation.Version{Attachment: c.attachID, Revision: c.revision},
 		Main:      sessionpresentation.Thread{ID: c.mainThread, Caller: mainCaller},
 		Displayed: sessionpresentation.Thread{ID: displayed, Caller: displayedCaller},

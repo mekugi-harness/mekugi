@@ -496,6 +496,8 @@ test("live sidebar changes take precedence over an in-flight thread list", async
       status: { type: "active", activeFlags: ["waitingOnUserInput"] },
     });
     notify("thread/started", { thread: thread("started", "Live title") });
+    notify("thread/settings/updated", { threadId: "started", threadSettings: { cwd: "/new" } });
+    assert.equal(machine.sessions.find((item) => item.id === "started").workspace, "/new");
     notify("thread/deleted", { threadId: "deleted" });
     first.resolve({ data: [thread("first"), thread("archived")], nextCursor: "tail" });
     await tailRequested.promise;
@@ -526,6 +528,7 @@ test("live sidebar changes take precedence over an in-flight thread list", async
     await refresh;
     assert.equal(machine.sessions.find((item) => item.id === "first").updated, 348_000);
     assert.equal(machine.sessions.find((item) => item.id === "started").updated, 324_000);
+    assert.equal(machine.sessions.find((item) => item.id === "started").workspace, "/new");
     assert.deepEqual(
       machine.sessions.map(({ id, title, status, waiting }) => [id, title, status.text, waiting]),
       [

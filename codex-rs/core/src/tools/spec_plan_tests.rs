@@ -3034,6 +3034,7 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
             "request_user_input_async",
             "send_message_to_user_async",
             "new_context",
+            "switch_project",
             // Hosted Responses tools.
             "web_search",
         ]

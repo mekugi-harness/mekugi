@@ -67,7 +67,7 @@ func TestNativeReconnectOneOffQuotaAfterMainSwitch(t *testing.T) {
 		case custom:
 			return jsontext.Value(`{"thread":{"id":"` + custom + `","cwd":"/tmp/ws"},"modelProvider":"custom","model":"vendor-model"}`)
 		case "thr-side":
-			return jsontext.Value(`{"thread":{"id":"thr-side","threadSource":"mekugi_side","turns":[{"id":"side-turn","status":"inProgress"}]},"modelProvider":"openai","model":"gpt-5"}`)
+			return jsontext.Value(`{"thread":{"id":"thr-side","threadSource":"mekugi_side","cwd":"/tmp/restored-side","turns":[{"id":"side-turn","status":"inProgress"}]},"modelProvider":"openai","model":"gpt-5"}`)
 		default:
 			return mockRPCError("unexpected resume")
 		}
@@ -94,6 +94,9 @@ func TestNativeReconnectOneOffQuotaAfterMainSwitch(t *testing.T) {
 	restored := f.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.View.Interrupt.Turn == "side-turn"
 	}).Frame.View
+	if restored.SourceWorkspace() != "/tmp/restored-side" {
+		t.Fatalf("restored One-off directory = %q", restored.SourceWorkspace())
+	}
 	if restored.Main.ID != custom || restored.Input != opened.SideThread || len(restored.Caption.Limits) != 0 {
 		t.Fatalf("restored Main=%+v input=%+v limits=%+v", restored.Main, restored.Input, restored.Caption.Limits)
 	}

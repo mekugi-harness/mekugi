@@ -5,6 +5,7 @@ use crate::request_processors::thread_settings_from_config_snapshot;
 use crate::server_request_error::is_turn_transition_server_request_error;
 use crate::thread_state::PendingApprovalPrompt;
 use crate::thread_state::PendingShellGuardRequest;
+use crate::thread_state::SettingsChange;
 use crate::thread_state::ThreadListenerCommand;
 use crate::thread_state::ThreadState;
 use crate::thread_state::finish_prompt;
@@ -1565,15 +1566,23 @@ pub(crate) async fn apply_bespoke_event_handling(
                 let mut state = thread_state.lock().await;
                 state.note_thread_settings(thread_settings.clone())
             };
-            if changed {
-                outgoing
-                    .send_server_notification(ServerNotification::ThreadSettingsUpdated(
-                        ThreadSettingsUpdatedNotification {
-                            thread_id: conversation_id.to_string(),
-                            thread_settings,
-                        },
-                    ))
-                    .await;
+            let notification =
+                ServerNotification::ThreadSettingsUpdated(ThreadSettingsUpdatedNotification {
+                    thread_id: conversation_id.to_string(),
+                    thread_settings,
+                    instruction_sources: if changed == SettingsChange::Workspace {
+                        Some(conversation.legacy_instruction_sources().await)
+                    } else {
+                        None
+                    },
+                });
+            match changed {
+                SettingsChange::Unchanged => {}
+                SettingsChange::Settings => outgoing.send_server_notification(notification).await,
+                // Sidebar clients need the new workspace even without a transcript subscription.
+                SettingsChange::Workspace => {
+                    outgoing.send_global_server_notification(notification).await
+                }
             }
         }
         EventMsg::TurnDiff(turn_diff_event) => {

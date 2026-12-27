@@ -530,8 +530,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "thread/settings/updated":
 		var p struct {
-			ThreadID       string `json:"threadId"`
-			ThreadSettings *struct {
+			ThreadID           string   `json:"threadId"`
+			InstructionSources []string `json:"instructionSources"`
+			ThreadSettings     *struct {
 				Cwd                     string                   `json:"cwd"`
 				ActivePermissionProfile *directPermissionProfile `json:"activePermissionProfile"`
 				ApprovalPolicy          jsontext.Value           `json:"approvalPolicy"`
@@ -550,6 +551,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		c.mu.Lock()
 		switch p.ThreadID {
 		case c.mainThread:
+			if p.InstructionSources != nil || s.Cwd != "" && s.Cwd != c.workspace {
+				c.instructionSources = p.InstructionSources
+			}
 			c.workspace = cmp.Or(s.Cwd, c.workspace)
 			c.permissionProfile = ""
 			if s.ActivePermissionProfile != nil {
@@ -574,8 +578,13 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.tier = *s.ServiceTier
 			}
 			c.rememberUnsubmittedSettingsLocked(s.ApprovalPolicy, s.ApprovalsReviewer)
-			c.publishLocked()
+			if c.panel != nil && c.panelKind == "status" {
+				c.updateOpenStatusPanelLocked(c.panel.ID)
+			} else {
+				c.publishLocked()
+			}
 		case c.sideThread:
+			c.observeThreadMetaLocked(p.ThreadID, directWireThread{}, "", "", "", s.Cwd, false)
 			c.sideModel = cmp.Or(s.Model, c.sideModel)
 			c.sideEffort = ""
 			if s.Effort != nil {

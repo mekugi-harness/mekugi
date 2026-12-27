@@ -435,6 +435,8 @@ pub struct ThreadSettings {
 pub struct ThreadSettingsUpdatedNotification {
     pub thread_id: String,
     pub thread_settings: ThreadSettings,
+    /// Loaded instruction paths on a workspace change. An empty list clears prior sources.
+    pub instruction_sources: Option<Vec<LegacyAppPathString>>,
 }
 
 #[derive(

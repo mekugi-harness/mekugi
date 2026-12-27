@@ -86,6 +86,13 @@ git diff rust-v0.173.0 HEAD
 - Native app-server publishes explicit command and file-change decisions with
   `item/approval/updated` and retains them on their transcript item, separate
   from execution results. Older history without a decision remains readable.
+- The `switch_project` tool changes a local thread's working directory
+  for subsequent steps and resume, including shell evidence discovery.
+  It requires idle commands and cells and no recorded workspace change
+  in this thread. Directory changes reach sidebar clients via the existing
+  experimental `thread/settings/updated` notification, even without a
+  transcript subscription. Its nullable `instructionSources` contains
+  the loaded paths on workspace changes, or an empty list to clear them.
 - The managed daemon adds deferred `schedule_wakeup` to persistent root
   threads. SQLite stores one-shot deadlines independently of shell sessions.
   Overdue alarms resume the original thread and request an idle-only turn

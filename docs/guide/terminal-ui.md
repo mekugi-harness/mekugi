@@ -17,6 +17,12 @@ lines below the view after you scroll back (▼ N below), and the
 arrow keys that act on an empty composer: ↓ roster and → diff (or ← main from
 Diff), plus `ctrl+e` view. Narrow lines shorten the directory and title, then
 drop the least important parts; failed counts outlast the title.
+
+After a [project switch](agent-tools.md), the second line follows the
+thread on screen. Main and One-off can have different directories.
+`/status` and `/session` Overview show Main's current directory even if
+already open. `/status` also lists Main's loaded instruction files.
+
 A read-only composer shows muted `Read only`. The line above it still
 shows the displayed thread's activity and elapsed time while it works.
 It also shows running processes, then running agents, when present.

@@ -1,9 +1,23 @@
 # Agent tools and change review
 
+Before the first recorded workspace change, the agent can call
+`switch_project` with an absolute directory. The thread must have exactly
+one local environment configured by the thread itself, not by an external
+host.
+For example, switching from `/src/api` to `/src/web` makes the next step
+use `/src/web`, including its project instructions and Git change tracking.
+The same thread moves in the sidebar and resumes there by default.
+
+Reads and scratch files under `SESSION_TMP` don't lock the project. Finish
+running shell commands and pending JavaScript cells before switching.
+Once the thread records a workspace edit, reverting it or resuming the
+thread doesn't unlock switching. A shell `cd` or a command's `workdir`
+never moves the thread.
+
 ## Filesystem edits
 
 Agents edit files in JavaScript with the built-in `fs` promises subset.
-Paths are relative to the turn's working directory unless absolute. For
+Paths are relative to the step's working directory unless absolute. For
 example, the agent can make a checked literal edit.
 
 ```js

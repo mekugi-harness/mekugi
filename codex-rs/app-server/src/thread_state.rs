@@ -147,6 +147,13 @@ pub(crate) struct ThreadState {
     watch_registration: WatchRegistration,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SettingsChange {
+    Unchanged,
+    Settings,
+    Workspace,
+}
+
 impl ThreadState {
     /// Serializes goal edits, cold resume, and terminal cleanup for this exact state.
     pub(crate) async fn lock_goal_resume(state: &Mutex<Self>) -> tokio::sync::OwnedMutexGuard<()> {
@@ -345,10 +352,17 @@ impl ThreadState {
         }
     }
 
-    pub(crate) fn note_thread_settings(&mut self, thread_settings: ThreadSettings) -> bool {
-        let changed = self.last_thread_settings.as_ref() != Some(&thread_settings);
+    pub(crate) fn note_thread_settings(
+        &mut self,
+        thread_settings: ThreadSettings,
+    ) -> SettingsChange {
+        let change = match &self.last_thread_settings {
+            Some(old) if old == &thread_settings => return SettingsChange::Unchanged,
+            Some(old) if old.cwd == thread_settings.cwd => SettingsChange::Settings,
+            _ => SettingsChange::Workspace,
+        };
         self.last_thread_settings = Some(thread_settings);
-        changed
+        change
     }
 }
 
@@ -518,7 +532,8 @@ mod tests {
             state.note_thread_settings(updated),
         ];
 
-        assert_eq!(results, vec![true, false, true, false]);
+        use SettingsChange::*;
+        assert_eq!(results, vec![Workspace, Unchanged, Settings, Unchanged]);
     }
 
     fn thread_settings(model: &str) -> ThreadSettings {

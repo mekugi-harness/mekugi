@@ -14,7 +14,7 @@ use codex_utils_path_uri::PathUri;
 
 use super::{ExecCommandRequest, UnifiedExecContext};
 use crate::change_evidence::{IndexStamp, Operation, index_stamp};
-use crate::environment_selection::TurnEnvironmentSnapshot;
+use codex_protocol::protocol::TurnEnvironmentSelection;
 
 /// Command names only select which Git facts to check. Never drop a whole
 /// shell interval: even a successful checkout can also contain real edits.
@@ -90,11 +90,10 @@ struct Root {
 pub(crate) struct ShellEvidenceRoots(HashMap<String, Root>);
 
 impl ShellEvidenceRoots {
-    pub(crate) async fn at_session_start(
-        environments: &TurnEnvironmentSnapshot,
+    pub(crate) async fn discover(
+        selections: Vec<TurnEnvironmentSelection>,
         session: SessionId,
     ) -> Self {
-        let selections = environments.all_selections();
         tokio::task::spawn_blocking(move || {
             let mut roots = HashMap::new();
             for env in selections {

@@ -1667,8 +1667,8 @@ impl Session {
                 mcp_handler_cache: Default::default(),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
-                    crate::unified_exec::shell_evidence::ShellEvidenceRoots::at_session_start(
-                        &resolved_environments,
+                    crate::unified_exec::shell_evidence::ShellEvidenceRoots::discover(
+                        resolved_environments.all_selections(),
                         session_id,
                     )
                     .await,

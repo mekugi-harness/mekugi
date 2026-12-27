@@ -522,7 +522,7 @@ impl UnifiedExecProcessManager {
             ));
         }
         let start = async {
-            let watch = self.shell_roots.watch(&request, context).await;
+            let watch = self.shell_roots.load_full().watch(&request, context).await;
             let process = self.open_session_with_approval(&request, context).await;
             (watch, process)
         };
@@ -1701,8 +1701,13 @@ impl UnifiedExecProcessManager {
     /// Retain exited processes with unread output and in-flight command publications.
     pub(crate) async fn has_processes(&self) -> bool {
         let store = self.process_store.lock().await;
-        !store.processes.is_empty()
-            || !self.command_writes.is_empty()
+        !store.processes.is_empty() || self.has_pending_commands()
+    }
+
+    /// Every launch tracks command writes, then tracks the process through
+    /// exit and evidence publication. Unread terminal output is not work.
+    pub(crate) fn has_pending_commands(&self) -> bool {
+        !self.command_writes.is_empty()
             || !self.publications.is_empty()
             || !self.launch_failure_writes.is_empty()
     }

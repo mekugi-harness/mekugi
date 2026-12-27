@@ -2172,6 +2172,27 @@ test("a tool-heavy turn reveals older retained items without requesting a native
   await stream.close();
 });
 
+test("a project switch updates only the matching live thread", async () => {
+  const thread = { id: "t1", cwd: "/old", status: { type: "idle" }, turns: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread }),
+    "thread/subtree/list": () => ({ data: [] }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const move = (threadId) =>
+    machine.emitNotification({
+      method: "thread/settings/updated",
+      params: { threadId, threadSettings: { cwd: "/new" } },
+    });
+  move("other");
+  assert.equal(stream.session.workspace, "/old");
+  move(thread.id);
+  assert.equal(stream.session.workspace, "/new");
+  await stream.close();
+});
+
 test("a retry notice belongs to the active turn and clears on model progress", async () => {
   const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
   const machine = fakeMachine({

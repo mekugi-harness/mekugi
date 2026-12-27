@@ -744,6 +744,168 @@ async fn turn_start_settings_override_emits_thread_settings_updated() -> Result<
     Ok(())
 }
 
+#[test_case(r#"await fs.writeFile("result", "edited")"#; "filesystem")]
+#[test_case(r#"text(await tools.exec_command({cmd:"printf edited > result"}))"#; "shell")]
+#[tokio::test]
+async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> Result<()> {
+    core_test_support::skip_if_remote!(Ok(()), "switches local projects");
+    let server = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    let old = TempDir::new()?;
+    let new = TempDir::new()?;
+    super::thread_revert::init_capture_workspace(new.path())?;
+    std::fs::write(old.path().join("AGENTS.md"), "Old project instructions.")?;
+    std::fs::write(
+        new.path().join("AGENTS.md"),
+        "Use the switched project convention.",
+    )?;
+    MockResponsesConfig::new(&server.uri())
+        .enable_feature(codex_features::Feature::CodeModeOnly)
+        .with_sandbox_mode("danger-full-access")
+        .write(home.path())?;
+
+    let change = |id: &str, cwd: &std::path::Path| {
+        responses::ev_function_call(id, "switch_project", &json!({"cwd": cwd}).to_string())
+    };
+    let step = |id: &str, item| {
+        responses::sse(vec![
+            responses::ev_response_created(id),
+            item,
+            responses::ev_completed(id),
+        ])
+    };
+    let answer = |id: &str| step(id, responses::ev_assistant_message(id, "done"));
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            step("bad", change("file", &new.path().join("AGENTS.md"))),
+            step(
+                "explore",
+                responses::ev_custom_tool_call(
+                    "inspect",
+                    "exec",
+                    r#"
+            const tmp = await tools.exec_command({cmd:'printf %s "$SESSION_TMP"'});
+            await fs.writeFile(tmp.output + "/scratch", "temp");
+            text(await fs.readFile(tmp.output + "/scratch", "utf8"));
+            const run = await tools.exec_command({cmd:"read answer", tty:true});
+            store("running", run.session_id);
+        "#,
+                ),
+            ),
+            step("busy", change("early", new.path())),
+            step(
+                "finish",
+                responses::ev_custom_tool_call(
+                    "exit",
+                    "exec",
+                    r#"
+            text(await tools.write_stdin({session_id:load("running"),chars:"ok\n"}));
+        "#,
+                ),
+            ),
+            step("switch", change("move", new.path())),
+            step(
+                "write",
+                responses::ev_custom_tool_call("edit", "exec", edit),
+            ),
+            step("locked", change("back", old.path())),
+            answer("first"),
+            step("still-locked", change("retry", old.path())),
+            answer("second"),
+        ],
+    )
+    .await;
+    let app = || {
+        TestAppServer::builder()
+            .with_codex_home(home.path())
+            .without_auto_env()
+    };
+    let mut mcp = app().build_initialized().await?;
+    let request = mcp
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(old.path().display().to_string()),
+            ..Default::default()
+        })
+        .await?;
+    let ThreadStartResponse { thread, .. } = mcp.read_response(request).await?;
+    start_text_turn(&mut mcp, thread.id.clone()).await?;
+    let updated = read_thread_settings_updated(&mut mcp).await?;
+    assert_eq!(updated.thread_settings.cwd.as_path(), new.path());
+    let sources = updated
+        .instruction_sources
+        .context("switched instruction sources")?;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].as_path(), new.path().join("AGENTS.md"));
+    timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+    for (call, expected) in [
+        ("file", "Expected a project directory"),
+        ("early", "shell commands"),
+        ("move", new.path().to_str().unwrap()),
+        ("back", "recorded workspace change"),
+    ] {
+        let output = mock.function_call_output_text(call);
+        assert!(
+            output.as_deref().is_some_and(|s| s.contains(expected)),
+            "{call}: {output:?}"
+        );
+    }
+    let request = &mock.requests()[5];
+    let context = request.message_input_texts("user").join("\n");
+    assert!(context.contains(&format!("<cwd>{}</cwd>", new.path().display())));
+    assert!(context.contains("Use the switched project convention."));
+    assert_eq!(
+        std::fs::read_to_string(new.path().join("result"))?,
+        "edited"
+    );
+    assert!(!old.path().join("result").exists());
+    mcp.shutdown_gracefully().await?;
+
+    let mut mcp = app().build_initialized().await?;
+    let id = mcp
+        .send_raw_request(
+            "thread/list",
+            Some(json!({
+                "useStateDbOnly": true, "compact": true, "cwd": new.path()
+            })),
+        )
+        .await?;
+    let listed: ThreadListResponse = mcp.read_response(id).await?;
+    assert!(
+        listed
+            .data
+            .iter()
+            .any(|row| row.id == thread.id && row.cwd.as_path() == new.path())
+    );
+    let resumed: ThreadResumeResponse = mcp
+        .request(|request_id| ClientRequest::ThreadResume {
+            request_id,
+            params: ThreadResumeParams {
+                thread_id: thread.id.clone(),
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(resumed.cwd.as_path(), new.path());
+    assert_eq!(resumed.instruction_sources, sources);
+    start_text_turn(&mut mcp, thread.id).await?;
+    timeout(
+        DEFAULT_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+    assert!(
+        mock.function_call_output_text("retry")
+            .unwrap()
+            .contains("recorded workspace change")
+    );
+    Ok(())
+}
+
 async fn send_thread_settings_update(
     mcp: &mut TestAppServer,
     params: ThreadSettingsUpdateParams,

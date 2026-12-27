@@ -76,7 +76,7 @@ type ThreadStatePatch = Partial<
 type QueuedThreadWrite = { delete: true } | { delete: false; patch: ThreadStatePatch };
 type ListingChange =
   | Listed
-  | Partial<Pick<Listed, "title" | "description" | "status" | "waiting" | "updated">>
+  | Partial<Pick<Listed, "title" | "description" | "workspace" | "status" | "waiting" | "updated">>
   | null;
 const lastMachineKey = "mekugi.last-machine.v1";
 const machinesEndpoint = "/api/machines";
@@ -764,6 +764,11 @@ export class Machine {
       case "thread/status/changed": {
         const { threadId, status } = notification.params;
         this.#changeListing(threadId, listedActivity(status));
+        break;
+      }
+      case "thread/settings/updated": {
+        const { threadId, threadSettings } = notification.params;
+        if (threadSettings.cwd) this.#changeListing(threadId, { workspace: threadSettings.cwd });
         break;
       }
       case "thread/name/updated": {

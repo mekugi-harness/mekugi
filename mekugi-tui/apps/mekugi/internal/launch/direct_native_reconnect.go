@@ -258,6 +258,7 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 		turns := resp.Thread.Turns
 		if id == state.side {
 			c.sideThread, c.sideModel, c.sideEffort = id, resp.Model, resp.ReasoningEffort
+			c.observeThreadMetaLocked(id, resp.Thread, resp.Model, resp.ReasoningEffort, resp.ServiceTier, resp.Cwd, true)
 			c.rememberEffortBeforePersistentLocked(id, resp.ReasoningEffort)
 			c.threadCallers[id] = sessionpresentation.SideCaller
 			c.sideFirstTurn = state.sideFirstTurn

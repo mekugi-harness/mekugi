@@ -338,6 +338,26 @@ impl ChangeHistoryStore {
         Ok(index.entries)
     }
 
+    /// Whether this thread ever recorded a workspace change, even if later
+    /// reverted. Sessions can share an index across multiple threads.
+    pub fn has_workspace_change(&self, thread_id: &str) -> Result<bool, ChangeHistoryError> {
+        let _lock = self.acquire_shared_lock()?;
+        for entry in self.read_index_locked()?.entries {
+            if entry.thread_id != thread_id || entry.ephemeral_only {
+                continue;
+            }
+            let record = self.read_record_unlocked(&entry.id)?;
+            if record
+                .files
+                .iter()
+                .any(|file| file.scope == ChangeScope::Workspace)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Load a single [`ChangeRecord`] by ID, verifying its presence and JSON integrity.
     pub fn get_record(&self, id: &ChangeId) -> Result<ChangeRecord, ChangeHistoryError> {
         let _lock = self.acquire_shared_lock()?;

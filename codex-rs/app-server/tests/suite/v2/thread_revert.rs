@@ -2298,7 +2298,7 @@ async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> 
     Ok(())
 }
 
-fn init_capture_workspace(root: &std::path::Path) -> Result<()> {
+pub(super) fn init_capture_workspace(root: &std::path::Path) -> Result<()> {
     let init = std::process::Command::new("git")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

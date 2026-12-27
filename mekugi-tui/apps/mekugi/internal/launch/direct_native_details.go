@@ -32,12 +32,22 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
 )
 
-func clonePanelView(p *sessionpresentation.PanelView) *sessionpresentation.PanelView {
+func (c *directNativeConnection) panelViewLocked() *sessionpresentation.PanelView {
+	p := c.panel
 	if p == nil {
 		return nil
 	}
 	cp := *p
-	cp.Fields = slices.Clone(p.Fields)
+	// Overview usage is a snapshot, but its directory follows Main even
+	// when the panel stays open across a project switch.
+	if p.Session && c.workspace != "" {
+		cp.Workspace = c.workspace
+		cp.Fields = append([]sessionpresentation.StatusField{{
+			Group: "Session", Label: "Directory", Value: c.workspace, Path: true,
+		}}, p.Fields...)
+	} else {
+		cp.Fields = slices.Clone(p.Fields)
+	}
 	cp.FeatureFields = slices.Clone(p.FeatureFields)
 	return &cp
 }
@@ -974,9 +984,8 @@ func (c *directNativeConnection) updateOpenStatusPanelLocked(panelID uint64) {
 	if c.panel == nil || c.panelKind != "status" || c.panel.ID != panelID {
 		return
 	}
-	cp := clonePanelView(c.panel)
-	cp.Fields = c.buildStatusFieldsLocked()
-	c.panel = cp
+	c.panel.Fields = c.buildStatusFieldsLocked()
+	c.panel.Workspace = c.workspace
 	c.publishLocked()
 }
 
@@ -1226,10 +1235,9 @@ func (c *directNativeConnection) openSessionPanel(ctx context.Context) error {
 	c.panelSeq++
 	c.panelKind = "session"
 	c.panel = &sessionpresentation.PanelView{
-		ID:        c.panelSeq,
-		Session:   true,
-		Fields:    fields,
-		Workspace: c.workspace,
+		ID:      c.panelSeq,
+		Session: true,
+		Fields:  fields,
 	}
 	c.publishLocked()
 	return nil

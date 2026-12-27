@@ -817,6 +817,32 @@ fn revert_refuses_to_follow_replacement_symlink() {
 }
 
 #[test]
+fn workspace_change_is_thread_scoped_and_survives_revert() {
+    let f = Fixture::new();
+    let mut scratch = pending(&f.ws, "scratch", None, Some(b"tmp"));
+    scratch.scope = ChangeScope::Ephemeral;
+    let mut external = pending(&f.ws, "../external", None, Some(b"outside"));
+    external.scope = ChangeScope::External;
+    f.record("t1", "temp", ChangeSourceKind::AgentFs, vec![scratch]);
+    f.record("t1", "other", ChangeSourceKind::AgentFs, vec![external]);
+    f.record(
+        "t2",
+        "write",
+        ChangeSourceKind::AgentFs,
+        vec![pending(&f.ws, "file", None, Some(b"new"))],
+    );
+    f.record(
+        "t2",
+        "undo",
+        ChangeSourceKind::MchangesRevert,
+        vec![pending(&f.ws, "file", Some(b"new"), None)],
+    );
+    let reopened = ChangeHistoryStore::open_existing(f.store.root()).unwrap();
+    assert!(!reopened.has_workspace_change("t1").unwrap());
+    assert!(reopened.has_workspace_change("t2").unwrap());
+}
+
+#[test]
 fn compose_diff_and_summary_drop_net_noop_reverted_files() {
     let f = Fixture::new();
     let r1 = f.record(
