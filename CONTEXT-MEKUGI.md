@@ -16,7 +16,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   `app-server/src/feature_use.rs`, offline `launch/metrics.go`),
   retained edits and private Git tree comparison (`change-history`),
   ChatGPT transcription (`app-server/src/dictation.rs`),
-  file and image resources (`app-server/src/http_resources.rs`), Markdown
+  file and image resources (`app-server/src/http_resources.rs`), upload
+  admission (`app-server/src/request_processors/file_inputs.rs`), session
+  copies and native media (`core/src/session/file_upload.rs`,
+  `core/src/client/video.rs`), Markdown
   image capture (`app-server/src/transcript_images.rs`), retained session
   images (`utils/image/src/retained.rs`),
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),

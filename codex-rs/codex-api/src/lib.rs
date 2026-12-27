@@ -85,6 +85,7 @@ pub use crate::endpoint::ResponsesWebsocketProbeError;
 pub use crate::endpoint::ResponsesWebsocketProbeFailureStage;
 pub use crate::endpoint::SearchClient;
 pub use crate::endpoint::session_update_session_json;
+pub use crate::endpoint::upload_video;
 pub use crate::error::ApiError;
 pub use crate::files::HostedFileUploadContext;
 pub use crate::files::OPENAI_FILE_UPLOAD_LIMIT_BYTES;

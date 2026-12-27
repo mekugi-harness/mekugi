@@ -23,7 +23,9 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
             match &mut notification.item {
                 ResponseItem::Message { content, .. } => {
                     content.retain(|item| match item {
-                        ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => false,
+                        ContentItem::InputImage { .. }
+                        | ContentItem::InputAudio { .. }
+                        | ContentItem::InputVideoReference { .. } => false,
                         ContentItem::InputText { .. } | ContentItem::OutputText { .. } => true,
                     });
                 }
@@ -155,10 +157,11 @@ fn without_thread_item_media(mut item: ThreadItemPayload) -> ThreadItemPayload {
     match &mut item {
         ThreadItemPayload::UserMessage { content, .. } => {
             content.retain(|item| match item {
-                UserInput::Image { .. } | UserInput::Audio { .. } => false,
+                UserInput::Image { .. } | UserInput::Audio { .. } | UserInput::File { .. } => false,
                 UserInput::Text { .. }
                 | UserInput::LocalImage { .. }
                 | UserInput::LocalAudio { .. }
+                | UserInput::LocalFile { .. }
                 | UserInput::Skill { .. }
                 | UserInput::Mention { .. } => true,
             });

@@ -12,6 +12,7 @@
   let {
     draft,
     draftError,
+    onSteer,
     speech,
     mode = "ready",
     attachedFile = false,
@@ -21,6 +22,7 @@
   }: {
     draft: string;
     draftError?: string;
+    onSteer?: (params: unknown) => void;
     speech?: VoiceControls;
     mode?: "ready" | "working" | "offline" | "delegate" | "one-off" | "hook-review";
     attachedFile?: boolean;
@@ -112,6 +114,10 @@
     params?: unknown,
   ) => {
     if (mode === "hook-review" && method === "hooks/list") return new Promise<T>(() => {});
+    if (method === "turn/steer" && onSteer) {
+      onSteer(params);
+      return { turnId: "turn-1" } as T;
+    }
     if (method === "thread/queue/list")
       return { data: waiting ? messages : [], nextCursor: null } as T;
     if (method === "thread/queue/take") {

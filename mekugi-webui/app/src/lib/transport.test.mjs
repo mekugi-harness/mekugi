@@ -509,6 +509,12 @@ test("attachment-bearing turn/start uses a separate bulk channel", async () => {
   });
   assert.equal(FakeSocket.instances.length, 2);
   assert.equal(FakeSocket.instances[1].sent.at(-1).method, "turn/start");
+  await connector.request("thread/queue/add", {
+    threadId: "t1",
+    input: [{ type: "file", name: "clip.mov", url: "data:video/quicktime;base64,AP8B" }],
+  });
+  assert.equal(FakeSocket.instances.at(-1).sent.at(-1).method, "thread/queue/add");
+  assert.equal(FakeSocket.instances[0].sent.at(-1).method, "thread/list");
   connector.close();
 });
 

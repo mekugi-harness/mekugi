@@ -197,6 +197,8 @@ pub enum InputModality {
     Image,
     /// Audio attachments included in user turns.
     Audio,
+    /// Hosted video reads in user turns.
+    Video,
 }
 
 /// Backward-compatible default when `input_modalities` is omitted on the wire.

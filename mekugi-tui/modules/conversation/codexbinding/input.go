@@ -31,6 +31,11 @@ func Input(d composer.Draft) []map[string]any {
 	if at < len(d.Text) || len(input) == 0 {
 		appendText(at, len(d.Text))
 	}
+	for _, file := range d.Files {
+		if file.Source == "binary" {
+			input = append(input, map[string]any{"type": "file", "name": file.Name, "url": file.Text})
+		}
+	}
 	for _, path := range d.AnswerImages {
 		input = append(input, binding.ImageInput(path))
 	}

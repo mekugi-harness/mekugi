@@ -337,6 +337,32 @@ export type GeminiAcpAdapterOptions = {
   emit: (msg: RpcMessage) => void;
 };
 
+type PromptBlock = {
+  type?: string;
+  data?: string;
+  mimeType?: string;
+  resource?: { blob?: string; text?: string; mimeType?: string };
+  _meta?: { "mekugi.dev/attachment"?: { name?: string } };
+};
+
+function promptUpload(block: PromptBlock, index: number) {
+  const kind = block?.type;
+  if (kind !== "image" && kind !== "audio" && kind !== "resource") return [];
+  const resource = kind === "resource" ? block.resource : undefined;
+  const text = resource?.text;
+  const data = typeof text === "string" ? Buffer.from(text).toString("base64")
+    : kind === "resource" ? resource?.blob : block.data;
+  if (typeof data !== "string" || !data) return [];
+  const mime = kind === "resource" ? block.resource?.mimeType : block.mimeType;
+  const mimeType = (typeof mime === "string" && mime.trim())
+    || (kind === "image" ? "image/png" : typeof text === "string" ? "text/plain" : "application/octet-stream");
+  const label = block._meta?.["mekugi.dev/attachment"]?.name;
+  const ext = mimeType.split("/")[1]?.split(/[+;]/)[0] || "bin";
+  const name = typeof label === "string" && label.trim()
+    ? label : `${kind}-${index + 1}.${ext}`;
+  return [{ data, mimeType, name }];
+}
+
 function defaultCookieFile(): string {
   const xdg = process.env.XDG_STATE_HOME?.trim();
   const base = xdg || join(homedir(), ".local", "state");
@@ -881,7 +907,7 @@ export class GeminiAcpAdapter {
                 list: {},
                 close: {},
               },
-              promptCapabilities: { image: true },
+              promptCapabilities: { image: true, audio: true, embeddedContext: true },
             },
             authMethods: [
               {
@@ -1394,16 +1420,9 @@ export class GeminiAcpAdapter {
             .map((b) => b.text)
             .join("\n")
             .trim();
-          const imageBlocks = promptBlocks.filter(
-            (b): b is { type: "image"; data: string; mimeType?: string; uri?: string } =>
-              Boolean(b) &&
-              typeof b === "object" &&
-              (b as { type?: unknown }).type === "image" &&
-              typeof (b as { data?: unknown }).data === "string" &&
-              (b as { data: string }).data.length > 0,
-          );
-          if (!input && imageBlocks.length === 0) {
-            this.replyError(msg.id, -32602, "Prompt text or image is required.");
+          const uploads = promptBlocks.filter((block) => block?.type !== "text").flatMap(promptUpload);
+          if (!input && uploads.length === 0) {
+            this.replyError(msg.id, -32602, "Prompt text or an attachment is required.");
             return;
           }
 
@@ -1485,16 +1504,8 @@ export class GeminiAcpAdapter {
 
           try {
             const attachments: GeminiUploadedAttachment[] = [];
-            for (let i = 0; i < imageBlocks.length; i++) {
-              const block = imageBlocks[i]!;
-              const mimeType =
-                typeof block.mimeType === "string" && block.mimeType.trim()
-                  ? block.mimeType.trim()
-                  : "image/png";
-              const bytes = Buffer.from(block.data, "base64");
-              const ext = mimeType.startsWith("image/") ? mimeType.slice("image/".length).split("+")[0] || "png" : "png";
-              const name = `image-${i + 1}.${ext}`;
-              attachments.push(await client.uploadFile(bytes, mimeType, name));
+            for (const { data, mimeType, name } of uploads) {
+              attachments.push(await client.uploadFile(Buffer.from(data, "base64"), mimeType, name));
             }
             const firstWithContext = session.geminiContext && !hadRemoteCidBeforeTurn;
             const context = !firstWithContext

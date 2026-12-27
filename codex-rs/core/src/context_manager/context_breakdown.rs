@@ -383,6 +383,9 @@ fn extract_source_metadata(
                 ContentItem::InputImage { .. } => {
                     return Some(("Attached image".to_string(), None));
                 }
+                ContentItem::InputVideoReference { .. } => {
+                    return Some(("Attached video".into(), None));
+                }
                 ContentItem::InputAudio { .. } => {
                     return Some(("Attached audio".to_string(), None));
                 }

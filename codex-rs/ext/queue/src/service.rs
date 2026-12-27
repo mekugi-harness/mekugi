@@ -811,7 +811,9 @@ async fn prepare_queued_user_input(mut input: TurnInput) -> Result<TurnInput, Qu
     if !content.iter().any(|item| {
         matches!(
             item,
-            UserInput::LocalImage { .. } | UserInput::LocalAudio { .. }
+            UserInput::LocalImage { .. }
+                | UserInput::LocalAudio { .. }
+                | UserInput::LocalFile { .. }
         )
     }) {
         return Ok(input);

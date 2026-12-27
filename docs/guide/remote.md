@@ -139,7 +139,16 @@ Unsent drafts stay on their original machine and thread in this
 tab until you reload or close it.
 Use **+** beside the draft to attach files or host paths, open presets or
 start a shell command. Attachments keep their order, with up to 32 MiB of
-decoded uploads per message. As in the terminal, `/`, `@` and `$` complete
+decoded uploads per message. In Codex threads, files such as archives and
+movies are saved privately on the execution machine for session tools.
+Audio-capable models receive supported recordings directly. With hosted
+video support, Mekugi also uploads the video to the thread's provider so
+the model can inspect it. ChatGPT-authenticated Codex threads and other
+routes without hosted video support pass the local path to the model.
+Tools can read the file, but the model does not receive native video.
+Session files are temporary. Keep the originals.
+
+As in the terminal, `/`, `@` and `$` complete
 commands, files and skills. In New Thread and Main, `$` also finds presets
 by label. Selecting one inserts its text without sending. New Thread uses
 the selected workspace or machine defaults if none is selected.
@@ -322,7 +331,11 @@ features:
   paginated history loading, live approvals, message queueing and steering,
   turn cancellation, model/config pickers and usage display (when reported by
   the agent), inline figures and reports, and (for `agy` / Code Mode MCP)
-  structured execution receipts and async questions.
+  structured execution receipts and async questions. Agents that advertise
+  audio input receive audio directly. Agents that accept embedded files can
+  receive other binary uploads, including video, as resources. Gemini Web
+  uploads them to the selected account. ACP's pending queue holds up to
+  5 MiB of encoded messages. Send larger files when the agent is idle.
 - **Native Codex only**: terminal UI (`mekugi-tui`) and headless CLI,
   zero-summary compaction and `/context` visual breakdown, Live Diff / Saved
   Diff / captured-change short IDs (`mchanges`) and surgical undo or rewind,

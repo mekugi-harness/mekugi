@@ -322,6 +322,13 @@ git diff rust-v0.173.0 HEAD
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget
   accounting under ChatGPT auth; selected model on custom providers). An
   existing manual name wins; title failure does not fail the turn.
+- v2 input adds `file` (inline data URL and name) and `localFile` (path).
+  Non-text files can reach session tools without embedding bytes in text.
+  Audio-capable models get native audio. Hosted video adds the `video`
+  modality, `input_video_reference` and the server-side `video_read` tool.
+  ChatGPT-authenticated Codex turns use session file paths for video,
+  including when replaying a hosted reference from another provider.
+  Clients consuming these input unions must accept the new variants.
 - Native request construction expands submitted attachment snapshots and
   attributes standalone tool context without rewriting retained review items.
   Side forks reuse parent cache routing; answer-only forks stop when auto

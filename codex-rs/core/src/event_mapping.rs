@@ -108,6 +108,7 @@ pub(crate) fn user_input_parts(
                 !opens_media && !closes_media
             }
             ContentItem::InputImage { .. }
+            | ContentItem::InputVideoReference { .. }
             | ContentItem::InputAudio { .. }
             | ContentItem::OutputText { .. } => true,
         })
@@ -131,6 +132,8 @@ fn parse_user_message(message: &[ContentItem]) -> UserMessageItem {
                     detail: *detail,
                 });
             }
+            // The adjacent file note already represents the video in the UI.
+            ContentItem::InputVideoReference { .. } => {}
             ContentItem::InputAudio { audio } => {
                 content.push(UserInput::Audio {
                     audio: audio.clone(),

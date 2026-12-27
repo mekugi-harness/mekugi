@@ -145,8 +145,9 @@ Captured from synthetic sessions across the terminal and browser clients.
   for JS execution receipts, inline figures, and auto-review; pass
   `--acp-agy=false` to disable or `--acp-config <file.json>` to add other stdio
   ACP agents.
-- **Gemini Web in the browser.** Use Task mode for text and images,
-  reopen conversations, and dictate drafts with Gemini Web speech.
+- **Gemini Web in the browser.** Use Task mode for text, images,
+  audio, video, and other files. Reopen conversations or dictate drafts
+  with Gemini Web speech.
   **First, set up [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
   on each paid Gemini account you plan to use.** In Gemini Web, add the
   MCP endpoint under Settings → Connected Apps → Custom apps and

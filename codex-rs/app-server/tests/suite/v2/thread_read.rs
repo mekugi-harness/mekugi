@@ -3673,6 +3673,8 @@ fn turn_user_texts(turns: &[codex_app_server_protocol::Turn]) -> Vec<&str> {
                 | UserInput::LocalImage { .. }
                 | UserInput::Audio { .. }
                 | UserInput::LocalAudio { .. }
+                | UserInput::File { .. }
+                | UserInput::LocalFile { .. }
                 | UserInput::Skill { .. }
                 | UserInput::Mention { .. } => None,
             },

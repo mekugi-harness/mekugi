@@ -36,6 +36,16 @@ pub fn snapshot_local_user_input(input: &mut UserInput) -> io::Result<()> {
                 detail: image_detail,
             };
         }
+        UserInput::LocalFile { path } => {
+            let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing attachment name")
+            })?;
+            let bytes = read_bounded_local_media(path, 32 << 20, "file")?;
+            *input = UserInput::File {
+                name: name.to_owned(),
+                url: data_url_from_bytes("application/octet-stream", &bytes).into(),
+            };
+        }
         UserInput::LocalAudio { path } => {
             *input = UserInput::Audio {
                 audio: AudioReference::Inline {

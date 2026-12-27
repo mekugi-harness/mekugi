@@ -971,6 +971,10 @@ pub enum ContentItem {
         #[serde(flatten)]
         audio: AudioReference,
     },
+    InputVideoReference {
+        file_id: String,
+        execution: VideoExecution,
+    },
     OutputText {
         text: String,
         // Preserve provider metadata, including empty arrays, for sampled-output replay.
@@ -987,6 +991,13 @@ pub enum ContentItem {
     },
 }
 
+/// Hosted reads use the same execution mode on the reference and tool.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoExecution {
+    Server,
+}
+
 /// Constructs an input-text content item.
 pub fn input_text(text: impl Into<String>) -> ContentItem {
     ContentItem::InputText { text: text.into() }
@@ -997,7 +1008,9 @@ impl ContentItem {
     pub fn into_text(self) -> Option<String> {
         match self {
             Self::InputText { text } | Self::OutputText { text, .. } => Some(text),
-            Self::InputImage { .. } | Self::InputAudio { .. } => None,
+            Self::InputImage { .. }
+            | Self::InputAudio { .. }
+            | Self::InputVideoReference { .. } => None,
         }
     }
 }
@@ -2017,7 +2030,9 @@ pub fn is_opening_media_label(text: &str, media: &ContentItem) -> bool {
         ContentItem::InputAudio { .. } => {
             is_local_audio_open_tag_text(text) || is_audio_open_tag_text(text)
         }
-        ContentItem::InputText { .. } | ContentItem::OutputText { .. } => false,
+        ContentItem::InputVideoReference { .. }
+        | ContentItem::InputText { .. }
+        | ContentItem::OutputText { .. } => false,
     }
 }
 
@@ -2026,7 +2041,9 @@ pub fn is_closing_media_label(text: &str, media: &ContentItem) -> bool {
     match media {
         ContentItem::InputImage { .. } => is_image_close_tag_text(text),
         ContentItem::InputAudio { .. } => is_audio_close_tag_text(text),
-        ContentItem::InputText { .. } | ContentItem::OutputText { .. } => false,
+        ContentItem::InputVideoReference { .. }
+        | ContentItem::InputText { .. }
+        | ContentItem::OutputText { .. } => false,
     }
 }
 
@@ -2296,6 +2313,9 @@ impl From<ContentItem> for FunctionCallOutputContentItem {
             }
             ContentItem::InputImage { image, detail } => Self::InputImage { image, detail },
             ContentItem::InputAudio { audio } => Self::InputAudio { audio },
+            ContentItem::InputVideoReference { .. } => Self::InputText {
+                text: "[video omitted]".into(),
+            },
         }
     }
 }

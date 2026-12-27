@@ -1466,6 +1466,7 @@ fn estimate_response_item_model_visible_bytes(
                 ContentItem::InputImage { image, detail } => {
                     estimate_image_reference_bytes(image, *detail)
                 }
+                ContentItem::InputVideoReference { file_id, .. } => text_bytes(file_id),
                 ContentItem::InputAudio { audio } => {
                     estimate_audio_reference_bytes(audio, audio_durations)
                 }

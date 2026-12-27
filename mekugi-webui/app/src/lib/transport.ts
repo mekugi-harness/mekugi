@@ -484,9 +484,12 @@ function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 function attachmentBearing(method: RemoteHumanMethod, params: unknown): boolean {
-  if (method !== "turn/start" && method !== "turn/steer") return false;
+  if (method !== "turn/start" && method !== "turn/steer" && method !== "thread/queue/add")
+    return false;
   const input = (params as TurnStartParams | TurnSteerParams | undefined)?.input;
-  return !!input?.some((item) => item.type === "image");
+  return !!input?.some(
+    (item) => item.type === "image" || item.type === "file" || item.type === "audio",
+  );
 }
 
 type NativeTarget = { profile?: string } | { thread: string };

@@ -142,6 +142,9 @@ mod injected_agent_mail;
 #[path = "scenarios_dynamic_tools.rs"]
 mod dynamic_tools;
 
+#[path = "scenarios_file_upload_tests.rs"]
+mod file_upload;
+
 #[path = "scenarios_audio_file_tests.rs"]
 mod audio_file;
 

@@ -752,7 +752,14 @@ async fn handle_attachment_image(
     };
     match read_workspace_image_file(&workspace, session, Path::new(&request.path), mode).await {
         Ok(bytes) if request.probe => {
-            json_response(&serde_json::json!({ "mime": detect_raster_mime(&bytes) }))
+            let mime = detect_raster_mime(&bytes);
+            if mime.is_none()
+                && (bytes.contains(&0)
+                    || std::str::from_utf8(&bytes).is_err_and(|e| e.error_len().is_some()))
+            {
+                return json_response(&serde_json::json!({ "mime": null, "binary": true }));
+            }
+            json_response(&serde_json::json!({ "mime": mime }))
         }
         Ok(bytes) => raster_image_response(bytes),
         Err(response) => response,
@@ -936,7 +943,7 @@ async fn read_image_bytes(
 
 // Only a thread lookup can grant the second root. Never infer it from the supplied path.
 #[tracing::instrument(skip_all)]
-async fn open_thread_file(
+pub(crate) async fn open_thread_file(
     workspace: &Path,
     session: Option<SessionId>,
     candidate: &Path,

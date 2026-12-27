@@ -12,6 +12,7 @@ import {
   uploadLimit,
 } from "./attachments.ts";
 
+import { acpQueuedFiles, prepareAcpDraft } from "./acp-attachments.ts";
 import { restoreInput } from "./restored-input.ts";
 
 const originalFileReader = globalThis.FileReader;
@@ -167,11 +168,103 @@ test("32 MiB total is admitted, excess is refused before reading", async () => {
   assert.equal(readers.length, 1);
 });
 
+test("binary execution paths keep their editable marker after queue snapshotting", async () => {
+  const path = "media/a clip.mov";
+  const machine = { resource: async () => ({ mime: null, binary: true }) };
+  const signal = new AbortController().signal;
+  const item = await hostPathAttachment({ machine, thread: "t1" }, path, "f", signal);
+  const placeholder = labelAttachment(item, "");
+  assert.deepEqual(await prepareAttachments([{ ...item, placeholder }], signal, () => {}), [
+    { source: "retained", input: { type: "localFile", path }, placeholder },
+  ]);
+  const draft = restoreInput({
+    id: "queue",
+    input: [
+      { type: "text", text: placeholder, text_elements: [{ placeholder }] },
+      { type: "file", name: path, url: "data:application/octet-stream;base64,AP8B" },
+    ],
+  });
+  assert.equal(draft.items[0].placeholder, placeholder);
+  assert.deepEqual(submissionAttachments("", draft.items), []);
+});
+
+test("ACP chooses advertised audio or embedded files and retains queue bytes", async () => {
+  const signal = new AbortController().signal;
+  const data = new Uint8Array([0, 255, 1]);
+  const file = new File([data], "voice.wav", { type: "audio/wav" });
+  const placeholder = "[File voice.wav]";
+  const items = [{ file, id: "voice", placeholder }];
+  const draft = prepareAcpDraft(placeholder, items, { audio: true, embeddedContext: true }, signal);
+  await readers[0].finish();
+  const { files } = await draft;
+  assert.equal(files[0].type, "audio");
+  assert.equal(files[0].data, "AP8B");
+  const restored = acpQueuedFiles(files);
+  assert.equal(restored[0].placeholder, placeholder);
+  assert.deepEqual(new Uint8Array(await restored[0].file.arrayBuffer()), data);
+  const resource = prepareAcpDraft(placeholder, restored, { embeddedContext: true }, signal);
+  await readers[1].finish();
+  assert.deepEqual((await resource).files[0].resource, {
+    uri: "attachment://upload/voice.wav",
+    mimeType: "audio/wav",
+    blob: "AP8B",
+  });
+  const rejected = prepareAcpDraft(placeholder, items, {}, signal);
+  await readers[2].finish();
+  await assert.rejects(rejected, /does not accept/);
+});
+
+test("a QuickTime upload larger than the text limit survives queue editing byte for byte", async () => {
+  const bytes = new Uint8Array(256 * 1024);
+  bytes.set([0, 0, 0, 20, 102, 116, 121, 112, 113, 116]);
+  const name = "IMG_5928 copy.mov";
+  const file = new File([bytes], name, { type: "video/quicktime" });
+  const placeholder = "[File " + name + "]";
+  const ready = prepareAttachments(
+    [{ id: "video", file, placeholder }],
+    new AbortController().signal,
+    () => {},
+  );
+  await readers[0].finish();
+  const [upload] = await ready;
+  assert.deepEqual(upload.input, {
+    type: "file",
+    name,
+    url: "data:video/quicktime;base64," + Buffer.from(bytes).toString("base64"),
+  });
+  const draft = restoreInput({
+    id: "queue",
+    input: [
+      {
+        type: "text",
+        text: placeholder,
+        text_elements: [{ placeholder, byteRange: { start: 0, end: placeholder.length } }],
+      },
+      upload.input,
+    ],
+  });
+  assert.equal(draft.items[0].file.size, bytes.length);
+  assert.deepEqual(await prepareAttachments(draft.items, new AbortController().signal, () => {}), [
+    upload,
+  ]);
+  assert.deepEqual(submissionAttachments("", draft.items), []);
+});
+
 test("binary uploads cannot become text and UTF-8 snapshots split only between characters", async () => {
   const file = new File([new Uint8Array([0, 255, 1])], "binary.dat");
-  const invalid = prepareAttachments([{ id: "bad", file }], new AbortController().signal, () => {});
+  const binary = prepareAttachments(
+    [{ id: "binary", file }],
+    new AbortController().signal,
+    () => {},
+  );
   await readers[0].finish();
-  await assert.rejects(invalid, /require UTF-8 without NUL bytes/);
+  assert.deepEqual(await binary, [
+    {
+      source: "retained",
+      placeholder: undefined,
+      input: { type: "file", name: "binary.dat", url: "data:application/octet-stream;base64,AP8B" },
+    },
+  ]);
 
   const text = "a".repeat(24 * 1024 - 1) + "界tail";
   const item = { source: "textUpload", name: "file.txt", data: text };

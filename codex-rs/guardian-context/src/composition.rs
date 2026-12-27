@@ -129,6 +129,7 @@ impl SectionContent {
                     image: ImageReference::File { .. },
                     ..
                 }
+                | ContentItem::InputVideoReference { .. }
                 | ContentItem::InputAudio {
                     audio: AudioReference::File { .. },
                 } => 0,
@@ -690,7 +691,9 @@ impl ComposedContext {
                         continue;
                     }
                     ContentItem::InputImage { image, detail } => UserInput::Image { image, detail },
-                    ContentItem::InputAudio { .. } | ContentItem::OutputText { .. } => {
+                    ContentItem::InputAudio { .. }
+                    | ContentItem::InputVideoReference { .. }
+                    | ContentItem::OutputText { .. } => {
                         return Err(SectionError::UnsupportedDelivery {
                             section: section.id,
                         });

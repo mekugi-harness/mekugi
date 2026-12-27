@@ -1,13 +1,8 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
-  import {
-    acp,
-    readImageFileAsAcpDraft,
-    selectBestGeminiAccount,
-    type AcpDraftImage,
-    type AcpGeminiAccountInfo,
-  } from "./acp.svelte";
+  import { acp, selectBestGeminiAccount, type AcpGeminiAccountInfo } from "./acp.svelte";
+  import { prepareAcpDraft } from "./acp-attachments";
   import { acpCatalogToModels } from "./acp-catalog";
   import Attachments from "./Attachments.svelte";
   import {
@@ -43,7 +38,6 @@
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
-  import Icon from "./ui/Icon.svelte";
   import * as InputGroup from "./ui/input-group";
   import Menu from "./ui/Menu.svelte";
   import MenuItem from "./ui/MenuItem.svelte";
@@ -105,12 +99,9 @@
   );
   let acpMode = $state("");
   let acpConfigs = $state<Record<string, string>>({});
-  let acpImages = $state<AcpDraftImage[]>([]);
-  let acpFileInput = $state<HTMLInputElement>();
   let geminiContext = $state(true);
   let selectedGeminiAccount = $state<string>("");
   const probedGeminiAgents = new Set<string>();
-  const acpSupportsImage = $derived(!!activeAcpAgent?.agentCapabilities?.promptCapabilities?.image);
   const isGeminiWeb = $derived(activeAcpAgent?.kind === "gemini");
 
   $effect(() => {
@@ -342,7 +333,6 @@
   let pathing = $state(false);
   // Keep a reported error only until this draft changes.
   let error = $derived.by((): string | undefined => {
-    void acpImages;
     void text;
     void items;
     return undefined;
@@ -525,26 +515,10 @@
     else composeAcp(machine.id, id);
   }
 
-  async function addAcpImages(files: FileList | File[]) {
-    if (!acpSupportsImage) return;
-    error = undefined;
-    const next = [...acpImages];
-    let failure: string | undefined;
-    for (const file of Array.from(files)) {
-      try {
-        next.push(await readImageFileAsAcpDraft(file));
-      } catch (err) {
-        failure = err instanceof Error ? err.message : "Could not attach image.";
-      }
-    }
-    acpImages = next;
-    error = failure;
-  }
-
   async function startAcp() {
     if (!activeAcpAgent || !acpState || controller || !connected || !workspace.trim()) return;
-    if (!text.trim() && !acpImages.length) {
-      error = "Write a first message or attach an image.";
+    if (!text.trim() && !activeItems.length) {
+      error = "Write a first message or attach a file.";
       return;
     }
     const pending = new AbortController();
@@ -552,12 +526,21 @@
     error = undefined;
     progress = `Starting ${activeAcpAgent.label} session…`;
     try {
+      const draft = await prepareAcpDraft(
+        text,
+        items,
+        activeAcpAgent.agentCapabilities?.promptCapabilities,
+        pending.signal,
+      );
+      pending.signal.throwIfAborted();
       const result = await acpState.createAndSend(
         activeAcpAgent.id,
         workspace.trim(),
-        text,
-        acpImages,
+        draft.text,
+        draft.images,
         {
+          textAttachments: draft.textAttachments,
+          files: draft.files,
           modeId: acpMode || undefined,
           geminiContext: isGeminiWeb ? geminiContext : undefined,
           accountId: activeAcpAgent.kind === "gemini" ? activeGeminiAccountId : undefined,
@@ -570,6 +553,9 @@
         return;
       }
       opened = true;
+    } catch (failure) {
+      if (!pending.signal.aborted)
+        error = failure instanceof Error ? failure.message : "Could not attach files.";
     } finally {
       controller = undefined;
       progress = "";
@@ -721,9 +707,7 @@
       (!!activeAcpAgent ||
         (!loadingCatalog && !fileRequest && !tray?.checkingPath() && !!models && !emptyShell)),
   );
-  const ready = $derived(
-    sendable && (!!text.trim() || (activeAcpAgent ? !!acpImages.length : !!activeItems.length)),
-  );
+  const ready = $derived(sendable && (!!text.trim() || !!activeItems.length));
 </script>
 
 <section
@@ -866,44 +850,21 @@
         offset={speech.phase ? (field?.dictationOffset() ?? text.length) : 0}
         focus={() => field?.focus()}
         {shell}
-        accepts={activeAcpAgent ? !busy && acpSupportsImage : !busy && !shell}
-        onfiles={(files) => {
-          if (activeAcpAgent) void addAcpImages(files);
-          else tray?.add(files);
-        }}
+        accepts={!busy && !shell}
+        onfiles={(files) => tray?.add(files)}
         onsubmit={() => void start()}
       >
-        {#if activeAcpAgent}
-          {#if acpImages.length}
-            <div class="flex flex-wrap gap-2 px-3.5 pt-3">
-              {#each acpImages as img (img.id)}
-                <div
-                  class="group relative overflow-hidden rounded-control border border-rule bg-raised"
-                >
-                  <img src={img.previewUrl} alt={img.name} class="size-14 object-cover" />
-                  <button
-                    type="button"
-                    class="absolute top-0.5 right-0.5 flex size-5 items-center justify-center rounded-full bg-popover/90 text-ink shadow-xs hover:bg-active"
-                    aria-label={`Remove ${img.name}`}
-                    onclick={() => (acpImages = acpImages.filter((item) => item.id !== img.id))}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        {:else}
-          <Attachments
-            bind:this={tray}
-            bind:items
-            bind:text
-            bind:pathing
-            machine={machine.label}
-            previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
-            disabled={busy || shell}
-          />
-        {/if}
+        <Attachments
+          bind:this={tray}
+          bind:items
+          bind:text
+          bind:pathing
+          machine={machine.label}
+          previewTarget={activeAcpAgent
+            ? undefined
+            : { machine, workspace, deferUnadmitted: !workspaceAdmitted }}
+          disabled={busy || shell}
+        />
         <div class="relative min-w-0">
           <DraftField
             id="new-text"
@@ -913,7 +874,7 @@
             label={shell ? "Shell command" : "First message"}
             class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
             bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
-            items={activeAcpAgent ? [] : items}
+            {items}
             skills={activeAcpAgent ? [] : skills}
             {onkeydown}
             onpaste={(event) => {
@@ -925,14 +886,6 @@
                     .map((item) => item.getAsFile())
                     .filter((file): file is File => file !== null);
               if (!rawFiles.length) return;
-              if (activeAcpAgent) {
-                if (!acpSupportsImage) return;
-                const imgs = rawFiles.filter((f) => f.type.startsWith("image/"));
-                if (!imgs.length) return;
-                if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-                void addAcpImages(imgs);
-                return;
-              }
               if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
               tray?.add(rawFiles);
             }}
@@ -949,29 +902,14 @@
           class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
         >
           {#if activeAcpAgent}
-            {#if acpSupportsImage}
-              <input
-                bind:this={acpFileInput}
-                type="file"
-                accept="image/*"
-                multiple
-                class="sr-only"
-                onchange={(event) => {
-                  if (event.currentTarget.files?.length) {
-                    void addAcpImages(event.currentTarget.files);
-                    event.currentTarget.value = "";
-                  }
-                }}
-              />
-              <Button
-                variant="quiet"
-                icon="attach"
-                label="Attach image"
-                tooltip
-                disabled={busy}
-                onclick={() => acpFileInput?.click()}
-              />
-            {/if}
+            <Button
+              variant="quiet"
+              icon="attach"
+              label="Attach files"
+              tooltip
+              disabled={busy}
+              onclick={() => tray?.pick()}
+            />
             {#if isGeminiWeb}
               <Button
                 variant={geminiContext ? "primary" : "quiet"}

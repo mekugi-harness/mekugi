@@ -200,7 +200,7 @@ func directQueuedDraft(raw jsontext.Value) (composer.Draft, error) {
 		start, end int
 		label      string
 	}
-	var selectionSpans []selectionSpan
+	var selectionSpans, fileSpans []selectionSpan
 	var parsedSelections []composer.ParsedSelection
 	for _, part := range parts {
 		switch part.Type {
@@ -225,11 +225,31 @@ func directQueuedDraft(raw jsontext.Value) (composer.Draft, error) {
 				}
 				if label := part.Text[start:end]; strings.HasPrefix(label, "@") {
 					draft.Files = append(draft.Files, composer.Token{Start: at + start, End: at + end, Path: label[1:]})
+				} else if strings.HasPrefix(label, "[File ") && strings.HasSuffix(label, "]") {
+					fileSpans = append(fileSpans, selectionSpan{start: at + start, end: at + end, label: label})
 				} else if strings.HasPrefix(label, composer.SelectionPrefix) && strings.HasSuffix(label, "]") {
 					name := strings.TrimSuffix(strings.TrimPrefix(label, composer.SelectionPrefix), "]")
 					selectionSpans = append(selectionSpans, selectionSpan{start: at + start, end: at + end, label: name})
 				}
 			}
+		case "file":
+			// Keep the captured bytes on the atomic marker, not in the
+			// editable text. A retraction must not reopen the original path.
+			base := "[File " + strings.NewReplacer("\r", " ", "\n", " ").Replace(part.Name)
+			token := composer.Token{Name: part.Name, Source: "binary", Text: part.URL}
+			for i, span := range fileSpans {
+				if span.label == base+"]" || strings.HasPrefix(span.label, base+" ") && strings.Trim(span.label[len(base)+1:len(span.label)-1], "0123456789") == "" {
+					token.Start, token.End = span.start, span.end
+					fileSpans = slices.Delete(fileSpans, i, i+1)
+					break
+				}
+			}
+			if token.End == 0 {
+				token.Start = len(draft.Text)
+				draft.Text += base + "]"
+				token.End = len(draft.Text)
+			}
+			draft.Files = append(draft.Files, token)
 		case "image", "localImage":
 			path := part.Path
 			if part.Type == "image" {

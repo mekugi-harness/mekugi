@@ -59,7 +59,9 @@ impl ComposedContext {
                             || matches!(
                                 item.content,
                                 SectionContent::Other(
-                                    ContentItem::InputImage { .. } | ContentItem::InputAudio { .. }
+                                    ContentItem::InputImage { .. }
+                                        | ContentItem::InputAudio { .. }
+                                        | ContentItem::InputVideoReference { .. }
                                 )
                             )
                             || original_tokens

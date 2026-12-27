@@ -88,13 +88,17 @@ fn request_copies_project_image_details_for_receiving_model(
     model_info.use_responses_lite = false;
     model_info.supports_image_detail_original = true;
     assert_eq!(
-        prompt.get_formatted_input_for_request(&model_info),
+        prompt
+            .get_formatted_input_for_request(&model_info, || false)
+            .0,
         original
     );
 
     model_info.supports_image_detail_original = false;
     assert_eq!(
-        prompt.get_formatted_input_for_request(&model_info),
+        prompt
+            .get_formatted_input_for_request(&model_info, || false)
+            .0,
         prompt_with_image_outputs(unsupported_detail).input
     );
 
@@ -102,7 +106,9 @@ fn request_copies_project_image_details_for_receiving_model(
     for supports_original in [false, true] {
         model_info.supports_image_detail_original = supports_original;
         assert_eq!(
-            prompt.get_formatted_input_for_request(&model_info),
+            prompt
+                .get_formatted_input_for_request(&model_info, || false)
+                .0,
             prompt_with_image_outputs(/*detail*/ None).input
         );
     }

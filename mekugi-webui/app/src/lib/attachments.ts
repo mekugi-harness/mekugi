@@ -23,11 +23,13 @@ export async function hostPathAttachment(
   }
   const deadline = AbortSignal.timeout(10_000);
   try {
-    const { mime } = await machine.resource<{ mime: string | null }>(
+    const { mime, binary } = await machine.resource<{ mime: string | null; binary?: boolean }>(
       "attachment-image",
       { thread, body: { path, workspace: thread ? undefined : workspace, probe: true } },
       { signal: AbortSignal.any([signal, deadline]) },
     );
+    if (!mime && (binary || mediaName.test(path)))
+      return { id, path, fileReference: true, binary: true };
     return { id, path, ...(!mime ? { fileReference: true } : {}) };
   } catch (error) {
     if (deadline.aborted && !signal.aborted)
@@ -76,7 +78,7 @@ export async function resolveDeferredPathAttachments(
 
 export type PendingAttachment = { id: string; placeholder?: string; retained?: UserInput } & (
   | { file: File; reference?: string; image?: true }
-  | { path: string; fileReference?: boolean; deferred?: boolean }
+  | { path: string; fileReference?: boolean; binary?: boolean; deferred?: boolean }
 );
 export type InitialInput = {
   started: Pick<
@@ -95,6 +97,15 @@ export const selectionAppendix = "\n\n---\nUser selections:\n";
 const fileSnapshotPrefix = "<mekugi-file-attachments-v2>\n";
 const fileSnapshotSuffix = "\n</mekugi-file-attachments-v2>";
 const fileSnapshotLimit = 192 * 1024;
+const mediaName = /\.(?:mov|mp4|m4v|webm|mkv|avi|wav|mp3|m4a|ogg|flac|aac|pdf|zip|gz|bin)$/i;
+
+function binaryFile(file: File) {
+  return (
+    file.size > fileSnapshotLimit ||
+    mediaName.test(file.name) ||
+    /^(?:audio|video)\/|^application\/(?:pdf|zip|octet-stream)$/i.test(file.type)
+  );
+}
 const fileFrameBytes = 24 * 1024;
 const encoder = new TextEncoder();
 const snapshotDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -317,7 +328,7 @@ export function atomicAttachmentInput(
 }
 
 export function labelAttachment(item: PendingAttachment, text: string): string {
-  if ("path" in item && item.fileReference) {
+  if ("path" in item && item.fileReference && !item.binary) {
     const mention = formatPathMention(item.path);
     if (!attachmentOffsets(text, mention).length) return mention;
   }
@@ -415,6 +426,14 @@ export async function prepareAttachments(
       continue;
     }
     if ("path" in item) {
+      if (item.binary) {
+        result.push({
+          source: "retained",
+          input: { type: "localFile", path: item.path },
+          placeholder,
+        });
+        continue;
+      }
       result.push({
         source: "path",
         path: item.path,
@@ -439,8 +458,7 @@ export async function prepareAttachments(
       continue;
     }
     const image = imageAttachment(item);
-    if (!image && item.file.size > fileSnapshotLimit)
-      throw new Error(`${item.file.name} exceeds the 192 KiB text attachment limit.`);
+    const binary = !image && binaryFile(item.file);
     const attachment = await new Promise<Attachment>((resolve, reject) => {
       const reader = new FileReader();
       const abort = () => reader.abort();
@@ -468,17 +486,38 @@ export async function prepareAttachments(
             resolve({ source: "upload", ...metadata, mime: item.file.type, data });
             return;
           }
-          try {
-            const data = uploadDecoder.decode(reader.result as ArrayBuffer);
-            if (data.includes("\0")) throw new Error("NUL byte");
-            resolve({ source: "textUpload", ...metadata, data });
-          } catch {
-            reject(new Error(`${item.file.name}: text uploads require UTF-8 without NUL bytes.`));
+          let url: string;
+          if (binary) {
+            url = String(reader.result);
+          } else {
+            const bytes = new Uint8Array(reader.result as ArrayBuffer);
+            try {
+              const data = uploadDecoder.decode(bytes);
+              if (!data.includes("\0")) {
+                resolve({ source: "textUpload", ...metadata, data });
+                return;
+              }
+            } catch (error) {
+              if (!(error instanceof TypeError)) {
+                reject(error);
+                return;
+              }
+            }
+            // Only unknown files below the text limit reach this fallback.
+            let raw = "";
+            for (let i = 0; i < bytes.length; i += 8192)
+              raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+            url = "data:application/octet-stream;base64," + btoa(raw);
           }
+          resolve({
+            source: "retained",
+            input: { type: "file", name: item.file.name, url },
+            placeholder,
+          });
         },
         { once: true },
       );
-      if (image) reader.readAsDataURL(item.file);
+      if (image || binary) reader.readAsDataURL(item.file);
       else reader.readAsArrayBuffer(item.file);
     });
     result.push(attachment);

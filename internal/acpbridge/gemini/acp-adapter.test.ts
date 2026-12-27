@@ -106,6 +106,20 @@ function stringField(fields: Fields, tag: number): string {
 }
 
 const png = { type: "image", data: "AQID", mimeType: "image/png" };
+const note = {
+  type: "resource",
+  resource: { uri: "attachment://upload/note.txt", text: "hello", mimeType: "text/plain" },
+  _meta: { "mekugi.dev/attachment": { name: "note.txt" } },
+};
+const clip = {
+  type: "resource",
+  resource: { uri: "attachment://upload/clip.mov", blob: "AP8B", mimeType: "video/quicktime" },
+  _meta: { "mekugi.dev/attachment": { name: "clip.mov" } },
+};
+const audio = {
+  type: "audio", data: "AQID", mimeType: "audio/x-wav",
+  _meta: { "mekugi.dev/attachment": { name: "voice.wav" } },
+};
 const jpeg = { type: "image", data: "BAU=", mimeType: "image/jpeg" };
 
 class TaskChannel {
@@ -128,7 +142,7 @@ class TaskChannel {
       assert.ok(file instanceof File);
       this.uploads.push({
         name: file.name,
-        mimeType: file.type,
+        mimeType: file.type.split(";")[0]!,
         data: Buffer.from(await file.arrayBuffer()).toString("base64"),
         authUser: url.searchParams.get("authuser"),
         slot: req.headers.get("x-goog-authuser"),
@@ -196,7 +210,7 @@ class TaskChannel {
     return stringField(this.prompts.at(turn)!, 1);
   }
 
-  checkTurn(turn: number, mode: number, expectedImages: string[] = []) {
+  checkTurn(turn: number, mode: number, expectedFiles: (string | { mimeType: string; name: string })[] = []) {
     const setup = this.setups.at(turn)!;
     const fields = child(setup, 8, 5, 1);
     assert.deepEqual(this.headers.at(turn)!.get(15), [mode]);
@@ -207,7 +221,7 @@ class TaskChannel {
 
     const images = child(fields, 1).get(4) ?? [];
     const prompt = this.prompts.at(turn)!;
-    assert.equal(images.length, expectedImages.length);
+    assert.equal(images.length, expectedFiles.length);
     if (!images.length) {
       assert.equal(prompt.has(3), false);
     } else {
@@ -218,8 +232,10 @@ class TaskChannel {
         assert.ok(bytes instanceof Uint8Array);
         const image = parseProtoFields(bytes);
         const file = child(image, 1);
-        const mime = expectedImages[index]!;
-        const filename = `image-${index + 1}.${mime.split("/")[1]}`;
+        const expected = expectedFiles[index]!;
+        const mime = typeof expected === "string" ? expected : expected.mimeType;
+        const filename = typeof expected === "string"
+          ? `image-${index + 1}.${mime.split("/")[1]}` : expected.name;
         assert.equal(stringField(image, 2), filename);
         assert.equal(stringField(file, 1), `/contrib_service/ttl_1d/${filename}`);
         assert.deepEqual(file.get(2), [1]);
@@ -905,7 +921,7 @@ try {
         method: "session/prompt",
         params: {
           sessionId,
-          prompt: [{ type: "text", text }, ...(turn === 0 ? [png, jpeg] : [])],
+          prompt: [{ type: "text", text }, ...(turn === 0 ? [png, jpeg, clip, audio, note] : [])],
         },
       });
       const response = emitted.pop();
@@ -929,7 +945,12 @@ try {
       assert.match(ps.text(turn), /^\/\/ mekugi-chat:[0-9a-f]{24}$/m);
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 
-      ps.checkTurn(turn, 3, turn === 0 ? [png.mimeType, jpeg.mimeType] : []);
+      ps.checkTurn(turn, 3, turn === 0 ? [
+        png.mimeType, jpeg.mimeType,
+        { name: "clip.mov", mimeType: clip.resource.mimeType },
+        { name: "voice.wav", mimeType: audio.mimeType },
+        { name: "note.txt", mimeType: note.resource.mimeType },
+      ] : []);
       const timing = child(ps.headers[turn]!, 20);
       const timestamp = parseProtoFields(timing.get(2)![0] as Uint8Array);
       assert.deepEqual(timestamp.get(1), [Math.floor(sentAt / 1000)]);
@@ -939,6 +960,9 @@ try {
     assert.deepEqual(ps.uploads, [
       { name: "image-1.png", data: png.data, mimeType: png.mimeType, authUser: null, slot: "0" },
       { name: "image-2.jpeg", data: jpeg.data, mimeType: jpeg.mimeType, authUser: null, slot: "0" },
+      { name: "clip.mov", data: clip.resource.blob, mimeType: clip.resource.mimeType, authUser: null, slot: "0" },
+      { name: "voice.wav", data: audio.data, mimeType: audio.mimeType, authUser: null, slot: "0" },
+      { name: "note.txt", data: "aGVsbG8=", mimeType: "text/plain", authUser: null, slot: "0" },
     ]);
     for (const setup of ps.setups) {
       assert.equal(stringField(child(setup, 1), 2), "hash_neon");

@@ -243,12 +243,16 @@ export interface AcpPendingPermission {
   params: AcpPermissionRequestParams;
 }
 
+type AttachmentMeta = { "mekugi.dev/attachment"?: { name: string; placeholder?: string } };
+
 export type AcpContentBlock =
+  | { type: "audio"; data: string; mimeType: string; _meta?: AttachmentMeta }
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string }
   | { type: "resource_link"; uri: string; name?: string; mimeType?: string }
   | {
       type: "resource";
+      _meta?: AttachmentMeta;
       resource: {
         uri: string;
         text?: string;

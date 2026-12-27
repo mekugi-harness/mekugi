@@ -347,7 +347,9 @@ pub(crate) async fn finalize(
                                         detail: *detail,
                                     })
                                 }
-                                ContentItem::OutputText { .. } | ContentItem::InputAudio { .. } => {
+                                ContentItem::OutputText { .. }
+                                | ContentItem::InputAudio { .. }
+                                | ContentItem::InputVideoReference { .. } => {
                                     Err(CodexErr::InvalidRequest(
                                         "Unsupported Guardian input content".to_owned(),
                                     ))

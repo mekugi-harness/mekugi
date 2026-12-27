@@ -52,6 +52,14 @@ pub enum UserInput {
     /// Local audio attachment provided by path.
     LocalAudio { path: std::path::PathBuf },
 
+    /// Browser upload. The URL must be an inline base64 data URL.
+    File {
+        name: String,
+        #[debug(skip)]
+        url: std::sync::Arc<str>,
+    },
+    /// File on the execution machine, captured before admission.
+    LocalFile { path: std::path::PathBuf },
     /// Skill selected by the user (name + path to SKILL.md).
     Skill {
         name: String,

@@ -500,6 +500,15 @@ pub enum UserInput {
     LocalAudio {
         path: PathBuf,
     },
+    /// Browser upload. The URL must be an inline base64 data URL.
+    File {
+        name: String,
+        url: Arc<str>,
+    },
+    /// File on the execution machine, captured before admission.
+    LocalFile {
+        path: PathBuf,
+    },
     Skill {
         name: String,
         path: PathBuf,
@@ -535,6 +544,8 @@ impl UserInput {
                 },
             },
             UserInput::LocalAudio { path } => CoreUserInput::LocalAudio { path },
+            UserInput::File { name, url } => CoreUserInput::File { name, url },
+            UserInput::LocalFile { path } => CoreUserInput::LocalFile { path },
             UserInput::Skill { name, path } => CoreUserInput::Skill { name, path },
             UserInput::Mention { name, path } => CoreUserInput::Mention { name, path },
         }
@@ -570,6 +581,8 @@ impl From<CoreUserInput> for UserInput {
                 },
             },
             CoreUserInput::LocalAudio { path } => UserInput::LocalAudio { path },
+            CoreUserInput::File { name, url } => UserInput::File { name, url },
+            CoreUserInput::LocalFile { path } => UserInput::LocalFile { path },
             CoreUserInput::Skill { name, path } => UserInput::Skill { name, path },
             CoreUserInput::Mention { name, path } => UserInput::Mention { name, path },
             _ => unreachable!("unsupported user input variant"),
@@ -585,6 +598,8 @@ impl UserInput {
             | UserInput::LocalImage { .. }
             | UserInput::Audio { .. }
             | UserInput::LocalAudio { .. }
+            | UserInput::File { .. }
+            | UserInput::LocalFile { .. }
             | UserInput::Skill { .. }
             | UserInput::Mention { .. } => 0,
         }

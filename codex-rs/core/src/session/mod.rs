@@ -221,6 +221,7 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::exec_output::StreamOutput;
 
 pub(crate) mod file_audio;
+mod file_upload;
 pub(crate) use file_audio::FileAudioDurations;
 
 pub(crate) mod capture_delivery;
@@ -6159,6 +6160,16 @@ impl Session {
         } else {
             None
         };
+        let prepared = if input
+            .iter()
+            .any(|part| matches!(part, ResolvedUserInput::File { .. }))
+        {
+            futures::FutureExt::boxed(file_upload::prepare(self, turn_context, model_info, input))
+                .await?
+        } else {
+            std::borrow::Cow::Borrowed(input)
+        };
+        let input = prepared.as_ref();
         let display_input = input
             .iter()
             .map(ResolvedUserInput::to_user_input)

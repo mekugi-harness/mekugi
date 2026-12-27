@@ -621,6 +621,7 @@ fn user_response_matches_event(content: &[ContentItem], event: &UserMessageEvent
                     file_ids.push(file_id.as_str());
                 }
             },
+            ContentItem::InputVideoReference { .. } => {}
             ContentItem::InputAudio { audio: reference } => audio.push(reference),
             ContentItem::OutputText { .. } => return false,
         }

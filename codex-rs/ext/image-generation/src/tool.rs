@@ -616,6 +616,7 @@ fn recent_images(
                     ContentItem::InputImage { image, .. } => Some(image.clone()),
                     ContentItem::InputText { .. }
                     | ContentItem::InputAudio { .. }
+                    | ContentItem::InputVideoReference { .. }
                     | ContentItem::OutputText { .. } => None,
                 }));
             }

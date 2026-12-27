@@ -425,7 +425,8 @@ impl SectionCost {
                 // transport cost, but do not treat a file handle as evidence.
                 self.text_bytes = self.text_bytes.saturating_add(audio_url.len());
             }
-            ContentItem::InputAudio {
+            ContentItem::InputVideoReference { .. }
+            | ContentItem::InputAudio {
                 audio: AudioReference::File { .. },
             } => {}
         }

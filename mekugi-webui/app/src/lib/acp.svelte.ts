@@ -161,43 +161,6 @@ export function parseAcpTimestamp(value: string | number | undefined): number | 
   return undefined;
 }
 
-export async function readImageFileAsAcpDraft(file: File): Promise<AcpDraftImage> {
-  if (file.type && !file.type.startsWith("image/")) {
-    throw new Error("Only image files can be attached to ACP sessions.");
-  }
-  if (file.size > 16 * 1024 * 1024) {
-    throw new Error("Image exceeds the 16 MiB limit.");
-  }
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener(
-      "load",
-      () => {
-        if (typeof reader.result === "string") resolve(reader.result);
-        else reject(new Error("Could not read image."));
-      },
-      { once: true },
-    );
-    reader.addEventListener("error", () => reject(new Error("Could not read image.")), {
-      once: true,
-    });
-    reader.readAsDataURL(file);
-  });
-  const comma = dataUrl.indexOf(",");
-  if (comma < 0) throw new Error("Could not encode image.");
-  const header = dataUrl.slice(0, comma);
-  const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
-  const mimeType = file.type || mimeMatch?.[1] || "image/png";
-  const data = dataUrl.slice(comma + 1);
-  return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name: file.name || "image",
-    mimeType,
-    data,
-    previewUrl: dataUrl,
-  };
-}
-
 function isAcpSessionFocused(machineId: string, agentId: string, sessionId: string): boolean {
   return hub.isActivelyFocused(machineId, acpThreadStateId(agentId, sessionId));
 }
@@ -1272,9 +1235,10 @@ export class AcpMachineState {
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
+    files: AcpContentBlock[] = [],
   ): { trimmed: string; blocks: AcpContentBlock[]; userImages: AcpUserImage[] } | undefined {
     const trimmed = text.trim();
-    if (!trimmed && !images.length && !textAttachments.length) return undefined;
+    if (!trimmed && !images.length && !textAttachments.length && !files.length) return undefined;
 
     const textParts: string[] = [];
     if (trimmed) textParts.push(trimmed);
@@ -1296,6 +1260,7 @@ export class AcpMachineState {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
       userImages.push({ data: img.data, mimeType: img.mimeType });
     }
+    blocks.push(...files);
     return { trimmed, blocks, userImages };
   }
 
@@ -1305,8 +1270,9 @@ export class AcpMachineState {
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
+    files: AcpContentBlock[] = [],
   ): Promise<void> {
-    const built = this.#buildPromptPayload(text, images, textAttachments);
+    const built = this.#buildPromptPayload(text, images, textAttachments, files);
     if (!built) return;
     const session = this.getOrCreateSession(agentId, sessionId);
     const res = await this.#connector.request<AcpQueueAddResult>("bridge/session/queue/add", {
@@ -1351,9 +1317,10 @@ export class AcpMachineState {
     text: string,
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
+    files: AcpContentBlock[] = [],
   ): Promise<void> {
     const session = this.getOrCreateSession(agentId, sessionId);
-    const built = this.#buildPromptPayload(text, images, textAttachments);
+    const built = this.#buildPromptPayload(text, images, textAttachments, files);
     if (!built) return;
     const { trimmed, blocks, userImages } = built;
 
@@ -1570,6 +1537,8 @@ export class AcpMachineState {
     text: string,
     images: AcpDraftImage[] = [],
     options?: {
+      textAttachments?: AcpDraftTextAttachment[];
+      files?: AcpContentBlock[];
       modeId?: string;
       accountId?: string;
       geminiContext?: boolean;
@@ -1631,7 +1600,14 @@ export class AcpMachineState {
         updatedAt: now,
         running: true,
       });
-      void this.sendPrompt(agentId, sessionId, text, images);
+      void this.sendPrompt(
+        agentId,
+        sessionId,
+        text,
+        images,
+        options?.textAttachments,
+        options?.files,
+      );
       selectAcp(this.machine.id, agentId, sessionId);
       return { sessionId };
     } catch (error) {

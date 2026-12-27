@@ -368,7 +368,9 @@ fn has_subagent_notification<'a>(
             ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
                 SubagentNotification::matches_text(text)
             }
-            ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => false,
+            ContentItem::InputImage { .. }
+            | ContentItem::InputAudio { .. }
+            | ContentItem::InputVideoReference { .. } => false,
         })
     })
 }
@@ -386,7 +388,9 @@ fn history_contains_text<'a>(
             ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
                 text.contains(needle)
             }
-            ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => false,
+            ContentItem::InputImage { .. }
+            | ContentItem::InputAudio { .. }
+            | ContentItem::InputVideoReference { .. } => false,
         })
     })
 }
@@ -434,7 +438,8 @@ fn history_contains_assistant_inter_agent_communication<'a>(
             }
             ContentItem::InputText { .. }
             | ContentItem::InputImage { .. }
-            | ContentItem::InputAudio { .. } => false,
+            | ContentItem::InputAudio { .. }
+            | ContentItem::InputVideoReference { .. } => false,
         })
     })
 }

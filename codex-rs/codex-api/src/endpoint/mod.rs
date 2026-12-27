@@ -8,6 +8,9 @@ pub(crate) mod responses_websocket;
 mod responses_websocket_probe;
 pub(crate) mod search;
 mod session;
+mod video;
+
+pub use video::upload_video;
 
 pub use images::ImageRequestError;
 pub use images::ImagesClient;

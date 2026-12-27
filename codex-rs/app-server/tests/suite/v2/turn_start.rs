@@ -226,6 +226,101 @@ async fn received_response_input_images(server: &wiremock::MockServer) -> Result
 }
 
 #[tokio::test]
+async fn file_upload_rejects_invalid_input_and_snapshots_workspace_files() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    skip_if_remote!(Ok(()), "requires the local thread workspace");
+    let server = create_mock_responses_server_sequence_unchecked(vec![
+        create_final_assistant_message_sse_response("Done")?,
+    ])
+    .await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+    let workspace = TempDir::new()?;
+    let local = workspace.path().join("a file.bin");
+    std::fs::write(&local, [0, 255, 2])?;
+    let large = workspace.path().join("large.mov");
+    std::fs::File::create(&large)?.set_len(32 << 20)?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = mcp
+        .start_thread(ThreadStartParams {
+            cwd: Some(workspace.path().display().to_string()),
+            model: Some("mock-model".into()),
+            ..Default::default()
+        })
+        .await?;
+    let upload = V2UserInput::File {
+        name: "../../remote.bin".into(),
+        url: "data:application/octet-stream;base64,AP8B".into(),
+    };
+    for invalid in [
+        V2UserInput::File {
+            name: "bad.mov".into(),
+            url: "data:video/quicktime;base64,?".into(),
+        },
+        V2UserInput::LocalFile {
+            path: codex_home.path().join("config.toml"),
+        },
+        V2UserInput::LocalFile { path: large },
+    ] {
+        let id = mcp
+            .send_turn_start_request(TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![upload.clone(), invalid],
+                ..Default::default()
+            })
+            .await?;
+        let error = timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(error.error.code, INVALID_REQUEST_ERROR_CODE);
+    }
+    let result = mcp
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id,
+            input: vec![
+                upload,
+                V2UserInput::LocalFile {
+                    path: local.clone(),
+                },
+            ],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(result.turn.status, TurnStatus::Completed);
+    std::fs::remove_file(local)?;
+    let requests = server
+        .received_requests()
+        .await
+        .context("recorded requests")?;
+    let request = requests
+        .iter()
+        .find(|r| r.url.path().ends_with("/responses"))
+        .context("model request")?;
+    let body = request.body_json::<Value>()?;
+    let files = body["input"]
+        .as_array()
+        .context("input array")?
+        .iter()
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter_map(|part| {
+            part["text"]
+                .as_str()?
+                .strip_prefix("\n[Attached file: ")?
+                .strip_suffix(']')
+        })
+        .map(std::fs::read)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(files, vec![vec![0, 255, 1], vec![0, 255, 2]]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn turn_start_omits_notification_media_without_changing_model_input() -> Result<()> {
     let responses = vec![create_final_assistant_message_sse_response("Done")?];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;

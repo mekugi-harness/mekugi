@@ -162,6 +162,7 @@ impl TranscriptImages {
                             }
                             ContentItem::InputText { .. }
                             | ContentItem::InputAudio { .. }
+                            | ContentItem::InputVideoReference { .. }
                             | ContentItem::OutputText { .. } => {}
                         }
                     }
@@ -199,6 +200,7 @@ impl TranscriptImages {
                     }
                     | ContentItem::InputText { .. }
                     | ContentItem::InputAudio { .. }
+                    | ContentItem::InputVideoReference { .. }
                     | ContentItem::OutputText { .. } => {}
                 }
             }

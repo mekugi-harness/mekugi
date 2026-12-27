@@ -494,6 +494,7 @@ func connectBridgeWS(t *testing.T, b *Bridge) *testWSClient {
 			return
 		}
 		defer conn.CloseNow()
+		conn.SetReadLimit(controlapi.RPCMessageLimit)
 		b.ServeWS(r.Context(), conn)
 	}))
 	t.Cleanup(srv.Close)

@@ -280,7 +280,9 @@ pub(crate) async fn resolve_client_inputs(
     let has_local_media = content.iter().any(|item| {
         matches!(
             item,
-            UserInput::LocalImage { .. } | UserInput::LocalAudio { .. }
+            UserInput::LocalImage { .. }
+                | UserInput::LocalAudio { .. }
+                | UserInput::LocalFile { .. }
         )
     });
     let resolve = move || {

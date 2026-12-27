@@ -1,9 +1,5 @@
 <script lang="ts">
-  import {
-    readImageFileAsAcpDraft,
-    type AcpDraftImage,
-    type AcpDraftTextAttachment,
-  } from "./acp.svelte";
+  import { acpQueuedFiles, prepareAcpDraft } from "./acp-attachments";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
@@ -12,9 +8,7 @@
   import Attachments from "./Attachments.svelte";
   import {
     activeAttachments,
-    attachmentPlaceholder,
     attachmentRanges,
-    imageAttachment,
     labelAttachment,
     prepareAttachments,
     referenceLabel,
@@ -371,19 +365,6 @@
     return true;
   }
 
-  function stripAttachmentPlaceholder(src: string, placeholder: string | undefined): string {
-    if (!placeholder) return src;
-    const idx = src.indexOf(placeholder);
-    if (idx < 0) return src;
-    const before = src.slice(0, idx);
-    const after = src.slice(idx + placeholder.length);
-    if (before.endsWith(" ") && after.startsWith(" ")) return before + after.slice(1);
-    if ((!before || before.endsWith("\n")) && after.startsWith(" ")) return before + after.slice(1);
-    if (before.endsWith(" ") && (!after || after.startsWith("\n")))
-      return before.slice(0, -1) + after;
-    return before + after;
-  }
-
   async function send(
     queue = false,
     prepared?: Attachment[],
@@ -402,44 +383,22 @@
       progress = "Sending…";
       error = undefined;
       const origin = editor;
-      const activeDraftItems = activeAttachments(bodyText, items);
       try {
-        const images: AcpDraftImage[] = [];
-        const textAttachments: AcpDraftTextAttachment[] = [];
-        let cleanedText = bodyText;
-        const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-        for (const item of activeDraftItems) {
-          if (!("file" in item)) continue;
-          const placeholder = attachmentPlaceholder(item);
-          if (item.reference !== undefined) {
-            textAttachments.push({
-              name: item.file.name,
-              text: await item.file.text(),
-              source: item.reference,
-            });
-          } else if (imageAttachment(item)) {
-            images.push(await readImageFileAsAcpDraft(item.file));
-            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
-          } else {
-            if (item.file.size > 192 * 1024) {
-              throw new Error(`${item.file.name} exceeds the 192 KiB text attachment limit.`);
-            }
-            const buf = await item.file.arrayBuffer();
-            let decoded: string;
-            try {
-              decoded = utf8Decoder.decode(buf);
-              if (decoded.includes("\0")) throw new Error("NUL");
-            } catch {
-              throw new Error(
-                `${item.file.name}: only images and UTF-8 text files can be attached to ACP sessions.`,
-              );
-            }
-            textAttachments.push({ name: item.file.name, text: decoded });
-            cleanedText = stripAttachmentPlaceholder(cleanedText, placeholder);
-          }
-        }
-        cleanedText = cleanedText.trim();
-        if (!cleanedText && !images.length && !textAttachments.length) return;
+        const draft = await prepareAcpDraft(
+          bodyText,
+          items,
+          acpStream.agentInfo?.agentCapabilities?.promptCapabilities,
+          pending.signal,
+        );
+        if (
+          !draft.text &&
+          !draft.images.length &&
+          !draft.textAttachments.length &&
+          !draft.files.length
+        )
+          return;
+        pending.signal.throwIfAborted();
+        await acpStream.send(draft.text, draft.images, draft.textAttachments, queue, draft.files);
         origin.text = "";
         origin.items = [];
         origin.skills = [];
@@ -448,7 +407,6 @@
           text = "";
           items = [];
         }
-        await acpStream.send(cleanedText, images, textAttachments, queue);
         await tick();
         if (editor === origin) field?.focus();
       } catch (failure) {
@@ -642,7 +600,7 @@
         const taken = await acpStream.takeQueued(id);
         if (!taken) return;
         let nextText = taken.text ?? "";
-        const nextItems: PendingAttachment[] = [];
+        const nextItems = acpQueuedFiles(taken.prompt);
         for (let idx = 0; idx < (taken.images?.length ?? 0); idx++) {
           const img = taken.images![idx];
           const raw = atob(img.data);

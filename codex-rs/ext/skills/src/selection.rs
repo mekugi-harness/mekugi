@@ -40,7 +40,9 @@ pub(crate) fn collect_explicit_skill_mentions(
             | UserInput::Image { .. }
             | UserInput::LocalImage { .. }
             | UserInput::Audio { .. }
-            | UserInput::LocalAudio { .. } => {}
+            | UserInput::LocalAudio { .. }
+            | UserInput::File { .. }
+            | UserInput::LocalFile { .. } => {}
             UserInput::Mention { .. } => {}
             _ => {}
         }

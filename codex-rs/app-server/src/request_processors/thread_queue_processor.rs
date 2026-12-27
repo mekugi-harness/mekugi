@@ -84,12 +84,13 @@ impl ThreadQueueRequestProcessor {
 
     pub(crate) async fn add(
         &self,
-        params: ThreadQueueAddParams,
+        mut params: ThreadQueueAddParams,
     ) -> Result<ThreadQueueAddResponse, JSONRPCErrorError> {
         validate_user_input_image_urls(&params.input)?;
         let (thread_id, loaded_thread, source, cwd) =
             self.require_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(loaded_thread.as_deref(), &source)?;
+        super::turn_processor::prepare_files(&mut params.input, loaded_thread.as_deref()).await?;
         let queued_item = self
             .service()?
             .enqueue_with_metadata(
@@ -193,12 +194,13 @@ impl ThreadQueueRequestProcessor {
 
     pub(crate) async fn update(
         &self,
-        params: ThreadQueueUpdateParams,
+        mut params: ThreadQueueUpdateParams,
     ) -> Result<ThreadQueueUpdateResponse, JSONRPCErrorError> {
         validate_user_input_image_urls(&params.input)?;
         let (thread_id, loaded_thread, source, cwd) =
             self.require_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(loaded_thread.as_deref(), &source)?;
+        super::turn_processor::prepare_files(&mut params.input, loaded_thread.as_deref()).await?;
         let queued_item = self
             .service()?
             .update_with_metadata(

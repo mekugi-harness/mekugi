@@ -51,7 +51,9 @@ pub fn content_items_to_text(content: &[ContentItem]) -> Option<String> {
                     pieces.push(text.as_str());
                 }
             }
-            ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => {}
+            ContentItem::InputImage { .. }
+            | ContentItem::InputAudio { .. }
+            | ContentItem::InputVideoReference { .. } => {}
         }
     }
     if pieces.is_empty() {
@@ -394,6 +396,7 @@ fn content_item_token_count(item: &ContentItem, audio_durations: &FileAudioDurat
         ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
             approx_token_count(text)
         }
+        ContentItem::InputVideoReference { file_id, .. } => approx_token_count(file_id),
         ContentItem::InputImage { .. } => 0,
         ContentItem::InputAudio {
             audio: AudioReference::File { file_id },
@@ -422,7 +425,9 @@ fn retained_message_token_count(
 fn trailing_media_start(content: &[AnnotatedContent]) -> Option<usize> {
     let last = content.len().checked_sub(1)?;
     let media = match content[last].content() {
-        ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => last,
+        ContentItem::InputImage { .. }
+        | ContentItem::InputAudio { .. }
+        | ContentItem::InputVideoReference { .. } => last,
         ContentItem::InputText { text }
             if last > 0 && is_closing_media_label(text, content[last - 1].content()) =>
         {
@@ -511,7 +516,9 @@ fn truncate_message_text_to_token_budget(
                     truncated_content.push(content_item);
                 }
             }
-            ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => {
+            ContentItem::InputImage { .. }
+            | ContentItem::InputAudio { .. }
+            | ContentItem::InputVideoReference { .. } => {
                 truncated_content.push(content_item);
             }
         }

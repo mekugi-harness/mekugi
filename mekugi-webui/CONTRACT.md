@@ -27,10 +27,16 @@ across coordinated updates while preserving those requirements.
   `/api/resources/*` HTTP requests as browser-owned blob URLs.
 - **Direct authenticated connections**: each machine uses one JSON-RPC WebSocket control connection
   (first-message bearer auth), one lazy separately authenticated WS connection for
-  attachment-bearing turn submissions, and concurrent bearer-authenticated HTTP requests for
+  attachment-bearing turns and queue additions, and concurrent HTTP requests for
   large content and images. Answers to server requests go back on the control connection,
   including images associated with individual question answers. Credentials never enter URLs,
   cookies, or UI-host requests.
+- **ACP attachments**: use advertised prompt capabilities for native audio
+  and embedded resources. Queue editing restores bytes from prompt blocks.
+- **Codex attachments**: non-text uploads use native `file` input with an
+  inline data URL. Non-image binary paths use `localFile`; the execution
+  machine captures the bytes before queueing or submitting. Native delivery
+  selects audio and hosted video independently for the receiving model.
 - **Dictation**: one authenticated WebSocket per recording, bound to
   the selected machine and draft. After `ready`, send base64 mono PCM16
   (little-endian, 16 kHz) in `audio` messages, then `stop: true`.

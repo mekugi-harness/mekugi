@@ -34,6 +34,23 @@ func TestSessionQueueAddTakeDrainAndSteer(t *testing.T) {
 		t.Fatalf("expected before-disconnect update, got %+v", firstUpdate)
 	}
 
+	// A large resource must fail before the queue mutates or the socket drops.
+	tooLarge := client.call("bridge/session/queue/add", map[string]any{
+		"agentId":   "agy",
+		"sessionId": newOut.SessionID,
+		"prompt": []map[string]any{{
+			"type": "resource",
+			"resource": map[string]string{
+				"uri":      "attachment://upload/test.mov",
+				"mimeType": "video/quicktime",
+				"blob":     strings.Repeat("AAAA", 2<<20),
+			},
+		}},
+	})
+	if tooLarge.Error == nil || !strings.Contains(tooLarge.Error.Message, "ACP queue") {
+		t.Fatal("expected a queue size error")
+	}
+
 	// Queue two follow-up messages while the turn is active.
 	add1 := client.call("bridge/session/queue/add", map[string]any{
 		"agentId":   "agy",

@@ -33,6 +33,10 @@ use crate::error_code::invalid_request_with_reason;
 use crate::image_url::REMOTE_IMAGE_URL_ERROR;
 use crate::image_url::is_remote_image_url;
 
+#[path = "file_inputs.rs"]
+mod file_inputs;
+pub(super) use file_inputs::prepare_files;
+
 pub(super) fn validate_user_input_image_urls(
     input: &[V2UserInput],
 ) -> Result<(), JSONRPCErrorError> {
@@ -517,7 +521,7 @@ impl TurnRequestProcessor {
     async fn turn_start_inner(
         &self,
         request_id: ConnectionRequestId,
-        params: TurnStartParams,
+        mut params: TurnStartParams,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
@@ -527,6 +531,7 @@ impl TurnRequestProcessor {
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
+        prepare_files(&mut params.input, Some(&thread)).await?;
         if let Some(tool_output) = &params.tool_output {
             if !params.input.is_empty() {
                 return Err(invalid_request(
@@ -1054,7 +1059,7 @@ impl TurnRequestProcessor {
     async fn turn_steer_inner(
         &self,
         request_id: &ConnectionRequestId,
-        params: TurnSteerParams,
+        mut params: TurnSteerParams,
         background_tasks: &TaskTracker,
     ) -> Result<TurnSteerResponse, JSONRPCErrorError> {
         let (thread_id, thread) = self.load_thread(&params.thread_id).await?;
@@ -1072,6 +1077,7 @@ impl TurnRequestProcessor {
             .await;
         Self::validate_v2_input_limit(&params.input)?;
 
+        prepare_files(&mut params.input, Some(&thread)).await?;
         let mapped_items: Vec<CoreInputItem> = params
             .input
             .into_iter()

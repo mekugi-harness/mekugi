@@ -136,6 +136,11 @@ pub(crate) fn serialize_tiered_input(
                             text: "[image omitted]".into(),
                         };
                     }
+                    ContentItem::InputVideoReference { .. } => {
+                        *part = ContentItem::InputText {
+                            text: "[video omitted]".into(),
+                        }
+                    }
                     ContentItem::InputAudio { .. } => {
                         *part = ContentItem::InputText {
                             text: "[audio omitted]".into(),

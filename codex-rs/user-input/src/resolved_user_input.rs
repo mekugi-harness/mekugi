@@ -73,6 +73,16 @@ pub enum ResolvedUserInput {
         #[debug(skip)]
         audio_url: Result<Arc<str>, String>,
     },
+    File {
+        name: String,
+        #[debug(skip)]
+        url: Arc<str>,
+    },
+    /// Provider reference paired with the readable session copy.
+    Video {
+        note: String,
+        file_id: String,
+    },
     Skill {
         name: String,
         path: PathBuf,
@@ -125,6 +135,13 @@ impl ResolvedUserInput {
                 });
                 Self::LocalAudio { path, audio_url }
             }
+            UserInput::File { name, url } => Self::File { name, url },
+            mut file @ UserInput::LocalFile { .. } => {
+                match crate::snapshot_local_user_input(&mut file) {
+                    Ok(()) => Self::from_client(file),
+                    Err(error) => Self::text(format!("[Could not attach file: {error}]")),
+                }
+            }
             UserInput::Skill { name, path } => Self::Skill { name, path },
             UserInput::Mention { name, path } => Self::Mention { name, path },
             _ => Self::text("Codex cannot prepare this input type.".into()),
@@ -160,6 +177,14 @@ impl ResolvedUserInput {
                 audio: audio.as_ref().clone(),
             },
             Self::LocalAudio { path, .. } => UserInput::LocalAudio { path: path.clone() },
+            Self::File { name, url } => UserInput::File {
+                name: name.clone(),
+                url: url.clone(),
+            },
+            Self::Video { note, .. } => UserInput::Text {
+                text: note.clone(),
+                text_elements: Vec::new(),
+            },
             Self::Skill { name, path } => UserInput::Skill {
                 name: name.clone(),
                 path: path.clone(),
@@ -264,6 +289,16 @@ impl ResolvedUserInput {
                         }),
                     }
                 }
+                Self::File { name, .. } => content.push(ContentItem::InputText {
+                    text: format!("[File {name}]"),
+                }),
+                Self::Video { note, file_id } => content.extend([
+                    ContentItem::InputText { text: note.clone() },
+                    ContentItem::InputVideoReference {
+                        file_id: file_id.clone(),
+                        execution: codex_protocol::models::VideoExecution::Server,
+                    },
+                ]),
                 Self::Skill { .. } | Self::Mention { .. } => continue,
             }
             let parts = &content[start..];
@@ -272,6 +307,9 @@ impl ResolvedUserInput {
                     ContentItem::InputImage { .. } => {
                         mapping.image_positions.insert(index, start + offset);
                         ("user.image", ContentItemMetadata::user())
+                    }
+                    ContentItem::InputVideoReference { .. } => {
+                        ("user.video", ContentItemMetadata::user())
                     }
                     ContentItem::InputAudio { .. } => ("user.audio", ContentItemMetadata::user()),
                     ContentItem::InputText { .. } | ContentItem::OutputText { .. } => match item {

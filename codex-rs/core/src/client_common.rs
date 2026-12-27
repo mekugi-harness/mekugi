@@ -65,20 +65,42 @@ impl Prompt {
     pub(crate) fn get_formatted_input_for_request(
         &self,
         model_info: &ModelInfo,
-    ) -> Vec<ResponseItem> {
+        supports_video: impl FnOnce() -> bool,
+    ) -> (Vec<ResponseItem>, Option<Value>) {
         let mut input = self.input.clone();
-        normalize_image_details(&mut input, model_info);
-        input
+        let needs_video = normalize_media(&mut input, model_info, supports_video);
+        let tool =
+            needs_video.then(|| serde_json::json!({"type":"video_read","execution":"server"}));
+        (input, tool)
     }
 }
 
-fn normalize_image_details(items: &mut [ResponseItem], model_info: &ModelInfo) {
+fn normalize_media(
+    items: &mut [ResponseItem],
+    model_info: &ModelInfo,
+    supports_video: impl FnOnce() -> bool,
+) -> bool {
+    let supports_video = std::cell::LazyCell::new(supports_video);
+    let mut needs_video = false;
     for item in items {
         match item {
             ResponseItem::Message { content, .. } => {
                 for content_item in content {
-                    if let ContentItem::InputImage { detail, .. } = content_item {
-                        normalize_image_detail(detail, model_info);
+                    match content_item {
+                        ContentItem::InputImage { detail, .. } => {
+                            normalize_image_detail(detail, model_info)
+                        }
+                        ContentItem::InputVideoReference { .. } if *supports_video => {
+                            needs_video = true
+                        }
+                        // After a model switch, keep the adjacent session-file note.
+                        ContentItem::InputVideoReference { .. } => {
+                            *content_item =
+                                codex_protocol::models::input_text("[Video available as a file]");
+                        }
+                        ContentItem::InputAudio { .. }
+                        | ContentItem::InputText { .. }
+                        | ContentItem::OutputText { .. } => {}
                     }
                 }
             }
@@ -111,6 +133,7 @@ fn normalize_image_details(items: &mut [ResponseItem], model_info: &ModelInfo) {
             | ResponseItem::Other => {}
         }
     }
+    needs_video
 }
 
 fn normalize_image_detail(detail: &mut Option<ImageDetail>, model_info: &ModelInfo) {

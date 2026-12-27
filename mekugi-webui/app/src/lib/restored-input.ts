@@ -14,9 +14,12 @@ export function editableRecoveryPart(
 
 // Native input can carry file IDs, image detail and other fields a browser upload
 // cannot reproduce. Keep the original part on the removable attachment.
-function imagePreview(input: Extract<UserInput, { type: "image" }>, name: string) {
+function uploadPreview(
+  input: Extract<UserInput, { type: "image" | "file" | "audio" }>,
+  name: string,
+) {
   if ("url" in input) {
-    const match = /^data:(image\/[^;,]+);base64,/i.exec(input.url);
+    const match = /^data:([^;,]*)(?:;[^,]*)?;base64,/i.exec(input.url);
     if (match) {
       try {
         const bytes = Uint8Array.from(atob(input.url.slice(match[0].length)), (c) =>
@@ -75,6 +78,18 @@ export function restoreInput(draft: RecoveryDraft) {
   );
   const images = labels.filter((label) => label.startsWith("[Image "));
   const files = labels.filter((label) => label.startsWith("[File "));
+  const fileLabels = new Map<UserInput, string>();
+  for (const part of draft.input) {
+    if (part.type !== "file" && part.type !== "localFile") continue;
+    const name = part.type === "file" ? part.name : part.path;
+    const base = "[File " + name.replace(/[\r\n]/g, " ");
+    const at = files.findIndex(
+      (label) =>
+        label === base + "]" ||
+        (label.startsWith(base + " ") && /^\d+\]$/.test(label.slice(base.length + 1))),
+    );
+    if (at >= 0) fileLabels.set(part, files.splice(at, 1)[0]);
+  }
   const items: PendingAttachment[] = [];
   const skills: SelectedSkill[] = [];
   const nextId = () => draft.id + "-" + items.length;
@@ -93,11 +108,29 @@ export function restoreInput(draft: RecoveryDraft) {
       case "image": {
         const placeholder = images.shift();
         const name = placeholder?.slice(7, -1) || "Image";
-        items.push({ id: nextId(), file: imagePreview(part, name), placeholder, retained: part });
+        items.push({ id: nextId(), file: uploadPreview(part, name), placeholder, retained: part });
         break;
       }
       case "localImage":
         items.push({ id: nextId(), path: part.path, placeholder: images.shift(), retained: part });
+        break;
+      case "file":
+        items.push({
+          id: nextId(),
+          file: uploadPreview(part, part.name),
+          retained: part,
+          placeholder: fileLabels.get(part),
+        });
+        break;
+      case "localFile":
+        items.push({
+          id: nextId(),
+          path: part.path,
+          fileReference: true,
+          binary: true,
+          retained: part,
+          placeholder: fileLabels.get(part),
+        });
         break;
       case "mention":
       case "audio":

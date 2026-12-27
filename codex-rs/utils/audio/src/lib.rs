@@ -149,7 +149,8 @@ fn is_data_url(audio_url: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
 }
 
-fn canonical_audio_mime(mime: &str) -> Option<&'static str> {
+/// Normalize one of the audio MIME types admitted by Responses.
+pub fn canonical_audio_mime(mime: &str) -> Option<&'static str> {
     if mime.eq_ignore_ascii_case("audio/wav")
         || mime.eq_ignore_ascii_case("audio/x-wav")
         || mime.eq_ignore_ascii_case("audio/wave")

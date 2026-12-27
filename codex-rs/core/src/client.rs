@@ -37,6 +37,7 @@ use tokio::time::Instant as TokioInstant;
 mod response_delivery;
 #[path = "client_tool_metadata.rs"]
 mod tool_metadata;
+mod video;
 
 use response_delivery::ResponseDelivery;
 
@@ -1350,7 +1351,8 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
         include_internal: bool,
     ) -> Result<ResponsesApiRequest> {
-        let mut input = prompt.get_formatted_input_for_request(model_info);
+        let (mut input, video) =
+            prompt.get_formatted_input_for_request(model_info, || self.supports_video(model_info));
         if !self.reasoning_effort_override_enabled(model_info) {
             // Unsupported models and disabled overrides must also accept saved history.
             // Filter only the request copy; persisted history remains unchanged.
@@ -1380,15 +1382,27 @@ impl ModelClient {
             None => self.state.context_ids.request_ids(self.state.thread_id),
         };
         let mut prefix = Vec::new();
-        let tools = if model_info.use_responses_lite {
-            if !prompt.tools.is_empty() {
-                let tools = create_tools_json_for_responses_lite(prompt.tools.iter())?;
-                prefix.push(ResponseItem::AdditionalTools {
-                    id: Some(request_ids.id_by_content("at", &serde_json::to_vec(&tools)?)),
-                    role: "developer".to_string(),
-                    tools: Arc::from(tools),
-                });
-            }
+        if model_info.use_responses_lite && !prompt.tools.is_empty() {
+            let tools = create_tools_json_for_responses_lite(prompt.tools.iter())?;
+            prefix.push(ResponseItem::AdditionalTools {
+                id: Some(request_ids.id_by_content("at", &serde_json::to_vec(&tools)?)),
+                role: "developer".to_string(),
+                tools: Arc::from(tools),
+            });
+        }
+        // Hosted video belongs in top-level tools, not Lite's additional_tools.
+        let tools = if let Some(video) = video {
+            let mut tools = if model_info.use_responses_lite {
+                Vec::new()
+            } else {
+                codex_tools::create_tools_json_for_responses_api(&prompt.tools)?
+            };
+            tools.push(video);
+            Some(
+                Arc::<serde_json::value::RawValue>::from(serde_json::value::to_raw_value(&tools)?)
+                    .into(),
+            )
+        } else if model_info.use_responses_lite {
             None
         } else {
             Some(create_tools_raw_json_for_responses_api(&prompt.tools)?.into())

@@ -9,6 +9,27 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
 
+func TestDirectQueuedDraftPreservesBinaryUntilMarkerRemoved(t *testing.T) {
+	raw := []byte(`[
+		{"type":"text","text":"see [File a.mov]","text_elements":[{"byteRange":{"start":4,"end":16},"placeholder":"[File a.mov]"}]},
+		{"type":"file","name":"a.mov","url":"data:video/quicktime;base64,AP8B"}
+	]`)
+	draft, err := directQueuedDraft(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var editor composer.Editor
+	editor.Restore(draft)
+	got := codexbinding.Input(editor.Draft)
+	if len(got) != 2 || got[0]["text"] != "see [File a.mov]" || got[1]["type"] != "file" || got[1]["name"] != "a.mov" || got[1]["url"] != "data:video/quicktime;base64,AP8B" {
+		t.Fatalf("restored input: %+v", got)
+	}
+	editor.Draft.Remove(4, 16)
+	if got := codexbinding.Input(editor.Draft); len(got) != 1 || got[0]["text"] != "see " {
+		t.Fatalf("attachment survived marker deletion: %+v", got)
+	}
+}
+
 func TestDirectQueuedDraftRehydratesSelectionsAcrossRestore(t *testing.T) {
 	diagnostic := "exec script failed: SyntaxError: Unexpected token '{'"
 	multiline := "first line\nsecond line"

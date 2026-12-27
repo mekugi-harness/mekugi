@@ -11,6 +11,10 @@ import (
 
 const maxQueuedMessages = 100
 
+// An add echoes the queue twice (broadcast and reply), plus the added item.
+// Reserve space for envelopes and IDs before accepting an upload.
+const maxQueuedBytes = 5 << 20
+
 // QueuedImage preserves an attached image for queued-message editing and replay.
 type QueuedImage struct {
 	Data     string `json:"data"`
@@ -27,6 +31,7 @@ type QueuedTextAttachment struct {
 // QueuedMessage is a server-held follow-up prompt waiting for the active turn
 // on an ACP session to finish, or to be edited/steered by any attached client.
 type QueuedMessage struct {
+	requestBytes    int
 	ID              string                 `json:"id"`
 	Text            string                 `json:"text,omitempty"`
 	Images          []QueuedImage          `json:"images,omitempty"`
@@ -355,6 +360,7 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 
 	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
 	item := QueuedMessage{
+		requestBytes:    len(msg.Params),
 		Text:            params.Text,
 		Images:          params.Images,
 		TextAttachments: params.TextAttachments,
@@ -401,6 +407,15 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 		if len(sess.queued) >= maxQueuedMessages {
 			b.mu.Unlock()
 			b.sendError(client, msg.ID, -32602, "queued message limit reached")
+			return
+		}
+		total := item.requestBytes
+		for _, existing := range sess.queued {
+			total += existing.requestBytes
+		}
+		if total > maxQueuedBytes {
+			b.mu.Unlock()
+			b.sendError(client, msg.ID, -32602, "ACP queue exceeds 5 MiB encoded. Send after the active turn finishes.")
 			return
 		}
 		sess.nextQueueSeq++

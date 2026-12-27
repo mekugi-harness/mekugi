@@ -18,6 +18,7 @@ import {
   type AcpProjectionState,
 } from "./acp-projection";
 import type {
+  AcpContentBlock,
   AcpPendingPermission,
   AcpQueuedMessage,
   AcpSessionProcess,
@@ -554,14 +555,15 @@ export class AcpStreamAdapter {
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
     queue = false,
+    files: AcpContentBlock[] = [],
   ): Promise<void> {
     const state = this.machineState;
     if (!state) return;
     if (queue) {
-      await state.queuePrompt(this.agentId, this.threadId, text, images, textAttachments);
+      await state.queuePrompt(this.agentId, this.threadId, text, images, textAttachments, files);
       return;
     }
-    await state.sendPrompt(this.agentId, this.threadId, text, images, textAttachments);
+    await state.sendPrompt(this.agentId, this.threadId, text, images, textAttachments, files);
   }
 
   async takeQueued(id: string): Promise<AcpQueuedMessage | undefined> {

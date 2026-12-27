@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import CoverageComposerFixture from "./CoverageComposerFixture.svelte";
 
 const meta = {
@@ -37,6 +37,28 @@ export const AttachedFile: Story = {
       "reconnect.md",
     );
     await expect(canvas.getByRole("button", { name: /Remove.*reconnect.md/ })).toBeVisible();
+  },
+};
+export const SteerWithVideo: Story = {
+  args: { mode: "working", onSteer: fn() },
+  async play({ args, canvas, userEvent }) {
+    const steer = canvas.getByRole("button", { name: "Steer turn" });
+    await waitFor(() => expect(steer).toBeEnabled());
+    const name = "IMG_5928 copy.mov";
+    const file = new File([new ArrayBuffer(256 * 1024)], name, { type: "video/quicktime" });
+    await userEvent.upload(canvas.getByLabelText("Upload files"), file);
+    await userEvent.click(steer);
+    await waitFor(() =>
+      expect(args.onSteer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: [
+            expect.objectContaining({ type: "text", text: expect.stringContaining(name) }),
+            { type: "file", name, url: expect.stringMatching(/^data:video\/quicktime;base64,/) },
+          ],
+        }),
+      ),
+    );
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
   },
 };
 export const RejectedAttachment: Story = {
