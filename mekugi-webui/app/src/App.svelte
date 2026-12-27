@@ -212,7 +212,7 @@
         bind:this={drawer}
         class={wide
           ? "min-h-0 w-sidebar flex-none border-r border-rule bg-ground"
-          : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground shadow-float"}
+          : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground"}
       >
         <Sidebar
           onhide={closeSidebar}

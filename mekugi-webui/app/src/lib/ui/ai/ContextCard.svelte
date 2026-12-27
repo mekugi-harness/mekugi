@@ -78,7 +78,7 @@
     align="end"
     sideOffset={0}
     collisionPadding={8}
-    class="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-2.5 rounded-float border-0 bg-surface p-3 text-small tabular-nums shadow-float ring-1 ring-border/70"
+    class="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-2.5 rounded-float border-0 bg-surface p-3 text-small tabular-nums"
   >
     {#if usedLabel}
       <div class="flex flex-wrap items-center justify-between gap-x-2">

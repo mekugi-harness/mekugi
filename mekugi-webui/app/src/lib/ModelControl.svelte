@@ -510,7 +510,7 @@
     <Dialog.Content
       showCloseButton={false}
       aria-describedby={undefined}
-      class="flex max-h-[83dvh] flex-col overflow-hidden rounded-t-2xl p-0 text-body shadow-float max-sm:max-h-[83dvh] max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      class="flex max-h-[83dvh] flex-col overflow-hidden rounded-t-2xl p-0 text-body max-sm:max-h-[83dvh] max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
       <header class="flex min-h-14 shrink-0 items-center justify-between px-3">
         <Dialog.Title class="text-[1.08rem] font-[550]">Model settings</Dialog.Title>
@@ -535,7 +535,7 @@
       sideOffset={8}
       collisionPadding={12}
       aria-label="Model settings"
-      class="max-h-(--bits-popover-content-available-height) w-[min(34rem,calc(100vw-24px))] gap-0 overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) p-0 shadow-float ring-0"
+      class="max-h-(--bits-popover-content-available-height) w-[min(34rem,calc(100vw-24px))] gap-0 overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) p-0"
     >
       {@render choices()}
     </Popover.Content>

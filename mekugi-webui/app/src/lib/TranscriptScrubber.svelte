@@ -487,7 +487,6 @@
     background: color-mix(in srgb, var(--popover) 94%, transparent);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
-    box-shadow: 0 12px 28px -6px rgba(15, 15, 22, 0.28);
     pointer-events: none;
     transition: top 90ms ease-out;
   }

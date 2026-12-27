@@ -6,7 +6,6 @@ const merge = extendTailwindMerge({
     theme: {
       text: ["tiny", "small", "code", "body", "heading"],
       radius: ["chip", "control", "card", "float", "composer", "sheet"],
-      shadow: ["float"],
     },
   },
 });

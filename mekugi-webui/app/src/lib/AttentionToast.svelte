@@ -34,20 +34,21 @@
 
 {#if !dismissed}
   {@const Icon = item.kind === "question" ? CircleHelp : ShieldCheck}
-  <article bind:this={card} class="pointer-events-auto mt-2 flex items-start gap-1 p-1 {floating}">
+  <article bind:this={card} class="pointer-events-auto relative mt-2 {floating}">
     <a
-      class="flex min-w-0 flex-1 gap-2.5 rounded-control px-2 py-2.5 wrap-anywhere hover:bg-hover focus-visible:bg-hover"
+      class="flex gap-2.5 rounded-[inherit] py-3.5 pr-12 pl-3 wrap-anywhere hover:bg-hover focus-visible:bg-hover max-sm:pr-14"
       href={item.href}
       onclick={() => (dismissed = true)}
     >
       <Icon size="1.125rem" class="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
       <span class="min-w-0">
-        <span class="font-semibold underline underline-offset-2">{item.title}</span>
+        <span class="font-semibold">{item.title}</span>
         <span class="text-muted"> · {item.machine}</span>
         <span class="block">{item.label}{item.detail ? ": " + item.detail : ""}</span>
       </span>
     </a>
     <Button
+      class="absolute top-1 right-1"
       variant="quiet"
       icon="close"
       label="Dismiss notification"

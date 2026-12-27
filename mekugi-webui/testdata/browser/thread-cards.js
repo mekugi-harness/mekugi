@@ -94,7 +94,12 @@ async (page) => {
   signal("thread/pendingQuestions/changed", { threadIds: ["Third"] });
   const approval = toasts.getByRole("link", { name: /Second.*Demo.*Remote write approval/ });
   await approval.waitFor();
-  await toasts.getByRole("link", { name: /Third.*Question/ }).click();
+  const question = toasts.getByRole("article").filter({ hasText: "Third" });
+  await question.waitFor();
+  if (await question.evaluate((card) => getComputedStyle(card).boxShadow !== "none" ||
+    [...card.querySelectorAll("*")].some((el) => getComputedStyle(el).textDecorationLine.includes("underline"))))
+    throw Error("Unexpected notification shadow or underline");
+  await question.click({ position: { x: 2, y: 24 } });
   await alerts.getByRole("heading", { name: "Third", exact: true }).waitFor();
   signal("thread/pendingQuestions/changed", { threadIds: [] });
   await alerts.waitForFunction(() => window.notices.some((n) => n.title === "Third" && n.closed));

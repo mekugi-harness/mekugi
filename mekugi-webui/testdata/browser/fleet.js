@@ -258,9 +258,9 @@ async (page) => {
   check(await switcher.evaluate((field) => {
     const popup = getComputedStyle(field.closest('[role="dialog"]'));
     return field === document.activeElement && getComputedStyle(field).outlineStyle === "none" &&
-      popup.borderTopWidth === "0px" && popup.boxShadow !== "none" &&
+      popup.borderTopWidth === "0px" && popup.boxShadow === "none" &&
       popup.backgroundColor !== "rgba(0, 0, 0, 0)";
-  }), "Keyboard switcher should keep focus and elevation without an outline or border");
+  }), "Keyboard switcher should keep focus without an outline, border or shadow");
   await switcher.press("Escape");
   check(await search.evaluate((e) => e === document.activeElement), "Quick switcher lost focus");
 

@@ -120,7 +120,7 @@ binding and press the new keys. Escape cancels. Changes apply in this
 browser. Archiving keeps the transcript and sidebar open.
 
 When a question or approval arrives, a notification shows the thread,
-machine, and reason. Select the thread name to go straight there.
+machine, and reason. Select the card to open the thread.
 Dismissing a notification leaves the request and its sidebar bell intact.
 
 For desktop alerts, select **Enable browser notifications** (the bell at

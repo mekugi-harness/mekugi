@@ -67,8 +67,6 @@
   --role-depth: 56%;
   /* File and web links share one treatment in the reading column. */
   --md-code: #096473;
-  --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
-  --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
   --composer-shadow: 0 2px 7px #0000000c;
   --topbar: 3.25rem;
   /* shadcn-svelte reads the same palette as the application compositions. */
@@ -173,8 +171,6 @@
   --pill-neutral-ink: #cdd0dc;
   --role-depth: 100%;
   --md-code: #70d2e1;
-  --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--border);
-  --sheet-shadow: none;
   --composer-shadow: 0 2px 7px #0000000c;
   --mk-ink: #d6d6db;
   --mk-sky: #70d2e1;
@@ -394,8 +390,6 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --shadow-float: var(--float-shadow);
-  --shadow-sheet: var(--sheet-shadow);
   --shadow-composer: var(--composer-shadow);
 }
 
@@ -753,23 +747,11 @@
   }
 }
 
-/* T3-inspired elevated floating surfaces on Mekugi semantic tokens: near-opaque
-   for legibility over code/transcripts, with subtle backdrop blur,
-   dark-mode top bevel, and deep soft elevation shadow. */
+/* Keep floating content legible over transcripts without casting shadows. */
 @utility surface-popup {
   background: color-mix(in srgb, var(--popover) 94%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  box-shadow:
-    0 12px 32px -12px rgb(20 19 26 / 22%),
-    0 2px 6px -1px rgb(20 19 26 / 8%);
-
-  @variant dark {
-    box-shadow:
-      inset 0 1px rgb(255 255 255 / 6%),
-      0 18px 44px -16px rgb(0 0 0 / 78%),
-      0 2px 8px -2px rgb(0 0 0 / 45%);
-  }
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--popover);
@@ -781,16 +763,9 @@
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
-  box-shadow:
-    0 24px 64px -20px rgb(20 19 26 / 28%),
-    0 4px 12px -2px rgb(20 19 26 / 8%);
 
   @variant dark {
     border-color: color-mix(in srgb, #fff 9%, transparent);
-    box-shadow:
-      inset 0 1px rgb(255 255 255 / 6%),
-      0 24px 72px -18px rgb(0 0 0 / 88%),
-      0 4px 14px -2px rgb(0 0 0 / 50%);
   }
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {

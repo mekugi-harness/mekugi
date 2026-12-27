@@ -116,7 +116,8 @@
     bind:ref={button}
     size="sm"
     icon="attach"
-    class="fixed z-20 -translate-x-1/2 shadow-float"
+    variant="secondary"
+    class="fixed z-20 -translate-x-1/2"
     style={`left:${selected.left}px;top:${selected.top}px`}
     onpointerdown={(event) => event.preventDefault()}
     onclick={capture}>Reference</Button

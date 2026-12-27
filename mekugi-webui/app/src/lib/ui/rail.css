@@ -18,10 +18,6 @@
   border-color: var(--mk-rule);
 }
 
-.settings-sheet {
-  box-shadow: var(--float-shadow);
-}
-
 @media (width < 48rem) {
   .settings-sheet .navigation-rail {
     background-color: var(--mk-menu);

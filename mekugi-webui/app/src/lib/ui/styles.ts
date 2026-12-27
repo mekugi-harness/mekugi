@@ -6,6 +6,7 @@
 export type Variant =
   | "default"
   | "primary"
+  | "secondary"
   | "elevated"
   | "warning"
   | "danger"
@@ -20,6 +21,7 @@ export type Size = "sm" | "md" | "lg";
 export const buttonVariant = {
   default: "outline",
   primary: "default",
+  secondary: "secondary",
   elevated: "elevated",
   warning: "warning",
   danger: "destructive",
