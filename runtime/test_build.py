@@ -48,6 +48,20 @@ class CargoEnvironmentTests(unittest.TestCase):
         ])
         self.assertEqual(env, {})
 
+    def test_release_lto_preserves_cargo_value_types(self):
+        for value, rendered in [
+            ("off", '"off"'), ("false", "false"), ("true", "true"),
+            ("thin", '"thin"'), ("fat", '"fat"'),
+        ]:
+            with self.subTest(value=value):
+                command, env = self.run_cargo(
+                    ["cargo", "build", "--release"], {"CARGO_PROFILE_RELEASE_LTO": value}
+                )
+                self.assertEqual(command, [
+                    "cargo", "--config", f"profile.release.lto={rendered}", "build", "--release",
+                ])
+                self.assertEqual(env, {})
+
     def test_explicit_target_flag_wins_over_environment(self):
         for flag in (["--target-dir", "selected"], ["--target-dir=selected"]):
             with self.subTest(flag=flag):
@@ -289,7 +303,7 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual((output / name).stat().st_mode & 0o777, 0o555)
 
 
-    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, release_codegen_units=None, nextest=False, package="runner-test"):
+    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, repeat_lto=None, release_codegen_units=None, nextest=False, package="runner-test"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rust = root / "codex-rs"
@@ -352,11 +366,14 @@ class NativeRunnerTests(unittest.TestCase):
                 patch.object(build.subprocess, "check_output", side_effect=compiler_or_metadata),
                 patch.object(v8, "resolve_codex_v8_cargo_env", create=True, return_value={"RUSTY_V8_ARCHIVE": "pinned-v8"}) as resolve_v8,
                 patch.object(build, "run") as run,
-                patch.object(build.shutil, "copy2", side_effect=lambda src, dst: dst.touch()) as copy,
+                patch.object(build.shutil, "copy2", side_effect=lambda src, dst: dst.write_bytes(b"staged")) as copy,
                 patch.object(build.shutil, "which", return_value="/usr/bin/cargo-nextest" if nextest else None),
                 patch.object(build.tarfile, "open"),
             ):
                 build.main()
+                if repeat_lto is not None:
+                    os.environ["CARGO_PROFILE_RELEASE_LTO"] = repeat_lto
+                    build.main()
                 self.assertEqual(resolve_v8.call_args.kwargs["cache_root"], expected_target / "v8-artifacts")
                 for call in run.call_args_list:
                     self.assertEqual(call.args[1].get("CARGO_TARGET_DIR"), target_env)
@@ -567,9 +584,9 @@ class NativeRunnerTests(unittest.TestCase):
 
     def test_local_build_and_release_packaging_lto(self):
         for arguments, lto_override, cgu_override, expected_lto_env, expected_lto_cfg, expected_cgu_cfg in [
-            (("build", "--profile", ""), None, None, None, "profile.release.lto=false", "profile.release.codegen-units=16"),
+            (("build", "--profile", ""), None, None, None, 'profile.release.lto="off"', "profile.release.codegen-units=16"),
             (("build", "--profile", ""), "thin", None, "thin", None, "profile.release.codegen-units=16"),
-            (("build", "--profile", ""), None, "4", None, "profile.release.lto=false", None),
+            (("build", "--profile", ""), None, "4", None, 'profile.release.lto="off"', None),
             (("build", "--profile", "release"), None, None, None, None, None),
             (("package", "--profile", ""), None, None, None, None, None),
         ]:
@@ -588,15 +605,21 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual(env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"), cgu_override)
                 self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", env)
                 self.assertIn('profile.release.strip="symbols"', extra_configs)
-                if expected_lto_cfg is not None:
-                    self.assertIn(expected_lto_cfg, extra_configs)
-                else:
-                    self.assertNotIn("profile.release.lto=false", extra_configs)
+                self.assertEqual(
+                    [cfg for cfg in extra_configs if cfg.startswith("profile.release.lto=")],
+                    [expected_lto_cfg] if expected_lto_cfg else [],
+                )
                 if expected_cgu_cfg is not None:
                     self.assertIn(expected_cgu_cfg, extra_configs)
                 else:
                     self.assertNotIn("profile.release.codegen-units=16", extra_configs)
                 self.assertEqual(copies, 3)
+
+    def test_staged_build_reuse_tracks_lto_override(self):
+        for second_lto, expected_builds in [("off", 1), ("false", 2), ("thin", 2)]:
+            with self.subTest(second_lto=second_lto):
+                calls, _, _ = self.run_action("build", release_lto="off", repeat_lto=second_lto)
+                self.assertEqual(len(calls), expected_builds)
 
     def test_dev_small_does_not_leak_release_profile_env_vars(self):
         calls, _, _ = self.run_action("check", "--", "-p", "codex-core")

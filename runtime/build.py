@@ -78,7 +78,8 @@ def _release_configs(action: str, profile: str, explicit_profile: str | None, en
             configs.append('profile.release.strip="symbols"')
         if action == "build" and not explicit_profile:
             if "CARGO_PROFILE_RELEASE_LTO" not in env:
-                configs.append("profile.release.lto=false")
+                # Cargo's false still enables ThinLTO within each crate.
+                configs.append('profile.release.lto="off"')
             if "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" not in env:
                 configs.append("profile.release.codegen-units=16")
     return configs
@@ -359,7 +360,7 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
         config_options.extend(["--config", f"build.incremental={'true' if incremental == '1' else 'false'}"])
     for env_key, cfg_key, bool_map in (
         ("CARGO_PROFILE_RELEASE_STRIP", "profile.release.strip", None),
-        ("CARGO_PROFILE_RELEASE_LTO", "profile.release.lto", {"off": "false", "false": "false", "true": "true"}),
+        ("CARGO_PROFILE_RELEASE_LTO", "profile.release.lto", {"false": "false", "true": "true"}),
         ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "profile.release.codegen-units", "int"),
     ):
         val = env.pop(env_key, None)
@@ -542,6 +543,12 @@ def main():
     binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
     output = args.output.resolve()
     staged_names = {*(binary for _, binary in binaries), "mekugi-models.json"}
+    env = dict(os.environ)
+    release_configs = _release_configs(args.action, profile, args.profile, env)
+    # run() forwards explicit LTO separately. Include it in both stamp paths.
+    staged_configs = tuple(release_configs)
+    if profile == "release" and "CARGO_PROFILE_RELEASE_LTO" in env:
+        staged_configs += ("CARGO_PROFILE_RELEASE_LTO=" + env["CARGO_PROFILE_RELEASE_LTO"],)
     if args.reuse_staged:
         required = [*(binary for _, binary in binaries), "mekugi-models.json"]
         missing = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
@@ -550,9 +557,8 @@ def main():
                 f"cannot reuse staged native runtime in {output}: missing {', '.join(missing)}"
             )
         stamp_path = output / STAGED_IDENTITY_FILE
-        reuse_configs = tuple(_release_configs(args.action, profile, args.profile, os.environ))
         expected_identity = staging_identity(
-            profile, target, output, staged_names, build_configs=reuse_configs
+            profile, target, output, staged_names, build_configs=staged_configs
         )
         actual_identity = stamp_path.read_text().strip() if stamp_path.is_file() else ""
         if actual_identity != expected_identity:
@@ -561,7 +567,6 @@ def main():
             )
         package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
         return
-    env = dict(os.environ)
     metadata_raw = subprocess.check_output(
         ["cargo", "metadata", "-q", "--locked", "--no-deps", "--format-version", "1"],
         cwd=RUST, env=env, text=True,
@@ -590,10 +595,6 @@ def main():
     # Cargo's test loader can find a host-local shared OpenSSL that an extracted
     # package cannot. Link its static archives into both runtime executables.
     env["OPENSSL_STATIC"] = "1"
-    # Pass release profile overrides via Cargo --config rather than CARGO_* env
-    # vars, and only for release builds, so sccache keys stay shared across
-    # dev-small test/check/clippy invocations.
-    release_configs = _release_configs(args.action, profile, args.profile, env)
     if env.get("CODEX_V8_CACHE_ROOT"):
         v8_cache_root = Path(env["CODEX_V8_CACHE_ROOT"])
     elif target_dir.parent.name == "targets":
@@ -680,7 +681,7 @@ def main():
     expected_identity = None
     try:
         expected_identity = staging_identity(
-            profile, target, output, staged_names, build_configs=tuple(release_configs)
+            profile, target, output, staged_names, build_configs=staged_configs
         )
     except (OSError, subprocess.CalledProcessError):
         expected_identity = None
