@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Loaded threads with unanswered async questions, independent of turn status. Replaces the previous set without exposing question content to other subscribers.",
+  "properties": {
+    "threadIds": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "threadIds"
+  ],
+  "title": "ThreadPendingQuestionsChangedNotification",
+  "type": "object"
+}

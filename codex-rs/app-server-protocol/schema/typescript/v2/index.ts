@@ -632,6 +632,7 @@ export type { ThreadMetadataGitInfoUpdateParams } from "./ThreadMetadataGitInfoU
 export type { ThreadMetadataUpdateParams } from "./ThreadMetadataUpdateParams";
 export type { ThreadMetadataUpdateResponse } from "./ThreadMetadataUpdateResponse";
 export type { ThreadNameUpdatedNotification } from "./ThreadNameUpdatedNotification";
+export type { ThreadPendingQuestionsChangedNotification } from "./ThreadPendingQuestionsChangedNotification";
 export type { ThreadPresetWriteParams } from "./ThreadPresetWriteParams";
 export type { ThreadPresetWriteResponse } from "./ThreadPresetWriteResponse";
 export type { ThreadPresetsListParams } from "./ThreadPresetsListParams";

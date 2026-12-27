@@ -6908,6 +6908,21 @@
       ],
       "type": "object"
     },
+    "ThreadPendingQuestionsChangedNotification": {
+      "description": "Loaded threads with unanswered async questions, independent of turn status. Replaces the previous set without exposing question content to other subscribers.",
+      "properties": {
+        "threadIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "threadIds"
+      ],
+      "type": "object"
+    },
     "ThreadProjectUpdatedNotification": {
       "properties": {
         "projectId": {
@@ -8942,6 +8957,26 @@
         "params"
       ],
       "title": "Thread/startedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/pendingQuestions/changed"
+          ],
+          "title": "Thread/pendingQuestions/changedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadPendingQuestionsChangedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/pendingQuestions/changedNotification",
       "type": "object"
     },
     {

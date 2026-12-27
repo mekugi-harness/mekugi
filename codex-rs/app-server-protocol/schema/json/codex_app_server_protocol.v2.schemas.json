@@ -19104,6 +19104,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/pendingQuestions/changed"
+              ],
+              "title": "Thread/pendingQuestions/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadPendingQuestionsChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/pendingQuestions/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/wakeups/changed"
               ],
               "title": "Thread/wakeups/changedNotificationMethod",
@@ -25475,6 +25495,23 @@
         "threadId"
       ],
       "title": "ThreadNameUpdatedNotification",
+      "type": "object"
+    },
+    "ThreadPendingQuestionsChangedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Loaded threads with unanswered async questions, independent of turn status. Replaces the previous set without exposing question content to other subscribers.",
+      "properties": {
+        "threadIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "threadIds"
+      ],
+      "title": "ThreadPendingQuestionsChangedNotification",
       "type": "object"
     },
     "ThreadPresetWriteParams": {
