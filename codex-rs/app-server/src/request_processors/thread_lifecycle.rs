@@ -1830,22 +1830,44 @@ fn merge_active_items(stored: &mut Turn, active: &mut Turn) {
     if stored.items_view != TurnItemsView::Full || active.items_view != TurnItemsView::Full {
         return;
     }
-    let mut items = std::mem::take(&mut stored.items);
-    let positions: HashMap<_, _> = items
+    // The listener sees starts and hooks that storage may omit or record in
+    // completion order. Keep its order even when a stored payload wins.
+    let positions: HashMap<_, _> = active
+        .items
         .iter()
         .enumerate()
         .map(|(index, item)| (item.id().to_string(), index))
         .collect();
-    for item in std::mem::take(&mut active.items) {
+    let mut retained = Vec::new();
+    let mut after = 0;
+    for item in std::mem::take(&mut stored.items) {
         if let Some(&index) = positions.get(item.id()) {
-            if item.completed_at_ms.is_some() || items[index].completed_at_ms.is_none() {
-                items[index] = item;
+            let live = &mut active.items[index];
+            if live.completed_at_ms.is_none() && item.completed_at_ms.is_some() {
+                *live = item;
             }
+            // Parallel commands can complete out of order. Never move the
+            // insertion point backwards and reorder stored-only items.
+            after = after.max(index + 1);
         } else {
-            items.push(item);
+            retained.push((after, item));
         }
     }
-    active.items = items;
+    if retained.is_empty() {
+        return;
+    }
+
+    // Items before the first shared ID form the prefix the listener missed.
+    let mut merged = Vec::with_capacity(active.items.len() + retained.len());
+    let mut live = std::mem::take(&mut active.items).into_iter();
+    let mut consumed = 0;
+    for (offset, item) in retained {
+        merged.extend(live.by_ref().take(offset - consumed));
+        consumed = offset;
+        merged.push(item);
+    }
+    merged.extend(live);
+    active.items = merged;
 }
 
 fn merge_active_turn_into_page(

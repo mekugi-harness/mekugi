@@ -454,6 +454,9 @@ git diff rust-v0.173.0 HEAD
   session. Native waits support any/all, yield progress, and are separate from
   context resets. Child startup, preloads, resets, and final change delivery
   resolve retained native resources without a client callback.
+- Active `thread/resume` preserves live item order, including hooks around
+  commands, while merging stored history and completed results. This applies
+  to full turns and initial pages without changing the wire format.
 - Native delivery keeps accepted outbound mail separate from model history and
   preserves authored inbound plaintext mail, separate from acquired model
   context, for live and resumed transcripts. Progress

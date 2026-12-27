@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! Checks stalled thread resume replay against the bounded outbound router.
+//! Checks thread resume ordering and replay against the bounded outbound router.
 
 use super::super::thread_processor::ThreadResumeTarget;
 use super::listener_shutdown_tests::test_processor;
@@ -25,6 +25,131 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
+
+fn replay_turn(items: Vec<ThreadItem>) -> Turn {
+    Turn {
+        id: "turn".into(),
+        root_turn_id: None,
+        items,
+        items_view: TurnItemsView::Full,
+        status: TurnStatus::InProgress,
+        error: None,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
+    }
+}
+
+fn command(id: &str) -> ThreadItem {
+    serde_json::from_value(json!({
+        "type": "commandExecution", "id": id, "command": format!("echo {id}"),
+        "cwd": "/work", "status": "completed", "commandActions": [],
+        "completedAtMs": 1000,
+    }))
+    .unwrap()
+}
+
+fn hook(id: &str, event: &str) -> ThreadItem {
+    serde_json::from_value(json!({
+        "type": "hookRun", "id": id, "run": {
+            "id": id, "eventName": event, "handlerType": "command",
+            "executionMode": "sync", "scope": "turn", "sourcePath": "/hooks.json",
+            "displayOrder": 0, "status": "completed", "startedAt": 1, "entries": [],
+        },
+    }))
+    .unwrap()
+}
+
+#[test]
+fn resume_keeps_hooks_interleaved_with_stored_commands() {
+    let mut turns = vec![replay_turn(vec![command("one"), command("two")])];
+    let live = replay_turn(vec![
+        hook("pre-one", "preToolUse"),
+        command("one"),
+        hook("post-one", "postToolUse"),
+        hook("pre-two", "preToolUse"),
+        command("two"),
+        hook("post-two", "postToolUse"),
+    ]);
+
+    merge_turn_history_with_active_turn(&mut turns, live.clone());
+
+    assert_eq!(turns, vec![live]);
+}
+
+#[test]
+fn resume_keeps_stored_only_items_between_shared_commands() {
+    let mut turns = vec![replay_turn(vec![
+        command("one"),
+        command("missed"),
+        command("two"),
+    ])];
+    let live = replay_turn(vec![
+        command("one"),
+        hook("pre-two", "preToolUse"),
+        command("two"),
+    ]);
+
+    merge_turn_history_with_active_turn(&mut turns, live);
+
+    assert_eq!(
+        turns,
+        vec![replay_turn(vec![
+            command("one"),
+            command("missed"),
+            hook("pre-two", "preToolUse"),
+            command("two"),
+        ])]
+    );
+}
+
+#[test]
+fn paged_resume_keeps_prefix_and_live_parallel_order_with_completed_payloads() {
+    let mut page = codex_app_server_protocol::TurnsPage {
+        data: vec![replay_turn(vec![
+            command("prefix"),
+            command("fast"),
+            command("slow"),
+        ])],
+        next_cursor: None,
+        backwards_cursor: None,
+    };
+    let mut slow = command("slow");
+    slow.completed_at_ms = None;
+    let mut fast = command("fast");
+    fast.completed_at_ms = Some(1100);
+    let live = replay_turn(vec![
+        hook("pre-slow", "preToolUse"),
+        slow,
+        hook("pre-fast", "preToolUse"),
+        fast.clone(),
+        hook("post-fast", "postToolUse"),
+        hook("post-slow", "postToolUse"),
+    ]);
+
+    merge_active_turn_into_page(
+        &mut page,
+        live,
+        &codex_app_server_protocol::ThreadResumeInitialTurnsPageParams {
+            limit: Some(5),
+            sort_direction: Some(SortDirection::Desc),
+            items_view: Some(TurnItemsView::Full),
+        },
+    );
+
+    assert_eq!(
+        page.data,
+        vec![replay_turn(vec![
+            command("prefix"),
+            hook("pre-slow", "preToolUse"),
+            command("slow"),
+            hook("pre-fast", "preToolUse"),
+            fast,
+            hook("post-fast", "postToolUse"),
+            hook("post-slow", "postToolUse"),
+        ])]
+    );
+}
 
 async fn next_message(writer: &mut mpsc::Receiver<QueuedOutgoingMessage>) -> QueuedOutgoingMessage {
     timeout(Duration::from_secs(5), async {
