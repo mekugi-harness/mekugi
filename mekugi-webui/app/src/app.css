@@ -433,13 +433,14 @@
   ::file-selector-button {
     border-color: var(--border);
   }
-  /* Quiet, desktop-native thin scrollbars. */
+  /* Quiet, desktop-native thin scrollbars. Set color statically on :root
+     instead of *:hover because scrollbar-color inherits and hover changes
+     re-style and re-layer entire subtrees during pointer movement. */
+  :root {
+    scrollbar-color: var(--control) transparent;
+  }
   * {
     scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-  *:hover {
-    scrollbar-color: var(--control) transparent;
   }
   /* The root keeps the browser's font size, so spacing and breakpoints in rem
      follow the reader's setting; the body sets the interface's own size. */

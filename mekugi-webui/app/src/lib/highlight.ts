@@ -179,14 +179,22 @@ function cacheKey(id: string, code: string): string {
   return `${id}\0${code}`;
 }
 
+export function needsAsyncHighlight(code: string, lang: string | undefined): boolean {
+  return code.length > 0 && code.length <= limit && !!language(lang);
+}
+
 export function cachedHighlight(
   code: string,
   lang: string | undefined,
   wrap = false,
 ): string | undefined {
-  if (code.length > limit) return undefined;
+  if (!code || code.length > limit) return undefined;
   const id = language(lang);
-  if (!id) return undefined;
+  if (!id) {
+    if (!code.includes("\t")) return undefined;
+    const statHtml = diffstat(code);
+    return statHtml ? (wrap ? breakable(statHtml) : statHtml) : undefined;
+  }
   const hit = htmlCache.get(cacheKey(id, code));
   if (!hit) return undefined;
   return wrap ? breakable(hit) : hit;
@@ -359,6 +367,7 @@ export function highlightWithin(
         if (element.isConnected && element.textContent === text) element.innerHTML = cached;
         continue;
       }
+      if (!needsAsyncHighlight(text, grammar)) continue;
       const target = element.closest("pre") ?? element;
       cleanups.push(
         observeVisible(target, () => {

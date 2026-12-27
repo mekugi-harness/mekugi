@@ -4,6 +4,15 @@
   let { path, title = path }: { path: string; title?: string } = $props();
 </script>
 
-<span class="inline-block max-w-full min-w-0 truncate text-left align-bottom" dir="rtl" {title}
-  ><bdi dir="ltr">{path}</bdi></span
+<span class="path inline-block max-w-full min-w-0 truncate text-left align-bottom" {title}
+  ><bdi>{path}</bdi></span
 >
+
+<style>
+  .path {
+    direction: rtl;
+  }
+  .path bdi {
+    direction: ltr;
+  }
+</style>

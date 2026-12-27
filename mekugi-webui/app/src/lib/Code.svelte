@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { breakable, cachedHighlight, highlight, observeVisible } from "./highlight";
+  import {
+    breakable,
+    cachedHighlight,
+    highlight,
+    needsAsyncHighlight,
+    observeVisible,
+  } from "./highlight";
 
   // Code text, highlighted once near the viewport and its grammar has loaded.
   // Until then, or when lang names no known grammar, it is plain text. wrap
@@ -8,11 +14,15 @@
 
   let host = $state<HTMLSpanElement>();
   let result = $state<{ code: string; lang?: string; html?: string }>();
+  const initial = $derived(cachedHighlight(code, lang, wrap));
   $effect(() => {
     const request = { code, lang };
-    const cached = cachedHighlight(request.code, request.lang, wrap);
-    if (cached) {
-      result = { ...request, html: cached };
+    if (initial) {
+      result = { ...request, html: initial };
+      return;
+    }
+    if (!needsAsyncHighlight(request.code, request.lang)) {
+      result = undefined;
       return;
     }
     let current = true;
@@ -29,8 +39,7 @@
     };
   });
   const html = $derived(
-    (result && result.code === code && result.lang === lang ? result.html : undefined) ??
-      cachedHighlight(code, lang, wrap),
+    (result && result.code === code && result.lang === lang ? result.html : undefined) ?? initial,
   );
 </script>
 

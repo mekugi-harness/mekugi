@@ -147,8 +147,20 @@
     ];
   });
 
+  const needsWallClock = $derived(
+    panel === "agents" ||
+      machine.connection === "connecting" ||
+      machine.connection === "reconnecting" ||
+      activeStream.hydrating ||
+      !!activeStream.activeTurnId ||
+      !!activeStream.status.running,
+  );
   $effect(() => {
     prewarmHighlighter();
+  });
+  $effect(() => {
+    if (!needsWallClock) return;
+    wall = Date.now();
     const timer = setInterval(() => (wall = Date.now()), 1000);
     return () => clearInterval(timer);
   });

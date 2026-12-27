@@ -97,7 +97,10 @@
         const nextNear = { ...nearViewport };
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          const key = (entry.target as HTMLElement).dataset.file;
+          const target = entry.target as HTMLElement;
+          io.unobserve(target);
+          observedNodes.delete(target);
+          const key = target.dataset.file;
           if (key && !nextNear[key]) {
             nextNear[key] = true;
             changed = true;

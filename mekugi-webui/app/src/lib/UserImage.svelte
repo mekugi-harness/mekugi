@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeVisible } from "./highlight";
   import ImageViewer from "./ImageViewer.svelte";
   import type { Entry } from "./protocol";
   import { streams } from "./stream.svelte";
@@ -45,25 +46,19 @@
     const controller = new AbortController();
     let objectURL: string | undefined;
     url = error = undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        observer.disconnect();
-        void stream
-          .image(request, request.index, request.image, controller.signal)
-          .then((blob) => {
-            if (!controller.signal.aborted) url = objectURL = URL.createObjectURL(blob);
-          })
-          .catch((failure) => {
-            if (!controller.signal.aborted)
-              error = failure instanceof Error ? failure.message : "Image unavailable.";
-          });
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(element);
+    const stop = observeVisible(element, () => {
+      void stream
+        .image(request, request.index, request.image, controller.signal)
+        .then((blob) => {
+          if (!controller.signal.aborted) url = objectURL = URL.createObjectURL(blob);
+        })
+        .catch((failure) => {
+          if (!controller.signal.aborted)
+            error = failure instanceof Error ? failure.message : "Image unavailable.";
+        });
+    });
     return () => {
-      observer.disconnect();
+      stop();
       controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };

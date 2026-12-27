@@ -1,4 +1,4 @@
-import { SvelteMap } from "svelte/reactivity";
+import { untrack } from "svelte";
 import { commandValues, resolveCommandPath } from "./command";
 import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
@@ -1130,6 +1130,15 @@ function hookDedupKey(run: HookRunSummary): string {
   return `${run.id}:${run.startedAt}:${run.completedAt ?? ""}`;
 }
 
+type CachedFeedEntry = {
+  entry: ProjectedEntry;
+  seq: number;
+  turnIndex: number;
+  turnId: string;
+  live: boolean;
+  attachment: string | undefined;
+};
+
 export function buildFeed(
   turns: Turn[],
   attachment?: string,
@@ -1138,9 +1147,11 @@ export function buildFeed(
   {
     indexItem,
     commandRows,
+    itemRows,
     partialHistory = false,
   }: {
     commandRows?: WeakMap<ThreadItem, Entry>;
+    itemRows?: WeakMap<ThreadItem, CachedFeedEntry>;
     indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void;
     partialHistory?: boolean;
   } = {},
@@ -1218,21 +1229,39 @@ export function buildFeed(
       }
       const item = turn.items[i];
       if (item.type === "subAgentActivity" && delivered.has(item.id)) continue;
-      // Updates replace immutable items. Reuse their lazy previews until
-      // replacement or a history prepend changes the row's coordinates.
+      const nextSeq = seq + 1;
+      const live = !!liveItemIds?.has(item.id);
+      const cached = itemRows?.get(item);
       let entry: ProjectedEntry | undefined =
-        item.type === "commandExecution" ? commandRows?.get(item) : undefined;
-      if (!entry || entry.seq !== seq + 1 || entry.turnId !== turn.id) {
-        entry = itemToEntry(
-          item,
-          seq + 1,
-          t + 1,
-          turn.id,
-          "/root",
-          !!liveItemIds?.has(item.id),
-          attachment,
-        );
-        if (entry && item.type === "commandExecution") commandRows?.set(item, entry);
+        cached &&
+        cached.seq === nextSeq &&
+        cached.turnIndex === t + 1 &&
+        cached.turnId === turn.id &&
+        cached.live === live &&
+        cached.attachment === attachment
+          ? cached.entry
+          : item.type === "commandExecution"
+            ? commandRows?.get(item)
+            : undefined;
+      if (!entry || entry.seq !== nextSeq || entry.turnId !== turn.id) {
+        entry = itemToEntry(item, nextSeq, t + 1, turn.id, "/root", live, attachment);
+        if (entry) {
+          if (item.type === "commandExecution") commandRows?.set(item, entry);
+          if (
+            itemRows &&
+            !entry.questionReplies &&
+            !(item.type === "agentMessage" && item.delivery === "async" && item.questions?.length)
+          ) {
+            itemRows.set(item, {
+              entry,
+              seq: nextSeq,
+              turnIndex: t + 1,
+              turnId: turn.id,
+              live,
+              attachment,
+            });
+          }
+        }
       }
       if (!entry) continue;
       if (entry.questionReplies) {
@@ -1400,7 +1429,69 @@ function previewFile({ path, kind, diff }: FileUpdateChange): ReviewFile {
 }
 
 function previewId(thread: string, turn: string, item: string): string {
-  return JSON.stringify([thread, turn, item]);
+  return `${thread}\0${turn}\0${item}`;
+}
+
+// Per-key reactive cell store without SvelteMap's shared version signal.
+// Reading a missing key subscribes only to that key's cell so updates to
+// another key (such as streaming deltas) never wake unrelated transcript rows.
+class KeyedBox<V> {
+  value = $state.raw<V | undefined>(undefined);
+}
+
+class KeyedState<K, V> {
+  #boxes = new Map<K, KeyedBox<V>>();
+  #present = new Set<K>();
+
+  // Pre-allocate the reactive cell outside any active reaction so Svelte
+  // subscribes effects and deriveds that later read an initially empty key.
+  ensure(key: K): void {
+    if (!this.#boxes.has(key)) this.#boxes.set(key, new KeyedBox<V>());
+  }
+
+  get(key: K): V | undefined {
+    return this.#boxes.get(key)?.value;
+  }
+
+  peek(key: K): V | undefined {
+    const box = this.#boxes.get(key);
+    return box ? untrack(() => box.value) : undefined;
+  }
+
+  has(key: K): boolean {
+    return this.#present.has(key);
+  }
+
+  set(key: K, value: V): void {
+    let box = this.#boxes.get(key);
+    if (!box) {
+      box = new KeyedBox<V>();
+      this.#boxes.set(key, box);
+    }
+    this.#present.add(key);
+    box.value = value;
+  }
+
+  delete(key: K): boolean {
+    if (!this.#present.delete(key)) return false;
+    const box = this.#boxes.get(key);
+    if (box) box.value = undefined;
+    return true;
+  }
+
+  clear(): void {
+    if (!this.#present.size) return;
+    for (const key of this.#present) {
+      const box = this.#boxes.get(key);
+      if (box) box.value = undefined;
+    }
+    this.#present.clear();
+  }
+
+  reset(): void {
+    this.clear();
+    this.#boxes.clear();
+  }
 }
 
 const changesPageSize = 20;
@@ -1773,9 +1864,14 @@ export class Stream {
   #id?: string;
   #machine = $state.raw<Machine>();
   #turns: Turn[] = [];
-  #commandRows = new WeakMap<ThreadItem, Entry>();
+  #itemRows = new WeakMap<ThreadItem, CachedFeedEntry>();
   // Only streaming deltas differ from the stable grouping seeds in main.
-  #deltas = $state.raw(new SvelteMap<number, Entry>());
+  readonly #deltas = new KeyedState<number, Entry>();
+  readonly #visibleRunningReasoning = new KeyedState<number, boolean>();
+  #resolvedEntries = new Map<
+    number,
+    { base: Entry; effects?: Value[]; approval?: ActivityApproval; result: Entry }
+  >();
   #deltaTargets = new Map<
     string,
     Map<string, { items: ThreadItem[]; index: number; seq: number }>
@@ -1792,13 +1888,14 @@ export class Stream {
   #savedFile?: SavedFileListener;
   #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
-  #editReceipts = new SvelteMap<string, Value[]>();
+  readonly #editReceipts = new KeyedState<string, Value[]>();
   #workspaces = new Map<string, string>();
   #processReads = new Map<string, symbol>();
   #stopNotifications?: () => void;
   #stopApprovalRequests?: () => void;
-  #pendingApprovals = new SvelteMap<RequestId, string>();
-  #liveApprovals = new SvelteMap<string, ItemApproval>();
+  #pendingApprovalRequests = new Map<RequestId, string>();
+  readonly #pendingApprovalCounts = new KeyedState<string, number>();
+  readonly #liveApprovals = new KeyedState<string, ItemApproval>();
   #stopOpen?: () => void;
   #requests = new AbortController();
   #selected = false;
@@ -1830,49 +1927,101 @@ export class Stream {
     return this.#id;
   }
 
-  entry(seq: number): Entry | undefined {
-    const entry = this.#deltas.get(seq) ?? this.main.entries[seq];
+  #addPendingApproval(requestId: RequestId, key: string): void {
+    const previous = this.#pendingApprovalRequests.get(requestId);
+    if (previous === key) return;
+    if (previous) this.#deletePendingApproval(requestId);
+    this.#pendingApprovalRequests.set(requestId, key);
+    this.#pendingApprovalCounts.set(key, (this.#pendingApprovalCounts.peek(key) ?? 0) + 1);
+  }
+
+  #deletePendingApproval(requestId: RequestId): void {
+    const key = this.#pendingApprovalRequests.get(requestId);
+    if (!key) return;
+    this.#pendingApprovalRequests.delete(requestId);
+    const next = (this.#pendingApprovalCounts.peek(key) ?? 0) - 1;
+    if (next > 0) this.#pendingApprovalCounts.set(key, next);
+    else this.#pendingApprovalCounts.delete(key);
+  }
+
+  #clearPendingApprovals(): void {
+    if (!this.#pendingApprovalRequests.size) return;
+    this.#pendingApprovalRequests.clear();
+    this.#pendingApprovalCounts.clear();
+  }
+
+  #resolveEntry(entry: Entry | undefined, cacheSeq?: number): Entry | undefined {
     if (!entry?.turnId || !entry.itemId || !this.#id) return entry;
     const { turnId, itemId } = entry;
     const target = this.#deltaTargets.get(turnId)?.get(itemId);
     const item = target?.items[target.index];
-    let values = entry.values;
-    const effects = entry.running
-      ? undefined
-      : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
-    if (entry.retainedFileChange && effects?.length) values = effects;
-    if (
-      values?.length &&
-      item &&
-      (item.type === "commandExecution" || item.type === "fileChange")
-    ) {
-      const approval = this.approvalForItem(turnId, item);
-      if (approval) {
-        const last = values.length - 1;
-        values = values.map((value, i) => {
-          if (item.type === "commandExecution" && i !== last) return value;
-          if (approval === "pending") {
-            return {
-              ...value,
-              verb: value.verb === "Running" ? "Run" : value.verb,
-              running: false,
-              approval,
-            };
-          }
-          return { ...value, approval };
-        });
+    const isCommand = item?.type === "commandExecution";
+    const isFileChange = item?.type === "fileChange";
+    const effects =
+      !entry.running && (isCommand || entry.retainedFileChange)
+        ? this.#editReceipts.get(previewId(this.#id, turnId, itemId))
+        : undefined;
+    const approval =
+      item && (isCommand || isFileChange) ? this.approvalForItem(turnId, item) : undefined;
+    if (!effects?.length && !approval) return entry;
+    if (cacheSeq !== undefined) {
+      const cached = this.#resolvedEntries.get(cacheSeq);
+      if (
+        cached &&
+        cached.base === entry &&
+        cached.effects === effects &&
+        cached.approval === approval
+      ) {
+        return cached.result;
       }
     }
+    let values = entry.values;
+    if (entry.retainedFileChange && effects?.length) values = effects;
+    if (values?.length && item && approval) {
+      const last = values.length - 1;
+      values = values.map((value, i) => {
+        if (isCommand && i !== last) return value;
+        if (approval === "pending") {
+          return {
+            ...value,
+            verb: value.verb === "Running" ? "Run" : value.verb,
+            running: false,
+            approval,
+          };
+        }
+        return { ...value, approval };
+      });
+    }
     if (!entry.retainedFileChange && effects?.length) values = [...(values ?? []), ...effects];
-    return values === entry.values ? entry : { ...entry, values };
+    const result = values === entry.values ? entry : { ...entry, values };
+    if (cacheSeq !== undefined) {
+      this.#resolvedEntries.set(cacheSeq, { base: entry, effects, approval, result });
+    }
+    return result;
+  }
+
+  entry(seq: number): Entry | undefined {
+    const base = this.#deltas.get(seq) ?? this.main.entries[seq];
+    return this.#resolveEntry(base, seq);
+  }
+
+  // Structural projection for transcript grouping: resolves receipts and
+  // approvals without subscribing to streaming text/output deltas.
+  structuralEntry(entry: Entry): Entry {
+    return this.#resolveEntry(entry, entry.seq) ?? entry;
+  }
+
+  // Tracks only the one-time empty -> non-empty transition for running reasoning.
+  hasReasoningContent(entry: Entry): boolean {
+    if (entry.values?.length) return true;
+    if (!entry.running) return false;
+    return this.#visibleRunningReasoning.get(entry.seq) === true;
   }
 
   approvalForItem(turnId: string | undefined, item: ThreadItem): ActivityApproval | undefined {
     if (turnId && this.#id) {
       const key = previewId(this.#id, turnId, item.id);
-      for (const pending of this.#pendingApprovals.values()) {
-        if (pending === key) return "pending";
-      }
+      if ((this.#pendingApprovalCounts.get(key) ?? 0) > 0) return "pending";
       return this.#liveApprovals.get(key) ?? itemApproval(item);
     }
     return itemApproval(item);
@@ -1931,7 +2080,7 @@ export class Stream {
       this.#onApprovalRequest(request),
     );
     this.#stopOpen = machine.onOpen(() => {
-      this.#pendingApprovals.clear();
+      this.#clearPendingApprovals();
       this.live = [];
       this.#requests.abort();
       this.#familyActions.clear();
@@ -2685,7 +2834,7 @@ export class Stream {
         }
         for (const key of updated) {
           // A live completion's receipt wins over a concurrent hydration snapshot.
-          if (!replace && this.#editReceipts.get(key) !== published.get(key)) continue;
+          if (!replace && this.#editReceipts.peek(key) !== published.get(key)) continue;
           const rows = receipts.get(key)!;
           rows.sort((a, b) => a.sequence - b.sequence);
           const values = rows.map(({ value }) => value);
@@ -2837,7 +2986,7 @@ export class Stream {
       case "shellGuard/requestApproval": {
         const { threadId, turnId, itemId } = request.params;
         if (threadId === this.#id && turnId && itemId) {
-          this.#pendingApprovals.set(request.id, previewId(threadId, turnId, itemId));
+          this.#addPendingApproval(request.id, previewId(threadId, turnId, itemId));
         }
         break;
       }
@@ -2876,7 +3025,7 @@ export class Stream {
     switch (notification.method) {
       case "serverRequest/resolved":
         if (notification.params.threadId === id) {
-          this.#pendingApprovals.delete(notification.params.requestId);
+          this.#deletePendingApproval(notification.params.requestId);
         }
         break;
       case "item/approval/updated": {
@@ -3370,7 +3519,7 @@ export class Stream {
     const published = new Set<string>();
     let boundDelivery: { itemId: string; turn: Turn } | undefined;
     const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
-      commandRows: this.#commandRows,
+      itemRows: this.#itemRows,
       partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
       indexItem: (turn, index, entry) => {
         const item = turn.items[index];
@@ -3382,10 +3531,26 @@ export class Stream {
         }
         let items = this.#deltaTargets.get(turn.id);
         if (!items) this.#deltaTargets.set(turn.id, (items = new Map()));
-        items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
+        items.set(item.id, { items: turn.items, index, seq: entry.seq });
+        this.#deltas.ensure(entry.seq);
+        if (entry.kind === "reasoning" && entry.running && !entry.values?.length) {
+          this.#visibleRunningReasoning.ensure(entry.seq);
+        }
+        if (this.#id) {
+          const isCommand = item.type === "commandExecution";
+          const isFileChange = item.type === "fileChange";
+          if (isCommand || isFileChange) {
+            const key = previewId(this.#id, turn.id, item.id);
+            if (isCommand || entry.retainedFileChange) this.#editReceipts.ensure(key);
+            this.#pendingApprovalCounts.ensure(key);
+            this.#liveApprovals.ensure(key);
+          }
+        }
       },
     });
-    this.#deltas = new SvelteMap();
+    this.#deltas.clear();
+    this.#visibleRunningReasoning.clear();
+    this.#resolvedEntries.clear();
     if (published.size)
       this.#echoes = this.#echoes.filter((e) => !e.itemId || !published.has(e.itemId));
     if (boundDelivery && this.latestDelivery) {
@@ -3541,7 +3706,16 @@ export class Stream {
       this.#liveItemIds.has(itemId),
       this.#id,
     );
-    if (entry) this.#deltas.set(seq, entry);
+    if (entry) {
+      this.#deltas.set(seq, entry);
+      if (
+        entry.kind === "reasoning" &&
+        entry.values?.length &&
+        !this.#visibleRunningReasoning.peek(seq)
+      ) {
+        this.#visibleRunningReasoning.set(seq, true);
+      }
+    }
   }
 
   async close(): Promise<void> {
@@ -3561,8 +3735,13 @@ export class Stream {
     this.#stopNotifications = undefined;
     this.#stopApprovalRequests?.();
     this.#stopApprovalRequests = undefined;
-    this.#pendingApprovals.clear();
-    this.#liveApprovals.clear();
+    this.#clearPendingApprovals();
+    this.#pendingApprovalCounts.reset();
+    this.#liveApprovals.reset();
+    this.#deltas.reset();
+    this.#visibleRunningReasoning.reset();
+    this.#editReceipts.reset();
+    this.#resolvedEntries.clear();
     this.#stopOpen?.();
     this.#stopOpen = undefined;
     this.#requests.abort();

@@ -114,19 +114,77 @@
     return { values, via };
   });
   const values = $derived(edits.values);
+  // Match TUI FoldedEditRun: show up to 10 settled edits inline and fold the rest.
+  const visibleEditLimit = 10;
+  const expandedEditBatch = 100;
+  const isFoldableEdit = (value: Value) =>
+    value.kind === "op" &&
+    ["Create", "Edit", "Delete", "Move"].includes(value.verb ?? "") &&
+    !value.running &&
+    !value.pending &&
+    !value.approval &&
+    !(value.hiddenEdits ?? 0);
   let openFiles = $state<Record<number, boolean>>({});
+  let shownFolded = $state<Record<number, number>>({});
   const rows = $derived.by(() => {
-    const out: { value: Value; index: number; hidden?: Value[] }[] = [];
+    const out: {
+      value: Value;
+      index: number;
+      hidden?: Value[];
+      hiddenCount?: number;
+      inlineFold?: boolean;
+    }[] = [];
     for (let i = 0; i < values.length;) {
       const value = values[i];
       const count = value.hiddenEdits ?? 0;
-      out.push({ value, index: i, hidden: count ? values.slice(i, i + count) : undefined });
-      i += entry.content ? 1 : Math.max(1, count);
+      if (count) {
+        out.push({
+          value,
+          index: i,
+          hidden: values.slice(i, i + count),
+          hiddenCount: count,
+        });
+        i += entry.content ? 1 : Math.max(1, count);
+        continue;
+      }
+      if (isFoldableEdit(value)) {
+        let end = i + 1;
+        while (
+          end < values.length &&
+          isFoldableEdit(values[end]) &&
+          !values[end].effect === !value.effect
+        )
+          end++;
+        const hasExplicitTail = end < values.length && (values[end].hiddenEdits ?? 0) > 0;
+        if (!hasExplicitTail && end - i > visibleEditLimit) {
+          const foldAt = i + visibleEditLimit;
+          for (let j = i; j < foldAt; j++) out.push({ value: values[j], index: j });
+          out.push({
+            value: values[foldAt],
+            index: foldAt,
+            hidden: values.slice(foldAt, end),
+            hiddenCount: end - foldAt,
+            inlineFold: true,
+          });
+          i = end;
+          continue;
+        }
+        for (let j = i; j < end; j++) out.push({ value: values[j], index: j });
+        i = end;
+        continue;
+      }
+      out.push({ value, index: i });
+      i++;
     }
     return out;
   });
   $effect(() => {
-    if (entry.content && rows.some(({ value, index }) => value.hiddenEdits && openFiles[index]))
+    if (
+      entry.content &&
+      rows.some(
+        ({ value, index, inlineFold }) => !inlineFold && value.hiddenEdits && openFiles[index],
+      )
+    )
       onload?.();
   });
   const hookFailed = $derived(first !== undefined && failed(first));
@@ -465,7 +523,7 @@
           <!-- Tool rows sit on the page without a frame; their output wells
              are the only raised surface. -->
           <Trace.Root class={toolGrid}>
-            {#each rows as { value, index, hidden } (index)}
+            {#each rows as { value, index, hidden, hiddenCount, inlineFold } (index)}
               {#if edits.via.has(index)}{@render via(index)}{/if}
               {#if value.kind === "message"}
                 <Message.Root
@@ -505,6 +563,9 @@
                   {progressText(value, (name) => streams.current.label(name))}
                 </p>
               {:else if hidden}
+                {@const count = hiddenCount ?? value.hiddenEdits ?? hidden.length}
+                {@const renderedHidden = entry.content && !inlineFold ? [] : hidden}
+                {@const visibleCount = shownFolded[index] ?? expandedEditBatch}
                 <details
                   class="group/disclosure col-span-full py-1"
                   ontoggle={(event) => {
@@ -514,20 +575,34 @@
                   <summary
                     class="{summary} {caret} min-h-8 text-small text-muted pointer-coarse:min-h-11"
                   >
-                    {value.hiddenEdits} more {value.hiddenEdits === 1 ? "file" : "files"}
+                    {count} more {count === 1 ? "file" : "files"}
                   </summary>
-                  <div class={toolGrid}>
-                    {#each entry.content ? [] : hidden as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
-                          index + i,
-                        )}{/if}<ValueRow
-                        value={file}
-                        {onload}
-                        {groupWorkdir}
-                        {workspace}
-                        {onchanges}
-                        {hasSavedChange}
-                      />{/each}
-                  </div>
+                  {#if openFiles[index]}
+                    <div class={toolGrid}>
+                      {#each renderedHidden.slice(0, visibleCount) as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
+                            index + i,
+                          )}{/if}<ValueRow
+                          value={file}
+                          {onload}
+                          {groupWorkdir}
+                          {workspace}
+                          {onchanges}
+                          {hasSavedChange}
+                        />{/each}
+                      {#if renderedHidden.length > visibleCount}
+                        <button
+                          type="button"
+                          class="col-span-full justify-self-start py-1 text-small text-muted underline underline-offset-4 hover:text-ink"
+                          onclick={() => {
+                            shownFolded[index] = visibleCount + expandedEditBatch;
+                          }}
+                        >
+                          Show {Math.min(expandedEditBatch, renderedHidden.length - visibleCount)} more
+                          of {renderedHidden.length - visibleCount} remaining
+                        </button>
+                      {/if}
+                    </div>
+                  {/if}
                 </details>
               {:else if value.kind === "attachments"}
                 {#each value.params ?? [] as param, parameter (parameter)}

@@ -81,6 +81,7 @@ export class AcpStreamAdapter {
   #cachedActiveTurnId?: string;
   #cachedFigVersion = -1;
   #cachedTranscript?: AcpProjectedTranscript;
+  #cachedEntryBySeq?: Map<number, Entry>;
 
   constructor(machine: Machine, agentId: string, sessionId: string, fixture?: AcpStreamFixture) {
     this.machine = machine;
@@ -208,6 +209,7 @@ export class AcpStreamAdapter {
     this.#cachedActiveTurnId = activeTurnId;
     this.#cachedFigVersion = figVersion;
     this.#cachedTranscript = computed;
+    this.#cachedEntryBySeq = undefined;
     return computed;
   }
 
@@ -225,7 +227,15 @@ export class AcpStreamAdapter {
   }
 
   entry(seq: number): Entry | undefined {
-    return this.transcriptEntries.find((e) => e.seq === seq);
+    const entries = this.transcript.entries;
+    if (!entries.length) return undefined;
+    let index = this.#cachedEntryBySeq;
+    if (!index) {
+      index = new Map<number, Entry>();
+      for (const entry of entries) index.set(entry.seq, entry);
+      this.#cachedEntryBySeq = index;
+    }
+    return index.get(seq);
   }
 
   async earlier(): Promise<boolean> {

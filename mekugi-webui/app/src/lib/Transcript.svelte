@@ -159,15 +159,17 @@
     let hiddenHooks = 0;
     const grouped: {
       entry: Entry;
+      structural: Entry;
       rawAt: string;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
     }[] = [];
     for (const entry of entries) {
-      if (entry.kind === "reasoning" && !currentEntry(entry).values?.length) continue;
+      if (entry.kind === "reasoning" && !hasReasoningContent(entry)) continue;
       // A code-mode edit appears once its receipt names the files, as in the terminal.
-      if (entry.retainedFileChange && !currentEntry(entry).values?.length) continue;
+      const structural = structuralEntry(entry);
+      if (entry.retainedFileChange && !structural.values?.length) continue;
       if (isHiddenHook(entry)) {
         hiddenHooks++;
         continue;
@@ -192,18 +194,17 @@
         last.views.push(entry);
         continue;
       }
-      const current = currentEntry(entry);
-      const lastCurrent = last ? currentEntry(last.entry) : undefined;
+      const lastStructural = last?.structural;
       if (
         preferences.tools === "auto" &&
         last &&
-        lastCurrent &&
+        lastStructural &&
         !last.thoughts &&
         !last.views &&
         last.entry.turnId === entry.turnId &&
-        joinsEdit(lastCurrent, current) &&
-        !lastCurrent.values?.[0]?.approval &&
-        !current.values?.[0]?.approval
+        joinsEdit(lastStructural, structural) &&
+        !lastStructural.values?.[0]?.approval &&
+        !structural.values?.[0]?.approval
       ) {
         (last.edits ??= [last.entry]).push(entry);
         continue;
@@ -211,6 +212,7 @@
       const rawAt = entry.observed ? date(entry.observed).slice(11) : "";
       grouped.push({
         entry,
+        structural,
         rawAt,
         views: isView(entry) ? [entry] : undefined,
         thoughts: entry.kind === "reasoning" ? [entry] : undefined,
@@ -274,7 +276,7 @@
   const rows = $derived(filtered.rows);
   const lastRow = $derived(rows.at(-1));
   // Latest rows are already visible at the bottom on initial open.
-  const eager = $derived(new Set(rows.slice(-12)));
+  const eager = $derived(new Set(rows.slice(-12).map((row) => row.id)));
   $effect(() => {
     onhiddenhooks?.(filtered.hiddenHooks);
   });
@@ -284,7 +286,7 @@
       rows,
       workdirGroups(rows, workspace),
       preferences.tools,
-      currentEntry,
+      structuralEntry,
       focusedLive,
     );
     return segmentWorkdirRows(grouped, directories);
@@ -295,8 +297,48 @@
       ? segment.row.id
       : `workdir:${JSON.stringify([segment.workdir, segment.rows[0].id])}`;
 
+  let openActivities = $state<Record<string, boolean>>({});
+  const rowNodes = new Map<string, HTMLElement>();
+  const rowSeqNodes = new Map<number, HTMLElement>();
+  const activityNodes = new Map<string, HTMLElement>();
+  let scrollMeasureFrame: number | undefined;
+  let scrollMeasureDirty = false;
+
+  function trackRow(node: HTMLElement) {
+    const id = node.dataset.entryId;
+    const seq = Number(node.dataset.entry);
+    if (id) rowNodes.set(id, node);
+    if (!Number.isNaN(seq)) rowSeqNodes.set(seq, node);
+    return () => {
+      if (id && rowNodes.get(id) === node) rowNodes.delete(id);
+      if (!Number.isNaN(seq) && rowSeqNodes.get(seq) === node) rowSeqNodes.delete(seq);
+    };
+  }
+
+  function trackActivity(node: HTMLElement) {
+    const id = node.dataset.activityId;
+    if (id) activityNodes.set(id, node);
+    return () => {
+      if (id && activityNodes.get(id) === node) activityNodes.delete(id);
+    };
+  }
+
   function currentEntry(entry: Entry): Entry {
     return transcript?.entry(entry.seq) ?? entry;
+  }
+
+  function structuralEntry(entry: Entry): Entry {
+    if (transcript && "structuralEntry" in transcript && transcript.structuralEntry) {
+      return transcript.structuralEntry(entry);
+    }
+    return transcript?.entry(entry.seq) ?? entry;
+  }
+
+  function hasReasoningContent(entry: Entry): boolean {
+    if (transcript && "hasReasoningContent" in transcript && transcript.hasReasoningContent) {
+      return transcript.hasReasoningContent(entry);
+    }
+    return !!(transcript?.entry(entry.seq) ?? entry).values?.length;
   }
 
   function renderedThoughts(thoughts: Entry[] | undefined): Entry[] | undefined {
@@ -332,21 +374,45 @@
   }
 
   function findRow(viewport: HTMLElement, id: string) {
-    const row = viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
-    return row?.closest<HTMLElement>("details.activity:not([open])") ?? row;
+    const row = rowNodes.get(id);
+    if (row && viewport.contains(row)) {
+      return row.closest<HTMLElement>("details.activity:not([open])") ?? row;
+    }
+    const activity = activityNodes.get(id);
+    if (activity && viewport.contains(activity)) return activity;
+    return undefined;
+  }
+
+  function findCollapsedActivity(id: string, seq: number): string | undefined {
+    for (const segment of segments) {
+      const list = segment.kind === "row" ? [segment.row] : segment.rows;
+      for (const row of list) {
+        if (!row.activity || openActivities[row.id]) continue;
+        if (
+          row.activity.members.some(
+            (member) => member.id === id || (seq > 0 && member.entry.seq === seq),
+          )
+        ) {
+          return row.id;
+        }
+      }
+    }
+    return undefined;
   }
 
   function findJumpTarget(
     viewport: HTMLElement,
     target: { turnId?: string; itemId?: string; seq: number },
-  ): { id: string; row?: HTMLElement } {
+  ): { id: string; row?: HTMLElement; activityId?: string } {
     const id = JSON.stringify([target.turnId, target.itemId ?? target.seq]);
-    const byId = viewport.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(id)}"]`);
-    if (byId) return { id, row: byId };
+    const byId = rowNodes.get(id);
+    if (byId && viewport.contains(byId)) return { id, row: byId };
     if (target.seq > 0) {
-      const bySeq = viewport.querySelector<HTMLElement>(`[data-entry="${target.seq}"]`);
-      if (bySeq) return { id: bySeq.dataset.entryId ?? id, row: bySeq };
+      const bySeq = rowSeqNodes.get(target.seq);
+      if (bySeq && viewport.contains(bySeq)) return { id: bySeq.dataset.entryId ?? id, row: bySeq };
     }
+    const activityId = findCollapsedActivity(id, target.seq);
+    if (activityId) return { id, activityId };
     return { id };
   }
 
@@ -356,12 +422,18 @@
     if (!viewport) return;
     let found = findJumpTarget(viewport, target);
     if (source) {
-      for (let pages = 0; !found.row && pages < 20; pages++) {
+      for (let pages = 0; !found.row && !found.activityId && pages < 20; pages++) {
         if (!source.hasEarlier || !(await source.earlier())) break;
         await tick();
         if (scroller !== viewport || transcript !== source) return;
         found = findJumpTarget(viewport, target);
       }
+    }
+    if (!found.row && found.activityId) {
+      openActivities = { ...openActivities, [found.activityId]: true };
+      await tick();
+      if (scroller !== viewport || transcript !== source) return;
+      found = findJumpTarget(viewport, target);
     }
     const row = found.row;
     if (!row) return;
@@ -474,15 +546,50 @@
     }
   }
 
+  function cancelScrollMeasure() {
+    scrollMeasureDirty = false;
+    if (scrollMeasureFrame !== undefined) {
+      cancelAnimationFrame(scrollMeasureFrame);
+      scrollMeasureFrame = undefined;
+    }
+  }
+
   function onscroll(event: Event & { currentTarget: HTMLElement }) {
     const viewport = event.currentTarget;
-    if (!transcript || mountedScroller !== viewport || mountedSource !== transcript) return;
+    const source = transcript;
+    if (!source || mountedScroller !== viewport || mountedSource !== source) return;
     // Opening the phone/tablet drawer can reflow rows, but its inert canvas
     // is excluded from hit testing. Keep the last reading anchor while covered.
     if (viewport.closest("[inert]")) return;
     const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     if (!jumping) pinned = distance < 48;
-    transcript.scroll = readingPosition(viewport);
+    if (pinned) {
+      cancelScrollMeasure();
+      source.scroll = { top: viewport.scrollTop, pinned: true };
+    } else if (scrollMeasureFrame === undefined) {
+      source.scroll = readingPosition(viewport);
+      scrollMeasureDirty = false;
+      scrollMeasureFrame = requestAnimationFrame(() => {
+        scrollMeasureFrame = undefined;
+        if (!scrollMeasureDirty) return;
+        scrollMeasureDirty = false;
+        if (
+          !pinned &&
+          mountedScroller === viewport &&
+          mountedSource === source &&
+          !viewport.closest("[inert]")
+        ) {
+          source.scroll = readingPosition(viewport);
+        }
+      });
+    } else {
+      scrollMeasureDirty = true;
+      source.scroll = {
+        top: viewport.scrollTop,
+        pinned: false,
+        anchor: source.scroll?.anchor,
+      };
+    }
     void maybeEarlier(viewport);
   }
 
@@ -490,16 +597,19 @@
     const source = transcript;
     const viewport = scroller;
     if (!viewport) return;
+    cancelScrollMeasure();
     if (mountedSource !== source) {
       for (const controller of inlineAborts.values()) controller.abort();
       inlineAborts.clear();
       inlineOpen = {};
+      openActivities = {};
     }
     mountedSource = source;
     mountedScroller = viewport;
     const position = source?.scroll ?? { top: 0, pinned: true };
     pinned = position.pinned;
     restorePosition(viewport, position);
+    return () => cancelScrollMeasure();
   });
 
   const focusables = "a[href], button, input, select, summary, textarea, [tabindex]";
@@ -554,7 +664,9 @@
     if (!viewport || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (scroller !== viewport) return;
-      if (pinned) viewport.scrollTop = viewport.scrollHeight;
+      if (pinned && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) {
+        viewport.scrollTop = viewport.scrollHeight;
+      }
       // A short initial page may not be scrollable at all.
       if (viewport.scrollHeight <= viewport.clientHeight) void maybeEarlier(viewport);
     });
@@ -571,8 +683,16 @@
 
 {#snippet activityRow(row: DisplayRow, groupWorkdir?: string)}
   {#if row.activity}
-    <details class="activity group/disclosure">
+    <details
+      class="activity group/disclosure"
+      open={!!openActivities[row.id]}
+      ontoggle={(event) => {
+        const open = event.currentTarget.open;
+        if (!!openActivities[row.id] !== open) openActivities[row.id] = open;
+      }}
+    >
       <summary
+        {@attach trackActivity}
         data-activity-id={row.id}
         class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted hover:text-ink focus-visible:bg-active focus-visible:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
       >
@@ -582,9 +702,11 @@
           <Icon name="chevron" size={14} />
         </span>
       </summary>
-      {#each row.activity.members as member (member.id)}
-        {@render transcriptRow(member, groupWorkdir)}
-      {/each}
+      {#if openActivities[row.id]}
+        {#each row.activity.members as member (member.id)}
+          {@render transcriptRow(member, groupWorkdir)}
+        {/each}
+      {/if}
     </details>
   {:else}
     {@render transcriptRow(row, groupWorkdir)}
@@ -634,6 +756,7 @@
   {@const expanded = row.work ? inlineOpen[row.id] : undefined}
   {@const label = openChanges ? "View changes" : "Details"}
   <div
+    {@attach trackRow}
     {@attach row.work && inspect ? inspectRow : undefined}
     class:prompt={user}
     class:work={row.work}
@@ -648,7 +771,7 @@
           ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start"
           : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
     ]}
-    class:deferred={!eager.has(row)}
+    class:deferred={!eager.has(row.id)}
     onfocusin={() => {
       if (entry.running && entry.kind === "tool") focusedLive = row.id;
     }}

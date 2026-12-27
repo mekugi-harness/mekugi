@@ -296,17 +296,14 @@
   const scroll = `${block} max-h-80 px-3 py-2.5`;
   const toggle =
     "-my-1.5 inline-flex min-h-8 items-center gap-1 rounded-control px-2 font-sans text-small text-muted hover:bg-active hover:text-ink max-sm:min-h-11";
-</script>
-
-<Trace.Collapsible
-  bind:open={outputOpen}
-  data-ai-element="tool"
-  class={[
-    "col-span-full grid grid-cols-subgrid items-start",
+  const rowClasses = $derived([
+    "w-full min-w-0 col-span-full grid grid-cols-subgrid items-start",
     value.pending ? "opacity-55" : value.subsumed && "opacity-70",
     value.effect && "ml-3 border-l border-rule pl-3",
-  ]}
->
+  ]);
+</script>
+
+{#snippet rowBody()}
   <div
     {@attach fold || outputDisclosure ? inspectRow : undefined}
     class={[
@@ -529,7 +526,7 @@
         <div class="flex min-w-0 items-baseline gap-2">
           <span class="min-w-0 font-mono text-code">
             {#if scriptOpen && value.foldSource}
-              <bdi class="wrap-anywhere" dir="ltr">{value.path}</bdi>
+              <bdi class="wrap-anywhere" style="direction: ltr">{value.path}</bdi>
             {:else}
               <Path path={displayPath!} title={value.path} />
             {/if}
@@ -776,4 +773,14 @@
       {/if}
     </div>
   {/if}
-</Trace.Collapsible>
+{/snippet}
+
+{#if outputDisclosure}
+  <Trace.Collapsible bind:open={outputOpen} data-ai-element="tool" class={rowClasses}>
+    {@render rowBody()}
+  </Trace.Collapsible>
+{:else}
+  <div data-ai-element="tool" class={rowClasses}>
+    {@render rowBody()}
+  </div>
+{/if}

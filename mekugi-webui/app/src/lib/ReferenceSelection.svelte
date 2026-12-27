@@ -31,6 +31,7 @@
       !root ||
       selecting ||
       !selection?.rangeCount ||
+      selection.isCollapsed ||
       !root.contains(selection.anchorNode) ||
       !root.contains(selection.focusNode) ||
       !selection.focusNode

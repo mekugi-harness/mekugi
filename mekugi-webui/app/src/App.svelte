@@ -144,7 +144,7 @@
       (
         drawer.querySelector<HTMLElement>("[aria-current=location]") ??
         drawer.querySelector<HTMLElement>("button")
-      )?.focus();
+      )?.focus({ preventScroll: true });
   });
   function openSidebar() {
     sidebar = true;

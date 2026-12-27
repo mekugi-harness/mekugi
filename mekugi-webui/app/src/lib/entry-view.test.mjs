@@ -2134,8 +2134,17 @@ test("only a complete successful inspection batch folds, with all steps and outp
   const summary = /<details[^>]*>\s*<summary[^>]*>[^]*?1 read step · 1 search step/;
   const folded = transcript(values);
   assert.match(folded, summary);
-  assert.match(text(folded), /Read.*a.*Search.*token/s);
-  assert.match(text(folded), /the combined output/);
+  // Closed activity details defer mounting member rows until opened.
+  assert.doesNotMatch(text(folded), /the combined output/);
+  const previous = preferences.tools;
+  try {
+    preferences.tools = "expanded";
+    const expanded = transcript(values);
+    assert.match(text(expanded), /Read.*a.*Search.*token/s);
+    assert.match(text(expanded), /the combined output/);
+  } finally {
+    preferences.tools = previous;
+  }
   const [read, search, exit] = values;
   for (const result of [
     { exitCode: undefined },
@@ -2170,8 +2179,10 @@ test("tool activity groups adjacent successes and preserves individual details",
     preferences.tools = "auto";
     const grouped = renderTools(entries);
     expect(summaries(grouped)).toMatchSnapshot();
-    assert.match(text(grouped), /notes.md.*needle.*git log/s);
-    assert.equal((grouped.match(/aria-label="Details"/g) ?? []).length, 6);
+    // Collapsed activity members are lazy-mounted on open; only the ungrouped run renders eagerly.
+    assert.doesNotMatch(text(grouped), /notes\.md|needle/);
+    assert.match(text(grouped), /git log/);
+    assert.equal((grouped.match(/aria-label="Details"/g) ?? []).length, 1);
     for (const different of [
       { turnId: "next" },
       { agent: "child" },
@@ -2183,7 +2194,10 @@ test("tool activity groups adjacent successes and preserves individual details",
     assert.deepEqual(summaries(renderTools([itemToEntry(web, 1, 1, "turn", "/root", true)])), []);
     assert.deepEqual(summaries(renderTools([itemToEntry(web, 1, 1, "turn")])), ["1 search step"]);
     preferences.tools = "expanded";
-    assert.deepEqual(summaries(renderTools(entries)), []);
+    const expanded = renderTools(entries);
+    assert.deepEqual(summaries(expanded), []);
+    assert.match(text(expanded), /notes.md.*needle.*git log/s);
+    assert.equal((expanded.match(/aria-label="Details"/g) ?? []).length, 6);
     preferences.tools = "compact";
     assert.deepEqual(summaries(renderTools(entries)), ["6 tool calls"]);
     for (const boundary of [
