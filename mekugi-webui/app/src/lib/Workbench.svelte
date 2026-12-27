@@ -57,18 +57,7 @@
       acp: row,
     }));
     if (!acpRows.length) return nativeRows;
-    const all = nativeRows.concat(acpRows);
-    const pinned: WorkbenchRow[] = [];
-    const others: WorkbenchRow[] = [];
-    for (const item of all) {
-      const stateId = item.acp ? item.acp.stateId : item.thread.id;
-      (hub.isPinned(item.owner.id, stateId, item.acp?.pinned) ? pinned : others).push(item);
-    }
-    const byUpdate = (a: WorkbenchRow, b: WorkbenchRow) =>
-      (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
-    pinned.sort(byUpdate);
-    others.sort(byUpdate);
-    return pinned.concat(others);
+    return hub.orderThreads(nativeRows.concat(acpRows));
   });
   let provider = $state<string>("all");
   const providerScoped = $derived(

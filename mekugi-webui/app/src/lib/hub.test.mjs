@@ -259,6 +259,27 @@ test("pinned threads sort ahead of newer unpinned threads", async () => {
   );
 });
 
+test("thread order follows outstanding requests, work, unread messages, then pins", async () => {
+  const owner = await restore();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  owner.machines = [machine];
+  view.machine = "m1";
+  machine.sessions = [
+    { id: "idle", status: {}, updated: 7 },
+    { id: "pin", status: {}, updated: 6 },
+    { id: "message", status: {}, updated: 5 },
+    { id: "work", status: { running: true }, updated: 4 },
+    { id: "approval", status: { running: true }, waiting: 1, updated: 3 },
+    { id: "question", status: {}, waiting: 1, updated: 2 },
+  ];
+  await owner.togglePin("m1", "question");
+  await owner.togglePin("m1", "pin");
+  const ids = () => owner.threads.map((row) => row.thread.id);
+  assert.deepEqual(ids(), ["approval", "question", "work", "pin", "idle", "message"]);
+  await owner.markUnread("m1", "message");
+  assert.deepEqual(ids(), ["approval", "question", "work", "message", "pin", "idle"]);
+});
+
 test("isThreadUnread flags only explicit unread messages, ignoring timestamp or status changes", () => {
   const base = {
     id: "t1",
@@ -360,10 +381,10 @@ test("All machines interleaves threads by last update and keeps duplicate IDs di
   const b = new Machine("Beta", "https://beta.example", "fixture", "b");
   owner.machines = [a, b];
   a.sessions = [
-    { id: "same", started: 30, updated: 32 },
-    { id: "old", started: 10, updated: 100 },
+    { id: "same", status: {}, started: 30, updated: 32 },
+    { id: "old", status: {}, started: 10, updated: 100 },
   ];
-  b.sessions = [{ id: "same", started: 20, updated: 50 }];
+  b.sessions = [{ id: "same", status: {}, started: 20, updated: 50 }];
   assert.deepEqual(
     owner.threads.map((row) => owner.threadLink(row)),
     [

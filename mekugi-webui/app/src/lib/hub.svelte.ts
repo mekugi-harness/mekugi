@@ -973,7 +973,7 @@ class Hub {
   #focusedThread?: { machineId: string; threadId: string; sessions?: Listed[] };
   threadStorageError = $state<string>();
   #threadChannel?: BroadcastChannel;
-  #pinVersion = $state(0);
+  #orderVersion = $state(0);
 
   constructor() {
     try {
@@ -1174,8 +1174,12 @@ class Hub {
   #setThreadState(state: ThreadCardState): void {
     const key = threadStateId(state.machineId, state.threadId);
     const prev = this.threadStates.get(key);
-    if (!!state.pinned !== !!prev?.pinned || !!state.unpinned !== !!prev?.unpinned)
-      this.#pinVersion += 1;
+    if (
+      !!state.pinned !== !!prev?.pinned ||
+      !!state.unpinned !== !!prev?.unpinned ||
+      !!state.unread !== !!prev?.unread
+    )
+      this.#orderVersion += 1;
     if (
       !state.pinned &&
       !state.unpinned &&
@@ -1453,24 +1457,38 @@ class Hub {
     await Promise.all(this.machines.map((machine) => machine.syncThreads(minIntervalMs)));
   }
 
-  threads = $derived.by(() => {
-    void this.#pinVersion;
-    const rows = this.allMachines
-      ? this.machines.flatMap((owner) => owner.rows)
-      : (this.selected?.rows ?? []);
-    const pinned: typeof rows = [];
-    const others: typeof rows = [];
-    for (const row of rows)
-      (this.isPinned(row.owner.id, row.thread.id) ? pinned : others).push(row);
-    const byUpdate = (a: (typeof rows)[number], b: (typeof rows)[number]) => {
-      return (
-        (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0)
+  threads = $derived(
+    this.orderThreads(
+      this.allMachines ? this.machines.flatMap((owner) => owner.rows) : (this.selected?.rows ?? []),
+    ),
+  );
+
+  orderThreads<T extends { owner: Machine; thread: Listed; acp?: { pinned?: boolean } }>(
+    rows: T[],
+  ): T[] {
+    void this.#orderVersion;
+    const blocked: T[] = [];
+    const working: T[] = [];
+    const unread: T[] = [];
+    const pinned: T[] = [];
+    const rest: T[] = [];
+    for (const row of rows) {
+      const { owner, thread } = row;
+      if (thread.waiting) blocked.push(row);
+      else if (thread.status.running) working.push(row);
+      else if (this.isUnread(owner.id, thread)) unread.push(row);
+      else if (this.isPinned(owner.id, thread.id, row.acp?.pinned)) pinned.push(row);
+      else rest.push(row);
+    }
+    const groups = [blocked, working, unread, pinned, rest];
+    for (const group of groups) {
+      group.sort(
+        (a, b) =>
+          (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0),
       );
-    };
-    pinned.sort(byUpdate);
-    others.sort(byUpdate);
-    return pinned.concat(others);
-  });
+    }
+    return groups.flat();
+  }
 
   threadLink({ thread, owner }: { thread: Listed; owner: Machine }) {
     return selectionHash({ machine: owner.id, session: thread.id, allMachines: this.allMachines });

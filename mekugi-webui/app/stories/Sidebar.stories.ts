@@ -76,8 +76,19 @@ export const Sleeping: Story = {
 };
 export const PinnedAndUnread: Story = {
   args: {
-    pinnedIds: ["attention"],
-    unreadIds: ["working", "attention"],
+    pinnedIds: ["attention", "unknown"],
+    unreadIds: ["working", "alert"],
+  },
+  async play({ canvas }) {
+    const links = await canvas.findAllByRole("link");
+    const titles = links.map((link) => link.textContent);
+    await expect(titles).toEqual([
+      expect.stringContaining("Review permissions"),
+      expect.stringContaining("Build the release"),
+      expect.stringContaining("Recover the workspace"),
+      expect.stringContaining("Scratch notes"),
+      expect.stringContaining("Restore the session list"),
+    ]);
   },
 };
 export const AcrossMachines: Story = { args: { extraMachines: ["mac-mini"] } };

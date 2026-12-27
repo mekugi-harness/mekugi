@@ -157,7 +157,8 @@ async (page) => {
   await title("All machines").waitFor();
   await thread("Check migration").waitFor();
   await thread("Build Linux").waitFor();
-  await assertList([...threads[1], ...threads[0]]);
+  const [review, migration] = threads[0];
+  await assertList([migration, ...threads[1], review]);
   await button("New thread", nav).click();
   await page.getByTitle("Execution machine", { exact: true }).filter({ hasText: "Archive" }).waitFor();
   check(await button("Start thread").isDisabled(), "Offline draft allowed submission");
@@ -179,7 +180,7 @@ async (page) => {
   };
   await capture("Desktop navigation", nav);
   await capture("Studio workbench", workbench);
-  await assertList(threads[0]);
+  await assertList([migration, review]);
 
   const examples = [
     { id: "work", name: "Compare connector releases", cwd: "/src/mekugi",
@@ -238,14 +239,14 @@ async (page) => {
   await thread("Review draft").waitFor({ state: "detached" });
 
   await filter("Needs attention").click();
-  await assertList([threads[0][1]]);
+  await assertList([migration]);
   await filter("All threads").click();
   await button(/^design/, nav).click();
-  await assertList([threads[0][0]]);
+  await assertList([review]);
   await button("Clear workspace filter").click();
   const search = workbench.getByRole("searchbox");
   await search.fill("data");
-  await assertList([threads[0][1]]);
+  await assertList([migration]);
   await search.clear();
   await search.press("Control+k");
   const switcher = page.getByRole("combobox", { name: "Search machines, threads and actions" });
@@ -300,7 +301,7 @@ async (page) => {
   failList = true;
   await button("Refresh threads on Studio").click();
   await workbench.getByRole("alert").waitFor();
-  await assertList(threads[0]);
+  await assertList([migration, review]);
   failList = false;
   await button("Retry").click();
   await workbench.getByRole("alert").waitFor({ state: "hidden" });
@@ -308,7 +309,7 @@ async (page) => {
   const pending = new Promise((resolve) => { delayed = resolve; });
   await button("Refresh threads on Studio").click();
   const deliver = await pending;
-  await assertList(threads[0]);
+  await assertList([migration, review]);
   await page.keyboard.press("Control+k");
   await switcher.fill("Runner");
   await switcher.press("Enter");

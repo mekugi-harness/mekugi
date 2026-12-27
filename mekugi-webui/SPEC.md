@@ -58,8 +58,10 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all standalone threads. Both scopes show pinned threads first and
-  order each group by latest update. A sidebar dot marks unread messages
+  to all standalone threads. Both scopes show threads awaiting a question
+  response or approval first, then working, unread, pinned, and remaining
+  threads. Use the first matching group and sort each by latest update.
+  A sidebar dot marks unread messages
   (assistant messages, final replies, and async user messages).
   An online idle thread with scheduled wake-ups shows a moon and the
   countdown to the earliest alarm, or Due until admitted. Active work

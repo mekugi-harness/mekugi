@@ -97,17 +97,7 @@
       acp: row,
     }));
     if (!acpRows.length) return nativeRows;
-    const all = nativeRows.concat(acpRows);
-    const pinned: UnifiedRow[] = [];
-    const others: UnifiedRow[] = [];
-    for (const item of all) {
-      (hub.isPinned(item.owner.id, item.stateId, item.acp?.pinned) ? pinned : others).push(item);
-    }
-    const byUpdate = (a: UnifiedRow, b: UnifiedRow) =>
-      (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0);
-    pinned.sort(byUpdate);
-    others.sort(byUpdate);
-    return pinned.concat(others);
+    return hub.orderThreads(nativeRows.concat(acpRows));
   });
   let provider = $state<string>("all");
   const providers = $derived.by(() => {

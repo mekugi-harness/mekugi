@@ -89,8 +89,10 @@ Install Mekugi using your browser's **Install app**, **Add to Dock** or
 a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
-With multiple machines, **All machines** shows threads from every machine
-with pinned threads first. Each group shows the newest updates first.
+With multiple machines, **All machines** shows threads from every machine.
+In both views, threads waiting for an answer or approval come first,
+followed by working threads, unread threads, pinned threads, and the rest.
+Each thread appears in its first matching group, newest updates first.
 The first option in the sidebar’s machine menu shows the total number
 configured. Opening a thread keeps the combined list.
 Choose a machine when starting a new thread or use the footer to narrow
