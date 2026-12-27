@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+                ── Session · Overview ───────────────────────────────────────────────── [×] ──
+
+                Session  ─────────────────────────────────────────────────────────────────────
+                Directory  /tmp/latest                                                        
+                Thread     thr-main                                                           
+                Model      gpt-5                                                              
+
+                tab/⇧tab views · ↑↓ scroll · r refresh · ← back · esc close
+
+
+
+
+
+
+
+  gpt-5 | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/latest • ctrl+e view
