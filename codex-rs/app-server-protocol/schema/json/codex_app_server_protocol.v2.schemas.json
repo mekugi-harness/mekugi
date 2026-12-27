@@ -19104,6 +19104,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/wakeups/changed"
+              ],
+              "title": "Thread/wakeups/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadWakeupsChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/wakeups/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/status/changed"
               ],
               "title": "Thread/status/changedNotificationMethod",
@@ -28216,6 +28236,25 @@
       "required": [
         "estimatedUsageCreditsMicros"
       ],
+      "type": "object"
+    },
+    "ThreadWakeupsChangedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Replacement snapshot of the earliest pending wake-up per thread.",
+      "properties": {
+        "nextAt": {
+          "additionalProperties": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": "Thread ID to UTC Unix seconds, rounded up to the next second.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "nextAt"
+      ],
+      "title": "ThreadWakeupsChangedNotification",
       "type": "object"
     },
     "TokenUsageBreakdown": {
