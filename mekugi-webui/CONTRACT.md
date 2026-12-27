@@ -39,7 +39,9 @@ across coordinated updates while preserving those requirements.
   machine captures the bytes before queueing or submitting. Native delivery
   selects audio and hosted video independently for the receiving model.
 - **Dictation**: one authenticated WebSocket per recording, bound to
-  the selected machine and draft. After `ready`, send base64 mono PCM16
+  the selected machine and draft. Only when launching AGY, the connector
+  sends `agyStarting: true`. Show this status until `ready` or teardown.
+  After `ready`, send base64 mono PCM16
   (little-endian, 16 kHz) in `audio` messages, then `stop: true`.
   Capture may start before `ready` with a bounded local buffer. Flush in
   order, including Stop. Each `text` replaces the live preview. Stop makes

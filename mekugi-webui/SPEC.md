@@ -14,7 +14,8 @@
   On Codex draft focus, briefly preconnect to ChatGPT without
   starting transcription or capturing audio. Only an explicit dictation
   action starts recording. Show elapsed audio and a waveform inside the
-  composer.
+  composer. Show “Starting AGY server…” only during an on-demand start,
+  even if local recording has already begun.
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.

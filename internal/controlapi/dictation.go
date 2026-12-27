@@ -24,10 +24,11 @@ type DictationFrame struct {
 
 // Text is a full draft replacement. Only Done commits text to the editor.
 type DictationEvent struct {
-	Ready   bool   `json:"ready,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Done    bool   `json:"done,omitempty"`
-	Failure string `json:"failure,omitempty"`
+	AgyStarting bool   `json:"agyStarting,omitempty"`
+	Ready       bool   `json:"ready,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Done        bool   `json:"done,omitempty"`
+	Failure     string `json:"failure,omitempty"`
 }
 
 func WriteDictation(ctx context.Context, conn *websocket.Conn, event DictationEvent) error {

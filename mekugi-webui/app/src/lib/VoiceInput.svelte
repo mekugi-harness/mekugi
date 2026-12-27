@@ -23,11 +23,13 @@
   let preview = $state<HTMLDivElement>();
   const recording = $derived(speech.phase === "recording");
   const status = $derived(
-    recording
-      ? "Recording"
-      : speech.phase === "connecting"
-        ? "Connecting microphone"
-        : "Finishing dictation",
+    speech.agyStarting
+      ? "Starting AGY server…"
+      : recording
+        ? "Recording"
+        : speech.phase === "connecting"
+          ? "Connecting microphone"
+          : "Finishing dictation",
   );
   const time = $derived(
     `${Math.floor(speech.seconds / 60)}:${String(speech.seconds % 60).padStart(2, "0")}`,
@@ -70,7 +72,6 @@
   aria-label="Dictation"
   tabindex="-1"
 >
-  <span class="sr-only" role="status">{status}</span>
   {#if speech.phase === "editing"}
     <div class="mt-3">
       <textarea
@@ -102,6 +103,10 @@
       tooltip
       onclick={() => speech.cancel()}
     />
+    <span
+      class={speech.agyStarting ? "text-body text-ink max-sm:max-w-24" : "sr-only"}
+      role="status">{status}</span
+    >
     <div
       class="wave mx-2 flex h-8 min-w-0 flex-1 items-center justify-end gap-[3px] overflow-hidden max-sm:mx-1"
       aria-hidden="true"

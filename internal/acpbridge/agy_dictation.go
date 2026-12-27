@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -20,7 +21,9 @@ import (
 )
 
 var (
-	errAgyServer    = errors.New("Start the signed-in AGY server on this machine with agy server start.")
+	errAgyStopped   = errors.New("AGY server is not running")
+	errAgyServer    = errors.New("AGY server unavailable. Check agy server status on the connector machine.")
+	errAgyStart     = errors.New("Could not start AGY. Check the CLI installation and run agy login on the connector machine.")
 	errAgyDictation = errors.New("AGY dictation failed. Check account access and try again.")
 )
 
@@ -34,7 +37,7 @@ type agyDaemon struct {
 
 // Use the shared CLI server for the same default AGY account, never a URL
 // or credential supplied by the browser. Custom data roots are separate accounts.
-func (b *Bridge) dictationServer(id string) (agyDaemon, error) {
+func (b *Bridge) dictationServer(ctx context.Context, id string, starting func() error) (agyDaemon, error) {
 	agent := b.agents[id]
 	if agent == nil || agent.cfg.Kind != "agy" || filepath.Base(agent.cfg.Command) != "agy" {
 		return agyDaemon{}, errors.New("Dictation requires an Antigravity CLI agent.")
@@ -50,7 +53,34 @@ func (b *Bridge) dictationServer(id string) (agyDaemon, error) {
 	if err != nil {
 		return agyDaemon{}, errAgyServer
 	}
-	file, err := os.OpenFile(filepath.Join(home, ".gemini", "antigravity-cli", "daemon", "cli-server.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "daemon", "cli-server.json")
+	server, err := readAgyDaemon(path)
+	if !errors.Is(err, errAgyStopped) {
+		return server, err
+	}
+
+	// Only start a missing or dead daemon. Never restart a shared server or
+	// pass ACP arguments, browser input or command output across this boundary.
+	if err := starting(); err != nil {
+		return agyDaemon{}, err
+	}
+	startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if exec.CommandContext(startCtx, agent.cfg.Command, "server", "start").Run() != nil {
+		return agyDaemon{}, errAgyStart
+	}
+	server, err = readAgyDaemon(path)
+	if errors.Is(err, errAgyStopped) {
+		return agyDaemon{}, errAgyStart
+	}
+	return server, err
+}
+
+func readAgyDaemon(path string) (agyDaemon, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return agyDaemon{}, errAgyStopped
+	}
 	if err != nil {
 		return agyDaemon{}, errAgyServer
 	}
@@ -62,7 +92,13 @@ func (b *Bridge) dictationServer(id string) (agyDaemon, error) {
 	var server agyDaemon
 	if json.UnmarshalRead(io.LimitReader(file, 64<<10), &server) != nil ||
 		server.Schema != 1 || server.Protocol != 1 || server.PID <= 0 ||
-		server.Port < 1 || server.Port > 65535 || server.CSRF == "" || syscall.Kill(server.PID, 0) != nil {
+		server.Port < 1 || server.Port > 65535 || server.CSRF == "" {
+		return agyDaemon{}, errAgyServer
+	}
+	if err := syscall.Kill(server.PID, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return agyDaemon{}, errAgyStopped
+		}
 		return agyDaemon{}, errAgyServer
 	}
 	return server, nil
@@ -139,7 +175,9 @@ func (d agyDaemon) audioRPC(ctx context.Context, transport *http.Transport, meth
 
 // ServeDictation owns one cancellable AGY audio session, not an ACP turn.
 func (b *Bridge) ServeDictation(ctx context.Context, agentID string, conn *websocket.Conn) error {
-	server, err := b.dictationServer(agentID)
+	server, err := b.dictationServer(ctx, agentID, func() error {
+		return controlapi.WriteDictation(ctx, conn, controlapi.DictationEvent{AgyStarting: true})
+	})
 	if err != nil {
 		return err
 	}

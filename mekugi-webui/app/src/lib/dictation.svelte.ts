@@ -10,6 +10,7 @@ const unavailable = "Could not record. Check microphone access and try again.";
 
 export class Dictation {
   phase = $state<Phase>();
+  agyStarting = $state(false);
   text = $state("");
   error = $state("");
   levels = $state.raw<number[]>([]);
@@ -67,6 +68,7 @@ export class Dictation {
     clearTimeout(this.#retry);
     this.#retry = undefined;
     this.#ready = false;
+    this.agyStarting = false;
     this.#pending = [];
     clearTimeout(this.#timer);
     this.#release();
@@ -198,7 +200,10 @@ export class Dictation {
       try {
         const event = JSON.parse(data);
         if (typeof event.failure === "string") return fail(event.failure);
-        if (event.ready && !this.#ready) {
+        if (event.agyStarting && !this.#ready) {
+          this.agyStarting = true;
+        } else if (event.ready && !this.#ready) {
+          this.agyStarting = false;
           this.#ready = true;
           if (this.phase !== "connecting") clearTimeout(this.#startup);
           this.#flush(socket);
@@ -322,6 +327,7 @@ export type VoiceControls = Pick<
   | "finish"
   | "available"
   | "phase"
+  | "agyStarting"
   | "text"
   | "error"
   | "seconds"

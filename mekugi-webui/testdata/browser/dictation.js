@@ -69,8 +69,10 @@ async (page) => {
         }
         targets.push([target.thread ?? "new", !!message.start]);
         const admit = () => socket.send(JSON.stringify({ ready: true }));
-        if (admission) admission.resolve(admit);
-        else admit();
+        if (admission) {
+          if (admission.starting) socket.send(JSON.stringify({ agyStarting: true }));
+          admission.resolve(admit);
+        } else admit();
       } else if (message.audio) {
         const pcm = atob(message.audio);
         audioBytes += pcm.length;
@@ -167,8 +169,23 @@ async (page) => {
   await draft.waitFor();
   if (await draft.textContent() !== result || submissions.length) throw Error("Command was not kept for review");
   await draft.fill("");
+  // Server startup overlaps local recording. Only ready may release audio.
+  const starting = page.getByText("Starting AGY server…");
+  admission = { ...Promise.withResolvers(), starting: true };
+  audioBytes = 0;
+  await button("Dictate").click();
+  const ready = await admission.promise;
+  await page.getByRole("timer").filter({ hasText: "0:01" }).waitFor();
+  await starting.waitFor();
+  if (audioBytes) throw Error("Startup released audio before ready");
+  ready();
+  await page.getByText("Partial transcript").waitFor();
+  if (await starting.isVisible()) throw Error("Startup still visible after ready");
+  await button("Cancel dictation").click();
+  await draft.waitFor();
+
   // An abandoned connection cannot send its buffered audio to a retry.
-  admission = Promise.withResolvers();
+  admission = { ...Promise.withResolvers(), starting: true };
   audioBytes = 0;
   await button("Dictate").click();
   await admission.promise;
@@ -185,6 +202,7 @@ async (page) => {
   await button("Dictate").click();
   const admit = await admission.promise;
   await page.getByRole("timer").filter({ hasText: "0:04" }).waitFor();
+  if (await starting.isVisible()) throw Error("Startup leaked into the next recording");
   await button("Stop dictation").click();
   await page.waitForFunction(() => window.mic.readyState === "ended");
   if (audioBytes) throw Error("Sent before ready");

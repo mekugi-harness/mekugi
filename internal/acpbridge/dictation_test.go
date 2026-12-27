@@ -32,7 +32,7 @@ func TestGeminiDictation(t *testing.T) {
 	if resp := client.call("dictation/open", map[string]string{"agentId": "gemini"}); resp.Error == nil {
 		t.Fatal("private speech method exposed on ACP proxy")
 	}
-	drafts := testDictation(t, []byte{0, 1}, func(ctx context.Context, conn *websocket.Conn) error {
+	drafts := testDictation(t, []byte{0, 1}, false, func(ctx context.Context, conn *websocket.Conn) error {
 		return b.ServeGeminiDictation(ctx, "gemini", target, conn)
 	})
 	if !slices.Equal(drafts, []string{"hi", "Hi."}) {

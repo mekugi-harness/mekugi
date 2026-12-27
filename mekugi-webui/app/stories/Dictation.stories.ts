@@ -9,6 +9,7 @@ const levels = Array.from({ length: waveformBars }, (_, i) =>
 );
 const voice: VoiceControls = {
   available: true,
+  agyStarting: false,
   phase: "recording",
   text: "",
   error: "",
@@ -42,6 +43,13 @@ export const Ready: Story = {
   },
 };
 export const Connecting: Story = { args: { speech: { ...voice, phase: "connecting" } } };
+export const StartingAgy: Story = {
+  args: { speech: { ...voice, agyStarting: true, levels, seconds: 2 } },
+  async play({ canvas }) {
+    await waitFor(() => expect(canvas.getByText("Starting AGY server…")).toBeVisible());
+    await expect(canvas.getByRole("button", { name: "Stop dictation" })).toBeEnabled();
+  },
+};
 export const Listening: Story = { args: { speech: voice } };
 export const Partial: Story = {
   args: { speech: partial },

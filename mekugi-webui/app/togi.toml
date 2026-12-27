@@ -1,0 +1,4 @@
+[[allow]]
+rule = "border-stack"
+element = ".voice"
+reason = "Dictation replaces the composer and retains its edge and shadow."

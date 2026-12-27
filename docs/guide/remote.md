@@ -202,8 +202,11 @@ Canceling cannot recall audio already streamed to the provider.
 - Codex uses ChatGPT sign-in on the OpenAI profile. The profile must
   allow `in_app_dictation`.
 - Antigravity uses the signed-in default CLI account on the connector
-  machine. Run `agy server start` there first. The shared server is
-  separate from the session's ACP process.
+  machine. Sign in there with `agy login`. When you dictate, the connector
+  runs `agy server start` if the shared server is stopped. While you see
+  “Starting AGY server…”, the browser buffers any recorded audio until
+  transcription is ready. The shared server runs separately from
+  the chat's ACP process and stays up after dictation.
 - Gemini sends audio to Gemini Web speech recognition using the selected
   account for a new draft or the conversation's account when reopening.
   No other provider takes over if that account is unavailable.
