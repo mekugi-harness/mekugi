@@ -53,6 +53,18 @@ install: _install-files
 install-restart: _install-files
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
+# Rebuild the embedded UI and Go binary, then restart only the WebUI user service.
+[script('bash')]
+install-webui: webui
+    set -eu
+    {{ install_bin }}
+    mkdir -p "$dir"
+    stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    go build -trimpath -ldflags='-s -w' -o "$stage/" {{ go_commands }}
+    mv -f "$stage/mekugi" "$dir/mekugi"
+    systemctl --user restart mekugi-web.service
+
 # Remove installed mekugi and native runtime files from ~/.local/bin.
 uninstall:
     {{ install_bin }}; for file in mekugi {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
