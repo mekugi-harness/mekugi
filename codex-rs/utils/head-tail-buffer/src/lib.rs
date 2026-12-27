@@ -86,6 +86,20 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
         tail.extend(chunk);
     }
 
+    /// Copy only the most recent contiguous bytes, never crossing an omission.
+    pub fn suffix(&self, budget: usize) -> Vec<u8> {
+        let tail = budget.min(self.tail.len());
+        let head = if self.omitted_bytes == 0 {
+            (budget - tail).min(self.head.len())
+        } else {
+            0
+        };
+        let mut bytes = Vec::with_capacity(head + tail);
+        bytes.extend_from_slice(&self.head[self.head.len() - head..]);
+        bytes.extend(self.tail.range(self.tail.len() - tail..).copied());
+        bytes
+    }
+
     /// Return the retained output as a single byte vector.
     ///
     /// The output is formed by concatenating head chunks, then tail chunks.

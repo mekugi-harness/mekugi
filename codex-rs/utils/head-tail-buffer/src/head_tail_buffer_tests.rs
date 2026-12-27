@@ -8,11 +8,14 @@ fn keeps_prefix_and_suffix_when_over_budget() {
 
     buf.push_chunk(b"0123456789");
     assert_eq!(buf.omitted_bytes(), 0);
+    assert_eq!(buf.suffix(7), b"3456789");
 
     // Exceeds max by 2; we should keep head+tail and omit the middle.
     buf.push_chunk(b"ab");
     assert!(buf.omitted_bytes() > 0);
 
+    assert_eq!(buf.suffix(7), b"789ab");
+    assert_eq!(buf.suffix(3), b"9ab");
     let rendered = String::from_utf8_lossy(&buf.to_bytes()).to_string();
     assert!(rendered.starts_with("01234"));
     assert!(rendered.ends_with("89ab"));

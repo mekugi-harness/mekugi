@@ -432,10 +432,14 @@ async fn failed_log_still_returns_a_bounded_tail_and_counts() -> anyhow::Result<
         tool_cwd: None,
         environment_id: "test".into(),
     };
-    let result = terminal
-        .completed_result(/*budget*/ 1)
-        .await
-        .command_value();
+    terminal.completion_for_review().await;
+    let small = terminal.completed_result(/*budget*/ 1).unwrap();
+    assert!(
+        small.raw_output.text.capacity() <= 4,
+        "one-token read copied {} bytes",
+        small.raw_output.text.capacity()
+    );
+    let result = small.command_value();
     assert!(result["log_error"].is_string());
     assert!(result.get("log_path").is_none());
     assert_eq!(result["output"], "x");
@@ -444,7 +448,7 @@ async fn failed_log_still_returns_a_bounded_tail_and_counts() -> anyhow::Result<
     assert_eq!(result["returned_token_count"], 1);
     let reread = terminal
         .completed_result(/*budget*/ 500_000)
-        .await
+        .unwrap()
         .command_value();
     assert_eq!(reread["output"].as_str(), Some(suffix.as_str()));
     assert_eq!(reread["truncated"], true);

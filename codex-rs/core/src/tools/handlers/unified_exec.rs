@@ -163,6 +163,9 @@ pub(crate) async fn review_completion(
     terminal
         .completion_review()
         .get_or_init(|| async {
+            // A final stdin batch can win the race with the exit watcher.
+            // Review the same retained transcript in either case.
+            let output = terminal.completion_for_review().await;
             let Some(tool_response) = output.completed_command_response() else {
                 return Ok(());
             };

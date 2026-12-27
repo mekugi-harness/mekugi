@@ -5627,7 +5627,7 @@ async fn post_tool_use_blocks_repeated_command_waits_once() -> Result<()> {
                 core_test_support::responses::ev_custom_tool_call(
                     "launch",
                     "exec",
-                    r#"text((await tools.exec_command({cmd:"printf completed", background:true})).session_id);"#,
+                    r#"text((await tools.exec_command({cmd:"printf completed", background:true, max_output_tokens:1})).session_id);"#,
                 ),
                 ev_completed("collect"),
             ]),
@@ -5653,7 +5653,7 @@ async fn post_tool_use_blocks_repeated_command_waits_once() -> Result<()> {
                     &format!(
                         r#"
 const wait = () => tools.wait_command({{session_ids:[{id}]}});
-text((await Promise.allSettled([wait(), wait()])).map(r=>r.status));
+text((await Promise.all([wait(), wait()])).map(r=>r.results[0]));
 "#
                     ),
                 ),
@@ -5676,7 +5676,10 @@ text((await Promise.allSettled([wait(), wait()])).map(r=>r.status));
     assert_eq!(notices[0]["result_blocked"], true);
     assert!(notices[0].get("output").is_none());
     assert!(notices[0].get("log_path").is_none());
-    assert_eq!(result, r#"["rejected","rejected"]"#);
+    assert_eq!(
+        serde_json::from_str::<Value>(&result)?,
+        json!([notices[0], notices[0]])
+    );
     let inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0]["tool_input"]["command"], "printf completed");

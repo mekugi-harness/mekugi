@@ -82,6 +82,12 @@ impl CommandLog {
         }
     }
 
+    pub(super) fn available_path(&self) -> Option<&PathBuf> {
+        self.path
+            .as_ref()
+            .filter(|_| self.file.is_some() && self.error.is_none())
+    }
+
     pub(super) fn mark_drained(&mut self) {
         self.batch.end = self.len();
     }

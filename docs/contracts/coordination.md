@@ -47,15 +47,38 @@ Inherited from [product requirements](../product.md#user-requirements):
   ID after its first batch unless explicitly backgrounded. It accepts
   nonempty `write_stdin` input. Neither shell tool accepts
   `yield_time_ms`. Final results report `completed`, including errors.
+  Bash reviews the bounded completion transcript before any waiting caller
+  receives it. Waits and notices narrow the same in-memory snapshot.
   On background completion the owner receives the reviewed result as data.
   Output uses up to 512 tokens within the original budget. Longer output
   is clipped to a tail. An active wait or terminal write can deliver the
   output directly, leaving only a short notice.
   Blocked results expose neither output nor the log path.
-  `wait_command({session_ids, wait_mode})` pauses the cell deadline until
-  any (default) or all selected commands finish. Its `results` include
-  already completed commands in selection order. Results remain available
-  until eviction or shutdown. Interrupting this wait leaves commands alive.
+  `wait_command({session_ids, wait_mode})` pauses the ordinary cell timer.
+  It returns `wake_reason`, `waited_ms`, `results` and `pending`. Each selected
+  ID appears once, in request order within its array. Completed results
+  remain available until eviction or shutdown. A blocked item returns only
+  `session_id`, `event_call_id`, `status: "completed"` and `result_blocked: true`.
+  Only a delivered wait or final terminal write suppresses the unattended
+  output. Review alone does not count as delivery. A terminal write still
+  returns only its own batch.
+
+  - `completed`: any (default) or all selected results are ready.
+  - `wait_elapsed`: 300 seconds since the wait began, even with output or
+    partial completions. No caller timer is needed.
+  - `output_idle`: a non-PTY was silent for 120 seconds within this wait.
+    This fires once per silence, including silence observed at handoff.
+  - `interactive_output`: a fresh background PTY batch is ready.
+  - `steered`: user input is queued, not an internal command notice.
+
+  Pending items report `session_id`, `status`, `elapsed_ms` and `idle_ms`.
+  A `running` or `interactive` item may include `log_path` and a new
+  in-memory `output_tail` (256 tokens each, 1024 total). Steering and
+  `finalizing` (exit through Bash review) return metadata only.
+  Rewait on pending IDs. Wakes and wait interruption leave commands alive.
+  A timed cell observation yields after at most 330 seconds from its first
+  paused shell call, even across overlapping or sequential waits. The cell
+  stays live. Elicitation delays delivery, not the observation clocks.
   A hard `timeout_ms` or command cancellation stops the process group and
   flushes partial output. Large results include a bounded tail. When the
   log is available, `total_lines` and `log_path` describe the session log
@@ -63,7 +86,7 @@ Inherited from [product requirements](../product.md#user-requirements):
   `log_error` and a tail from the captured stream without a `log_path`.
   Managed one-shot execution exposes no handles, waits or stdin.
 
-  Every JavaScript shell result includes `truncated`, `original_token_count`
+  Each unblocked shell output includes `truncated`, `original_token_count`
   and `returned_token_count`. The counts estimate tokens from captured bytes
   and returned UTF-8 bytes respectively, rounding up at four bytes per token.
   They cover the current batch or, for a wait, the selected transcript.

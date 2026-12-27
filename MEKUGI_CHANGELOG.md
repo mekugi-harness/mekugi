@@ -86,8 +86,12 @@ git diff rust-v0.173.0 HEAD
   and can hand off to the background automatically or by request.
   Shell results carry `status` and background handoffs add
   `handoff_reason`. Completion notices include reviewed output or a tail
-  when no caller is collecting the result. `wait_command` can await or
-  reread any or all selected results.
+  unless a wait or final terminal write accepted the result. A cancelled
+  caller does not suppress unattended output. `wait_command` can await or
+  reread any or all selected results. It returns pending sessions on
+  silence, PTY output, user steering or a five-minute wake. Hook blocks
+  affect individual results. Shell observations yield the live cell
+  after at most 330 seconds without terminating commands.
   PTYs batch output and accept real `write_stdin`
   input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
   Large results return a tail and, when logging succeeds, a line count

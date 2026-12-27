@@ -413,6 +413,85 @@ fn assert_group_stopped(partial: &str) -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn user_steering_but_not_a_background_notice_wakes_a_quiet_job() -> Result<()> {
+    use codex_protocol::protocol::LiveActivityEvent;
+    use codex_protocol::protocol::LiveActivityKind;
+
+    let server = responses::start_mock_server().await;
+    let test = code_mode_test_builder(&[Feature::InstantInterrupt])
+        .build(&server)
+        .await?;
+    let response = mount_code_mode_turn(&server, r#"
+const job = await tools.exec_command({cmd:"printf waiting; sleep 60", background:true});
+await tools.exec_command({cmd:"while [ ! -f release ]; do sleep .01; done", background:true});
+const r = await tools.wait_command({session_ids:[job.session_id]});
+text([r.wake_reason, r.waited_ms >= 30000, r.results.length, r.pending.length,
+      r.pending[0].session_id === job.session_id, r.pending[0].status, "output_tail" in r.pending[0]]);
+"#).await;
+    test.start_text_turn("wait for this job").await?;
+    wait_for_event(&test.codex, |ev| {
+        matches!(
+            ev,
+            EventMsg::LiveActivity(LiveActivityEvent::Started {
+                kind: LiveActivityKind::CommandWait,
+                ..
+            })
+        )
+    })
+    .await;
+    std::fs::write(test.cwd_path().join("release"), "")?;
+    wait_for_command_notices(&test, 1).await?;
+    // Advance the core clock, but stay within the real host's heartbeat lease.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::resume();
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "tell me what is pending".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    let items = custom_tool_output_items(&response.single_request(), "call-1");
+    assert_eq!(
+        serde_json::from_str::<Value>(text_item(&items, 1))?,
+        json!(["steered", true, 0, 1, true, "running", false])
+    );
+    assert!(
+        test.codex
+            .list_background_terminals()
+            .await
+            .iter()
+            .any(|t| t.command.contains("sleep 60"))
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_pty_prompt_wakes_wait_and_preserves_the_transcript() -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let (_, mock) = run_code_mode_turn(&server, "answer the prompt", r#"
+const {session_id} = await tools.exec_command({cmd:"stty -echo; printf prompt; read word; printf done", tty:true, background:true});
+const wait = () => tools.wait_command({session_ids:[session_id]});
+const batch = await wait();
+text([batch.wake_reason, batch.pending[0].status, batch.pending[0].output_tail]);
+await tools.write_stdin({session_id, chars:"ok\n"});
+const finished = await wait();
+text([finished.wake_reason, finished.results[0].output, finished.pending.length]);
+"#).await?;
+    let items = custom_tool_output_items(&mock.single_request(), "call-1");
+    assert_eq!(
+        serde_json::from_str::<Value>(text_item(&items, 1))?,
+        json!(["interactive_output", "interactive", "prompt"])
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(text_item(&items, 2))?,
+        json!(["completed", "promptdone", 0])
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupting_a_wait_leaves_the_selected_command_alive() -> Result<()> {
     let (started_tx, started_rx) = oneshot::channel();

@@ -312,6 +312,65 @@ async fn write_stdin(
         .await
 }
 
+#[test_case::test_case(false; "cancelled after review")]
+#[test_case::test_case(true; "accepted after review")]
+#[tokio::test]
+async fn final_write_delivery_requires_an_accepted_response(accept: bool) -> anyhow::Result<()> {
+    use crate::tools::context::{ToolCallSource, ToolEnvironments, ToolInvocation, ToolPayload};
+    use crate::tools::handlers::WriteStdinHandler;
+    use crate::tools::registry::ToolExecutor;
+
+    skip_if_sandbox!(Ok(()));
+    let (session, turn) = test_session_and_turn().await;
+    let launch = exec_command(
+        &session,
+        &turn,
+        "stty -echo; printf ready; read word; printf done",
+        250,
+        None,
+    )
+    .await?;
+    let id = launch.process_id.unwrap();
+    let terminal = session
+        .services
+        .unified_exec_manager
+        .resolve_terminal(id)
+        .await?;
+    let payload = ToolPayload::Function {
+        arguments: serde_json::json!({"session_id":id,"chars":"yes\n"}).to_string(),
+    };
+    let reply = WriteStdinHandler
+        .handle(ToolInvocation {
+            session: Arc::clone(&session),
+            step_context: crate::session::step_context::StepContext::for_test(Arc::clone(&turn)),
+            turn,
+            cancellation_token: tokio_util::sync::CancellationToken::new(),
+            call_id: "answer".into(),
+            tool_name: codex_tools::ToolName::plain("write_stdin"),
+            source: ToolCallSource::Direct,
+            payload: payload.clone(),
+            native_call: None,
+            environments: ToolEnvironments::Terminal(terminal.clone()),
+        })
+        .await
+        .expect("write");
+    assert!(terminal.completion_review().initialized());
+    assert!(reply.log_output().contains("done"));
+    let collected = terminal.process.delivery.collected();
+    tokio::pin!(collected);
+    assert!(
+        futures::poll!(&mut collected).is_pending(),
+        "review alone cannot decide delivery"
+    );
+    if accept {
+        let result = reply.code_mode_result(&payload).into_json();
+        assert_eq!(result["output"], "done");
+    }
+    drop(reply);
+    assert_eq!(collected.await, accept);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
     skip_if_sandbox!(Ok(()));

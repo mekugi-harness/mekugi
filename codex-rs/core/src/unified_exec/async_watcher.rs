@@ -157,10 +157,11 @@ async fn deliver_terminal_batches(
         }
         tokio::time::sleep(super::INTERACTIVE_BATCH).await;
         let guard = process.interaction_lock().lock_owned().await;
-        let batch = output.output_buffer.lock().await.drain_pending();
+        let batch = output.output_buffer.lock().await.take_batch();
         if batch.total_bytes() == 0 {
             continue;
         }
+        process.activity.terminal_batch();
         let mut captured = super::output::CapturedStream::from(&batch);
         let mut details = process
             .result_details(&mut captured, OutputScope::Batch, Some(1000))
@@ -191,9 +192,19 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
     const NOTICE_TOKENS: usize = 512;
     let process = &terminal.process;
     let id = terminal.process_id;
-    // Commit readiness before suppressing a preview. A concurrent wait-any
-    // must include this command if its subscription accepted the signal.
-    if process.finished.send(true).is_ok() || process.completion_review.initialized() {
+    // Publish readiness only after Bash review. A stuck review remains
+    // finalizing and cannot hold a wait past its observation deadline.
+    let budget = super::resolve_max_tokens(process.max_output_tokens);
+    let result = terminal.completion_for_review().await;
+    let _ = review_completion(session, step, &terminal, result).await;
+    process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .transcript = Default::default();
+    process.finished.send_replace(true);
+    if process.delivery.collected().await {
         let status = process.termination_reason().map_or_else(
             || format!("exited with code {}", process.exit_code().unwrap_or(-1)),
             str::to_owned,
@@ -204,33 +215,7 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
         return;
     }
 
-    let budget = super::resolve_max_tokens(process.max_output_tokens);
-    let mut result = terminal.completed_result(budget).await;
-    let body = if review_completion(session, step, &terminal, &result)
-        .await
-        .is_err()
-    {
-        serde_json::json!({
-            "session_id": id, "status": "completed", "event_call_id": terminal.call_id,
-            "result_blocked": true
-        })
-    } else {
-        if budget > NOTICE_TOKENS
-            && result.raw_output.text.len()
-                > codex_utils_output_truncation::TruncationPolicy::Tokens(NOTICE_TOKENS)
-                    .byte_budget()
-        {
-            result.details = process
-                .result_details(
-                    &mut result.raw_output,
-                    OutputScope::Transcript,
-                    Some(NOTICE_TOKENS),
-                )
-                .await;
-        }
-        result.process_id = Some(id);
-        result.command_value()
-    };
+    let body = terminal.reviewed_value(budget.min(NOTICE_TOKENS));
     session
         .record_terminal_fragment(command_fragment(body))
         .await;

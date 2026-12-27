@@ -30,6 +30,8 @@ use codex_utils_pty::SpawnedPty;
 use super::UNIFIED_EXEC_OUTPUT_MAX_BYTES;
 use super::UnifiedExecError;
 use super::command_log::OutputScope;
+use super::command_wait::CompletionDelivery;
+use super::command_wait::OutputActivity;
 use super::output::CaptureLimit;
 use super::output::CapturedStream;
 use super::output::output_budget;
@@ -54,12 +56,18 @@ pub(super) struct Launch {
 #[derive(Default)]
 pub(crate) struct OutputBuffers<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX_BYTES> {
     pub(super) log: super::command_log::CommandLog,
+    pub(super) activity: OutputActivity,
     pub(super) pending: HeadTailBuffer<MAX_BYTES>,
     pub(super) transcript: HeadTailBuffer<MAX_BYTES>,
 }
 
 impl<const MAX_BYTES: usize> OutputBuffers<MAX_BYTES> {
     pub(super) fn drain_pending(&mut self) -> HeadTailBuffer<MAX_BYTES> {
+        self.activity.mark_drained();
+        self.take_batch()
+    }
+
+    pub(super) fn take_batch(&mut self) -> HeadTailBuffer<MAX_BYTES> {
         self.log.mark_drained();
         std::mem::take(&mut self.pending)
     }
@@ -67,6 +75,9 @@ impl<const MAX_BYTES: usize> OutputBuffers<MAX_BYTES> {
     pub(super) fn push_chunk(&mut self, _stream: ExecOutputStream, chunk: &[u8]) {
         self.pending.push_chunk(chunk);
         self.transcript.push_chunk(chunk);
+        if !chunk.is_empty() {
+            self.activity.appended();
+        }
     }
 }
 
@@ -107,6 +118,10 @@ pub(crate) struct UnifiedExecProcess {
     pub(super) interactive: bool,
     pub(super) max_output_tokens: Option<usize>,
     pub(super) finished: watch::Sender<bool>,
+    pub(super) delivery: CompletionDelivery,
+    pub(super) activity: OutputActivity,
+    pub(super) completion_snapshot:
+        tokio::sync::OnceCell<super::process_manager::CompletionSnapshot>,
     pub(super) completion_review: tokio::sync::OnceCell<Result<(), String>>,
     pub(super) cancel_foreground: CancellationToken,
     pub(super) elapsed: std::sync::OnceLock<Duration>,
@@ -153,9 +168,11 @@ impl UnifiedExecProcess {
         launch: Launch,
     ) -> Self {
         let started_at = tokio::time::Instant::now();
+        let activity = OutputActivity::default();
         let output = OutputHandles {
             output_buffer: Arc::new(Mutex::new(OutputBuffers {
                 log: super::command_log::CommandLog::new(launch.log_dir),
+                activity: activity.clone(),
                 ..Default::default()
             })),
             output_notify: Arc::new(Notify::new()),
@@ -177,6 +194,9 @@ impl UnifiedExecProcess {
             interactive: launch.interactive,
             max_output_tokens: launch.max_output_tokens,
             finished: watch::Sender::new(false),
+            delivery: CompletionDelivery::default(),
+            activity,
+            completion_snapshot: tokio::sync::OnceCell::new(),
             completion_review: tokio::sync::OnceCell::new(),
             cancel_foreground: CancellationToken::new(),
             elapsed: std::sync::OnceLock::new(),

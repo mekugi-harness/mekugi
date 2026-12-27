@@ -304,18 +304,51 @@ async fn emit_failed_initial_exec_end_if_unstored(
     .await;
 }
 
+/// One bounded transcript per completed process. Finalize log I/O before
+/// publishing readiness; later waits may only narrow this reviewed snapshot.
+pub(super) struct CompletionSnapshot {
+    result: ExecCommandToolOutput,
+    normalized: Option<String>,
+}
+
 impl TerminalSession {
     #[tracing::instrument(level = "trace", skip_all)]
-    pub(super) async fn completed_result(&self, budget: usize) -> ExecCommandToolOutput {
+    pub(crate) async fn completion_for_review(&self) -> &ExecCommandToolOutput {
+        &self
+            .process
+            .completion_snapshot
+            .get_or_init(|| self.capture_completion())
+            .await
+            .result
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "final log read is serialized with output collection"
+    )]
+    async fn capture_completion(&self) -> CompletionSnapshot {
         let process = &self.process;
-        let mut raw_output = {
-            let buffers = process.output_handles().output_buffer.lock().await;
-            CapturedStream::from(&buffers.transcript)
-        };
-        let details = process
-            .result_details(&mut raw_output, OutputScope::Transcript, Some(budget))
+        let budget = super::UNIFIED_EXEC_OUTPUT_MAX_BYTES / 2;
+        let mut buffers = process.output_handles().output_buffer.lock().await;
+        let mut raw_output = CapturedStream::from(&buffers.transcript);
+        let (details, mut normalized) = buffers
+            .log
+            .summary(
+                OutputScope::Transcript,
+                (!raw_output.text.is_empty()).then_some(budget),
+                process.termination_reason(),
+            )
             .await;
-        ExecCommandToolOutput {
+        if raw_output.truncated(budget) {
+            raw_output.text = normalized
+                .take()
+                .unwrap_or_else(|| raw_output.tail(budget).to_owned());
+            raw_output.limit = super::output::CaptureLimit::Tail;
+        } else if normalized.as_ref() == Some(&raw_output.text) {
+            normalized = None;
+        }
+        let budget = budget / 4;
+        let result = ExecCommandToolOutput {
             details,
             event_call_id: self.call_id.clone(),
             chunk_id: generate_chunk_id(),
@@ -332,7 +365,47 @@ impl TerminalSession {
             hook_command: Some(self.hook_command.clone()),
             tool_cwd: self.tool_cwd.clone(),
             truncated_output_dir: None,
-        }
+        };
+        CompletionSnapshot { result, normalized }
+    }
+
+    pub(super) fn completed_result(&self, budget: usize) -> Option<ExecCommandToolOutput> {
+        let snapshot = self.process.completion_snapshot.get()?;
+        let result = &snapshot.result;
+        let bytes = super::output::output_budget(Some(budget));
+        let mut details = result.details.clone();
+        let raw_output = if result.raw_output.truncated(bytes) {
+            // Narrow the borrowed text first, even when the log is unavailable.
+            let text = match &snapshot.normalized {
+                Some(text) => super::output::tail(text, bytes),
+                None => result.raw_output.tail(bytes),
+            };
+            CapturedStream {
+                text: text.to_owned(),
+                limit: super::output::CaptureLimit::Tail,
+                original_token_count: result.raw_output.original_token_count,
+            }
+        } else {
+            if details.termination_reason.is_none() {
+                details.log_path = None;
+                details.total_lines = None;
+            }
+            result.raw_output.clone()
+        };
+        Some(ExecCommandToolOutput {
+            details,
+            raw_output,
+            max_output_tokens: Some(budget),
+            event_call_id: result.event_call_id.clone(),
+            chunk_id: result.chunk_id.clone(),
+            wall_time: result.wall_time,
+            truncation_policy: result.truncation_policy,
+            process_id: result.process_id,
+            exit_code: result.exit_code,
+            hook_command: None,
+            tool_cwd: None,
+            truncated_output_dir: None,
+        })
     }
 }
 
@@ -714,6 +787,7 @@ impl UnifiedExecProcessManager {
             } else if prepared.tty {
                 CommandStatus::Interactive
             } else {
+                process.activity.foreground_handoff(start);
                 CommandStatus::Backgrounded(HandoffReason::ForegroundWaitElapsed)
             };
         } else {
@@ -1669,7 +1743,9 @@ impl UnifiedExecProcessManager {
         ids: &[i32],
         mode: super::WaitMode,
         max_tokens: Option<usize>,
-    ) -> Result<Vec<(TerminalSession, ExecCommandToolOutput)>, UnifiedExecError> {
+        steer: &CancellationToken,
+    ) -> Result<super::ClaimedOutput<codex_tools::JsonToolOutput>, UnifiedExecError> {
+        let started = Instant::now();
         let selected = {
             let store = self.process_store.lock().await;
             ids.iter()
@@ -1683,38 +1759,7 @@ impl UnifiedExecProcessManager {
                 })
                 .collect::<Result<Vec<_>, UnifiedExecError>>()?
         };
-        // The receiver lifetime identifies active waits, including cancellation.
-        let mut subscriptions = selected
-            .iter()
-            .map(|terminal| terminal.process.finished.subscribe())
-            .collect::<Vec<_>>();
-        let waits = subscriptions.iter_mut().map(|rx| {
-            Box::pin(async move {
-                let _ = rx.wait_for(|done| *done).await;
-            })
-        });
-        match mode {
-            super::WaitMode::Any => {
-                futures::future::select_all(waits).await;
-            }
-            super::WaitMode::All => {
-                futures::future::join_all(waits).await;
-            }
-        }
-        // Stop accepting signals before choosing results. Later completions
-        // must deliver their own output even while we render this batch.
-        drop(subscriptions);
-        let completed = selected
-            .into_iter()
-            .filter(|terminal| *terminal.process.finished.borrow())
-            .collect::<Vec<_>>();
-        let budget = super::resolve_max_tokens(max_tokens) / completed.len();
-        let mut results = Vec::with_capacity(completed.len());
-        for terminal in completed {
-            let result = terminal.completed_result(budget).await;
-            results.push((terminal, result));
-        }
-        Ok(results)
+        Ok(super::command_wait::observe(selected, mode, max_tokens, steer, started).await)
     }
 
     pub(crate) async fn resolve_terminal(

@@ -171,24 +171,55 @@ pub fn request_permissions_tool_description() -> String {
 }
 
 pub(crate) fn create_wait_command_tool() -> ToolSpec {
+    let mut completed = unified_exec_output_schema(&["completed"]);
+    if let Some(required) = completed["required"].as_array_mut() {
+        required.push(json!("session_id"));
+    }
     ToolSpec::Function(ResponsesApiTool {
         name: "wait_command".into(),
-        description: "Wait for any or all selected sessions or reread retained results. Interrupting a wait leaves commands running.".into(),
+        description: "Wait for any/all or reread results. May wake early on idle, PTY output or steer, or after 5 min. Commands keep running. Rewait only on pending IDs.".into(),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::object(
             BTreeMap::from([
                 ("session_ids".into(), JsonSchema::array(JsonSchema::number(None), Some("Distinct shell session IDs.".into()))),
                 ("wait_mode".into(), JsonSchema::string_enum(vec![json!("any"), json!("all")], Some("Default any.".into()))),
-                ("max_output_tokens".into(), JsonSchema::number(Some("Combined output budget.".into()))),
+                ("max_output_tokens".into(), JsonSchema::number(Some("Combined completed output budget.".into()))),
             ]),
             Some(vec!["session_ids".into()]),
             Some(false.into()),
         ),
         output_schema: Some(json!({
             "type": "object",
-            "properties": {"results": {"type":"array", "items": unified_exec_output_schema(&["completed"])}},
-            "required": ["results"]
+            "properties": {
+                "wake_reason": {"type": "string", "enum": ["completed", "wait_elapsed", "output_idle", "interactive_output", "steered"]},
+                "waited_ms": {"type": "number"},
+                "results": {"type":"array", "items": {"oneOf": [completed, {
+                    "type": "object",
+                    "properties": {
+                        "session_id": {"type":"number"},
+                        "event_call_id": {"type":"string"},
+                        "status": {"type":"string", "enum":["completed"]},
+                        "result_blocked": {"type":"boolean", "enum":[true]}
+                    },
+                    "required": ["session_id", "event_call_id", "status", "result_blocked"],
+                    "additionalProperties": false
+                }]}},
+                "pending": {"type":"array", "items": {
+                    "type":"object",
+                    "properties": {
+                        "session_id": {"type": "number"},
+                        "status": {"type": "string", "enum": ["running", "interactive", "finalizing"]},
+                        "elapsed_ms": {"type": "number"},
+                        "idle_ms": {"type": "number"},
+                        "output_tail": {"type": "string"},
+                        "log_path": {"type": "string"}
+                    },
+                    "required": ["session_id", "status", "elapsed_ms", "idle_ms"],
+                    "additionalProperties": false
+                }}
+            },
+            "required": ["wake_reason", "waited_ms", "results", "pending"]
         }).into()),
     })
 }

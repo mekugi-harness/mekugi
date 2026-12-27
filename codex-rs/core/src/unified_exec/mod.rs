@@ -23,6 +23,7 @@ use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
 mod async_watcher;
 pub(crate) mod command_log;
 mod command_sessions;
+mod command_wait;
 mod errors;
 mod oneshot;
 pub(crate) mod output;
@@ -41,6 +42,7 @@ pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
 }
 
 pub(crate) use command_sessions::command_sessions_state;
+pub(crate) use command_wait::ClaimedOutput;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
 pub(crate) use stdin_approval::TerminalPermissions;

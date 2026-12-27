@@ -11,6 +11,7 @@ use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::sandboxing::ToolError;
+use crate::unified_exec::ClaimedOutput;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::WriteStdinInteractionEvent;
@@ -99,6 +100,9 @@ impl WriteStdinHandler {
             call_id.clone(),
         );
         let started = std::time::Instant::now();
+        // Claim before the write can cause exit. A live batch, error or
+        // cancelled call drops the claim without suppressing the notice.
+        let claim = terminal.claim_delivery();
         let result = session
             .services
             .unified_exec_manager
@@ -138,8 +142,14 @@ impl WriteStdinHandler {
             }
         };
 
+        if response.process_id.is_some() {
+            return Ok(boxed_tool_output(response));
+        }
         super::review_completion(session, step_context, terminal, &response).await?;
-        Ok(boxed_tool_output(response))
+        Ok(boxed_tool_output(ClaimedOutput {
+            output: response,
+            claims: vec![claim],
+        }))
     }
 }
 

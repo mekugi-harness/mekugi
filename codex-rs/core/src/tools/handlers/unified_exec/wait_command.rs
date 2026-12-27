@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 
+use codex_code_mode::CodeModeToolResult;
+use codex_protocol::models::ResponseInputItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::LiveActivityEvent;
 use codex_protocol::protocol::LiveActivityKind;
-use codex_tools::JsonToolOutput;
 use codex_tools::ToolName;
+use codex_tools::ToolOutput;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
 
@@ -16,6 +18,7 @@ use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use crate::unified_exec::ClaimedOutput;
 use crate::unified_exec::WaitMode;
 
 #[derive(Deserialize)]
@@ -71,12 +74,22 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                     }),
                 )
                 .await;
+            let steer = tokio_util::sync::CancellationToken::new();
+            let _input_watch = invocation
+                .session
+                .input_queue
+                .watch_user_input(
+                    &invocation.session.active_turn,
+                    &invocation.step_context.turn.sub_id,
+                    steer.clone(),
+                )
+                .await;
             let wait_result = tokio::select! {
                 biased;
                 _ = invocation.cancellation_token.cancelled() => {
                     None
                 }
-                result = manager.wait_commands(&args.session_ids, args.wait_mode, args.max_output_tokens) => {
+                result = manager.wait_commands(&args.session_ids, args.wait_mode, args.max_output_tokens, &steer) => {
                     Some(result.map_err(|err| FunctionCallError::RespondToModel(err.to_string())))
                 }
             };
@@ -89,30 +102,49 @@ impl ToolExecutor<ToolInvocation> for WaitCommandHandler {
                     }),
                 )
                 .await;
-            let completed = match wait_result {
-                None => {
-                    return Ok(boxed_tool_output(AbortedToolOutput {
-                        message: "Shell wait interrupted.".into(),
-                    }));
-                }
-                Some(result) => result?,
-            };
-            let mut results = Vec::with_capacity(completed.len());
-            for (terminal, mut result) in completed {
-                super::review_completion(
-                    &invocation.session,
-                    &invocation.step_context,
-                    &terminal,
-                    &result,
-                )
-                .await?;
-                result.process_id = Some(terminal.process_id);
-                results.push(result.command_value());
-            }
-            Ok(boxed_tool_output(JsonToolOutput::new(
-                serde_json::json!({ "results": results }),
-            )))
+            let observation =
+                match wait_result.filter(|_| !invocation.cancellation_token.is_cancelled()) {
+                    None => {
+                        return Ok(boxed_tool_output(AbortedToolOutput {
+                            message: "Shell wait interrupted.".into(),
+                        }));
+                    }
+                    Some(result) => result?,
+                };
+            Ok(boxed_tool_output(observation))
         })
+    }
+}
+
+// Keep the claims alive through PostToolUse. Constructing a hook payload or
+// logging the result is not delivery: the hook may still block or be cancelled.
+impl<T: ToolOutput> ToolOutput for ClaimedOutput<T> {
+    fn log_output(&self) -> String {
+        self.output.log_output()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        self.output.success_for_logging()
+    }
+
+    fn post_tool_use_response(
+        &self,
+        call_id: &str,
+        payload: &ToolPayload,
+    ) -> Option<serde_json::Value> {
+        self.output.post_tool_use_response(call_id, payload)
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        let item = self.output.to_response_item(call_id, payload);
+        self.acknowledge();
+        item
+    }
+
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
+        let result = self.output.code_mode_result(payload);
+        self.acknowledge();
+        result
     }
 }
 

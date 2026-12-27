@@ -238,6 +238,59 @@ await wait;
 }
 
 #[tokio::test(start_paused = true)]
+async fn shell_observation_yields_even_across_sequential_calls_and_a_busy_isolate() {
+    let guard = hold_virtual_time();
+    let delegate = Arc::new(ReleasableToolDelegate::default());
+    let service = InProcessCodeModeSession::new();
+    let enabled_tools = ["exec_command", "wait_command"].map(|name| ToolDefinition {
+        name: name.to_owned(),
+        tool_name: ToolName::plain(name).with_default_namespace(),
+        pauses_cell_deadline: true,
+        ..echo_tool()
+    });
+    let started = service
+        .execute(
+            ExecuteRequest {
+                enabled_tools: enabled_tools.into(),
+                yield_time_ms: Some(30_000),
+                ..execute_request(
+                    r#"
+                await tools.exec_command({});
+                const wait = tools.wait_command({});
+                void tools.wait_command({});
+                void notify("loop");
+                while (true) {}
+            "#,
+                )
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    let response = tokio::spawn(started.initial_response());
+    wait_until_tool_started(&delegate).await.unwrap();
+    tokio::time::advance(Duration::from_secs(240)).await;
+    delegate.release_tool();
+    delegate.notified.notified().await;
+    tokio::time::advance(Duration::from_secs(89)).await;
+    tokio::task::yield_now().await;
+    assert!(!response.is_finished());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    drop(guard);
+    let yielded = tokio::time::timeout(Duration::from_secs(1), response).await;
+    let terminated = service.terminate(cell_id("1").into()).await.unwrap();
+    assert!(matches!(
+        yielded.unwrap().unwrap().unwrap(),
+        RuntimeResponse::Yielded { .. }
+    ));
+    assert!(matches!(
+        terminated,
+        WaitOutcome::LiveCell(RuntimeResponse::Terminated { .. })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn execute_waits_for_nested_tool_during_yield_grace() {
     let _time_guard = hold_virtual_time();
     let delegate = Arc::new(ReleasableToolDelegate::default());

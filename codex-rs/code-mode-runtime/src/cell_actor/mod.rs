@@ -3,7 +3,6 @@ mod conversions;
 mod types;
 
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -105,6 +104,25 @@ struct CellContext {
     output: OutputCollector,
 }
 
+const COMMAND_OBSERVATION_MAX: std::time::Duration = std::time::Duration::from_secs(330);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeadlinePolicy {
+    Ordinary,
+    Paused,
+    Shell,
+}
+
+impl DeadlinePolicy {
+    fn for_call(name: &codex_protocol::ToolName, pauses: bool) -> Self {
+        match (pauses, name.is_default_namespace(), name.name.as_str()) {
+            (false, _, _) => Self::Ordinary,
+            (true, true, "exec_command" | "wait_command") => Self::Shell,
+            (true, _, _) => Self::Paused,
+        }
+    }
+}
+
 struct Observer {
     observation: Observation,
     response_tx: oneshot::Sender<Result<CellEvent, CellError>>,
@@ -145,7 +163,9 @@ async fn run_cell<H: CellHost>(
     let mut runtime_closed = false;
     let mut has_fs_mutations = false;
     let mut runtime_paused = false;
-    let mut deadline_pausing_tasks = HashSet::new();
+    let mut deadline_pausing_tasks = HashMap::new();
+    // Scoped to the observer, not to individual callbacks or transport pulses.
+    let mut shell_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut runtime_failure_reported = false;
     let mut yield_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut notification_tasks = JoinSet::new();
@@ -156,9 +176,13 @@ async fn run_cell<H: CellHost>(
     let mut pulse = None;
     const PULSE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
     loop {
+        if termination || observer.is_none() {
+            shell_deadline = None;
+        }
         let yield_deadline_elapsed = yield_timer
-            .as_ref()
-            .is_some_and(|yield_timer| yield_timer.deadline() <= tokio::time::Instant::now());
+            .iter()
+            .chain(&shell_deadline)
+            .any(|timer| timer.deadline() <= tokio::time::Instant::now());
         tokio::select! {
             biased;
             _ = cancellation_token.cancelled(), if !termination => {
@@ -230,6 +254,9 @@ async fn run_cell<H: CellHost>(
                 }
                 yield_signal = Some(observation.yield_signal.clone());
                 observer = Some(Observer { observation, response_tx });
+                shell_deadline = (matches!(mode, ObserveMode::YieldAfter(_))
+                    && deadline_pausing_tasks.values().any(|policy| *policy == DeadlinePolicy::Shell))
+                    .then(|| Box::pin(tokio::time::sleep(COMMAND_OBSERVATION_MAX)));
                 if deadline_pausing_tasks.is_empty() {
                     yield_timer = observer.as_ref().and_then(observer_timer);
                 } else if let Some(observer) = observer.as_ref().filter(|o| o.observation.liveness.is_some()) {
@@ -249,6 +276,13 @@ async fn run_cell<H: CellHost>(
             }
             _ = async {
                 tokio::select! {
+                    _ = async {
+                        if let Some(timer) = shell_deadline.as_mut() {
+                            timer.await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    } => {}
                     _ = async {
                         if let Some(yield_timer) = yield_timer.as_mut() {
                             yield_timer.await;
@@ -278,7 +312,7 @@ async fn run_cell<H: CellHost>(
                         Ok((id, ())) => *id,
                         Err(error) => error.id(),
                     };
-                    if deadline_pausing_tasks.remove(&id)
+                    if deadline_pausing_tasks.remove(&id).is_some()
                         && deadline_pausing_tasks.is_empty()
                         && !termination
                     {
@@ -435,8 +469,7 @@ async fn run_cell<H: CellHost>(
                             && name.name == "call"
                             && !matches!(input.as_ref().and_then(|v| v["op"].as_str()), Some("readFile" | "recordUnchanged"));
                         pending_tool_call_ids.push(id.clone());
-                        // The actor admits the callback and disarms the timer in one
-                        // step: no timed observer can leave while that task is active.
+                        let policy = DeadlinePolicy::for_call(&name, pauses_cell_deadline);
                         let task = spawn_tool(
                             &mut tool_tasks,
                             Arc::clone(&host),
@@ -453,8 +486,11 @@ async fn run_cell<H: CellHost>(
                             callback_cancellation_token.child_token(),
                             task_failure_handler.clone(),
                         );
-                        if pauses_cell_deadline {
-                            deadline_pausing_tasks.insert(task.id());
+                        if policy != DeadlinePolicy::Ordinary {
+                            deadline_pausing_tasks.insert(task.id(), policy);
+                            if policy == DeadlinePolicy::Shell && observer.as_ref().is_some_and(|o| matches!(o.observation.mode, ObserveMode::YieldAfter(_))) {
+                                shell_deadline.get_or_insert_with(|| Box::pin(tokio::time::sleep(COMMAND_OBSERVATION_MAX)));
+                            }
                             yield_timer = None;
                             if !termination && pulse.is_none()
                                 && let Some(observer) = observer.as_ref().filter(|o| o.observation.liveness.is_some())
