@@ -4851,6 +4851,13 @@
         }
       ]
     },
+    "remoteWriteGuard": {
+      "description": "Interactive VCS write prompts for this live thread. Null when unavailable.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "sandbox": {
       "allOf": [
         {

@@ -17,11 +17,16 @@
         "id": {
           "description": "Available permission profile identifier.",
           "type": "string"
+        },
+        "label": {
+          "description": "Human-readable name. Use the identifier, not this label, for selection.",
+          "type": "string"
         }
       },
       "required": [
         "allowed",
-        "id"
+        "id",
+        "label"
       ],
       "type": "object"
     }

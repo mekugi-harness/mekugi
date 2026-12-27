@@ -4,6 +4,10 @@
 
 export type PermissionProfileSummary = {
 /**
+ * Human-readable name. Use the identifier, not this label, for selection.
+ */
+label: string,
+/**
  * Available permission profile identifier.
  */
 id: string,

@@ -14831,11 +14831,16 @@
         "id": {
           "description": "Available permission profile identifier.",
           "type": "string"
+        },
+        "label": {
+          "description": "Human-readable name. Use the identifier, not this label, for selection.",
+          "type": "string"
         }
       },
       "required": [
         "allowed",
-        "id"
+        "id",
+        "label"
       ],
       "type": "object"
     },
@@ -23507,6 +23512,13 @@
             }
           ]
         },
+        "remoteWriteGuard": {
+          "description": "Interactive VCS write prompts for this live thread. Null when unavailable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "sandbox": {
           "allOf": [
             {
@@ -26679,6 +26691,13 @@
             }
           ]
         },
+        "remoteWriteGuard": {
+          "description": "Interactive VCS write prompts for this live thread. Null when unavailable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "sandbox": {
           "allOf": [
             {
@@ -27170,6 +27189,13 @@
           ],
           "description": "@deprecated Reports the saved setting; `friendly` and `pragmatic` no longer select a style."
         },
+        "remoteWriteGuard": {
+          "description": "Interactive VCS write prompts for this live thread. Null when unavailable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "sandboxPolicy": {
           "$ref": "#/definitions/SandboxPolicy"
         },
@@ -27495,6 +27521,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "remoteWriteGuard": {
+          "description": "Interactive VCS write prompts for this live thread. Null when unavailable.",
+          "type": [
+            "boolean",
+            "null"
           ]
         },
         "sandbox": {

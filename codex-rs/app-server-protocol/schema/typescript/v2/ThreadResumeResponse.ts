@@ -22,7 +22,10 @@ approvalsReviewer: ApprovalsReviewer, /**
  * Legacy sandbox policy retained for compatibility. Experimental clients
  * should prefer `activePermissionProfile` for profile provenance.
  */
-sandbox: SandboxPolicy, reasoningEffort: ReasoningEffort | null, /**
+sandbox: SandboxPolicy, /**
+ * Interactive VCS write prompts for this live thread. Null when unavailable.
+ */
+remoteWriteGuard: boolean | null, reasoningEffort: ReasoningEffort | null, /**
  * Opaque cursor for hydrating paginated turns backwards.
  *
  * Pass this as `cursor` to `thread/turns/list` with
