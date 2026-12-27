@@ -99,7 +99,7 @@ impl Session {
         turn_id: &str,
         usage: &SamplingUsage,
     ) -> CodexResult<()> {
-        if self.is_chatgpt_exempt_composer_prediction().await {
+        if self.is_chatgpt_exempt_sample().await {
             return Ok(());
         }
         let result = match usage.charge.posting {

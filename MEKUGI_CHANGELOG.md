@@ -340,6 +340,10 @@ git diff rust-v0.173.0 HEAD
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget
   accounting under ChatGPT auth; selected model on custom providers). An
   existing manual name wins; title failure does not fail the turn.
+  On-demand `thread/title/suggest` samples an ephemeral fork of the full thread
+  context via `thread/sample` (inheriting the parent model for prompt-cache
+  reuse and skipping local spend/budget accounting under ChatGPT auth), falling
+  back to the stateless `suggest_title` request and provisional derivation.
 - v2 input adds `file` (inline data URL and name) and `localFile` (path).
   Non-text files can reach session tools without embedding bytes in text.
   Audio-capable models get native audio. Hosted video adds the `video`

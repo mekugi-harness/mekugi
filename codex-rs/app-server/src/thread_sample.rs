@@ -147,6 +147,11 @@ impl SampleTask {
             Some(codex_app_server_protocol::ThreadSource::Feature(feature))
                 if feature == "composer_predictions"
         );
+        let is_thread_title = matches!(
+            params.thread_source.as_ref(),
+            Some(codex_app_server_protocol::ThreadSource::Feature(feature))
+                if feature == "thread_title"
+        );
         let mut ended_with_compaction = false;
         let latest_turn_in_progress = match snapshot.history_mode {
             ThreadHistoryMode::Legacy => build_legacy_api_turns_from_rollout_items(&history.items)
@@ -261,6 +266,10 @@ impl SampleTask {
             options
                 .thread_extension_init
                 .insert(codex_core::ComposerPredictionBudgetExempt);
+        } else if budget_exempt && is_thread_title {
+            options
+                .thread_extension_init
+                .insert(codex_core::ThreadTitleBudgetExempt);
         }
         if params.disable_mcp
             && model.use_responses_lite

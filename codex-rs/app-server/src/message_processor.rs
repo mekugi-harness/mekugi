@@ -1404,7 +1404,9 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::ThreadTitleSuggest { params, .. } => {
-                self.thread_processor.thread_title_suggest(params).await
+                self.thread_processor
+                    .thread_title_suggest(params, Arc::clone(&session.rpc_gate), request_context)
+                    .await
             }
             ClientRequest::ThreadGoalSet { .. }
             | ClientRequest::ThreadGoalGet { .. }

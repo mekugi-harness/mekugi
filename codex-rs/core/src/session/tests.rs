@@ -11977,3 +11977,34 @@ async fn composer_predictions_are_budget_exempt_on_chatgpt_auth_only() {
         );
     }
 }
+
+#[tokio::test]
+async fn thread_title_samples_are_budget_exempt_on_chatgpt_auth_only() {
+    for (auth, expected) in [
+        (CodexAuth::create_dummy_chatgpt_auth_for_testing(), true),
+        (CodexAuth::from_api_key("test-api-key"), false),
+    ] {
+        let (session, _, _) =
+            make_session_and_context_with_auth_and_config_and_rx(auth, Vec::new(), |config| {
+                config.ephemeral = true;
+            })
+            .await;
+        session
+            .state
+            .lock()
+            .await
+            .session_configuration
+            .thread_source = Some(ThreadSource::Feature("thread_title".to_string()));
+        assert!(!session.is_chatgpt_exempt_thread_title_sample().await);
+        assert!(!session.is_chatgpt_exempt_sample().await);
+        session
+            .services
+            .thread_extension_data
+            .insert(ThreadTitleBudgetExempt);
+        assert_eq!(
+            session.is_chatgpt_exempt_thread_title_sample().await,
+            expected
+        );
+        assert_eq!(session.is_chatgpt_exempt_sample().await, expected);
+    }
+}

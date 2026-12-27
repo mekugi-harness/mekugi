@@ -582,6 +582,11 @@ pub(crate) fn assign_missing_item_id(
 /// rollout-budget exemption via `thread_source`.
 pub struct ComposerPredictionBudgetExempt;
 
+/// Internal thread extension marker attached only to server-owned
+/// thread title suggestion sample forks so remote callers cannot spoof
+/// rollout-budget exemption via `thread_source`.
+pub struct ThreadTitleBudgetExempt;
+
 impl Session {
     /// Builds the `x-codex-beta-features` header value for this session.
     ///
@@ -5886,11 +5891,27 @@ impl Session {
     }
 
     pub(crate) async fn is_chatgpt_exempt_composer_prediction(&self) -> bool {
-        if self
-            .services
-            .thread_extension_data
-            .get::<ComposerPredictionBudgetExempt>()
-            .is_none()
+        self.is_chatgpt_exempt_sample_feature::<ComposerPredictionBudgetExempt>(
+            "composer_predictions",
+        )
+        .await
+    }
+
+    pub(crate) async fn is_chatgpt_exempt_thread_title_sample(&self) -> bool {
+        self.is_chatgpt_exempt_sample_feature::<ThreadTitleBudgetExempt>("thread_title")
+            .await
+    }
+
+    pub(crate) async fn is_chatgpt_exempt_sample(&self) -> bool {
+        self.is_chatgpt_exempt_composer_prediction().await
+            || self.is_chatgpt_exempt_thread_title_sample().await
+    }
+
+    async fn is_chatgpt_exempt_sample_feature<T: Send + Sync + 'static>(
+        &self,
+        expected_feature: &str,
+    ) -> bool {
+        if self.services.thread_extension_data.get::<T>().is_none()
             || !self.services.auth_manager.current_auth_uses_codex_backend()
         {
             return false;
@@ -5900,7 +5921,7 @@ impl Session {
         cfg.original_config_do_not_use.ephemeral
             && matches!(
                 cfg.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if feature == "composer_predictions"
+                Some(ThreadSource::Feature(feature)) if feature == expected_feature
             )
             && Self::on_builtin_openai(&cfg.original_config_do_not_use)
     }
@@ -5914,7 +5935,7 @@ impl Session {
         usage_metadata: Option<&ResponseUsageMetadata>,
         request_duration_ms: Option<i64>,
     ) {
-        if self.is_chatgpt_exempt_composer_prediction().await {
+        if self.is_chatgpt_exempt_sample().await {
             return;
         }
         self.send_event(

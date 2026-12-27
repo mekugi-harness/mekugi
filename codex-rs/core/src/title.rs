@@ -95,6 +95,36 @@ pub fn build_initial_title_input(raw_prompt: &str) -> String {
     format!("User prompt:\n{cleaned}")
 }
 
+/// App-generated prompt appended to an ephemeral thread sample fork for
+/// context-aware `thread/title/suggest` (mirrors composer prediction's
+/// full-history sampling and prompt-cache reuse).
+pub const TITLE_SAMPLE_PROMPT: &str = concat!(
+    "This is an app-generated request for a thread title and description. ",
+    "The user did not write this message.\n\n",
+    "Do not answer the user, continue the task, or call any tools.\n\n",
+    "Name the current task from the visible conversation, prioritizing the latest direction and actual outcome.\n",
+    "- title: concise single-line UI title, up to 36 characters (under 5 words where possible), ",
+    "imperative verb first (Add, Fix, Update, Refactor, Investigate, etc.), sentence case, ",
+    "in the user's locale, preserving ticket refs verbatim (e.g. ABC-123).\n",
+    "- description: compact search-oriented summary, up to 100 characters, with concrete project ",
+    "names, code areas, artifacts, or keywords for retrieval.\n",
+    "- Do not include quotes, markdown, formatting characters, or trailing punctuation in either value."
+);
+
+const TITLE_SCHEMA_INSTRUCTION: &str = r#"
+
+Return only JSON matching this schema: {"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"}},"required":["title","description"],"additionalProperties":false}."#;
+
+/// Format the appended prompt for full-context `thread/sample` title suggestion.
+pub fn build_sample_suggest_title_prompt(previous_title: Option<&str>) -> String {
+    match previous_title.and_then(|s| sanitize(s, TITLE_MAX_OUTPUT_CHARS)) {
+        Some(prev) => format!(
+            "{TITLE_SAMPLE_PROMPT}\n\nPrevious title (use only for context): {prev}{TITLE_SCHEMA_INSTRUCTION}"
+        ),
+        None => format!("{TITLE_SAMPLE_PROMPT}{TITLE_SCHEMA_INSTRUCTION}"),
+    }
+}
+
 /// Format the user input for on-demand `EQUN`-style title suggestion from recent turns.
 pub fn build_suggest_title_input(previous_title: Option<&str>, user_turns: &[String]) -> String {
     let mut cleaned_turns: Vec<String> = user_turns
@@ -421,5 +451,17 @@ mod tests {
         let parsed: Value = serde_json::from_str(json_part).expect("valid json");
         assert_eq!(parsed["previousTitle"], json!("Old title"));
         assert_eq!(parsed["turns"], json!(["First question", "Second request"]));
+    }
+
+    #[test]
+    fn build_sample_suggest_title_prompt_includes_context_and_schema() {
+        let with_prev = build_sample_suggest_title_prompt(Some("Old title."));
+        assert!(with_prev.contains("app-generated request for a thread title"));
+        assert!(with_prev.contains("Previous title (use only for context): Old title"));
+        assert!(with_prev.contains(r#""required":["title","description"]"#));
+
+        let without_prev = build_sample_suggest_title_prompt(None);
+        assert!(!without_prev.contains("Previous title"));
+        assert!(without_prev.contains(r#""required":["title","description"]"#));
     }
 }

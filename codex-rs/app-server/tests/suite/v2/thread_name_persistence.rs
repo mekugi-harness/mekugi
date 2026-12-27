@@ -38,6 +38,21 @@ fn is_title_request(body: &serde_json::Value) -> bool {
         .is_some_and(Vec::is_empty)
 }
 
+fn title_sample_prompt_text(body: &serde_json::Value) -> Option<&str> {
+    body.get("input")?
+        .as_array()?
+        .iter()
+        .rev()
+        .filter_map(|item| item.get("content")?.as_array())
+        .flatten()
+        .filter_map(|part| part.get("text")?.as_str())
+        .find(|text| text.contains("This is an app-generated request for a thread title"))
+}
+
+fn is_title_sample_request(body: &serde_json::Value) -> bool {
+    title_sample_prompt_text(body).is_some()
+}
+
 fn sse_response(id: &str, text: &str, tokens: i64) -> ResponseTemplate {
     let body = responses::sse(vec![
         responses::ev_response_created(id),
@@ -59,7 +74,7 @@ impl Respond for TitleAwareResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: serde_json::Value =
             serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
-        if is_title_request(&body) {
+        if is_title_request(&body) || is_title_sample_request(&body) {
             match &self.title_response {
                 Some(text) => sse_response("title", text, 11),
                 None => ResponseTemplate::new(500).set_body_string("simulated title error"),
@@ -346,9 +361,9 @@ async fn automatic_title_falls_back_to_provisional_title_on_llm_failure() -> Res
 }
 
 #[tokio::test]
-async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Result<()> {
+async fn thread_title_suggest_samples_full_thread_context_without_persisting() -> Result<()> {
     let server = start_title_aware_mock_server(
-        "Done",
+        "Found unbounded goroutine leak in worker pool",
         25,
         Some(r#"{"title":"Worker Pool Memory Leak","description":"Debug memory growth in worker pool"}"#),
     )
@@ -382,20 +397,90 @@ async fn thread_title_suggest_returns_equn_suggestion_without_persisting() -> Re
         Some("Debug memory growth in worker pool")
     );
 
-    let bodies = recorded_bodies(&server).await;
-    let suggest_req = bodies
+    let requests = server
+        .received_requests()
+        .await
+        .expect("wiremock should record requests");
+    let (suggest_raw, suggest_req) = requests
         .iter()
-        .find(|b| is_title_request(b))
-        .expect("suggest request");
-    let suggest_prompt = suggest_req["input"]
-        .as_array()
-        .and_then(|items| items.last())
-        .and_then(|item| item["content"][0]["text"].as_str())
-        .expect("suggest prompt text");
-    assert!(suggest_prompt.contains(r#""previousTitle":"Old Title""#));
-    assert!(suggest_prompt.contains("Investigate memory leak in worker pool"));
+        .filter_map(|req| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).ok()?;
+            is_title_sample_request(&body).then_some((req, body))
+        })
+        .next()
+        .expect("sampled title suggest request");
+    let input_json = serde_json::to_string(&suggest_req["input"])?;
+    assert!(input_json.contains("Investigate memory leak in worker pool"));
+    assert!(input_json.contains("Found unbounded goroutine leak in worker pool"));
+    let suggest_prompt = title_sample_prompt_text(&suggest_req).expect("suggest prompt text");
+    assert!(suggest_prompt.contains("Previous title (use only for context): Old Title"));
+    let metadata_header = suggest_raw
+        .headers
+        .get("x-codex-turn-metadata")
+        .and_then(|v| v.to_str().ok())
+        .expect("x-codex-turn-metadata header");
+    let metadata: serde_json::Value = serde_json::from_str(metadata_header)?;
+    assert_eq!(metadata["thread_source"], "thread_title");
+    assert_eq!(metadata["turn_trigger"], "thread_title");
+
+    // Stateless fallback should not have been called when sampling succeeded.
+    let stateless_count = requests
+        .iter()
+        .filter_map(|req| serde_json::from_slice::<serde_json::Value>(&req.body).ok())
+        .filter(is_title_request)
+        .count();
+    assert_eq!(stateless_count, 0);
 
     let resumed = resume_thread(&mut app, &thread_id).await?;
     assert_eq!(resumed.thread.name.as_deref(), Some("Old Title"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_title_suggest_falls_back_to_stateless_when_sample_fails() -> Result<()> {
+    struct SampleFailStatelessOk;
+    impl Respond for SampleFailStatelessOk {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: serde_json::Value =
+                serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+            if is_title_sample_request(&body) {
+                ResponseTemplate::new(500).set_body_string("simulated sample error")
+            } else if is_title_request(&body) {
+                sse_response(
+                    "title",
+                    r#"{"title":"Fallback Title","description":"Stateless fallback description"}"#,
+                    11,
+                )
+            } else {
+                sse_response("answer", "Done", 25)
+            }
+        }
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path_regex(".*/responses$"))
+        .respond_with(SampleFailStatelessOk)
+        .mount(&server)
+        .await;
+    let (_home, mut app, thread_id) = start_title_app(&server, Some(false)).await?;
+    run_user_turn(&mut app, &thread_id, "Refactor cache eviction policy").await?;
+
+    let suggest_id = app
+        .send_thread_title_suggest_request(ThreadTitleSuggestParams {
+            thread_id: thread_id.clone(),
+        })
+        .await?;
+    let suggested: ThreadTitleSuggestResponse =
+        timeout(READ_TIMEOUT, app.read_response(suggest_id)).await??;
+    assert_eq!(suggested.title, "Fallback Title");
+    assert_eq!(
+        suggested.description.as_deref(),
+        Some("Stateless fallback description")
+    );
+
+    let bodies = recorded_bodies(&server).await;
+    assert!(bodies.iter().any(is_title_sample_request));
+    assert!(bodies.iter().any(is_title_request));
     Ok(())
 }

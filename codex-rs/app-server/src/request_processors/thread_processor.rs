@@ -894,8 +894,10 @@ impl ThreadRequestProcessor {
     pub(crate) async fn thread_title_suggest(
         &self,
         params: ThreadTitleSuggestParams,
+        rpc_gate: Arc<ConnectionRpcGate>,
+        request_context: RequestContext,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_title_suggest_response_inner(params)
+        self.thread_title_suggest_response_inner(params, rpc_gate, request_context)
             .await
             .map(|response| Some(response.into()))
     }
@@ -2342,6 +2344,8 @@ impl ThreadRequestProcessor {
     async fn thread_title_suggest_response_inner(
         &self,
         params: ThreadTitleSuggestParams,
+        rpc_gate: Arc<ConnectionRpcGate>,
+        request_context: RequestContext,
     ) -> Result<ThreadTitleSuggestResponse, JSONRPCErrorError> {
         let thread_id = ThreadId::from_string(&params.thread_id)
             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
@@ -2368,18 +2372,134 @@ impl ThreadRequestProcessor {
                 "thread has no user messages to suggest a title from",
             ));
         }
-        let generated = thread
-            .suggest_title(previous_title.as_deref(), &user_turns)
-            .await
-            .or_else(|| {
-                let latest = user_turns.last().map(String::as_str).unwrap_or_default();
-                codex_core::title::GeneratedTitle::provisional(latest)
-            })
-            .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
+        let sampled = self
+            .suggest_title_via_sample(
+                &thread,
+                &params.thread_id,
+                previous_title.as_deref(),
+                rpc_gate,
+                request_context,
+            )
+            .await;
+        let generated = match sampled {
+            Some(title) => Some(title),
+            None => {
+                thread
+                    .suggest_title(previous_title.as_deref(), &user_turns)
+                    .await
+            }
+        }
+        .or_else(|| {
+            let latest = user_turns.last().map(String::as_str).unwrap_or_default();
+            codex_core::title::GeneratedTitle::provisional(latest)
+        })
+        .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
         Ok(ThreadTitleSuggestResponse {
             title: generated.title,
             description: generated.description,
         })
+    }
+
+    /// Sample a context-aware title suggestion on an ephemeral fork of the
+    /// parent thread (reusing full conversation history and prompt cache),
+    /// returning `None` when ineligible or when sampling produces no usable
+    /// title so callers can fall back to the stateless `suggest_title` path.
+    async fn suggest_title_via_sample(
+        &self,
+        thread: &Arc<CodexThread>,
+        thread_id_str: &str,
+        previous_title: Option<&str>,
+        rpc_gate: Arc<ConnectionRpcGate>,
+        request_context: RequestContext,
+    ) -> Option<codex_core::title::GeneratedTitle> {
+        let snapshot = thread.config_snapshot().await;
+        if snapshot.ephemeral || snapshot.session_source.is_non_root_agent() {
+            return None;
+        }
+        let thread_id = thread.startup_metadata().thread_id;
+        if let Err(err) = thread.flush_rollout().await {
+            tracing::debug!(
+                thread_id = %thread_id,
+                error = %err,
+                "failed to flush rollout before sampled title suggestion; falling back"
+            );
+            return None;
+        }
+        let latest_turn_id = match snapshot.history_mode {
+            codex_protocol::protocol::ThreadHistoryMode::Legacy => {
+                let history = self
+                    .thread_store
+                    .load_latest_model_context(StoreLoadThreadHistoryParams {
+                        thread_id,
+                        include_archived: false,
+                    })
+                    .await
+                    .ok()?;
+                build_legacy_api_turns_from_rollout_items(&history.items)
+                    .last()
+                    .map(|turn| turn.id.clone())
+            }
+            codex_protocol::protocol::ThreadHistoryMode::Paginated => self
+                .thread_store
+                .list_turns(StoreListTurnsParams {
+                    thread_id,
+                    include_archived: false,
+                    cursor: None,
+                    page_size: 1,
+                    sort_direction: codex_thread_store::SortDirection::Desc,
+                    items_view: codex_thread_store::StoredTurnItemsView::NotLoaded,
+                })
+                .await
+                .ok()
+                .and_then(|page| page.turns.into_iter().next().map(|turn| turn.turn_id)),
+        }?;
+        if latest_turn_id.trim().is_empty() {
+            return None;
+        }
+        let responsesapi_client_metadata = HashMap::from([
+            (
+                "title_source_thread_id".to_string(),
+                thread_id_str.to_string(),
+            ),
+            ("title_source_turn_id".to_string(), latest_turn_id.clone()),
+        ]);
+        let sample = match self
+            .thread_sample(
+                ThreadSampleParams {
+                    thread_id: thread_id_str.to_string(),
+                    expected_turn_id: latest_turn_id,
+                    allow_in_progress_turn: true,
+                    prompt: codex_core::title::build_sample_suggest_title_prompt(previous_title),
+                    model: None,
+                    effort: Some(ReasoningEffort::Low),
+                    thread_source: Some(ApiThreadSource::Feature("thread_title".to_string())),
+                    turn_trigger: Some("thread_title".to_string()),
+                    responsesapi_client_metadata: Some(responsesapi_client_metadata),
+                    disable_mcp: true,
+                    interrupt_on_cancel: Some(true),
+                    ..Default::default()
+                },
+                /*automatic_prediction*/ false,
+                /*composer_prediction_budget_exempt*/ true,
+                rpc_gate,
+                request_context,
+            )
+            .await
+        {
+            Ok(sample) => sample,
+            Err(err) => {
+                tracing::debug!(
+                    thread_id = %thread_id,
+                    error = %err.message,
+                    "sampled title suggestion failed; falling back to stateless suggest_title"
+                );
+                return None;
+            }
+        };
+        sample
+            .text
+            .as_deref()
+            .and_then(codex_core::title::parse_generated_title)
     }
 
     async fn collect_recent_user_turns(
