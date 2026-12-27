@@ -130,6 +130,8 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"mekugi:figure/",
 		"request_user_input_async",
 		"send_message_to_user_async",
+		"<follow_up_actions>",
+		"<action>",
 	} {
 		if !strings.Contains(fallback, want) {
 			t.Fatalf("fallback prompt missing %q", want)

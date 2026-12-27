@@ -30,7 +30,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   shell comparison, session waits, PTY batches and full command logs
   (`core/src/unified_exec`), JS shell schemas and handlers
   (`core/src/tools/handlers/{shell_spec,unified_exec}.rs`),
-  model templates (`models-manager`), helper/child-reply guidance (`core/src/mekugi_guidance`),
+  model templates (`models-manager`), helper, child-reply and follow-up
+  guidance (`core/src/mekugi_guidance`),
   native helper tools (`mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`), native shell guard
   (`codex-shell-guard`, `features.shell_guard`, `codex-arg0` guard shims, v2 `shellGuard/*`),
   family Away state (`core/src/away_mode.rs`), live family roster actions
@@ -62,6 +63,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 | `sessioncontrol` | Minimal headless request correlation and shared interrupt/thread types |
 | `sessionpresentation` | Detached presentation view and intent types |
 | `sessionapi` | Local TUI publication and native client adapter types |
+
+Final-reply actions: `launch/direct_native_followups.go` projects offers
+for `terminalsession/follow_ups.go`. The browser adapters share
+`mekugi-webui/app/src/lib/follow-ups.ts`.
 
 Non-TUI Go owners under root `internal/`:
 

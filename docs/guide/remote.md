@@ -270,6 +270,13 @@ without submitting either draft. Closing One-off stops only that fork;
 starting another asks before replacing it.
 Both forks use Main's conversation as reference without continuing its work.
 
+The latest finished reply can offer optional next steps. For example,
+select **Deploy to staging** to send that request in the same thread.
+Your draft and attachments stay in the composer. If a Gemini suggestion
+would send more than its label, review the full message and select
+**Send**. Ignoring the suggestions does nothing. Once another turn
+starts, the earlier actions are no longer available.
+
 Use **Edit** on a queued message to move it into the composer. If the
 composer already has a draft, confirm before replacing it. **Steer**
 sends just that message into the current turn.

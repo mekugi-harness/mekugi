@@ -1416,24 +1416,35 @@ impl ModelClient {
             ));
             prefix.push(instructions);
         }
-        let include_child_reply_summary = matches!(
-            self.state.session_source,
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
-        ) && matches!(
+        let turn_request = matches!(
             responses_metadata.request_kind,
             Some(CodexResponsesRequestKind::Turn | CodexResponsesRequestKind::Prewarm)
-        ) && self.child_reply_summary;
-        if include_child_reply_summary {
-            if !input.iter().any(is_child_reply_summary_message) {
-                let guidance = crate::mekugi_guidance::CHILD_REPLY_SUMMARY;
-                let mut instructions = ContextualUserFragment::into(
-                    crate::context::DeveloperInstructions::new(guidance),
-                );
-                instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
-                prefix.push(instructions);
-            }
+        );
+        let guidance = if turn_request
+            && self.child_reply_summary
+            && matches!(
+                self.state.session_source,
+                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+            ) {
+            (!input.iter().any(is_child_reply_summary_message))
+                .then_some(crate::mekugi_guidance::CHILD_REPLY_SUMMARY)
         } else {
             input.retain(|item| !is_child_reply_summary_message(item));
+            (turn_request
+                && responses_metadata.follow_up_actions
+                && matches!(
+                    self.state.session_source,
+                    SessionSource::Cli | SessionSource::VSCode
+                )
+                && !self.answer_only()
+                && prompt.output_schema.is_none())
+            .then_some(crate::mekugi_guidance::FOLLOW_UP_ACTIONS)
+        };
+        if let Some(guidance) = guidance {
+            let mut instructions =
+                ContextualUserFragment::into(crate::context::DeveloperInstructions::new(guidance));
+            instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
+            prefix.push(instructions);
         }
         input.splice(0..0, prefix);
         if !model_info.use_responses_lite {

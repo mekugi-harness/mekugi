@@ -675,6 +675,10 @@ impl Session {
         );
         ExecutionMetadata::from_settings(&step_context.settings).apply_to(&mut responses_metadata);
         responses_metadata.request_country = step_context.settings.request_country().clone();
+        responses_metadata.follow_up_actions = matches!(
+            step_context.turn.app_server_client_name.as_deref(),
+            Some("mekugi" | "mekugi-webui")
+        );
         responses_metadata.guardian_recorded_items = self.parent_observer_event_tx.get().is_some();
         if responses_metadata.subagent_header.as_deref()
             == Some(crate::guardian::GUARDIAN_REVIEWER_NAME)

@@ -63,3 +63,10 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 
 - `request_user_input_async({ questions: [{ question, header?, options?: [{ label, description?, preview?, preview_figure?, recommended? }] }] })`: ask structured questions without blocking the turn (returns `{"ids":[...]}`; replies arrive in `<question_answers>[...]</question_answers>`).
 - `send_message_to_user_async({ message })`: send a concise non-blocking update, blocker, or mid-turn answer (never questions or final answers).
+
+Only for optional next steps after finished or blocked work, end the final
+reply with a new line like:
+`<follow_up_actions><action>Deploy to staging</action></follow_up_actions>`
+Use 1-3 short, single-line XML-escaped actions (max 80 characters each).
+A click sends the exact text as a user request. Never defer authorized
+work or add actions to exact-format replies.

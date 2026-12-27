@@ -1186,6 +1186,64 @@ fn websocket_continuation_reset_reason_survives_failed_reconnect_and_turn_bounda
     }
 }
 
+#[tokio::test]
+async fn follow_up_actions_reach_interactive_requests_only() {
+    use crate::responses_metadata::CodexResponsesRequestKind;
+    use crate::session::step_context::StepContext;
+
+    let root = test_model_client(SessionSource::VSCode);
+    let child = test_model_client(spawned_session_source());
+    let sample = test_model_client(SessionSource::Custom("thread_sample".into()));
+    let btw = root
+        .clone()
+        .with_side_fork(Some(&codex_protocol::protocol::ThreadSource::Feature(
+            "mekugi_btw".into(),
+        )));
+    let prompt = Prompt::default();
+    for (name, enabled) in [
+        ("mekugi", true),
+        ("mekugi-webui", true),
+        ("mekugi-headless", false),
+    ] {
+        let (session, mut turn) = crate::session::tests::make_session_and_context().await;
+        turn.app_server_client_name = Some(name.into());
+        let step = StepContext::for_test(Arc::new(turn));
+        let metadata = session
+            .responses_metadata(&step, CodexResponsesRequestKind::Turn)
+            .await;
+        let count = |client: &ModelClient, prompt: &Prompt| {
+            let request = client
+                .build_responses_request(
+                    prompt,
+                    &test_model_info(),
+                    None,
+                    codex_protocol::config_types::ReasoningSummary::None,
+                    None,
+                    &metadata,
+                    true,
+                )
+                .unwrap();
+            request.input.iter().filter(|item| {
+                let ResponseItem::Message { role, content, .. } = item else {
+                    return false;
+                };
+                role == "developer" && matches!(content.as_slice(),
+                    [ContentItem::InputText { text }] if text == crate::mekugi_guidance::FOLLOW_UP_ACTIONS
+                )
+            }).count()
+        };
+        assert_eq!(count(&root, &prompt), usize::from(enabled), "{name}");
+        assert_eq!(count(&child, &prompt), 0);
+        assert_eq!(count(&btw, &prompt), 0);
+        assert_eq!(count(&sample, &prompt), 0);
+        let structured = Prompt {
+            output_schema: Some(json!({"type":"object"})),
+            ..Prompt::default()
+        };
+        assert_eq!(count(&root, &structured), 0);
+    }
+}
+
 fn spawned_session_source() -> SessionSource {
     SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: ThreadId::new(),

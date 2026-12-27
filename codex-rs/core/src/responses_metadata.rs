@@ -193,6 +193,8 @@ pub(crate) enum TurnToolSource {
 /// truth.
 #[derive(Clone, Debug)]
 pub struct CodexResponsesMetadata {
+    /// Local presentation capability. Never sent as provider metadata.
+    pub(crate) follow_up_actions: bool,
     /// Trusted country captured for this request.
     pub(crate) request_country: RequestCountry,
     /// The private reviewer forwards recorded items through its parent's raw-event subscription.
@@ -277,6 +279,7 @@ impl CodexResponsesMetadata {
             parent_response_id: None,
             parent_routing_affinity: None,
             guardian_recorded_items: false,
+            follow_up_actions: false,
             installation_id,
             session_id,
             thread_id,

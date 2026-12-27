@@ -27,6 +27,14 @@ const HELPERS: &[(&str, &str)] = &[
     ),
 ];
 
+pub(crate) const FOLLOW_UP_ACTIONS: &str =
+    "Only for optional next steps after finished or blocked work, end the final
+reply with a new line like:
+<follow_up_actions><action>Deploy to staging</action></follow_up_actions>
+Use 1-3 short, single-line XML-escaped actions (max 80 characters each).
+A click sends the exact text as a user request. Never defer authorized
+work or add actions to exact-format replies.";
+
 pub(crate) const CHILD_REPLY_SUMMARY: &str = "For substantial messages and final replies to your parent, start the same reply \
      with `## Summary`: give the outcome or blocker and material uncertainty in one \
      to three sentences, then use headings for supporting detail. Keep short replies \
