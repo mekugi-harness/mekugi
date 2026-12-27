@@ -6,7 +6,7 @@ version: "1.2.1"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
-  linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.99.1 with
+  linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.101.0 with
   clippy/rustfmt/rust-src, mold, cargo-nextest, cargo-cas-restore, Node.js 26.13 LTS,
   Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, ripgrep, Docker Engine,
   and native Linux build libraries).
@@ -20,7 +20,7 @@ args:
     description: Go toolchain version (matches Dockerfile and satisfies go.mod)
     buildArg: GO_VERSION
   rustToolchain:
-    default: "1.99.1"
+    default: "1.101.0"
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
     description: Rustup channel matching codex-rs/rust-toolchain.toml
     buildArg: RUST_TOOLCHAIN

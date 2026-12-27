@@ -201,8 +201,9 @@ impl CompressionStats {
     }
 
     fn saved_percent(&self) -> Option<f64> {
-        (self.uncompressed_bytes != 0)
-            .then(|| 100.0 * (1.0 - self.compressed_bytes as f64 / self.uncompressed_bytes as f64))
+        (self.uncompressed_bytes != 0).then_some(
+            100.0 * (1.0 - self.compressed_bytes as f64 / self.uncompressed_bytes as f64),
+        )
     }
 
     fn report(&self, report: &'static str) {

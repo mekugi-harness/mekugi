@@ -1,3 +1,4 @@
+use codex_workspace_hack as _;
 use dirs::home_dir;
 use schemars::JsonSchema;
 use serde::Deserialize;

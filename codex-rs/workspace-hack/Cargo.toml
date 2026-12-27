@@ -87,3 +87,6 @@ ignored = [
     "writeable",
     "zerotrie",
 ]
+
+[lints.cargo]
+unused_dependencies = "allow"

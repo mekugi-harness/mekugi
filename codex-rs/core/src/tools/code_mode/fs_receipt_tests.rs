@@ -742,7 +742,7 @@ fn stale_hints_prioritize_read_targets_over_unrelated_live_writes_while_keeping_
     tracker.mark_fresh(&[keys[0].clone()]);
 
     let rec2 = h.shell_record(vec![
-        Harness::ev("a.rs", v1.clone(), v2.clone()),
+        Harness::ev("a.rs", v1.clone(), v2),
         Harness::ev("b.rs", v0.clone(), v1.clone()),
         Harness::ev("c.rs", v0.clone(), v1.clone()),
         Harness::ev("target.rs", v0, v1),

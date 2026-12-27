@@ -18,7 +18,7 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
 [`Dockerfile`](../Dockerfile), and repository manifests:
 
 - **Go 1.27.3** (CGO enabled), `golangci-lint` 2.14.0, `deadcode` 0.51.0
-- **Rust 1.99.1** via `rustup` (`clippy`, `rustfmt`, `rust-src` matching [`codex-rs/rust-toolchain.toml`](../codex-rs/rust-toolchain.toml)), `mold` linker, `cargo-nextest` 0.9.152
+- **Rust 1.101.0** via `rustup` (`clippy`, `rustfmt`, `rust-src` matching [`codex-rs/rust-toolchain.toml`](../codex-rs/rust-toolchain.toml)), `mold` linker, `cargo-nextest` 0.9.152
 - **Node.js 26.13.1** (LTS) and **Bun 1.4.4**
 - **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`
 - **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`),
@@ -122,7 +122,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
-  --build-arg rustToolchain=1.99.1 \
+  --build-arg rustToolchain=1.101.0 \
   --tag docker.io/yusing/mekugi-dev:1.2.1 \
   --push
 ```
