@@ -6703,6 +6703,13 @@
           ],
           "description": "Override the reasoning effort for this turn and subsequent turns."
         },
+        "expectedPreviousTurnId": {
+          "description": "Start user input only if idle and this is still the last turn. Omitted/null preserves normal start-or-steer behavior.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "input": {
           "items": {
             "$ref": "#/definitions/UserInput"

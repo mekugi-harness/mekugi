@@ -12,6 +12,10 @@ import type { TurnToolOutput } from "./TurnToolOutput";
 import type { UserInput } from "./UserInput";
 
 export type TurnStartParams = {threadId: string, /**
+ * Start user input only if idle and this is still the last turn.
+ * Omitted/null preserves normal start-or-steer behavior.
+ */
+expectedPreviousTurnId?: string | null, /**
  * Replace this thread's disabled plugin IDs.
  * Omitted/null preserves the list; [] clears it.
  */
