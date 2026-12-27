@@ -758,7 +758,9 @@ async fn model_message_texts(store: &LocalThreadStore, thread_id: ThreadId) -> V
                         ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
                             Some(text)
                         }
-                        ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => None,
+                        ContentItem::InputImage { .. }
+                        | ContentItem::InputAudio { .. }
+                        | ContentItem::InputVideoReference { .. } => None,
                     })
                 }
                 _ => None,
