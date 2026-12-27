@@ -52,6 +52,7 @@ type sessionState struct {
 	activeTurn            bool
 	activePrompts         int
 	turnGen               uint64
+	followUpSource        string
 	turnStartedAt         time.Time
 	turnCancelled         bool
 	recordedPromptPending bool
@@ -758,6 +759,15 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 		_ = json.Unmarshal(rawSessionID, &sessionID)
 	}
 
+	var followUpSource string
+	if raw, ok := paramMap["followUpSource"]; ok {
+		if msg.Method != "session/prompt" || sessionID == "" || json.Unmarshal(raw, &followUpSource) != nil || followUpSource == "" {
+			b.sendError(client, msg.ID, -32602, "followUpSource requires a session and a nonempty reply ID")
+			return
+		}
+		delete(paramMap, "followUpSource")
+	}
+
 	startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
 	if startedHere || msg.Method == "session/load" {
 		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, startedHere, b.environmentFactsBin); err != nil {
@@ -799,7 +809,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 				sess.lastTurnEndedAt = time.Now()
 				cwd = sess.cwd
 				if wasActive {
-					b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, jsontext.Value(`{"stopReason":"cancelled"}`), "")
+					b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, jsontext.Value(`{"stopReason":"cancelled"}`), "", "")
 				}
 			}
 			b.mu.Unlock()
@@ -813,7 +823,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	}
 
 	if msg.Method == "session/prompt" {
-		b.handleSessionPrompt(client, agent, proc, sessionID, msg.ID, forwardParams)
+		b.handleSessionPrompt(client, agent, proc, sessionID, msg.ID, forwardParams, followUpSource)
 		return
 	}
 
@@ -980,11 +990,20 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 
 // handleSessionPrompt executes a turn owned by the agent process rather than the
 // calling WebSocket connection, so browser disconnects do not cancel the turn.
-func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc *runningProc, sessionID string, reqID jsontext.Value, forwardParams jsontext.Value) {
+func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc *runningProc, sessionID string, reqID jsontext.Value, forwardParams jsontext.Value, followUpSource string) {
 	key := sessionKey{agentID: agent.cfg.ID, sessionID: sessionID}
 	var turnGen uint64
 	if sessionID != "" {
 		b.mu.Lock()
+		if followUpSource != "" {
+			s := b.sessions[key]
+			if s == nil || s.followUpSource != followUpSource || s.loading || s.activeTurn ||
+				s.activePrompts != 0 || len(s.pendingPerms) != 0 || len(s.queued) != 0 {
+				b.mu.Unlock()
+				b.sendError(client, reqID, -32000, "This follow-up is no longer available.")
+				return
+			}
+		}
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
 		_, managedSnap, usageUpdate, usageSubs := b.promoteSessionManagedLocked(key, sess, agent.cfg)
@@ -1341,7 +1360,7 @@ func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 			sess.recordedPromptPending = false
 			sess.lastTurnEndedAt = time.Now()
 			if wasActive {
-				b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, nil, "agent process exited")
+				b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, nil, "agent process exited", "")
 			}
 		}
 	}

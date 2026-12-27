@@ -277,6 +277,12 @@ func runFakeACPServer() {
 						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 						continue
 					}
+					if p.SessionID == "gemini-reply" {
+						writeJSON(&rpcMessage{
+							JSONRPC: "2.0", Method: "session/update",
+							Params: jsontext.Value(`{"sessionId":"gemini-reply","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Finished."}}}`),
+						})
+					}
 					if p.SessionID == "burst-1200" {
 						for i := range 1200 {
 							params, _ := json.Marshal(&struct {
@@ -333,6 +339,10 @@ func runFakeACPServer() {
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{}`)})
 
 				case "session/prompt":
+					if strings.Contains(string(msg.Params), `"followUpSource":`) {
+						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Error: &rpcError{Code: -32602, Message: "bridge source leaked to provider"}})
+						continue
+					}
 					go func(req rpcMessage) {
 						var p struct {
 							SessionID string `json:"sessionId"`
@@ -451,6 +461,120 @@ func runFakeACPServer() {
 			}
 			return
 		}
+	}
+}
+
+func TestGeminiFollowUpSourceSurvivesIdenticalIdleReload(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	params := map[string]string{"agentId": "gemini", "sessionId": "gemini-reply"}
+	snapshot := func() string {
+		t.Helper()
+		resp := connectBridgeWS(t, b).call("bridge/session/snapshot", params)
+		var snap sessionSnapshotResult
+		if json.Unmarshal(resp.Result, &snap) != nil || snap.FollowUpSource == "" {
+			t.Fatalf("missing replayed reply source: %s, %+v", resp.Result, resp.Error)
+		}
+		return snap.FollowUpSource
+	}
+	first := snapshot()
+	if snapshot() != first {
+		t.Fatal("a second idle attachment invalidated the same reply")
+	}
+}
+
+func TestFollowUpPromptAdmission(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "agy", "agy")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	first, second := connectBridgeWS(t, b), connectBridgeWS(t, b)
+	newSession := first.call("session/new", map[string]string{"agentId": "agy"})
+	var key struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(newSession.Result, &key) != nil || key.SessionID == "" {
+		t.Fatalf("session/new: %+v", newSession)
+	}
+	params := map[string]any{"agentId": "agy", "sessionId": key.SessionID}
+	snapshot := func() sessionSnapshotResult {
+		t.Helper()
+		resp := second.call("bridge/session/snapshot", params)
+		var snap sessionSnapshotResult
+		if err := json.Unmarshal(resp.Result, &snap); err != nil {
+			t.Fatalf("snapshot: %v (%+v)", err, resp.Error)
+		}
+		return snap
+	}
+	waitForReply := func() string {
+		t.Helper()
+		for {
+			msg := first.nextMsg()
+			if msg.Method != "bridge/session/turn/ended" {
+				continue
+			}
+			var ended struct {
+				Source string `json:"followUpSource"`
+			}
+			if json.Unmarshal(msg.Params, &ended) != nil || ended.Source == "" {
+				t.Fatalf("missing live reply ID: %s", msg.Params)
+			}
+			return ended.Source
+		}
+	}
+	prompt := map[string]any{"agentId": "agy", "sessionId": key.SessionID,
+		"prompt": []map[string]string{{"type": "text", "text": "hello"}}}
+	if res := first.call("session/prompt", prompt); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	source := waitForReply()
+	if snap := snapshot(); snap.FollowUpSource != source || len(snap.Items) != 2 {
+		t.Fatalf("reattached snapshot differs: %+v", snap)
+	}
+	reject := func(reason string, code int) {
+		t.Helper()
+		if res := second.call("session/prompt", prompt); res.Error == nil || res.Error.Code != code {
+			t.Fatalf("%s: unexpected response %+v", reason, res)
+		}
+	}
+	prompt["followUpSource"] = ""
+	reject("empty source", -32602)
+	prompt["followUpSource"] = source
+	b.mu.Lock()
+	sess := b.sessions[sessionKey{agentID: "agy", sessionID: key.SessionID}]
+	sess.pendingPerms["pending"] = &pendingPermission{}
+	b.mu.Unlock()
+	reject("permission pending", -32000)
+	b.mu.Lock()
+	delete(sess.pendingPerms, "pending")
+	b.mu.Unlock()
+
+	// Hold the accepted request in the provider while the other browser
+	// selects a different action from the same reply.
+	prompt["prompt"] = []map[string]string{{"type": "text", "text": "hold"}}
+	first.send("session/prompt", prompt)
+	for {
+		msg := first.nextMsg()
+		if msg.Error != nil {
+			t.Fatal(msg.Error)
+		}
+		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "before-disconnect") {
+			break
+		}
+	}
+	prompt["prompt"] = []map[string]string{{"type": "text", "text": "duplicate"}}
+	reject("already running", -32000)
+	if res := second.call("session/set_mode", map[string]string{"agentId": "agy", "sessionId": key.SessionID, "modeId": "release"}); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	next := waitForReply()
+	reject("old source after completion", -32000)
+	if snap := snapshot(); next == source || snap.FollowUpSource != next || len(snap.Items) != 4 || snap.Items[2].Text != "hold" {
+		t.Fatalf("unexpected follow-up history: %+v", snap)
 	}
 }
 

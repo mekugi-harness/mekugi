@@ -350,7 +350,7 @@
         if (source !== (acpStream ?? semantic) || source.followUp !== entry)
           return "This follow-up is no longer available.";
         if (!acpStream) return semantic.sendInput(query, [], { followUp: entry });
-        await acpStream.send(query);
+        await acpStream.sendFollowUp(query);
         return undefined;
       },
     };

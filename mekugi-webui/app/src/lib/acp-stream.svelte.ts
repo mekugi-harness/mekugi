@@ -218,6 +218,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
     const last = this.transcriptEntries.at(-1);
     if (
       !last?.followUps ||
+      (!this.#fixture && !this.liveSession?.followUpSource) ||
       this.connection !== "open" ||
       !this.attached ||
       this.hydrating ||
@@ -578,6 +579,14 @@ export class AcpStreamAdapter extends AcpThreadActions {
 
   get queued(): AcpQueuedMessage[] {
     return this.#fixture?.queued ?? this.liveSession?.queued ?? [];
+  }
+
+  async sendFollowUp(query: string): Promise<void> {
+    const state = this.machineState;
+    const source = this.liveSession?.followUpSource;
+    if (!state || !source || !this.followUp?.followUps?.actions.some((a) => a.query === query))
+      throw new Error("This follow-up is no longer available.");
+    await state.sendPrompt(this.agentId, this.threadId, query, [], [], [], source);
   }
 
   async send(

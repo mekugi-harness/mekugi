@@ -46,7 +46,7 @@
   });
   const acpAdapter = $derived.by(() => {
     const adapter = new AcpStreamAdapter(machine, agentId, sessionId, fixture);
-    if (onsend) adapter.send = onsend;
+    if (onsend) adapter.sendFollowUp = onsend;
     return adapter;
   });
 </script>

@@ -3,6 +3,7 @@ package acpbridge
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -75,6 +76,7 @@ type sessionSnapshotResult struct {
 	SessionID          string                     `json:"sessionId"`
 	Attached           bool                       `json:"attached"`
 	ActiveTurn         bool                       `json:"activeTurn"`
+	FollowUpSource     string                     `json:"followUpSource,omitempty"`
 	TurnStartedAt      int64                      `json:"turnStartedAt,omitempty"`
 	LastActivityAt     int64                      `json:"lastActivityAt,omitempty"`
 	TotalItems         int                        `json:"totalItems"`
@@ -96,10 +98,19 @@ type sessionSnapshotResult struct {
 	Queued             []QueuedMessage            `json:"queued,omitempty"`
 }
 
+func lastReply(items []sessionItem) string {
+	if n := len(items); n != 0 && items[n-1].Kind == "assistant" {
+		return items[n-1].Text
+	}
+	return ""
+}
+
 // recordUserPromptLocked appends the user prompt from a live session/prompt
 // request into s.items so bridge/session/snapshot immediately includes it
 // (ACP agents like agy only emit user_message_chunk during session/load replay).
 func (s *sessionState) recordUserPromptLocked(forwardParams jsontext.Value) {
+	// Every prompt, including queued and steered input, consumes the prior reply.
+	s.followUpSource = ""
 	if len(forwardParams) == 0 || forwardParams.Kind() != '{' {
 		return
 	}
@@ -659,6 +670,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		SessionID:          params.SessionID,
 		Attached:           true,
 		ActiveTurn:         sess.activeTurn,
+		FollowUpSource:     sess.followUpSource,
 		TurnStartedAt:      turnStartedAt,
 		LastActivityAt:     lastActivityAt,
 		TotalItems:         total,
@@ -884,6 +896,14 @@ func (b *Bridge) runServerSideSessionLoad(
 	)
 
 	b.mu.Lock()
+	// Gemini replays on every idle attach. Keep other clients' source valid
+	// across a replay of the same reply, but not a different transcript tail.
+	if len(staging.items) != len(sess.items) || lastReply(staging.items) != lastReply(sess.items) {
+		sess.followUpSource = ""
+		if lastReply(staging.items) != "" {
+			sess.followUpSource = rand.Text()
+		}
+	}
 	sess.items = staging.items
 	sess.toolIndex = staging.toolIndex
 	sess.ownedDevboxCells = staging.ownedDevboxCells

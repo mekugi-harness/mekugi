@@ -1494,7 +1494,7 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
 });
 
 for (const kind of ["agy", "gemini"]) {
-  test(kind + " restored follow-ups submit a plain session prompt once", async (t) => {
+  test(kind + " live and restored follow-ups carry their reply ID only", async (t) => {
     const machine = new Machine("Alpha", "https://alpha.example", "fixture", "reply-host");
     const state = new AcpMachineState(machine);
     acp.machines.set(machine.id, state);
@@ -1502,6 +1502,14 @@ for (const kind of ["agy", "gemini"]) {
       state.close();
       acp.machines.delete(machine.id);
     });
+    let notify;
+    t.mock.method(AcpConnector.prototype, "onNotification", (handler) => {
+      notify = handler;
+      return () => {};
+    });
+    t.mock.method(AcpConnector.prototype, "connect", () => () => {});
+    t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
+    state.start();
     state.connection = "open";
     state.agents = [{ id: kind, kind, ready: true, label: kind }];
     const stream = new AcpStreamAdapter(machine, kind, "chat");
@@ -1514,6 +1522,7 @@ for (const kind of ["agy", "gemini"]) {
       if (method === "bridge/session/snapshot")
         return {
           attached: true,
+          followUpSource: "restored",
           items: [
             { kind: "user", id: "request", text: "Check the build." },
             { kind: "assistant", id: "answer", text: "Failed.\n" + actions },
@@ -1530,12 +1539,39 @@ for (const kind of ["agy", "gemini"]) {
     session.activeTurn = true;
     assert.equal(stream.followUp, undefined);
     session.activeTurn = false;
-    await stream.send(stream.followUp.followUps.actions[0].query);
-    assert.deepEqual(sent, [
-      { agentId: kind, sessionId: "chat", prompt: [{ type: "text", text: "!inspect logs" }] },
-    ]);
+    const query = stream.followUp.followUps.actions[0].query;
+    session.followUpSource = undefined;
+    assert.equal(stream.followUp, undefined);
+    await assert.rejects(stream.sendFollowUp(query), /no longer available/);
+    session.followUpSource = "restored";
+    await stream.sendFollowUp(query);
     assert.equal(stream.followUp, undefined);
     assert.equal(stream.transcriptEntries.at(-2).followUps.actions.length, 1);
+
+    const target = { agentId: kind, sessionId: "chat" };
+    notify({
+      method: "session/update",
+      params: {
+        ...target,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Failed again.\n" + actions },
+        },
+      },
+    });
+    notify({
+      method: "bridge/session/turn/ended",
+      params: { ...target, result: { stopReason: "end_turn" }, followUpSource: "live" },
+    });
+    assert.equal(stream.followUp.text, "Failed again.");
+    await stream.sendFollowUp(query);
+    await stream.send(query);
+    const plain = { ...target, prompt: [{ type: "text", text: "!inspect logs" }] };
+    assert.deepEqual(sent, [
+      { ...plain, followUpSource: "restored" },
+      { ...plain, followUpSource: "live" },
+      plain,
+    ]);
   });
 }
 

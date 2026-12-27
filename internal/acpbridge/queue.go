@@ -2,6 +2,7 @@ package acpbridge
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -223,17 +224,19 @@ func (b *Bridge) broadcastPromptStarted(clients []*wsClient, key sessionKey, ite
 	})
 }
 
-func (b *Bridge) broadcastTurnEnded(clients []*wsClient, key sessionKey, result jsontext.Value, errText string) {
+func (b *Bridge) broadcastTurnEnded(clients []*wsClient, key sessionKey, result jsontext.Value, errText, followUpSource string) {
 	b.sendNotificationToClients(clients, "bridge/session/turn/ended", &struct {
-		AgentID   string         `json:"agentId"`
-		SessionID string         `json:"sessionId"`
-		Result    jsontext.Value `json:"result,omitzero"`
-		Error     string         `json:"error,omitempty"`
+		AgentID        string         `json:"agentId"`
+		SessionID      string         `json:"sessionId"`
+		Result         jsontext.Value `json:"result,omitzero"`
+		FollowUpSource string         `json:"followUpSource,omitempty"`
+		Error          string         `json:"error,omitempty"`
 	}{
-		AgentID:   key.agentID,
-		SessionID: key.sessionID,
-		Result:    result,
-		Error:     errText,
+		AgentID:        key.agentID,
+		SessionID:      key.sessionID,
+		Result:         result,
+		FollowUpSource: followUpSource,
+		Error:          errText,
 	})
 }
 
@@ -288,19 +291,21 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 						// Enqueue notifications under b.mu so wire order matches state transitions.
 						b.broadcastQueueChanged(subs, key, sess.cloneQueuedLocked())
 						b.broadcastPromptStarted(subs, key, coalesced)
-					} else {
-						sess.activeTurn = false
-						sess.turnStartedAt = time.Time{}
-						sess.recordedPromptPending = false
-						sess.lastTurnEndedAt = time.Now()
-						b.broadcastTurnEnded(subs, key, reply.Result, errText)
 					}
-				} else {
+				}
+				if !hasNext {
 					sess.activeTurn = false
 					sess.turnStartedAt = time.Time{}
 					sess.recordedPromptPending = false
 					sess.lastTurnEndedAt = time.Now()
-					b.broadcastTurnEnded(subs, key, reply.Result, errText)
+					var result struct {
+						StopReason string `json:"stopReason"`
+					}
+					if callErr == nil && reply.Error == nil && lastReply(sess.items) != "" &&
+						json.Unmarshal(reply.Result, &result) == nil && result.StopReason == "end_turn" {
+						sess.followUpSource = rand.Text()
+					}
+					b.broadcastTurnEnded(subs, key, reply.Result, errText, sess.followUpSource)
 				}
 			}
 		}

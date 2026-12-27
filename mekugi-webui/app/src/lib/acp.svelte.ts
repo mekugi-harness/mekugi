@@ -293,6 +293,7 @@ export class AcpSessionState {
   projection = $state.raw<AcpProjectionState>(createAcpProjectionState());
   activeTurn = $state(false);
   activeTurnId = $state<string | undefined>();
+  followUpSource = $state<string | undefined>();
   turnStartedAt = $state<number | undefined>();
   lastActivityAt = $state<number | undefined>();
   latestDelivery = $state.raw<
@@ -1079,6 +1080,7 @@ export class AcpMachineState {
         if (!params?.agentId || !params.sessionId || !projection) return;
         const session = this.sessions.get(acpSessionKey(params.agentId, params.sessionId));
         if (!session) return;
+        session.followUpSource = params.followUpSource;
         const turnUsage = params.result?.["_meta"]?.antigravity?.turnUsage;
         if (turnUsage) {
           session.turnUsage = turnUsage;
@@ -1162,6 +1164,8 @@ export class AcpMachineState {
       const preserveOptimistic =
         snapItems.length === 0 && session.activeTurn && session.projection.items.length > 0;
       session.attached = !!snap?.attached;
+      session.followUpSource = snap?.followUpSource;
+      if (session.followUpSource) session.stopReason = undefined;
       session.activeTurn = !!snap?.activeTurn || preserveOptimistic;
       if (session.activeTurn) {
         session.turnStartedAt = snap?.turnStartedAt || session.turnStartedAt || Date.now();
@@ -1398,6 +1402,7 @@ export class AcpMachineState {
     images: AcpDraftImage[] = [],
     textAttachments: AcpDraftTextAttachment[] = [],
     files: AcpContentBlock[] = [],
+    followUpSource?: string,
   ): Promise<void> {
     const session = this.getOrCreateSession(agentId, sessionId);
     const built = this.#buildPromptPayload(text, images, textAttachments, files);
@@ -1405,6 +1410,9 @@ export class AcpMachineState {
     const { trimmed, blocks, userImages } = built;
 
     const projection = await loadAcpProjection();
+    if (followUpSource && session.followUpSource !== followUpSource)
+      throw new Error("This follow-up is no longer available.");
+    session.followUpSource = undefined;
     const displayText =
       trimmed ||
       (textAttachments.length ? textAttachments.map((a) => `[File ${a.name}]`).join(" ") : "");
@@ -1447,6 +1455,7 @@ export class AcpMachineState {
     // Dispatch session/prompt in the background so callers (such as Composer)
     // do not stay stuck in a "Sending…" / disabled state for the entire turn.
     const requestPromise = this.#connector.request<AcpPromptResult>("session/prompt", {
+      ...(followUpSource && { followUpSource }),
       agentId,
       sessionId,
       prompt: blocks,

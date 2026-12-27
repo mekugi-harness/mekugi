@@ -197,6 +197,7 @@ export interface AcpSessionSnapshotResult {
   sessionId: string;
   attached: boolean;
   activeTurn: boolean;
+  followUpSource?: string;
   turnStartedAt?: number;
   lastActivityAt?: number;
   totalItems: number;
@@ -435,6 +436,7 @@ export type AcpNotification =
       params: {
         agentId: string;
         sessionId: string;
+        followUpSource?: string;
         result?: AcpPromptResult;
         error?: string;
       };
