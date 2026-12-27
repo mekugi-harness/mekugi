@@ -1473,6 +1473,10 @@ function computeCodeModeValues(
     }
   }
 
+  // Attached diffs are evidence, not additional commands. Keep the result
+  // with the single command even when its one-line summary starts folded.
+  const singleCommand =
+    actions.length === 1 && actions[0].kind === "command" && opValues.length === 1;
   for (const diff of diffs) {
     if (editedPaths.has(diff.path)) continue;
     opValues.push({
@@ -1487,10 +1491,14 @@ function computeCodeModeValues(
     });
   }
 
-  if (opValues.length === 1 && !hasDynamicExec) {
+  if ((singleCommand || opValues.length === 1) && !hasDynamicExec) {
     const only = opValues[0];
-    const quiet = INSPECTION_OR_EDIT_VERBS.has(only.verb ?? "") || hasTextSummary;
-    const tailFields = shouldShowInlineTail(formattedTail, quiet) ? formattedTail : {};
+    const quiet = INSPECTION_OR_EDIT_VERBS.has(only.verb ?? "");
+    const tailFields = shouldShowInlineTail(formattedTail, quiet || hasTextSummary)
+      ? formattedTail
+      : singleCommand && !quiet && formattedTail.tail?.length
+        ? { ...formattedTail, foldOutput: true }
+        : {};
     return {
       entryKind: "tool",
       values: [
@@ -1500,6 +1508,7 @@ function computeCodeModeValues(
           exitCode: running ? undefined : 0,
           ...tailFields,
         },
+        ...opValues.slice(1),
       ],
     };
   }

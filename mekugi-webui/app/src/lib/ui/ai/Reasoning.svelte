@@ -6,6 +6,7 @@
 
   let {
     heading,
+    hideHeading = false,
     label,
     running = false,
     defaultOpen = false,
@@ -13,6 +14,7 @@
     liveContent,
   }: {
     heading?: string;
+    hideHeading?: boolean;
     label?: string;
     running?: boolean;
     defaultOpen?: boolean;
@@ -23,7 +25,11 @@
 </script>
 
 {#snippet line()}
-  <Trace.Line status={running ? "running" : undefined} class="min-h-[26px] gap-2 text-small">
+  <Trace.Line
+    title={heading}
+    status={running ? "running" : undefined}
+    class="min-h-[26px] gap-2 text-small"
+  >
     <Trace.Icon class={["size-3.5", running ? "text-working-ink" : "text-muted"]}>
       {#if running}
         <Spinner class="size-3.5" aria-label="Reasoning in progress" />
@@ -31,7 +37,9 @@
         <BrainIcon />
       {/if}
     </Trace.Icon>
-    {#if heading}<span class="shrink-0 font-medium text-muted">{heading}</span>{/if}
+    {#if heading}<span class={hideHeading ? "sr-only" : "shrink-0 font-medium text-muted"}
+        >{heading}</span
+      >{/if}
     {#if label}<Trace.Title class="font-normal text-ink/90">{label}</Trace.Title>{/if}
   </Trace.Line>
 {/snippet}

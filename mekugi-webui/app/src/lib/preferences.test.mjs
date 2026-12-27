@@ -24,6 +24,7 @@ test("defaults start in Focus preset with hooks on errors-only and sumi palette"
   owner.apply();
   assert.equal(owner.hooks, "errors");
   assert.equal(owner.tools, "auto");
+  assert.equal(owner.eventLabels, false);
   assert.equal(owner.thoughts, "collapsed");
   assert.equal(owner.timestamps, "hover");
   assert.equal(owner.telemetry, "compact");
@@ -56,12 +57,14 @@ test("presets, toggles, and palette updates persist and restore", () => {
   assert.equal(owner.timestamps, "auto");
   assert.equal(owner.telemetry, "detailed");
 
+  owner.setEventLabels(true);
   owner.setPalette("violet");
   assert.equal(document.documentElement.dataset.palette, "violet");
 
   const restored = new Preferences();
   assert.equal(restored.preset, "debug");
   assert.equal(restored.tools, "expanded");
+  assert.equal(restored.eventLabels, true);
   assert.equal(restored.palette, "violet");
 
   restored.toggleDebug();

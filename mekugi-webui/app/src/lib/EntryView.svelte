@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { preferences } from "./preferences.svelte";
   import ImageIcon from "@lucide/svelte/icons/image";
   import Path from "./Path.svelte";
   import AgentName from "./AgentName.svelte";
@@ -145,6 +146,10 @@
   // Incoming replies use their summary or excerpt in the recipient's feed;
   // the displayed agent's own replies remain complete.
   const reply = $derived(traffic?.incoming);
+  const toolGrid = $derived([
+    "grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3",
+    preferences.eventLabels && "max-sm:grid-cols-[minmax(0,1fr)_auto]",
+  ]);
   const thought = (ms?: number) => (ms && ms >= 1000 ? `Thought for ${duration(ms)}` : "Thought");
   // Consecutive thoughts fold into one line headed by the latest.
   const reasoning = $derived((thoughts ?? [entry]).flatMap((e) => e.values ?? []));
@@ -189,6 +194,7 @@
   {#if content}
     <Reasoning
       heading={value.live ? undefined : thought(value.thought)}
+      hideHeading={!preferences.eventLabels}
       label={value.label}
       running={value.live}
       defaultOpen={expandThoughts}
@@ -198,6 +204,7 @@
   {:else}
     <Reasoning
       heading={value.live ? undefined : thought(value.thought)}
+      hideHeading={!preferences.eventLabels}
       label={value.label}
       running={value.live}
       defaultOpen={expandThoughts}
@@ -397,9 +404,7 @@
         {@const paths = views.map(
           (view) => view.values?.[0]?.reads?.[0]?.path ?? view.values?.[0]?.path ?? "",
         )}
-        <div
-          class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
-        >
+        <div class={toolGrid}>
           {#if views.length === 1}
             <ValueRow
               value={entry.values![0]}
@@ -411,10 +416,16 @@
           {:else}
             <div class="col-span-full grid grid-cols-subgrid items-start py-[5px]">
               <Trace.Line
-                class="min-h-5 gap-2 text-small font-medium whitespace-nowrap max-sm:col-span-full"
+                title={first?.verb}
+                class={[
+                  "min-h-5 gap-2 text-small font-medium whitespace-nowrap",
+                  preferences.eventLabels && "max-sm:col-span-full",
+                ]}
               >
                 <Trace.Icon class="size-3.5 text-kind-read"><ImageIcon /></Trace.Icon>
-                <Trace.Title class="text-muted">{first?.verb}</Trace.Title>
+                <Trace.Title class={preferences.eventLabels ? "text-muted" : "sr-only"}
+                  >{first?.verb}</Trace.Title
+                >
               </Trace.Line>
               <span class="text-muted">{views.length} images</span>
             </div>
@@ -453,9 +464,7 @@
         {#snippet toolRows()}
           <!-- Tool rows sit on the page without a frame; their output wells
              are the only raised surface. -->
-          <Trace.Root
-            class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 gap-y-0 max-sm:grid-cols-[minmax(0,1fr)_auto]"
-          >
+          <Trace.Root class={toolGrid}>
             {#each rows as { value, index, hidden } (index)}
               {#if edits.via.has(index)}{@render via(index)}{/if}
               {#if value.kind === "message"}
@@ -507,9 +516,7 @@
                   >
                     {value.hiddenEdits} more {value.hiddenEdits === 1 ? "file" : "files"}
                   </summary>
-                  <div
-                    class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
-                  >
+                  <div class={toolGrid}>
                     {#each entry.content ? [] : hidden as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
                           index + i,
                         )}{/if}<ValueRow
@@ -573,9 +580,7 @@
         <Markdown text={entry.text} />
       {/if}
       {#if entry.sourceReceipts?.length}
-        <Trace.Root
-          class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
-        >
+        <Trace.Root class={toolGrid}>
           {#each entry.sourceReceipts as receipt, i (i)}
             <ValueRow value={receipt} {workspace} />
           {/each}

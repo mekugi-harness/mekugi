@@ -206,6 +206,12 @@ each call inline. Running work, failures and approvals stay visible.
 Open a summary to see individual calls and their output. Groups stay within
 one agent, turn and working directory. Your browser remembers the setting.
 
+Tool and thought icons appear without labels by default. Turn on
+**Event labels** in either menu to show labels like **Ran** and **Thought**.
+Select a tool row to expand its source, arguments and result, or output.
+Hover over the row for a line count. If a row has both source and output,
+use the output button to expand the output separately.
+
 Select an event row to inspect it. Select an image to open it on the page.
 Scroll over the image with two fingers or use the mouse wheel to zoom.
 Drag or use the arrow keys to pan. Double-click to reset the view.

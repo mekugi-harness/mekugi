@@ -198,7 +198,21 @@ export const IdleWithCodeModeAndFigure: Story = {
       },
     },
   },
-  async play({ canvas }) {
+  async play({ canvas, userEvent }) {
+    const command = canvas.getByText(/go test .*acpbridge/);
+    const output = canvas.getByRole("button", { name: "Output: 1 line" });
+    await userEvent.click(command);
+    await expect(output).toHaveAttribute("aria-expanded", "true");
+    await expect(canvas.getByText(/github.com.*acpbridge/)).toBeVisible();
+    await userEvent.click(command);
+    await expect(output).toHaveAttribute("aria-expanded", "false");
+    const source = canvas.getByRole("button", { name: /^Source:/ });
+    const file = canvas.getByText(/bridge\.go$/);
+    await userEvent.click(file);
+    await expect(source).toHaveAttribute("aria-expanded", "true");
+    await expect(canvas.getAllByText(/bridge\.go$/)).toHaveLength(1);
+    await userEvent.click(canvas.getByText(/bridge\.go$/));
+    await expect(source).toHaveAttribute("aria-expanded", "false");
     await expect(canvas.getByRole("img", { name: "Attached image 1" })).toBeVisible();
     await expect(canvas.getByText("ACP Bridge Latency by Operation")).toBeVisible();
     await expect(

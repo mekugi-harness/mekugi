@@ -74,6 +74,17 @@
   </ToggleGroup.Root>
 {/snippet}
 
+{#snippet eventLabels()}
+  <div class={compact ? "flex min-h-10 items-center justify-between" : row}>
+    Event labels
+    <Switch
+      label="Event labels"
+      checked={preferences.eventLabels}
+      onchange={(value) => preferences.setEventLabels(value)}
+    />
+  </div>
+{/snippet}
+
 {#snippet liveDiff()}
   <Switch
     label="Live Diff"
@@ -116,6 +127,7 @@
 {:else if compact}
   {@render preset()}
   {@render toolActivity()}
+  {@render eventLabels()}
   <div class="flex items-center justify-between">
     Live Diff {@render liveDiff()}
   </div>
@@ -147,6 +159,7 @@
       />
     </div>
     {@render toolActivity()}
+    {@render eventLabels()}
     <div class={row}>
       Timestamps
       <Picker

@@ -88,6 +88,13 @@ export const PublicReasoning: Story = {
   },
 };
 export const PendingCompoundCommand: Story = {
+  beforeEach() {
+    const previous = preferences.eventLabels;
+    preferences.eventLabels = true;
+    return () => {
+      preferences.eventLabels = previous;
+    };
+  },
   args: {
     entries: [
       prompt,

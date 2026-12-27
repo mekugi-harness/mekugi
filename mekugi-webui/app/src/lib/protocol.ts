@@ -408,6 +408,7 @@ export type Value = {
   codeLines?: number;
   tailLines?: number;
   foldSource?: boolean;
+  foldOutput?: boolean;
   duration?: number;
   thought?: number;
   workdir?: string;

@@ -29,11 +29,15 @@ export type StoredPreferences = {
   tools: ToolMode;
   timestamps: TimestampMode;
   telemetry: TelemetryMode;
+  eventLabels: boolean;
   liveDiff: boolean;
   palette: Palette;
 };
 
-export const presetValues: Record<ViewPreset, Omit<StoredPreferences, "liveDiff" | "palette">> = {
+export const presetValues: Record<
+  ViewPreset,
+  Omit<StoredPreferences, "eventLabels" | "liveDiff" | "palette">
+> = {
   focus: {
     tools: "auto",
     hooks: "errors",
@@ -71,6 +75,7 @@ class Preferences {
   tools = $state<ToolMode>("auto");
   timestamps = $state<TimestampMode>("hover");
   telemetry = $state<TelemetryMode>("compact");
+  eventLabels = $state(false);
   liveDiff = $state(true);
   palette = $state<Palette>("sumi");
   storageError = $state<string>();
@@ -85,6 +90,7 @@ class Preferences {
         this.tools = pick(parsed.tools, toolModes, "auto");
         this.timestamps = pick(parsed.timestamps, timestampModes, "hover");
         this.telemetry = pick(parsed.telemetry, telemetryModes, "compact");
+        this.eventLabels = parsed.eventLabels === true;
         this.liveDiff = parsed.liveDiff !== false;
         this.palette = pick(parsed.palette, palettes, "sumi");
       }
@@ -117,6 +123,7 @@ class Preferences {
         tools: this.tools,
         timestamps: this.timestamps,
         telemetry: this.telemetry,
+        eventLabels: this.eventLabels,
         liveDiff: this.liveDiff,
         palette: this.palette,
       };
@@ -154,6 +161,11 @@ class Preferences {
 
   setTelemetry(mode: TelemetryMode): void {
     this.telemetry = mode;
+    this.persist();
+  }
+
+  setEventLabels(enabled: boolean): void {
+    this.eventLabels = enabled;
     this.persist();
   }
 

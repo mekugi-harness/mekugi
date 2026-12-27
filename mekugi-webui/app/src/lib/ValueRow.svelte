@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { preferences } from "./preferences.svelte";
   import { getContext, untrack } from "svelte";
+  import { inspectRow } from "./inspect-row";
+  import LogsIcon from "@lucide/svelte/icons/logs";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FilePenLineIcon from "@lucide/svelte/icons/file-pen-line";
   import FileTextIcon from "@lucide/svelte/icons/file-text";
@@ -162,7 +165,9 @@
   const hasOutput = $derived(!!value.tailLines || value.tail?.some((line) => line.trim()));
   const tailLines = $derived(value.tailLines ?? value.tail?.length ?? 0);
   const outputDisclosure = $derived(
-    value.kind !== "error" && hasOutput && (tailLines > 1 || !!value.tailOmitted),
+    value.kind !== "error" &&
+      hasOutput &&
+      (value.foldOutput || tailLines > 1 || !!value.tailOmitted),
   );
   const code = $derived(value.code?.replace(/\n$/, ""));
   const multiline = $derived(
@@ -227,13 +232,11 @@
       return code;
     }
   });
-  // Tool arguments and multi-line scripts fold behind a toggle beside the
-  // output's, so a settled call keeps to one row until opened.
+  // The row opens the source or tool payload independently of output.
   const fold = $derived.by(() => {
     if (json !== undefined || (value.codeLines && value.lang === "json"))
       return {
         name: "Arguments and result",
-        short: "Arguments",
         json: true,
         lines: lines(value.codeLines ?? json?.split("\n").length ?? codeLines),
       };
@@ -244,13 +247,12 @@
       (value.foldSource && !!code)
     ) {
       const name = value.foldSource ? "Source" : "Script";
-      return { name, short: name, lines: lines(codeLines) };
+      return { name, lines: lines(codeLines) };
     }
     return undefined;
   });
   const status = $derived(
-    !!fold ||
-      hasOutput ||
+    hasOutput ||
       value.running ||
       value.pending ||
       exited ||
@@ -282,6 +284,7 @@
     write: "text-kind-write",
     fail: "text-negative",
   };
+  const eventLabel = $derived(value.skipped ? "Skipped" : verb);
   const verbFamily = $derived(exited || actionFailed ? "fail" : (family(verb) ?? ""));
   const verbLower = $derived(verb.toLowerCase());
   const changeCodes: Record<string, string> = { A: "text-positive", D: "text-negative" };
@@ -297,287 +300,305 @@
   bind:open={outputOpen}
   data-ai-element="tool"
   class={[
-    "col-span-full grid grid-cols-subgrid items-start py-[5px]",
+    "col-span-full grid grid-cols-subgrid items-start",
     value.pending ? "opacity-55" : value.subsumed && "opacity-70",
     value.effect && "ml-3 border-l border-rule pl-3",
   ]}
 >
-  <Trace.Line
-    status={exited || actionFailed
-      ? "error"
-      : value.running
-        ? "running"
-        : value.pending
-          ? "pending"
-          : undefined}
-    class="min-h-5 gap-2 text-small font-medium whitespace-nowrap data-[status=pending]:opacity-100 max-sm:col-span-full"
+  <div
+    {@attach fold || outputDisclosure ? inspectRow : undefined}
+    class={[
+      "relative col-span-full grid grid-cols-subgrid items-start py-[5px]",
+      (fold || outputDisclosure) &&
+        "cursor-pointer rounded-control hover:bg-hover has-focus-visible:bg-hover",
+    ]}
+    title={fold
+      ? `${fold.name}: ${fold.lines}`
+      : outputDisclosure
+        ? `Output: ${output}`
+        : undefined}
   >
-    {#if value.skipped || verb}
-      <Trace.Icon class={["size-3.5", verbInk[verbFamily] ?? "text-muted"]}>
-        {#if value.running}
-          <Spinner class="size-3.5 text-working-ink" aria-label="Running" />
-        {:else if verbFamily === "fail"}
-          <CircleAlertIcon />
-        {:else if value.questions?.length}
-          <QuestionIcon />
-        {:else if verbLower === "search"}
-          <SearchIcon />
-        {:else if verbLower === "delete" || verbLower === "deleted"}
-          <Trash2Icon />
-        {:else if verbLower === "commit" || verbLower === "committed" || verbLower === "stage" || verbLower === "diff"}
-          <GitCommitHorizontalIcon />
-        {:else if verbLower === "attach" || verbLower === "attached" || verbLower === "attached skill"}
-          <PaperclipIcon />
-        {:else if verbFamily === "write"}
-          <FilePenLineIcon />
-        {:else if verbFamily === "read"}
-          <FileTextIcon />
-        {:else}
-          <TerminalIcon />
-        {/if}
-      </Trace.Icon>
-      <Trace.Title class={verbFamily === "fail" ? "text-negative" : "text-muted"}>
-        {value.skipped ? "Skipped" : verb}
-      </Trace.Title>
+    {#if fold}
+      <button
+        type="button"
+        class="inspect sr-only"
+        aria-expanded={scriptOpen}
+        aria-label={`${fold.name}: ${fold.lines}`}
+        onclick={() => (scriptOpen = !scriptOpen)}
+      ></button>
+    {:else if outputDisclosure}
+      <Trace.CollapsibleTrigger class="inspect sr-only" aria-label={`Output: ${output}`} />
     {/if}
-  </Trace.Line>
-  <!-- Code in a tool label is the subject itself, not an aside: mono, no chip. -->
-  <!-- Rows share their entry's columns; a row without status lends the status
-       column to its label, so paths wrap only where the row runs out. -->
-  <div class={["min-w-0 wrap-break-word [&_code]:text-code", !status && "col-span-2"]}>
-    {#if reads.length}
-      {#each reads as read, i (i)}
-        {@const resolvedPath = commandFileCandidate(read.path, value, workspace, read.nonFile)}
-        {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
-        {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
-        {@const parsedRanges = (read.ranges ?? []).map((raw) => ({
-          raw,
-          parsed: parseCommandLineRange(raw),
-        }))}
-        {@const validRanges = parsedRanges.filter((entry) => entry.parsed !== undefined)}
-        {@const singleValidRange = parsedRanges.length === 1 && validRanges.length === 1}
-        {@const hasSeparateRanges = Boolean(
-          addressable && parsedRanges.length && !singleValidRange,
-        )}
-        <div
+    <Trace.Line
+      status={exited || actionFailed
+        ? "error"
+        : value.running
+          ? "running"
+          : value.pending
+            ? "pending"
+            : undefined}
+      title={eventLabel}
+      class={[
+        "min-h-5 gap-2 text-small font-medium whitespace-nowrap data-[status=pending]:opacity-100",
+        preferences.eventLabels && "max-sm:col-span-full",
+      ]}
+    >
+      {#if value.skipped || verb}
+        <Trace.Icon class={["size-3.5", verbInk[verbFamily] ?? "text-muted"]}>
+          {#if value.running}
+            <Spinner class="size-3.5 text-working-ink" aria-label="Running" />
+          {:else if verbFamily === "fail"}
+            <CircleAlertIcon />
+          {:else if value.questions?.length}
+            <QuestionIcon />
+          {:else if verbLower === "search"}
+            <SearchIcon />
+          {:else if verbLower === "delete" || verbLower === "deleted"}
+            <Trash2Icon />
+          {:else if verbLower === "commit" || verbLower === "committed" || verbLower === "stage" || verbLower === "diff"}
+            <GitCommitHorizontalIcon />
+          {:else if verbLower === "attach" || verbLower === "attached" || verbLower === "attached skill"}
+            <PaperclipIcon />
+          {:else if verbFamily === "write"}
+            <FilePenLineIcon />
+          {:else if verbFamily === "read"}
+            <FileTextIcon />
+          {:else}
+            <TerminalIcon />
+          {/if}
+        </Trace.Icon>
+        <Trace.Title
           class={[
-            "flex min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
-            hasSeparateRanges && "flex-wrap",
+            verbFamily === "fail" ? "text-negative" : "text-muted",
+            !preferences.eventLabels && !value.skipped && "sr-only",
           ]}
         >
-          {#if addressable}
-            {#if singleValidRange}
-              {@const only = validRanges[0]}
-              <button
-                type="button"
-                class={targetPill}
-                data-command-target={resolvedPath}
-                data-command-range={only.raw}
-                title={`${resolvedPath}:${only.raw}`}
-                onclick={() => openFileTarget(resolvedPath, read.path, only.parsed)}
-              >
-                <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code><span
-                  class="shrink-0 whitespace-nowrap text-muted"
+          {eventLabel}
+        </Trace.Title>
+      {/if}
+    </Trace.Line>
+    <!-- Code in a tool label is the subject itself, not an aside: mono, no chip. -->
+    <!-- Rows share their entry's columns; a row without status lends the status
+       column to its label, so paths wrap only where the row runs out. -->
+    <div class={["min-w-0 wrap-break-word [&_code]:text-code", !status && "col-span-2"]}>
+      {#if reads.length}
+        {#each reads as read, i (i)}
+          {@const resolvedPath = commandFileCandidate(read.path, value, workspace, read.nonFile)}
+          {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
+          {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
+          {@const parsedRanges = (read.ranges ?? []).map((raw) => ({
+            raw,
+            parsed: parseCommandLineRange(raw),
+          }))}
+          {@const validRanges = parsedRanges.filter((entry) => entry.parsed !== undefined)}
+          {@const singleValidRange = parsedRanges.length === 1 && validRanges.length === 1}
+          {@const hasSeparateRanges = Boolean(
+            addressable && parsedRanges.length && !singleValidRange,
+          )}
+          <div
+            class={[
+              "flex min-w-0 items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code",
+              hasSeparateRanges && "flex-wrap",
+            ]}
+          >
+            {#if addressable}
+              {#if singleValidRange}
+                {@const only = validRanges[0]}
+                <button
+                  type="button"
+                  class={targetPill}
+                  data-command-target={resolvedPath}
+                  data-command-range={only.raw}
+                  title={`${resolvedPath}:${only.raw}`}
+                  onclick={() => openFileTarget(resolvedPath, read.path, only.parsed)}
                 >
-                  :{only.raw}
-                </span>
-              </button>
-            {:else}
-              <button
-                type="button"
-                class={targetPill}
-                data-command-target={resolvedPath}
-                title={resolvedPath}
-                onclick={() => openFileTarget(resolvedPath, read.path)}
-              >
-                <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code>
-              </button>
-              {#if parsedRanges.length}
-                <span class="inline-flex flex-wrap items-baseline gap-1 text-muted">
-                  {#each parsedRanges as item, r (r)}
-                    {#if item.parsed}
-                      <button
-                        type="button"
-                        class={rangePill}
-                        data-command-target={resolvedPath}
-                        data-command-range={item.raw}
-                        aria-label={`${read.path} lines ${item.raw}`}
-                        title={`Open ${resolvedPath} lines ${item.raw}`}
-                        onclick={() => openFileTarget(resolvedPath, read.path, item.parsed)}
-                      >
-                        {item.raw}
-                      </button>
-                    {:else}
-                      <span class="shrink-0 whitespace-nowrap">{item.raw}</span>
-                    {/if}
-                  {/each}
-                </span>
-              {/if}
-            {/if}
-          {:else}
-            <span class="flex min-w-0 font-mono text-code">
-              <Path path={read.path} />{#if read.ranges?.length}
-                <span class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span>
-              {/if}
-            </span>
-          {/if}
-          {#if inSavedDiff && onchanges}
-            <button
-              type="button"
-              class={diffPill}
-              data-command-diff={resolvedPath}
-              aria-label={`Saved Diff for ${read.path}`}
-              title={`View Saved Diff for ${resolvedPath}`}
-              onclick={() => onchanges([resolvedPath])}
-            >
-              <Icon name="diff" size={12} />
-              <span>Diff</span>
-            </button>
-          {/if}
-        </div>
-      {/each}
-    {:else if search}
-      <span class="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-        <code class="text-accent">{search.query}</code>
-        {#if search.targets.length}
-          <span class="text-muted">in</span>
-          {#each search.targets as target, i (i)}
-            {@const resolvedPath = commandFileCandidate(target, value, workspace)}
-            {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
-            {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
-            {#if addressable || inSavedDiff}
-              <span class="inline-flex max-w-full min-w-0 items-baseline gap-1">
-                {#if addressable}
-                  <button
-                    type="button"
-                    class={targetPill}
-                    data-command-target={resolvedPath}
-                    title={resolvedPath}
-                    onclick={() => openFileTarget(resolvedPath, target)}
+                  <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code><span
+                    class="shrink-0 whitespace-nowrap text-muted"
                   >
-                    <code class="tool-operand min-w-0">
-                      <Path path={target} title={resolvedPath} />
-                    </code>
-                  </button>
-                {:else}
-                  <code class="tool-operand">{target}</code>
+                    :{only.raw}
+                  </span>
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  class={targetPill}
+                  data-command-target={resolvedPath}
+                  title={resolvedPath}
+                  onclick={() => openFileTarget(resolvedPath, read.path)}
+                >
+                  <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code>
+                </button>
+                {#if parsedRanges.length}
+                  <span class="inline-flex flex-wrap items-baseline gap-1 text-muted">
+                    {#each parsedRanges as item, r (r)}
+                      {#if item.parsed}
+                        <button
+                          type="button"
+                          class={rangePill}
+                          data-command-target={resolvedPath}
+                          data-command-range={item.raw}
+                          aria-label={`${read.path} lines ${item.raw}`}
+                          title={`Open ${resolvedPath} lines ${item.raw}`}
+                          onclick={() => openFileTarget(resolvedPath, read.path, item.parsed)}
+                        >
+                          {item.raw}
+                        </button>
+                      {:else}
+                        <span class="shrink-0 whitespace-nowrap">{item.raw}</span>
+                      {/if}
+                    {/each}
+                  </span>
                 {/if}
-                {#if inSavedDiff && onchanges}
-                  <button
-                    type="button"
-                    class={diffPill}
-                    data-command-diff={resolvedPath}
-                    aria-label={`Saved Diff for ${target}`}
-                    title={`View Saved Diff for ${resolvedPath}`}
-                    onclick={() => onchanges([resolvedPath])}
+              {/if}
+            {:else}
+              <span class="flex min-w-0 font-mono text-code">
+                <Path path={read.path} />{#if read.ranges?.length}
+                  <span class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span
                   >
-                    <Icon name="diff" size={12} />
-                    <span>Diff</span>
-                  </button>
                 {/if}
               </span>
-            {:else}
-              <code class="tool-operand">{target}</code>
             {/if}
-          {/each}
-        {/if}
-      </span>
-    {:else if value.path}
-      <div class="flex min-w-0 items-baseline gap-2">
-        <span class="min-w-0 font-mono text-code">
-          <Path path={displayPath!} title={value.path} />
+            {#if inSavedDiff && onchanges}
+              <button
+                type="button"
+                class={diffPill}
+                data-command-diff={resolvedPath}
+                aria-label={`Saved Diff for ${read.path}`}
+                title={`View Saved Diff for ${resolvedPath}`}
+                onclick={() => onchanges([resolvedPath])}
+              >
+                <Icon name="diff" size={12} />
+                <span>Diff</span>
+              </button>
+            {/if}
+          </div>
+        {/each}
+      {:else if search}
+        <span class="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <code class="text-accent">{search.query}</code>
+          {#if search.targets.length}
+            <span class="text-muted">in</span>
+            {#each search.targets as target, i (i)}
+              {@const resolvedPath = commandFileCandidate(target, value, workspace)}
+              {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
+              {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
+              {#if addressable || inSavedDiff}
+                <span class="inline-flex max-w-full min-w-0 items-baseline gap-1">
+                  {#if addressable}
+                    <button
+                      type="button"
+                      class={targetPill}
+                      data-command-target={resolvedPath}
+                      title={resolvedPath}
+                      onclick={() => openFileTarget(resolvedPath, target)}
+                    >
+                      <code class="tool-operand min-w-0">
+                        <Path path={target} title={resolvedPath} />
+                      </code>
+                    </button>
+                  {:else}
+                    <code class="tool-operand">{target}</code>
+                  {/if}
+                  {#if inSavedDiff && onchanges}
+                    <button
+                      type="button"
+                      class={diffPill}
+                      data-command-diff={resolvedPath}
+                      aria-label={`Saved Diff for ${target}`}
+                      title={`View Saved Diff for ${resolvedPath}`}
+                      onclick={() => onchanges([resolvedPath])}
+                    >
+                      <Icon name="diff" size={12} />
+                      <span>Diff</span>
+                    </button>
+                  {/if}
+                </span>
+              {:else}
+                <code class="tool-operand">{target}</code>
+              {/if}
+            {/each}
+          {/if}
         </span>
-        {#if value.label}
-          <span class="shrink-0 whitespace-nowrap text-muted">{@html label}</span>
+      {:else if value.path}
+        <div class="flex min-w-0 items-baseline gap-2">
+          <span class="min-w-0 font-mono text-code">
+            {#if scriptOpen && value.foldSource}
+              <bdi class="wrap-anywhere" dir="ltr">{value.path}</bdi>
+            {:else}
+              <Path path={displayPath!} title={value.path} />
+            {/if}
+          </span>
+          {#if value.label}
+            <span class="shrink-0 whitespace-nowrap text-muted">{@html label}</span>
+          {/if}
+        </div>
+      {:else if headline !== undefined}
+        <code>
+          <Code code={headline} lang={value.lang} wrap />{#if multiline || excerpt !== undefined}
+            <span class="text-muted">{" …"}</span>
+          {/if}
+        </code>{#if value.label}
+          {" "}<span class="inline-block" {@attach commandLabel(label)}>
+            {#if annotates(value)}{"· "}{/if}{@html label}
+          </span>
         {/if}
-      </div>
-    {:else if headline !== undefined}
-      <code>
-        <Code code={headline} lang={value.lang} wrap />{#if multiline || excerpt !== undefined}
-          <span class="text-muted">{" …"}</span>
-        {/if}
-      </code>{#if value.label}
-        {" "}<span class="inline-block" {@attach commandLabel(label)}>
-          {#if annotates(value)}{"· "}{/if}{@html label}
+      {:else if value.label}
+        <span title={editPathTitle} {@attach commandLabel(label)}>{@html label}</span>
+      {/if}
+      {#each value.sources ?? [] as source, i (i)}
+        <Tag mono class="ml-1.5 align-[1px]">{source}</Tag>
+      {/each}
+      {#if value.autoReload}
+        <span class="ml-2 inline-block whitespace-nowrap text-small text-muted"
+          >(auto reloaded)</span
+        >
+      {/if}
+      {#if showWorkdir}
+        <span class="ml-1 text-muted">
+          {` in `}<span class="font-mono">
+            <Path path={normalizedWorkdir} title={value.workdir} />
+          </span>
         </span>
       {/if}
-    {:else if value.label}
-      <span title={editPathTitle} {@attach commandLabel(label)}>{@html label}</span>
-    {/if}
-    {#each value.sources ?? [] as source, i (i)}
-      <Tag mono class="ml-1.5 align-[1px]">{source}</Tag>
-    {/each}
-    {#if value.autoReload}
-      <span class="ml-2 inline-block whitespace-nowrap text-small text-muted">(auto reloaded)</span>
-    {/if}
-    {#if showWorkdir}
-      <span class="ml-1 text-muted">
-        {` in `}<span class="font-mono">
-          <Path path={normalizedWorkdir} title={value.workdir} />
-        </span>
+    </div>
+    {#if status}
+      <span
+        class="flex min-h-5 items-center justify-end gap-2 font-mono text-small whitespace-nowrap tabular-nums"
+      >
+        {#if fold && outputDisclosure}
+          <Trace.CollapsibleTrigger
+            aria-label={`Output: ${output}`}
+            title={`Output: ${output}`}
+            class={toggle}
+          >
+            <LogsIcon size={14} />
+          </Trace.CollapsibleTrigger>
+        {/if}
+        {#if value.running}
+          <span class="inline-flex items-center gap-1.5 text-working-ink">
+            <Dot tone="running" size={6} />running
+          </span>
+        {:else if value.pending}
+          <span class="inline-flex items-center gap-1.5 text-muted">
+            <Dot tone="idle" size={6} />pending
+          </span>
+        {:else if exited}
+          <Tag tone="negative">exit {value.exitCode}</Tag>
+        {:else if actionFailed}
+          <Tag tone="negative">{value.hook?.status ?? "failed"}</Tag>
+        {/if}
+        {#if value.approval}<ApprovalBadge approval={value.approval} />{/if}
+        {#if value.editOutcome}
+          <Tag tone={value.editOutcome === "failed" ? "negative" : "neutral"}>
+            {value.editOutcome}
+          </Tag>
+        {/if}
+        {#if value.duration}<span class="text-muted">{duration(value.duration)}</span>{/if}
       </span>
     {/if}
   </div>
-  {#if status}
-    <span
-      class="flex min-h-5 items-center justify-end gap-2 font-mono text-small whitespace-nowrap tabular-nums"
-    >
-      {#if fold}
-        <button
-          type="button"
-          aria-expanded={scriptOpen}
-          aria-label={`${fold.name}: ${fold.lines}`}
-          title={`${fold.name}: ${fold.lines}`}
-          class={toggle}
-          onclick={() => (scriptOpen = !scriptOpen)}
-        >
-          <span class={scriptOpen ? "rotate-0" : "-rotate-90"}>
-            <Icon name="chevron" size={12} />
-          </span>
-          <span class="max-sm:hidden">
-            {fold.name} <span class="font-normal text-muted">{fold.lines}</span>
-          </span><span class="hidden max-sm:inline">{fold.short}</span>
-        </button>
-      {/if}
-      {#if outputDisclosure}
-        <Trace.CollapsibleTrigger
-          aria-label={`Output: ${output}`}
-          title={`Output: ${output}`}
-          class={toggle}
-        >
-          <span class="max-sm:hidden">
-            Output <span class="font-normal text-muted">{output}</span>
-          </span><span class="hidden max-sm:inline">{lines(tailLines)}</span>
-        </Trace.CollapsibleTrigger>
-      {/if}
-      {#if value.running}
-        <span class="inline-flex items-center gap-1.5 text-working-ink">
-          <Dot tone="running" size={6} />running
-        </span>
-      {:else if value.pending}
-        <span class="inline-flex items-center gap-1.5 text-muted">
-          <Dot tone="idle" size={6} />pending
-        </span>
-      {:else if exited}
-        <Tag tone="negative">exit {value.exitCode}</Tag>
-      {:else if actionFailed}
-        <Tag tone="negative">{value.hook?.status ?? "failed"}</Tag>
-      {/if}
-      {#if value.approval}<ApprovalBadge approval={value.approval} />{/if}
-      {#if value.editOutcome}
-        <Tag tone={value.editOutcome === "failed" ? "negative" : "neutral"}>
-          {value.editOutcome}
-        </Tag>
-      {/if}
-      {#if value.duration}<span class="text-muted">{duration(value.duration)}</span>{/if}
-    </span>
-  {/if}
-
   {#if fold ? scriptOpen : value.codeLines || (code && value.fenced && headline === undefined)}
     <div class={extra}>
-      {#if value.foldSource && value.path}
-        <p class="mt-1 font-mono text-code wrap-anywhere text-muted">{value.path}</p>
-      {/if}
       {#if fold?.json}
         <pre class="{scroll} whitespace-pre-wrap wrap-anywhere"><Code
             code={json ?? ""}
