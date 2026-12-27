@@ -72,7 +72,13 @@ globalThis.fetch = async (url, init = {}) => {
       threadStateRequests.push({ method, key, patch });
       const prev = serverThreadStates.get(key) ?? { machineId, threadId };
       const merged = { ...prev, ...patch, machineId, threadId };
-      if (!merged.pinned && !merged.readAt && !merged.stateKey && !merged.unread) {
+      if (
+        !merged.archived &&
+        !merged.pinned &&
+        !merged.readAt &&
+        !merged.stateKey &&
+        !merged.unread
+      ) {
         serverThreadStates.delete(key);
       } else {
         serverThreadStates.set(key, merged);
@@ -97,6 +103,7 @@ const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.sve
 const { view, select, selectAcp } = await import("./view.svelte.ts");
 const { acp, AcpMachineState } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
+const { AcpStreamAdapter } = await import("./acp-stream.svelte.ts");
 const { Connector, TransportError } = await import("./transport.ts");
 const Hub = hub.constructor;
 const owners = [];
@@ -1463,7 +1470,10 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   });
   function checkPin(expected) {
     const rows = acp.listedRows([machine]);
-    assert.deepEqual(rows.map((row) => row.sessionId), ["chat"]);
+    assert.deepEqual(
+      rows.map((row) => row.sessionId),
+      ["chat"],
+    );
     assert.equal(hub.isPinned(machine.id, rows[0].stateId, rows[0].pinned), expected);
   }
 
@@ -1480,6 +1490,74 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   sessions = [{ sessionId: "chat", _meta: { pinned: false } }];
   await state.refreshSessions(true);
   checkPin(false);
+});
+
+test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "title-host");
+  const state = new AcpMachineState(machine);
+  acp.machines.set(machine.id, state);
+  t.after(() => {
+    state.close();
+    acp.machines.delete(machine.id);
+  });
+  let notify;
+  t.mock.method(AcpConnector.prototype, "onNotification", (fn) => {
+    notify = fn;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "connect", () => () => {});
+  t.mock.method(AcpConnector.prototype, "fetchAgentUsage", async () => ({ agents: [] }));
+  state.start();
+  state.connection = "open";
+  state.agents = [
+    {
+      id: "gemini",
+      label: "Gemini",
+      kind: "gemini",
+      ready: true,
+      agentCapabilities: { sessionCapabilities: { setTitle: {} } },
+    },
+  ];
+  const stream = new AcpStreamAdapter(machine, "gemini", "chat");
+  assert.equal(stream.canRename, true);
+  let title = "Original";
+  t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+    if (method === "session/list") return { sessions: [{ sessionId: "chat", title }] };
+    if (method === "bridge/session/snapshot") return { attached: true, items: [], title };
+    if (method !== "session/set_title" || params.title === "Rejected")
+      throw new TransportError("Gemini refused the rename", "refused");
+    assert.deepEqual(params, { agentId: "gemini", sessionId: "chat", title: "New name" });
+    title = params.title;
+    notify({
+      method: "session/update",
+      params: {
+        agentId: "gemini",
+        sessionId: "chat",
+        update: { sessionUpdate: "session_info_update", title },
+      },
+    });
+    return { title };
+  });
+  await state.refreshSessions(true);
+  const id = state.rows[0].stateId;
+  const rows = () => acp.listedRows([machine]);
+  await state.attachSession("gemini", "chat");
+  assert.equal(stream.session.title, "Original");
+  assert.equal(await stream.rename("New name"), undefined);
+  assert.equal(stream.session.title, "New name");
+  assert.equal(rows()[0].thread.title, "New name");
+  await state.refreshSessions(true);
+  assert.equal(rows()[0].thread.title, "New name");
+  assert.equal(hub.threadState(machine.id, id)?.title, undefined);
+  blockedWrite = true;
+  assert.match(await stream.rename("Rejected"), /Gemini refused/);
+  assert.ok(await hub.archiveAcpThread(machine.id, id));
+  assert.equal(rows()[0].thread.title, "New name");
+  blockedWrite = false;
+  await hub.archiveAcpThread(machine.id, id);
+  assert.deepEqual(rows(), []);
+  const restored = await restore();
+  assert.equal(restored.isArchived(machine.id, id), true);
 });
 
 test("Gemini opt-out requires acknowledgement before sending a prompt", async (t) => {
@@ -1658,12 +1736,13 @@ test("archiving or deleting the active thread keeps the sidebar thread view open
     assert.equal(view.session, "t1");
     assert.equal(view.newThread, false);
 
-    // Archiving the active thread in single-machine mode stays in compose view (not Workbench threads page).
+    // Archiving the active thread preserves its transcript and removes its listing.
     assert.equal(await hub.archiveThread(m1, "t1"), undefined);
     assert.equal(view.machine, "m1");
-    assert.equal(view.session, undefined);
-    assert.equal(view.newThread, true);
+    assert.equal(view.session, "t1");
+    assert.equal(view.newThread, false);
     assert.equal(view.allMachines, undefined);
+    assert.deepEqual(m1.sessions, []);
 
     // Deleting the active thread in All-machines mode preserves allMachines scope and stays in thread sidebar view.
     m1.sessions = [{ id: "t4", title: "Fleet thread", status: {}, updated: 400 }];
@@ -1681,6 +1760,10 @@ test("archiving or deleting the active thread keeps the sidebar thread view open
     selectAcp("m1", "agy", "s1");
     assert.equal(view.acpAgent, "agy");
     assert.equal(view.acpSession, "s1");
+    await hub.archiveAcpThread("m1", "acp:agy:s1");
+    assert.equal(view.acpSession, "s1");
+    assert.equal(view.acpAgent, "agy");
+    assert.equal(hub.allMachines, true);
     assert.equal(await acpState.closeSession("agy", "s1"), undefined);
     assert.equal(view.machine, "m1");
     assert.equal(view.acpAgent, undefined);

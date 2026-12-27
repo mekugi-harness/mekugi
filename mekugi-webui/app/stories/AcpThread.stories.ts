@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import {
   appendAcpUserMessage,
   applyAcpPermissionRequest,
@@ -230,6 +230,8 @@ export const GeminiReopenedDevboxAndFigure: Story = {
     fixture: {
       agentKind: "gemini",
       agentLabel: "Gemini",
+      canClose: true,
+      canRename: true,
       title: "Bridge latency",
       cwd: "/home/yusing/projects/mekugi",
       activeTurn: false,
@@ -296,6 +298,16 @@ export const GeminiReopenedDevboxAndFigure: Story = {
     await expect(canvasElement).toHaveTextContent("go test ./internal/acpbridge");
     await expect(canvas.getByText("ACP Bridge Latency by Operation")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Dictate" })).toBeVisible();
+  },
+};
+
+export const GeminiActions: Story = {
+  tags: ["webui-only"],
+  args: { ...GeminiReopenedDevboxAndFigure.args, details: true },
+  async play() {
+    const body = within(document.body);
+    for (const name of ["Rename", "Archive", "Delete"])
+      await expect(await body.findByRole("button", { name })).toBeEnabled();
   },
 };
 

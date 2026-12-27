@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "../shortcuts.svelte";
   import { tick, type Snippet } from "svelte";
   import type { VoiceControls } from "../dictation.svelte";
   import VoiceInput from "../VoiceInput.svelte";
@@ -42,18 +43,7 @@
   });
 
   function toggleDictation(event: KeyboardEvent) {
-    if (
-      event.key !== " " ||
-      !event.ctrlKey ||
-      !event.shiftKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      !speech.available
-    )
-      return;
+    if (shortcuts.match(event) !== "Dictate" || event.defaultPrevented || !speech.available) return;
 
     event.preventDefault();
     event.stopPropagation();

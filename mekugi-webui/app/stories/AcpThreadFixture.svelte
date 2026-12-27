@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { AcpStreamAdapter, type AcpStreamFixture } from "../src/lib/acp-stream.svelte";
   import { provideSettings } from "../src/lib/settings-context";
   import ThreadView from "../src/lib/ThreadView.svelte";
@@ -12,12 +13,14 @@
     machineLabel = "arch-dev",
     agentId = "agy",
     sessionId = "sess-agy-01",
+    details = false,
     height = "100dvh",
   }: {
     fixture: AcpStreamFixture;
     machineLabel?: string;
     agentId?: string;
     sessionId?: string;
+    details?: boolean;
     height?: string;
   } = $props();
 
@@ -26,11 +29,16 @@
     m.connection = "open";
     return m;
   });
+  let container: HTMLDivElement;
+  onMount(() => {
+    if (details)
+      container.querySelector<HTMLButtonElement>('button[aria-label="Session details"]')?.click();
+  });
   const acpAdapter = $derived(new AcpStreamAdapter(machine, agentId, sessionId, fixture));
 </script>
 
 <Tooltip.Provider delayDuration={300}>
-  <div class="flex flex-col bg-surface" style:height>
+  <div bind:this={container} class="flex flex-col bg-surface" style:height>
     <ThreadView
       {machine}
       id={sessionId}

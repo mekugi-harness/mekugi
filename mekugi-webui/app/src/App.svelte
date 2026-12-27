@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./lib/shortcuts.svelte";
   import KeyboardFocus from "./lib/ui/KeyboardFocus.svelte";
   import { tick } from "svelte";
   import { acp } from "./lib/acp.svelte";
@@ -165,14 +166,15 @@
       closeSidebar();
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-      if (event.key.toLowerCase() === "k" && !settings) {
+    if (!event.defaultPrevented && !settings) {
+      const action = shortcuts.match(event);
+      if (action === "Search") {
         event.preventDefault();
         if (switcher) closeSwitcher();
         else openSwitcher();
         return;
       }
-      if (event.key === "\\" && !settings && !switcher) {
+      if (action === "Sidebar" && !switcher) {
         event.preventDefault();
         if (sidebar && (modal || drawer?.contains(document.activeElement))) closeSidebar();
         else sidebar = !sidebar;

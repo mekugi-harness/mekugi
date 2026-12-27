@@ -97,7 +97,16 @@ Choose a machine when starting a new thread or use the footer to narrow
 the list to one machine.
 
 Use the menu next to a thread’s age to pin, unpin, archive or delete it.
-Deletion requires confirmation and includes spawned child threads.
+Open the thread title to rename, archive or delete it. Renaming a
+Gemini conversation changes its name in Gemini itself. Archiving
+hides it in Mekugi without stopping Gemini or closing the transcript.
+Deletion requires confirmation and deletes the conversation in Gemini.
+For native threads, deletion includes spawned child threads.
+
+**Ctrl+Shift+E** (**Cmd+Shift+E** on Mac) opens archive confirmation.
+To change a shortcut, open **Settings > Shortcuts**, select the current
+binding and press the new keys. Escape cancels. Changes apply in this
+browser. Archiving keeps the transcript and sidebar open.
 A dot marks unread activity. Open the thread or interact with its
 transcript or composer to clear it. The Web UI host saves pins and read
 status in `thread-state.json` beside the machines file. Reserve that name
@@ -259,7 +268,7 @@ originating thread. A refused first message leaves the opened thread
 available with its draft.
 
 Closing the page or disconnecting a machine leaves its work running. Use
-**Archive** in Session details or type `/archive` to stop active work and
+**Archive** in native Session details or type `/archive` to stop active work and
 archive the thread after confirmation. If a request loses its acknowledgement,
 check that machine's state before resubmitting. The browser does not retry
 mutations automatically.

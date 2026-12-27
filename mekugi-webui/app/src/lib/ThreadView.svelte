@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import { acp } from "./acp.svelte";
@@ -6,6 +7,7 @@
   import AgyMark from "./AgyMark.svelte";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, resolveCommandPath, type CommandFileLookup } from "./command";
+  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
@@ -73,6 +75,7 @@
   let selectedLink = $state<DetailLink>();
   let focusChangePath = $state<string>();
   let hiddenHooks = $state(0);
+  let pendingDelete = $state<DeleteTarget>();
   let renameOpen = $state(false);
   let contextOpen = $state(false);
   let renameValue = $state("");
@@ -234,6 +237,7 @@
       inspectorOpener = undefined;
       selectedEntry = undefined;
       selectedLink = undefined;
+      pendingDelete = undefined;
       renameOpen = false;
       contextOpen = false;
       suggestingTitle = false;
@@ -605,22 +609,36 @@
     return composer?.addReference(text, description, source) ?? false;
   }
 
+  const currentSession = $derived(!!session && session.thread === displayed);
+  const canArchive = $derived(
+    currentSession &&
+      !!composer &&
+      activeStream.connection === "open" &&
+      (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
+  );
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
-    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
-      const key = event.key.toLowerCase();
-      if (key === "h") {
-        event.preventDefault();
-        preferences.toggleHooks();
+    const action = shortcuts.match(event);
+    if (action === "Archive thread") {
+      if (
+        !canArchive ||
+        Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).some(
+          (dialog) => dialog.checkVisibility(),
+        ) ||
+        inspectorHeader?.closest("[inert]")
+      )
         return;
-      }
-      if (key === "d") {
-        event.preventDefault();
-        preferences.toggleDebug();
-        return;
-      }
+      event.preventDefault();
+      if (!event.repeat) composer?.openArchive();
+      return;
     }
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === ".") {
+    if (action === "Hooks" || action === "Debug") {
+      event.preventDefault();
+      if (action === "Hooks") preferences.toggleHooks();
+      else preferences.toggleDebug();
+      return;
+    }
+    if (action === "Inspector") {
       event.preventDefault();
       if (panel) void closeInspector();
       else if (acpStream) {
@@ -760,7 +778,7 @@
     if (!trimmed || savingName) return;
     savingName = true;
     renameError = undefined;
-    const err = await semantic.rename(trimmed);
+    const err = acpStream ? await acpStream.rename(trimmed) : await semantic.rename(trimmed);
     savingName = false;
     if (err) {
       renameError = err;
@@ -873,7 +891,7 @@
         <MachineTarget {machine} threadTitle={title} />
       </div>
       <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
-      {#if acpStream}
+      {#if session}
         <SessionTitle {title}>
           {#snippet children(close, visible)}
             {#if phone.current}
@@ -884,59 +902,74 @@
               </div>
             {/if}
             <SessionInfo
-              session={acpStream.session}
+              {session}
               {root}
               {status}
               {machine}
               {visible}
-              skipDiagnostics
-              runtimeFlags={acpStream.runtimeFlags}
-              alert={acpStream.status.alert}
-            />
-          {/snippet}
-        </SessionTitle>
-      {:else if session}
-        <SessionTitle {title}>
-          {#snippet children(close, visible)}
-            {#if phone.current}
-              <div
-                class="flex flex-wrap items-center justify-between border-b border-rule px-2 py-1"
-              >
-                {@render inspectorActions(close)}
-              </div>
-            {/if}
-            <SessionInfo {session} {root} {status} {machine} {visible} alert={stream.status.alert}>
-              {#if visible}
+              skipDiagnostics={!!acpStream}
+              runtimeFlags={acpStream?.runtimeFlags}
+              alert={activeStream.status.alert}
+            >
+              {#if visible && !acpStream}
                 <SessionFeatures {machine} thread={session.thread} />
               {/if}
             </SessionInfo>
-            <div class="flex items-center justify-between gap-2 border-t border-rule px-4 py-2.5">
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 border-t border-rule px-4 py-2.5"
+            >
               <div class="flex items-center gap-1.5">
+                {#if !acpStream || acpStream.canRename}
+                  <Button
+                    size="sm"
+                    disabled={!currentSession || activeStream.connection !== "open"}
+                    onclick={() => {
+                      close();
+                      renameValue = title;
+                      renameError = undefined;
+                      renameOpen = true;
+                    }}
+                  >
+                    Rename
+                  </Button>{/if}
+                {#if !acpStream}<Button
+                    size="sm"
+                    disabled={forking}
+                    onclick={() => void forkThread()}
+                  >
+                    {forking ? "Forking…" : "Fork"}
+                  </Button>{/if}
+              </div>
+              <div class="flex items-center gap-1.5">
+                {#if !showingSide && (!acpStream || acpStream.canClose)}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={!currentSession || activeStream.connection !== "open"}
+                    onclick={() => {
+                      close();
+                      pendingDelete = {
+                        owner: machine,
+                        threadId: displayed,
+                        agentId: acpStream?.agentId,
+                        title,
+                      };
+                    }}>Delete</Button
+                  >
+                {/if}
                 <Button
                   size="sm"
+                  variant="danger"
+                  title={"Archive (" + shortcuts.label("Archive thread") + ")"}
+                  disabled={!canArchive}
                   onclick={() => {
-                    renameValue = title;
-                    renameError = undefined;
-                    renameOpen = true;
+                    close();
+                    composer?.openArchive();
                   }}
                 >
-                  Rename
-                </Button>
-                <Button size="sm" disabled={forking} onclick={() => void forkThread()}>
-                  {forking ? "Forking…" : "Fork"}
+                  Archive
                 </Button>
               </div>
-              <Button
-                size="sm"
-                variant="danger"
-                disabled={!composer || stream.connection !== "open"}
-                onclick={() => {
-                  close();
-                  composer?.openArchive();
-                }}
-              >
-                Archive
-              </Button>
             </div>
             {#if forkError}<Alert class="mx-4 mb-3">{forkError}</Alert>{/if}
           {/snippet}
@@ -1194,7 +1227,12 @@
             oneOffOpen={acpStream ? false : !!oneOff}
             inOneOff={acpStream ? false : showingSide}
             ononeoff={openOneOff}
-            onarchive={() => (showingSide ? closeOneOff() : semantic.archive())}
+            onarchive={() =>
+              acpStream
+                ? hub.archiveAcpThread(machine.id, acpStream.stateId)
+                : showingSide
+                  ? closeOneOff()
+                  : semantic.archive()}
             oncontext={acpStream ? undefined : () => (contextOpen = true)}
             asking={acpStream
               ? acpPermissions.length > 0 || questionChannel.length > 0
@@ -1353,6 +1391,10 @@
   </Dialog>
 {/if}
 
+{#if pendingDelete}<DeleteThread
+    target={pendingDelete}
+    onclose={() => (pendingDelete = undefined)}
+  />{/if}
 {#if renameOpen}
   <Dialog title="Rename thread on {machine.label}" onclose={() => (renameOpen = false)}>
     <form
@@ -1366,14 +1408,14 @@
       </Field>
       {#if renameError}<Alert class="mt-2">{renameError}</Alert>{/if}
       <div class="mt-4 flex items-center justify-between gap-2">
-        <Button
-          variant="quiet"
-          icon="thought"
-          disabled={savingName || suggestingTitle}
-          onclick={() => void requestSuggestedTitle()}
-        >
-          {suggestingTitle ? "Suggesting…" : "Suggest title"}
-        </Button>
+        {#if !acpStream}<Button
+            variant="quiet"
+            icon="thought"
+            disabled={savingName || suggestingTitle}
+            onclick={() => void requestSuggestedTitle()}
+          >
+            {suggestingTitle ? "Suggesting…" : "Suggest title"}
+          </Button>{/if}
         <div class="flex justify-end gap-2">
           <Button variant="quiet" onclick={() => (renameOpen = false)}>Cancel</Button>
           <Button

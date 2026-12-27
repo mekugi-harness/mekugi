@@ -51,6 +51,9 @@ function fakeMachine(handlers = {}) {
     requests,
     responses,
     errorResponses,
+    removeListing(id) {
+      requests.push({ kind: "removeListing", id });
+    },
     onNotification(fn) {
       notificationListeners.add(fn);
       return () => notificationListeners.delete(fn);
@@ -3407,6 +3410,7 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   assert.match(await control.sendInput("/archive", []), /Confirm archive/);
   assert.ok(!machine.requests.some((r) => r.method === "thread/archive"));
   assert.equal(await control.archive(), undefined);
+  assert.ok(machine.requests.some((r) => r.kind === "removeListing" && r.id === "t-slash"));
 
   assert.equal(
     machine.requests.some((r) => r.method === "turn/start"),

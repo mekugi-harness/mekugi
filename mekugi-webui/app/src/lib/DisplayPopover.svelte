@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { preferences } from "./preferences.svelte";
   import { semantic } from "./semantic.svelte";
   import { useSettings } from "./settings-context";
@@ -15,7 +16,6 @@
   }: { open?: boolean; hiddenHooks?: number; predictionsAvailable: boolean } = $props();
 
   const openSettings = useSettings();
-  const modifiers = /Mac/.test(navigator.platform) ? ["⌘", "⇧"] : ["Ctrl", "Shift"];
   let trigger = $state<HTMLButtonElement>();
   const count = $derived(hiddenHooks + (hiddenHooks === 1 ? " hook" : " hooks") + " hidden");
   const label = $derived(hiddenHooks ? "Display settings (" + count + ")" : "Display settings");
@@ -73,7 +73,9 @@
               >{hiddenHooks} hidden</span
             >{/if}
           <span class="ml-auto inline-flex gap-1 max-sm:hidden" aria-hidden="true">
-            {#each [...modifiers, action[0]] as key}<kbd class={kbd}>{key}</kbd>{/each}
+            {#each shortcuts.label(action === "Hooks" ? "Hooks" : "Debug").split("+") as key}<kbd
+                class={kbd}>{key}</kbd
+              >{/each}
           </span>
         </button>
       {/each}

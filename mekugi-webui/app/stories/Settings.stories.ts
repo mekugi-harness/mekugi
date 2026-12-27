@@ -10,7 +10,10 @@ const meta = {
   component: Settings,
   args: { onclose: fn() },
   argTypes: {
-    initial: { control: "select", options: ["Appearance", "Conversation", "Machines", "Agents"] },
+    initial: {
+      control: "select",
+      options: ["Appearance", "Conversation", "Shortcuts", "Machines", "Agents"],
+    },
   },
   beforeEach() {
     Object.assign(preferences, presetValues.focus, { liveDiff: true });
@@ -21,6 +24,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Appearance: Story = { args: { initial: "Appearance" } };
 export const Conversation: Story = { args: { initial: "Conversation" } };
+export const Shortcuts: Story = { args: { initial: "Shortcuts" } };
 export const DebugPreset: Story = {
   args: { initial: "Conversation" },
   beforeEach() {

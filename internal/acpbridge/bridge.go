@@ -35,6 +35,7 @@ var allowedProxyMethods = map[string]bool{
 	"session/resume":            true,
 	"session/prompt":            true,
 	"session/cancel":            true,
+	"session/set_title":         true,
 	"session/set_mode":          true,
 	"session/set_config_option": true,
 	"session/fork":              true,

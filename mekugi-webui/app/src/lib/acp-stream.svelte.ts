@@ -41,6 +41,8 @@ import type { QuestionAnswer } from "./semantic.svelte";
 import type { Connection } from "./transport";
 
 export interface AcpStreamFixture {
+  canClose?: boolean;
+  canRename?: boolean;
   agentLabel?: string;
   agentKind?: "agy" | "gemini" | "acp";
   title?: string;
@@ -102,6 +104,24 @@ export class AcpStreamAdapter {
 
   get agentInfo() {
     return this.machineState?.agents.find((a) => a.id === this.agentId);
+  }
+
+  get canRename() {
+    return (
+      this.#fixture?.canRename ?? !!this.agentInfo?.agentCapabilities?.sessionCapabilities?.setTitle
+    );
+  }
+
+  async rename(title: string) {
+    const state = this.machineState;
+    if (!state) return "Machine disconnected.";
+    return state.renameSession(this.agentId, this.threadId, title);
+  }
+
+  get canClose() {
+    return (
+      this.#fixture?.canClose ?? !!this.agentInfo?.agentCapabilities?.sessionCapabilities?.close
+    );
   }
 
   get agentLabel(): string {

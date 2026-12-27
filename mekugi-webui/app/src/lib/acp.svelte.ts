@@ -1617,6 +1617,19 @@ export class AcpMachineState {
     }
   }
 
+  async renameSession(
+    agentId: string,
+    sessionId: string,
+    title: string,
+  ): Promise<string | undefined> {
+    try {
+      // The adapter publishes the confirmed title through session_info_update.
+      await this.#connector.request("session/set_title", { agentId, sessionId, title });
+    } catch (error) {
+      return errorText(error, true);
+    }
+  }
+
   async closeSession(agentId: string, sessionId: string): Promise<string | undefined> {
     try {
       await this.#connector.request("session/close", { agentId, sessionId });

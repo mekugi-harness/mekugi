@@ -1,7 +1,7 @@
 import { restoreInput } from "./restored-input";
 import type { HooksListResponse } from "@codex-protocol/v2/HooksListResponse";
 import type { HooksTrustParams } from "@codex-protocol/v2/HooksTrustParams";
-import type { Machine } from "./hub.svelte";
+import { hub, type Machine } from "./hub.svelte";
 import { workspacePath } from "./diff";
 import { errorText, TransportError, type Connection } from "./transport";
 import { streams } from "./stream.svelte";
@@ -1268,12 +1268,7 @@ export class ThreadControl {
     const id = this.#id;
     const machine = this.#machine;
     if (!id || !machine) return "Open a thread on an execution machine first.";
-    try {
-      await machine.request("thread/archive", { threadId: id });
-      return undefined;
-    } catch (err) {
-      return errorText(err, true);
-    }
+    return hub.archiveThread(machine, id);
   }
 
   async interrupt(): Promise<string | undefined> {

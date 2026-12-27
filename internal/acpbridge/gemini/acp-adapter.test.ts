@@ -265,6 +265,7 @@ const records = commands.map((cmd, i) => ({
   output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
 }));
 const emitted: Record<string, unknown>[] = [];
+const renames: { slot: number; payload: unknown }[] = [];
 let hasDevboxMcp = false;
 const channel = new TaskChannel();
 const permission = Promise.withResolvers<void>();
@@ -337,6 +338,12 @@ const server = Bun.serve({
           ? [["devbox-1", null, "Mekugi Devbox", "Remote V8 devbox", null, null, [1]]]
           : [["other-1", null, "Other Connector", "Not devbox", null, null, [1]]];
         return new Response(batchRpcBody("SFvMZb", [rows]));
+      }
+      if (rpcids === "MUAZcd") {
+        const form = new URLSearchParams(await req.text());
+        const payload = JSON.parse(JSON.parse(form.get("f.req")!)[0][0][1]);
+        renames.push({ slot: authUserIdx, payload });
+        return new Response(batchRpcBody(rpcids, [null, payload[2][1] === "Rejected" ? null : payload[2]]));
       }
       if (rpcids === "hNvQHb") {
         const body = await req.text();
@@ -609,6 +616,25 @@ try {
   assert.equal(discResp.result.skippedAccounts[1].email, "free@example.com");
   assert.match(discResp.result.skippedAccounts[1].reason, /Free plan excluded/i);
   assert.equal(discResp.result.accounts.length, 2);
+
+  // A draft can have a different account from the current default.
+  const rename = async (sessionId: string, title: string) => {
+    await adapter.handleMessage({ id: 799, method: "session/set_title", params: { sessionId, title } });
+    return emitted.pop();
+  };
+  const before = emitted.length;
+  assert.ok((await rename(sid, "  "))?.error);
+  assert.ok((await rename("c_unknown", "Wrong account"))?.error);
+  assert.equal(renames.length, 0);
+  assert.ok((await rename(sid, "Rejected"))?.error);
+  assert.equal(emitted.length, before);
+  assert.deepEqual((await rename(sid, "  Better title  "))?.result, { title: "Better title" });
+  assert.deepEqual(renames[1], {
+    slot: 0, payload: [null, [["title"]], ["c_ps00000000000001", "Better title"]],
+  });
+  assert.deepEqual(emitted.pop()?.params, {
+    sessionId: sid, update: { sessionUpdate: "session_info_update", title: "Better title" },
+  });
 
   // Dictation follows the chosen draft account or the loaded session, never the default.
   const speech = async (method: string, params: Record<string, unknown> = {}) => {

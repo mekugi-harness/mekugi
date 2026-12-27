@@ -906,6 +906,7 @@ export class GeminiAcpAdapter {
               sessionCapabilities: {
                 list: {},
                 close: {},
+                setTitle: {},
               },
               promptCapabilities: { image: true, audio: true, embeddedContext: true },
             },
@@ -1356,6 +1357,31 @@ export class GeminiAcpAdapter {
           this.reply(msg.id, {
             configOptions: this.buildConfigOptions(account, session.modelMode),
           });
+          return;
+        }
+        case "session/set_title": {
+          const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+          const title = typeof params.title === "string" ? params.title.trim() : "";
+          if (!sessionId || !title) {
+            this.replyError(msg.id, -32602, "Session ID and title are required.");
+            return;
+          }
+          const session = this.sessions.get(sessionId);
+          const draft = await this.draftMapStore.resolveEntry(sessionId);
+          const cid = session?.remoteCid ?? draft?.cid ?? sessionId;
+          if (!cid.startsWith("c_")) {
+            this.replyError(msg.id, -32004, "Wait for Gemini to save the conversation before renaming it.");
+            return;
+          }
+          const owner = session?.accountId ?? draft?.accountId ?? this.cidToAccount.get(cid);
+          const account = owner && this.accounts.get(owner);
+          if (!account) {
+            this.replyError(msg.id, -32004, "Open the conversation with its Gemini account first.");
+            return;
+          }
+          const saved = await account.client.renameConversation(cid, title);
+          this.notifyUpdate(sessionId, { sessionUpdate: "session_info_update", title: saved });
+          this.reply(msg.id, { title: saved });
           return;
         }
         case "session/close": {

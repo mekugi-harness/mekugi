@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import Keyboard from "@lucide/svelte/icons/keyboard";
   import Palette from "@lucide/svelte/icons/palette";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Monitor from "@lucide/svelte/icons/monitor";
@@ -9,6 +10,7 @@
   const sections = [
     { name: "Appearance", icon: Palette, group: "Preferences" },
     { name: "Conversation", icon: MessageSquare, group: null },
+    { name: "Shortcuts", icon: Keyboard, group: null },
     { name: "Machines", icon: Monitor, group: "Connections" },
     { name: "Agents", icon: Sparkles, group: null },
   ] as const;
@@ -23,6 +25,8 @@
   import DisplaySettings from "./DisplaySettings.svelte";
   import { appearance } from "./theme.svelte";
   import { preferences } from "./preferences.svelte";
+  import { actions, shortcuts, type Action } from "./shortcuts.svelte";
+  import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import * as Dialog from "./ui/dialog";
   import Icon from "./ui/Icon.svelte";
@@ -89,11 +93,23 @@
     )?.focus();
   }
 
-  // The mounted conversation's global view shortcuts must not act through this dialog.
+  let recording = $state<Action>();
+  let conflict = $state<string>();
+
+  function stopRecording() {
+    recording = undefined;
+    conflict = undefined;
+  }
+
   function guardShortcuts(event: KeyboardEvent) {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-    const key = event.key.toLowerCase();
-    if (event.shiftKey ? key === "h" || key === "d" : key === "." || key === "k" || key === "\\") {
+    if (recording && event.key !== "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") return stopRecording();
+      if (event.repeat || ["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+      conflict = shortcuts.assign(recording, event);
+      if (!conflict) stopRecording();
+    } else if (shortcuts.match(event)) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -191,7 +207,30 @@
             <div
               class="mx-auto grid max-w-[38.75rem] grid-cols-1 gap-5 px-4 py-[1.35rem] max-md:gap-4 max-md:py-4"
             >
-              {#if page === "Machines"}
+              {#if page === "Shortcuts"}
+                <div class="grid gap-2">
+                  {#each actions as action}
+                    <div class="flex items-center justify-between gap-2">
+                      <span>{action}</span>
+                      <Button
+                        label={"Change shortcut for " + action}
+                        aria-pressed={recording === action}
+                        onclick={() => {
+                          if (recording === action) stopRecording();
+                          else recording = action;
+                        }}
+                        onblur={stopRecording}
+                      >
+                        {recording === action ? "Press keys…" : shortcuts.label(action)}
+                      </Button>
+                    </div>
+                  {/each}
+                  {#if conflict || shortcuts.error}<Alert>{conflict || shortcuts.error}</Alert>{/if}
+                  <Button variant="quiet" class="justify-self-end" onclick={() => shortcuts.reset()}
+                    >Reset shortcuts</Button
+                  >
+                </div>
+              {:else if page === "Machines"}
                 <MachineSettings focus={recovery} {onclose} />
               {:else if page === "Agents"}
                 <AgentSettings />

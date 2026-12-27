@@ -16,7 +16,7 @@
   import Alert from "./ui/Alert.svelte";
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
-  import Dialog from "./ui/Dialog.svelte";
+  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import Dot from "./ui/Dot.svelte";
   import * as DropdownMenu from "./ui/dropdown-menu";
   import Icon from "./ui/Icon.svelte";
@@ -40,28 +40,7 @@
   let query = $state("");
   let filter = $state<"all" | "attention" | "working">("all");
   let actionError = $state<string>();
-  let pendingDelete = $state<{
-    owner: Machine;
-    thread: Listed;
-    acp?: AcpListedRow;
-    pending?: boolean;
-    error?: string;
-  }>();
-
-  async function confirmDelete() {
-    if (!pendingDelete || pendingDelete.pending) return;
-    const target = pendingDelete;
-    pendingDelete = { ...target, pending: true, error: undefined };
-    const error = target.acp
-      ? await acp
-          .forMachine(target.owner.id)
-          ?.closeSession(target.acp.agentId, target.acp.sessionId)
-      : await hub.deleteThread(target.owner, target.thread.id);
-    if (pendingDelete?.owner === target.owner && pendingDelete?.thread.id === target.thread.id) {
-      if (error) pendingDelete = { ...target, pending: false, error };
-      else pendingDelete = undefined;
-    }
-  }
+  let pendingDelete = $state<DeleteTarget>();
   const label = $derived(machine?.label ?? "All machines");
   const targets = $derived(machine ? [machine] : hub.machines);
   const refreshing = $derived(targets.some((target) => target.refreshing));
@@ -408,7 +387,7 @@
             : owner.connection === "open"
               ? hub.threadLink(row)
               : undefined}
-          {@const canArchive = !acpRow && !!href}
+          {@const canArchive = !!href}
           {@const canDelete = (!acpRow || acpRow.canClose) && !!href}
           <li class="group flex items-center gap-1 rounded-card has-[a[href]]:hover:bg-raised">
             <a
@@ -532,7 +511,11 @@
                       class="gap-2"
                       onSelect={() => {
                         actionError = undefined;
-                        void hub.archiveThread(owner, thread.id).then((error) => {
+                        void (
+                          acpRow
+                            ? hub.archiveAcpThread(owner.id, stateId)
+                            : hub.archiveThread(owner, thread.id)
+                        ).then((error) => {
                           if (error) actionError = error;
                         });
                       }}
@@ -547,7 +530,12 @@
                       class="gap-2 text-negative data-[highlighted]:text-negative"
                       onSelect={() => {
                         actionError = undefined;
-                        pendingDelete = { owner, thread, acp: acpRow };
+                        pendingDelete = {
+                          owner,
+                          threadId: acpRow?.sessionId ?? thread.id,
+                          agentId: acpRow?.agentId,
+                          title: threadName(thread),
+                        };
                       }}
                     >
                       <Trash2 size="0.875rem" strokeWidth={1.65} aria-hidden="true" />
@@ -591,32 +579,5 @@
 </main>
 
 {#if pendingDelete}
-  <Dialog
-    title="Delete this thread?"
-    onclose={() => {
-      if (!pendingDelete?.pending) pendingDelete = undefined;
-    }}
-  >
-    <p class="mb-2 font-medium wrap-anywhere">{threadName(pendingDelete.thread)}</p>
-    <p>
-      This permanently deletes this thread and any spawned child threads or subagents. This cannot
-      be undone.
-    </p>
-    {#if pendingDelete.error}
-      <Alert class="mt-3">{pendingDelete.error}</Alert>
-    {/if}
-    <div class="mt-4 flex justify-end gap-2">
-      <Button
-        variant="quiet"
-        data-initial-focus
-        disabled={pendingDelete.pending}
-        onclick={() => (pendingDelete = undefined)}
-      >
-        Cancel
-      </Button>
-      <Button variant="danger" disabled={pendingDelete.pending} onclick={confirmDelete}>
-        {pendingDelete.pending ? "Deleting…" : "Delete"}
-      </Button>
-    </div>
-  </Dialog>
+  <DeleteThread target={pendingDelete} onclose={() => (pendingDelete = undefined)} />
 {/if}

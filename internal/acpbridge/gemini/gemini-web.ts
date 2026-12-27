@@ -1178,6 +1178,22 @@ export class GeminiWebClient implements Provider {
     return parseUsageLimitsPayload(raw);
   }
 
+  async renameConversation(cid: string, title: string): Promise<string> {
+    const bootstrap = this.bootstrap ?? (await this.init());
+    // UpdateConversation: mask only the title, leaving pin and visibility untouched.
+    const payload = await this.batchExecute(
+      bootstrap,
+      "MUAZcd",
+      JSON.stringify([null, [["title"]], [cid, title]]),
+      bootstrap.language,
+    );
+    const updated = payload[1];
+    if (!Array.isArray(updated) || updated[0] !== cid || typeof updated[1] !== "string" || !updated[1].trim()) {
+      throw new Error("Gemini did not confirm the conversation name.");
+    }
+    return updated[1];
+  }
+
   async deleteConversation(cid: string): Promise<void> {
     const clean = cid.trim();
     if (!clean) throw new Error("Conversation ID is required.");

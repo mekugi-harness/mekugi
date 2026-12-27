@@ -4,7 +4,6 @@ import worklet from "./pcm-worklet.js?url&no-inline";
 
 export type Phase = "connecting" | "recording" | "editing" | "finishing";
 
-export const dictationShortcut = "Control+Shift+Space";
 export const waveformBars = 160;
 const disconnected = "Dictation disconnected. Try again.";
 const unavailable = "Could not record. Check microphone access and try again.";

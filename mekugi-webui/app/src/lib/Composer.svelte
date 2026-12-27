@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { acpQueuedFiles, prepareAcpDraft } from "./acp-attachments";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
@@ -19,7 +20,7 @@
   } from "./attachments";
   import ComposerPresets from "./ComposerPresets.svelte";
   import Mic from "@lucide/svelte/icons/mic";
-  import { Dictation, dictationShortcut, type VoiceControls } from "./dictation.svelte";
+  import { Dictation, type VoiceControls } from "./dictation.svelte";
   import ComposerError from "./ComposerError.svelte";
   import DraftField from "./DraftField.svelte";
   import { hub, type Machine } from "./hub.svelte";
@@ -970,8 +971,8 @@
               shape="round"
               size="lg"
               label="Dictate"
-              title="Dictate ({dictationShortcut})"
-              aria-keyshortcuts={dictationShortcut}
+              title="Dictate ({shortcuts.bindings.Dictate})"
+              aria-keyshortcuts={shortcuts.bindings.Dictate}
               tooltip
               onclick={() => speech.start()}
             >
@@ -1059,9 +1060,11 @@
   <Dialog title="Archive thread?" onclose={() => (archiveTarget = undefined)}>
     <p class="mb-2 font-medium wrap-anywhere">{machine.label}</p>
     <p>
-      {stoppable
-        ? "This will stop the current turn and archive the thread."
-        : "This will archive the current thread."}
+      {acpStream
+        ? "This hides the thread from the list without stopping active work."
+        : stoppable
+          ? "This will stop the current turn and archive the thread."
+          : "This will archive the current thread."}
     </p>
     {#if archiveTarget.error}<Alert class="mt-2">{archiveTarget.error}</Alert>{/if}
     <div class="mt-4 flex justify-end gap-2">

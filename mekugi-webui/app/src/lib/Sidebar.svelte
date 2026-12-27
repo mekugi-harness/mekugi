@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import GitBranch from "@lucide/svelte/icons/git-branch";
@@ -20,7 +21,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
 
   import Button from "./ui/Button.svelte";
-  import Dialog from "./ui/Dialog.svelte";
+  import DeleteThread, { type DeleteTarget } from "./DeleteThread.svelte";
   import * as DropdownMenu from "./ui/dropdown-menu";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -178,27 +179,7 @@
   );
   const expandedWorkspaces = new SvelteSet<string>();
   let actionError = $state<string>();
-  let pendingDelete = $state<{
-    owner: Machine;
-    thread: Listed;
-    acp?: AcpListedRow;
-    pending?: boolean;
-    error?: string;
-  }>();
-  async function confirmDelete() {
-    if (!pendingDelete || pendingDelete.pending) return;
-    const target = pendingDelete;
-    pendingDelete = { ...target, pending: true, error: undefined };
-    const error = target.acp
-      ? await acp
-          .forMachine(target.owner.id)
-          ?.closeSession(target.acp.agentId, target.acp.sessionId)
-      : await hub.deleteThread(target.owner, target.thread.id);
-    if (pendingDelete?.owner === target.owner && pendingDelete?.thread.id === target.thread.id) {
-      if (error) pendingDelete = { ...target, pending: false, error };
-      else pendingDelete = undefined;
-    }
-  }
+  let pendingDelete = $state<DeleteTarget>();
   function toggleWorkspace(path: string) {
     if (expandedWorkspaces.has(path)) {
       expandedWorkspaces.delete(path);
@@ -213,8 +194,6 @@
     "navigation-row min-h-8 text-body text-muted hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink aria-pressed:font-semibold aria-pressed:text-ink";
   const heading = "px-2.5 text-small text-muted";
   const section = "text-small text-muted";
-  const shortcut =
-    typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 </script>
 
 <nav
@@ -282,7 +261,7 @@
           variant="quiet"
           icon="search"
           label="Quick switcher"
-          title="Search ({shortcut}K)"
+          title={"Search (" + shortcuts.label("Search") + ")"}
           tooltip
           onclick={(event) => onswitcher(event.currentTarget)}
         />
@@ -290,7 +269,7 @@
           variant="quiet"
           icon="sidebar"
           label="Hide sidebar"
-          title="Hide sidebar ({shortcut}\)"
+          title={"Hide sidebar (" + shortcuts.label("Sidebar") + ")"}
           tooltip
           onclick={onhide}
         />
@@ -382,22 +361,22 @@
                   onnavigate();
                 }}
                 onpin={() => void hub.togglePin(owner.id, stateId, acpRow?.pinned)}
-                onarchive={acpRow
-                  ? () => {
-                      actionError = undefined;
-                      void hub.archiveAcpThread(owner.id, stateId, true);
-                    }
-                  : () => {
-                      actionError = undefined;
-                      void hub.archiveThread(owner, thread.id).then((error) => {
-                        if (error) actionError = error;
-                      });
-                    }}
+                onarchive={async () => {
+                  actionError = undefined;
+                  actionError = acpRow
+                    ? await hub.archiveAcpThread(owner.id, stateId)
+                    : await hub.archiveThread(owner, thread.id);
+                }}
                 ondelete={acpRow && !acpRow.canClose
                   ? undefined
                   : () => {
                       actionError = undefined;
-                      pendingDelete = { owner, thread, acp: acpRow };
+                      pendingDelete = {
+                        owner,
+                        threadId: acpRow?.sessionId ?? thread.id,
+                        agentId: acpRow?.agentId,
+                        title: threadName(thread),
+                      };
                     }}
                 machine={hub.ambiguous(owner) ? owner.label + " · " + owner.endpoint : owner.label}
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
@@ -569,32 +548,7 @@
 </nav>
 
 {#if pendingDelete}
-  <Dialog
-    title="Delete this thread?"
-    onclose={() => {
-      if (!pendingDelete?.pending) pendingDelete = undefined;
-    }}
-  >
-    <p class="mb-2 font-medium wrap-anywhere">{threadName(pendingDelete.thread)}</p>
-    <p>
-      This permanently deletes this thread and any spawned child threads or subagents. This cannot
-      be undone.
-    </p>
-    {#if pendingDelete.error}
-      <p role="alert" class="mt-2 text-small text-negative">{pendingDelete.error}</p>
-    {/if}
-    <div class="mt-4 flex justify-end gap-2">
-      <Button
-        variant="quiet"
-        data-initial-focus
-        disabled={pendingDelete.pending}
-        onclick={() => (pendingDelete = undefined)}>Cancel</Button
-      >
-      <Button variant="danger" disabled={pendingDelete.pending} onclick={confirmDelete}
-        >{pendingDelete.pending ? "Deleting…" : "Delete"}</Button
-      >
-    </div>
-  </Dialog>
+  <DeleteThread target={pendingDelete} onclose={() => (pendingDelete = undefined)} />
 {/if}
 
 <style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { onDestroy, untrack } from "svelte";
   import AgyMark from "./AgyMark.svelte";
   import { acp, selectBestGeminiAccount, type AcpGeminiAccountInfo } from "./acp.svelte";
@@ -18,7 +19,7 @@
   import CompletionMenu from "./CompletionMenu.svelte";
   import CodeXml from "@lucide/svelte/icons/code-xml";
   import Mic from "@lucide/svelte/icons/mic";
-  import { Dictation, dictationShortcut } from "./dictation.svelte";
+  import { Dictation } from "./dictation.svelte";
   import ComposerError from "./ComposerError.svelte";
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
@@ -1077,8 +1078,8 @@
               shape="round"
               size="lg"
               label="Dictate"
-              title="Dictate ({dictationShortcut})"
-              aria-keyshortcuts={dictationShortcut}
+              title="Dictate ({shortcuts.bindings.Dictate})"
+              aria-keyshortcuts={shortcuts.bindings.Dictate}
               tooltip
               onclick={() => speech.start()}
             >

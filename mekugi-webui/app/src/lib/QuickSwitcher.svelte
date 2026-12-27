@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { tick } from "svelte";
   import AgyMark from "./AgyMark.svelte";
   import { acp } from "./acp.svelte";
@@ -47,6 +48,13 @@
     run: () => void;
   };
 
+  const acpRows = $derived(
+    new Map(
+      hub.machines
+        .filter((machine) => acp.isOpen(machine.id))
+        .map((machine) => [machine.id, acp.listedRows([machine])]),
+    ),
+  );
   const items = $derived.by((): Entry[] => {
     const q = query.trim().toLowerCase();
     const machines: Entry[] = [];
@@ -101,9 +109,9 @@
           },
         });
       }
-      if (acp.isOpen(machine.id)) {
-        for (const row of acp.forMachine(machine.id)?.rows ?? []) {
-          if (hub.isArchived(machine.id, row.stateId)) continue;
+      const rows = acpRows.get(machine.id);
+      if (rows) {
+        for (const row of rows) {
           const s = row.thread;
           const title = threadName(s);
           const workspace = s.workspace ? basename(s.workspace) : undefined;
@@ -378,7 +386,9 @@
         >
         <span class="inline-flex items-center gap-1"><kbd class={kbd}>↵</kbd> open</span>
       </span>
-      <span class="inline-flex items-center gap-1"><kbd class={kbd}>⌘K</kbd> switcher</span>
+      <span class="inline-flex items-center gap-1"
+        ><kbd class={kbd}>{shortcuts.label("Search")}</kbd> switcher</span
+      >
     </div>
   </div>
 </div>

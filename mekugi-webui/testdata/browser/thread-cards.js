@@ -7,6 +7,7 @@ async (page) => {
   const threads = ["First", "Second", "Third", "Fourth"].map((name, index) => ({
     id: name, name, cwd: "/projects/demo", status: { type: "idle" }, updatedAt: 500 - index,
   }));
+  threads.push({ ...threads[0],id:"Shortcut",name:"Shortcut",updatedAt:490 });
   const actions = [];
   const open = async (tab) => {
     tab.setDefaultTimeout(4000);
@@ -149,11 +150,49 @@ async (page) => {
   await dialog.getByRole("alert").waitFor();
   await confirm.click();
   await card(page, "Third").waitFor({ state: "detached" });
+  await second.getByRole("link").click();
+  await page.locator("#composer-text").waitFor();
+  const current = page.url();
+  await page.getByRole("button", {name:"Session details", exact:true}).click();
+  const details = page.getByRole("dialog", {name:"Session details"});
+  await details.getByRole("button", {name:"Delete", exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await details.waitFor({state:"hidden"});
+  const archive = page.getByRole("dialog", { name: "Archive thread?" });
+  await page.keyboard.press("Control+Shift+e");
+  await archive.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Shortcuts", exact: true }).click();
+  const change = page.getByRole("button", { name: "Change shortcut for Archive thread" });
+  await change.click();
+  await page.keyboard.press("Control+k");
+  await page.getByText("Already assigned to Search.").waitFor();
+  await page.keyboard.press("Control+Shift+j");
+  await change.filter({ hasText: "Ctrl+Shift+J" }).waitFor();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.reload();
+  await page.locator("#composer-text").waitFor();
+  await page.keyboard.press("Control+Shift+e");
+  if (await archive.count()) throw Error("Old shortcut still active");
+  await page.keyboard.press("Control+Shift+j");
+  await archive.getByRole("button", { name: "Cancel" }).click();
   await action("Second", "Archive");
   await second.waitFor({ state: "detached" });
+  await page.locator("#composer-text").waitFor();
+  await card(page, "First").waitFor();
+  if (page.url() !== current) throw Error("Archive changed the active transcript");
   if (JSON.stringify(actions) !== JSON.stringify([
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
   ])) throw Error("Wrong thread actions: " + JSON.stringify(actions));
+
+  const shortcut = card(page, "Shortcut");
+  await shortcut.getByRole("link").click();
+  await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
+  await page.keyboard.press("Control+Shift+j");
+  await archive.getByRole("button", { name:"Archive", exact:true }).click();
+  await shortcut.waitFor({state:"detached"});
+  await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
+  await card(page, "First").waitFor();
 
   // Switch to the All threads workbench, filter by project in the sidebar, and verify thread actions.
   await page.getByRole("button", { name: "Threads on Demo", exact: true }).click();
@@ -171,6 +210,6 @@ async (page) => {
   await page.getByRole("button", { name: "Thread actions for First", exact: true }).waitFor({ state: "detached" });
   if (JSON.stringify(actions) !== JSON.stringify([
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
-    ["thread/archive", "Fourth"], ["thread/delete", "First"],
+    ["thread/archive", "Shortcut"], ["thread/archive", "Fourth"], ["thread/delete", "First"],
   ])) throw Error("Wrong workbench thread actions: " + JSON.stringify(actions));
 }

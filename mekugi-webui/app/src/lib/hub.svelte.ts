@@ -1056,7 +1056,16 @@ class Hub {
           if (saved) {
             if (!entry.pending) this.#setThreadState(saved);
             this.#threadChannel?.postMessage(saved);
-          } else if (!next.delete && next.patch.pinned !== undefined) {
+          } else if (!next.delete) {
+            const { archived, pinned } = next.patch;
+            if (archived !== undefined && this.isArchived(machineId, threadId) === archived)
+              this.#setThreadState({
+                machineId,
+                threadId,
+                ...this.threadState(machineId, threadId),
+                archived: !archived,
+              });
+            if (pinned === undefined) continue;
             const state = this.threadState(machineId, threadId);
             if (!!state?.pinned === next.patch.pinned)
               this.#setThreadState({ machineId, threadId, ...state, pinned: !next.patch.pinned });
@@ -1107,7 +1116,7 @@ class Hub {
       return (await response.json()) as ThreadCardState;
     } catch {
       this.threadStorageError =
-        "Some pins or read changes could not be saved. Reload to check saved state.";
+        "Some thread changes could not be saved. Reload to check saved state.";
     }
   }
 
@@ -1143,28 +1152,15 @@ class Hub {
     return !!this.threadState(machineId, threadId)?.archived;
   }
 
-  async archiveAcpThread(machineId: string, threadId: string, archived = true): Promise<void> {
+  async archiveAcpThread(machineId: string, threadId: string): Promise<string | undefined> {
     const current = this.threadState(machineId, threadId);
-    const next: ThreadCardState = {
-      machineId,
-      threadId,
-      ...current,
-      archived,
-    };
-    this.#setThreadState(next);
-    if (
-      archived &&
-      view.machine === machineId &&
-      view.acpAgent &&
-      view.acpSession &&
-      `acp:${view.acpAgent}:${view.acpSession}` === threadId
-    ) {
-      select(machineId);
-    }
+    if (current?.archived) return;
+    this.#setThreadState({ machineId, threadId, ...current, archived: true });
     await this.#enqueueThreadWrite(machineId, threadId, {
       delete: false,
-      patch: { archived },
+      patch: { archived: true },
     });
+    if (!this.isArchived(machineId, threadId)) return "The thread could not be archived.";
   }
 
   isUnread(machineId: string, thread: Listed): boolean {
@@ -1309,7 +1305,7 @@ class Hub {
     try {
       await owner.request(method, { threadId });
       owner.removeListing(threadId);
-      if (view.machine === owner.id && view.session === threadId) {
+      if (method === "thread/delete" && view.machine === owner.id && view.session === threadId) {
         compose(owner.id, this.allMachines || undefined, undefined, false);
       }
       return undefined;

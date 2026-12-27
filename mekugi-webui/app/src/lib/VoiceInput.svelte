@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { shortcuts } from "./shortcuts.svelte";
   import { onMount } from "svelte";
   import Loader from "@lucide/svelte/icons/loader-circle";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
-  import { dictationShortcut, waveformBars, type VoiceControls } from "./dictation.svelte";
+  import { waveformBars, type VoiceControls } from "./dictation.svelte";
   import Button from "./ui/Button.svelte";
   import { composerText } from "./ui/styles";
 
@@ -121,8 +122,8 @@
       variant="danger"
       icon={recording ? "stop" : undefined}
       label="Stop dictation"
-      title={recording ? `Stop and edit (${dictationShortcut})` : status}
-      aria-keyshortcuts={recording ? dictationShortcut : undefined}
+      title={recording ? `Stop and edit (${shortcuts.bindings.Dictate})` : status}
+      aria-keyshortcuts={recording ? shortcuts.bindings.Dictate : undefined}
       tooltip
       disabled={!recording}
       onclick={() => speech.stop()}

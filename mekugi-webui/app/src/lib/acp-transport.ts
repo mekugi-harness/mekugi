@@ -20,6 +20,7 @@ export interface AcpSessionCapabilities {
   resume?: unknown;
   fork?: unknown;
   close?: unknown;
+  setTitle?: unknown;
 }
 
 export interface AcpAgentCapabilities {
