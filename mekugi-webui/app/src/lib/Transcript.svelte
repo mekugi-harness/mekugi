@@ -887,7 +887,7 @@
     <div
       bind:this={scroller}
       {onscroll}
-      class="@container h-full overflow-y-auto overscroll-contain"
+      class="@container h-full overflow-x-hidden overflow-y-auto overscroll-contain"
     >
       <div
         bind:this={contentEl}

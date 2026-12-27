@@ -447,17 +447,16 @@
                           {item.raw}
                         </button>
                       {:else}
-                        <span class="shrink-0 whitespace-nowrap">{item.raw}</span>
+                        <span class="wrap-anywhere">{item.raw}</span>
                       {/if}
                     {/each}
                   </span>
                 {/if}
               {/if}
             {:else}
-              <span class="flex min-w-0 font-mono text-code">
+              <span class="flex min-w-0 flex-wrap font-mono text-code">
                 <Path path={read.path} />{#if read.ranges?.length}
-                  <span class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span
-                  >
+                  <span class="wrap-anywhere text-muted">:{read.ranges.join(",")}</span>
                 {/if}
               </span>
             {/if}
@@ -523,7 +522,7 @@
           {/if}
         </span>
       {:else if value.path}
-        <div class="flex min-w-0 items-baseline gap-2">
+        <div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span class="min-w-0 font-mono text-code">
             {#if scriptOpen && value.foldSource}
               <bdi class="wrap-anywhere" style="direction: ltr">{value.path}</bdi>
@@ -532,7 +531,7 @@
             {/if}
           </span>
           {#if value.label}
-            <span class="shrink-0 whitespace-nowrap text-muted">{@html label}</span>
+            <span class="wrap-anywhere text-muted">{@html label}</span>
           {/if}
         </div>
       {:else if headline !== undefined}

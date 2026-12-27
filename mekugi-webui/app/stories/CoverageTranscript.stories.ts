@@ -118,6 +118,43 @@ export const PublicReasoning: Story = {
     await expect(canvas.getByText(/Check how the thread list/)).toBeVisible();
   },
 };
+export const LongToolRows: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        ...command,
+        outcome: undefined,
+        values: [
+          {
+            kind: "op",
+            verb: "Read",
+            reads: [
+              {
+                path: "src/session.ts",
+                ranges: Array.from({ length: 28 }, (_, i) => `${10 * i + 1}-${10 * i + 4}`),
+              },
+            ],
+          },
+          {
+            kind: "op",
+            verb: "Search",
+            path: "src",
+            label: "session." + "previousSnapshot.".repeat(12) + "connection",
+          },
+        ],
+      },
+      reply,
+    ],
+  },
+  async play({ canvas, canvasElement }) {
+    await expect(canvas.getByText(/271-274/)).toBeVisible();
+    await expect(canvas.getByText(/previousSnapshot/)).toBeVisible();
+    const viewport = canvasElement.querySelector<HTMLElement>(".overflow-y-auto")!;
+    await expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+  },
+};
+
 export const PendingCompoundCommand: Story = {
   beforeEach() {
     const previous = preferences.eventLabels;
