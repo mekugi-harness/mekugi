@@ -32,11 +32,15 @@ Cargo uses [cargo-cas-restore](https://github.com/yusing/cargo-cas-restore)
 by default. The dev profile disables incremental compilation. Set
 `CARGO_INCREMENTAL=1` to opt back in without losing cache reuse.
 
-The optional volume at `/home/agent/.cache/rust/cas` preserves artifacts
-across restarts. With sandbox lifecycle hooks enabled, the agent runs
-garbage collection in the background at startup and hourly thereafter.
-The default retention target is 40 GiB, not a hard quota. Plain
-`docker run` does not run kit hooks.
+Runtimes that provision the optional volume at
+`/home/agent/.cache/rust/cas` persist artifacts there. Docker Cloud
+does not provision it automatically. Use the sandbox disk instead of
+mounting a small cloud volume, and reuse the sandbox to keep artifacts.
+
+With sandbox lifecycle hooks enabled, the agent runs garbage collection
+in the background at startup and hourly thereafter. The retention target
+is 4 GiB (`CARGO_CAS_MAX_SIZE=4G`), not a hard quota. Plain `docker run`
+does not run kit hooks.
 Run `cargo-cas-restore stats --detail` to inspect reuse or
 `cargo-cas-restore gc` to trim the cache. Set `CARGO_CAS_DISABLE=1` for
 a build without restoration or publication.
@@ -101,7 +105,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.2.0 \
+  --tag docker.io/yusing/mekugi-dev:1.2.1 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -119,7 +123,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.99.1 \
-  --tag docker.io/yusing/mekugi-dev:1.2.0 \
+  --tag docker.io/yusing/mekugi-dev:1.2.1 \
   --push
 ```
 

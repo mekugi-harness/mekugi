@@ -211,6 +211,7 @@ RUN cargo install --locked --git https://github.com/yusing/cargo-cas-restore \
 
 ENV RUSTC_WRAPPER=/home/agent/.cargo/bin/cargo-cas-restore \
     CARGO_CAS_ALLOW_INCREMENTAL=1 \
+    CARGO_CAS_MAX_SIZE=4G \
     CARGO_CAS_DIR=/home/agent/.cache/rust/cas
 
 # Match the dev profile default without overriding custom profiles.
