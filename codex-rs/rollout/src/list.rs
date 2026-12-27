@@ -405,52 +405,17 @@ pub async fn get_threads_in_root(
         include_attached_threads: config.include_attached_threads,
     });
 
-    let result = match config.layout {
-        ThreadListLayout::NestedByDate => {
-            traverse_directories_for_paths(root.clone(), page_size, anchor, sort_key, filters)
-                .await?
-        }
-        ThreadListLayout::Flat => {
-            traverse_flat_paths(root.clone(), page_size, anchor, sort_key, filters).await?
-        }
-    };
-    Ok(result)
-}
-
-/// Load thread file paths from disk using directory traversal.
-///
-/// Directory layout: `~/.codex/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDThh-mm-ss-<uuid>.jsonl`
-/// Returned newest (based on sort key) first.
-async fn traverse_directories_for_paths(
-    root: PathBuf,
-    page_size: usize,
-    anchor: Option<Cursor>,
-    sort_key: ThreadSortKey,
-    filters: Arc<SummaryFilters>,
-) -> io::Result<ThreadsPage> {
     match sort_key {
-        ThreadSortKey::CreatedAt => {
-            traverse_directories_for_paths_created(root, page_size, anchor, filters).await
-        }
+        ThreadSortKey::CreatedAt => match config.layout {
+            ThreadListLayout::NestedByDate => {
+                traverse_directories_for_paths_created(root, page_size, anchor, filters).await
+            }
+            ThreadListLayout::Flat => {
+                traverse_flat_paths_created(root, page_size, anchor, filters).await
+            }
+        },
         ThreadSortKey::UpdatedAt | ThreadSortKey::RecencyAt => {
-            traverse_directories_for_paths_updated(root, page_size, anchor, filters).await
-        }
-    }
-}
-
-async fn traverse_flat_paths(
-    root: PathBuf,
-    page_size: usize,
-    anchor: Option<Cursor>,
-    sort_key: ThreadSortKey,
-    filters: Arc<SummaryFilters>,
-) -> io::Result<ThreadsPage> {
-    match sort_key {
-        ThreadSortKey::CreatedAt => {
-            traverse_flat_paths_created(root, page_size, anchor, filters).await
-        }
-        ThreadSortKey::UpdatedAt | ThreadSortKey::RecencyAt => {
-            traverse_flat_paths_updated(root, page_size, anchor, filters).await
+            traverse_paths_updated(&root, config.layout, page_size, anchor, filters).await
         }
     }
 }
@@ -508,8 +473,9 @@ async fn traverse_directories_for_paths_created(
 ///
 /// NOTE: This can be optimized in the future if we store additional state on disk
 /// to cache updated_at timestamps.
-async fn traverse_directories_for_paths_updated(
-    root: PathBuf,
+async fn traverse_paths_updated(
+    root: &Path,
+    layout: ThreadListLayout,
     page_size: usize,
     anchor: Option<Cursor>,
     filters: Arc<SummaryFilters>,
@@ -519,7 +485,16 @@ async fn traverse_directories_for_paths_updated(
     let mut anchor_state = AnchorState::new(anchor);
     let mut more_matches_available = false;
 
-    let mut candidates = collect_files_by_updated_at(&root, &mut scanned_files).await?;
+    let (mut candidates, preview_filter) = match layout {
+        ThreadListLayout::NestedByDate => (
+            collect_files_by_updated_at(root, &mut scanned_files).await?,
+            PreviewFilter::RequirePreview,
+        ),
+        ThreadListLayout::Flat => (
+            collect_flat_files_by_updated_at(root, &mut scanned_files).await?,
+            PreviewFilter::IncludeEmpty,
+        ),
+    };
     candidates.sort_by_key(|candidate| {
         let ts = candidate.updated_at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
         (Reverse(ts), Reverse(candidate.id))
@@ -540,7 +515,7 @@ async fn traverse_directories_for_paths_updated(
             candidate.path,
             Arc::clone(&filters),
             updated_at_fallback,
-            PreviewFilter::RequirePreview,
+            preview_filter,
         )
         .await
         {
@@ -624,66 +599,6 @@ async fn traverse_flat_paths_created(
     })
 }
 
-async fn traverse_flat_paths_updated(
-    root: PathBuf,
-    page_size: usize,
-    anchor: Option<Cursor>,
-    filters: Arc<SummaryFilters>,
-) -> io::Result<ThreadsPage> {
-    let mut items: Vec<ThreadItem> = Vec::with_capacity(page_size);
-    let mut scanned_files = 0usize;
-    let mut anchor_state = AnchorState::new(anchor);
-    let mut more_matches_available = false;
-
-    let mut candidates = collect_flat_files_by_updated_at(&root, &mut scanned_files).await?;
-    candidates.sort_by_key(|candidate| {
-        let ts = candidate.updated_at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
-        (Reverse(ts), Reverse(candidate.id))
-    });
-
-    for candidate in candidates.into_iter() {
-        let ts = candidate.updated_at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
-        if anchor_state.should_skip(ts, candidate.id) {
-            continue;
-        }
-        if items.len() == page_size {
-            more_matches_available = true;
-            break;
-        }
-
-        let updated_at_fallback = format_rfc3339(ts);
-        if let Some(item) = build_thread_item(
-            candidate.path,
-            Arc::clone(&filters),
-            updated_at_fallback,
-            PreviewFilter::IncludeEmpty,
-        )
-        .await
-        {
-            items.push(item);
-        }
-    }
-
-    let reached_scan_cap = scanned_files >= MAX_SCAN_FILES;
-    if reached_scan_cap && !items.is_empty() {
-        more_matches_available = true;
-    }
-
-    let next = if more_matches_available {
-        items
-            .last()
-            .and_then(|item| item.filesystem_cursor(ThreadSortKey::UpdatedAt))
-    } else {
-        None
-    };
-    Ok(ThreadsPage {
-        items,
-        next_cursor: next,
-        num_scanned_files: scanned_files,
-        reached_scan_cap,
-    })
-}
-
 /// Pagination cursor token format: an RFC3339 timestamp with an optional thread ID tie-breaker.
 pub fn parse_cursor(token: &str) -> Option<Cursor> {
     let (timestamp, id) = match token.rsplit_once('|') {
@@ -739,6 +654,7 @@ impl ThreadItem {
     }
 }
 
+#[derive(Clone, Copy)]
 enum PreviewFilter {
     RequirePreview,
     IncludeEmpty,

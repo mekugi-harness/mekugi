@@ -27,9 +27,12 @@ use crate::RolloutLine;
 use crate::find_rollout_path_by_rollout_id;
 use crate::find_thread_path_by_id_str;
 use crate::list::ThreadItem;
+use crate::list::ThreadListConfig;
+use crate::list::ThreadListLayout;
 use crate::list::ThreadSortKey;
 use crate::list::ThreadsPage;
 use crate::list::get_threads;
+use crate::list::get_threads_in_root;
 use crate::list::parse_cursor;
 use crate::list::read_head_for_summary;
 use crate::rollout_date_parts;
@@ -39,14 +42,11 @@ use codex_protocol::ThreadId;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::SessionMeta;
-use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadGoal;
 use codex_protocol::protocol::ThreadGoalStatus;
 use codex_protocol::protocol::ThreadGoalUpdatedEvent;
-use codex_protocol::protocol::UserMessageEvent;
 
 const NO_SOURCE_FILTER: &[SessionSource] = &[];
 const TEST_PROVIDER: &str = "test-provider";
@@ -1559,173 +1559,94 @@ async fn read_head_for_summary_omits_harness_metadata() {
 }
 
 #[tokio::test]
-async fn test_created_at_sort_uses_file_mtime_for_updated_at() -> Result<()> {
-    let temp = TempDir::new().unwrap();
+async fn listing_uses_file_mtime_for_updated_at() -> Result<()> {
+    let temp = TempDir::new()?;
     let home = temp.path();
-
     let ts = "2025-06-01T08-00-00";
     let uuid = Uuid::from_u128(43);
-    write_session_file(
+    let (created, _) = write_session_file(
         home,
         ts,
         uuid,
         /*num_records*/ 0,
         Some(SessionSource::VSCode),
-    )
-    .unwrap();
-
-    let created = PrimitiveDateTime::parse(
-        ts,
-        format_description!("[year]-[month]-[day]T[hour]-[minute]-[second]"),
-    )?
-    .assume_utc();
+    )?;
     let updated = created + Duration::hours(2);
     let expected_updated = updated.format(&time::format_description::well_known::Rfc3339)?;
-
-    let file_path = home
-        .join("sessions")
-        .join("2025")
-        .join("06")
-        .join("01")
+    let path = home
+        .join("sessions/2025/06/01")
         .join(format!("rollout-{ts}-{uuid}.jsonl"));
-    let file = std::fs::OpenOptions::new().write(true).open(&file_path)?;
-    let times = FileTimes::new().set_modified(updated.into());
-    file.set_times(times)?;
+    File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(updated.into())?;
 
     let provider_filter = provider_vec(&[TEST_PROVIDER]);
-    let page = get_threads(
-        home,
-        /*page_size*/ 1,
-        /*cursor*/ None,
+    for sort_key in [
         ThreadSortKey::CreatedAt,
-        INTERACTIVE_SESSION_SOURCES.as_slice(),
-        Some(provider_filter.as_slice()),
-        /*cwd_filters*/ None,
-        TEST_PROVIDER,
-    )
-    .await?;
-
-    let item = page.items.first().expect("conversation item");
-    assert_eq!(item.created_at.as_deref(), Some(ts));
-    assert_eq!(item.updated_at.as_deref(), Some(expected_updated.as_str()));
-
+        ThreadSortKey::UpdatedAt,
+        ThreadSortKey::RecencyAt,
+    ] {
+        let page = get_threads(
+            home,
+            /*page_size*/ 1,
+            /*cursor*/ None,
+            sort_key,
+            INTERACTIVE_SESSION_SOURCES.as_slice(),
+            Some(provider_filter.as_slice()),
+            /*cwd_filters*/ None,
+            TEST_PROVIDER,
+        )
+        .await?;
+        let item = page.items.first().expect("conversation item");
+        assert_eq!(item.created_at.as_deref(), Some(ts));
+        assert_eq!(item.updated_at.as_deref(), Some(expected_updated.as_str()));
+    }
     Ok(())
 }
 
 #[tokio::test]
-async fn test_updated_at_uses_file_mtime() -> Result<()> {
-    let temp = TempDir::new().unwrap();
-    let home = temp.path();
-
+async fn updated_listing_includes_empty_sessions_only_in_flat_layout() -> Result<()> {
+    let temp = TempDir::new()?;
+    let root = temp.path().join("sessions");
     let ts = "2025-06-01T08-00-00";
     let uuid = Uuid::from_u128(42);
-    let day_dir = home.join("sessions").join("2025").join("06").join("01");
-    fs::create_dir_all(&day_dir)?;
-    let file_path = day_dir.join(format!("rollout-{ts}-{uuid}.jsonl"));
-    let mut file = File::create(&file_path)?;
+    write_session_file(
+        temp.path(),
+        ts,
+        uuid,
+        /*num_records*/ 0,
+        Some(SessionSource::VSCode),
+    )?;
+    let filename = format!("rollout-{ts}-{uuid}.jsonl");
+    let path = root.join("2025/06/01").join(&filename);
+    let contents = fs::read_to_string(&path)?;
+    let meta = contents.lines().next().expect("session metadata");
+    fs::write(&path, format!("{meta}\n"))?;
+    fs::copy(path, root.join(filename))?;
 
-    let conversation_id = ThreadId::from_string(&uuid.to_string())?;
-    let meta_line = RolloutLine {
-        timestamp: ts.to_string(),
-        ordinal: None,
-        item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
-            meta: SessionMeta {
-                account_scoped: false,
-                attached_thread: false,
-                creator_user_id: None,
-                creator_account_id: None,
-                session_id: conversation_id.into(),
-                id: conversation_id,
-                forked_from_id: None,
-                forked_from_ordinal_exclusive: None,
-                parent_thread_id: None,
-                timestamp: ts.to_string(),
-                cwd: ".".into(),
-                runtime_workspace_roots: None,
-                originator: "test_originator".into(),
-                cli_version: "test_version".into(),
-                source: SessionSource::VSCode,
-                thread_source: None,
-                agent_path: None,
-                agent_nickname: None,
-                agent_role: None,
-                model_provider: Some("test-provider".into()),
-                base_instructions: None,
-                dynamic_tools: None,
-                selected_capability_roots: Vec::new(),
-                memory_mode: None,
-                history_mode: Default::default(),
-                history_base: None,
-                subagent_history_start_ordinal: None,
-                multi_agent_version: None,
-                context_window: None,
+    for (layout, expected) in [
+        (ThreadListLayout::NestedByDate, 0),
+        (ThreadListLayout::Flat, 1),
+    ] {
+        let page = get_threads_in_root(
+            root.clone(),
+            /*page_size*/ 1,
+            /*cursor*/ None,
+            ThreadSortKey::UpdatedAt,
+            ThreadListConfig {
+                allowed_sources: INTERACTIVE_SESSION_SOURCES.as_slice(),
+                model_providers: None,
+                cwd_filters: None,
+                default_provider: TEST_PROVIDER,
+                layout,
+                include_attached_threads: false,
             },
-            git: None,
-        })),
-    };
-    writeln!(file, "{}", serde_json::to_string(&meta_line)?)?;
-
-    let user_event_line = RolloutLine {
-        timestamp: ts.to_string(),
-        ordinal: None,
-        item: RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-            client_id: None,
-            message: "hello".into(),
-            images: None,
-            text_elements: Vec::new(),
-            local_images: Vec::new(),
-            ..Default::default()
-        })),
-    };
-    writeln!(file, "{}", serde_json::to_string(&user_event_line)?)?;
-
-    let total_messages = 12usize;
-    for idx in 0..total_messages {
-        let response_line = RolloutLine {
-            timestamp: format!("{ts}-{idx:02}"),
-            ordinal: None,
-            item: RolloutItem::ResponseItem(ResponseItemEnvelope::new(ResponseItem::Message {
-                status: None,
-                encrypted_content: None,
-                id: None,
-                role: "assistant".into(),
-                content: vec![ContentItem::OutputText {
-                    annotations: None,
-                    logprobs: None,
-                    text: format!("reply-{idx}"),
-                }],
-                phase: None,
-                internal_chat_message_metadata_passthrough: None,
-            })),
-        };
-        writeln!(file, "{}", serde_json::to_string(&response_line)?)?;
+        )
+        .await?;
+        assert_eq!(page.num_scanned_files, 1);
+        assert_eq!(page.items.len(), expected);
     }
-    drop(file);
-
-    let provider_filter = provider_vec(&[TEST_PROVIDER]);
-    let page = get_threads(
-        home,
-        /*page_size*/ 1,
-        /*cursor*/ None,
-        ThreadSortKey::UpdatedAt,
-        INTERACTIVE_SESSION_SOURCES.as_slice(),
-        Some(provider_filter.as_slice()),
-        /*cwd_filters*/ None,
-        TEST_PROVIDER,
-    )
-    .await?;
-    let item = page.items.first().expect("conversation item");
-    assert_eq!(item.created_at.as_deref(), Some(ts));
-    let updated = item
-        .updated_at
-        .as_deref()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc))
-        .expect("updated_at set from file mtime");
-    let now = chrono::Utc::now();
-    let age = now - updated;
-    assert!(age.num_seconds().abs() < 30);
-
     Ok(())
 }
 
