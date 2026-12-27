@@ -139,7 +139,6 @@ codex-agent-graph-store = { path = "agent-graph-store" }
 codex-agent-roles = { path = "agent-roles" }
 codex-api = { path = "codex-api" }
 codex-attachment-store = { path = "attachment-store" }
-codex-app-server = { path = "app-server" }
 codex-app-server-transport = { path = "app-server-transport" }
 codex-app-server-protocol = { path = "app-server-protocol" }
 codex-app-server-protocol-noop-macros = { path = "app-server-protocol-noop-macros" }
@@ -200,7 +199,6 @@ codex-model-provider-info = { path = "model-provider-info" }
 codex-models-manager = { path = "models-manager" }
 codex-plugin = { path = "plugin" }
 codex-model-provider = { path = "model-provider" }
-codex-process-hardening = { path = "process-hardening" }
 codex-protocol = { path = "protocol" }
 codex-protocol-test-support = { path = "protocol/tests/support" }
 codex-prompts = { path = "prompts" }
@@ -279,7 +277,6 @@ clatter = { version = "2.2.0", default-features = false, features = [
 ] }
 constant_time_eq = "0.3.1"
 crossbeam-channel = "0.5.15"
-crypto_box = { version = "0.9.1", features = ["seal"] }
 ctor = "0.6.3"
 deno_core_icudata = "0.78.0"
 derive_more = "2"
@@ -382,7 +379,6 @@ rustls = { version = "0.23.46", default-features = false, features = [
 rustls-native-certs = "0.8.3"
 rustls-pki-types = "1.14.0"
 schemars = "0.8.22"
-seccompiler = "0.5.0"
 semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_ignored = "0.1.14"
@@ -397,7 +393,6 @@ sha2 = "0.10"
 shlex = "1.3.0"
 signal-hook = "0.3.18"
 similar = { version = "2.7.0", features = ["inline"] }
-spiffe = { version = "0.18.0", default-features = false, features = ["transport-grpc"] }
 symphonia = { version = "0.6.0", default-features = false, features = [
     "isomp4",
     "mkv",
