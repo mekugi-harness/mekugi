@@ -24,6 +24,7 @@ import type {
   Attachment,
   CommandExecutionRequestApprovalResponse,
   FileChangeRequestApprovalResponse,
+  McpServerElicitationRequestResponse,
   Model,
   ModelListResponse,
   Prompts,
@@ -348,6 +349,7 @@ function approvalChoices(remember: boolean, denyWithReason = false): ApprovalCho
 const KNOWN_SERVER_REQUEST_METHODS = new Set<string>([
   "item/commandExecution/requestApproval",
   "item/fileChange/requestApproval",
+  "mcpServer/elicitation/request",
   // Local terminal handles permission and secret prompts; remote web clients
   // must ignore them rather than replying with an error that denies them.
   "item/permissions/requestApproval",
@@ -361,6 +363,41 @@ export function serverRequestToPrompt(
   threadId: string,
 ): { kind: "approval"; approval: Approval } | { kind: "question"; call: QuestionCall } | undefined {
   switch (req.method) {
+    case "mcpServer/elicitation/request": {
+      const { threadId: owner, serverName, mode, _meta: meta, message } = req.params;
+      // Only the native empty tool approval form can be answered with a decision.
+      if (
+        owner !== threadId ||
+        mode !== "form" ||
+        !meta ||
+        typeof meta !== "object" ||
+        Array.isArray(meta) ||
+        meta.codex_approval_kind !== "mcp_tool_call" ||
+        typeof meta.tool_name !== "string" ||
+        !meta.tool_name.trim() ||
+        req.params.requestedSchema?.type !== "object" ||
+        !req.params.requestedSchema.properties ||
+        Object.keys(req.params.requestedSchema.properties).length !== 0 ||
+        req.params.requestedSchema.required?.length
+      )
+        return undefined;
+      const persist = meta.persist;
+      return {
+        kind: "approval",
+        approval: {
+          id: String(req.id),
+          requestId: req.id,
+          method: req.method,
+          threadId,
+          title: `Approve MCP tool: ${serverName}:${meta.tool_name}`,
+          subject: JSON.stringify(meta.tool_params, null, 2),
+          details: [message],
+          choices: approvalChoices(
+            persist === "session" || (Array.isArray(persist) && persist.includes("session")),
+          ),
+        },
+      };
+    }
     case "item/commandExecution/requestApproval": {
       if (req.params.threadId !== threadId) return undefined;
       const details: string[] = [];
@@ -703,7 +740,11 @@ export class ThreadControl {
     }
     if (!this.#id) return;
     const mapped = serverRequestToPrompt(req, this.#id);
-    if (!mapped) return;
+    if (!mapped) {
+      if (req.method === "mcpServer/elicitation/request" && req.params.threadId === this.#id)
+        this.#machine?.respondError(req.id, -32601, "Unsupported MCP elicitation in WebUI");
+      return;
+    }
     // The channel replays the same request object while it remains pending. Weak
     // keys let drafts expire on resolution, eviction, or a replacement channel.
     let lifetime = this.#promptLifetimes.get(req);
@@ -1472,6 +1513,13 @@ export class ThreadControl {
       machine.respond(approval.requestId, response);
     } else if (approval.method === "item/fileChange/requestApproval") {
       const response: FileChangeRequestApprovalResponse = { decision: choice.decision };
+      machine.respond(approval.requestId, response);
+    } else if (approval.method === "mcpServer/elicitation/request") {
+      const response: McpServerElicitationRequestResponse = {
+        action: choice.decision === "acceptForSession" ? "accept" : choice.decision,
+        content: null,
+        _meta: choice.decision === "acceptForSession" ? { persist: "session" } : null,
+      };
       machine.respond(approval.requestId, response);
     } else if (approval.method === "shellGuard/requestApproval") {
       const response: ShellGuardRequestApprovalResponse = {

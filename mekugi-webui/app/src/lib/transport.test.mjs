@@ -298,6 +298,17 @@ test("a returning prompt listener sees only requests still pending on the connec
     },
   };
   socket.receive(question);
+  const mcp = {
+    id: 44,
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: "a",
+      mode: "form",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "update" },
+    },
+  };
+  socket.receive(mcp);
+  socket.receive(mcp);
   socket.receive({
     id: 43,
     method: "shellGuard/requestSecret",
@@ -307,7 +318,8 @@ test("a returning prompt listener sees only requests still pending on the connec
   const replayed = [];
   connector.onServerRequest((request) => replayed.push(request))();
   assert.equal(replayed[0], received[0], "Replayed requests retain their draft identity");
-  assert.deepEqual(replayed, [approval, question]);
+  assert.deepEqual(replayed, [approval, question, mcp]);
+  resolve("a", mcp.id);
 
   resolve("a", 42);
   replayed.length = 0;

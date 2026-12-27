@@ -28,6 +28,7 @@ export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
 export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
 export type { GetAccountRateLimitsResponse } from "@codex-protocol/v2/GetAccountRateLimitsResponse";
 export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
+export type { McpServerElicitationRequestResponse } from "@codex-protocol/v2/McpServerElicitationRequestResponse";
 export type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
 export type { Model } from "@codex-protocol/v2/Model";
@@ -607,6 +608,7 @@ export type Approval = {
       method:
         | "item/commandExecution/requestApproval"
         | "item/fileChange/requestApproval"
+        | "mcpServer/elicitation/request"
         | "shellGuard/requestApproval";
     }
   | { method: "hooks/trust"; requestId?: never; key: string; currentHash: string }

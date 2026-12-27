@@ -58,6 +58,27 @@ export const CommandApproval: Story = {
     await expect(canvas.getByRole("button", { name: "Allow for this session" })).toBeEnabled();
   },
 };
+export const McpToolApproval: Story = {
+  args: {
+    item: {
+      ...command,
+      id: "approval-mcp",
+      method: "mcpServer/elicitation/request",
+      title: "Approve MCP tool: work:update_status",
+      subject: JSON.stringify({ status: "done" }, null, 2),
+      details: ['Allow the work MCP server to run tool "update_status"?'],
+      choices: [
+        { id: 0, label: "Allow once", decision: "accept" },
+        { id: 1, label: "Decline", decision: "decline" },
+      ],
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("heading", { name: /work:update_status/ })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Allow once" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Decline" })).toBeEnabled();
+  },
+};
 export const FileApproval: Story = {
   args: {
     item: {

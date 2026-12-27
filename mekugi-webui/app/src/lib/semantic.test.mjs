@@ -1118,6 +1118,73 @@ test("shellGuard/requestApproval preserves argument boundaries with shell quotin
   assert.equal(prompt.approval.subject, "rm -rf '/tmp/a b' 'it'\\''s' ''");
 });
 
+test("MCP tool approvals wait for the owning thread and send native elicitation replies", async () => {
+  const machine = fakeMachine();
+  const control = new ThreadControl();
+  control.connect("t1", machine);
+  const params = {
+    threadId: "t1",
+    turnId: null,
+    serverName: "work",
+    environmentId: null,
+    mode: "form",
+    message: 'Allow the work MCP server to run tool "update"?',
+    requestedSchema: { type: "object", properties: {} },
+    _meta: {
+      codex_approval_kind: "mcp_tool_call",
+      tool_name: "update",
+      tool_params: { status: "done" },
+    },
+  };
+  const request = { method: "mcpServer/elicitation/request", id: "8", params };
+  machine.emitServerRequest({ ...request, params: { ...params, threadId: "other" } });
+  assert.deepEqual(control.prompts.approvals, []);
+  machine.emitServerRequest(request);
+  assert.deepEqual(machine.errorResponses, []);
+  assert.deepEqual(machine.responses, []);
+  const [approval] = control.prompts.approvals;
+  assert.match(approval.title, /work:update/);
+  const { _meta: meta } = params;
+  assert.deepEqual(JSON.parse(approval.subject), meta.tool_params);
+  assert.deepEqual(
+    approval.choices.map((c) => c.decision),
+    ["accept", "decline"],
+  );
+  machine.connection = "disconnected";
+  assert.match(await control.decideApproval(approval, 0), /reconnect/);
+  assert.deepEqual(machine.responses, []);
+  machine.connection = "open";
+  machine.emitOpen();
+  machine.emitServerRequest({ ...request });
+  assert.match(await control.decideApproval(approval, 0), /no longer/);
+  assert.equal(await control.decideApproval(control.prompts.approvals[0], 0), undefined);
+  machine.emitServerRequest({ ...request, id: 9 });
+  assert.equal(await control.decideApproval(control.prompts.approvals[0], 1), undefined);
+  machine.emitServerRequest({
+    ...request,
+    id: 10,
+    params: { ...params, _meta: { ...meta, persist: ["session", "always"] } },
+  });
+  assert.equal(await control.decideApproval(control.prompts.approvals[0], 1), undefined);
+  assert.deepEqual(machine.responses, [
+    { id: "8", result: { action: "accept", content: null, _meta: null } },
+    { id: 9, result: { action: "decline", content: null, _meta: null } },
+    { id: 10, result: { action: "accept", content: null, _meta: { persist: "session" } } },
+  ]);
+  for (const other of [
+    { mode: "url" },
+    { _meta: null },
+    { requestedSchema: { type: "object", properties: { name: { type: "string" } } } },
+  ])
+    machine.emitServerRequest({ ...request, params: { ...params, ...other } });
+  assert.deepEqual(
+    machine.errorResponses.map((e) => e.code),
+    [-32601, -32601, -32601],
+  );
+  assert.deepEqual(control.prompts.approvals, []);
+  control.release();
+});
+
 test("approval without a native session decision remains one-time", async () => {
   const machine = fakeMachine({ "thread/queue/list": () => ({ data: [], nextCursor: null }) });
   const control = new ThreadControl();

@@ -163,6 +163,7 @@ type ThreadPromptRequest = Extract<
     method:
       | "item/commandExecution/requestApproval"
       | "item/fileChange/requestApproval"
+      | "mcpServer/elicitation/request"
       | "item/tool/requestUserInput"
       | "shellGuard/requestApproval";
   }
@@ -172,6 +173,7 @@ function isThreadPromptRequest(request: ServerRequest): request is ThreadPromptR
   return (
     request.method === "item/commandExecution/requestApproval" ||
     request.method === "item/fileChange/requestApproval" ||
+    request.method === "mcpServer/elicitation/request" ||
     request.method === "item/tool/requestUserInput" ||
     request.method === "shellGuard/requestApproval"
   );
