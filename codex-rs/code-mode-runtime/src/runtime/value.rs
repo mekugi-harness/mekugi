@@ -339,13 +339,38 @@ pub(super) fn value_to_error_text(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,
 ) -> String {
+    // Reading Error.stack consumes V8's source location.
+    let missing_load = scope
+        .remove_slot::<super::callbacks::MissingLoad>()
+        .filter(|_| value.is_native_error())
+        .map(|missing| (missing.0, v8::Exception::create_message(scope, value)));
     if value.is_object()
         && let Ok(object) = v8::Local::<v8::Object>::try_from(value)
         && let Some(key) = v8::String::new(scope, "stack")
         && let Some(stack) = object.get(scope, key.into())
         && stack.is_string()
     {
-        return stack.to_rust_string_lossy(scope);
+        let mut stack = stack.to_rust_string_lossy(scope);
+        if stack.lines().next() == Some("TypeError: eval(...) is not a function")
+            && let Some((key, message)) = missing_load
+            && let Some(line) = message.get_source_line(scope)
+        {
+            // Do not attribute an unrelated eval failure to an optional read.
+            // V8 columns count UTF-16 code units, not bytes.
+            let mut prefix = vec![0; message.get_start_column().min(line.length())];
+            line.write_v2(scope, 0, &mut prefix, v8::WriteFlags::empty());
+            let mut prefix = String::from_utf16_lossy(&prefix);
+            prefix.retain(|ch| !ch.is_whitespace());
+            if prefix
+                .rsplit_once("eval(")
+                .is_some_and(|(_, args)| args.starts_with("load("))
+            {
+                stack.push_str(&format!(
+                    "\nload({key:?}) returned undefined. Wait for the writer cell to finish or reinitialize the helper."
+                ));
+            }
+        }
+        return stack;
     }
     // The stack getter can call exit() and V8 can clear its termination before
     // returning here. Never enter a user-defined toString() after that.

@@ -1807,6 +1807,8 @@ impl Session {
                     .await;
                 }
 
+                self.record_exec_store_reset(&turn_context).await;
+
                 // Defer seeding the session's initial context until the first turn starts so
                 // turn/start overrides can be merged before we write model-visible context.
                 if !is_subagent {
@@ -1860,6 +1862,7 @@ impl Session {
                     }
                 }
                 self.persist_rollout_items(&rollout_items).await;
+                self.record_exec_store_reset(&turn_context).await;
                 if self.preserve_parent_tool_declarations() {
                     let notice = DeveloperInstructions::new(
                         "<mcp_tools>\nMCP tools are unavailable for this request.\n</mcp_tools>",
@@ -1902,6 +1905,44 @@ impl Session {
             }
         }
         self.persist_completed_compactions().await;
+    }
+
+    // A reconstructed thread gets a new Code Mode session, unlike a live turn.
+    // Only warn if visible history suggests reuse since the last reset.
+    #[instrument(level = "trace", skip_all)]
+    async fn record_exec_store_reset(&self, turn: &TurnContext) {
+        const NOTICE: &str = "Fresh exec runtime: reinitialize stored helpers before using load().";
+        static STORE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(r"\bstore\s*\(").expect("valid store pattern")
+        });
+        let state = self.state.lock().await;
+        let needs_notice = state.history.raw_items().rev().find_map(|item| match item {
+            ResponseItem::CustomToolCall {
+                name,
+                namespace,
+                input,
+                ..
+            } if STORE.is_match(input) => {
+                let tool = codex_tools::ToolName::new(namespace.clone(), name.as_str());
+                crate::tools::code_mode::is_exec_tool_name(&tool).then_some(true)
+            }
+            ResponseItem::Message { role, content, .. } if role == "developer" => content
+                .iter()
+                .any(|part| matches!(part, ContentItem::InputText { text, .. } if text == NOTICE))
+                .then_some(false),
+            _ => None,
+        });
+        drop(state);
+        if needs_notice == Some(true) {
+            let notice = DeveloperInstructions::new(NOTICE)
+                .with_metadata(ContentItemMetadata::tool(/*namespace*/ None));
+            self.record_conversation_items(
+                turn,
+                turn.model_info(),
+                &[ContextualUserFragment::into(notice)],
+            )
+            .await;
+        }
     }
 
     pub(crate) async fn completed_compactions(&self) -> Option<u64> {

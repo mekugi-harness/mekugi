@@ -225,6 +225,10 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
+- A fresh Code Mode runtime warns about stored helpers when restoring
+  history with prior store calls. Failed `eval(load(key))()` calls identify
+  missing keys. Optional reads still return `undefined`.
+
 - Code Mode preserves v1 tables, bars, trends and diagrams. Version 2 adds
   typed cells, grouped and signed bars, styled diagrams, cards with static
   thumbnails, metrics, ratings, status, steps, timelines and PR snapshots.

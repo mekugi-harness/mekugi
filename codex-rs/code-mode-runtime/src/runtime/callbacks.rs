@@ -509,6 +509,8 @@ pub(super) fn store_callback(
     }
 }
 
+pub(super) struct MissingLoad(pub(super) String);
+
 pub(super) fn load_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -527,9 +529,17 @@ pub(super) fn load_callback(
         .cloned()
         .or_else(|| super::replay::stored_value(scope, &key));
     let Some(value) = value else {
+        // Retain only a bounded hint for this isolate, never the value.
+        let key = if key.len() > 160 {
+            format!("{}…", &key[..key.floor_char_boundary(160)])
+        } else {
+            key
+        };
+        scope.set_slot(MissingLoad(key));
         retval.set(v8::undefined(scope).into());
         return;
     };
+    scope.remove_slot::<MissingLoad>();
     let Some(value) = json_to_v8(scope, &value) else {
         throw_type_error(scope, "failed to load stored value");
         return;

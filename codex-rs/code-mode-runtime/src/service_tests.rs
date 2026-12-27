@@ -1091,6 +1091,41 @@ async fn stored_values_are_shared_between_cells_but_not_sessions() {
 }
 
 #[tokio::test]
+async fn missing_load_hint_is_specific_to_a_failed_helper_call() {
+    let service = InProcessCodeModeSession::new();
+    for (source, missing) in [
+        (
+            r#"load("optional"); const key = "run"; eval(load(key))()"#,
+            true,
+        ),
+        (r#"load("optional"); eval("42")()"#, false),
+        (
+            r#"store("run", 42); load("optional"); eval(load("run"))()"#,
+            false,
+        ),
+    ] {
+        let RuntimeResponse::Result {
+            error_text: Some(error),
+            ..
+        } = execute(&service, execute_request(source)).await
+        else {
+            panic!("expected a failed call for {source}");
+        };
+        assert!(
+            error.starts_with("TypeError: eval(...) is not a function"),
+            "{error}"
+        );
+        assert_eq!(error.contains("returned undefined"), missing, "{error}");
+        if missing {
+            assert!(
+                error.contains(r#"load("run") returned undefined"#),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn storing_undefined_preserves_the_previous_value() {
     let service = InProcessCodeModeSession::new();
 

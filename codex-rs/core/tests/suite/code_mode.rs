@@ -3101,6 +3101,58 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_stored_helper_survives_turns_but_not_restart() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let mut builder = test_codex()
+        .with_history_mode(ThreadHistoryMode::Legacy)
+        .with_config(|config| {
+            let _ = config.features.enable(Feature::CodeMode);
+            let _ = config.features.enable(Feature::CodeModeHost);
+            config.code_mode.disable_in_process_fallback = true;
+        });
+    let initial = builder.build(&server).await?;
+    let call = r#"text(eval(load("run"))())"#;
+    let mut turns = Vec::new();
+    for (id, source) in [
+        ("seed", r#"store("run", "() => 42")"#),
+        ("live", call),
+        ("resumed", call),
+    ] {
+        turns.push(sse(vec![
+            ev_custom_tool_call(id, "exec", source),
+            ev_completed(id),
+        ]));
+        turns.push(sse(vec![
+            ev_assistant_message(id, "done"),
+            ev_completed(id),
+        ]));
+    }
+    let mock = responses::mount_sse_sequence(&server, turns).await;
+    initial.submit_turn("save helper").await?;
+    initial.submit_turn("reuse helper").await?;
+    let resumed = builder.restart(&server, &initial).await?;
+    resumed.submit_turn("reuse after restart").await?;
+
+    let requests = mock.requests();
+    let notice = "Fresh exec runtime";
+    assert!(!requests[0].body_contains_text(notice));
+    assert!(!requests[2].body_contains_text(notice));
+    assert_eq!(
+        custom_tool_output_body_and_success(&requests[3], "live").0,
+        "42"
+    );
+    assert!(requests[4].body_contains_text(notice));
+    let (error, _) = custom_tool_output_body_and_success(&requests[5], "resumed");
+    assert!(
+        error.contains(r#"load("run") returned undefined"#),
+        "{error}"
+    );
+    resumed.codex.shutdown_and_wait().await?;
+    Ok(())
+}
+
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Result<()> {
