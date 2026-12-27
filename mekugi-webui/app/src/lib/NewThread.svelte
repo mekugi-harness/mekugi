@@ -454,8 +454,8 @@
     if (switching && next !== profile) {
       profile = next;
       const cached = owner.cachedModels.get(next);
+      models = cached?.models;
       if (cached) {
-        models = cached.models;
         model = cached.defaultModel;
         effort = "";
         loadingCatalog = false;
@@ -484,8 +484,8 @@
       if (result.profile !== profile) {
         profile = result.profile;
         const cached = owner.cachedModels.get(result.profile);
+        models = cached?.models;
         if (cached) {
-          models = cached.models;
           model = cached.defaultModel;
           effort = "";
           loadingCatalog = false;
