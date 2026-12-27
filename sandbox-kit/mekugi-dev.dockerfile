@@ -213,14 +213,22 @@ ENV RUSTC_WRAPPER=/home/agent/.cargo/bin/cargo-cas-restore \
     CARGO_CAS_ALLOW_INCREMENTAL=1 \
     CARGO_CAS_DIR=/home/agent/.cache/rust/cas
 
-# Check incremental reuse without shipping build artifacts or a prefilled CAS.
+# Match the dev profile default without overriding custom profiles.
+RUN printf '[profile.dev]\nincremental = false\n' > "$CARGO_HOME/config.toml"
+
+# Verify the default and opt-in reuse without shipping artifacts or a warm CAS.
 RUN --mount=type=tmpfs,target=/tmp <<'SCRIPT'
 set -eu
 cd /tmp
 export CARGO_CAS_DIR=/tmp/cas CARGO_CAS_LOG=/tmp/cas.jsonl
 cargo new --lib --vcs none cache_probe
 cd cache_probe
+cargo build --offline
+test -z "$(ls -A target/debug/incremental)"
+export CARGO_INCREMENTAL=1
 cargo build --offline --target-dir first
+test -n "$(ls -A first/debug/incremental)"
+: > "$CARGO_CAS_LOG"
 cargo build --offline --target-dir second
 grep -q '"event":"hit"' "$CARGO_CAS_LOG"
 : > "$CARGO_CAS_LOG"

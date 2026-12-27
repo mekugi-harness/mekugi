@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.1.0"
+version: "1.2.0"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
@@ -200,6 +200,21 @@ capabilities:
             sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
           user: "0"
           description: Ensure persistent cache volume roots are agent-owned and allow bwrap userns when elevated
+
+        - command: |
+            set -eu
+            # Only one scheduler per cache, even on repeated startup.
+            exec 9<"$CARGO_CAS_DIR"
+            flock -n 9 || exit 0
+            while :; do
+              /home/agent/.cargo/bin/cargo-cas-restore gc ||
+                echo "CAS GC failed; retrying in one hour" >&2
+              sleep 3600
+            done
+          user: "1000"
+          env: [CARGO_CAS_DIR, CARGO_CAS_MAX_SIZE, CARGO_CAS_GRACE_SECS]
+          background: true
+          description: Trim the Rust artifact cache at startup and hourly
 
   # Accept one context version through runtime policy, or skip both.
   # Accepting both conflicts; optionality does not express alternatives.

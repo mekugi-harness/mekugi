@@ -29,8 +29,14 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
   Docker Hub, and GHCR)
 
 Cargo uses [cargo-cas-restore](https://github.com/yusing/cargo-cas-restore)
-by default, including for incremental builds. The optional cache volume
-at `/home/agent/.cache/rust/cas` preserves artifacts across restarts.
+by default. The dev profile disables incremental compilation. Set
+`CARGO_INCREMENTAL=1` to opt back in without losing cache reuse.
+
+The optional volume at `/home/agent/.cache/rust/cas` preserves artifacts
+across restarts. With sandbox lifecycle hooks enabled, the agent runs
+garbage collection in the background at startup and hourly thereafter.
+The default retention target is 40 GiB, not a hard quota. Plain
+`docker run` does not run kit hooks.
 Run `cargo-cas-restore stats --detail` to inspect reuse or
 `cargo-cas-restore gc` to trim the cache. Set `CARGO_CAS_DISABLE=1` for
 a build without restoration or publication.
@@ -95,7 +101,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.1.0 \
+  --tag docker.io/yusing/mekugi-dev:1.2.0 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -113,7 +119,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.99.1 \
-  --tag docker.io/yusing/mekugi-dev:1.1.0 \
+  --tag docker.io/yusing/mekugi-dev:1.2.0 \
   --push
 ```
 
