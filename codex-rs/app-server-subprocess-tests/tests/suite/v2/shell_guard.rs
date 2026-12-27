@@ -9,6 +9,7 @@ use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_final_assistant_message_sse_response;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ShellGuardApprovalDecision;
 use codex_app_server_protocol::ShellGuardApprovalKind;
@@ -16,6 +17,9 @@ use codex_app_server_protocol::ShellGuardRequestApprovalResponse;
 use codex_app_server_protocol::ShellGuardRequestSecretResponse;
 use codex_app_server_protocol::ShellGuardSecretDecision;
 use codex_app_server_protocol::ShellGuardSecretKind;
+use codex_app_server_protocol::ThreadSettingsUpdateParams;
+use codex_app_server_protocol::ThreadSettingsUpdateResponse;
+use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -86,6 +90,27 @@ async fn start_turn(
         }),
     )
     .await?
+}
+
+async fn set_remote_write_guard(app: &mut TestAppServer, id: &str, enabled: bool) -> Result<()> {
+    let _: ThreadSettingsUpdateResponse = app
+        .request(|request_id| ClientRequest::ThreadSettingsUpdate {
+            request_id,
+            params: ThreadSettingsUpdateParams {
+                thread_id: id.to_string(),
+                remote_write_guard: Some(enabled),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let update: ThreadSettingsUpdatedNotification = timeout(
+        READ_TIMEOUT,
+        app.read_notification("thread/settings/updated"),
+    )
+    .await??;
+    assert_eq!(update.thread_id, id);
+    assert_eq!(update.thread_settings.remote_write_guard, Some(enabled));
+    Ok(())
 }
 
 fn collect_rollout_text(codex_home: &Path) -> Result<String> {
@@ -236,6 +261,8 @@ text(res.output);"#,
             ..Default::default()
         })
         .await?;
+    set_remote_write_guard(&mut app, &thread.id, /*enabled*/ false).await?;
+    set_remote_write_guard(&mut app, &thread.id, /*enabled*/ true).await?;
     let _turn = start_turn(&mut app, &thread.id, "run git commands").await?;
 
     for (tool, expected) in [
@@ -356,6 +383,7 @@ async fn shell_guard_sudo_and_gpg_secrets_never_leak() -> Result<()> {
     let sudo_secret = "top-secret-sudo-pw-9981";
     let gpg_secret = "top-secret-gpg-phrase-7742";
 
+    write_executable(mock_bin.path(), "git", "#!/bin/bash\necho PUSH_OK\n")?;
     let mock_sudo = write_executable(
         mock_bin.path(),
         "sudo",
@@ -419,7 +447,7 @@ echo "GPG_SIGNED_OK"
 
     let model_server = responses::start_mock_server().await;
     let exec_code = r#"// @exec: {"yield_time_ms": 60000}
-const r1 = await tools.exec_command({shell: "/bin/bash", login: false, cmd: "sudo -n id; echo SHORT_STATUS:$?; sudo --non-interactive id; echo LONG_STATUS:$?; sudo id"});
+const r1 = await tools.exec_command({shell: "/bin/bash", login: false, cmd: "git push origin main; sudo -n id; echo SHORT_STATUS:$?; sudo --non-interactive id; echo LONG_STATUS:$?; sudo id"});
 const r2 = await tools.exec_command({shell: "/bin/bash", login: false, cmd: "gpg --sign doc.txt"});
 const denied = await tools.exec_command({shell: "/bin/bash", login: false, cmd: "gpg --sign doc.txt"});
 text(r1.output + "\n" + r2.output + "\nDENIED_GPG:" + denied.exit_code);"#;
@@ -451,6 +479,7 @@ text(r1.output + "\n" + r2.output + "\nDENIED_GPG:" + denied.exit_code);"#;
         .await?;
 
     let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
+    set_remote_write_guard(&mut app, &thread.id, /*enabled*/ false).await?;
     let _turn = start_turn(&mut app, &thread.id, "run sudo and gpg").await?;
 
     // 1) sudo command approval
@@ -533,6 +562,7 @@ text(r1.output + "\n" + r2.output + "\nDENIED_GPG:" + denied.exit_code);"#;
         "sudo did not complete: {follow_up_text}"
     );
     for native_result in [
+        "PUSH_OK",
         "DENIED_GPG:1",
         "NO_PASSWORD:-n",
         "SHORT_STATUS:42",
@@ -615,7 +645,23 @@ text(res.output);"#;
         .build_initialized()
         .await?;
 
-    let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
+    let started = app.start_thread(ThreadStartParams::default()).await?;
+    assert_eq!(started.remote_write_guard, None);
+    let thread = started.thread;
+    let request = app
+        .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+            thread_id: thread.id.clone(),
+            remote_write_guard: Some(true),
+            ..Default::default()
+        })
+        .await?;
+    let rejected = timeout(
+        READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await??;
+    assert_eq!(rejected.error.code, -32600);
+    assert!(rejected.error.message.contains("remoteWriteGuard"));
     let _turn = start_turn(&mut app, &thread.id, "run unguarded commands").await?;
 
     timeout(

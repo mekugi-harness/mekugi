@@ -62,26 +62,31 @@ description = "Inspect without writes."
             data: vec![
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string(),
+                    label: "Read only".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string(),
+                    label: "Workspace".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS.to_string(),
+                    label: "Full access".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: "audit".to_string(),
+                    label: "audit".to_string(),
                     description: Some("Inspect without writes.".to_string()),
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: "dev".to_string(),
+                    label: "dev".to_string(),
                     description: Some("Day-to-day coding work.".to_string()),
                     allowed: true,
                 },
@@ -137,16 +142,19 @@ description = "Project-scoped profile."
             data: vec![
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string(),
+                    label: "Read only".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string(),
+                    label: "Workspace".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS.to_string(),
+                    label: "Full access".to_string(),
                     description: None,
                     allowed: true,
                 },
@@ -180,6 +188,7 @@ description = "Project-scoped profile."
         PermissionProfileListResponse {
             data: vec![PermissionProfileSummary {
                 id: "project".to_string(),
+                label: "project".to_string(),
                 description: Some("Project-scoped profile.".to_string()),
                 allowed: true,
             }],
@@ -230,21 +239,25 @@ description = "Project-scoped profile."
             data: vec![
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string(),
+                    label: "Read only".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string(),
+                    label: "Workspace".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS.to_string(),
+                    label: "Full access".to_string(),
                     description: None,
                     allowed: true,
                 },
                 PermissionProfileSummary {
                     id: "project".to_string(),
+                    label: "project".to_string(),
                     description: Some("Project-scoped profile.".to_string()),
                     allowed: true,
                 },
@@ -296,6 +309,7 @@ default_permissions = ":workspace"
                 .find(|profile| profile.id == "scoped"),
             Some(PermissionProfileSummary {
                 id: "scoped".to_string(),
+                label: "scoped".to_string(),
                 description: None,
                 allowed,
             }),

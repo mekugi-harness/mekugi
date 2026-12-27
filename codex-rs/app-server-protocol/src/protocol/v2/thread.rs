@@ -273,6 +273,8 @@ pub struct ThreadStartResponse {
     #[experimental("thread/start.activePermissionProfile")]
     #[serde(default)]
     pub active_permission_profile: Option<ActivePermissionProfile>,
+    /// Interactive VCS write prompts for this live thread. Null when unavailable.
+    pub remote_write_guard: Option<bool>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// @deprecated Always `explicitRequestOnly`. Use `reasoningEffort` for Ultra behavior.
     #[experimental("thread/start.multiAgentMode")]
@@ -363,6 +365,9 @@ pub struct ThreadSettingsUpdateParams {
     #[experimental("thread/settings/update.permissions")]
     #[ts(optional = nullable)]
     pub permissions: Option<String>,
+    /// Toggle VCS write prompts for this live thread only, not sudo or secrets.
+    #[ts(optional = nullable)]
+    pub remote_write_guard: Option<bool>,
     /// Override the model for subsequent turns.
     #[ts(optional = nullable)]
     pub model: Option<String>,
@@ -416,6 +421,8 @@ pub struct ThreadSettings {
     pub approvals_reviewer: ApprovalsReviewer,
     pub sandbox_policy: SandboxPolicy,
     pub active_permission_profile: Option<ActivePermissionProfile>,
+    /// Interactive VCS write prompts for this live thread. Null when unavailable.
+    pub remote_write_guard: Option<bool>,
     pub model: String,
     pub model_provider: String,
     pub service_tier: Option<String>,
@@ -580,6 +587,8 @@ pub struct ThreadResumeResponse {
     #[experimental("thread/resume.activePermissionProfile")]
     #[serde(default)]
     pub active_permission_profile: Option<ActivePermissionProfile>,
+    /// Interactive VCS write prompts for this live thread. Null when unavailable.
+    pub remote_write_guard: Option<bool>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// @deprecated Always `explicitRequestOnly`. Use `reasoningEffort` for Ultra behavior.
     #[experimental("thread/resume.multiAgentMode")]
@@ -807,6 +816,8 @@ pub struct ThreadForkResponse {
     #[experimental("thread/fork.activePermissionProfile")]
     #[serde(default)]
     pub active_permission_profile: Option<ActivePermissionProfile>,
+    /// Interactive VCS write prompts for this live thread. Null when unavailable.
+    pub remote_write_guard: Option<bool>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// @deprecated Always `explicitRequestOnly`. Use `reasoningEffort` for Ultra behavior.
     #[experimental("thread/fork.multiAgentMode")]

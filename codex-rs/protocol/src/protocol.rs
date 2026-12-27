@@ -618,6 +618,8 @@ pub enum TurnSettingsUpdateOutcome {
     }),
 )]
 pub struct ThreadSettingsOverrides {
+    /// Live session only. Never restore a bypass from a rollout or fork.
+    pub remote_write_guard: Option<bool>,
     /// Trusted host country. `None` preserves the current setting. Inherited by future turns on acceptance.
     pub request_country: Option<crate::RequestCountry>,
     /// Updated fallback `cwd` and environments supplied together as a complete pair.

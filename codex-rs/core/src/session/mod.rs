@@ -1037,6 +1037,11 @@ impl Session {
             codex_home: config.codex_home.clone(),
             thread_name: None,
             disabled_plugin_ids,
+            remote_write_guard: crate::shell_guard::available(
+                &session_source,
+                config.features.enabled(Feature::ShellGuard),
+            )
+            .then_some(true),
             guardian_retention: config.guardian_retention_policy(),
             original_config_do_not_use: Arc::clone(&config),
             app_server_client_name: None,
@@ -2291,6 +2296,15 @@ impl Session {
             .resolve_model_info(self.services.models_manager.as_ref(), &overrides)
             .await
             .model
+    }
+
+    pub(crate) async fn remote_write_guard_disabled(&self) -> bool {
+        self.state
+            .lock()
+            .await
+            .session_configuration
+            .remote_write_guard
+            == Some(false)
     }
 
     pub(crate) async fn thread_config_snapshot(&self) -> ThreadConfigSnapshot {

@@ -3528,6 +3528,7 @@ mod tests {
                 approvals_reviewer: v2::ApprovalsReviewer::User,
                 sandbox: v2::SandboxPolicy::DangerFullAccess,
                 active_permission_profile: None,
+                remote_write_guard: Some(true),
                 reasoning_effort: None,
                 multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
             },
@@ -3590,6 +3591,7 @@ mod tests {
                     "type": "dangerFullAccess"
                 },
                 "activePermissionProfile": null,
+                "remoteWriteGuard": true,
                 "reasoningEffort": null,
                 "multiAgentMode": "explicitRequestOnly"
             }
@@ -4712,6 +4714,7 @@ mod tests {
                     approvals_reviewer: v2::ApprovalsReviewer::User,
                     sandbox_policy: v2::SandboxPolicy::DangerFullAccess,
                     active_permission_profile: None,
+                    remote_write_guard: Some(true),
                     model: "gpt-5.4".to_string(),
                     model_provider: "openai".to_string(),
                     service_tier: None,

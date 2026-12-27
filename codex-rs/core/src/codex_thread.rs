@@ -102,6 +102,7 @@ static LIVE_THREADS: Gauge = Gauge::new("core.threads.live");
 
 #[derive(Clone, Debug)]
 pub struct ThreadConfigSnapshot {
+    pub remote_write_guard: Option<bool>,
     /// Trusted host country inherited by future turns.
     pub request_country: RequestCountry,
     /// Host data inherited by future turns; not included in persisted settings.

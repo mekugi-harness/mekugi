@@ -41,13 +41,15 @@ use tokio::sync::oneshot;
 use tokio::sync::watch;
 
 pub(crate) fn active(turn: &TurnContext, environment_is_remote: bool) -> bool {
-    cfg!(unix)
-        && !environment_is_remote
-        && turn.config.features.get().enabled(Feature::ShellGuard)
-        && !matches!(
-            turn.session_source,
-            SessionSource::Exec | SessionSource::Internal(_)
+    !environment_is_remote
+        && available(
+            &turn.session_source,
+            turn.config.features.get().enabled(Feature::ShellGuard),
         )
+}
+
+pub(crate) fn available(source: &SessionSource, enabled: bool) -> bool {
+    cfg!(unix) && enabled && !matches!(source, SessionSource::Exec | SessionSource::Internal(_))
 }
 
 /// The aliases are staged together by arg0 before the runtime starts. Keep
@@ -361,7 +363,11 @@ impl ShellGuardHandler for SessionShellGuardRouter {
                 None => false,
             }
         };
-        if allowed_for_session || allowed_for_item {
+        if allowed_for_session
+            || allowed_for_item
+            || (request.kind == GuardKind::RemoteWrite
+                && session.remote_write_guard_disabled().await)
+        {
             let (tx, rx) = oneshot::channel();
             let _ = tx.send(ShellGuardBrokerDecision::Allow);
             return Some((request_id, rx));

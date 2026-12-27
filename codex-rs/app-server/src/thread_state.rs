@@ -549,6 +549,7 @@ mod tests {
                 network_access: false,
             },
             active_permission_profile: None,
+            remote_write_guard: Some(true),
             model: model.to_string(),
             model_provider: "mock_provider".to_string(),
             service_tier: None,

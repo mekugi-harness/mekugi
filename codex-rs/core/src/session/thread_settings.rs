@@ -120,6 +120,7 @@ pub(super) fn prepare_update(
         summary,
         service_tier,
         personality,
+        remote_write_guard,
         disabled_plugin_ids,
     } = overrides;
     SessionSettingsUpdate {
@@ -142,6 +143,7 @@ pub(super) fn prepare_update(
         permission_profile,
         active_permission_profile,
         windows_sandbox_level,
+        remote_write_guard,
         disabled_plugin_ids,
         ..Default::default()
     }

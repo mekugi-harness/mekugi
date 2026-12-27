@@ -4,6 +4,9 @@ use codex_app_server_protocol::ExperimentalFeatureState;
 use codex_config::ConfigPathContext;
 use codex_core::config::permission_profile_catalog;
 use codex_hooks::HookListEntryHandler;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
@@ -555,6 +558,13 @@ impl CatalogRequestProcessor {
             .map_err(|err| internal_error(format!("failed to resolve permission profiles: {err}")))?
             .into_iter()
             .map(|profile| PermissionProfileSummary {
+                label: match profile.id.as_str() {
+                    BUILT_IN_PERMISSION_PROFILE_READ_ONLY => "Read only",
+                    BUILT_IN_PERMISSION_PROFILE_WORKSPACE => "Workspace",
+                    BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS => "Full access",
+                    name => name,
+                }
+                .to_string(),
                 id: profile.id,
                 description: profile.description,
                 allowed: profile.allowed,

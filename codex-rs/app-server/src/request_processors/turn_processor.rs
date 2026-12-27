@@ -137,6 +137,7 @@ struct ThreadEnvironmentOverride {
 
 struct ThreadSettingsBuildParams {
     method: &'static str,
+    remote_write_guard: Option<bool>,
     disabled_plugin_ids: Option<Vec<String>>,
     environment_override: ThreadEnvironmentOverride,
     approval_policy: Option<codex_app_server_protocol::AskForApproval>,
@@ -630,6 +631,7 @@ impl TurnRequestProcessor {
                 thread.as_ref(),
                 ThreadSettingsBuildParams {
                     method: "turn/start",
+                    remote_write_guard: None,
                     disabled_plugin_ids: params.disabled_plugin_ids,
                     environment_override,
                     approval_policy: params.approval_policy,
@@ -802,6 +804,7 @@ impl TurnRequestProcessor {
     ) -> Result<codex_protocol::protocol::ThreadSettingsOverrides, JSONRPCErrorError> {
         let ThreadSettingsBuildParams {
             method,
+            remote_write_guard,
             disabled_plugin_ids,
             environment_override:
                 ThreadEnvironmentOverride {
@@ -920,6 +923,7 @@ impl TurnRequestProcessor {
 
         Ok(codex_protocol::protocol::ThreadSettingsOverrides {
             request_country: None,
+            remote_write_guard,
             disabled_plugin_ids,
             environments: environment_requests,
             runtime_workspace_roots,
@@ -960,6 +964,7 @@ impl TurnRequestProcessor {
                 thread.as_ref(),
                 ThreadSettingsBuildParams {
                     method: "thread/settings/update",
+                    remote_write_guard: params.remote_write_guard,
                     disabled_plugin_ids: params.disabled_plugin_ids,
                     environment_override,
                     approval_policy: params.approval_policy,

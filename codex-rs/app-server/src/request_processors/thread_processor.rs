@@ -2096,6 +2096,7 @@ impl ThreadRequestProcessor {
         let response = ThreadStartResponse {
             thread: thread.clone(),
             disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
+            remote_write_guard: config_snapshot.remote_write_guard,
             model: config_snapshot.model,
             model_provider: config_snapshot.model_provider_id,
             service_tier: config_snapshot.service_tier,
@@ -5444,6 +5445,7 @@ impl ThreadRequestProcessor {
                 let response = ThreadResumeResponse {
                     thread,
                     disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
+                    remote_write_guard: config_snapshot.remote_write_guard,
                     model: session_configured.model,
                     model_provider: session_configured.model_provider_id,
                     service_tier: session_configured.service_tier,
@@ -6834,6 +6836,7 @@ impl ThreadRequestProcessor {
         let response = ThreadForkResponse {
             thread: thread.clone(),
             disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
+            remote_write_guard: config_snapshot.remote_write_guard,
             model: config_snapshot.model.clone(),
             model_provider: session_configured.model_provider_id,
             service_tier: config_snapshot.service_tier.clone(),

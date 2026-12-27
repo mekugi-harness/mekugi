@@ -161,6 +161,8 @@ pub(crate) struct SessionConfiguration {
     pub(super) thread_name: Option<String>,
     /// Thread-owned plugin selection inherited by future turns.
     pub(super) disabled_plugin_ids: Vec<String>,
+    /// Live state only: a cold resume must not silently skip approvals.
+    pub(super) remote_write_guard: Option<bool>,
     /// Recorder policy resolved at startup and shared with persisted settings.
     pub(super) guardian_retention: Option<GuardianRetentionPolicy>,
 
@@ -282,6 +284,7 @@ impl SessionConfiguration {
             .map(|config| config.permission_profile.clone())
             .unwrap_or_else(|| self.permission_profile_state.snapshot());
         ThreadConfigSnapshot {
+            remote_write_guard: self.remote_write_guard,
             request_country: self.step_settings.request_country.clone(),
             model: self.step_settings.model.clone(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
@@ -426,6 +429,17 @@ impl SessionConfiguration {
         if let Some(turn_extension_init) = &updates.turn_extension_init {
             next_configuration.turn_extension_init = turn_extension_init.clone();
         }
+        if let Some(enabled) = updates.remote_write_guard {
+            if self.remote_write_guard.is_none() {
+                return Err(crate::config::ConstraintError::InvalidValue {
+                    field_name: "remoteWriteGuard",
+                    candidate: enabled.to_string(),
+                    allowed: "an interactive session with shell_guard enabled".to_string(),
+                    requirement_source: codex_config::RequirementSource::Unknown,
+                });
+            }
+            next_configuration.remote_write_guard = Some(enabled);
+        }
         if let Some(disabled_plugin_ids) = &updates.disabled_plugin_ids {
             next_configuration.disabled_plugin_ids = disabled_plugin_ids.clone();
         }
@@ -558,6 +572,7 @@ pub(crate) struct SessionSettingsUpdate {
     pub(crate) app_server_client_name: Option<String>,
     pub(crate) app_server_client_version: Option<String>,
     pub(crate) disabled_plugin_ids: Option<Vec<String>>,
+    pub(crate) remote_write_guard: Option<bool>,
 }
 
 async fn warm_plugins_and_skills_for_session_init(

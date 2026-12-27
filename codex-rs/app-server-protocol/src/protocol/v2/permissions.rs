@@ -407,6 +407,8 @@ pub struct PermissionProfileListParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct PermissionProfileSummary {
+    /// Human-readable name. Use the identifier, not this label, for selection.
+    pub label: String,
     /// Available permission profile identifier.
     pub id: String,
     /// Optional user-facing description for display in clients.

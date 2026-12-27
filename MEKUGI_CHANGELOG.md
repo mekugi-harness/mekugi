@@ -81,6 +81,10 @@ git diff rust-v0.173.0 HEAD
   The guard supports explicit executable paths, `env -i`, `command -p`, `PATH`
   overrides, and nested `-c` shells while preserving quoted heredoc bodies.
   Guard aliases are not added to the process-wide `PATH`.
+  `thread/settings/update` accepts `remoteWriteGuard` for VCS prompts
+  in the live thread only. Start, fork, resume, and settings notifications
+  report the switch or null when shell guarding is unavailable. It does
+  not change sudo, secrets, or the configured approval policy.
   GitHub CLI help, event listeners, port listings, and checked read-only GraphQL
   queries, including bounded file-backed payloads, do not request approval.
 - Native app-server publishes explicit command and file-change decisions with
@@ -567,7 +571,8 @@ git diff rust-v0.173.0 HEAD
   one turn separated by `\n`, stopping at queued shell commands, queued
   compactions, or `MAX_USER_INPUT_TEXT_CHARS`.
 - `permissionProfile/list` can use a loaded thread's workspace. Remote
-  callers cannot choose a different catalog directory.
+  callers cannot choose a different catalog directory. Each profile has
+  a display `label` distinct from its selection `id`.
 - `profile/list` lists `$CODEX_HOME/*.config.toml` profiles (with a base
   `config.toml` / `openai` fallback when unmatched) and is admitted on
   remote-human connections; `model/list` and `thread/start` accept an

@@ -357,6 +357,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
         approvals_reviewer: ApprovalsReviewer::User,
         sandbox: SandboxPolicy::DangerFullAccess,
         active_permission_profile: None,
+        remote_write_guard: None,
         reasoning_effort: None,
         multi_agent_mode: Default::default(),
         initial_turns_page: Some(TurnsPage {
