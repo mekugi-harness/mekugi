@@ -17,6 +17,19 @@ model/effort/tier, layout, roster, child history, and retained Diff return; expl
 `-m`/`-c` overrides named settings. Drafts, selections, filters, and scroll positions do
 not return.
 
+For a one-time follow-up, ask the agent to check back later. For example,
+“Check the SSD metrics again in 24 hours and compare them with today.”
+The agent can set a wake-up in a saved main conversation. You can close
+the UI. The managed daemon needs to be running to act on it. If it was
+offline, it checks overdue wake-ups at startup. The follow-up waits for
+the conversation to be idle and uses its existing permissions. Archiving
+the conversation cancels pending wake-ups. In the Web UI sidebar,
+a moon counts down to the next wake-up while the thread is idle.
+“Due” means the scheduled time has arrived but the turn hasn't started.
+The composer shows “Sleeping until” with the local wake time. You can
+still send messages. The transcript records both the scheduled time
+and when the agent actually wakes, with the reminder label if supplied.
+
 `/fork` asks Codex to branch the conversation and switches to the new thread
 if Codex accepts it. With `/fork PROMPT`, the trailing text is sent to the
 new thread. The original stays resumable. A failed fork keeps the original

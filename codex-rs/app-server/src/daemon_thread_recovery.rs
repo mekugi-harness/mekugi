@@ -32,6 +32,7 @@ pub(crate) async fn snapshot(
 pub(crate) async fn start_recovery(
     path: PathBuf,
     processor: std::sync::Arc<crate::message_processor::MessageProcessor>,
+    restored: tokio::sync::oneshot::Sender<()>,
 ) -> io::Result<tokio::task::JoinHandle<()>> {
     let candidates = tokio::task::spawn_blocking(move || {
         let candidates = daemon_recovery::read_snapshot(&path);
@@ -46,5 +47,6 @@ pub(crate) async fn start_recovery(
     .map_err(io::Error::other)??;
     Ok(tokio::spawn(async move {
         processor.restore_daemon_threads(candidates).await;
+        let _ = restored.send(());
     }))
 }

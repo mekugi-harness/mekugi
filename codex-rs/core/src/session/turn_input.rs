@@ -28,6 +28,8 @@ use crate::WithTurnExtensionData;
 use crate::agent::helper_daybreak::turn::HelperTurnAdmission;
 use crate::context::ContextualUserFragment;
 use crate::context::GuardianSenderMessages;
+use crate::context::InternalContextSource;
+use crate::context::InternalModelContextFragment;
 use crate::state::ActiveTurn;
 use crate::state::AdditionalContextFormat;
 use crate::state::TurnState;
@@ -79,7 +81,8 @@ pub(crate) struct PendingWorkTurnReservation {
 
 /// Why input is starting a turn; shared by admission and input delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TurnStartKind {
+enum TurnStartKind<'a> {
+    Scheduled(&'a codex_state::ThreadWakeup),
     User,
     Automatic,
     Recovery,
@@ -137,7 +140,7 @@ impl PreparedTurnInputSettings {
         self,
         session: &Arc<Session>,
         submission_id: String,
-        kind: TurnStartKind,
+        kind: TurnStartKind<'_>,
     ) -> CodexResult<Arc<TurnContext>> {
         let TurnStartOptions {
             turn_trigger,
@@ -173,9 +176,25 @@ impl PreparedTurnInputSettings {
             cyber_access_program,
             helper_admission,
         };
-        let (turn_context, settings_snapshot) = session
-            .new_turn_with_sub_id(submission_id.clone(), updates, options)
-            .await?;
+        let (turn_context, settings_snapshot) = if let TurnStartKind::Scheduled(alarm) = kind {
+            // Check the proposed settings inside the same commit as turn admission.
+            session
+                .new_turn_with_sub_id_if(submission_id.clone(), updates, options, |_, proposed| {
+                    !proposed.session_source.is_non_root_agent()
+                        && proposed
+                            .thread_config_snapshot(proposed.environments.clone())
+                            .wakeup_scope()
+                            == alarm.scope
+                })
+                .await?
+                .ok_or_else(|| {
+                    CodexErr::InvalidRequest("scheduled thread execution scope changed".into())
+                })?
+        } else {
+            session
+                .new_turn_with_sub_id(submission_id.clone(), updates, options)
+                .await?
+        };
         turn_context
             .turn_metadata_state
             .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
@@ -652,6 +671,51 @@ async fn start_task_if_idle(
     }
 }
 
+#[tracing::instrument(skip_all, fields(alarm_id = %alarm.id))]
+pub(super) async fn start_wakeup(
+    session: &Arc<Session>,
+    submission_id: String,
+    alarm: &codex_state::ThreadWakeup,
+) -> CodexResult<TurnInputSubmission> {
+    session.conversation.check_history_recovery()?;
+    if alarm.thread_id != session.thread_id {
+        return Err(CodexErr::InvalidRequest(
+            "wake-up belongs to another thread".into(),
+        ));
+    }
+    let mut body = format!(
+        "Scheduled wake-up {} is due. No new user input or authorization.",
+        alarm.id
+    );
+    if let Some(reason) = &alarm.reason {
+        let label = serde_json::json!(reason)
+            .to_string()
+            .replace('<', "\\u003c");
+        body.push_str(&format!(" Agent-written label: {label}"));
+    }
+    let event = InternalModelContextFragment::new(
+        InternalContextSource::from_static("scheduled_wakeup"),
+        body,
+    );
+    let request = TurnInputRequest::new(SubmittedTurnInput::ResponseItem(
+        ContextualUserFragment::into(event),
+    ))
+    .on_start(TurnStartOptions {
+        turn_trigger: Some("scheduled_wakeup".into()),
+        ..Default::default()
+    });
+
+    start_if_idle(
+        session,
+        request.into(),
+        submission_id,
+        TurnStartKind::Scheduled(alarm),
+        None,
+        None,
+    )
+    .await
+}
+
 #[expect(
     clippy::await_holding_invalid_type,
     reason = "the previous turn check and idle reservation must be atomic"
@@ -660,7 +724,7 @@ async fn start_if_idle(
     session: &Arc<Session>,
     request: WithTurnExtensionData<TurnInputRequest>,
     submission_id: String,
-    kind: TurnStartKind,
+    kind: TurnStartKind<'_>,
     expected_previous_turn_id: Option<String>,
     realtime_handoff_id: Option<uuid::Uuid>,
 ) -> CodexResult<TurnInputSubmission> {
@@ -791,6 +855,34 @@ async fn start_if_idle(
                 )
                 .await,
             );
+        }
+        TurnStartKind::Scheduled(alarm) => {
+            // Do not expose the event to pending-input drains or suspension
+            // until the reserved task has won durable admission.
+            let wakeup = crate::tasks::ScheduledStart {
+                alarm,
+                reservation: &turn_state,
+                input: pending_turn_input(
+                    session,
+                    input,
+                    None,
+                    &turn_context.sub_id,
+                    input_metadata,
+                )
+                .await,
+            };
+            let result = session
+                .start_task_with_wakeup(
+                    turn_context,
+                    task_input,
+                    RegularTask::scheduled(alarm),
+                    Some(Box::new(wakeup)),
+                )
+                .await;
+            if !matches!(result, TurnInputSubmission::Started { .. }) {
+                session.clear_reserved_idle_turn(&turn_state).await;
+            }
+            return Ok(result);
         }
         TurnStartKind::Automatic | TurnStartKind::Recovery => {
             // Empty automatic user input resumes sampling without a new message.

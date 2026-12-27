@@ -69,6 +69,37 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const ScheduledWakeup: Story = {
+  args: {
+    entries: [
+      { ...prompt, text: "Check the deployment in five minutes." },
+      ...["schedule_wakeup", "scheduled_wakeup"].map((name, i) =>
+        projected(
+          itemToEntry(
+            {
+              type: "functionCallOutput",
+              id: `wakeup:${name}:alarm`,
+              name,
+              namespace: "functions",
+              output: JSON.stringify({
+                at: new Date(Date.now() - 1000 + i * 1000),
+                reason: "Check deployment",
+              }),
+            },
+            2 + i,
+            1 + i,
+            "turn-" + i,
+          )!,
+        ),
+      ),
+      { ...reply, text: "The deployment succeeded." },
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Wake-up scheduled for/)).toBeVisible();
+    await expect(canvas.getByText(/Woke up at/)).toBeVisible();
+  },
+};
 export const LoadingHistory: Story = {
   render(args) {
     // Create per mount because Storybook can rerender the same story with changed Controls.

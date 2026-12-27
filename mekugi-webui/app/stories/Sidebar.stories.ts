@@ -50,6 +50,21 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Threads: Story = {};
+export const Sleeping: Story = {
+  args: {
+    wakeups: {
+      selected: Math.floor(now / 1000) + 302,
+      working: Math.floor(now / 1000) + 600,
+      attention: Math.floor(now / 1000) + 900,
+      unknown: Math.floor(now / 1000) - 1,
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getAllByRole("link", { name: /Sleeping/ })).toHaveLength(2);
+    await expect(canvas.getByRole("link", { name: /Wake-up in/ })).toHaveTextContent(/\dm \d\ds/);
+    await expect(canvas.getByRole("link", { name: /Wake-up due/ })).toHaveTextContent("Due");
+  },
+};
 export const PinnedAndUnread: Story = {
   args: {
     pinnedIds: ["attention"],

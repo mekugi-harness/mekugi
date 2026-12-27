@@ -2734,6 +2734,16 @@ pub struct ThreadStatusChangedNotification {
     pub status: ThreadStatus,
 }
 
+/// Replacement snapshot of the earliest pending wake-up per thread.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadWakeupsChangedNotification {
+    /// Thread ID to UTC Unix seconds, rounded up to the next second.
+    #[ts(type = "Record<string, number>")]
+    pub next_at: HashMap<String, i64>,
+}
+
 /// The first unread position in a durable local thread. A null position means read.
 /// The opaque revision guards edits against activity or marks the caller has not seen.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

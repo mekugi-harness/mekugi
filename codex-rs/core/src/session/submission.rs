@@ -23,6 +23,10 @@ pub(crate) enum SubmissionOp {
         mode: TurnInputMode,
         reply: oneshot::Sender<CodexResult<TurnInputSubmission>>,
     },
+    ScheduledWakeup {
+        alarm: Box<codex_state::ThreadWakeup>,
+        reply: oneshot::Sender<CodexResult<TurnInputSubmission>>,
+    },
     ShellIfIdle {
         command: String,
         reply: oneshot::Sender<StartIfIdleSubmission>,
@@ -52,6 +56,7 @@ impl SubmissionOp {
             Self::Answer(_)
             | Self::InterruptTurn { .. }
             | Self::TurnInput { .. }
+            | Self::ScheduledWakeup { .. }
             | Self::ShellIfIdle { .. }
             | Self::Compact { .. } => None,
         }
@@ -63,6 +68,7 @@ impl SubmissionOp {
             Self::Answer(answer) => answer.kind(),
             Self::InterruptTurn { .. } => "interrupt",
             Self::TurnInput { .. } => "turn_input",
+            Self::ScheduledWakeup { .. } => "scheduled_wakeup",
             Self::ShellIfIdle { .. } => "shell_if_idle",
             Self::Compact { .. } => "manual_compact",
         }
@@ -81,6 +87,9 @@ impl std::fmt::Debug for SubmissionOp {
                 .debug_struct("TurnInput")
                 .field("requested_settings", &request.thread_settings)
                 .finish(),
+            Self::ScheduledWakeup { alarm, .. } => {
+                f.debug_tuple("ScheduledWakeup").field(&alarm.id).finish()
+            }
             Self::ShellIfIdle { .. } => f.debug_struct("ShellIfIdle").finish_non_exhaustive(),
             Self::Compact { admission, .. } => f.debug_tuple("Compact").field(admission).finish(),
         }

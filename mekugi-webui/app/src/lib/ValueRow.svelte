@@ -10,6 +10,8 @@
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
   import SearchIcon from "@lucide/svelte/icons/search";
   import QuestionIcon from "@lucide/svelte/icons/message-circle-question-mark";
+  import MoonStar from "@lucide/svelte/icons/moon-star";
+  import Sunrise from "@lucide/svelte/icons/sunrise";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import Code from "./Code.svelte";
@@ -351,6 +353,10 @@
             <CircleAlertIcon />
           {:else if value.questions?.length}
             <QuestionIcon />
+          {:else if verbLower === "schedule"}
+            <MoonStar />
+          {:else if verbLower === "resume"}
+            <Sunrise />
           {:else if verbLower === "search"}
             <SearchIcon />
           {:else if verbLower === "delete" || verbLower === "deleted"}

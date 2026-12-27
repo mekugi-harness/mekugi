@@ -1232,6 +1232,9 @@ ON CONFLICT(id) DO UPDATE SET
         .bind(memory_mode)
         .execute_with_busy_retry(self.pool.as_ref())
         .await?;
+        if metadata.archived_at.is_some() {
+            self.refresh_wakeups();
+        }
         self.insert_thread_spawn_edge_from_source_if_absent(metadata.id, metadata.source.as_str())
             .await?;
         Ok(())

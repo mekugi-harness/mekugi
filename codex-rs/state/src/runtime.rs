@@ -63,6 +63,7 @@ mod thread_read_state;
 mod thread_section_order;
 mod thread_sections;
 mod threads;
+mod wakeups;
 
 pub use external_agent_config_imports::ExternalAgentConfigImportDetailsRecord;
 pub use external_agent_config_imports::ExternalAgentConfigImportFailureRecord;
@@ -88,6 +89,7 @@ pub use thread_read_state::ReadStateOperation;
 pub use thread_read_state::ReadStateUpdate;
 pub use thread_read_state::ThreadReadState;
 pub use threads::ThreadFilterOptions;
+pub use wakeups::ThreadWakeup;
 
 // "Partition" is the retained-log-content bucket we cap at 10 MiB:
 // - one bucket per non-null thread_id
@@ -109,6 +111,7 @@ pub struct StateRuntime {
     memories: MemoryStore,
     memories_v2: Arc<tokio::sync::OnceCell<MemoryStore>>,
     thread_queue: SqliteQueueStore,
+    wakeup_changes: tokio::sync::watch::Sender<()>,
     thread_updated_at_millis: Arc<AtomicI64>,
     thread_recency_at_millis: Arc<AtomicI64>,
     reclamation: Arc<reclamation::SqliteReclamationWorker>,
@@ -283,6 +286,7 @@ impl StateRuntime {
             memories: MemoryStore::new(Arc::clone(&memories_pool), Arc::clone(&pool)),
             memories_v2: Arc::new(tokio::sync::OnceCell::new()),
             thread_queue: SqliteQueueStore::new(queue_pool),
+            wakeup_changes: tokio::sync::watch::Sender::new(()),
             pool,
             logs_pool,
             diagnostic_logs_error,

@@ -373,6 +373,7 @@
                 {thread}
                 {backend}
                 {now}
+                wakeAt={acpRow ? undefined : owner.wakeups[thread.id]}
                 pinned={hub.isPinned(owner.id, stateId, acpRow?.pinned)}
                 unread={hub.isUnread(owner.id, thread)}
                 onnavigate={() => {

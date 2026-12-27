@@ -53,6 +53,11 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   to all standalone threads. Both scopes show pinned threads first and
   order each group by latest update. A sidebar dot marks unread messages
   (assistant messages, final replies, and async user messages).
+  An online idle thread with scheduled wake-ups shows a moon and the
+  countdown to the earliest alarm, or Due until admitted. Active work
+  and requests for attention take precedence. Show the local wake time
+  above the composer while sleeping. The transcript distinguishes
+  scheduling from actual wake-up, including the optional reason.
   Existing threads without read history start clear. Opening a thread
   from the list or switcher, focusing its transcript or composer, or sending
   a message marks it read.

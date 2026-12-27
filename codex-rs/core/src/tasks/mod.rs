@@ -78,6 +78,12 @@ pub(crate) use user_shell::execute_user_shell_command;
 pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
 static ACTIVE_TURNS: Gauge = Gauge::new("core.turns.active");
 
+pub(crate) struct ScheduledStart<'a> {
+    pub(crate) alarm: &'a codex_state::ThreadWakeup,
+    pub(crate) reservation: &'a Arc<Mutex<TurnState>>,
+    pub(crate) input: TurnInput,
+}
+
 pub(crate) struct ManualReset(pub(crate) String);
 
 /// A manual compact whose successful checkpoint may be followed by a model turn.
@@ -340,15 +346,26 @@ impl Session {
         self.start_task(turn_context, input, task).await
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "register the turn and its pending input atomically with the suspension fence"
-    )]
     pub(crate) async fn start_task<T: SessionTask>(
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
         input: Vec<TurnInput>,
         task: T,
+    ) -> TurnInputSubmission {
+        self.start_task_with_wakeup(turn_context, input, task, /*wakeup*/ None)
+            .await
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "register the turn and its pending input atomically with the suspension fence"
+    )]
+    pub(crate) async fn start_task_with_wakeup<T: SessionTask>(
+        self: &Arc<Self>,
+        turn_context: Arc<TurnContext>,
+        input: Vec<TurnInput>,
+        task: T,
+        wakeup: Option<Box<ScheduledStart<'_>>>,
     ) -> TurnInputSubmission {
         self.activate_plugin_selection(&turn_context).await;
         // Inherited or recovered roots are applied before task start. Otherwise this
@@ -385,6 +402,15 @@ impl Session {
             if self.turn_starts_closed() {
                 return TurnInputSubmission::NotSubmitted {
                     reason: NotSubmittedReason::ServerDraining,
+                };
+            }
+            if let Some(wakeup) = &wakeup
+                && active
+                    .as_ref()
+                    .is_none_or(|turn| !Arc::ptr_eq(&turn.turn_state, wakeup.reservation))
+            {
+                return TurnInputSubmission::NotSubmitted {
+                    reason: NotSubmittedReason::Superseded,
                 };
             }
             let turn = active.get_or_insert_with(ActiveTurn::default);
@@ -432,6 +458,25 @@ impl Session {
             };
         };
         debug_assert!(turn.task.is_none());
+        // Final registration fence: preparation can outlive the lease.
+        // Consume only after all rejection points, before draining any input.
+        if let Some(wakeup) = wakeup {
+            let admitted = match self.state_db() {
+                Some(db) => db.admit_wakeup(wakeup.alarm).await.unwrap_or_else(|err| {
+                    warn!(%err, "could not admit scheduled wake-up");
+                    false
+                }),
+                None => false,
+            };
+            if !admitted {
+                return TurnInputSubmission::NotSubmitted {
+                    reason: NotSubmittedReason::Superseded,
+                };
+            }
+            self.input_queue
+                .extend_pending_input_for_turn_state(&turn_state, vec![wakeup.input])
+                .await;
+        }
         // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.
         let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
         self.input_queue

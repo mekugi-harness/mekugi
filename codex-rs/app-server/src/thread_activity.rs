@@ -371,6 +371,7 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
         }
         ("utils", "replaceFile" | "updateJson") => Some("Preparing edits"),
         ("figure", "help") => Some("Checking visualization capabilities"),
+        ("tools", "schedule_wakeup") => Some("Scheduling a wake-up"),
         ("tools", "wait_command") => Some("Waiting for a command"),
         ("tools", "exec_command") => Some("Preparing a command"),
         ("tools", "write_stdin") => Some("Sending input"),

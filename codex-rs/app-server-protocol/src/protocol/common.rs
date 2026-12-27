@@ -2187,6 +2187,7 @@ server_notification_definitions! {
     /// NEW NOTIFICATIONS
     Error => "error" (v2::ErrorNotification),
     ThreadStarted => "thread/started" (v2::ThreadStartedNotification),
+    ThreadWakeupsChanged => "thread/wakeups/changed" (v2::ThreadWakeupsChangedNotification),
     ThreadStatusChanged => "thread/status/changed" (v2::ThreadStatusChangedNotification),
     ThreadAwayModeChanged => "thread/awayMode/changed" (v2::ThreadAwayModeChangedNotification),
     #[experimental("thread/readState/changed")]

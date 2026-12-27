@@ -18,6 +18,7 @@
     attachedFile = false,
     waiting = false,
     quiet = false,
+    sleeping = false,
     connecting = false,
   }: {
     draft: string;
@@ -28,6 +29,7 @@
     attachedFile?: boolean;
     waiting?: boolean;
     quiet?: boolean;
+    sleeping?: boolean;
     connecting?: boolean;
   } = $props();
   const machine = new Machine(
@@ -134,6 +136,7 @@
   $effect.pre(() => {
     stream.turnStartedAt = 1000;
     stream.lastActivityAt = quiet ? 2000 : 60000;
+    machine.wakeups = sleeping ? { preview: Math.floor(Date.now() / 1000) + 300 } : {};
     machine.connection = connecting ? "connecting" : mode === "offline" ? "lost" : "open";
     stream.activeTurnId = mode === "working" ? "turn-1" : undefined;
   });
@@ -180,7 +183,7 @@
         bind:this={composer}
         {machine}
         {speech}
-        now={61000}
+        now={sleeping ? Date.now() : 61000}
         thread="preview"
         input={{ stoppable: mode === "working" }}
         agent={mode === "delegate" ? "/root/check" : "/root"}

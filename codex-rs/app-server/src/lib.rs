@@ -1021,9 +1021,14 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
+            let (restored, after_restore) = tokio::sync::oneshot::channel();
             let recovery_task = if let Some(path) = &recovery_file {
-                match daemon_thread_recovery::start_recovery(path.clone(), Arc::clone(&processor))
-                    .await
+                match daemon_thread_recovery::start_recovery(
+                    path.clone(),
+                    Arc::clone(&processor),
+                    restored,
+                )
+                .await
                 {
                     Ok(task) => Some(task),
                     Err(err) => {
@@ -1031,6 +1036,14 @@ pub async fn run_main_with_transport_options(
                         None
                     }
                 }
+            } else {
+                drop(restored);
+                None
+            };
+            let wakeup_task = if managed_daemon {
+                processor
+                    .thread_processor()
+                    .start_wakeup_runner(processor.turn_admission.clone(), after_restore)
             } else {
                 None
             };
@@ -1285,6 +1298,9 @@ pub async fn run_main_with_transport_options(
                                             connection_state
                                                 .outbound_initialized
                                                 .store(true, std::sync::atomic::Ordering::Release);
+                                            if managed_daemon && let Some(db) = &state_db {
+                                                db.refresh_wakeups();
+                                            }
                                         }
                                     }
                                     JSONRPCMessage::Response(response) => {
@@ -1360,6 +1376,14 @@ pub async fn run_main_with_transport_options(
 
             if let Some(task) = recovery_task {
                 task.abort();
+            }
+            if let Some(task) = wakeup_task {
+                task.abort();
+                if let Err(err) = task.await
+                    && !err.is_cancelled()
+                {
+                    warn!(%err, "wake-up runner failed");
+                }
             }
             drop(snapshot);
             drop(thread_listener_tasks);

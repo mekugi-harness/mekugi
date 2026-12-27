@@ -12,6 +12,7 @@
     extraMachines = [],
     threads,
     selected,
+    wakeups = {},
     status,
     workspaceList = false,
     pinnedIds = [],
@@ -23,6 +24,7 @@
     extraMachines?: string[];
     threads: Listed[];
     selected: string;
+    wakeups?: Record<string, number>;
     status: "ready" | "offline" | "loading" | "failed" | "unconfigured";
     workspaceList?: boolean;
     pinnedIds?: string[];
@@ -40,6 +42,7 @@
     target.refreshing = status === "loading";
     target.listError = status === "failed";
     target.sessions = threads;
+    target.wakeups = wakeups;
     const others = extraMachines.map((label, i) => {
       const extra = new Machine(label, `https://example-${i + 2}.invalid`, "fixture", `extra-${i}`);
       extra.connection = "open";

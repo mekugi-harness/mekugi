@@ -25,6 +25,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   executor filesystem observations and effects (`exec-server`),
+  one-shot wake-ups (`core/src/tools/handlers/schedule_wakeup.rs`,
+  `state/src/runtime/wakeups.rs`, `app-server/src/request_processors/wakeups.rs`),
   shell comparison, session waits, PTY batches and full command logs
   (`core/src/unified_exec`), JS shell schemas and handlers
   (`core/src/tools/handlers/{shell_spec,unified_exec}.rs`),

@@ -33,11 +33,19 @@ pub(crate) struct RegularTaskOutput {
 }
 
 #[derive(Default)]
-pub(crate) struct RegularTask;
+pub(crate) struct RegularTask {
+    wakeup: Option<(String, Option<String>)>,
+}
 
 impl RegularTask {
     pub(crate) fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub(crate) fn scheduled(alarm: &codex_state::ThreadWakeup) -> Self {
+        Self {
+            wakeup: Some((alarm.id.clone(), alarm.reason.clone())),
+        }
     }
 }
 
@@ -73,6 +81,16 @@ impl SessionTask for RegularTask {
         // not wait on startup prewarm resolution.
         let prewarmed_client_session = async {
             sess.emit_turn_started(&ctx, TaskKind::Regular).await;
+            if let Some((id, reason)) = &self.wakeup {
+                sess.emit_wakeup_receipt(
+                    &ctx,
+                    id,
+                    chrono::Utc::now(),
+                    reason.as_deref(),
+                    "scheduled_wakeup",
+                )
+                .await;
+            }
             sess.start_deferred_mcp_reprojection();
             // Regular-start contributors run once, after the task is visible and interruptible.
             let preparation = sess

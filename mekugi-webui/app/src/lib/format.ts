@@ -26,6 +26,10 @@ export function date(unixMs: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function wakeTime(ms: number): string {
+  return `${date(ms)}:${pad(new Date(ms).getSeconds())}`;
+}
+
 export function contextResetLabel(used: number | null, capacity: number | null): string {
   if (used == null) return "Context reset";
   if (capacity == null || capacity <= 0) return `Context reset at ${used} tokens`;

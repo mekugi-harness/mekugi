@@ -1,3 +1,17 @@
+<script module lang="ts">
+  import { fromStore, readable } from "svelte/store";
+
+  // Only sleeping cards subscribe. Keep list ages on the sidebar's minute clock.
+  const clock = fromStore(
+    readable(0, (set) => {
+      const tick = () => set(Math.floor(Date.now() / 1000));
+      tick();
+      const timer = setInterval(tick, 1000);
+      return () => clearInterval(timer);
+    }),
+  );
+</script>
+
 <script lang="ts">
   import AgyMark from "./AgyMark.svelte";
   import Archive from "@lucide/svelte/icons/archive";
@@ -6,10 +20,11 @@
   import Folder from "@lucide/svelte/icons/folder";
   import Laptop from "@lucide/svelte/icons/laptop";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import MoonStar from "@lucide/svelte/icons/moon-star";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
   import Trash2 from "@lucide/svelte/icons/trash-2";
-  import { basename, date, statusText } from "./format";
+  import { basename, date, duration, statusText } from "./format";
   import { activity, threadName, updateAge } from "./listings";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
@@ -24,6 +39,7 @@
     href,
     current,
     now,
+    wakeAt,
     pinned = false,
     unread = false,
     onnavigate,
@@ -38,6 +54,7 @@
     href?: string;
     current: boolean;
     now: number;
+    wakeAt?: number;
     pinned?: boolean;
     unread?: boolean;
     onnavigate: () => void;
@@ -56,6 +73,11 @@
     return { initials: Array.from(label.toUpperCase()).slice(0, 2).join(""), tone: hash % 3 };
   });
   const updated = $derived(thread.updated ? `Updated ${date(thread.updated)}` : undefined);
+  const sleeping = $derived(href && activity(thread) === "idle" ? wakeAt : undefined);
+  const remaining = $derived(sleeping == null ? 0 : sleeping - clock.current);
+  const countdown = $derived(
+    remaining <= 0 ? "Due" : remaining < 60 ? `${remaining}s` : duration(remaining * 1000),
+  );
   const description = $derived(
     [
       name,
@@ -65,7 +87,11 @@
       updated,
       pinned ? "Pinned" : undefined,
       unread ? "Unread" : undefined,
-      href ? statusText(thread.status) : "Offline",
+      sleeping != null
+        ? `Sleeping · Wake-up ${remaining > 0 ? "in " + countdown : "due"}`
+        : href
+          ? statusText(thread.status)
+          : "Offline",
     ]
       .filter(Boolean)
       .join("\n"),
@@ -133,6 +159,11 @@
         />
       {:else if href && thread.status.running}
         <LoaderCircle aria-hidden="true" class="ml-auto text-positive motion-safe:animate-spin" />
+      {:else if sleeping != null}
+        <span class="ml-auto inline-flex shrink-0 items-center gap-1 text-working-ink tabular-nums">
+          <MoonStar aria-hidden="true" />
+          {countdown}
+        </span>
       {/if}
     </span>
   </a>

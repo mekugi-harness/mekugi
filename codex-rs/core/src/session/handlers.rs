@@ -723,6 +723,11 @@ pub(super) async fn submission_loop(
                     let _ = reply.send(result);
                     return false;
                 }
+                SubmissionOp::ScheduledWakeup { alarm, reply } => {
+                    let result = turn_input::start_wakeup(&sess, sub.id.clone(), &alarm).await;
+                    let _ = reply.send(result);
+                    return false;
+                }
                 SubmissionOp::ShellIfIdle { command, reply } => {
                     let result = turn_input::start_shell_if_idle(&sess, sub.id.clone(), command).await;
                     let _ = reply.send(result);

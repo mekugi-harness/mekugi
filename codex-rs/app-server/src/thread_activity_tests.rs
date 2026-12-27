@@ -352,6 +352,10 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
 fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
     for (source, expected) in [
         (
+            "await tools.schedule_wakeup({ after: '5m' })",
+            Some("Scheduling a wake-up"),
+        ),
+        (
             "await tools.wait_command({ session_id: 1 })",
             Some("Waiting for a command"),
         ),

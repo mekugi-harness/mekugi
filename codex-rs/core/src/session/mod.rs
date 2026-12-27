@@ -1238,6 +1238,27 @@ impl SessionIo {
         reply_rx.await.unwrap_or(Err(CodexErr::InternalAgentDied))
     }
 
+    pub(crate) async fn submit_scheduled_wakeup(
+        &self,
+        alarm: codex_state::ThreadWakeup,
+    ) -> CodexResult<TurnInputSubmission> {
+        let (reply, result) = oneshot::channel();
+        self.submit_with_id(Box::new(Submission {
+            id: new_submission_id(),
+            op: SubmissionOp::ScheduledWakeup {
+                alarm: Box::new(alarm),
+                reply,
+            },
+            turn_extension_init: None,
+            parent_turn_id: None,
+            root_turn_id: None,
+            residency_guard: None,
+            message_delivery: None,
+        }))
+        .await?;
+        result.await.unwrap_or(Err(CodexErr::InternalAgentDied))
+    }
+
     pub(crate) async fn submit_shell_if_idle(
         &self,
         command: String,

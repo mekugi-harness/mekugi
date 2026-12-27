@@ -523,6 +523,7 @@ mod thread_read_state;
 mod thread_sections;
 mod token_usage_replay;
 mod turn_processor;
+mod wakeups;
 mod windows_sandbox_processor;
 
 pub(crate) use account_processor::AccountRequestProcessor;

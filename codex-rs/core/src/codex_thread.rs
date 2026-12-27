@@ -671,10 +671,24 @@ impl CodexThread {
         &self,
         request: impl Into<WithTurnExtensionData<TurnInputRequest>>,
     ) -> CodexResult<StartIfIdleSubmission> {
-        match self
+        let result = self
             .submit_turn_input_with_mode(request, TurnInputMode::StartIfIdle)
-            .await?
-        {
+            .await?;
+        Self::idle_submission(result)
+    }
+
+    /// An alarm never steers a busy turn or supplies user input.
+    pub async fn start_scheduled_wakeup(
+        &self,
+        alarm: codex_state::ThreadWakeup,
+    ) -> CodexResult<StartIfIdleSubmission> {
+        self.ensure_execution_capacity_for_turn_start(self.session.services.agent_control.as_ref())
+            .await?;
+        Self::idle_submission(self.io.submit_scheduled_wakeup(alarm).await?)
+    }
+
+    fn idle_submission(result: TurnInputSubmission) -> CodexResult<StartIfIdleSubmission> {
+        match result {
             TurnInputSubmission::Started {
                 turn_id,
                 root_turn_id,

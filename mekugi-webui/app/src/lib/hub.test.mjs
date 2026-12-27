@@ -305,6 +305,10 @@ test("only agent messages mark an unfocused thread unread, and focusing clears i
   startMachine.call(machine);
 
   // Non-message notifications must not mark the thread unread.
+  notify("thread/wakeups/changed", { nextAt: { t1: 1800000000 } });
+  assert.equal(machine.wakeups.t1, 1800000000);
+  notify("thread/wakeups/changed", { nextAt: {} });
+  assert.equal(machine.wakeups.t1, undefined);
   notify("turn/started", { threadId: "t1", turn: { startedAt: 100 } });
   notify("thread/status/changed", {
     threadId: "t1",

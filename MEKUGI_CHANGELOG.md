@@ -81,6 +81,15 @@ git diff rust-v0.173.0 HEAD
 - Native app-server publishes explicit command and file-change decisions with
   `item/approval/updated` and retains them on their transcript item, separate
   from execution results. Older history without a decision remains readable.
+- The managed daemon adds deferred `schedule_wakeup` to persistent root
+  threads. SQLite stores one-shot deadlines independently of shell sessions.
+  Overdue alarms resume the original thread and request an idle-only turn
+  with internal context, without adding a user message. The additive v2
+  `thread/wakeups/changed` notification reports the next pending deadline
+  per thread on connection and changes. Older clients can ignore it.
+  Task admission consumes the alarm once, not on turn completion.
+  Scheduling and automatic start produce retained function output items
+  with the deadline or actual wake time and optional label.
 - Unified exec streams startup output after the command-start event.
   JavaScript `exec_command` waits for exit, supports a hard `timeout_ms`
   and can hand off to the background automatically or by request.

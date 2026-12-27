@@ -28,7 +28,7 @@ use tokio::time::Instant;
 
 #[cfg(test)]
 #[path = "thread_listener_shutdown_tests.rs"]
-mod listener_shutdown_tests;
+pub(super) mod listener_shutdown_tests;
 
 #[cfg(test)]
 #[path = "thread_replay_tests.rs"]

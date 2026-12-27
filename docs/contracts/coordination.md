@@ -38,6 +38,28 @@ Inherited from [product requirements](../product.md#user-requirements):
   A queued message alone does not assign work.
   `new_context` owns summary-free reset and source reload separately (wait-specific reset
   composition is deferred; a `new_context` acknowledgement is not completion proof).
+- **One-shot wake-ups**: the managed daemon exposes deferred
+  `schedule_wakeup` on persistent root threads with `exec` enabled.
+  Pass either `after` (a
+  positive integer followed by `s`, `m`, `h` or `d`) or `at` (RFC 3339
+  with offset). Optional `reason` is an agent-written label up to 512 bytes.
+  The receipt contains `id` and UTC `at`. Up to 32 alarms can be pending per
+  thread. There is no recurrence or shell process.
+  On connection and alarm changes the managed daemon broadcasts
+  `thread/wakeups/changed`. Its `nextAt` map replaces the previous snapshot:
+  each thread with alarms maps to its earliest deadline in Unix seconds
+  rounded up, not the retry time. No reasons or scopes are disclosed
+  in the snapshot. Successful scheduling and automatic turn start emit
+  retained `functions` output items named `schedule_wakeup` and
+  `scheduled_wakeup`, carrying the scheduled and actual UTC `at` times
+  respectively and the optional `reason`. These are not model inputs.
+  The daemon restores overdue alarms after startup recovery, resumes the
+  original thread if unloaded and starts an automatic turn only when idle.
+  Delivery uses a tagged internal event, not a new user request or permission.
+  A changed execution scope defers delivery. Archiving cancels pending alarms.
+  At task registration, only the current unexpired claim can consume the
+  alarm. An interruption before admission leaves it retriable. After admission
+  the alarm is spent, even if the turn is interrupted before it finishes.
 - **Shell sessions** use `exec_command` as their sole launcher. The default
   foreground wait pauses the JavaScript cell deadline until exit or a single
   handoff at the runtime threshold. `background: true` hands off on launch.

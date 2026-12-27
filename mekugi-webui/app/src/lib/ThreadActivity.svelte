@@ -2,7 +2,8 @@
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import type { Stream } from "./stream.svelte";
   import type { Machine } from "./hub.svelte";
-  import { statusText } from "./format";
+  import MoonStar from "@lucide/svelte/icons/moon-star";
+  import { statusText, wakeTime } from "./format";
 
   function liveDuration(ms: number): string {
     const seconds = Math.floor(Math.max(0, ms + 250) / 1000);
@@ -18,8 +19,14 @@
     machine,
     now,
     asking,
-  }: { stream: Stream | AcpStreamAdapter; machine: Machine; now: number; asking: boolean } =
-    $props();
+    wakeAt,
+  }: {
+    wakeAt?: number;
+    stream: Stream | AcpStreamAdapter;
+    machine: Machine;
+    now: number;
+    asking: boolean;
+  } = $props();
 
   const agent = $derived(
     stream.roster.agents.find((a) => a.thread === stream.threadId) ?? stream.byName.get("/root"),
@@ -52,7 +59,10 @@
     if (stream.retryNotice) return stream.retryNotice;
     if (waiting)
       return stream.status.text?.startsWith("Waiting") ? stream.status.text : "Waiting for input";
-    if (!running) return;
+    if (!running) {
+      if (wakeAt == null) return;
+      return wakeAt * 1000 > now ? `Sleeping until ${wakeTime(wakeAt * 1000)}` : "Wake-up due";
+    }
     if (agent?.activity) return agent.activity;
     const latest = stream.transcriptEntries.at(-1);
     if (latest?.turnId === stream.activeTurnId && latest?.running) {
@@ -65,8 +75,10 @@
 </script>
 
 {#if label}
-  <div class="mb-2 flex min-w-0 items-center gap-2 px-1 text-small text-muted" data-thread-activity>
-    {#if connecting || (!failed && !waiting && !stream.retryNotice)}
+  <div class="mb-2 flex min-w-0 items-center gap-2 text-small text-muted" data-thread-activity>
+    {#if wakeAt != null && !running && !connecting && !failed && !waiting && !stream.retryNotice}
+      <MoonStar class="size-3.5 shrink-0 text-working-ink" aria-hidden="true" />
+    {:else if connecting || (!failed && !waiting && !stream.retryNotice)}
       <Spinner
         class="size-3.5 shrink-0 text-working-ink motion-reduce:animate-none"
         aria-hidden="true"

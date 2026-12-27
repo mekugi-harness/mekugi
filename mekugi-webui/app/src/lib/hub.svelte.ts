@@ -257,6 +257,7 @@ export class Machine {
   }>({ text: "", items: [] });
   cachedProfiles?: ProfileSummary[];
   cachedModels = new Map<string, { models: Model[]; defaultModel: string }>();
+  wakeups = $state.raw<Record<string, number>>({});
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
@@ -637,6 +638,7 @@ export class Machine {
         this.connection = connection;
         this.error = error?.message;
         if (connection !== "open") {
+          this.wakeups = {};
           this.#stopRateLimitsPolling();
         }
       },
@@ -748,6 +750,9 @@ export class Machine {
         }
         break;
       }
+      case "thread/wakeups/changed":
+        this.wakeups = notification.params.nextAt;
+        break;
       case "thread/status/changed": {
         const { threadId, status } = notification.params;
         this.#changeListing(threadId, listedActivity(status));

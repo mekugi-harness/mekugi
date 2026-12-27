@@ -4,7 +4,7 @@ import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
-import { contextResetLabel, duration } from "./format";
+import { contextResetLabel, duration, wakeTime } from "./format";
 import { workspacePath } from "./diff";
 import {
   formatPathReference,
@@ -554,6 +554,35 @@ export function itemToEntry(
           running: live || undefined,
           images: [item.output],
           values: [{ kind: "read", verb: "View", label: "Image" }],
+        };
+      }
+      if (
+        item.namespace === "functions" &&
+        (item.name === "schedule_wakeup" || item.name === "scheduled_wakeup") &&
+        item.id.startsWith(`wakeup:${item.name}:`) &&
+        typeof item.output === "string"
+      ) {
+        let receipt;
+        try {
+          receipt = JSON.parse(item.output);
+        } catch {
+          return;
+        }
+        const at = Date.parse(receipt?.at);
+        if (!Number.isFinite(at)) return;
+        const scheduled = item.name === "schedule_wakeup";
+        const reason = typeof receipt.reason === "string" ? receipt.reason.trim() : "";
+        return {
+          ...base,
+          content: undefined,
+          kind: "tool",
+          values: [
+            {
+              kind: "op",
+              verb: scheduled ? "Schedule" : "Resume",
+              label: `${scheduled ? "Wake-up scheduled for" : "Woke up at"} ${wakeTime(at)}${reason ? " · " + reason : ""}`,
+            },
+          ],
         };
       }
       // Other function outputs are model context, except the canonical exec diagnostic.

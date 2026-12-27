@@ -434,7 +434,7 @@ async fn prepared_user_updates_merge_with_settings_at_turn_start() {
 #[test_case(TurnStartKind::User; "ordinary constructor")]
 #[test_case(TurnStartKind::Automatic; "conditional constructor")]
 #[tokio::test]
-async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind) {
+async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind<'_>) {
     let (session, _turn_context, rx) = make_session_and_context_with_rx().await;
     {
         let mut state = session.state.lock().await;

@@ -765,7 +765,13 @@
       ? " · "
       : ""}{progress}
   </p>
-  <ThreadActivity stream={activeStream as never} {machine} {now} {asking} />
+  <ThreadActivity
+    stream={activeStream as never}
+    {machine}
+    {now}
+    {asking}
+    wakeAt={acpStream ? undefined : machine.wakeups[thread]}
+  />
   <ComposerCard
     {speech}
     {sendable}

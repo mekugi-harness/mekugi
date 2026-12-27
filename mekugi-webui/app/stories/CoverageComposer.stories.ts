@@ -16,6 +16,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const Sleeping: Story = {
+  args: { sleeping: true, draft: "" },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Sleeping until/)).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Interrupt turn" })).toBeNull();
+  },
+};
 export const WorkingSteering: Story = {
   args: { mode: "working" },
   async play({ canvas }) {

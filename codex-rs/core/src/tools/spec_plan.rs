@@ -92,6 +92,7 @@ const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 #[derive(Clone, Copy)]
 struct CoreToolPlanContext<'a> {
     tool_policy: &'a codex_extension_api::ToolPolicy,
+    wakeups_enabled: bool,
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
     environments: &'a TurnEnvironmentSnapshot,
@@ -122,6 +123,8 @@ pub(crate) fn build_tool_router(
         .get::<crate::WaitForEnvironmentToolConfig>();
     let context = CoreToolPlanContext {
         tool_policy: &session.tool_policy,
+        wakeups_enabled: !turn_context.session_source.is_non_root_agent()
+            && session.state_db().is_some_and(|db| db.wakeups_enabled()),
         turn_context,
         model_info,
         environments,
@@ -282,6 +285,7 @@ pub(crate) fn build_core_tool_registry(
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
     let context = CoreToolPlanContext {
         tool_policy: &Default::default(),
+        wakeups_enabled: false,
         turn_context,
         model_info,
         environments,
@@ -1365,6 +1369,13 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         registry.add(GetContextRemainingHandler::new(
             messages.and_then(|messages| messages.get_context_remaining.as_ref()),
         ));
+    }
+
+    if context.wakeups_enabled && exec_enabled(registry) {
+        registry.add_with_exposure(
+            crate::tools::handlers::ScheduleWakeup,
+            ToolExposure::Deferred,
+        );
     }
 
     let current_time_reminder_enabled = features.enabled(Feature::CurrentTimeReminder);
