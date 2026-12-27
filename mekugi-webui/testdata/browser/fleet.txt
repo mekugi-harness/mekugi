@@ -4,6 +4,7 @@ Desktop navigation
   - button "Quick switcher"
   - button "Hide sidebar"
   - button "New thread"
+  - button "Threads on Studio": Threads
   - heading "Workspaces" [level=2]
   - button "All workspaces 2" [pressed]
   - button "design 1"
@@ -28,30 +29,38 @@ Studio workbench
     - listitem:
       - link "Review keyboard controls Idle design —":
         - /url: "#machine=<id>&thread=shared"
+      - button "Thread actions for Review keyboard controls"
     - listitem:
       - link "Check migration order Waiting for input data —":
         - /url: "#machine=<id>&thread=wait"
+      - button "Thread actions for Check migration order"
 
 Inline thread statuses
 - list "Threads on Studio":
   - listitem:
     - link "Review keyboard controls Idle design —":
       - /url: "#machine=<id>&thread=shared"
+    - button "Thread actions for Review keyboard controls"
   - listitem:
     - link "Review draft Not loaded notes —":
       - /url: "#machine=<id>&thread=unloaded"
+    - button "Thread actions for Review draft"
   - listitem:
     - link "Repair disconnect handling System error mekugi —":
       - /url: "#machine=<id>&thread=failed"
+    - button "Thread actions for Repair disconnect handling"
   - listitem:
     - link "Approval needed for deployment Waiting for approval ops —":
       - /url: "#machine=<id>&thread=approval"
+    - button "Thread actions for Approval needed for deployment"
   - listitem:
     - link "Compare connector releases Working mekugi —":
       - /url: "#machine=<id>&thread=work"
+    - button "Thread actions for Compare connector releases"
   - listitem:
     - link "Check migration order Waiting for input data —":
       - /url: "#machine=<id>&thread=wait"
+    - button "Thread actions for Check migration order"
 
 Saved machines
 - list:
@@ -104,3 +113,4 @@ Phone
     - listitem:
       - link "Build Linux packages Idle release":
         - /url: "#machine=<id>&thread=shared"
+      - button "Thread actions for Build Linux packages"
