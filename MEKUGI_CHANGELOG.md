@@ -40,6 +40,9 @@ git diff rust-v0.173.0 HEAD
   Standalone `command/exec` rejects the former `sandboxPolicy` and
   `permissionProfile` fields; child commands receive no synthetic
   network-isolation marker.
+- Failed MCP tool approval delivery and invalid client replies interrupt
+  approval instead of reporting a user rejection. Explicit declines and
+  ordinary server elicitations keep their existing behavior.
 - The stock product analytics and OpenTelemetry export pipelines are absent.
   Local tracing and per-launch feature-use accounting remain. Retained turns
   also write private, content-free counter snapshots under

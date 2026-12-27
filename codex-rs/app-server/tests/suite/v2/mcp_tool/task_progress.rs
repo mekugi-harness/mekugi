@@ -90,6 +90,7 @@ async fn progress_stays_on_the_original_mcp_tool_item() -> Result<()> {
     MockResponsesConfig::new(&server.uri())
         .with_model("mock-model")
         .with_provider_config("supports_websockets = false")
+        .with_approval_policy("on-request")
         .enable_feature(Feature::Mcp20260728)
         .with_extra_config(&format!(
             r#"
@@ -145,6 +146,12 @@ default_tools_approval_mode = "approve"
         let message =
             tokio::time::timeout(Duration::from_secs(/*secs*/ 10), app.read_next_message())
                 .await??;
+        if let JSONRPCMessage::Request(request) = &message {
+            panic!(
+                "explicitly approved unannotated tool prompted: {}",
+                request.method
+            );
+        }
         let JSONRPCMessage::Notification(notification) = message else {
             continue;
         };

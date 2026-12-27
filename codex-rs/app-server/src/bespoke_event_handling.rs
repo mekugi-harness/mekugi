@@ -2003,25 +2003,8 @@ async fn on_mcp_server_elicitation_response(
     let response = pending.receiver.await;
     resolve_server_request_on_thread_listener(&thread_state, pending_request_id).await;
     drop(permission_guard);
-    let interrupted = !matches!(&response, Ok(Ok(_)));
-    let mut response = mcp_server_elicitation_response_from_client_result(response);
-
-    if pending.mcp_tool_approval
-        && interrupted
-        && response.action == McpServerElicitationAction::Cancel
-    {
-        // Only the synthesized response is ours to attribute. Successful client
-        // replies retain their provenance, including an absent reason.
-        let mut meta = match response.meta.take() {
-            Some(serde_json::Value::Object(meta)) => meta,
-            _ => serde_json::Map::new(),
-        };
-        meta.insert(
-            CANCELLATION_REASON_KEY.to_string(),
-            serde_json::json!(McpApprovalCancellationReason::Interrupted),
-        );
-        response.meta = Some(serde_json::Value::Object(meta));
-    }
+    let response =
+        mcp_server_elicitation_response_from_client_result(response, pending.mcp_tool_approval);
 
     if let Err(err) = conversation
         .submit(Op::ResolveElicitation {
@@ -2039,40 +2022,39 @@ async fn on_mcp_server_elicitation_response(
 
 fn mcp_server_elicitation_response_from_client_result(
     response: std::result::Result<ClientRequestResult, oneshot::error::RecvError>,
+    mcp_tool_approval: bool,
 ) -> McpServerElicitationRequestResponse {
-    match response {
-        Ok(Ok(value)) => serde_json::from_value::<McpServerElicitationRequestResponse>(value)
-            .unwrap_or_else(|err| {
+    // Only a decoded client reply can establish a user decision.
+    let turn_transition = match response {
+        Ok(Ok(value)) => match serde_json::from_value(value) {
+            Ok(reply) => return reply,
+            Err(err) => {
                 error!("failed to deserialize McpServerElicitationRequestResponse: {err}");
-                McpServerElicitationRequestResponse {
-                    action: McpServerElicitationAction::Decline,
-                    content: None,
-                    meta: None,
-                }
-            }),
-        Ok(Err(err)) if is_turn_transition_server_request_error(&err) => {
-            McpServerElicitationRequestResponse {
-                action: McpServerElicitationAction::Cancel,
-                content: None,
-                meta: None,
+                false
             }
-        }
+        },
+        Ok(Err(err)) if is_turn_transition_server_request_error(&err) => true,
         Ok(Err(err)) => {
             error!("request failed with client error: {err:?}");
-            McpServerElicitationRequestResponse {
-                action: McpServerElicitationAction::Decline,
-                content: None,
-                meta: None,
-            }
+            false
         }
         Err(err) => {
-            error!("request failed: {err:?}");
-            McpServerElicitationRequestResponse {
-                action: McpServerElicitationAction::Decline,
-                content: None,
-                meta: None,
-            }
+            error!("request failed: {err}");
+            false
         }
+    };
+    McpServerElicitationRequestResponse {
+        action: if mcp_tool_approval || turn_transition {
+            McpServerElicitationAction::Cancel
+        } else {
+            McpServerElicitationAction::Decline
+        },
+        content: None,
+        meta: mcp_tool_approval.then(|| {
+            serde_json::json!({
+                (CANCELLATION_REASON_KEY): McpApprovalCancellationReason::Interrupted,
+            })
+        }),
     }
 }
 
@@ -3320,7 +3302,10 @@ mod tests {
             data: Some(serde_json::json!({ "reason": "turnTransition" })),
         };
 
-        let response = mcp_server_elicitation_response_from_client_result(Ok(Err(error)));
+        let response = mcp_server_elicitation_response_from_client_result(
+            Ok(Err(error)),
+            /*mcp_tool_approval*/ false,
+        );
 
         assert_eq!(
             response,
@@ -3329,6 +3314,49 @@ mod tests {
                 content: None,
                 meta: None,
             }
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_server_elicitation_failed_approval_delivery_is_not_user_rejection() {
+        let (sender, receiver) = oneshot::channel();
+        drop(sender);
+        let unsupported = JSONRPCErrorError {
+            code: -32601,
+            message: "unsupported web client server request: mcpServer/elicitation/request".into(),
+            data: None,
+        };
+        for result in [
+            Ok(Err(unsupported)),
+            Ok(Ok(serde_json::json!({"decision": "decline"}))),
+            receiver.await,
+        ] {
+            assert_eq!(
+                mcp_server_elicitation_response_from_client_result(
+                    result, /*mcp_tool_approval*/ true
+                ),
+                McpServerElicitationRequestResponse {
+                    action: McpServerElicitationAction::Cancel,
+                    content: None,
+                    meta: Some(serde_json::json!({
+                        (CANCELLATION_REASON_KEY): McpApprovalCancellationReason::Interrupted
+                    })),
+                }
+            );
+        }
+        let decline = McpServerElicitationRequestResponse {
+            action: McpServerElicitationAction::Decline,
+            content: None,
+            meta: None,
+        };
+        assert_eq!(
+            mcp_server_elicitation_response_from_client_result(
+                Ok(Ok(
+                    serde_json::to_value(&decline).expect("serialize decline")
+                )),
+                /*mcp_tool_approval*/ true
+            ),
+            decline
         );
     }
 
