@@ -57,6 +57,7 @@ type ClipboardFeedback struct {
 // consumes the input; no continuation or effect queue survives the dispatch.
 type InputEffect struct {
 	Command       *string
+	FollowUp      *sessionpresentation.FollowUp
 	Paste         *Input
 	Main          *KeyContinuation
 	Prompt        *PromptInput
@@ -310,6 +311,12 @@ func (in FrameInput) send(state *Interaction, key string, yield func(InputEffect
 	if main != nil && shell.Focus == 0 {
 		if key == "\x1b" && in.selectionKey(state, key, yield) {
 			return
+		}
+		if key == "\x1bOP" || key == "\x1bOQ" || key == "\x1bOR" { // F1, F2, F3
+			if action := in.followUp(state, key[2]-'P'+1); action != nil {
+				yield(InputEffect{FollowUp: action})
+				return
+			}
 		}
 		if !main.Menu.Open() {
 			if handled, close := main.BTW.Key(key); handled {

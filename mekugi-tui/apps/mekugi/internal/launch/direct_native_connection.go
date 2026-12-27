@@ -87,6 +87,8 @@ type directItemRecord struct {
 	completionActivityID string
 	hookRunID            string
 	asyncQuestion        *prompt.CallView
+	followUpTail         string
+	followUps            []sessionpresentation.FollowUp
 	spilledText          string
 	spilledMeta          string
 }
@@ -654,6 +656,7 @@ func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
 }
 
 type directThreadMeta struct {
+	followUps    []sessionpresentation.FollowUp
 	parent       string
 	cwd          string
 	model        string
@@ -1074,7 +1077,8 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Items:            captionItems,
 			Limits:           directCaptionLimits(quota),
 		},
-		Pending: pending,
+		Pending:   pending,
+		FollowUps: c.availableFollowUpsLocked(input),
 		Draft: conversation.DraftView{
 			Available:  c.mainThread != "" && c.resumeView == nil,
 			Prediction: c.prediction.text,

@@ -69,6 +69,7 @@ type MainFrame struct {
 	Feed, Dock, Questions Rect
 	parentHint            Rect
 	composer              composerDocument
+	followUps             *followUpBar
 }
 
 // composerDocument retains rendered draft rows before caret-following clipping.

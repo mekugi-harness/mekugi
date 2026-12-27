@@ -3053,6 +3053,56 @@
         ]
       },
       {
+        "id": "follow-ups-26",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/terminalsession/testdata/snapshots/follow-ups-26.txt",
+        "snapshotHash": "1a5a1468302f78c77cbd54814e6a763bcb84b3f276f5820a9a05bc5e5f045fa1",
+        "fixture": "TestUISnapshotFollowUps/26",
+        "columns": 26,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[38;2;86;212;221m●\u001b[0m \u001b[1m\u001b[38;2;86;212;221mmain\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;86;212;221m┃\u001b[0m \u001b[38;2;86;212;221m\u001b[0mThe staging health\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;86;212;221m┃\u001b[0m \u001b[0m\u001b[38;2;86;212;221m\u001b[0m\u001b[0mcheck failed.\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m[F1]\u001b[22m Inspect logs\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m[F2]\u001b[22m Investigate the\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m    \u001b[22m failed health check\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m[F3]\u001b[22m Retry deployment\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m──────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39mKeep this draft\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m──────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
+        "id": "follow-ups-90",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/terminalsession/testdata/snapshots/follow-ups-90.txt",
+        "snapshotHash": "8185b478bddf571f1bc7beaf98f0c90878b47eaf27d1514945b7ffe9e30c416f",
+        "fixture": "TestUISnapshotFollowUps/90",
+        "columns": 90,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[38;2;86;212;221m●\u001b[0m \u001b[1m\u001b[38;2;86;212;221mmain\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[38;2;86;212;221m┃\u001b[0m \u001b[38;2;86;212;221m\u001b[0mThe staging health check failed.\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m[F1]\u001b[22m Inspect logs · \u001b[1m[F2]\u001b[22m Investigate the failed health check · \u001b[1m[F3]\u001b[22m Retry deployment\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m──────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[39m\u001b[38;2;196;167;231m❯ \u001b[39mKeep this draft\u001b[7m \u001b[27m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[2m──────────────────────────────────────────────────────────────────────────────────────────\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "live_elapsed_rollover",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/terminalsession/testdata/snapshots/live_elapsed_rollover.txt",

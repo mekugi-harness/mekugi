@@ -235,6 +235,8 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 			if c.menu(*effect.Menu, nil) {
 				return
 			}
+		case effect.FollowUp != nil:
+			c.enqueue(sessionapi.NativeOperation{FollowUp: effect.FollowUp}, nil, nil)
 		case effect.Command != nil:
 			if *effect.Command == "/reload" && c.requestReload(nil) {
 				return

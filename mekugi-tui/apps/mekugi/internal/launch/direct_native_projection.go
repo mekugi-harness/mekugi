@@ -84,6 +84,7 @@ func (c *directNativeConnection) handleServerMessage(msg appserver.Message) {
 }
 
 func (c *directNativeConnection) setActiveInputTurnLocked(threadID, turnID string, startedAt *int64) {
+	c.setFollowUpsLocked(threadID, nil)
 	var since time.Time
 	if startedAt != nil {
 		since = time.Unix(*startedAt, 0)
@@ -255,12 +256,14 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			case c.sideThread:
 				if c.sideActiveTurn == "" || c.sideActiveTurn == p.Turn.ID {
 					c.sideActiveTurn = ""
+					c.finishFollowUpsLocked(threadID, p.Turn.ID, p.Turn.Status)
 					c.sideTurnStatus = directFinishedTurnStatus(p.Turn.Status, elapsed)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
 			case c.mainThread:
 				if c.activeTurn == "" || c.activeTurn == p.Turn.ID {
 					c.activeTurn = ""
+					c.finishFollowUpsLocked(threadID, p.Turn.ID, p.Turn.Status)
 					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, elapsed)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
@@ -343,7 +346,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					msgKind = "text"
 				}
 				rec := c.ensureItemLocked(threadID, p.TurnID, p.ItemID, "agentMessage", msgKind)
-				rec.entry.Text += p.Delta
+				rec.appendAgentText(p.Delta)
 				rec.entry.Live = true
 				rec.entry.Running = true
 				refreshProjectedValues(rec)
@@ -680,8 +683,11 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		if json.Unmarshal(msg.Params, &p) == nil {
 			c.mu.Lock()
 			target := cmp.Or(p.ThreadID, c.mainThread)
-			if target != "" && target == c.mainThread {
-				c.resetPredictionLocked("")
+			if target != "" && (target == c.mainThread || target == c.sideThread) {
+				c.setFollowUpsLocked(target, nil)
+				if target == c.mainThread {
+					c.resetPredictionLocked("")
+				}
 				c.publishLocked()
 			}
 			c.mu.Unlock()
@@ -1209,6 +1215,7 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 		}
 	}
 	c.items[threadID] = nil
+	c.setFollowUpsLocked(threadID, nil)
 	for _, turn := range turns {
 		for _, rawItem := range turn.Items {
 			c.upsertWireItemLocked(threadID, turn.ID, rawItem, true)
@@ -1217,6 +1224,10 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 			c.finishAgentWaitsLocked(threadID, turn.ID, turn.Status)
 		}
 		c.projectTurnErrorLocked(threadID, turn.ID, turn.Error)
+	}
+	if n := len(turns); n > 0 {
+		last := turns[n-1]
+		c.finishFollowUpsLocked(threadID, last.ID, last.Status)
 	}
 	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool {
 		req := c.requests[id]
@@ -1511,8 +1522,14 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			c.observeAsyncQuestionsLocked(rec, nativeID, asyncQuestions)
 			break
 		}
-		if text := decodeJSONString(fields["text"]); text != "" {
-			rec.entry.Text = text
+		text := decodeJSONString(fields["text"])
+		if text == "" {
+			text = rec.entry.Text + rec.followUpTail
+		}
+		rec.entry.Text, rec.followUpTail, rec.followUps = text, "", nil
+		phase := decodeJSONString(fields["phase"])
+		if complete && (phase == "" || phase == "final_answer") && decodeJSONString(fields["delivery"]) != "async" {
+			rec.entry.Text, rec.followUps = splitFollowUps(text, threadID, turnID)
 		}
 		refreshProjectedValues(rec)
 	case "agentMail":

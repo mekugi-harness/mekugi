@@ -23,6 +23,7 @@ type Frame struct {
 	Width        int
 	Clipboard    string
 	composer     composerDocument
+	followUps    *followUpBar
 }
 
 // SourceContext binds painted source to its original attachment and display.
@@ -90,6 +91,7 @@ func (f *Frame) Write(out io.Writer, rendered RenderedFrame, width int, faint bo
 		f.Notices = rendered.Notices
 		f.Source = rendered.Source
 		f.composer = rendered.composer
+		f.followUps = rendered.followUps
 		f.Clipboard = ""
 		f.Rows, f.Width, f.Copy = rows, width, copied
 	}

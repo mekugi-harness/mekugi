@@ -34,6 +34,9 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	switch {
 	case op.ReviewFile != nil:
 		result.ReviewPatch, err = c.readReviewFile(ctx, *op.ReviewFile)
+	case op.FollowUp != nil:
+		choice := op.FollowUp
+		err = c.submitInputTurn(ctx, choice.Thread, codexbinding.Input(composer.Draft{Text: choice.Text}), choice)
 	case op.Composer != nil:
 		err = c.handleComposer(ctx, target.Thread, *op.Composer)
 	case op.Command != nil:
@@ -235,6 +238,10 @@ type directFirstInput struct {
 }
 
 func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID string, input []map[string]any) error {
+	return c.submitInputTurn(ctx, threadID, input, nil)
+}
+
+func (c *directNativeConnection) submitInputTurn(ctx context.Context, threadID string, input []map[string]any, choice *sessionpresentation.FollowUp) error {
 	start := &directInputTurnStart{threadID: threadID}
 	params := map[string]any{"threadId": threadID, "input": input}
 	var clientID string
@@ -242,6 +249,12 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	if len(c.hookReviews) != 0 {
 		c.mu.Unlock()
 		return errHookReviewPending
+	}
+	// Check the displayed offer under the same lock that reserves this start.
+	// A stale click must never become steering input or a composer command.
+	if choice != nil && !slices.Contains(c.availableFollowUpsLocked(threadID), *choice) {
+		c.mu.Unlock()
+		return sessionpresentation.ErrStaleIntent
 	}
 	if _, pending := c.firstInputs[threadID]; !pending && len(c.items[threadID]) == 0 {
 		content, err := json.Marshal(input)
@@ -271,6 +284,9 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 		c.unsubmittedStart = nil
 	}
 	c.inputTurnStarts = append(c.inputTurnStarts, start)
+	if choice != nil {
+		c.publishLocked()
+	}
 	c.mu.Unlock()
 
 	var reply struct {
@@ -286,6 +302,12 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	c.inputTurnStarts = slices.DeleteFunc(c.inputTurnStarts, func(request *directInputTurnStart) bool {
 		return request == start
 	})
+	if choice != nil && slices.Contains(c.threadMeta[threadID].followUps, *choice) {
+		if err == nil {
+			c.setFollowUpsLocked(threadID, nil)
+		}
+		c.publishLocked()
+	}
 	if first, ok := c.firstInputs[threadID]; ok && first.clientID == clientID {
 		if err != nil || reply.Turn.ID == "" || slices.Contains(start.completed, reply.Turn.ID) {
 			delete(c.firstInputs, threadID)

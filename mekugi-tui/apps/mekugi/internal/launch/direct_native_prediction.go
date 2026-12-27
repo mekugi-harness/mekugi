@@ -30,7 +30,8 @@ func (c *directNativeConnection) predictionAllowedLocked(thread, turn string) bo
 		thread != "" && thread == c.mainThread &&
 		(c.family == nil || c.family.Root == thread) &&
 		cmp.Or(c.inputThread, c.mainThread) == thread && cmp.Or(c.displayedThread, c.mainThread) == thread &&
-		turn != "" && turn == c.prediction.turn && len(c.mainQueue.pending) == 0
+		turn != "" && turn == c.prediction.turn && len(c.mainQueue.pending) == 0 &&
+		len(c.threadMeta[thread].followUps) == 0
 }
 
 // requestPrediction stages a native sample without blocking terminal input or

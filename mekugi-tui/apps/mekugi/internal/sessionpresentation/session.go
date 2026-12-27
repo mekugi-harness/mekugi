@@ -42,7 +42,13 @@ type MainInfo struct {
 	Caller                                           string
 }
 
+// FollowUp identifies a literal next-turn choice on a completed reply.
+type FollowUp struct {
+	Thread, Turn, Text string
+}
+
 type View struct {
+	FollowUps          []FollowUp
 	DisplayedWorkspace string
 	Info               MainInfo
 	Menu               *MenuView

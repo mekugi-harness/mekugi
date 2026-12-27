@@ -18,6 +18,13 @@
   summaries into neutral values for Activity; owns grapheme-aware draft editing, undo/history (100
   entries + shared Codex `history.jsonl` recall), transient next-message predictions, and queued
   input promotion/restoration.
+- **Follow-ups**: a final assistant reply may end with a standalone
+  `<follow_up_actions>` trailer containing one to three `<action>`
+  elements. Each contains literal, XML-escaped, single-line user text
+  (up to 80 characters). Only the last completed reply on the editable
+  thread offers active choices, not async updates or code examples.
+  Selecting one starts a user turn without parsing a composer command,
+  attaching the draft or replacing it. An offer suppresses predictions.
 - **Attachments, presets, and skills**:
   - Forwards `@` / `@!` file/directory references (name-only 2-level gitignore-aware directory
     trees, ≤256 entries / 16 KiB) and `$skill` references for native acquisition; appends supplied

@@ -80,6 +80,10 @@ and set `PULSE_SERVER` on Linux.
 - Typing `/` lists slash commands. Until the session has a thread (while
   connecting or in the startup resume picker), the list offers only `/status`,
   `/session`, `/skills`, `/resume` and `/quit`.
+- When a final reply offers next steps, click a choice or press its
+  displayed key (`F1`, `F2` or `F3`). This sends the exact label as a new
+  message and leaves your draft intact. Scroll to the bottom to see
+  choices. They replace predictions for that reply.
 - `/predictions` toggles next-message suggestions in the empty Main composer.
   Tab accepts a suggestion for editing; typing dismisses it. Suggestions are
   on by default for sessions using ChatGPT sign-in with the OpenAI provider.

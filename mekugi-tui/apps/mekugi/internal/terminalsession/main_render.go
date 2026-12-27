@@ -88,6 +88,9 @@ func (m *Main) Render(transcript *activityui.View, painter *activityui.Painter, 
 	}
 
 	frame := m.layout(in, painter, width, height, live)
+	if in.Focused && !in.HideComposer && frame.Dock.H == 0 && m.showFollowUps(transcript) {
+		frame.drawFollowUps(presentation.FollowUps)
+	}
 	transcript.Conversation, transcript.FeedOnly, transcript.StatusLabel = true, true, textsanitize.Safe(StatusText(presentation.Status.State), false)
 	transcript.FeedRows = 0
 	transcript.FeedQuestions, transcript.FeedSnippets = nil, nil

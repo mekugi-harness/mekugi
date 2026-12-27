@@ -55,6 +55,7 @@ type RenderedFrame struct {
 	Prompt                         PromptReceipt
 	PromptVisible                  bool
 	composer                       composerDocument
+	followUps                      *followUpBar
 }
 
 // SourceContext identifies the selected publication without exposing its model.
@@ -299,6 +300,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 			}
 		}
 		out.composer = main.composer
+		out.followUps = main.followUps
 		parentHint = main.parentHint
 		mainImageDemands = main.ImageDemands
 		mainImagePlacements = main.ImagePlacements
@@ -380,6 +382,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 		out.Source = SourceContext{}
 	}
 	if in.Dialog != nil || selectionPainted {
+		out.followUps = nil
 		out.Notices.Composer, out.Notices.Content = false, false
 		out.PaintedNoticeEntries = nil
 	}

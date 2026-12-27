@@ -119,6 +119,14 @@ func (in FrameInput) mouse(state *Interaction, pointer Mouse, yield func(InputEf
 	if !in.Playback && state.Selection == nil && !shell.Dragging() && main != nil &&
 		button == 0 && !release {
 		mx, my := x-shell.Layout.Main.X, y-shell.Layout.Main.Y
+		if bar := state.Frame.followUps; bar != nil && bar.Contains(mx, my) {
+			index := bar.rows[my-bar.Y].ActionAt(mx-bar.X, bar.W)
+			if action := in.followUp(state, index); action != nil {
+				state.Prefix = false
+				yield(InputEffect{FollowUp: action})
+			}
+			return
+		}
 		switch {
 		case main.ProcessCount.Contains(mx, my):
 			yield(InputEffect{Details: &DetailInput{Version: main.session.Version, View: in.Transcript, Kind: ProcessDetails}})
