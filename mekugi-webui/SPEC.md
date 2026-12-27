@@ -32,6 +32,10 @@
 - Keep pickers, commands, live diffs, saved changes, images, and shell highlighting responsive on
   desktop and phone layouts (light and dark), showing worktree directory names and omitting
   expansion controls on empty items.
+- Show incoming questions and approvals across connected machines without
+  opening a dialog. Link each request to its thread and show the reason
+  when available. Keep in-app notifications independent of opt-in browser
+  notifications. Remove resolved requests without marking threads read.
 - Offer a browser display setting for disabling Live Diff without disabling Saved Diff.
 - Show Main/delegate public reasoning summaries, spawn assignments, and per-agent usage/cost
   without raw reasoning or duplicate completion entries.

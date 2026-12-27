@@ -118,6 +118,16 @@ a thread, Mekugi stores the name instead.
 To change a shortcut, open **Settings > Shortcuts**, select the current
 binding and press the new keys. Escape cancels. Changes apply in this
 browser. Archiving keeps the transcript and sidebar open.
+
+When a question or approval arrives, a notification shows the thread,
+machine, and reason. Select the thread name to go straight there.
+Dismissing a notification leaves the request and its sidebar bell intact.
+
+For desktop alerts, select **Enable browser notifications** (the bell at
+the top of the sidebar) and allow notifications for the site. Keep Mekugi
+open on HTTPS or localhost. Select an alert to return to the thread.
+In-app notifications work even if the browser blocks desktop alerts.
+
 A dot marks unread activity. Open the thread or interact with its
 transcript or composer to clear it. The Web UI host saves pins and read
 status in `thread-state.json` beside the machines file. Reserve that name

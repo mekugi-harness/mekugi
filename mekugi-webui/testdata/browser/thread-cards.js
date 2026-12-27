@@ -55,6 +55,80 @@ async (page) => {
     await card(page, name).getByRole("button").click();
     await page.getByRole("menuitem", { name: label, exact: true }).click();
   };
+  const alerts = await page.context().newPage();
+  await alerts.addInitScript(() => {
+    window.notices = [];
+    window.Notification = class extends EventTarget {
+      static permission = "default";
+      static async requestPermission() {
+        if (!navigator.userActivation.isActive) throw Error("Missing user gesture");
+        return this.permission = "granted";
+      }
+      constructor(title, options) {
+        super();
+        Object.assign(this, { title, ...options });
+        window.notices = window.notices.filter((notice) => notice.tag !== this.tag);
+        window.notices.push(this);
+      }
+      close() { this.closed = true; }
+    };
+  });
+  const signal = await open(alerts);
+  const toasts = alerts.getByRole("region", { name: "Notifications" });
+  if (await alerts.evaluate(() => Notification.permission !== "default"))
+    throw Error("Loading the app requested permission");
+  await alerts.getByRole("button", { name: "Enable browser notifications" }).click();
+  const disable = alerts.getByRole("button", { name: "Disable browser notifications" });
+  await disable.waitFor();
+  const target = { threadId: "Second", turnId: "turn", itemId: "push" };
+  signal("thread/status/changed", {
+    threadId: "Second", status: { type: "active", activeFlags: ["waitingOnApproval"] },
+  });
+  await toasts.getByRole("link", { name: /Second.*Approval needed/ }).waitFor();
+  signal("shellGuard/requestApproval", {
+    ...target, kind: "remoteWrite", executable: "git", argv: ["push"], cwd: "/projects/demo",
+  }, 81);
+  signal("thread/status/changed", {
+    threadId: "Second", status: { type: "active", activeFlags: ["waitingOnApproval"] },
+  });
+  signal("thread/pendingQuestions/changed", { threadIds: ["Third"] });
+  const approval = toasts.getByRole("link", { name: /Second.*Demo.*Remote write approval/ });
+  await approval.waitFor();
+  await toasts.getByRole("link", { name: /Third.*Question/ }).click();
+  await alerts.getByRole("heading", { name: "Third", exact: true }).waitFor();
+  signal("thread/pendingQuestions/changed", { threadIds: [] });
+  await alerts.waitForFunction(() => window.notices.some((n) => n.title === "Third" && n.closed));
+  await alerts.evaluate(() => {
+    const request = window.notices.find((n) => n.title === "Second" && !n.closed);
+    if (window.notices.filter((n) => !n.closed).length !== 1 || !request.body.includes("Remote write approval"))
+      throw Error("Missing or repeated browser notification");
+    request.dispatchEvent(new Event("click"));
+  });
+  await alerts.getByRole("heading", { name: "Second", exact: true }).waitFor();
+  signal("shellGuard/requestApproval", {
+    ...target, itemId: "tag", kind: "remoteWrite", executable: "git", argv: ["tag"], cwd: "/projects/demo",
+  }, 83);
+  await alerts.waitForFunction(() => window.notices.some((n) =>
+    n.title === "Second" && !n.closed && !n.silent && n.body.includes("Remote write approval")));
+  await approval.nth(1).waitFor();
+  signal("serverRequest/resolved", { threadId: "Second", requestId: 81 });
+  await approval.nth(1).waitFor({ state: "detached" });
+  await approval.waitFor();
+  signal("serverRequest/resolved", { threadId: "Second", requestId: 83 });
+  await approval.waitFor({ state: "detached" });
+  await disable.click();
+  const before = await alerts.evaluate(() => window.notices.length);
+  signal("item/commandExecution/requestApproval", {
+    ...target, kind: "humanCommand", reason: "Auto-review requested confirmation", command: "deploy",
+  }, 82);
+  await toasts.getByRole("link", { name: /One-time human approval: Auto-review requested confirmation/ }).waitFor();
+  await toasts.getByRole("button", { name: "Dismiss notification" }).click();
+  await toasts.getByRole("link").waitFor({ state: "detached" });
+  await card(alerts, "Second").locator(".lucide-bell").waitFor();
+  if (await alerts.evaluate(() => window.notices.length) !== before)
+    throw Error("Browser notifications continued after opt-out");
+  await alerts.close();
+
   const notify = await open(page);
   const second = card(page, "Second");
   const dot = second.getByRole("img", { name: "Unread" });

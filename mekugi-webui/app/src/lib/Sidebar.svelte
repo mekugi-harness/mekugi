@@ -32,12 +32,16 @@
     onhide,
     onmachines,
     onswitcher,
+    onnotifications,
+    notifications = false,
     onnavigate,
     usage,
   }: {
     onhide: () => void;
     onmachines: (trigger: HTMLElement) => void;
     onswitcher: (trigger: HTMLElement) => void;
+    onnotifications: () => void;
+    notifications?: boolean;
     onnavigate: () => void;
     usage?: SidebarUsageState;
   } = $props();
@@ -245,6 +249,14 @@
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         {/if}
+        <Button
+          variant="quiet"
+          icon="bell"
+          label={notifications ? "Disable browser notifications" : "Enable browser notifications"}
+          aria-pressed={notifications}
+          tooltip
+          onclick={onnotifications}
+        />
         <Button
           variant="quiet"
           icon="search"

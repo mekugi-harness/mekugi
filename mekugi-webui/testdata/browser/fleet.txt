@@ -1,6 +1,7 @@
 Desktop navigation
 - navigation "Threads":
   - text: Mekugi
+  - button "Enable browser notifications"
   - button "Quick switcher"
   - button "Hide sidebar"
   - button "New thread"
@@ -34,6 +35,12 @@ Studio workbench
       - link "Review keyboard controls Idle design —":
         - /url: "#machine=<id>&thread=shared"
       - button "Thread actions for Review keyboard controls"
+
+Incoming approval
+- article:
+  - link "Approval needed for deployment · Studio Approval needed":
+    - /url: "#machine=<id>&thread=approval"
+  - button "Dismiss notification"
 
 Inline thread statuses
 - list "Threads on Studio":

@@ -116,5 +116,12 @@
 </script>
 
 <div bind:this={container} style="width: min(17rem, 100%); height: 100dvh;">
-  <Sidebar onhide={noop} onmachines={noop} onswitcher={noop} onnavigate={noop} {usage} />
+  <Sidebar
+    onhide={noop}
+    onmachines={noop}
+    onswitcher={noop}
+    onnotifications={noop}
+    onnavigate={noop}
+    {usage}
+  />
 </div>

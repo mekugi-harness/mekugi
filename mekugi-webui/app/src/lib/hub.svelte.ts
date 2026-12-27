@@ -1,3 +1,4 @@
+import { promptNeed, type Need } from "./attention";
 import { SvelteMap } from "svelte/reactivity";
 import type {
   GetAccountRateLimitsResponse,
@@ -246,7 +247,7 @@ export class Machine {
   readonly endpoint: string;
   sessions = $state.raw<Listed[] | undefined>();
   #questions = $state.raw<ReadonlySet<string>>(new Set());
-  #prompts = $state.raw<ReadonlyMap<string, string>>(new Map());
+  #prompts = $state.raw<ReadonlyMap<string, Need[]>>(new Map());
   rows = $derived(
     (this.sessions ?? []).map((thread) => ({
       thread: this.#withAttention(thread),
@@ -255,11 +256,26 @@ export class Machine {
     })),
   );
   #withAttention(thread: Listed): Listed {
-    const text =
-      this.#prompts.get(thread.id) ??
-      (this.#questions.has(thread.id) ? "Waiting for input" : undefined);
-    if (!text || thread.waiting || thread.status.alert) return thread;
+    const prompt = this.#prompts.get(thread.id)?.at(-1);
+    if ((!prompt && !this.#questions.has(thread.id)) || thread.waiting || thread.status.alert)
+      return thread;
+    const text = prompt?.kind === "approval" ? "Waiting for approval" : "Waiting for input";
     return { ...thread, waiting: 1, status: { ...thread.status, text } };
+  }
+
+  // A status or async snapshot can precede the request, or be all we get
+  // for a background thread. Prefer the request but keep simultaneous needs.
+  needs(thread: Listed): Need[] {
+    const needs = [...(this.#prompts.get(thread.id) ?? [])];
+    const flags = thread.status.activeFlags;
+    if (
+      (this.#questions.has(thread.id) || flags?.includes("waitingOnUserInput")) &&
+      !needs.some((need) => need.kind === "question")
+    )
+      needs.push({ kind: "question", label: "Question" });
+    if (flags?.includes("waitingOnApproval") && !needs.some((need) => need.kind === "approval"))
+      needs.push({ kind: "approval", label: "Approval needed" });
+    return needs;
   }
 
   refreshing = $state(false);
@@ -304,12 +320,12 @@ export class Machine {
     this.label = label.trim();
     if (!this.label) throw new Error("Enter a machine label.");
     this.#connector = new Connector(endpoint, token, (pending, resolved) => {
-      const prompts = new Map<string, string>();
-      for (const { method, params } of pending) {
-        prompts.set(
-          params.threadId,
-          method === "item/tool/requestUserInput" ? "Waiting for input" : "Waiting for approval",
-        );
+      const prompts = new Map<string, Need[]>();
+      for (const request of pending) {
+        const { threadId } = request.params;
+        const needs = prompts.get(threadId) ?? [];
+        needs.push({ ...promptNeed(request), requestId: request.id });
+        prompts.set(threadId, needs);
       }
       this.#prompts = prompts;
       if (!resolved) return;

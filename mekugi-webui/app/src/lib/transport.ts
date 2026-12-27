@@ -161,7 +161,7 @@ type PromptListener = (
   pending: Iterable<ThreadPromptRequest>,
   resolved?: ThreadPromptRequest,
 ) => void;
-type ThreadPromptRequest = Extract<
+export type ThreadPromptRequest = Extract<
   ServerRequest,
   {
     method:

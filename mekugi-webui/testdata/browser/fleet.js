@@ -194,6 +194,11 @@ async (page) => {
   ];
   notify[0]("thread/started", { thread: { ...storedReviewer, id: "live-reviewer" } });
   for (const sample of examples) notify[0]("thread/started", { thread: sample });
+  const notices = page.getByRole("region", { name: "Notifications" });
+  await notices.getByRole("link", { name: /Approval needed for deployment.*Studio.*Approval needed/ }).waitFor();
+  await capture("Incoming approval", notices.getByRole("article").filter({ hasText: "Approval needed for deployment" }));
+  await notices.getByRole("article").filter({ hasText: "Check migration order" })
+    .getByRole("button", { name: "Dismiss notification" }).click();
   const filters = workbench.getByRole("group", { name: "Filter by activity" });
   const rows = workbench.getByRole("list", { name: "Threads on Studio" });
   await thread("Review draft").waitFor();

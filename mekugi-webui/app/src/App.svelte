@@ -12,6 +12,8 @@
   import Mark from "./lib/Mark.svelte";
   import { provideSettings, type SettingsPage } from "./lib/settings-context";
   import NewThread from "./lib/NewThread.svelte";
+  import Notifications from "./lib/Notifications.svelte";
+  import { acpAttention, BrowserNotifications, nativeAttention } from "./lib/notifications.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import ThreadView from "./lib/ThreadView.svelte";
   import Button from "./lib/ui/Button.svelte";
@@ -37,8 +39,10 @@
 
   // Catch threads created or updated outside this daemon (such as headless runs)
   // when returning to the tab or periodically while visible.
+  let hidden = $state(false);
   function syncVisibleThreads() {
-    if (document.visibilityState === "visible") {
+    hidden = document.hidden;
+    if (!hidden) {
       void hub.syncThreads(5_000);
       void acp.syncSessions();
     }
@@ -47,6 +51,7 @@
     acp.syncMachines(hub.machines);
   });
   $effect(() => {
+    hidden = document.hidden;
     document.addEventListener("visibilitychange", syncVisibleThreads);
     window.addEventListener("focus", syncVisibleThreads);
     const timer = setInterval(() => {
@@ -61,6 +66,19 @@
       clearInterval(timer);
     };
   });
+
+  const nativeItems = $derived(nativeAttention());
+  const acpItems = $derived(acpAttention());
+  const items = $derived([...nativeItems, ...acpItems]);
+  const browser = new BrowserNotifications();
+  $effect(() =>
+    browser.sync(items, (href) => {
+      hide();
+      settings = undefined;
+      switcher = false;
+      location.hash = href;
+    }),
+  );
 
   let settings = $state<{ page?: SettingsPage; focus?: Machine }>();
   let settingsTrigger: HTMLElement | null;
@@ -183,7 +201,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onstorage={(event) => browser.onStorage(event)} />
 <svelte:head><title>{pageTitle}</title></svelte:head>
 
 <KeyboardFocus />
@@ -200,6 +218,8 @@
           onhide={closeSidebar}
           onmachines={manage}
           onswitcher={openSwitcher}
+          notifications={browser.enabled}
+          onnotifications={() => browser.toggle(!browser.enabled)}
           onnavigate={hide}
         />
       </div>
@@ -211,6 +231,12 @@
 
     <!-- Seamless edge-to-edge main canvas beside the sidebar. -->
     <div class="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-surface" inert={modal}>
+      <Notifications
+        {items}
+        paused={hidden || !!settings || switcher || modal}
+        error={browser.error}
+        onclear={() => (browser.error = undefined)}
+      />
       {#if hub.storageError && !settings}<Notice role="alert" class="m-3 flex-none"
           >{hub.storageError}</Notice
         >{/if}
