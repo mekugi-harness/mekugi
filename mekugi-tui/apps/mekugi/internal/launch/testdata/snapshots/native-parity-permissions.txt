@@ -1,0 +1,16 @@
+· main  ◐ worker
+
+
+
+
+  ── Choose permissions ─────────────────────────────────────── [×] ──
+
+    Read only
+  ❯ Workspace                current
+    Full access
+    Remote write guard: on   current
+    Remote write guard: off
+
+  ↑/↓ choose · enter apply · esc cancel
+  snapshot | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view

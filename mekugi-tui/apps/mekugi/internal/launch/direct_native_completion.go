@@ -35,7 +35,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/effort", Description: "Choose the reasoning effort"},
 	{Name: "/reasoning", Description: "Choose the reasoning effort"},
 	{Name: "/persistent", Description: "Enable persistent mode"},
-	{Name: "/permissions", Description: "Choose Main's permission profile"},
+	{Name: "/permission", Description: "Set Main's permissions and remote write guard"},
 	{Name: "/presets", Description: "Recall or edit a numbered prompt preset"},
 	{Name: "/live", Description: "Show or hide Live edits for this session"},
 	{Name: "/tier", Description: "Choose the service tier"},

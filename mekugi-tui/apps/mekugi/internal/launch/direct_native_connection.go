@@ -269,6 +269,7 @@ type directNativeConnection struct {
 	cachedModelsByThread     map[string][]directWireModel
 	tier                     string
 	permissionProfile        string
+	remoteWriteGuard         *bool
 	approvalPolicy           string
 	sandboxPolicy            string
 	instructionSources       []string
@@ -785,6 +786,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.loadTerminalPreferencesLocked()
 	}
 	c.permissionProfile = ""
+	c.remoteWriteGuard = response.RemoteWriteGuard
 	c.approvalPolicy = directApprovalLabel(response.ApprovalPolicy)
 	c.sandboxPolicy = response.Sandbox.Type
 	c.instructionSources = response.InstructionSources
@@ -1447,6 +1449,7 @@ type directThreadStartResponse struct {
 	ReasoningEffort         string                   `json:"reasoningEffort"`
 	ServiceTier             string                   `json:"serviceTier"`
 	ActivePermissionProfile *directPermissionProfile `json:"activePermissionProfile"`
+	RemoteWriteGuard        *bool                    `json:"remoteWriteGuard"`
 	ApprovalPolicy          jsontext.Value           `json:"approvalPolicy"`
 	Sandbox                 directSandboxPolicy      `json:"sandbox"`
 	InstructionSources      []string                 `json:"instructionSources"`

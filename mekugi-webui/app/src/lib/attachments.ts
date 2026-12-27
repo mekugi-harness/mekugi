@@ -83,7 +83,12 @@ export type PendingAttachment = { id: string; placeholder?: string; retained?: U
 export type InitialInput = {
   started: Pick<
     ThreadStartResponse,
-    "thread" | "model" | "reasoningEffort" | "serviceTier" | "activePermissionProfile"
+    | "thread"
+    | "model"
+    | "reasoningEffort"
+    | "serviceTier"
+    | "activePermissionProfile"
+    | "remoteWriteGuard"
   >;
   text: string;
   items: PendingAttachment[];

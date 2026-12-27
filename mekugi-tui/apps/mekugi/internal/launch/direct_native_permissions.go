@@ -69,7 +69,13 @@ func (c *directNativeConnection) restoreUnsubmittedPermissions(ctx context.Conte
 	return nil
 }
 
+const (
+	guardOn uint64 = iota + 1
+	guardOff
+)
+
 type directPermissionChange struct {
+	guard                     *bool
 	profile, policy, reviewer string
 }
 
@@ -104,6 +110,7 @@ func (c *directNativeConnection) handlePermissions(ctx context.Context, mainID, 
 		var response struct {
 			Data []struct {
 				ID          string `json:"id"`
+				Label       string `json:"label"`
 				Description string `json:"description"`
 				Allowed     bool   `json:"allowed"`
 			} `json:"data"`
@@ -114,7 +121,7 @@ func (c *directNativeConnection) handlePermissions(ctx context.Context, mainID, 
 		}
 		for _, profile := range response.Data {
 			choices = append(choices, completion.Choice{
-				Name: profile.ID, Description: profile.Description, Unavailable: !profile.Allowed,
+				Name: profile.ID, Display: profile.Label, Description: profile.Description, Unavailable: !profile.Allowed,
 			})
 		}
 		if response.NextCursor == "" {
@@ -122,19 +129,34 @@ func (c *directNativeConnection) handlePermissions(ctx context.Context, mainID, 
 		}
 		params["cursor"] = response.NextCursor
 	}
-	if len(choices) == 0 {
-		return errors.New("no permission profiles available")
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if mainID != c.mainThread || cwd != c.workspace {
 		return sessionpresentation.ErrStaleIntent
 	}
-	for i := range choices {
-		choices[i].Current = choices[i].Name == c.permissionProfile
+	if c.remoteWriteGuard != nil {
+		choices = append(choices,
+			completion.Choice{ID: guardOn, Name: "Remote write guard: on"},
+			completion.Choice{ID: guardOff, Name: "Remote write guard: off", Danger: true},
+		)
+	}
+	c.markCurrentPermissionsLocked(choices)
+	if len(choices) == 0 {
+		return errors.New("no permission profiles available")
 	}
 	c.openSettingsMenuLocked(mainID, "/permissions", choices)
 	return nil
+}
+
+func (c *directNativeConnection) markCurrentPermissionsLocked(choices []completion.Choice) {
+	for i, choice := range choices {
+		if choice.ID == guardOn || choice.ID == guardOff {
+			choices[i].Unavailable = c.remoteWriteGuard == nil
+			choices[i].Current = c.remoteWriteGuard != nil && *c.remoteWriteGuard == (choice.ID == guardOn)
+		} else {
+			choices[i].Current = choice.Name == c.permissionProfile
+		}
+	}
 }
 
 func (c *directNativeConnection) isPermissionMenuLocked() bool {
@@ -156,8 +178,12 @@ func (c *directNativeConnection) handlePermissionMenuLocked(ctx context.Context,
 			if choice.Identity() != action.Choice || choice.Unavailable {
 				continue
 			}
+			change := directPermissionChange{profile: choice.Name}
+			if choice.ID == guardOn || choice.ID == guardOff {
+				change = directPermissionChange{guard: new(choice.ID == guardOn)}
+			}
 			c.mu.Unlock()
-			if err := c.applyPermissions(ctx, thread, directPermissionChange{profile: choice.Name}); err != nil {
+			if err := c.applyPermissions(ctx, thread, change); err != nil {
 				return err
 			}
 			c.mu.Lock()
@@ -178,6 +204,9 @@ func (c *directNativeConnection) handlePermissionMenuLocked(ctx context.Context,
 
 func (c *directNativeConnection) applyPermissions(ctx context.Context, mainID string, change directPermissionChange) error {
 	params := map[string]any{"threadId": mainID}
+	if change.guard != nil {
+		params["remoteWriteGuard"] = *change.guard
+	}
 	if change.profile != "" {
 		params["permissions"] = change.profile
 	}
@@ -198,7 +227,15 @@ func (c *directNativeConnection) applyPermissions(ctx context.Context, mainID st
 			// coalesced into the same native settings notification.
 			c.draftPermissions.remember(directDraftPermissionScope{c.workspace, change.profile})
 		}
-		c.setFeedbackLocked("Main's permissions apply from the next turn", false)
+		if change.guard != nil {
+			state := "off"
+			if *change.guard {
+				state = "on"
+			}
+			c.setFeedbackLocked("Remote write guard: "+state, false)
+		} else {
+			c.setFeedbackLocked("Main's permissions apply from the next turn", false)
+		}
 		c.publishLocked()
 	}
 	return nil

@@ -352,6 +352,9 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 	restDraft.Remove(0, len(verb))
 	restDraft = restDraft.Trimmed()
 	rest := restDraft.Text
+	if verb == "/permission" {
+		verb = "/permissions"
+	}
 	c.mu.Lock()
 	if len(c.hookReviews) != 0 && (verb == "/oneoff" || verb == "/btw" || verb == "/compact") {
 		c.mu.Unlock()

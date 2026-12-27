@@ -106,7 +106,13 @@ func (m *Menu) dockHeading(painter *terminalui.Painter, title string, width int)
 func menuRows(p *sessionpresentation.MenuView) []terminalui.ChoiceRow {
 	rows := make([]terminalui.ChoiceRow, len(p.Choices))
 	for i, choice := range p.Choices {
-		rows[i] = choiceRow(choice, choice.Label())
+		row := choiceRow(choice, choice.Label())
+		// Profile descriptions come from the catalog, without selection state.
+		// Wide lists display Description instead of Status.
+		if p.Setting == "/permissions" && row.Status != "" {
+			row.Description = strings.TrimSuffix(row.Status+" · "+row.Description, " · ")
+		}
+		rows[i] = row
 	}
 	return rows
 }

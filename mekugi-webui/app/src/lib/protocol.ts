@@ -174,6 +174,7 @@ export type ThreadSettingsUpdateParams = {
   effort?: ReasoningEffort | null;
   serviceTier?: string | null;
   permissions?: string;
+  remoteWriteGuard?: boolean;
 };
 
 export type ThreadQueueAddParams = {
@@ -264,6 +265,7 @@ export type Session = {
   effort?: string;
   serviceTier?: string;
   permissionProfile?: string | null;
+  remoteWriteGuard?: boolean | null;
 };
 
 export type Input = {

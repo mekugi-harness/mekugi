@@ -147,11 +147,13 @@ and set `PULSE_SERVER` on Linux.
   `/tier default` clears the tier. Changes apply to the next turn.
   Model and reasoning controls, including Shift+Up/Down, target the selected Main
   or One-off conversation independently. Service-tier controls target Main.
-- `/permissions` lists Main's permission profiles. Select one, or use
+- `/permission` (also `/permissions`) shows Main's permission profile and
+  [remote write guard](approvals.md#approvals). Select a profile or turn
+  the guard on or off. Esc cancels. Opening the picker does not pause
+  the queue. The guard applies to new requests in this live thread.
+  Profile and policy changes apply from the next turn. To set them
+  together, use
   `/permissions PROFILE --approval-policy=on-request --reviewer=user`.
-  Changes apply from the next turn, after Codex confirms them. Esc cancels.
-  Opening the picker does not pause the queue. Running commands and existing
-  approvals are unchanged.
 - `/compact` resets context: Enter requests it now, Tab queues until idle. `/clear` starts
   fresh while idle, preserving sessions/files. See [compaction](sessions.md#compaction-and-recovery).
   `/btw` requests use low reasoning when the model advertises it,

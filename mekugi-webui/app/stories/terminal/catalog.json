@@ -1936,6 +1936,32 @@
         ]
       },
       {
+        "id": "native-parity-permissions",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-permissions.txt",
+        "snapshotHash": "09b31368612e5876ce35139e6a4987cba2242d3639df55081ed9009e5d8d77a9",
+        "fixture": "TestUISnapshotNativePermissions",
+        "columns": 70,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m·\u001b[22m \u001b[4mmain\u001b[24m\u001b[0m  \u001b[38;5;75m◐\u001b[0m \u001b[1;38;5;136mworker\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m── \u001b[0m\u001b[1mChoose permissions\u001b[0m\u001b[0m \u001b[36m───────────────────────────────────────\u001b[0m [×]\u001b[0m \u001b[36m──\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    Read only\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m❯\u001b[0m \u001b[36mWorkspace\u001b[0m                \u001b[2mcurrent\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    Full access\u001b[0m",
+          "\u001b[1G\u001b[0m    Remote write guard: on   \u001b[2mcurrent\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    \u001b[31mRemote write guard: off\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[2m↑/↓ choose · enter apply · esc cancel\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73msnapshot\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mDirect Session\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-process-count-breathing",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-process-count-breathing.txt",

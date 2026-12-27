@@ -2143,6 +2143,7 @@ export class Stream {
         effort: started.reasoningEffort ?? undefined,
         serviceTier: started.serviceTier ?? undefined,
         permissionProfile: started.activePermissionProfile?.id ?? null,
+        remoteWriteGuard: started.remoteWriteGuard ?? null,
       });
     } else if (machine.connection === "open") {
       void this.refresh();
@@ -2271,6 +2272,7 @@ export class Stream {
       let effort: string | undefined;
       let serviceTier: string | undefined;
       let permissionProfile: string | null | undefined;
+      let remoteWriteGuard: boolean | null | undefined;
       let turnsBackwardsCursor: string | undefined;
       let initialPage: TurnsPage | null | undefined;
       this.#resumeError = undefined;
@@ -2313,6 +2315,7 @@ export class Stream {
         effort = resumed.reasoningEffort ?? thread.reasoningEffort ?? undefined;
         serviceTier = resumed.serviceTier ?? thread.serviceTier ?? undefined;
         permissionProfile = resumed.activePermissionProfile?.id ?? null;
+        remoteWriteGuard = resumed.remoteWriteGuard ?? null;
         turnsBackwardsCursor = resumed.turnsBackwardsCursor ?? undefined;
         initialPage = resumed.initialTurnsPage;
       } catch (err) {
@@ -2391,7 +2394,13 @@ export class Stream {
         turnsBackwardsCursor = this.#turnsBackwardsCursor;
       }
       this.#turnsBackwardsCursor = turnsBackwardsCursor;
-      this.#applyThread(thread, { model, effort, serviceTier, permissionProfile });
+      this.#applyThread(thread, {
+        model,
+        effort,
+        serviceTier,
+        permissionProfile,
+        remoteWriteGuard,
+      });
       const hidden = Math.max(0, this.main.order.length - transcriptPageSize);
       this.#hiddenEntries = overlap < 0 ? hidden : Math.min(hidden, this.#hiddenEntries);
       const subtreeRoot = this.family?.threads.includes(id)
@@ -2426,7 +2435,10 @@ export class Stream {
 
   #applyThread(
     thread: Thread,
-    settings: Pick<Session, "model" | "effort" | "serviceTier" | "permissionProfile">,
+    settings: Pick<
+      Session,
+      "model" | "effort" | "serviceTier" | "permissionProfile" | "remoteWriteGuard"
+    >,
   ): void {
     this.#workspaces.set(thread.id, thread.cwd);
     this.#turns = (thread.turns ?? []).map((t) => ({ ...t, items: [...t.items] }));
@@ -2468,6 +2480,10 @@ export class Stream {
         settings.permissionProfile === undefined
           ? this.session?.permissionProfile
           : settings.permissionProfile,
+      remoteWriteGuard:
+        settings.remoteWriteGuard === undefined
+          ? this.session?.remoteWriteGuard
+          : settings.remoteWriteGuard,
     };
     this.#rebuildMain();
     if (!this.roster.agents.length) {
@@ -3158,6 +3174,7 @@ export class Stream {
           effort: settings.effort ?? undefined,
           serviceTier: settings.serviceTier ?? undefined,
           permissionProfile: settings.activePermissionProfile?.id ?? null,
+          remoteWriteGuard: settings.remoteWriteGuard ?? null,
         };
         break;
       }

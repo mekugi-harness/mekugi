@@ -11,6 +11,7 @@
   import { streams } from "./stream.svelte";
   import { errorText } from "./transport";
   import ModelControl from "./ModelControl.svelte";
+  import PermissionControls from "./PermissionControls.svelte";
   import Picker from "./ui/Picker.svelte";
 
   let {
@@ -91,6 +92,9 @@
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
+  const profileLabel = $derived(profiles.find((p) => p.id === currentProfile)?.label);
+  const guard = $derived(session?.remoteWriteGuard);
+  const hasPermissions = $derived(profiles.length > 0 || guard != null);
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   $effect(() => onmodels?.(threadModels, modelsLoaded));
   const selectedModel = $derived(
@@ -151,25 +155,14 @@
   {/if}
 {/snippet}
 
-{#snippet permissions()}
-  <Picker
-    label="Permissions"
-    class="max-w-36"
-    confirmed
-    value={currentProfile}
-    text={currentProfile || "Permissions"}
-    groups={[
-      {
-        choices: profiles.map((profile) => ({
-          value: profile.id,
-          label: profile.id,
-          detail: profile.description ?? undefined,
-          disabled: !profile.allowed,
-        })),
-      },
-    ]}
+{#snippet permissions(compact = false)}
+  <PermissionControls
+    {profiles}
+    profile={currentProfile}
+    {guard}
+    {compact}
     disabled={disabled || busy}
-    onchange={(permissions) => void update({ permissions })}
+    onchange={update}
   />
 {/snippet}
 
@@ -204,7 +197,7 @@
         model={currentModel}
         effort={currentEffort}
         {fast}
-        profile={currentProfile}
+        profile={profileLabel}
         compact={available < 88}
         showEffort={available >= 170}
         disabled={disabled || busy}
@@ -213,13 +206,13 @@
         onfast={fastTier
           ? () => void update({ serviceTier: fast ? "default" : fastTier })
           : undefined}
-        extra={profiles.length ? permissions : undefined}
+        extra={hasPermissions ? permissions : undefined}
       />
     {:else}
       {#if currentModel}
         <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
       {/if}
-      {#if profiles.length}{@render permissions()}{/if}
+      {#if hasPermissions}{@render permissions(available < 360)}{/if}
     {/if}
   {/if}
 </div>

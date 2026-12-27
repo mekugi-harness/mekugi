@@ -4,16 +4,19 @@
   let {
     label,
     checked,
+    disabled = false,
     onchange,
   }: {
     label: string;
     checked: boolean;
+    disabled?: boolean;
     onchange: (value: boolean) => void;
   } = $props();
 </script>
 
 <Switch.Root
   aria-label={label}
+  {disabled}
   class="group flex min-h-10 min-w-11 shrink-0 items-center justify-end rounded-control max-md:min-h-11 pointer-coarse:min-h-11"
   bind:checked={() => checked, onchange}
 >

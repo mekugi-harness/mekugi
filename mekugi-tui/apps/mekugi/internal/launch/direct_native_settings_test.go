@@ -156,14 +156,31 @@ func TestDirectNativeLaunchWorkspaceFlags(t *testing.T) {
 	}
 }
 
+func TestUISnapshotNativePermissions(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["permissionProfile/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[
+			{"id":":read-only","label":"Read only","allowed":true},
+			{"id":":workspace","label":"Workspace","allowed":true},
+			{"id":":danger-full-access","label":"Full access","allowed":true}
+		]}`)
+	}
+	f.server.mu.Unlock()
+	f.notify("thread/settings/updated", `{"threadId":"thr-main","threadSettings":{"model":"snapshot","remoteWriteGuard":true,"activePermissionProfile":{"id":":workspace"}}}`)
+	f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Caption.Model == "snapshot" })
+	f.send(sessionapi.NativeOperation{Command: new("/permission")})
+	f.assert("permissions", f.awaitMenu(sessionpresentation.MenuSettings), 72, 16)
+}
+
 func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "permissions.sock")
 	server := startMockNativeAppServer(t, socket)
 	server.overrides["thread/start"] = func(jsontext.Value) any {
-		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/stored"},"cwd":"/effective","activePermissionProfile":{"id":":workspace"}}`)
+		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/stored"},"cwd":"/effective","remoteWriteGuard":true,"activePermissionProfile":{"id":":workspace"}}`)
 	}
 	server.overrides["permissionProfile/list"] = func(jsontext.Value) any {
-		return jsontext.Value(`{"data":[{"id":":workspace","allowed":true},{"id":"project","description":"Project access","allowed":true},{"id":"unavailable","allowed":false}],"nextCursor":null}`)
+		return jsontext.Value(`{"data":[{"id":":workspace","label":"Workspace","allowed":true},{"id":"project","description":"Project access","allowed":true},{"id":"unavailable","allowed":false}],"nextCursor":null}`)
 	}
 	ctx := t.Context()
 	conn, err := openDirectNativeConnection(ctx, socket, "/launch", nil, nil, "", "")
@@ -192,7 +209,8 @@ func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 		return lastMenu
 	}
 	menu := open()
-	if !menu.Choices[0].Current || !menu.Choices[2].Unavailable {
+	if len(menu.Choices) != 5 || !menu.Choices[0].Current || menu.Choices[0].Label() != "Workspace" ||
+		!menu.Choices[2].Unavailable || !menu.Choices[3].Current || menu.Choices[4].Current {
 		t.Fatalf("permission choices: %+v", menu.Choices)
 	}
 	if err := send(sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: completion.ChoiceID{Name: "unavailable"}}}); err == nil {
@@ -202,6 +220,10 @@ func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 	menu = open()
 	do(sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: completion.ChoiceID{Name: "project"}}})
 	do(sessionapi.NativeOperation{Command: new("/permissions project --approval-policy=on-request --reviewer=user")})
+	for _, index := range []int{4, 3} {
+		menu = open()
+		do(sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: menu.Choices[index].Identity()}})
+	}
 	_ = open()
 	do(sessionapi.NativeOperation{Command: new("/session")})
 	server.mu.Lock()
@@ -212,9 +234,15 @@ func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 		}
 	}
 	updates := server.params["thread/settings/update"]
-	if len(updates) != 2 || !strings.Contains(string(updates[0]), `"permissions":"project"`) ||
+	if len(updates) != 4 || !strings.Contains(string(updates[0]), `"permissions":"project"`) ||
 		!strings.Contains(string(updates[1]), `"approvalPolicy":"on-request"`) || !strings.Contains(string(updates[1]), `"approvalsReviewer":"user"`) {
 		t.Fatalf("unexpected permission updates: %s", updates)
+	}
+	for i, want := range []bool{false, true} {
+		var got map[string]any
+		if json.Unmarshal(updates[i+2], &got) != nil || !reflect.DeepEqual(got, map[string]any{"threadId": "thr-main", "remoteWriteGuard": want}) {
+			t.Fatalf("guard update changed unrelated settings: %s", updates[i+2])
+		}
 	}
 }
 

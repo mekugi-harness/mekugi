@@ -61,6 +61,14 @@ is active), or an unreachable approval channel fails that command with status 1.
 Subsequent commands follow normal shell control flow. Remembered
 approvals are scoped to the thread and expire on detach or disconnect.
 
+In the browser, open **Model settings** and use **Remote write guard**
+beside the permission profile. In the terminal, use `/permission`.
+Turning it off skips new remote-write prompts for this live thread only.
+It does not answer pending prompts or change sudo, GPG, hooks, or the
+approval policy. Reconnecting to the same live thread keeps the setting.
+A new thread or a reload from disk starts guarded again. The switch is
+unavailable when the shell guard is disabled in configuration.
+
 Commands run on the host. With on-request approval, an ordinary command
 such as `make build` does not prompt just because a filesystem profile
 was selected. Explicit escalation, dangerous commands, and matching

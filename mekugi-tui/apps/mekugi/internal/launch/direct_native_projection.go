@@ -535,6 +535,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			ThreadSettings     *struct {
 				Cwd                     string                   `json:"cwd"`
 				ActivePermissionProfile *directPermissionProfile `json:"activePermissionProfile"`
+				RemoteWriteGuard        *bool                    `json:"remoteWriteGuard"`
 				ApprovalPolicy          jsontext.Value           `json:"approvalPolicy"`
 				ApprovalsReviewer       string                   `json:"approvalsReviewer"`
 				SandboxPolicy           directSandboxPolicy      `json:"sandboxPolicy"`
@@ -555,6 +556,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.instructionSources = p.InstructionSources
 			}
 			c.workspace = cmp.Or(s.Cwd, c.workspace)
+			c.remoteWriteGuard = s.RemoteWriteGuard
 			c.permissionProfile = ""
 			if s.ActivePermissionProfile != nil {
 				c.permissionProfile = s.ActivePermissionProfile.ID
@@ -578,6 +580,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.tier = *s.ServiceTier
 			}
 			c.rememberUnsubmittedSettingsLocked(s.ApprovalPolicy, s.ApprovalsReviewer)
+			if c.isPermissionMenuLocked() {
+				c.markCurrentPermissionsLocked(c.menu.Choices)
+			}
 			if c.panel != nil && c.panelKind == "status" {
 				c.updateOpenStatusPanelLocked(c.panel.ID)
 			} else {

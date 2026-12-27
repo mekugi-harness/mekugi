@@ -27,6 +27,9 @@
   checks intact. Past choices stay visible but inactive. Skip automatic
   composer predictions for turns with actions.
 - Edit composer attachment placeholders as indivisible units.
+- Show permission profile labels in model settings and the composer.
+  Keep the live thread's remote write guard switch beside the profile
+  picker when available. Each setting changes independently.
 - Preserve queued edits across browser and native clients, including retraction for editing and
   steering queued input without losing text or attachments.
 - Keep pickers, commands, live diffs, saved changes, images, and shell highlighting responsive on
