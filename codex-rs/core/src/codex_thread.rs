@@ -663,6 +663,22 @@ impl CodexThread {
             .await
     }
 
+    /// Starts a user reply only if the source turn has no successor.
+    #[tracing::instrument(skip_all)]
+    pub async fn start_turn_after(
+        &self,
+        request: TurnInputRequest,
+        expected_previous_turn_id: String,
+    ) -> CodexResult<TurnInputSubmission> {
+        self.submit_turn_input_with_mode(
+            request,
+            TurnInputMode::StartAfterIfIdle {
+                expected_previous_turn_id,
+            },
+        )
+        .await
+    }
+
     /// Starts a regular turn only when the thread is idle.
     ///
     /// Core declines the input without recording or enqueueing it when idle

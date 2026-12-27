@@ -178,6 +178,10 @@ pub struct TurnToolOutput {
 #[ts(export_to = "v2/")]
 pub struct TurnStartParams {
     pub thread_id: String,
+    /// Start user input only if idle and this is still the last turn.
+    /// Omitted/null preserves normal start-or-steer behavior.
+    #[ts(optional = nullable)]
+    pub expected_previous_turn_id: Option<String>,
     /// Replace this thread's disabled plugin IDs.
     /// Omitted/null preserves the list; [] clears it.
     #[ts(optional = nullable)]

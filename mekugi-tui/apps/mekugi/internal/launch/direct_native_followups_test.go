@@ -119,13 +119,14 @@ func TestDirectNativeFollowUpSelection(t *testing.T) {
 	defer server.mu.Unlock()
 	requests := server.params["turn/start"]
 	var sent struct {
-		Thread string `json:"threadId"`
-		Input  []struct {
+		Thread   string `json:"threadId"`
+		Previous string `json:"expectedPreviousTurnId"`
+		Input    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"input"`
 	}
-	if len(requests) != 1 || json.Unmarshal(requests[0], &sent) != nil || sent.Thread != "thr-main" || len(sent.Input) != 1 || sent.Input[0].Type != "text" || sent.Input[0].Text != "!Inspect logs & metrics" || slices.Contains(server.methods, "thread/shellCommand") {
+	if len(requests) != 1 || json.Unmarshal(requests[0], &sent) != nil || sent.Thread != "thr-main" || sent.Previous != "source" || len(sent.Input) != 1 || sent.Input[0].Type != "text" || sent.Input[0].Text != "!Inspect logs & metrics" || slices.Contains(server.methods, "thread/shellCommand") {
 		t.Fatalf("expected one literal prompt, got %s", requests)
 	}
 }

@@ -339,6 +339,27 @@ async fn handle_inner(
             )
             .await
         }
+        TurnInputMode::StartAfterIfIdle {
+            expected_previous_turn_id,
+        } => {
+            if !matches!(
+                &request.request.input,
+                SubmittedTurnInput::UserInput { content, .. } if !content.is_empty()
+            ) {
+                return Err(CodexErr::InvalidRequest(
+                    "expectedPreviousTurnId requires user input".into(),
+                ));
+            }
+            start_if_idle(
+                session,
+                request,
+                submission_id,
+                TurnStartKind::User,
+                Some(expected_previous_turn_id),
+                realtime_handoff_id,
+            )
+            .await
+        }
         TurnInputMode::ContinueIfIdle {
             expected_previous_turn_id,
         } => {
@@ -774,11 +795,15 @@ async fn start_if_idle(
         let mut active_turn = session.active_turn.lock().await;
         if let Some(expected) = expected_previous_turn_id {
             let state = session.state.lock().await;
+            // Settings changes revoke automatic continuation, not a user's
+            // choice on the latest regular reply. Keep recovery strict.
+            let previous = match (&state.last_started_turn_id, kind) {
+                (None, TurnStartKind::User) => state.turn_attribution.as_ref().map(|a| &a.turn_id),
+                (id, _) => id.as_ref(),
+            };
             // A registered successor already owns this work, even if it is still running.
             // An unregistered reservation can still fail to start and must be retried.
-            if state.last_started_turn_id.as_ref() != Some(&expected)
-                && (state.last_started_turn_id.is_some() || active_turn.is_none())
-            {
+            if previous != Some(&expected) && (previous.is_some() || active_turn.is_none()) {
                 return Ok(TurnInputSubmission::NotSubmitted {
                     reason: NotSubmittedReason::Superseded,
                 });

@@ -5803,6 +5803,7 @@ fn turn_start_params_preserve_explicit_null_service_tier() {
         thread_id: "thread_123".to_string(),
         client_user_message_id: None,
         input: vec![],
+        expected_previous_turn_id: None,
         turn_trigger: None,
         parent_turn_id: None,
         root_turn_id: None,

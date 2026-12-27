@@ -252,9 +252,12 @@ func (c *directNativeConnection) submitInputTurn(ctx context.Context, threadID s
 	}
 	// Check the displayed offer under the same lock that reserves this start.
 	// A stale click must never become steering input or a composer command.
-	if choice != nil && !slices.Contains(c.availableFollowUpsLocked(threadID), *choice) {
-		c.mu.Unlock()
-		return sessionpresentation.ErrStaleIntent
+	if choice != nil {
+		if !slices.Contains(c.availableFollowUpsLocked(threadID), *choice) {
+			c.mu.Unlock()
+			return sessionpresentation.ErrStaleIntent
+		}
+		params["expectedPreviousTurnId"] = choice.Turn
 	}
 	if _, pending := c.firstInputs[threadID]; !pending && len(c.items[threadID]) == 0 {
 		content, err := json.Marshal(input)

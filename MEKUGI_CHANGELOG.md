@@ -416,6 +416,11 @@ git diff rust-v0.173.0 HEAD
 
 ## Native collaboration and protocol
 
+- `turn/start` accepts `expectedPreviousTurnId` to start a user reply only
+  while the thread is idle and that turn is still the latest. Stale
+  selections fail instead of steering or starting duplicate work. Omitting
+  the field preserves normal start-or-steer behavior.
+
 - Native thread start and cold resume accept a private caller environment and
   named profile. Concurrent families keep separate settings and credentials;
   live reattach verifies the selector without reopening its profile.

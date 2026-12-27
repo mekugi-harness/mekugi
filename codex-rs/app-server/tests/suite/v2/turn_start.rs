@@ -61,6 +61,7 @@ use codex_app_server_protocol::ThreadMetadataUpdateResponse;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadSettingsUpdateParams;
+use codex_app_server_protocol::ThreadSettingsUpdateResponse;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadShellCommandParams;
 use codex_app_server_protocol::ThreadSource;
@@ -537,6 +538,67 @@ async fn turn_start_with_empty_input_runs_model_request() -> Result<()> {
 }
 
 #[tokio::test]
+async fn turn_start_follow_up_requires_the_latest_idle_turn() -> Result<()> {
+    let server = create_mock_responses_server_sequence(vec![
+        create_final_assistant_message_sse_response("Built.")?,
+        create_final_assistant_message_sse_response("Deployed.")?,
+    ])
+    .await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_managed_config()
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = mcp
+        .start_thread(ThreadStartParams {
+            model: Some("mock-model".into()),
+            ..Default::default()
+        })
+        .await?;
+    let prompt = |text: &str| TurnStartParams {
+        thread_id: thread.id.clone(),
+        input: vec![V2UserInput::Text {
+            text: text.to_owned(),
+            text_elements: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let source = mcp
+        .start_turn_and_wait_for_completion(prompt("Build"))
+        .await?;
+    let follow_up = TurnStartParams {
+        expected_previous_turn_id: Some(source.turn.id.clone()),
+        ..prompt("Deploy to staging")
+    };
+    // Changing the next turn's effort doesn't supersede the reply.
+    let settings = mcp
+        .send_thread_settings_update_request(ThreadSettingsUpdateParams {
+            thread_id: thread.id.clone(),
+            effort: Some(ReasoningEffort::Low),
+            ..Default::default()
+        })
+        .await?;
+    let _: ThreadSettingsUpdateResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(settings)).await??;
+    let result = mcp
+        .start_turn_and_wait_for_completion(follow_up.clone())
+        .await?;
+    assert_eq!(result.turn.status, TurnStatus::Completed);
+    assert_ne!(source.turn.id, result.turn.id);
+
+    let duplicate = mcp.send_turn_start_request(follow_up).await?;
+    let error = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(duplicate)),
+    )
+    .await??;
+    assert_eq!(error.error.code, INVALID_REQUEST_ERROR_CODE);
+    Ok(())
+}
+
+#[tokio::test]
 async fn turn_start_steers_active_turn_and_returns_active_turn_id() -> Result<()> {
     let (release_response, response_gate) = oneshot::channel();
     let (server, _completions) = start_streaming_sse_server(vec![
@@ -627,6 +689,25 @@ async fn turn_start_steers_active_turn_and_returns_active_turn_id() -> Result<()
         (updated.thread.id, updated.thread.daybreak_enabled),
         (thread.id.clone(), Some(false))
     );
+
+    // A guarded submit cannot steer, even when the active turn ID matches.
+    let guarded = mcp
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread.id.clone(),
+            expected_previous_turn_id: Some(active_turn.id.clone()),
+            input: vec![V2UserInput::Text {
+                text: "do not steer".into(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    let error = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(guarded)),
+    )
+    .await??;
+    assert_eq!(error.error.code, INVALID_REQUEST_ERROR_CODE);
 
     let TurnStartResponse { turn: steered_turn } = mcp
         .request(|request_id| ClientRequest::TurnStart {
@@ -2597,6 +2678,7 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                     text: "first turn".to_string(),
                     text_elements: Vec::new(),
                 }],
+                expected_previous_turn_id: None,
                 turn_trigger: None,
                 parent_turn_id: None,
                 root_turn_id: None,
@@ -2652,6 +2734,7 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                     text: "second turn".to_string(),
                     text_elements: Vec::new(),
                 }],
+                expected_previous_turn_id: None,
                 turn_trigger: None,
                 parent_turn_id: None,
                 root_turn_id: None,
