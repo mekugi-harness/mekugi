@@ -38,6 +38,10 @@ export const floating = "surface-popup rounded-xl text-ink";
 export const chip =
   "inline-flex h-[30px] min-w-0 max-w-full items-center gap-1.5 rounded-control bg-raised px-2.5 text-small text-muted transition-colors hover:enabled:bg-active hover:enabled:text-ink aria-expanded:bg-active aria-expanded:text-ink disabled:opacity-45 max-sm:h-10 max-sm:text-body";
 
+// Reply suggestions wrap instead of truncating the text being submitted.
+export const followUpChip =
+  "inline-flex min-h-9 max-w-full items-center gap-2 rounded-full bg-raised px-3.5 py-1.5 text-left text-sm font-medium text-ink transition-colors hover:enabled:bg-active focus-visible:bg-active aria-expanded:bg-active disabled:cursor-default disabled:text-muted pointer-coarse:min-h-11 max-sm:min-h-11";
+
 // Transcript actions remain visible and directly reachable.
 export const rowAction =
   "flex size-7 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-active hover:text-ink max-sm:size-11 pointer-coarse:size-11";

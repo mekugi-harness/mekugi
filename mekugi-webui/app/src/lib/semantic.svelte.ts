@@ -23,6 +23,7 @@ import type {
   ApprovalChoice,
   Attachment,
   CommandExecutionRequestApprovalResponse,
+  Entry,
   FileChangeRequestApprovalResponse,
   McpServerElicitationRequestResponse,
   Model,
@@ -874,6 +875,15 @@ export class ThreadControl {
       this.#predictionRequest?.sourceTurnId === turnId
     )
       return;
+    const stream = streams.current;
+    if (
+      stream.machine === machine &&
+      stream.threadId === threadId &&
+      stream.latestFollowUp?.turnId === turnId
+    ) {
+      this.#clearPrediction();
+      return;
+    }
     clearTimeout(this.#predictionTimer);
     this.#predictionTimer = undefined;
     if (delayMs > 0) {
@@ -920,11 +930,34 @@ export class ThreadControl {
     }
   }
 
+  get followUp(): Entry | undefined {
+    const stream = streams.current;
+    if (
+      stream.machine !== this.#machine ||
+      stream.threadId !== this.#id ||
+      this.connection !== "open" ||
+      !stream.attached ||
+      stream.hydrating ||
+      stream.error ||
+      stream.activeTurnId ||
+      stream.status.running ||
+      this.pending ||
+      this.queued.length ||
+      this.awaitingHookReview ||
+      this.prompts.approvals.length ||
+      this.prompts.questions.length ||
+      stream.main.questions.length
+    )
+      return;
+    return stream.latestFollowUp;
+  }
+
   async sendInput(
     text: string,
     attachments: Attachment[] | DraftAttachments = [],
     options: {
       queue?: boolean;
+      followUp?: Entry;
       restored?: Editor["restored"];
       signal?: AbortSignal;
       skills?: SelectedSkill[];
@@ -944,7 +977,15 @@ export class ThreadControl {
       : attachments;
     let shell: string | undefined;
     let input: UserInput[] = [];
-    if (!options.onStarted && text.startsWith("!")) {
+    if (options.followUp) {
+      // A suggestion is literal user text, never a command or the editor draft.
+      if (
+        this.followUp !== options.followUp ||
+        !options.followUp.followUps?.actions.some((a) => a.query === text)
+      )
+        return "This follow-up is no longer available.";
+      input = toNativeUserInput(text);
+    } else if (!options.onStarted && text.startsWith("!")) {
       shell = text.slice(1).trim();
       if (!shell) return "Enter a shell command after !.";
       if (draftAttachments.count) return "Shell commands do not accept attachments.";

@@ -30,6 +30,33 @@ export const Exchange: Story = {
     await expect(canvas.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
   },
 };
+const deploy = "Deploy to staging";
+const verify = "Investigate the flaky test";
+const offered = {
+  ...reply,
+  text: "The fix is merged. All checks passed on the second run.",
+  followUps: { actions: [deploy, verify].map((label) => ({ label, query: label })) },
+};
+const send = fn<(query: string) => Promise<undefined>>().mockResolvedValue(undefined);
+
+export const FollowUpActions: Story = {
+  args: {
+    entries: [{ ...prompt, text: "Fix the failing build." }, offered],
+    followUp: { seq: 2, send },
+  },
+  async play({ canvas, userEvent, args }) {
+    await userEvent.click(canvas.getByRole("button", { name: deploy }));
+    await expect(args.followUp?.send).toHaveBeenCalledWith(deploy);
+  },
+};
+
+export const HistoricalActions: Story = {
+  args: { entries: [offered, { ...prompt, seq: 3, position: 3, text: "Deploy to staging" }] },
+  async play({ canvas }) {
+    await expect(canvas.getByRole("button", { name: verify })).toBeDisabled();
+  },
+};
+
 export const WithDetails: Story = {
   args: { entries: [prompt, { ...reply, values: [{ detailsAvailable: {} }] }] },
   async play({ canvas }) {

@@ -76,6 +76,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
   readonly input = undefined;
   #cachedProj?: AcpProjectionState;
   #cachedActiveTurnId?: string;
+  #cachedAgentKind?: string;
   #cachedFigVersion = -1;
   #cachedTranscript?: AcpProjectedTranscript;
   #cachedEntryBySeq?: Map<number, Entry>;
@@ -181,12 +182,21 @@ export class AcpStreamAdapter extends AcpThreadActions {
     if (
       this.#cachedTranscript &&
       this.#cachedProj === proj &&
+      this.#cachedAgentKind === this.agentKind &&
       this.#cachedActiveTurnId === activeTurnId &&
       this.#cachedFigVersion === figVersion
     ) {
       return this.#cachedTranscript;
     }
-    const computed = projectAcpTranscript(proj, figs, activeTurnId, this.threadId);
+    const computed = projectAcpTranscript(
+      proj,
+      figs,
+      activeTurnId,
+      this.threadId,
+      undefined,
+      this.agentKind,
+    );
+    this.#cachedAgentKind = this.agentKind;
     this.#cachedProj = proj;
     this.#cachedActiveTurnId = activeTurnId;
     this.#cachedFigVersion = figVersion;
@@ -202,6 +212,24 @@ export class AcpStreamAdapter extends AcpThreadActions {
 
   get transcriptEntries(): readonly Entry[] {
     return this.transcript.entries;
+  }
+
+  get followUp(): Entry | undefined {
+    const last = this.transcriptEntries.at(-1);
+    if (
+      !last?.followUps ||
+      this.connection !== "open" ||
+      !this.attached ||
+      this.hydrating ||
+      this.error ||
+      this.status.running ||
+      this.queued.length ||
+      this.pendingPermissions.length ||
+      this.questions.length
+    )
+      return;
+    const stop = this.liveSession?.stopReason;
+    if (!stop || stop === "end_turn") return last;
   }
 
   get questions(): readonly QuestionCall[] {

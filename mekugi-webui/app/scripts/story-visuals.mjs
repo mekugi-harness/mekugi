@@ -96,10 +96,11 @@ async function waitForPaint(page, paired) {
   const deadline = performance.now() + 12000;
   for (;;) {
     const pending = await page.evaluate((needsTerminal) => {
-      // Vite preloads Shiki's JS engine when a story requests highlighting.
-      // The grammar and the resulting token spans arrive asynchronously.
+      // ThreadView prewarms Shiki even for prose-only replies. Wait for
+      // token spans only when the page actually has a syntax surface.
       if (
         document.querySelector('link[rel="modulepreload"][href*="/engine-javascript-"]') &&
+        document.querySelector("#storybook-root :is(pre, code, [data-diff-row])") &&
         !document.querySelector('span[style*="--shiki-"]')
       )
         return "syntax highlighting";

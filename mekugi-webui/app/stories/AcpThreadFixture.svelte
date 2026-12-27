@@ -14,6 +14,8 @@
     agentId = "agy",
     sessionId = "sess-agy-01",
     actions = false,
+    preview = false,
+    onsend,
     height = "100dvh",
   }: {
     fixture: AcpStreamFixture;
@@ -21,6 +23,8 @@
     agentId?: string;
     sessionId?: string;
     actions?: boolean;
+    preview?: boolean;
+    onsend?: (query: string) => Promise<void>;
     height?: string;
   } = $props();
 
@@ -31,12 +35,20 @@
   });
   let container: HTMLDivElement;
   onMount(() => {
+    if (preview)
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Follow-up actions"] button')
+        ?.click();
     if (actions)
       container
         .querySelector<HTMLButtonElement>('button[aria-label="Thread actions"]')
         ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
-  const acpAdapter = $derived(new AcpStreamAdapter(machine, agentId, sessionId, fixture));
+  const acpAdapter = $derived.by(() => {
+    const adapter = new AcpStreamAdapter(machine, agentId, sessionId, fixture);
+    if (onsend) adapter.send = onsend;
+    return adapter;
+  });
 </script>
 
 <Tooltip.Provider delayDuration={300}>

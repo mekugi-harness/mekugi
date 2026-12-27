@@ -437,7 +437,13 @@ export type ContentReference = {
   itemId?: string;
 };
 
+export type FollowUpActions = {
+  message?: string;
+  actions: { label: string; query: string }[];
+};
+
 export type Entry = {
+  followUps?: FollowUpActions;
   sourceReceipts?: Value[];
   rowKey?: string;
   itemId?: string;

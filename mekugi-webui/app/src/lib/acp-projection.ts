@@ -1,3 +1,4 @@
+import { appendReply, replyContent, streamingProse } from "./follow-ups";
 import {
   FIGURE_ID_RE,
   type AcpAvailableCommand,
@@ -80,6 +81,7 @@ export type AcpProjectedItem =
       id: string;
       text: string;
       segments: AcpTextSegment[];
+      scanFrom?: number;
       streaming?: boolean;
     }
   | {
@@ -981,11 +983,12 @@ export function applyAcpSessionUpdate(
       if (!chunk) return state;
       const last = state.items.at(-1);
       if (last && last.kind === "assistant") {
-        const text = last.text + chunk;
+        const { text, scanFrom } = appendReply(last, chunk);
         const next = state.items.slice();
         next[next.length - 1] = {
           ...last,
           text,
+          scanFrom,
           segments: parseAcpFigureSegments(text),
           streaming: true,
         };
@@ -1361,12 +1364,40 @@ function normalizeAcpQuestionOptions(
   return out.length ? out : undefined;
 }
 
+type AcpReply = { segments: AcpTextSegment[]; followUps?: Entry["followUps"] };
+const settledReplies = new WeakMap<AcpProjectedItem, AcpReply & { provider: string }>();
+
+// Each delta replaces its assistant item. Reuse settled replies across transcript
+// projections, but always check eligibility and resolve figures against live state.
+function projectReply(
+  item: Extract<AcpProjectedItem, { kind: "assistant" }>,
+  provider: "agy" | "gemini",
+  streaming: boolean,
+): AcpReply {
+  const cached = settledReplies.get(item);
+  if (!streaming && cached?.provider === provider) return cached;
+
+  // A standalone figure can separate the trailer from all preceding prose.
+  // Validate the whole message before splitting the display text into rows.
+  const { text, followUps } = streaming
+    ? { text: streamingProse(item.text, provider === "gemini", item.scanFrom) }
+    : replyContent(item.text, provider);
+  const segments = text === item.text ? item.segments : parseAcpFigureSegments(text ?? "");
+  if (followUps && segments.at(-1)?.kind !== "markdown") {
+    segments.push({ kind: "markdown", text: "" });
+  }
+  const reply = { provider, segments, followUps };
+  if (!streaming) settledReplies.set(item, reply);
+  return reply;
+}
+
 export function projectAcpTranscript(
   projection: AcpProjectionState,
   figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
   activeTurnId?: string,
   threadId?: string,
   visibleTail?: number,
+  agentKind: "agy" | "gemini" | "acp" = "acp",
 ): AcpProjectedTranscript {
   const lookupFigure = (id: string): AcpFigureLookup | undefined =>
     figures instanceof Map ? figures.get(id) : (figures as Record<string, AcpFigureLookup>)[id];
@@ -1635,10 +1666,16 @@ export function projectAcpTranscript(
     }
 
     if (item.kind === "assistant") {
-      for (let i = 0; i < item.segments.length; i++) {
-        const seg = item.segments[i];
+      const next = projection.items[itemIdx + 1];
+      const { segments, followUps }: AcpReply =
+        agentKind !== "acp" && (!next || next.kind === "user")
+          ? projectReply(item, agentKind, !!item.streaming || (!next && !!activeTurnId))
+          : item;
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
         if (seg.kind === "markdown") {
-          if (!seg.text) continue;
+          const tail = i === segments.length - 1;
+          if (!seg.text && !(tail && followUps)) continue;
           entries.push({
             seq: seq++,
             position: seq - 1,
@@ -1646,7 +1683,8 @@ export function projectAcpTranscript(
             itemId: `${item.id}:t:${i}`,
             kind: "final",
             text: seg.text,
-            running: item.streaming && i === item.segments.length - 1,
+            followUps: tail ? followUps : undefined,
+            running: item.streaming && tail,
           });
         } else if (seg.kind === "figure") {
           const rawInline = seg.raw;

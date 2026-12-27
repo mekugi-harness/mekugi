@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { preferredScrollBehavior } from "./diff";
+  import FollowUps from "./FollowUps.svelte";
   import EntryView from "./EntryView.svelte";
   import InlineDetails from "./InlineDetails.svelte";
   import { fitsInlineDetails, mustOpenDetailsPane } from "./inline-details";
@@ -34,6 +35,7 @@
 
   let {
     entries,
+    followUp,
     transcript,
     owner = "/root",
     workspace,
@@ -46,6 +48,7 @@
     onhiddenhooks,
   }: {
     entries: readonly Entry[];
+    followUp?: { seq: number; send: (query: string) => Promise<string | undefined> };
     transcript?: Stream | AcpStreamAdapter;
     owner?: string;
     workspace?: string;
@@ -814,6 +817,14 @@
       ondetails={inspect}
       onjump={jumpToEntry}
     />
+    {#if entry.followUps}
+      {#key entry.followUps}
+        <FollowUps
+          group={entry.followUps}
+          onsend={followUp?.seq === entry.seq ? followUp.send : undefined}
+        />
+      {/key}
+    {/if}
     {#if (!row.work && inspect) || response || userText || stamp}
       <div
         class={[

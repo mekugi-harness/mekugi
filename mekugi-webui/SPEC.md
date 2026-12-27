@@ -19,6 +19,13 @@
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.
+- Offer follow-up actions on the latest completed reply while idle.
+  Mekugi and Antigravity use a trailing `follow_up_actions` frame with
+  one to three plain `action` labels. Gemini uses `ElicitationsGroup`.
+  Send a matching label as literal user input. If the query differs,
+  show it first and require Send. Leave drafts, attachments and approval
+  checks intact. Past choices stay visible but inactive. Skip automatic
+  composer predictions for turns with actions.
 - Edit composer attachment placeholders as indivisible units.
 - Preserve queued edits across browser and native clients, including retraction for editing and
   steering queued input without losing text or attachments.

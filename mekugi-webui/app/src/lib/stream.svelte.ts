@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 import { commandValues, resolveCommandPath } from "./command";
+import { appendReply, replyContent, streamingProse } from "./follow-ups";
 import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
@@ -159,6 +160,7 @@ interface Feed {
   order: number[];
   entries: Record<number, Entry>;
   questions: QuestionCall[];
+  latestFollowUp?: Entry;
   revision?: number;
 }
 
@@ -380,7 +382,7 @@ function sourceValue(
 }
 
 export function itemToEntry(
-  item: ThreadItem,
+  item: ThreadItem & { scanFrom?: number },
   seq: number,
   turnIndex: number,
   turnId: string,
@@ -500,7 +502,7 @@ export function itemToEntry(
       return {
         ...base,
         kind: "assistant",
-        text: item.text,
+        text: live && !item.delivery ? streamingProse(item.text, false, item.scanFrom) : item.text,
         running: live || undefined,
       };
     case "functionCallOutput": {
@@ -1131,6 +1133,7 @@ function hookDedupKey(run: HookRunSummary): string {
 }
 
 type CachedFeedEntry = {
+  replyStatus?: Turn["status"];
   entry: ProjectedEntry;
   seq: number;
   turnIndex: number;
@@ -1157,6 +1160,7 @@ export function buildFeed(
   } = {},
 ): Feed {
   const entries: Record<number, Entry> = {};
+  let latestFollowUp: Entry | undefined;
   const order: number[] = [];
   const unsettled = new Map<
     string,
@@ -1222,6 +1226,12 @@ export function buildFeed(
   for (let t = 0; t < turns.length; t++) {
     const turn = turns[t];
     const turnHooks = hooksByTurn.get(turn.id) ?? [];
+    let lastMessage = turn.items.length - 1;
+    while (lastMessage >= 0) {
+      const { type } = turn.items[lastMessage];
+      if (type === "agentMessage" || type === "userMessage") break;
+      lastMessage--;
+    }
     let hookIdx = 0;
     for (let i = 0; i < turn.items.length; i++) {
       while (hookIdx < turnHooks.length && turnHooks[hookIdx].afterItemCount <= i) {
@@ -1231,6 +1241,14 @@ export function buildFeed(
       if (item.type === "subAgentActivity" && delivered.has(item.id)) continue;
       const nextSeq = seq + 1;
       const live = !!liveItemIds?.has(item.id);
+      const replyStatus =
+        i === lastMessage &&
+        item.type === "agentMessage" &&
+        !item.delivery &&
+        (!item.phase || item.phase === "final_answer") &&
+        !live
+          ? turn.status
+          : undefined;
       const cached = itemRows?.get(item);
       let entry: ProjectedEntry | undefined =
         cached &&
@@ -1238,6 +1256,7 @@ export function buildFeed(
         cached.turnIndex === t + 1 &&
         cached.turnId === turn.id &&
         cached.live === live &&
+        cached.replyStatus === replyStatus &&
         cached.attachment === attachment
           ? cached.entry
           : item.type === "commandExecution"
@@ -1246,6 +1265,11 @@ export function buildFeed(
       if (!entry || entry.seq !== nextSeq || entry.turnId !== turn.id) {
         entry = itemToEntry(item, nextSeq, t + 1, turn.id, "/root", live, attachment);
         if (entry) {
+          if (entry.text && replyStatus === "completed") {
+            Object.assign(entry, replyContent(entry.text, "mekugi"));
+          } else if (entry.text && replyStatus === "inProgress") {
+            entry.text = streamingProse(entry.text);
+          }
           if (item.type === "commandExecution") commandRows?.set(item, entry);
           if (
             itemRows &&
@@ -1253,6 +1277,7 @@ export function buildFeed(
             !(item.type === "agentMessage" && item.delivery === "async" && item.questions?.length)
           ) {
             itemRows.set(item, {
+              replyStatus,
               entry,
               seq: nextSeq,
               turnIndex: t + 1,
@@ -1391,6 +1416,7 @@ export function buildFeed(
           questions,
         });
       }
+      if (entry.followUps && t === turns.length - 1) latestFollowUp = entry;
       entries[++seq] = entry;
       indexItem?.(turn, i, entry);
       order.push(seq);
@@ -1402,7 +1428,7 @@ export function buildFeed(
     const remaining = call.questions.filter((q) => unsettled.has(q.id));
     return remaining.length ? [{ ...call, questions: remaining }] : [];
   });
-  return { attachment, order, entries, questions, revision: seq };
+  return { attachment, order, entries, questions, latestFollowUp, revision: seq };
 }
 
 // File-change events send raw contents for additions and deletions, unlike shell observations.
@@ -1832,6 +1858,10 @@ export class Stream {
     const rows = order.slice(this.#hiddenEntries).map((seq) => entries[seq]);
     return this.#echoes.length ? rows.concat(this.#echoes) : rows;
   });
+  get latestFollowUp(): Entry | undefined {
+    const offer = this.main.latestFollowUp;
+    if (!this.#echoes.length && offer?.turnId === this.latestCompletedTurnId) return offer;
+  }
   hasEarlier = $derived.by(() => this.#hiddenEntries > 0 || !!this.#turnsBackwardsCursor);
   loadingEarlier = $state(false);
   hydrating = $state(false);
@@ -3407,7 +3437,7 @@ export class Stream {
         if (notification.params.turnId === this.activeTurnId) this.retryNotice = undefined;
         this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
           if (item.type === "agentMessage")
-            return { ...item, text: item.text + notification.params.delta };
+            return { ...item, ...appendReply(item, notification.params.delta) };
           return item;
         });
         break;

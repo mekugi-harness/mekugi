@@ -156,6 +156,11 @@ mdUser.block.ruler.before(
   },
 );
 
+// An unterminated Markdown fence can contain an example of a reply frame.
+export function endsInFence(text: string): boolean {
+  return md.parse(text, {}).at(-1)?.type === "fence";
+}
+
 // Sections share their original document's link definitions.
 export function referenceContext(text: string): Env {
   const context = {};

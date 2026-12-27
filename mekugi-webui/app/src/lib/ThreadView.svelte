@@ -227,8 +227,10 @@
     }
     untrack(() => {
       const side = showingSide ? oneOff : undefined;
-      semantic.connect(thread, owner, main);
+      // Project turn/completed (including summary-only notifications) before
+      // the control decides whether to request a composer prediction.
       streams.connect(thread, owner, (side?.initial ?? initial)?.started, side?.firstTurn);
+      semantic.connect(thread, owner, main);
       inspectorOpener = undefined;
       selectedEntry = undefined;
       selectedLink = undefined;
@@ -337,6 +339,22 @@
   );
   const currentQuestion = $derived(questionChannel[questionPosition]);
   const hasPrompts = $derived(!!(semantic.prompts.approvals.length || questionChannel.length));
+  const followUp = $derived.by(() => {
+    const source = acpStream ?? semantic;
+    if (source.machine !== machine || source.threadId !== displayed || firstInput) return;
+    const entry = source.followUp;
+    if (!entry) return;
+    return {
+      seq: entry.seq,
+      async send(query: string) {
+        if (source !== (acpStream ?? semantic) || source.followUp !== entry)
+          return "This follow-up is no longer available.";
+        if (!acpStream) return semantic.sendInput(query, [], { followUp: entry });
+        await acpStream.send(query);
+        return undefined;
+      },
+    };
+  });
   const net = $derived(acpStream ? undefined : stream.reviewOverview.counts.Net);
   const hasChanges = $derived(
     acpStream ? false : !!(stream.review?.fileCount || stream.reviewOverview.fileCount),
@@ -977,6 +995,7 @@
             <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-thread-reader>
               <Transcript
                 entries={transcriptEntries}
+                {followUp}
                 transcript={activeStream}
                 owner={view.agent ?? "/root"}
                 workspace={session?.workspace}

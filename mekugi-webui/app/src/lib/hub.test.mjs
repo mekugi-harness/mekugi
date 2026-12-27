@@ -1493,6 +1493,52 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   checkPin(false);
 });
 
+for (const kind of ["agy", "gemini"]) {
+  test(kind + " restored follow-ups submit a plain session prompt once", async (t) => {
+    const machine = new Machine("Alpha", "https://alpha.example", "fixture", "reply-host");
+    const state = new AcpMachineState(machine);
+    acp.machines.set(machine.id, state);
+    t.after(() => {
+      state.close();
+      acp.machines.delete(machine.id);
+    });
+    state.connection = "open";
+    state.agents = [{ id: kind, kind, ready: true, label: kind }];
+    const stream = new AcpStreamAdapter(machine, kind, "chat");
+    const actions =
+      kind === "agy"
+        ? "<follow_up_actions><action>!inspect logs</action></follow_up_actions>"
+        : '<ElicitationsGroup message="Next?"><Elicitation label="Logs" query="!inspect logs"/></ElicitationsGroup>';
+    const sent = [];
+    t.mock.method(AcpConnector.prototype, "request", async (method, params) => {
+      if (method === "bridge/session/snapshot")
+        return {
+          attached: true,
+          items: [
+            { kind: "user", id: "request", text: "Check the build." },
+            { kind: "assistant", id: "answer", text: "Failed.\n" + actions },
+          ],
+        };
+      if (method === "session/prompt") sent.push(params);
+      return { stopReason: "end_turn" };
+    });
+    const session = await state.attachSession(kind, "chat");
+    assert.equal(stream.followUp.text, "Failed.");
+    session.stopReason = "cancelled";
+    assert.equal(stream.followUp, undefined);
+    session.stopReason = "end_turn";
+    session.activeTurn = true;
+    assert.equal(stream.followUp, undefined);
+    session.activeTurn = false;
+    await stream.send(stream.followUp.followUps.actions[0].query);
+    assert.deepEqual(sent, [
+      { agentId: kind, sessionId: "chat", prompt: [{ type: "text", text: "!inspect logs" }] },
+    ]);
+    assert.equal(stream.followUp, undefined);
+    assert.equal(stream.transcriptEntries.at(-2).followUps.actions.length, 1);
+  });
+}
+
 test("AGY uses a saved WebUI name and forks the original session in its workspace", async (t) => {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "agy-host");
   const state = new AcpMachineState(machine);

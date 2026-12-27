@@ -4417,6 +4417,68 @@ test("/persistent discards stale catalog responses after switching threads on th
   }
 });
 
+for (const text of ["!inspect logs", "/archive"]) {
+  test("completed suggestion sends literal " + text + " without spending the draft", async () => {
+    storage.clear();
+    const machine = fakeMachine({
+      "thread/resume": () => resumedThread("offer"),
+      "turn/start": () => ({ turn: { id: "next" } }),
+    });
+    const previous = streams.current;
+    const stream = (streams.current = new Stream());
+    const control = new ThreadControl();
+    stream.connect("offer", machine);
+    control.connect("offer", machine);
+    const emit = (method, params) =>
+      machine.emitNotification({ method, params: { threadId: "offer", ...params } });
+    try {
+      await stream.refresh();
+      await control.reviewHooks(true);
+      const editor = control.editor(machine, "offer");
+      editor.text = "Keep this";
+      editor.items = [{ name: "keep.png" }];
+      const reply = {
+        id: "reply",
+        type: "agentMessage",
+        phase: "final_answer",
+        text: "Done.\n<follow_up_actions><action>" + text + "</action></follow_up_actions>",
+      };
+      const turn = { id: "first", items: [], itemsView: "summary" };
+      emit("turn/started", { turn: { ...turn, status: "inProgress" } });
+      emit("item/started", { turnId: turn.id, item: { ...reply, text: "" } });
+      emit("item/agentMessage/delta", { turnId: turn.id, itemId: reply.id, delta: reply.text });
+      assert.equal(stream.entry(1).text, "Done.");
+      assert.equal(control.followUp, undefined);
+      emit("item/completed", { turnId: turn.id, item: reply });
+      assert.equal(stream.entry(1).text, "Done.");
+      assert.equal(control.followUp, undefined);
+      emit("turn/completed", { turn: { ...turn, status: "completed" } });
+      const offer = control.followUp;
+      assert.equal(offer.text, "Done.");
+      assert.deepEqual(offer.followUps.actions, [{ label: text, query: text }]);
+      control.requestCatchUpPrediction(turn.id, 0);
+      assert.ok(!machine.requests.some((r) => r.method === "thread/prediction/request"));
+      control.prompts = { approvals: [{ id: 1 }], questions: [] };
+      assert.equal(control.followUp, undefined);
+      assert.ok(await control.sendInput(text, [], { followUp: offer }));
+      control.prompts = { approvals: [], questions: [] };
+      assert.equal(await control.sendInput(text, [], { followUp: offer }), undefined);
+      assert.equal(control.followUp, undefined);
+      assert.ok(await control.sendInput(text, [], { followUp: offer }));
+      const turns = machine.requests.filter((r) => r.method === "turn/start");
+      assert.equal(turns.length, 1);
+      assert.deepEqual(turns[0].params.input, [{ type: "text", text, text_elements: [] }]);
+      assert.equal(stream.transcriptEntries.at(-1).text, text);
+      assert.equal(editor.text, "Keep this");
+      assert.deepEqual(editor.items, [{ name: "keep.png" }]);
+    } finally {
+      control.release();
+      await stream.close();
+      streams.current = previous;
+    }
+  });
+}
+
 test("send and steer echo until their own native item arrives, even across RPC replies", async () => {
   const machine = fakeMachine({
     "thread/resume": () => resumedThread("echo"),

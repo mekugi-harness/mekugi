@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, within } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import {
   appendAcpUserMessage,
   applyAcpPermissionRequest,
@@ -183,6 +183,49 @@ const meta = {
 } satisfies Meta<typeof AcpThreadFixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+const geminiReply = `Test one memory stick at a time in slots **A2** and **B2**.
+<ElicitationsGroup message="What did you find?">
+  <Elicitation label="Freezes in every slot" query="Memtest86+ freezes in A2 and B2. Could the motherboard or CPU be at fault?"/>
+  <Elicitation label="Only one stick fails" query="Only one stick fails"/>
+</ElicitationsGroup>`;
+
+export const GeminiFollowUps: Story = {
+  args: {
+    onsend: fn(),
+    fixture: {
+      agentLabel: "Gemini",
+      agentKind: "gemini",
+      title: "Investigate memory errors",
+      projection: {
+        ...createAcpProjectionState(),
+        items: snapshotItemsToProjectedItems([
+          { kind: "user", id: "user", text: "How do I isolate the faulty DIMM?" },
+          { kind: "assistant", id: "reply", text: geminiReply },
+        ]),
+      },
+    },
+  },
+  async play({ canvas, userEvent, args }) {
+    await expect(canvas.queryByText(/ElicitationsGroup/)).not.toBeInTheDocument();
+    await expect(canvas.queryByText(/Memtest86/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Freezes in every slot" }));
+    await expect(canvas.getByText(/Memtest86/)).toBeVisible();
+    const group = canvas.getByRole("group", { name: "Follow-up actions" });
+    await expect(args.onsend).not.toHaveBeenCalled();
+    await userEvent.click(within(group.parentElement!).getByRole("button", { name: "Send" }));
+    await expect(args.onsend).toHaveBeenCalledExactlyOnceWith(
+      "Memtest86+ freezes in A2 and B2. Could the motherboard or CPU be at fault?",
+    );
+  },
+};
+
+export const GeminiFollowUpPreview: Story = {
+  args: { ...GeminiFollowUps.args!, preview: true },
+  async play({ canvas }) {
+    await expect(canvas.getByText(/Memtest86/)).toBeVisible();
+  },
+};
 
 export const IdleWithCodeModeAndFigure: Story = {
   args: {
