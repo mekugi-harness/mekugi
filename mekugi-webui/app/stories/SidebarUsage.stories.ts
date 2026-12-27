@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, userEvent } from "storybook/test";
 import SidebarFixture from "./SidebarFixture.svelte";
 
 const now = Date.now();
@@ -71,15 +71,48 @@ export const CodexAndAntigravity: Story = {
   async play({ canvas }) {
     await expect(canvas.getByLabelText("Usage limits")).toBeVisible();
     await expect(canvas.getByText("Codex")).toBeVisible();
+    const toggle = canvas.getByRole("button", { name: "Show all usage limits" });
+    await expect(canvas.getByRole("img", { name: "Provider 1 of 2" })).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.hover(toggle);
     await expect(canvas.getByText("Antigravity")).toBeVisible();
     await expect(canvas.getByText("82%")).toBeVisible();
     await expect(canvas.getByText("72%")).toBeVisible();
     await expect(canvas.getByText(/1h 3[12]m/)).toBeVisible();
     await expect(canvas.getByText(/3d [56]h/)).toBeVisible();
+    await userEvent.unhover(toggle);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  },
+};
+
+export const FourProviders: Story = {
+  args: {
+    usage: {
+      providers: [
+        { ...meta.args.usage.providers[0], windows: meta.args.usage.providers[0].windows.slice(1) },
+        { ...meta.args.usage.providers[1], label: "Gemini Models" },
+        {
+          id: "claude",
+          kind: "agy",
+          label: "Claude and GPT models",
+          windows: [{ label: "Weekly", usedPercent: 100, resetsAt: nowSec + 2 * 86400 }],
+        },
+        { ...meta.args.usage.providers[1], id: "gemini", kind: "gemini", label: "Gemini" },
+      ],
+    },
+  },
+  async play({ canvas }) {
+    const toggle = canvas.getByRole("button", { name: "Show all usage limits" });
+    await expect(canvas.getByRole("img", { name: "Provider 1 of 4" })).toBeVisible();
+    await userEvent.hover(toggle);
+    await expect(canvas.getAllByRole("progressbar")).toHaveLength(6);
   },
 };
 
 export const SingleProvider: Story = {
+  async play({ canvas }) {
+    await expect(canvas.queryByRole("button", { name: "Show all usage limits" })).toBeNull();
+  },
   args: {
     extraMachines: [],
     usage: {
@@ -228,6 +261,7 @@ export const GeminiMultiAccount: Story = {
   },
   async play({ canvas }) {
     await expect(canvas.getByLabelText("Usage limits")).toBeVisible();
+    await userEvent.hover(canvas.getByLabelText("Usage limits"));
     await expect(canvas.getByText("dev@example.com")).toBeVisible();
     await expect(canvas.getByText("backup@example.com")).toBeVisible();
     await expect(canvas.getByText("85%")).toBeVisible();

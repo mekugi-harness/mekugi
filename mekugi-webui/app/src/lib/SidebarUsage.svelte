@@ -19,6 +19,21 @@
   const showSkeleton = $derived(Boolean(usage?.loading && !providers.length));
   const visible = $derived(showSkeleton || providers.length > 0);
 
+  const count = $derived(providers.length);
+  let index = $state(0);
+  let hovered = $state(false);
+  let opened = $state(false);
+  const expanded = $derived(count > 1 && (hovered || opened));
+  const active = $derived(index < count ? index : 0);
+
+  $effect(() => {
+    if (count < 2 || expanded) return;
+    const timer = setInterval(() => {
+      index = (active + 1) % count;
+    }, 5000);
+    return () => clearInterval(timer);
+  });
+
   function clampPercent(value: number): number {
     if (!Number.isFinite(value)) return 0;
     return Math.min(100, Math.max(0, Math.round(value)));
@@ -51,7 +66,12 @@
 {#if visible}
   <section
     aria-label="Usage limits"
-    class="navigation-divider -mx-2 max-h-[34%] shrink-0 overflow-y-auto overscroll-contain border-t px-2.5 py-2"
+    onpointerenter={(event) => (hovered = event.pointerType === "mouse")}
+    onpointerleave={() => (hovered = false)}
+    class={[
+      "navigation-divider -mx-2 shrink-0 overflow-y-auto overscroll-contain border-t px-2.5 py-2",
+      expanded ? "max-h-[55%]" : "max-h-[34%]",
+    ]}
   >
     {#if showSkeleton}
       <div
@@ -76,13 +96,24 @@
         </div>
       </div>
     {:else}
-      <div class="grid gap-1.5">
-        {#each providers as provider (provider.id)}
+      <div
+        class={[
+          "relative grid",
+          expanded ? "gap-1.5" : "gap-2 rounded-card bg-raised/70 px-2.5 py-2",
+        ]}
+      >
+        {#each providers as provider, i (provider.id)}
           {@const hasAnyReset = provider.windows.some(
             (w) => w.resetsAt != null && Number.isFinite(w.resetsAt),
           )}
           <div
-            class={["rounded-card bg-raised/70 px-2.5 py-2", provider.stale && "opacity-65"]}
+            class={[
+              expanded && "rounded-card bg-raised/70 px-2.5 py-2",
+              provider.stale && "opacity-65",
+              !expanded && "col-start-1 row-start-1",
+              !expanded && i !== active && "invisible",
+            ]}
+            aria-hidden={!expanded && i !== active}
             aria-label={`${provider.label} usage`}
           >
             <div class="mb-1.5 flex items-center justify-between gap-2">
@@ -172,6 +203,26 @@
             {/if}
           </div>
         {/each}
+        {#if count > 1}
+          {#if !expanded}
+            <div class="flex justify-center gap-1" role="img" aria-label={`Provider ${active + 1} of ${count}`}>
+              {#each providers as provider, i (provider.id)}
+                <span class={["size-1 rounded-full", i === active ? "bg-ink" : "bg-muted/40"]}></span>
+              {/each}
+            </div>
+          {/if}
+          <button
+            type="button"
+            aria-label="Show all usage limits"
+            aria-expanded={expanded}
+            class="absolute inset-0 rounded-card outline-none focus-visible:bg-active/30"
+            onclick={() => (opened = !hovered && !opened)}
+            onblur={() => (opened = false)}
+            onkeydown={(event) => {
+              if (event.key === "Escape") opened = false;
+            }}
+          ></button>
+        {/if}
       </div>
     {/if}
   </section>
