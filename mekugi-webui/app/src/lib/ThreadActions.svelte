@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Archive from "@lucide/svelte/icons/archive";
   import Pin from "@lucide/svelte/icons/pin";
   import PinOff from "@lucide/svelte/icons/pin-off";
@@ -10,7 +12,7 @@
   import type { AcpThreadActions } from "./acp.svelte";
   import DeleteThread from "./DeleteThread.svelte";
   import { hub, type Machine } from "./hub.svelte";
-  import { shortcuts } from "./shortcuts.svelte";
+  import { keycaps, shortcuts } from "./shortcuts.svelte";
   import { semantic } from "./semantic.svelte";
   import { select, selectAcp } from "./view.svelte";
   import Alert from "./ui/Alert.svelte";
@@ -22,6 +24,7 @@
   import * as DropdownMenu from "./ui/dropdown-menu";
 
   let {
+    placement,
     machine,
     id,
     title,
@@ -35,6 +38,7 @@
     archiveDisabled = false,
     onarchive,
   }: {
+    placement: "title" | "sidebar" | "workbench";
     machine: Machine;
     id: string;
     title: string;
@@ -133,65 +137,96 @@
   }
 </script>
 
-<DropdownMenu.Content
-  align="end"
-  sideOffset={6}
-  collisionPadding={8}
-  loop
-  aria-label="Thread actions"
-  onkeydown={menuKeydown}
->
-  <DropdownMenu.Item onSelect={pin}>
-    {#if pinned}
-      <PinOff aria-hidden="true" /> Unpin
-    {:else}
-      <Pin aria-hidden="true" /> Pin
-    {/if}
-  </DropdownMenu.Item>
-  {#if available}
-    {#if !agent || agent.canRename}
-      <DropdownMenu.Item
-        {disabled}
-        onSelect={() => {
-          renameValue = title;
-          renameError = undefined;
-          renameOpen = true;
-        }}
-      >
-        <Pencil aria-hidden="true" /> Rename
-      </DropdownMenu.Item>
-    {/if}
-    {#if !agent || agent.canFork}
-      <DropdownMenu.Item disabled={disabled || forking} onSelect={() => void forkThread()}>
-        <GitFork aria-hidden="true" />
-        {forking ? "Forking…" : "Fork"}
-      </DropdownMenu.Item>
-    {/if}
-
-    <DropdownMenu.Item
-      bind:ref={archiveItem}
-      disabled={archiveDisabled}
-      onSelect={() => void archive()}
-    >
-      <Archive aria-hidden="true" /> Archive
-      <DropdownMenu.Shortcut aria-hidden="true"
-        >{shortcuts.label("Archive thread")}</DropdownMenu.Shortcut
-      >
-    </DropdownMenu.Item>
-    {#if !side && (!agent || agent.canClose)}
-      <DropdownMenu.Separator />
-      {#if kind === "agy" || kind === "acp"}
-        <DropdownMenu.Item {disabled} onSelect={remove}>
-          <X aria-hidden="true" /> Close
-        </DropdownMenu.Item>
+<DropdownMenu.Root>
+  <DropdownMenu.Trigger>
+    {#snippet child({ props })}
+      {#if placement === "title"}
+        <Button variant="quiet" shape="icon" label="Thread actions" {...props}>
+          <Ellipsis size={16} strokeWidth={1.75} aria-hidden="true" />
+        </Button>
       {:else}
-        <DropdownMenu.Item variant="destructive" {disabled} onSelect={remove}>
-          <Trash2 aria-hidden="true" /> Delete
+        <button
+          type="button"
+          {...props}
+          class={[
+            "inline-flex items-center justify-center text-muted transition-colors hover:bg-active hover:text-ink hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:bg-active aria-expanded:text-ink aria-expanded:opacity-100",
+            placement === "sidebar"
+              ? "thread-menu-trigger size-5 rounded-sm opacity-72"
+              : "size-8 rounded-control opacity-70 max-sm:size-11 pointer-coarse:size-11",
+          ]}
+          aria-label="Thread actions for {title}"
+          title="More actions"
+        >
+          <EllipsisVertical
+            size={placement === "sidebar" ? "0.875rem" : "0.9375rem"}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+      {/if}
+    {/snippet}
+  </DropdownMenu.Trigger>
+  <DropdownMenu.Content
+    align="end"
+    sideOffset={6}
+    collisionPadding={8}
+    loop
+    aria-label="Thread actions"
+    onkeydown={menuKeydown}
+  >
+    <DropdownMenu.Item onSelect={pin}>
+      {#if pinned}
+        <PinOff aria-hidden="true" /> Unpin
+      {:else}
+        <Pin aria-hidden="true" /> Pin
+      {/if}
+    </DropdownMenu.Item>
+    {#if available}
+      {#if !agent || agent.canRename}
+        <DropdownMenu.Item
+          {disabled}
+          onSelect={() => {
+            renameValue = title;
+            renameError = undefined;
+            renameOpen = true;
+          }}
+        >
+          <Pencil aria-hidden="true" /> Rename
         </DropdownMenu.Item>
       {/if}
+      {#if !agent || agent.canFork}
+        <DropdownMenu.Item disabled={disabled || forking} onSelect={() => void forkThread()}>
+          <GitFork aria-hidden="true" />
+          {forking ? "Forking…" : "Fork"}
+        </DropdownMenu.Item>
+      {/if}
+
+      <DropdownMenu.Item
+        bind:ref={archiveItem}
+        aria-keyshortcuts={shortcuts.keys("Archive thread")}
+        disabled={archiveDisabled}
+        onSelect={() => void archive()}
+      >
+        <Archive aria-hidden="true" /> Archive
+        <DropdownMenu.Shortcut aria-hidden="true"
+          >{keycaps(shortcuts.bindings["Archive thread"]).join("+")}</DropdownMenu.Shortcut
+        >
+      </DropdownMenu.Item>
+      {#if !side && (!agent || agent.canClose)}
+        <DropdownMenu.Separator />
+        {#if kind === "agy" || kind === "acp"}
+          <DropdownMenu.Item {disabled} onSelect={remove}>
+            <X aria-hidden="true" /> Close
+          </DropdownMenu.Item>
+        {:else}
+          <DropdownMenu.Item variant="destructive" {disabled} onSelect={remove}>
+            <Trash2 aria-hidden="true" /> Delete
+          </DropdownMenu.Item>
+        {/if}
+      {/if}
     {/if}
-  {/if}
-</DropdownMenu.Content>
+  </DropdownMenu.Content>
+</DropdownMenu.Root>
 
 {#if deleting}
   <DeleteThread
@@ -253,3 +288,18 @@
     </form>
   </Dialog>
 {/if}
+
+<style>
+  @media (hover: none), (width < 40rem) {
+    .thread-menu-trigger {
+      min-width: 44px;
+      min-height: 44px;
+      position: relative;
+    }
+    .thread-menu-trigger :global(svg) {
+      position: absolute;
+      right: var(--inset);
+      top: calc(var(--metadata-center) - 0.4375rem);
+    }
+  }
+</style>

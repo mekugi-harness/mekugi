@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import { shortcuts } from "./shortcuts.svelte";
   import { acpQueuedFiles, prepareAcpDraft } from "./acp-attachments";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
@@ -49,7 +50,7 @@
   import * as DropdownMenu from "./ui/dropdown-menu";
   import MenuItem from "./ui/MenuItem.svelte";
   import Tag from "./ui/Tag.svelte";
-  import { composerText, kbd } from "./ui/styles";
+  import { composerText } from "./ui/styles";
 
   let {
     machine,
@@ -856,7 +857,7 @@
               class="mt-1 mr-2"
               onclick={acceptPrediction}
             >
-              {#if !touch}<kbd class={kbd} aria-hidden="true">Tab</kbd>{/if}
+              {#if !touch}<span aria-hidden="true"><Keycaps binding="Tab" /></span>{/if}
             </Button>
           {/if}
         </div>
@@ -971,8 +972,7 @@
               shape="round"
               size="lg"
               label="Dictate"
-              title="Dictate ({shortcuts.bindings.Dictate})"
-              aria-keyshortcuts={shortcuts.bindings.Dictate}
+              aria-keyshortcuts={shortcuts.keys("Dictate")}
               tooltip
               onclick={() => speech.start()}
             >

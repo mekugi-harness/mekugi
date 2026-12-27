@@ -1078,8 +1078,7 @@
               shape="round"
               size="lg"
               label="Dictate"
-              title="Dictate ({shortcuts.bindings.Dictate})"
-              aria-keyshortcuts={shortcuts.bindings.Dictate}
+              aria-keyshortcuts={shortcuts.keys("Dictate")}
               tooltip
               onclick={() => speech.start()}
             >

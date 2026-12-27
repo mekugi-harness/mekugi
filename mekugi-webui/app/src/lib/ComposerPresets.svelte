@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { tick } from "svelte";
   import type { Machine } from "./hub.svelte";
@@ -187,10 +188,7 @@
                 data-initial-focus={i === 0 && !slotsDisabled ? "" : undefined}
                 onclick={() => choose(index)}
               >
-                <kbd
-                  class="flex size-6 shrink-0 items-center justify-center rounded-chip bg-raised font-mono text-small text-muted"
-                  aria-hidden="true">{index}</kbd
-                >
+                <span aria-hidden="true"><Keycaps binding={String(index)} /></span>
                 <span class={preset ? "min-w-0 truncate font-medium" : "text-muted"}>
                   {preset ? summary : "Add preset"}
                 </span>

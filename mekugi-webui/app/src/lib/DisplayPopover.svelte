@@ -1,10 +1,10 @@
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import { shortcuts } from "./shortcuts.svelte";
   import { preferences } from "./preferences.svelte";
   import { semantic } from "./semantic.svelte";
   import { useSettings } from "./settings-context";
   import DisplaySettings from "./DisplaySettings.svelte";
-  import { kbd } from "./ui/styles";
   import Switch from "./ui/Switch.svelte";
   import Button from "./ui/Button.svelte";
   import * as Popover from "./ui/popover";
@@ -58,7 +58,7 @@
         {preferences.storageError}
       </p>{/if}
     <div class="mt-1 grid gap-0.5 border-t border-rule pt-1">
-      {#each ["Hooks", "Debug"] as action}
+      {#each ["Hooks", "Debug"] as const as action}
         <button
           type="button"
           class="flex min-h-9 items-center gap-2 rounded-control px-2 hover:bg-active max-sm:min-h-11"
@@ -73,9 +73,7 @@
               >{hiddenHooks} hidden</span
             >{/if}
           <span class="ml-auto inline-flex gap-1 max-sm:hidden" aria-hidden="true">
-            {#each shortcuts.label(action === "Hooks" ? "Hooks" : "Debug").split("+") as key}<kbd
-                class={kbd}>{key}</kbd
-              >{/each}
+            <Keycaps binding={shortcuts.bindings[action]} />
           </span>
         </button>
       {/each}

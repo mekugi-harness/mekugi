@@ -15,19 +15,18 @@
 <script lang="ts">
   import AgyMark from "./AgyMark.svelte";
   import Bell from "@lucide/svelte/icons/bell";
-  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Folder from "@lucide/svelte/icons/folder";
   import Laptop from "@lucide/svelte/icons/laptop";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MoonStar from "@lucide/svelte/icons/moon-star";
   import Pin from "@lucide/svelte/icons/pin";
-  import type { Snippet } from "svelte";
+  import type { ComponentProps } from "svelte";
+  import ThreadActions from "./ThreadActions.svelte";
   import { basename, date, duration, statusText } from "./format";
   import { activity, threadName, updateAge } from "./listings";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import type { Listed } from "./protocol";
-  import * as DropdownMenu from "./ui/dropdown-menu";
 
   let {
     thread,
@@ -54,7 +53,10 @@
     pinned?: boolean;
     unread?: boolean;
     onnavigate: () => void;
-    actions?: Snippet;
+    actions?: Pick<
+      ComponentProps<typeof ThreadActions>,
+      "machine" | "agent" | "remotePinned" | "onfork" | "onerror"
+    >;
   } = $props();
 
   const name = $derived(threadName(thread));
@@ -162,22 +164,13 @@
   </a>
   {#if actions}
     <div class="thread-actions">
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger>
-          {#snippet child({ props })}
-            <button
-              type="button"
-              {...props}
-              class="thread-menu-trigger inline-flex size-5 items-center justify-center rounded-sm text-muted transition-colors hover:bg-active hover:text-ink focus-visible:opacity-100 aria-expanded:bg-active aria-expanded:text-ink aria-expanded:opacity-100"
-              aria-label="Thread actions for {name}"
-              title="More actions"
-            >
-              <EllipsisVertical size="0.875rem" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          {/snippet}
-        </DropdownMenu.Trigger>
-        {@render actions()}
-      </DropdownMenu.Root>
+      <ThreadActions
+        placement="sidebar"
+        {...actions}
+        id={thread.id}
+        title={name}
+        available={!!href}
+      />
     </div>
   {/if}
   {#if unread}
@@ -226,28 +219,9 @@
       top: 0;
       right: 0;
     }
-    .thread-menu-trigger {
-      min-width: 44px;
-      min-height: 44px;
-      position: relative;
-    }
-    .thread-menu-trigger :global(svg) {
-      position: absolute;
-      right: var(--inset);
-      top: calc(var(--metadata-center) - 0.4375rem);
-    }
     .metadata.touch-actions {
       padding-right: 2.5rem;
     }
-  }
-
-  .thread-menu-trigger {
-    opacity: 0.72;
-  }
-
-  .navigation-thread:hover .thread-menu-trigger,
-  .navigation-thread:focus-within .thread-menu-trigger {
-    opacity: 1;
   }
 
   .metadata {

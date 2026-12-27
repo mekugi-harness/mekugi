@@ -9,6 +9,8 @@ import {
 } from "./listings.ts";
 
 const { load, render } = await renderModules();
+globalThis.location ??= new URL("http://localhost/");
+globalThis.addEventListener ??= () => {};
 const { default: ThreadCard } = await load("$lib/ThreadCard.svelte");
 const now = Date.UTC(2026, 11, 15, 4);
 
@@ -108,7 +110,7 @@ test("thread cards expose tridot quick actions outside the link and render unrea
       pinned: true,
       unread: true,
       onnavigate() {},
-      actions() {},
+      actions: { machine: { id: "arch-dev" }, onerror() {} },
     },
   }).body;
   expect(html.match(/<a\b/g)).toHaveLength(1);

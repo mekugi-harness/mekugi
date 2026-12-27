@@ -127,8 +127,8 @@
       variant="danger"
       icon={recording ? "stop" : undefined}
       label="Stop dictation"
-      title={recording ? `Stop and edit (${shortcuts.bindings.Dictate})` : status}
-      aria-keyshortcuts={recording ? shortcuts.bindings.Dictate : undefined}
+      title={recording ? "Stop and edit" : status}
+      aria-keyshortcuts={recording ? shortcuts.keys("Dictate") : undefined}
       tooltip
       disabled={!recording}
       onclick={() => speech.stop()}

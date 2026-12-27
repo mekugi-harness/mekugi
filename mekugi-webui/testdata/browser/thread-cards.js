@@ -204,7 +204,9 @@ async (page) => {
   await page.keyboard.press("Control+k");
   await page.getByText("Already assigned to Search.").waitFor();
   await page.keyboard.press("Control+Shift+j");
-  await change.filter({ hasText: "Ctrl+Shift+J" }).waitFor();
+  await change.locator("kbd").filter({ hasText: /^J$/ }).waitFor();
+  const keys = await change.locator("kbd").allTextContents();
+  if (keys.join(" ") !== "Ctrl ⇧ J") throw Error("Wrong shortcut: " + keys.join(" "));
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.reload();
   await page.locator("#composer-text").waitFor();
@@ -214,10 +216,10 @@ async (page) => {
   await archive.getByRole("button", { name: "Cancel" }).click();
   const archiveItem = menu.getByRole("menuitem", { name: "Archive", exact: true });
   await trigger.click();
-  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Escape");
   await second.getByRole("button").click();
-  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Control+Shift+j");
   await second.waitFor({ state: "detached" });
   await page.locator("#composer-text").waitFor();
@@ -248,7 +250,7 @@ async (page) => {
   };
   await workbenchAction("Fourth", "Pin");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).click();
-  await archiveItem.getByText("Ctrl+Shift+J").waitFor();
+  await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Control+Shift+j");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
   await workbenchAction("First", "Delete");

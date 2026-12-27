@@ -18,6 +18,7 @@
 </script>
 
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import MachineSettings from "./MachineSettings.svelte";
@@ -213,7 +214,9 @@
                     <div class="flex items-center justify-between gap-2">
                       <span>{action}</span>
                       <Button
+                        variant="quiet"
                         label={"Change shortcut for " + action}
+                        aria-keyshortcuts={shortcuts.keys(action)}
                         aria-pressed={recording === action}
                         onclick={() => {
                           if (recording === action) stopRecording();
@@ -221,7 +224,11 @@
                         }}
                         onblur={stopRecording}
                       >
-                        {recording === action ? "Press keys…" : shortcuts.label(action)}
+                        {#if recording === action}
+                          Press keys…
+                        {:else}
+                          <Keycaps binding={shortcuts.bindings[action]} />
+                        {/if}
                       </Button>
                     </div>
                   {/each}

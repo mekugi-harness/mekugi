@@ -1,5 +1,4 @@
 <script lang="ts">
-  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import Pin from "@lucide/svelte/icons/pin";
   import ThreadActions from "./ThreadActions.svelte";
   import AgyMark from "./AgyMark.svelte";
@@ -15,7 +14,6 @@
   import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
   import Dot from "./ui/Dot.svelte";
-  import * as DropdownMenu from "./ui/dropdown-menu";
   import Icon from "./ui/Icon.svelte";
   import { Input } from "./ui/input";
   import { Skeleton } from "./ui/skeleton";
@@ -470,30 +468,16 @@
               </span>
             </a>
             <div class="shrink-0 pr-1.5 max-sm:pr-0">
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger>
-                  {#snippet child({ props })}
-                    <button
-                      type="button"
-                      {...props}
-                      class="inline-flex size-8 items-center justify-center rounded-control text-muted opacity-70 transition-colors hover:bg-active hover:text-ink hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:bg-active aria-expanded:text-ink aria-expanded:opacity-100 max-sm:size-11 pointer-coarse:size-11"
-                      aria-label="Thread actions for {name}"
-                      title="More actions"
-                    >
-                      <EllipsisVertical size="0.9375rem" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  {/snippet}
-                </DropdownMenu.Trigger>
-                <ThreadActions
-                  machine={owner}
-                  id={thread.id}
-                  title={name}
-                  agent={acpRow ? listedActions(acpRow) : undefined}
-                  remotePinned={acpRow?.pinned}
-                  available={!!href}
-                  onerror={(error) => (actionError = error)}
-                />
-              </DropdownMenu.Root>
+              <ThreadActions
+                placement="workbench"
+                machine={owner}
+                id={thread.id}
+                title={name}
+                agent={acpRow ? listedActions(acpRow) : undefined}
+                remotePinned={acpRow?.pinned}
+                available={!!href}
+                onerror={(error) => (actionError = error)}
+              />
             </div>
           </li>
         {:else}

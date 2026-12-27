@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import Check from "@lucide/svelte/icons/check";
   import Search from "@lucide/svelte/icons/search";
   import Star from "@lucide/svelte/icons/star";
@@ -422,9 +423,8 @@
                 <Star class="size-3" fill={isFav ? "currentColor" : "none"} aria-hidden="true" />
               </button>
               {#if idx < 9 && !mobile.current}
-                <kbd
-                  class="mr-2 hidden shrink-0 rounded border border-(--mk-edge) bg-raised px-1 py-0.5 font-mono text-[10px] leading-none text-muted sm:inline-block"
-                  >⌘{idx + 1}</kbd
+                <span class="mr-2 hidden sm:inline-flex"
+                  ><Keycaps binding={"Mod+" + (idx + 1)} /></span
                 >
               {/if}
             </div>

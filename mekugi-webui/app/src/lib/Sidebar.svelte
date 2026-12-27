@@ -10,7 +10,7 @@
   import { acp, listedActions, type AcpListedRow } from "./acp.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import type { Listed } from "./protocol";
-  import { projectLabels, threadName, workspaceGroups } from "./listings";
+  import { projectLabels, workspaceGroups } from "./listings";
   import MachineList from "./MachineList.svelte";
   import SidebarUsage from "./SidebarUsage.svelte";
   import { buildSidebarUsageState, type SidebarUsageState } from "./usage";
@@ -22,7 +22,6 @@
 
   import Button from "./ui/Button.svelte";
   import * as DropdownMenu from "./ui/dropdown-menu";
-  import ThreadActions from "./ThreadActions.svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -260,7 +259,8 @@
           variant="quiet"
           icon="search"
           label="Quick switcher"
-          title={"Search (" + shortcuts.label("Search") + ")"}
+          title="Search"
+          aria-keyshortcuts={shortcuts.keys("Search")}
           tooltip
           onclick={(event) => onswitcher(event.currentTarget)}
         />
@@ -268,7 +268,7 @@
           variant="quiet"
           icon="sidebar"
           label="Hide sidebar"
-          title={"Hide sidebar (" + shortcuts.label("Sidebar") + ")"}
+          aria-keyshortcuts={shortcuts.keys("Sidebar")}
           tooltip
           onclick={onhide}
         />
@@ -363,18 +363,14 @@
                 project={thread.workspace ? projects.get(thread.workspace) : undefined}
                 {current}
                 {href}
-              >
-                {#snippet actions()}<ThreadActions
-                    machine={owner}
-                    id={thread.id}
-                    title={threadName(thread)}
-                    agent={acpRow ? listedActions(acpRow) : undefined}
-                    remotePinned={acpRow?.pinned}
-                    available={!!href}
-                    onfork={onnavigate}
-                    onerror={(error) => (actionError = error)}
-                  />{/snippet}
-              </ThreadCard>
+                actions={{
+                  machine: owner,
+                  agent: acpRow ? listedActions(acpRow) : undefined,
+                  remotePinned: acpRow?.pinned,
+                  onfork: onnavigate,
+                  onerror: (error) => (actionError = error),
+                }}
+              />
             </li>
           {/each}
         </ul>

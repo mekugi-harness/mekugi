@@ -13,6 +13,22 @@ export const actions = Object.keys(defaults) as Action[];
 const storageKey = "mekugi.shortcuts";
 const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
+const keyLabels: Record<string, string> = {
+  Mod: mac ? "⌘" : "Ctrl",
+  Meta: "⌘",
+  Control: mac ? "⌃" : "Ctrl",
+  Alt: mac ? "⌥" : "Alt",
+  Shift: "⇧",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  Enter: "↵",
+  Escape: "Esc",
+};
+
+export function keycaps(binding: string) {
+  return binding.split("+").map((key) => keyLabels[key] ?? key);
+}
+
 function chord(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || event.ctrlKey === event.metaKey) return;
   const key = event.key === " " ? "Space" : event.key.toUpperCase();
@@ -59,11 +75,8 @@ class Shortcuts {
     return key ? find(this.bindings, key) : undefined;
   }
 
-  label(action: Action) {
-    return this.bindings[action]
-      .replace("Mod", mac ? "⌘" : "Ctrl")
-      .replace("Meta", "⌘")
-      .replace("Control", "Ctrl");
+  keys(action: Action) {
+    return this.bindings[action].replace("Mod", mac ? "Meta" : "Control");
   }
 
   assign(action: Action, event: KeyboardEvent) {

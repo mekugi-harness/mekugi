@@ -1,7 +1,5 @@
 <script lang="ts">
-  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import ThreadActions from "./ThreadActions.svelte";
-  import * as DropdownMenu from "./ui/dropdown-menu";
   import { shortcuts } from "./shortcuts.svelte";
   import { setContext, tick, untrack } from "svelte";
   import { MediaQuery, SvelteSet } from "svelte/reactivity";
@@ -883,29 +881,22 @@
             </SessionInfo>
           {/snippet}
         </SessionTitle>
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger>
-            {#snippet child({ props })}
-              <Button variant="quiet" shape="icon" label="Thread actions" {...props}>
-                <Ellipsis size={16} strokeWidth={1.75} aria-hidden="true" />
-              </Button>
-            {/snippet}
-          </DropdownMenu.Trigger>
-          {#key machine.id + ":" + pinId}
-            <ThreadActions
-              {machine}
-              id={displayed}
-              {title}
-              agent={acpStream}
-              {remotePinned}
-              side={showingSide}
-              onerror={(error) => (forkError = error)}
-              disabled={!canAct}
-              archiveDisabled={!canArchive}
-              onarchive={() => composer?.openArchive()}
-            />
-          {/key}
-        </DropdownMenu.Root>
+
+        {#key machine.id + ":" + pinId}
+          <ThreadActions
+            placement="title"
+            {machine}
+            id={displayed}
+            {title}
+            agent={acpStream}
+            {remotePinned}
+            side={showingSide}
+            onerror={(error) => (forkError = error)}
+            disabled={!canAct}
+            archiveDisabled={!canArchive}
+            onarchive={() => composer?.openArchive()}
+          />
+        {/key}
       {:else}
         <h1 class="min-w-0 truncate text-base font-semibold max-sm:sr-only" {title}>{title}</h1>
       {/if}

@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { Button as ButtonPrimitive } from "./button";
+  import Keycaps from "./Keycaps.svelte";
   import * as Tooltip from "./tooltip";
   import Icon, { type IconName } from "./Icon.svelte";
   import { buttonVariant, type Shape, type Size, type Variant } from "./styles";
@@ -59,7 +60,12 @@
     <Tooltip.Trigger id={id ?? undefined} {type} {...rest}>
       {#snippet child({ props })}{@render control(props)}{/snippet}
     </Tooltip.Trigger>
-    <Tooltip.Content sideOffset={6} side="bottom">{title ?? label}</Tooltip.Content>
+    <Tooltip.Content sideOffset={6} side="bottom">
+      {title ?? label}
+      {#if rest["aria-keyshortcuts"]}
+        <Keycaps binding={rest["aria-keyshortcuts"]} />
+      {/if}
+    </Tooltip.Content>
   </Tooltip.Root>
 {:else}
   {@render control(rest, title ?? label)}

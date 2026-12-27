@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Keycaps from "./ui/Keycaps.svelte";
   import { shortcuts } from "./shortcuts.svelte";
   import { tick } from "svelte";
   import AgyMark from "./AgyMark.svelte";
@@ -11,7 +12,7 @@
   import { appearance, themes } from "./theme.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";
-  import { floating, kbd } from "./ui/styles";
+  import { floating } from "./ui/styles";
   import Tag from "./ui/Tag.svelte";
   import { compose, composeAcp, select, selectAcp, view } from "./view.svelte";
 
@@ -297,7 +298,7 @@
         autocomplete="off"
         spellcheck="false"
       />
-      <kbd class="{kbd} max-sm:hidden">Esc</kbd>
+      <span class="max-sm:hidden"><Keycaps binding="Escape" /></span>
     </div>
 
     <div
@@ -382,12 +383,12 @@
     >
       <span class="flex items-center gap-2">
         <span class="inline-flex items-center gap-1"
-          ><kbd class={kbd}>↑</kbd><kbd class={kbd}>↓</kbd> navigate</span
+          ><Keycaps binding="ArrowUp" /><Keycaps binding="ArrowDown" /> navigate</span
         >
-        <span class="inline-flex items-center gap-1"><kbd class={kbd}>↵</kbd> open</span>
+        <span class="inline-flex items-center gap-1"><Keycaps binding="Enter" /> open</span>
       </span>
       <span class="inline-flex items-center gap-1"
-        ><kbd class={kbd}>{shortcuts.label("Search")}</kbd> switcher</span
+        ><Keycaps binding={shortcuts.bindings.Search} /> switcher</span
       >
     </div>
   </div>

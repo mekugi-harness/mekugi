@@ -54,7 +54,7 @@ export const codeBlock = "overflow-auto rounded-card border border-rule bg-compo
 
 // Keyboard shortcut badge used in quick-switcher and menu footers.
 export const kbd =
-  "inline-flex h-5 min-w-5 items-center justify-center rounded-chip border border-border bg-raised px-1 font-mono text-tiny text-muted";
+  "inline-flex h-5 min-w-5 items-center justify-center rounded-chip border border-border bg-raised px-1 font-sans text-small font-medium leading-none text-muted";
 
 // A disclosure's triangle, pointing right while closed. Summaries rotate it
 // inside an open group/disclosure; buttons as their aria-expanded says.
