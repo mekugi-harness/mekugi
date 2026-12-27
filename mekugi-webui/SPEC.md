@@ -66,8 +66,10 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   thread suggestions.
   The composer shares `/`, `@`, `$`, `!`, presets, model/effort/Fast pickers,
   inline selection Reference, active-process bar with Stop,
-  and Retry/Edit/Discard recovery for rejected submissions. Right panel (sheet on phone) hosts
-  Agents roster, Changes (per-caller composed diffs), and Details; live edits stream
+  and Retry/Edit/Discard recovery for rejected submissions.
+  The inspector hosts Agents, Changes (per-caller composed diffs), and Details.
+  It opens at the bottom in portrait or on phones, and on the right otherwise.
+  Narrow panes use an overlay instead of a dock. Live edits stream
   beside the transcript, or below it in a narrow pane, with independent per-card scrolling.
 - See [Server, connector and browser guide](../docs/guide/remote.md) for deployment and
   Docker Compose setup.

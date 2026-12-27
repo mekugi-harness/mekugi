@@ -49,4 +49,25 @@ async (page) => {
     notify("thread/activity/updated", { rootThreadId: threadId, threadId: "proof", activity });
     await proof.getByText(activity, { exact: true }).waitFor();
   }
+  // Rotate with Agents open, both as a dock and as an overlay.
+  for (const [width, height, selector, edge] of [
+    [1280, 900, "aside", "right"],
+    [1280, 1600, "aside", "bottom"],
+    [796, 1119, '[role="dialog"]', "bottom"],
+    [796, 600, '[role="dialog"]', "right"],
+    [390, 844, '[role="dialog"]', "bottom"],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const inspector = page.locator(selector).filter({ has: roster });
+    await inspector.getByText("proof", { exact: true }).waitFor();
+    const aligned = await inspector.evaluate((el, edge) => {
+      const pane = el.matches("aside") ? el.parentElement.getBoundingClientRect()
+        : { left: 0, right: innerWidth, bottom: innerHeight };
+      const box = el.getBoundingClientRect();
+      return Math.abs(box.right - pane.right) < 1 && Math.abs(box.bottom - pane.bottom) < 1 &&
+        (edge === "bottom" ? Math.abs(box.left - pane.left) < 1 && box.top > innerHeight / 10
+          : box.left > pane.left && box.top < innerHeight / 4);
+    }, edge);
+    if (!aligned) throw new Error("Expected inspector at " + edge + " at " + width + "×" + height);
+  }
 }

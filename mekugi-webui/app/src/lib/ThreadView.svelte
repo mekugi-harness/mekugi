@@ -996,7 +996,7 @@
   {:else}
     <div
       bind:clientWidth={paneWidth}
-      class="flex min-h-0 flex-1"
+      class="flex min-h-0 flex-1 portrait:flex-col"
       role={oneOff ? "tabpanel" : undefined}
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
     >
@@ -1313,7 +1313,7 @@
             <DialogPrimitive.Content
               showCloseButton={false}
               aria-describedby={undefined}
-              class="flex h-[min(82dvh,52rem)] flex-col overflow-hidden bg-ground p-0 sm:top-[var(--topbar)] sm:right-0 sm:left-auto sm:h-[calc(100dvh-var(--topbar))] sm:max-h-none sm:w-[29rem] sm:translate-x-0 sm:translate-y-0 sm:rounded-none"
+              class="flex h-[min(82dvh,52rem)] flex-col overflow-hidden bg-ground p-0 sm:landscape:top-[var(--topbar)] sm:landscape:right-0 sm:landscape:left-auto sm:landscape:h-[calc(100dvh-var(--topbar))] sm:landscape:max-h-none sm:landscape:w-[29rem] sm:landscape:translate-x-0 sm:landscape:translate-y-0 sm:landscape:rounded-none sm:portrait:top-auto sm:portrait:bottom-0 sm:portrait:left-0 sm:portrait:h-[60dvh] sm:portrait:w-full sm:portrait:translate-x-0 sm:portrait:translate-y-0 sm:portrait:rounded-b-none sm:portrait:pb-safe-4"
             >
               <DialogPrimitive.Title class="sr-only">
                 {panel === "agents" ? "Agents" : panel === "changes" ? "Changes" : "Details"}
@@ -1325,7 +1325,7 @@
           <aside
             bind:this={dock}
             aria-label="Inspector"
-            class="flex w-[clamp(25rem,24.7vw,34rem)] max-w-[calc(100%-528px)] flex-none flex-col overflow-hidden border-l border-rule bg-ground"
+            class="flex flex-none flex-col overflow-hidden border-rule bg-ground portrait:h-2/5 portrait:border-t landscape:w-[clamp(25rem,24.7vw,34rem)] landscape:max-w-[calc(100%-528px)] landscape:border-l"
           >
             {@render inspector()}
           </aside>
