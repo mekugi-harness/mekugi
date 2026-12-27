@@ -15,10 +15,10 @@ async (page) => {
     let notify;
     await tab.routeWebSocket("**/api/control", (socket) => {
       const send = (data) => socket.send(JSON.stringify({ jsonrpc: "2.0", ...data }));
-      notify = (method, params) => send({ method, params });
+      notify = (method, params, id) => send({ method, params, id });
       socket.onMessage((raw) => {
         const { id, method, params } = JSON.parse(raw);
-        if (id === undefined) return;
+        if (id === undefined || !method) return;
         const thread = threads.find((t) => t.id === params?.threadId);
         if (method === "initialize") return send({ id, result: { userAgent: "Cards fixture" } });
         if (method === "thread/name/set") {
@@ -48,7 +48,7 @@ async (page) => {
     await tab.getByRole("link", { name: /First/ }).waitFor().catch(async e => {
       throw Error(e.message + " " + await tab.locator("body").innerText());
     });
-    return (method, params) => notify(method, params);
+    return (method, params, id) => notify(method, params, id);
   };
   const card = (tab, name) => tab.locator(".navigation-thread").filter({ hasText: name });
   const action = async (name, label) => {
@@ -63,6 +63,32 @@ async (page) => {
     r.request().method() === "PUT" && r.ok());
   notify("thread/status/changed", { threadId: "Second", status: { type: "active", activeFlags: [] } });
   if (await dot.count()) throw Error("Status change marked the thread unread");
+  const bell = second.locator(".lucide-bell");
+  const waiting = (flags) => notify("thread/status/changed", {
+    threadId: "Second", status: { type: "active", activeFlags: flags },
+  });
+  const resolve = (requestId) => notify("serverRequest/resolved", { threadId: "Second", requestId });
+  const prompt = { threadId: "Second", turnId: "turn", itemId: "cmd" };
+  notify("item/commandExecution/requestApproval", prompt, 71);
+  await bell.waitFor();
+  waiting(["waitingOnApproval"]);
+  notify("item/commandExecution/requestApproval", { ...prompt, itemId: "another" }, 72);
+  resolve(71);
+  notify("thread/name/updated", { threadId: "Second", threadName: "Second pending" });
+  await second.getByRole("link", { name: /Second pending/ }).waitFor();
+  await bell.waitFor();
+  resolve(72);
+  await bell.waitFor({ state: "detached" });
+  notify("thread/name/updated", { threadId: "Second", threadName: "Second" });
+  notify("thread/pendingQuestions/changed", { threadIds: ["Second"] });
+  await bell.waitFor();
+  waiting(["waitingOnApproval"]);
+  notify("thread/pendingQuestions/changed", { threadIds: [] });
+  await second.getByRole("link", { name: /Waiting for approval/ }).waitFor();
+  await bell.waitFor();
+  waiting([]);
+  await bell.waitFor({ state: "detached" });
+  if (await dot.count()) throw Error("Prompt state changed read status");
   const activity = write();
   notify("item/completed", {
     threadId: "Second",
@@ -92,6 +118,13 @@ async (page) => {
   await page.locator("#composer-text").waitFor();
   await dot.waitFor({ state: "hidden" });
   await peerDot.waitFor({ state: "hidden" });
+  waiting(["waitingOnApproval"]);
+  notify("item/commandExecution/requestApproval", { ...prompt, command: "pwd" }, 73);
+  await bell.waitFor();
+  await page.getByRole("button", { name: "Allow once" }).click();
+  // No follow-up status or turn completion is necessary to clear our response.
+  await bell.waitFor({ state: "detached" });
+  await second.getByRole("link", { name: /Working/ }).waitFor();
   // Hold the other tab's PUT until after the active tab has acknowledged
   // the very same update. The server response must converge both cards.
   const delayed = Promise.withResolvers();

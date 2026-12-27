@@ -157,6 +157,10 @@ interface Pending {
 }
 
 type HandshakeParams = InitializeParams & { token: string };
+type PromptListener = (
+  pending: Iterable<ThreadPromptRequest>,
+  resolved?: ThreadPromptRequest,
+) => void;
 type ThreadPromptRequest = Extract<
   ServerRequest,
   {
@@ -204,6 +208,7 @@ class Channel {
     token: string,
     onNotification?: NotificationListener,
     onServerRequest?: ServerRequestListener,
+    private readonly onPrompts?: PromptListener,
   ) {
     this.#onNotification = onNotification;
     this.#onServerRequest = onServerRequest;
@@ -291,6 +296,7 @@ class Channel {
       );
     this.#pending.clear();
     this.#pendingPrompts.clear();
+    this.onPrompts?.([]);
     this.#retiringPromptThreads.clear();
     this.#resolveClosed(code);
   }
@@ -302,13 +308,20 @@ class Channel {
   }
 
   respond(id: RequestId, result: unknown): void {
-    this.#pendingPrompts.delete(id);
     this.#sendRaw({ jsonrpc: "2.0", id, result });
+    this.#resolvePrompt(id);
   }
 
   respondError(id: RequestId, code: number, message: string): void {
-    this.#pendingPrompts.delete(id);
     this.#sendRaw({ jsonrpc: "2.0", id, error: { code, message } });
+    this.#resolvePrompt(id);
+  }
+
+  #resolvePrompt(id: RequestId): void {
+    const prompt = this.#pendingPrompts.get(id);
+    if (!prompt) return;
+    this.#pendingPrompts.delete(id);
+    this.onPrompts?.(this.#pendingPrompts.values(), prompt);
   }
 
   replayServerRequests(listener: ServerRequestListener): void {
@@ -331,6 +344,7 @@ class Channel {
     for (const [id, request] of this.#pendingPrompts) {
       if (request.params.threadId === threadId) this.#pendingPrompts.delete(id);
     }
+    this.onPrompts?.(this.#pendingPrompts.values());
   }
 
   #sendRaw(payload: unknown): void {
@@ -432,6 +446,7 @@ class Channel {
           )
             return;
           this.#pendingPrompts.set(request.id, request);
+          this.onPrompts?.(this.#pendingPrompts.values());
         }
         this.#onServerRequest?.(request);
         return;
@@ -456,7 +471,7 @@ class Channel {
         if (notification.method === "serverRequest/resolved") {
           const { requestId, threadId } = notification.params;
           if (this.#pendingPrompts.get(requestId)?.params.threadId === threadId)
-            this.#pendingPrompts.delete(requestId);
+            this.#resolvePrompt(requestId);
         } else if (
           notification.method === "thread/closed" ||
           notification.method === "thread/archived" ||
@@ -510,7 +525,11 @@ export class Connector {
   #notifications = new Set<NotificationListener>();
   #serverRequests = new Set<ServerRequestListener>();
 
-  constructor(endpoint: string, token: string) {
+  constructor(
+    endpoint: string,
+    token: string,
+    private readonly onPrompts?: PromptListener,
+  ) {
     this.endpoint = endpointURL(endpoint);
     this.#token = this.#credential(token);
   }
@@ -602,6 +621,7 @@ export class Connector {
         (request) => {
           for (const listener of this.#serverRequests) listener(request);
         },
+        this.onPrompts,
       );
     }
     return this.#shared;

@@ -63,7 +63,9 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   (assistant messages, final replies, and async user messages).
   An online idle thread with scheduled wake-ups shows a moon and the
   countdown to the earliest alarm, or Due until admitted. Active work
-  and requests for attention take precedence. Show the local wake time
+  and requests for attention take precedence. Keep the bell visible until
+  the last approval or question is resolved, including async questions in
+  other loaded threads. Show the local wake time
   above the composer while sleeping. The transcript distinguishes
   scheduling from actual wake-up, including the optional reason.
   Existing threads without read history start clear. Opening a thread

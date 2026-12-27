@@ -234,6 +234,7 @@ export type ResourceRequest =
 // --- UI projection types rendered by Svelte components ---
 
 export type Status = {
+  activeFlags?: import("@codex-protocol/v2/ThreadActiveFlag").ThreadActiveFlag[];
   text?: string;
   failure?: string;
   alert?: boolean;

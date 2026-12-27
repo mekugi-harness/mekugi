@@ -148,6 +148,7 @@ export function threadStatusToStatus(status: ThreadStatus): Status {
       const waitingInput = status.activeFlags.includes("waitingOnUserInput");
       return {
         running: true,
+        ...(status.activeFlags.length ? { activeFlags: status.activeFlags } : {}),
         text: waitingApproval
           ? "Waiting for approval"
           : waitingInput
@@ -244,13 +245,23 @@ export class Machine {
   readonly label: string;
   readonly endpoint: string;
   sessions = $state.raw<Listed[] | undefined>();
+  #questions = $state.raw<ReadonlySet<string>>(new Set());
+  #prompts = $state.raw<ReadonlyMap<string, string>>(new Map());
   rows = $derived(
     (this.sessions ?? []).map((thread) => ({
-      thread,
+      thread: this.#withAttention(thread),
       owner: this,
       key: `${this.id.length}:${this.id}${thread.id}`,
     })),
   );
+  #withAttention(thread: Listed): Listed {
+    const text =
+      this.#prompts.get(thread.id) ??
+      (this.#questions.has(thread.id) ? "Waiting for input" : undefined);
+    if (!text || thread.waiting || thread.status.alert) return thread;
+    return { ...thread, waiting: 1, status: { ...thread.status, text } };
+  }
+
   refreshing = $state(false);
   listError = $state(false);
   // Unsent first messages, including machine paths, stay on their original target.
@@ -292,7 +303,30 @@ export class Machine {
     this.id = id;
     this.label = label.trim();
     if (!this.label) throw new Error("Enter a machine label.");
-    this.#connector = new Connector(endpoint, token);
+    this.#connector = new Connector(endpoint, token, (pending, resolved) => {
+      const prompts = new Map<string, string>();
+      for (const { method, params } of pending) {
+        prompts.set(
+          params.threadId,
+          method === "item/tool/requestUserInput" ? "Waiting for input" : "Waiting for approval",
+        );
+      }
+      this.#prompts = prompts;
+      if (!resolved) return;
+      // The status broadcast may lag behind our response or another client's.
+      const { threadId } = resolved.params;
+      const flags = this.sessions?.find((thread) => thread.id === threadId)?.status.activeFlags;
+      const flag =
+        resolved.method === "item/tool/requestUserInput"
+          ? "waitingOnUserInput"
+          : "waitingOnApproval";
+      if (flags?.includes(flag)) {
+        this.#changeListing(
+          threadId,
+          listedActivity({ type: "active", activeFlags: flags.filter((value) => value !== flag) }),
+        );
+      }
+    });
     this.endpoint = this.#connector.endpoint;
     this.#token = token.trim();
     const cached = loadCachedCodexUsage(this.id);
@@ -646,6 +680,7 @@ export class Machine {
         this.connection = connection;
         this.error = error?.message;
         if (connection !== "open") {
+          this.#questions = new Set();
           this.wakeups = {};
           this.#stopRateLimitsPolling();
         }
@@ -758,6 +793,9 @@ export class Machine {
         }
         break;
       }
+      case "thread/pendingQuestions/changed":
+        this.#questions = new Set(notification.params.threadIds);
+        break;
       case "thread/wakeups/changed":
         this.wakeups = notification.params.nextAt;
         break;
