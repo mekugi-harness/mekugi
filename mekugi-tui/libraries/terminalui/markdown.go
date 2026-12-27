@@ -39,9 +39,10 @@ type Painter struct {
 }
 
 const (
-	Dim   = diffrender.Subtle
-	Undim = diffrender.SubtleReset
-	Reset = "\x1b[0m"
+	PromptColor = "\x1b[38;2;196;167;231m"
+	Dim         = diffrender.Subtle
+	Undim       = diffrender.SubtleReset
+	Reset       = "\x1b[0m"
 	// AutoHighlightBytes bounds language detection on untyped content.
 	AutoHighlightBytes = 8 << 10
 )

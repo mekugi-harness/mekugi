@@ -2,6 +2,9 @@
 package terminalview
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
@@ -19,52 +22,70 @@ func Side(view conversationmodel.SideView, painter *terminalui.Painter, status s
 	if height < 1 {
 		return frame
 	}
-	color := painter.Theme.Accent()
+	accent, danger := painter.Theme.Accent(), painter.Theme.Danger()
+	color, failure := accent, ""
 	if view.Alert {
-		color = painter.Theme.Danger()
+		color, failure, status = danger, status, "Failed"
 	}
-	// A docked panel: the heading, answer rows from column 2, then dim keys.
-	rows := []string{"  " + terminalui.PanelHeading(color, "/btw", status, "", max(1, width-4))}
+	right := ""
+	if len(view.History) > 0 {
+		right = terminalui.Dim + strconv.Itoa(len(view.History)+1) + " turns" + terminalui.Reset
+	}
 	inner := max(1, width-4)
-	var answer []string
-	var scope uint64
-	exchange := func(question, notice, failure string, items []conversationmodel.Answer) {
-		if len(answer) > 0 {
-			answer = append(answer, "")
-		}
-		answer = append(answer, terminalui.Wrap(textsanitize.Safe(question, false), inner, true)...)
-		if notice != "" {
-			for _, row := range terminalui.Wrap(textsanitize.Safe(notice, false), inner, true) {
-				answer = append(answer, painter.Theme.Danger()+row+terminalui.Reset)
+	body := max(1, inner-2)
+	rows := []string{"  " + terminalui.PanelHeading(color, "/btw", status, right, inner)}
+	var gutters []string
+	rail := accent + "│" + terminalui.Reset + " "
+	// Keep the selection document aligned, without copying the painted gutter.
+	add := func(prefix, row string) {
+		gutters = append(gutters, prefix)
+		frame.CopyAnswer = append(frame.CopyAnswer, row)
+	}
+	warning := func(message string) {
+		if message != "" {
+			for _, row := range terminalui.Wrap(textsanitize.Safe(message, false), body, true) {
+				add(danger+"│"+terminalui.Reset+" ", danger+strings.TrimPrefix(row, terminalui.Reset)+terminalui.Reset)
 			}
 		}
+	}
+	var scope uint64
+	exchange := func(question, notice, failure string, items []conversationmodel.Answer) {
+		if len(gutters) > 0 {
+			add(terminalui.Dim+strings.Repeat("─", inner)+terminalui.Reset, "")
+		}
+		prefix := terminalui.PromptColor + "❯" + terminalui.Reset + " "
+		if question == "" {
+			prefix = ""
+		}
+		for _, row := range terminalui.Wrap(textsanitize.Safe(question, false), body, true) {
+			add(prefix, terminalui.Dim+strings.TrimPrefix(row, terminalui.Reset)+terminalui.Reset)
+			prefix = "  "
+		}
+		warning(notice)
 		for _, item := range items {
 			scope++
 			painter.CopyScope = scope
-			answer = append(answer, painter.Markdown(item.Text, inner, false)...)
-		}
-		if failure != "" {
-			for _, row := range terminalui.Wrap(textsanitize.Safe(failure, false), inner, true) {
-				answer = append(answer, painter.Theme.Danger()+row+terminalui.Reset)
+			for _, row := range painter.Markdown(item.Text, body, false) {
+				add(rail, row)
 			}
 		}
+		warning(failure)
 	}
 	for _, previous := range view.History {
 		exchange(previous.Question, previous.AttachmentNotice, previous.Failure, previous.Answer)
 	}
-	exchange(view.Question, view.AttachmentNotice, "", view.Answer)
-	frame.CopyAnswer = answer
+	exchange(view.Question, view.AttachmentNotice, failure, view.Answer)
 	frame.AnswerRows = max(0, height-len(rows)-1)
-	frame.Scroll = min(frame.Scroll, max(0, len(answer)-frame.AnswerRows))
-	end := len(answer) - frame.Scroll
-	for _, row := range answer[max(0, end-frame.AnswerRows):end] {
-		rows = append(rows, ansi.Truncate("  "+row, width, ""))
+	frame.Scroll = min(frame.Scroll, max(0, len(gutters)-frame.AnswerRows))
+	end := len(gutters) - frame.Scroll
+	for i := max(0, end-frame.AnswerRows); i < end; i++ {
+		rows = append(rows, ansi.Truncate("  "+gutters[i]+frame.CopyAnswer[i], width, ""))
 	}
 	hint := "/btw follow-up · Esc close"
 	if view.Status == conversationmodel.SideCompactionRequired {
 		hint = "Esc close · /compact Main, then retry /btw"
 	}
-	if len(answer) > frame.AnswerRows {
+	if len(gutters) > frame.AnswerRows {
 		hint += " · PgUp/PgDn scroll"
 	}
 	if view.Truncated {

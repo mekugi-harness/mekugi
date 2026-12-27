@@ -232,7 +232,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	// session caption is the shell's first stat line. Its prompt glyph carries the input state: accent
 	// while a prompt above takes the input, red in shell mode, which also
 	// colors the rules.
-	glyph, promptColor := "❯ ", activityui.PromptColor
+	glyph, promptColor := "❯ ", terminalui.PromptColor
 	focused := !draftReadOnly && in.Focused
 	switch {
 	case shell:

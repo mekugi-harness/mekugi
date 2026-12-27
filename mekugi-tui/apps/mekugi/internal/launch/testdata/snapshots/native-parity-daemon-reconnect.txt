@@ -2,7 +2,7 @@ mekugi-app-server/test
 
 
   ── /btw · Running ──────────────────────────────────────────────────────────────────
-  explain
+  ❯ explain
   /btw follow-up · Esc close
 
 1 running agent · Reconnecting…

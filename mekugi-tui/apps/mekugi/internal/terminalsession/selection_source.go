@@ -110,9 +110,10 @@ func (f *Frame) SelectionMouse(in FrameInput, previous *SourceSelection, mouse M
 	questions, snippets, details := view.FeedQuestions, view.FeedSnippets, view.FeedDetails
 	if in.Main.BTW.Open() {
 		btw := in.Main.BTW.Rect
-		btw.X += pane.X + 2
+		// Exclude the panel inset and the two-cell prompt/answer gutter.
+		btw.X += pane.X + 4
 		btw.Y += pane.Y + 1
-		btw.W, btw.H = max(0, btw.W-2), max(0, btw.H-2)
+		btw.W, btw.H = max(0, btw.W-4), max(0, btw.H-2)
 		if btw.Contains(x, y) {
 			rect, mention, questions, snippets, details = btw, "side answer", nil, nil, nil
 		}

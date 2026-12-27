@@ -16,9 +16,6 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 )
 
-// PromptColor marks the user's text in the composer and transcript.
-const PromptColor = "\x1b[38;2;196;167;231m"
-
 // UserBand tints the user's prompts so turns are easy to find while scrolling.
 // An undetected theme keeps the terminal background rather than guessing.
 func UserBand(theme diffrender.Theme) string {
@@ -852,7 +849,7 @@ func (v *View) userItemContinued(out *conversationLines, entry activitypresentat
 	for k, row := range rows {
 		lead := "  "
 		if k == 0 && !continued {
-			lead = PromptColor + "❯" + terminalui.Reset + " "
+			lead = terminalui.PromptColor + "❯" + terminalui.Reset + " "
 		}
 		line := terminalui.Reset + ansi.Truncate(lead+row, width, "…") + terminalui.Reset
 		reserve := 0
