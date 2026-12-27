@@ -179,7 +179,7 @@ pub(super) async fn collect_guardian_prompt_items_with_parent_turn(
         planned_action: Some(&planned_action),
         permissions: permissions.as_ref(),
         previous_reviews: None,
-        trusted_tool: None,
+        trusted_tool: parent_context.and_then(|context| context.trusted_tool.as_ref()),
         trusted_skill_paths: &[],
         images: None,
         node_repl: node_repl_context.as_ref(),

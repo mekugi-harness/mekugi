@@ -530,7 +530,7 @@ async fn run_review_on_session(
             let items = match prompt_items.context.clone().into_user_inputs() {
                 Ok(items) => items,
                 Err(codex_guardian_context::SectionError::UnsupportedDelivery {
-                    section: "conversation_transcript" | "planned_action",
+                    section: "conversation_transcript" | "planned_action" | "trusted_tool",
                 }) => {
                     // Final admission replaces this turn-start marker with the complete,
                     // budgeted context, including native encrypted messages and tool calls.

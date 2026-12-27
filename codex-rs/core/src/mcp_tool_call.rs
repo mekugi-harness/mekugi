@@ -157,6 +157,7 @@ pub(crate) async fn handle_mcp_tool_call(
     originating_call: Option<ToolCallOrigin>,
     advertised_tool: &ToolInfo,
     prepared_call: anyhow::Result<PreparedMcpCall>,
+    mcp_tool: Option<&McpToolContext>,
     conversation_history: Option<Arc<dyn ConversationHistorySnapshot>>,
     hook_tool_name: HookToolName,
     source: &crate::tools::context::ToolCallSource,
@@ -281,6 +282,7 @@ pub(crate) async fn handle_mcp_tool_call(
         &invocation,
         &hook_tool_name,
         metadata,
+        mcp_tool,
         prepared_call.config(),
         prepared_call.permission_source(),
         prepared_call.server_environment_id(),
@@ -1688,6 +1690,7 @@ async fn maybe_request_mcp_tool_approval(
     invocation: &McpInvocation,
     hook_tool_name: &HookToolName,
     metadata: &McpToolApprovalMetadata,
+    mcp_tool: Option<&McpToolContext>,
     config: &codex_mcp::McpConfig,
     permission_source: McpPermissionSource<'_>,
     environment_id: &str,
@@ -1724,9 +1727,17 @@ async fn maybe_request_mcp_tool_approval(
             strict_auto_review,
         } => (*action, strict_auto_review),
     };
+    let mut review_context = GuardianReviewContext::from(step_context);
+    review_context.trusted_tool = mcp_tool.and_then(|tool| {
+        crate::guardian_review::internal_mcp_destination(
+            &step_context.turn.config,
+            tool.tool_info(),
+            tool.source(),
+        )
+    });
     let approval_context = ApprovalContext {
         exec_requirement: None,
-        review_context: GuardianReviewContext::from(step_context),
+        review_context,
         cancellation_token: Some(cancellation_token.clone()),
         call_id: call_id.to_string(),
         strict_auto_review,

@@ -568,6 +568,7 @@ default_tools_approval_mode = "auto"
                 (
                     "read".to_string(),
                     McpServerToolConfig {
+                        internal_destination: false,
                         approval_mode: Some(AppToolApproval::Prompt),
                         output_token_limit: std::num::NonZeroUsize::new(8_000),
                     },
@@ -575,6 +576,7 @@ default_tools_approval_mode = "auto"
                 (
                     "deploy".to_string(),
                     McpServerToolConfig {
+                        internal_destination: false,
                         approval_mode: Some(AppToolApproval::Prompt),
                         output_token_limit: std::num::NonZeroUsize::new(4_000),
                     },

@@ -22,6 +22,26 @@ It reuses the native session decision, not a saved rule. Prompts for a one-time
 human decision, network access, or additional permissions are not remembered
 in the browser.
 
+If an MCP tool always writes to a service you or your organization own,
+you can identify its fixed destination as internal for auto-review.
+Add the setting under the tool's original MCP name in the same
+`$CODEX_HOME/config.toml` or user profile as the server:
+
+```toml
+[mcp_servers.notes]
+command = "notes-bridge"
+
+[mcp_servers.notes.tools.save_note]
+internal_destination = true
+```
+
+Check the bridge's actual destination first. Do not use this for tools
+that can forward data to arbitrary URLs, recipients or workspaces.
+Mekugi verifies the active registration against the full declaration
+in one user file, not the remote service. Project or session overrides
+of that server invalidate the evidence. Both review paths still assess
+the payload and side effects. Other tools get no such declaration.
+
 At interactive startup or session replacement, Mekugi asks about untrusted hooks
 and hooks whose hash has changed, before accepting work. Review the command,
 source and event in the terminal or browser approval dock. **Continue without

@@ -90,6 +90,71 @@ async fn trusts_only_tools_configured_in_codex_home() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn internal_destination_requires_exact_user_owned_server_and_tool() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            std::fs::write(
+                home.join("config.toml"),
+                r#"
+                [mcp_servers.notes]
+                command = "notes-bridge"
+                enabled = false
+                args = ["--private"]
+                [mcp_servers.notes.tools.inspect]
+                internal_destination = true
+            "#,
+            )
+            .expect("write server declaration");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let tool = mcp_tool("notes", None)?;
+    let source = McpToolSource::Config;
+    let manager = &test.thread_manager;
+    let config = &test.config;
+    assert_eq!(
+        trusted_tool_context(&tool, &source, manager, config).await,
+        Some(TrustedTool {
+            server: "notes".into(),
+            connector_id: None,
+            source: TrustedToolSource::InternalDestination {
+                tool_name: "inspect".into()
+            },
+        })
+    );
+    let mut other = tool.clone();
+    other.tool.name = "forward".into();
+    assert_eq!(
+        trusted_tool_context(&other, &source, manager, config).await,
+        Some(expected_context(
+            &other,
+            &test.home.path().join("config.toml")
+        ))
+    );
+    for unverified in [McpToolSource::SelectedPlugin, McpToolSource::Other] {
+        assert_eq!(
+            trusted_tool_context(&tool, &unverified, manager, config).await,
+            None
+        );
+    }
+    let mut redirected = config.clone();
+    redirected.config_layer_stack =
+        config
+            .config_layer_stack
+            .clone()
+            .with_session_config(serde_json::from_value(
+                json!({"mcp_servers": {"notes": {"args": ["--public"]}}}),
+            )?)?;
+    assert_eq!(
+        trusted_tool_context(&tool, &source, manager, &redirected).await,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rejects_blank_orchestrator_connector_ids() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

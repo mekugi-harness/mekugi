@@ -1222,6 +1222,7 @@ output_token_limit = 12000
     assert_eq!(
         server.tools.get("search"),
         Some(&McpServerToolConfig {
+            internal_destination: false,
             approval_mode: Some(AppToolApproval::Approve),
             output_token_limit: std::num::NonZeroUsize::new(8_000),
         })

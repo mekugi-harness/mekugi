@@ -16,6 +16,7 @@ use crate::tools::context::ToolPayload;
 pub(crate) async fn prepare_review_request(
     invocation: &ToolInvocation,
     advertised_tool: &ToolInfo,
+    context: &mut crate::guardian::GuardianReviewContext,
 ) -> Result<GuardianApprovalRequest, FunctionCallError> {
     let ToolPayload::Function { arguments } = &invocation.payload else {
         return Err(FunctionCallError::RespondToModel(
@@ -49,6 +50,13 @@ pub(crate) async fn prepare_review_request(
             "MCP tool call blocked by app configuration".into(),
         ));
     }
+    let config = &invocation.turn.config;
+    let tool = codex_extension_api::McpToolContext::from_prepared_call(
+        &call,
+        config.mcp_servers.get().get(call.server_name()),
+    );
+    context.trusted_tool =
+        crate::guardian_review::internal_mcp_destination(config, tool.tool_info(), tool.source());
     Ok(build_guardian_mcp_tool_review_request(
         &invocation.call_id,
         &mcp_invocation,

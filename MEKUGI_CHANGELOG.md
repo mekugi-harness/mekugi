@@ -40,6 +40,9 @@ git diff rust-v0.173.0 HEAD
   Standalone `command/exec` rejects the former `sandboxPolicy` and
   `permissionProfile` fields; child commands receive no synthetic
   network-isolation marker.
+- Per-tool `internal_destination = true` in a matching user-owned MCP
+  declaration supplies destination evidence to synchronous and asynchronous
+  Guardian reviews. It grants no approval and defaults to false.
 - Failed MCP tool approval delivery and invalid client replies interrupt
   approval instead of reporting a user rejection. Explicit declines and
   ordinary server elicitations keep their existing behavior.

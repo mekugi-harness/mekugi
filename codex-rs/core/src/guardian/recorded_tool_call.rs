@@ -130,11 +130,15 @@ pub(crate) async fn review_tool_call(
                 PreToolUseError::Cancelled(_) => CodexErr::TurnAborted,
             })?;
         let step = &invocation.step_context;
-        let context = GuardianReviewContext::from(step);
+        let mut context = GuardianReviewContext::from(step);
         let (approval, request) = if let Some(tool_info) = advertised_mcp_tool {
-            let request = mcp_tool_call::recorded::prepare_review_request(&invocation, tool_info)
-                .await
-                .map_err(tool_error)?;
+            let request = mcp_tool_call::recorded::prepare_review_request(
+                &invocation,
+                tool_info,
+                &mut context,
+            )
+            .await
+            .map_err(tool_error)?;
             (None, request)
         } else if requires_native_review {
             (

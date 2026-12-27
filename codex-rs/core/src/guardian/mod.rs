@@ -102,6 +102,8 @@ pub(crate) struct GuardianReviewContext {
     pub(crate) parent_response: Option<Arc<ParentResponse>>,
     /// A host-verified, still-running tool invocation that requested this nested review.
     pub(crate) enclosing_invocation_id: Option<String>,
+    /// Bound to a prepared MCP call, never inherited by server elicitations.
+    pub(crate) trusted_tool: Option<codex_guardian_context::TrustedTool>,
     turn: Arc<TurnContext>,
     review_execution: Option<codex_direct_tool_timing::ReviewExecution>,
     environments: TurnEnvironmentSnapshot,
@@ -148,6 +150,7 @@ impl GuardianReviewContext {
             serving_assessment: None,
             review_execution: None,
             enclosing_invocation_id: None,
+            trusted_tool: None,
             parent_response: turn.extension_data.get::<ParentResponse>(),
             environments: environments.clone(),
             project_instructions: None,
@@ -177,6 +180,7 @@ impl From<&Arc<StepContext>> for GuardianReviewContext {
             serving_assessment: step.serving_assessment.clone(),
             review_execution: None,
             enclosing_invocation_id: None,
+            trusted_tool: None,
             parent_response: step.turn.extension_data.get::<ParentResponse>(),
             turn: Arc::clone(&step.turn),
             environments: step.environments.clone(),
@@ -198,6 +202,7 @@ impl From<Arc<TurnContext>> for GuardianReviewContext {
             serving_assessment: None,
             review_execution: None,
             enclosing_invocation_id: None,
+            trusted_tool: None,
             parent_response: turn.extension_data.get::<ParentResponse>(),
             environments: turn.initial_environments.clone(),
             project_instructions: None,

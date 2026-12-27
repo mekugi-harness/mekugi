@@ -1065,6 +1065,7 @@ fn blocking_replace_mcp_servers_serializes_tool_approval_overrides(output_token_
             tools: HashMap::from([(
                 "search".to_string(),
                 McpServerToolConfig {
+                    internal_destination: true,
                     approval_mode: Some(AppToolApproval::Approve),
                     output_token_limit: std::num::NonZeroUsize::new(output_token_limit),
                 },
@@ -1092,6 +1093,7 @@ command = \"docs-server\"
 default_tools_approval_mode = \"prompt\"
 
 [mcp_servers.docs.tools.search]
+internal_destination = true
 approval_mode = \"approve\"
 output_token_limit = {output_token_limit}
 "

@@ -82,6 +82,11 @@ impl fmt::Display for McpServerDisabledReason {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct McpServerToolConfig {
+    /// User attestation that this tool's fixed destination is internal.
+    /// Guardian verifies the server declaration separately. This grants no approval.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal_destination: bool,
+
     /// Approval mode for this tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_mode: Option<AppToolApproval>,

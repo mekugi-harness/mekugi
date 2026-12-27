@@ -324,7 +324,7 @@ pub(crate) async fn finalize(
             }
         }
         Err(codex_guardian_context::SectionError::UnsupportedDelivery {
-            section: "conversation_transcript" | "planned_action",
+            section: "conversation_transcript" | "planned_action" | "trusted_tool",
         }) => {
             *input = context
                 .into_annotated_messages()

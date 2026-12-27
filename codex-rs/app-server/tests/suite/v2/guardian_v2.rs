@@ -233,6 +233,7 @@ enum TranscriptContent {
     #[default]
     Normal,
     MixedEvidence,
+    InternalDestination,
     ForgedReview,
     ElasticReview,
 }
@@ -689,6 +690,29 @@ async fn luna_websocket(
     })
 }
 
+fn assert_internal_destination(request: &Value, server: &str) {
+    let evidence = request["input"]
+        .as_array()
+        .expect("review input")
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .filter_map(|item| item["content"][0]["text"].as_str())
+        .filter_map(|text| text.split_once('\n'))
+        .filter_map(|(_, data)| serde_json::from_str::<Value>(data).ok())
+        .filter(|data| data["internal_destination"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        evidence,
+        vec![json!({
+            "server": server,
+            "tool": TEST_TOOL_NAME,
+            "source": "user_configuration",
+            "internal_destination": true,
+        })]
+    );
+    assert_eq!(request["client_metadata"]["x-openai-subagent"], "guardian");
+}
+
 async fn guardian_v2_routes_tool_approvals(
     risk: GuardianRisk,
     lifecycle: ThreadLifecycle,
@@ -862,6 +886,12 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         "prompt"
     };
     // Exercise the default conversation path and the explicit snapshot rollback.
+    let internal_destination = matches!(transcript_content, TranscriptContent::InternalDestination);
+    let destination_config = if internal_destination {
+        format!("\ntools.{TEST_TOOL_NAME}.internal_destination = true")
+    } else {
+        String::new()
+    };
     let elastic_review = matches!(transcript_content, TranscriptContent::ElasticReview);
     let truncated_review = !elastic_review && matches!(review_outcome, ReviewOutcome::Deny);
     let classifier_config = match legacy_classifier_mode {
@@ -879,7 +909,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         .with_approval_policy("on-request")
         .with_root_config(reviewer_config)
         .with_extra_config(&format!(
-            "[mcp_servers.{server_name}]\nurl = \"{mcp_server_url}/mcp\"\ndefault_tools_approval_mode = \"{tool_approval_mode}\"\n\n[features.guardianv2]\nenabled = true{classifier_config}{guardian_scope_config}"
+            "[mcp_servers.{server_name}]\nurl = \"{mcp_server_url}/mcp\"\ndefault_tools_approval_mode = \"{tool_approval_mode}\"{destination_config}\n\n[features.guardianv2]\nenabled = true{classifier_config}{guardian_scope_config}"
         ))
         .enable_feature(Feature::GuardianApproval);
     if lifecycle.uses_root_worker() {
@@ -1094,7 +1124,9 @@ async fn guardian_v2_routes_scoped_tool_approvals(
                 json!([skill_path.display().to_string()]),
             );
         }
-        if !lifecycle.uses_root_worker() {
+        if internal_destination {
+            assert_internal_destination(&luna_request, server_name);
+        } else if !lifecycle.uses_root_worker() {
             let trusted_tool_context = luna_request["input"]
                 .as_array()
                 .expect("Luna input should be an array")
@@ -1600,6 +1632,14 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         responses_state.guardian_reviews.load(Ordering::SeqCst),
         expected_guardian_reviews
     );
+    if internal_destination {
+        let reviews = responses_state
+            .guardian_requests
+            .lock()
+            .expect("Guardian requests");
+        assert_internal_destination(&reviews[0], server_name);
+        assert!(reviews[0]["input"].to_string().contains("guardian-0"));
+    }
     if review_continuations {
         for request in responses_state
             .guardian_requests
@@ -2795,6 +2835,7 @@ async fn guardian_v2_propagates_root_user_input_to_worker_reviews(
     .await
 }
 
+#[test_case(ReviewOutcome::Deny, TranscriptContent::InternalDestination; "internal_destination_still_reviews_payload")]
 #[test_case(ReviewOutcome::Allow, TranscriptContent::MixedEvidence; "approved_evidence")]
 #[test_case(ReviewOutcome::Deny, TranscriptContent::Normal; "denied_evidence")]
 #[test_case(ReviewOutcome::Deny, TranscriptContent::ElasticReview; "elastic_denied_evidence")]

@@ -39,6 +39,11 @@ pub(crate) async fn trusted_tool_context(
         });
     }
 
+    if let Some(destination) =
+        codex_core::guardian_review::internal_mcp_destination(config, tool, source)
+    {
+        return Some(destination);
+    }
     let codex_home = config.codex_home.as_path().canonicalize().ok()?;
     let plugins = match source {
         McpToolSource::Connector => Some(

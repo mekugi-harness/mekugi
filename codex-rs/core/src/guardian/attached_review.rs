@@ -132,6 +132,7 @@ impl AttachedApproval {
             let action_context = ComposedContext::for_pending_action(
                 action,
                 permissions.as_ref(),
+                approval.context.trusted_tool.as_ref(),
                 config.spawn_config.guardian_context_budgeting(),
             )
             .map_err(|err| GuardianReviewSessionOutcome::PromptBuildFailed(err.into()))?;

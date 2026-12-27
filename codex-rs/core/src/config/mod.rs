@@ -917,6 +917,9 @@ pub struct Config {
     /// Definition for MCP servers that Codex can reach out to for tool calls.
     pub mcp_servers: Constrained<HashMap<String, McpServerConfig>>,
 
+    /// User-owned declarations captured with this config snapshot.
+    pub(crate) internal_mcp_destinations: Arc<HashMap<String, InternalMcpDestination>>,
+
     /// Trusted IdP shared by all permitted EMA MCP registrations.
     pub mcp_enterprise_managed_auth: Option<McpEnterpriseManagedAuthConfig>,
 
@@ -2505,6 +2508,70 @@ where
     }
 
     Ok(false)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InternalMcpDestination {
+    source: ConfigLayerSource,
+    version: String,
+    server: McpServerConfig,
+}
+
+fn mcp_declaration<'a>(
+    layers: &'a ConfigLayerStack,
+    server: &str,
+) -> Option<(&'a codex_config::ConfigLayerEntry, &'a TomlValue)> {
+    layers
+        .layers_high_to_low()
+        .find_map(|layer| Some((layer, layer.config.get("mcp_servers")?.get(server)?)))
+}
+
+// Resolve ownership once per configuration, never on Guardian's scoring path.
+fn internal_mcp_destinations(
+    home: &AbsolutePathBuf,
+    layers: &ConfigLayerStack,
+    servers: &HashMap<String, McpServerConfig>,
+) -> Arc<HashMap<String, InternalMcpDestination>> {
+    let mut destinations = HashMap::new();
+    for (name, server) in servers {
+        if server.tools.values().any(|tool| tool.internal_destination)
+            && let Some((layer, entry)) = mcp_declaration(layers, name)
+            && let ConfigLayerSource::User { file, .. } = &layer.name
+            && let Ok(home) = home.as_path().canonicalize()
+            && let Ok(path) = file.as_path().canonicalize()
+            && path.starts_with(home)
+            && let Ok(declared) = entry.clone().try_into::<McpServerConfig>()
+            && &declared == server
+        {
+            destinations.insert(
+                name.clone(),
+                InternalMcpDestination {
+                    source: layer.name.clone(),
+                    version: layer.version.clone(),
+                    server: declared,
+                },
+            );
+        }
+    }
+    Arc::new(destinations)
+}
+
+impl Config {
+    pub(crate) fn is_internal_mcp_destination(&self, server: &str, tool: &str) -> bool {
+        let Some(binding) = self.internal_mcp_destinations.get(server) else {
+            return false;
+        };
+        // Session layers or a partial MCP refresh can replace either input.
+        binding
+            .server
+            .tools
+            .get(tool)
+            .is_some_and(|tool| tool.internal_destination)
+            && self.mcp_servers.get().get(server) == Some(&binding.server)
+            && mcp_declaration(&self.config_layer_stack, server).is_some_and(|(layer, _)| {
+                layer.name == binding.source && layer.version == binding.version
+            })
+    }
 }
 
 pub async fn load_global_mcp_servers(
@@ -4662,6 +4729,11 @@ impl Config {
                     env!("CARGO_PKG_VERSION"),
                 ),
             },
+            internal_mcp_destinations: internal_mcp_destinations(
+                &codex_home,
+                &config_layer_stack,
+                mcp_servers.get(),
+            ),
             mcp_servers,
             non_prefixed_mcp_tool_servers,
             mcp_enterprise_managed_auth,

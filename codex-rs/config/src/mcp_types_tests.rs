@@ -571,6 +571,7 @@ fn deserialize_server_config_with_default_tool_approval_mode() {
     assert_eq!(
         cfg.tools.get("search"),
         Some(&McpServerToolConfig {
+            internal_destination: false,
             approval_mode: Some(AppToolApproval::Prompt),
             output_token_limit: std::num::NonZeroUsize::new(30_000),
         })

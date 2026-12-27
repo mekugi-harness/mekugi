@@ -316,6 +316,7 @@ impl McpHandler {
             originating_call,
             &self.definition.tool_info,
             prepared_mcp_call,
+            mcp_tool.as_ref(),
             conversation_history,
             self.hook_tool_name(),
             &source,

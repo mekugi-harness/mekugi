@@ -170,6 +170,8 @@ impl Config {
         config.mcp_servers =
             constrain_mcp_servers(servers, layers.requirements().mcp_servers.as_ref())
                 .map_err(std::io::Error::other)?;
+        config.internal_mcp_destinations =
+            super::internal_mcp_destinations(&config.codex_home, &layers, config.mcp_servers.get());
         // A missing profile also carries the host's fail-closed load result.
         let enterprise_retired = incoming.mcp_enterprise_managed_auth.is_none()
             || !incoming.features.enabled(Feature::UseXaa)

@@ -206,6 +206,9 @@ fn serialize_mcp_server_table(config: &McpServerConfig) -> anyhow::Result<TomlTa
 fn serialize_mcp_server_tool(config: &McpServerToolConfig) -> anyhow::Result<TomlItem> {
     let mut entry = TomlTable::new();
     entry.set_implicit(false);
+    if config.internal_destination {
+        entry["internal_destination"] = value(true);
+    }
     if let Some(approval_mode) = config.approval_mode {
         entry["approval_mode"] = value(match approval_mode {
             AppToolApproval::Auto => "auto",

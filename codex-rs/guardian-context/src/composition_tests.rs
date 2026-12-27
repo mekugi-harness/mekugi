@@ -57,10 +57,67 @@ fn elastic_mcp_action_bounds_escaped_unicode_and_marks_pending_review() {
     assert!(preview.contains("<truncated />"));
     assert!(preview.ends_with(r#"end"}"#));
     let context =
-        ComposedContext::for_pending_action(action, None, crate::ContextBudgeting::Elastic)
+        ComposedContext::for_pending_action(action, None, None, crate::ContextBudgeting::Elastic)
             .unwrap();
     assert!(context.planned_action_truncated);
     assert!(!context.retained_instructions().planned_action_truncated);
+}
+
+#[test]
+fn pending_mcp_action_keeps_destination_separate_and_omits_oversized_claims() {
+    let action = crate::PlannedAction::for_mcp(
+        serde_json::json!({
+            "tool": "mcp_tool_call", "server": "notes", "tool_name": "save",
+            "arguments": {"text": "private text"},
+        }),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let messages = |server: String| {
+        let tool = crate::TrustedTool {
+            server,
+            connector_id: None,
+            source: crate::TrustedToolSource::InternalDestination {
+                tool_name: "save".into(),
+            },
+        };
+        ComposedContext::for_pending_action(
+            action.clone(),
+            None,
+            Some(&tool),
+            crate::ContextBudgeting::Fixed,
+        )
+        .unwrap()
+        .into_messages()
+    };
+    let delivered = messages("notes".to_owned());
+    let [
+        _,
+        ResponseItem::Message { role, content, .. },
+        ResponseItem::Message {
+            content: payload, ..
+        },
+    ] = delivered.as_slice()
+    else {
+        panic!("expected separate developer evidence before the planned action");
+    };
+    assert_eq!(role, "developer");
+    assert!(
+        matches!(content.as_slice(), [ContentItem::InputText { text }]
+        if text.contains("internal_destination") && !text.contains("private text"))
+    );
+    assert!(
+        payload
+            .iter()
+            .any(|item| matches!(item, ContentItem::InputText { text }
+        if text.contains("private text")))
+    );
+    assert!(
+        matches!(messages("x".repeat(4096)).as_slice(), [ResponseItem::Message { role, .. }] if role == "user")
+    );
 }
 
 #[test]
@@ -84,6 +141,7 @@ fn pending_action_replays_the_encrypted_call_with_its_evidence_output() {
     let messages = ComposedContext::for_pending_action(
         action,
         /*permissions*/ None,
+        /*trusted_tool*/ None,
         crate::ContextBudgeting::Fixed,
     )
     .unwrap()
@@ -119,6 +177,7 @@ fn elastic_pending_action_defers_the_exact_call_to_final_admission() {
         ComposedContext::for_pending_action(
             action.clone(),
             /*permissions*/ None,
+            /*trusted_tool*/ None,
             crate::ContextBudgeting::Fixed
         ),
         Err(SectionError::EvidenceLimitExceeded {
@@ -129,6 +188,7 @@ fn elastic_pending_action_defers_the_exact_call_to_final_admission() {
     let context = ComposedContext::for_pending_action(
         action,
         /*permissions*/ None,
+        /*trusted_tool*/ None,
         crate::ContextBudgeting::Elastic,
     )
     .unwrap();

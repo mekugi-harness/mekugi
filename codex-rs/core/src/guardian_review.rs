@@ -7,6 +7,34 @@ pub use crate::guardian::PreparedGuardianContext;
 pub use crate::guardian::prepare_review_prewarm;
 pub use crate::mcp_tool_call::conversation_history::conversation_history_tools;
 
+/// Verify the user's internal-destination declaration against the frozen MCP
+/// registration. A server name or a tool's own metadata cannot establish trust.
+pub fn internal_mcp_destination(
+    config: &crate::config::Config,
+    tool: &codex_extension_api::McpToolInfo,
+    source: &codex_extension_api::McpToolSource,
+) -> Option<codex_guardian_context::TrustedTool> {
+    use codex_extension_api::McpToolSource;
+    use codex_guardian_context::TrustedTool;
+    use codex_guardian_context::TrustedToolSource;
+
+    if source != &McpToolSource::Config || tool.connector_id.is_some() {
+        return None;
+    }
+    let server = tool.server_name();
+    let name: &str = tool.tool.name.as_ref();
+    if !config.is_internal_mcp_destination(server, name) {
+        return None;
+    }
+    Some(TrustedTool {
+        server: server.to_owned(),
+        connector_id: None,
+        source: TrustedToolSource::InternalDestination {
+            tool_name: name.to_owned(),
+        },
+    })
+}
+
 /// Match Code Mode exec outputs against the actor's complete, retained tool inventory.
 pub fn exec_output_matcher(
     thread: &crate::CodexThread,

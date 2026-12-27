@@ -78,6 +78,37 @@ async fn refresh_honors_fresh_managed_denial(scope: RuntimeConfigRefresh) {
 }
 
 #[tokio::test]
+async fn internal_destination_tracks_user_refresh_but_not_a_redirected_registration() {
+    let (_home, base) = base_config().await;
+    let declaration =
+        "[mcp_servers.notes]\ncommand = 'notes'\ntools.save.internal_destination = true";
+    let next = layered_config(&base, declaration, "", "", "").await;
+    let current = base
+        .resolve_runtime_refresh(&next, RuntimeConfigRefresh::User)
+        .unwrap();
+    assert!(current.is_internal_mcp_destination("notes", "save"));
+
+    let redirected = layered_config(
+        &base,
+        &declaration.replace("'notes'", "'other'"),
+        "",
+        "",
+        "",
+    )
+    .await;
+    let partial = current
+        .resolve_runtime_refresh(&redirected, RuntimeConfigRefresh::Mcp)
+        .unwrap();
+    assert!(!partial.is_internal_mcp_destination("notes", "save"));
+
+    let revoked = layered_config(&base, "[mcp_servers.notes]\ncommand = 'notes'", "", "", "").await;
+    let refreshed = current
+        .resolve_runtime_refresh(&revoked, RuntimeConfigRefresh::User)
+        .unwrap();
+    assert!(!refreshed.is_internal_mcp_destination("notes", "save"));
+}
+
+#[tokio::test]
 async fn plugin_refresh_resolves_only_the_final_layer_combination() {
     let (_home, base) = base_config().await;
     let snapshot = |user: &str, project: &str| {

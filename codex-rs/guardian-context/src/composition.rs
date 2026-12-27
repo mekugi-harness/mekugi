@@ -633,11 +633,12 @@ fn text_content(items: Vec<String>) -> SectionDelivery {
 }
 
 impl ComposedContext {
-    /// Prepare the action evidence and permissions using the caller's budgeting policy.
+    /// Prepare the pending action, permissions and verified destination without replaying history.
     /// The reviewer already has its evidence, so this adds no transcript.
     pub fn for_pending_action(
         action: crate::PlannedAction,
         permissions: Option<&crate::PermissionContext>,
+        trusted_tool: Option<&crate::TrustedTool>,
         budgeting: crate::ContextBudgeting,
     ) -> Result<Self, SectionError> {
         if let crate::PlannedActionKind::ToolCall(call) = &action.kind
@@ -650,6 +651,11 @@ impl ComposedContext {
         let mut sections = Vec::new();
         if let Some(permissions) = permissions
             && let Some(section) = permissions.section(crate::ContextTarget::Sync)?
+        {
+            sections.push(section);
+        }
+        if let Some(section) =
+            trusted_tool.and_then(|tool| tool.section(crate::ContextTarget::Sync))
         {
             sections.push(section);
         }
