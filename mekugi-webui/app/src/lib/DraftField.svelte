@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { closeHistory } from "prosemirror-history";
   import { TextSelection } from "prosemirror-state";
   import { EditorView } from "prosemirror-view";
   import Code from "./Code.svelte";
@@ -227,7 +228,10 @@
           currentView.state.doc.content.size,
           nextDoc.content,
         );
-        const nextState = currentView.state.apply(tr);
+        // Keep external replacements (e.g. attaching a file) separate from
+        // typing before them and an immediate Backspace after them.
+        const replaced = currentView.state.apply(closeHistory(tr));
+        const nextState = replaced.apply(closeHistory(replaced.tr));
         currentView.updateState(nextState);
         lastSerialized = serializeDoc(nextState.doc);
       }
