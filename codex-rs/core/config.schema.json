@@ -2923,6 +2923,10 @@
           ],
           "description": "Approval mode for this tool."
         },
+        "internal_destination": {
+          "description": "User attestation that this tool's fixed destination is internal. Guardian verifies the server declaration separately. This grants no approval.",
+          "type": "boolean"
+        },
         "output_token_limit": {
           "description": "Token budget for this tool's output, before the standard 20% serialization allowance.",
           "format": "uint",
