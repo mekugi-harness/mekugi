@@ -390,7 +390,7 @@
         {#each results.slice(0, shown) as row (row.key)}
           {@const { owner, thread, acp: acpRow } = row}
           {@const stateId = acpRow ? acpRow.stateId : thread.id}
-          {@const pinned = hub.isPinned(owner.id, stateId)}
+          {@const pinned = hub.isPinned(owner.id, stateId, acpRow?.pinned)}
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
@@ -516,7 +516,7 @@
                     class="gap-2"
                     onSelect={() => {
                       actionError = undefined;
-                      void hub.togglePin(owner.id, stateId);
+                      void hub.togglePin(owner.id, stateId, acpRow?.pinned);
                     }}
                   >
                     {#if pinned}

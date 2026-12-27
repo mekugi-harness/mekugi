@@ -95,7 +95,7 @@ globalThis.history = { pushState: (_state, _title, url) => (location.hash = url)
 globalThis.addEventListener = () => {};
 const { hub, isThreadUnread, Machine, threadStateKey } = await import("./hub.svelte.ts");
 const { view, select, selectAcp } = await import("./view.svelte.ts");
-const { AcpMachineState } = await import("./acp.svelte.ts");
+const { acp, AcpMachineState } = await import("./acp.svelte.ts");
 const { AcpConnector } = await import("./acp-transport.ts");
 const { Connector, TransportError } = await import("./transport.ts");
 const Hub = hub.constructor;
@@ -1444,6 +1444,42 @@ test("unsupported ACP bridge/agent/usage clears loading instead of leaving skele
     acpState.close();
     machine.close();
   }
+});
+
+test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "gemini-host");
+  const state = new AcpMachineState(machine);
+  state.connection = "open";
+  state.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+  acp.machines.set(machine.id, state);
+  t.after(() => acp.machines.delete(machine.id));
+
+  const summary = { sessionId: "chat", _meta: { pinned: true } };
+  let sessions = [summary];
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "session/list") return { sessions };
+    if (method === "bridge/session/snapshot") return { attached: true, items: [] };
+    throw new Error(method);
+  });
+  function checkPin(expected) {
+    const rows = acp.listedRows([machine]);
+    assert.deepEqual(rows.map((row) => row.sessionId), ["chat"]);
+    assert.equal(hub.isPinned(machine.id, rows[0].stateId, rows[0].pinned), expected);
+  }
+
+  await state.refreshSessions(true);
+  checkPin(true);
+  const session = await state.attachSession("gemini", "chat");
+  assert.equal(session.attached, true);
+  checkPin(true);
+
+  sessions = [];
+  await state.refreshSessions(true);
+  checkPin(true);
+
+  sessions = [{ sessionId: "chat", _meta: { pinned: false } }];
+  await state.refreshSessions(true);
+  checkPin(false);
 });
 
 test("Gemini opt-out requires acknowledgement before sending a prompt", async (t) => {

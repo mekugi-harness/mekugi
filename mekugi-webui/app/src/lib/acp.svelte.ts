@@ -647,6 +647,7 @@ export class AcpMachineState {
           cwd: session.cwd,
           title: session.title,
           updatedAt: session.updatedAt,
+          pinned: prevByKey.get(rowKey)?.pinned,
         }),
       );
     }
@@ -751,6 +752,7 @@ export class AcpMachineState {
       updatedAt: updated || undefined,
       running: patch?.running ?? active?.activeTurn ?? existing?.thread.status.running ?? false,
       waiting: patch?.waiting,
+      pinned: existing?.pinned,
     });
     const next = this.rows.slice();
     if (index >= 0) next[index] = nextRow;
