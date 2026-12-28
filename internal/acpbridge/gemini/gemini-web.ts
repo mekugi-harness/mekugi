@@ -1378,7 +1378,7 @@ export class GeminiWebClient implements Provider {
     return null;
   }
 
-  // WebChannel sometimes identifies only the app. Read the completed
+  // WebChannel sometimes identifies only the app. Read the current
   // turn's tool metadata without downloading previews or earlier pages.
   async getTurnTools(cid: string, rid: string, signal: AbortSignal): Promise<GeminiConversationTool[]> {
     const bootstrap = this.bootstrap;
@@ -1977,6 +1977,7 @@ export class GeminiWebClient implements Provider {
     let lastText = "";
     let lastThought = "";
     let lastContinuationKey = "";
+    let receivedRid = false;
     let pendingRejectionText = "";
     let sawDone = false;
     let sawTokenAfterDone = false;
@@ -2054,7 +2055,7 @@ export class GeminiWebClient implements Provider {
             if (done) break;
             buf += value;
 
-            while (buf.length > 0) {
+            while (!finished && buf.length > 0) {
               const trimmedStart = buf.replace(/^\s+/, "");
               if (trimmedStart !== buf) buf = trimmedStart;
               if (!buf) break;
@@ -2078,12 +2079,17 @@ export class GeminiWebClient implements Provider {
 
                 lastProgressAt = Date.now();
                 if (frame.cid) nextState.cid = frame.cid;
-                if (frame.rid) nextState.rid = frame.rid;
+                if (frame.rid) {
+                  nextState.rid = frame.rid;
+                  receivedRid = true;
+                }
                 if (frame.rcid) nextState.rcid = frame.rcid;
                 if (frame.token) nextState.token = frame.token;
 
                 const contKey = `${nextState.cid}|${nextState.rid}|${nextState.rcid}|${nextState.token}`;
-                if (nextState.cid && contKey !== lastContinuationKey) {
+                // A tool-only frame may still carry the preceding turn's
+                // saved continuation. Never use that RID for live hydration.
+                if (nextState.cid && (receivedRid || !prev) && contKey !== lastContinuationKey) {
                   lastContinuationKey = contKey;
                   yield { type: "continuation", continuation: JSON.stringify(nextState) };
                 }

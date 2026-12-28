@@ -486,27 +486,8 @@ func (b *Bridge) fireSessionWakeup(alarm SessionWakeup) {
 	}()
 }
 
-// overlaySessionListCwds patches any persisted switch_project CWD overrides
-// onto a proxied session/list result payload.
-func (b *Bridge) overlaySessionListCwds(agentID string, raw jsontext.Value) jsontext.Value {
-	if len(raw) == 0 || raw.Kind() != '{' {
-		return raw
-	}
-	b.mu.Lock()
-	var overrides map[string]string
-	for key, cwd := range b.sessionCwds {
-		if key.agentID == agentID && cwd != "" {
-			if overrides == nil {
-				overrides = make(map[string]string)
-			}
-			overrides[key.sessionID] = cwd
-		}
-	}
-	b.mu.Unlock()
-	if len(overrides) == 0 {
-		return raw
-	}
-
+// Keep provider fields intact while applying bridge-owned session state.
+func (b *Bridge) overlaySessionList(agentID string, raw jsontext.Value) jsontext.Value {
 	var envelope map[string]jsontext.Value
 	if json.Unmarshal(raw, &envelope) != nil {
 		return raw
@@ -516,18 +497,56 @@ func (b *Bridge) overlaySessionListCwds(agentID string, raw jsontext.Value) json
 		return raw
 	}
 	changed := false
+	var managedChanged bool
+	b.mu.Lock()
+	agent := b.agents[agentID]
 	for i := range sessions {
 		var sid string
 		if json.Unmarshal(sessions[i]["sessionId"], &sid) != nil || sid == "" {
 			continue
 		}
-		if cwd, ok := overrides[sid]; ok {
+		key := sessionKey{agentID: agentID, sessionID: sid}
+		sess := b.sessions[key]
+		active := sess != nil && sess.activeTurn
+		draft := agent != nil && agent.cfg.Kind == "gemini" && strings.HasPrefix(sid, "gemini-draft:")
+		var meta map[string]jsontext.Value
+		if rawMeta := sessions[i]["_meta"]; (active || draft) && len(rawMeta) != 0 {
+			_ = json.Unmarshal(rawMeta, &meta)
+		}
+		if draft {
+			var cid string
+			if json.Unmarshal(meta["remoteCid"], &cid) == nil && strings.HasPrefix(cid, "c_") {
+				alias := sessionKey{agentID: agentID, sessionID: cid}
+				if ts, exists := b.managedSessions[alias]; exists {
+					b.managedSessions[key] = max(ts, b.managedSessions[key])
+					delete(b.managedSessions, alias)
+					managedChanged = true
+				}
+			}
+		}
+		if active {
+			if meta == nil {
+				meta = make(map[string]jsontext.Value)
+			}
+			meta["running"] = jsontext.Value("true")
+			if encoded, err := json.Marshal(meta); err == nil {
+				sessions[i]["_meta"] = encoded
+				changed = true
+			}
+		}
+		if cwd := b.sessionCwds[key]; cwd != "" {
 			if encoded, err := json.Marshal(cwd); err == nil {
 				sessions[i]["cwd"] = encoded
 				changed = true
 			}
 		}
 	}
+	var managed []managedSessionRecord
+	if managedChanged {
+		managed = b.snapshotManagedSessionsLocked()
+	}
+	b.mu.Unlock()
+	b.persistManagedSessions(managed)
 	if !changed {
 		return raw
 	}

@@ -444,7 +444,41 @@ func (b *Bridge) removeClient(client *wsClient) {
 	}
 }
 
+// Resolve old Gemini links before any handler allocates a session, including
+// snapshots requested before the first session/list after a restart.
+func (b *Bridge) resolveSessionID(client *wsClient, msg *rpcMessage) error {
+	var target struct {
+		AgentID   string `json:"agentId"`
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(msg.Params, &target) != nil || target.SessionID == "" {
+		return nil
+	}
+	agent := b.agents[target.AgentID]
+	if agent == nil {
+		return nil
+	}
+	sid, err := adapterForKind(agent.cfg.Kind).ResolveSessionID(client.ctx, agent, target.SessionID)
+	if err != nil || sid == target.SessionID {
+		return err
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(msg.Params, &fields); err != nil {
+		return err
+	}
+	fields["sessionId"], _ = json.Marshal(sid)
+	msg.Params, err = json.Marshal(fields)
+	return err
+}
+
 func (b *Bridge) handleClientMessage(client *wsClient, msg rpcMessage) {
+	if (allowedProxyMethods[msg.Method] || strings.HasPrefix(msg.Method, "bridge/session/")) &&
+		len(msg.Params) > 0 {
+		if err := b.resolveSessionID(client, &msg); err != nil {
+			b.sendError(client, msg.ID, -32000, err.Error())
+			return
+		}
+	}
 	switch msg.Method {
 	case "bridge/agents/list":
 		b.handleAgentsList(client, msg)
@@ -1011,7 +1045,7 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			}
 		}
 	case "session/list":
-		reply.Result = b.overlaySessionListCwds(agentID, reply.Result)
+		reply.Result = b.overlaySessionList(agentID, reply.Result)
 	case "session/close":
 		if sessionID != "" {
 			b.cleanupSession(agentID, sessionID)

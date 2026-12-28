@@ -131,6 +131,7 @@ class TaskChannel {
   disconnects = 0;
   terminates = 0;
   beforeReply?: Promise<void>;
+  finishReply?: Promise<void>;
   onPrompt?: (text: string) => void;
   rejectOpen = false;
   rejectPoll?: ReturnType<typeof Promise.withResolvers<void>>;
@@ -203,6 +204,21 @@ class TaskChannel {
       psFrameText2,
       psFrameTextDone,
     ];
+    const finish = this.finishReply;
+    if (finish) {
+      this.finishReply = undefined;
+      return new Response(new ReadableStream({
+        async start(controller) {
+          const send = (frame: string, i: number) =>
+            controller.enqueue(new TextEncoder().encode(chunk(aid + i + 1, frame)));
+          frames.forEach(send);
+          await finish;
+          send(psFrameTextDone, frames.length);
+          send(psFrameToken, frames.length + 1);
+          controller.close();
+        },
+      }));
+    }
     return new Response([...frames, psFrameToken].map((frame, i) => chunk(aid + i + 1, frame)).join(""));
   }
 
@@ -264,6 +280,9 @@ const records = commands.map((cmd, i) => ({
   ].join("\n"),
   output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
 }));
+let liveWait = false;
+let waitMetadataPending = true;
+let onToolUpdate: ((tool: string, status: string) => void) | undefined;
 let lateReceipt = false;
 let useCompletionTimes = false;
 let cancelOnReceipt: (() => void) | undefined;
@@ -348,6 +367,9 @@ const server = Bun.serve({
         renames.push({ slot: authUserIdx, payload });
         return new Response(batchRpcBody(rpcids, [null, payload[2][1] === "Rejected" ? null : payload[2]]));
       }
+      if (rpcids === "MaZiqc") {
+        return new Response(batchRpcBody(rpcids, [[["c_ps00000000000001", "Check"]]]));
+      }
       if (rpcids === "hNvQHb") {
         const body = await req.text();
         if (body.includes("c_ps00000000000001") || body.includes("c_other")) {
@@ -356,11 +378,16 @@ const server = Bun.serve({
           // The terminal live frame outran the write. Gemini identifies
           // the first call as list_boxes only in its saved turn.
           if (lateReceipt) await writeFile(journal, JSON.stringify(records[1]));
+          // The current request can be visible before its first step.
+          if (liveWait && waitMetadataPending) {
+            waitMetadataPending = false;
+            return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [["Check"]], reply]]]));
+          }
           reply[4] = records.map((record, index) => {
             const step = Array(18).fill(null);
             const entry = Array(10).fill(null);
             entry[4] = "Mekugi Devbox";
-            entry[7] = [["custom_mcp__devbox-1", lateReceipt && !index ? "list_boxes" : "exec"]];
+            entry[7] = [["custom_mcp__devbox-1", liveWait && !index ? "wait" : lateReceipt && !index ? "list_boxes" : "exec"]];
             entry[9] = cid + "-step-" + index;
             step[12] = [[entry]];
             step[17] = (useCompletionTimes ? record.finishedMs : record.startedMs) * 1000;
@@ -399,6 +426,8 @@ try {
     emit: (msg) => {
       emitted.push(msg);
       if (msg.method === "session/request_permission") permission.resolve();
+      const update = msg.params?.update as { rawInput?: { ToolName: string }; status: string };
+      if (update?.rawInput) onToolUpdate?.(update.rawInput.ToolName, update.status);
       if (msg.method === "session/update" && (msg.params?.update as { rawOutput?: unknown })?.rawOutput) {
         cancelOnReceipt?.();
       }
@@ -519,7 +548,7 @@ try {
         u.params.update.sessionUpdate === "tool_call" &&
         u.params.update.status === "in_progress" &&
         u.params.update.rawInput?.ServerName === "Mekugi Devbox" &&
-        u.params.update.rawInput?.ToolName === "exec",
+        u.params.update.rawInput?.ToolName === "tool",
     ),
   );
   assert.ok(
@@ -538,7 +567,7 @@ try {
   setSystemTime();
   const projected = (events: typeof updates) => events
     .map(({ params }) => params.update)
-    .filter((update) => update.sessionUpdate === "tool_call_update")
+    .filter((update) => update.sessionUpdate === "tool_call_update" && update.status === "completed")
     .map((update) => [update.rawInput?.Arguments?.code, update.rawOutput?.text]);
   const expected = records.map((record) => [record.code, record.output]);
   assert.deepEqual(projected(updates), expected);
@@ -614,6 +643,90 @@ try {
   });
   assert.deepEqual(emitted.at(-1)?.result, {});
   assert.deepEqual(await readdir(receiptDir), []);
+  // A second adapter already has the pre-turn file. Keep WebChannel
+  // open, with no assistant text, while checking both IDs and tool names.
+  const peer = makeJournalAdapter();
+  await peer.handleMessage({ id: 90, method: "authenticate" });
+  const listing = async (client: GeminiAcpAdapter) => {
+    await client.handleMessage({ id: 91, method: "session/list" });
+    const rows = emitted.findLast(m => m.id === 91)!.result as {
+      sessions: { sessionId: string; _meta: { remoteCid?: string } }[];
+    };
+    return rows.sessions.map(s => [s.sessionId, s._meta.remoteCid]);
+  };
+  assert.deepEqual(await listing(peer), [["c_ps00000000000001", undefined]]);
+  await cold.handleMessage({ id: 92, method: "session/new" });
+  const liveDraft = emitted.pop()!.result as { sessionId: string };
+  const finish = Promise.withResolvers<void>();
+  channel.finishReply = finish.promise;
+  channel.replies.push([psFrameThought, toolStatus(1)]);
+  const identified = Promise.withResolvers<void>();
+  liveWait = true;
+  onToolUpdate = (tool, status) => {
+    assert.notEqual(tool, "exec");
+    if (tool === "wait" && status === "in_progress") identified.resolve();
+  };
+  const live = cold.handleMessage({
+    id: 93, method: "session/prompt",
+    params: { ...liveDraft, prompt: [{ type: "text", text: "Wait for results" }] },
+  });
+  try {
+    const timeout = setTimeout(() => identified.reject(new Error("no live wait")), 2000);
+    await identified.promise.finally(() => clearTimeout(timeout));
+    for (const client of [cold, peer]) {
+      assert.deepEqual(await listing(client), [[liveDraft.sessionId, "c_ps00000000000001"]]);
+    }
+    assert.equal(emitted.some(m => m.id === 93), false);
+  } finally {
+    finish.resolve();
+    await live;
+    liveWait = false;
+    onToolUpdate = undefined;
+  }
+  await cold.handleMessage({ id: 94, method: "session/close", params: liveDraft });
+  assert.deepEqual(await listing(peer), [["c_ps00000000000001", undefined]]);
+  peer.close();
+
+  // Completion-only frame, with a 40s execution and a late journal flush.
+  await cold.handleMessage({ id: 95, method: "session/new" });
+  const long = emitted.pop()!.result as { sessionId: string };
+  const sent = Promise.withResolvers<string>();
+  channel.onPrompt = sent.resolve;
+  channel.beforeReply = undefined;
+  channel.replies.push([toolStatus(4), psFrameTextDone]);
+  const unhydrated = Promise.withResolvers<void>();
+  onToolUpdate = (tool, status) => {
+    if (tool === "tool" && status === "completed") unhydrated.resolve();
+  };
+  const longPrompt = cold.handleMessage({
+    id: 96, method: "session/prompt",
+    params: { ...long, prompt: [{ type: "text", text: "Watch" }] },
+  });
+  const label = (await sent.promise).split("\n").find(line => line.startsWith("// mekugi-chat:"));
+  const timeout = setTimeout(() => unhydrated.reject(new Error("no terminal tool update")), 2000);
+  await unhydrated.promise.finally(() => clearTimeout(timeout));
+  onToolUpdate = undefined;
+  const code = label + "\nawait tools.wait_command({ session_ids: [10] })";
+  await writeFile(journal, JSON.stringify({
+    startedMs: Date.now() - 40_000, finishedMs: Date.now(), code, output: "done",
+  }));
+  await longPrompt;
+  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [code, "done"]);
+  // A token-only ending carries the previous RID in the continuation,
+  // but the previous turn's saved wait must not replace a fresh exec.
+  liveWait = true;
+  emitted.length = 0;
+  const nextCode = label + "\ntext('new turn')";
+  await writeFile(journal, JSON.stringify({ startedMs: Date.now(), code: nextCode, output: "new turn" }));
+  channel.replies.push([toolStatus(4), wrapPsFrame(1, pbS(26, "AwAAAAAAAAAQTOKEN2"))]);
+  await cold.handleMessage({
+    id: 98, method: "session/prompt",
+    params: { ...long, prompt: [{ type: "text", text: "Next" }] },
+  });
+  liveWait = false;
+  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [nextCode, "new turn"]);
+  await cold.handleMessage({ id: 97, method: "session/close", params: long });
+
   // A cancelled first prompt can leave a local receipt but no remote CID.
   await cold.handleMessage({ jsonrpc: "2.0", id: 68, method: "session/new" });
   const draft = emitted.pop()!.result as { sessionId: string };

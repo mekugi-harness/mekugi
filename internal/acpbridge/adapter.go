@@ -15,6 +15,7 @@ import (
 // actual CLI flags/settings reconciliation, and cold-load usage recovery) out
 // of the generic ACP bridge transport.
 type agentAdapter interface {
+	ResolveSessionID(context.Context, *agentProcess, string) (string, error)
 	ResolveSessionContextWindow(cfg AgentConfig, modelID string, reportedSize int64, used int64, startedByBridge bool) int64
 	RecoverLoadedUsage(cfg AgentConfig, sessionID string) (used int64, modelID string, ok bool)
 	ExternalModTime(cfg AgentConfig, sessionID string) (time.Time, bool)
@@ -36,6 +37,10 @@ func adapterForKind(kind string) agentAdapter {
 }
 
 type defaultAdapter struct{}
+
+func (defaultAdapter) ResolveSessionID(_ context.Context, _ *agentProcess, id string) (string, error) {
+	return id, nil
+}
 
 func (defaultAdapter) ResolveSessionContextWindow(cfg AgentConfig, _ string, reportedSize int64, used int64, startedByBridge bool) int64 {
 	if reportedSize > 0 {
@@ -81,6 +86,29 @@ type geminiAdapter struct {
 	defaultAdapter
 }
 
+func (geminiAdapter) ResolveSessionID(ctx context.Context, agent *agentProcess, id string) (string, error) {
+	if !strings.HasPrefix(id, "c_") {
+		return id, nil
+	}
+	proc, err := agent.ensureProcess(ctx, true)
+	if err != nil {
+		return "", err
+	}
+	params, err := json.Marshal(map[string]string{"sessionId": id})
+	if err != nil {
+		return "", err
+	}
+	reply, err := proc.call(ctx, "session/resolve", params)
+	if err != nil {
+		return "", err
+	}
+	sid := extractSessionID(reply.Result, "")
+	if sid != id && !strings.HasPrefix(sid, "gemini-draft:") {
+		return "", fmt.Errorf("could not resolve Gemini session")
+	}
+	return sid, nil
+}
+
 func (geminiAdapter) AlwaysReloadWhenIdle() bool {
 	return true
 }
@@ -93,7 +121,7 @@ func (geminiAdapter) FetchQuota(ctx context.Context, agent *agentProcess, forceR
 	return fetchGeminiQuota(ctx, agent, forceRefresh)
 }
 
-type agyAdapter struct{}
+type agyAdapter struct{ defaultAdapter }
 
 type agyCLISettings struct {
 	ToolPermission string `json:"toolPermission"`

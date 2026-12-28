@@ -50,6 +50,42 @@ func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
 	}
 }
 
+func TestSessionListOverlayKeepsRunningAndFoldsGeminiAliases(t *testing.T) {
+	b, err := New(Config{StateDir: t.TempDir(), Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	draft := sessionKey{"gemini", "gemini-draft:d"}
+	raw := sessionKey{"gemini", "c_1"}
+	b.mu.Lock()
+	b.managedSessions[draft] = 1
+	b.managedSessions[raw] = 2
+	b.getOrCreateSessionLocked(draft).activeTurn = true
+	b.mu.Unlock()
+	result := b.overlaySessionList("gemini", jsontext.Value(`{"sessions":[
+		{"sessionId":"gemini-draft:d","_meta":{"remoteCid":"c_1","running":false,"pinned":true}},
+		{"sessionId":"c_2","_meta":{"running":true}}
+	]}`))
+	var list struct {
+		Sessions []struct {
+			Meta struct {
+				Running bool `json:"running"`
+				Pinned  bool `json:"pinned"`
+			} `json:"_meta"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(result, &list) != nil || len(list.Sessions) != 2 ||
+		!list.Sessions[0].Meta.Running || !list.Sessions[0].Meta.Pinned || !list.Sessions[1].Meta.Running {
+		t.Fatalf("activity or metadata lost: %s", result)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.isSessionManagedLocked(raw) || b.managedSessions[draft] != 2 {
+		t.Fatalf("duplicate managed sessions: %+v", b.managedSessions)
+	}
+}
+
 func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	stateDir := t.TempDir()
 	b, err := New(Config{StateDir: stateDir})
@@ -69,7 +105,7 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 
 	// Overlay session/list response with persisted CWD.
 	rawList := jsontext.Value(`{"sessions":[{"sessionId":"sess-1","cwd":"/tmp/old"},{"sessionId":"sess-2","cwd":"/tmp/keep"}]}`)
-	patched := b.overlaySessionListCwds("gemini", rawList)
+	patched := b.overlaySessionList("gemini", rawList)
 	var decoded struct {
 		Sessions []struct {
 			SessionID string `json:"sessionId"`

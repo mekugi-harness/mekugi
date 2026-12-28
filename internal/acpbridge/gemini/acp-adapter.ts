@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -147,23 +147,15 @@ function resolveDevboxToolName(
     lowServer === "mekugi devbox" ||
     lowServer === "mekugi-mcp" ||
     (lowDevbox !== "" && lowServer === lowDevbox);
-  const isKnownNonExec =
-    lowName === "wait" ||
-    lowName === "list_boxes" ||
-    lowName === "request_user_input_async" ||
-    lowName === "send_message_to_user_async" ||
-    lowName === "schedule_wakeup" ||
-    lowName === "switch_project";
-  const isExec =
-    isDevboxServer &&
-    !isKnownNonExec &&
-    (lowName === "exec" ||
-      lowName === "mekugi devbox" ||
-      (lowDevbox !== "" && lowName === lowDevbox) ||
-      lowName.startsWith("custom_mcp__"));
+  const connectorOnly = isDevboxServer && (
+    lowName === "mekugi devbox" ||
+    (lowDevbox !== "" && lowName === lowDevbox) ||
+    lowName.startsWith("custom_mcp__")
+  );
+  const isExec = isDevboxServer && lowName === "exec";
   return {
     serverName: isDevboxServer ? "Mekugi Devbox" : serverName || "mekugi-mcp",
-    toolName: isExec ? "exec" : normalized,
+    toolName: connectorOnly ? "tool" : isExec ? "exec" : normalized,
     isExec,
   };
 }
@@ -223,16 +215,15 @@ type DraftSessionMapData = Record<string, string | DraftSessionEntry>;
 
 class DraftSessionMapStore {
   private readonly serial = new SerialQueue();
-  private loaded = false;
   private draftToEntry = new Map<string, DraftSessionEntry>();
   private cidToDraft = new Map<string, string>();
 
   constructor(private readonly filePath: string) {}
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
+  private async reload(): Promise<void> {
     if (!this.filePath) return;
+    this.draftToEntry.clear();
+    this.cidToDraft.clear();
     try {
       const raw = await readFile(this.filePath, "utf8");
       if (!raw.trim()) return;
@@ -256,65 +247,75 @@ class DraftSessionMapStore {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError) && (err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       // Missing or corrupt map: rebuild as sessions run.
     }
   }
 
-  private async writeAtomic(): Promise<void> {
-    if (this.filePath) {
-      await writeJsonFileAtomic(this.filePath, Object.fromEntries(this.draftToEntry));
-    }
+  // Atomic rename protects readers, but two connectors must also
+  // serialize the full read-modify-write to avoid losing each other's IDs.
+  private mutate(change: () => boolean): Promise<void> {
+    return this.serial.run(async () => {
+      if (!this.filePath) {
+        change();
+        return;
+      }
+      await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 });
+      const lock = this.filePath + ".lock";
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await (await open(lock, "wx", 0o600)).close();
+          break;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 100) throw err;
+          const info = await stat(lock).catch(() => undefined);
+          if (info && Date.now() - info.mtimeMs > 30_000) await unlink(lock).catch(() => {});
+          await Bun.sleep(20);
+        }
+      }
+      try {
+        await this.reload();
+        if (change()) await writeJsonFileAtomic(this.filePath, Object.fromEntries(this.draftToEntry));
+      } finally {
+        await unlink(lock);
+      }
+    });
   }
 
   resolveEntry(sessionId: string): Promise<DraftSessionEntry | undefined> {
     return this.serial.run(async () => {
-      await this.ensureLoaded();
+      await this.reload();
       return this.draftToEntry.get(this.cidToDraft.get(sessionId) ?? sessionId);
     });
   }
 
-  resolveDraftId(cid: string): Promise<string | undefined> {
+  aliases(): Promise<Map<string, string>> {
     return this.serial.run(async () => {
-      await this.ensureLoaded();
-      return this.cidToDraft.get(cid);
+      await this.reload();
+      return new Map(this.cidToDraft);
     });
   }
 
   setMapping(draftId: string, cid: string, accountId: string, geminiContext = true): Promise<void> {
     if (!draftId.startsWith("gemini-draft:") || !cid) return Promise.resolve();
-    return this.serial.run(async () => {
-      await this.ensureLoaded();
+    return this.mutate(() => {
       const prev = this.draftToEntry.get(draftId);
-      if (prev && prev.cid === cid && prev.accountId === accountId) return;
+      if (prev && prev.cid === cid && prev.accountId === accountId) return false;
+      if (prev) this.cidToDraft.delete(prev.cid);
       this.draftToEntry.set(draftId, { cid, accountId, geminiContext });
       this.cidToDraft.set(cid, draftId);
-      await this.writeAtomic();
+      return true;
     });
   }
 
   removeMapping(sessionId: string): Promise<void> {
-    if (!sessionId) return Promise.resolve();
-    return this.serial.run(async () => {
-      await this.ensureLoaded();
-      let changed = false;
-      const byDraft = this.draftToEntry.get(sessionId);
-      if (byDraft) {
-        this.draftToEntry.delete(sessionId);
-        if (this.cidToDraft.get(byDraft.cid) === sessionId) {
-          this.cidToDraft.delete(byDraft.cid);
-        }
-        changed = true;
-      }
-      const draftForCid = this.cidToDraft.get(sessionId);
-      if (draftForCid) {
-        this.cidToDraft.delete(sessionId);
-        this.draftToEntry.delete(draftForCid);
-        changed = true;
-      }
-      if (changed) {
-        await this.writeAtomic();
-      }
+    return this.mutate(() => {
+      const draft = this.cidToDraft.get(sessionId) ?? sessionId;
+      const entry = this.draftToEntry.get(draft);
+      if (!entry) return false;
+      this.cidToDraft.delete(entry.cid);
+      return this.draftToEntry.delete(draft);
     });
   }
 }
@@ -574,9 +575,7 @@ export class GeminiAcpAdapter {
     this.emit({ jsonrpc: "2.0", id, error: { code, message } });
   }
 
-  private async receiptLocation(accountId: string, sessionId: string) {
-    const draft = await this.draftMapStore.resolveDraftId(sessionId);
-    const id = draft ?? sessionId;
+  private receiptLocation(accountId: string, id: string) {
     const marker = devboxMarker({ accountId, sessionId: id });
     // A draft UUID survives a cancelled first turn even when its owner
     // mapping hasn't been saved yet. Reads still require the account marker.
@@ -897,10 +896,17 @@ export class GeminiAcpAdapter {
       return;
     }
     const method = msg.method ?? "";
-    const params = (msg.params ?? {}) as Record<string, unknown>;
+    const params = { ...msg.params };
     try {
+      if (typeof params.sessionId === "string" && params.sessionId.startsWith("c_")) {
+        const aliases = await this.draftMapStore.aliases();
+        params.sessionId = aliases.get(params.sessionId) ?? params.sessionId;
+      }
       switch (method) {
         // Private bridge methods, never exposed through the ACP proxy.
+        case "session/resolve":
+          this.reply(msg.id, { sessionId: params.sessionId });
+          return;
         case "dictation/open": {
           const id = String(params.id);
           const accountId = typeof params.sessionId === "string"
@@ -1104,10 +1110,12 @@ export class GeminiAcpAdapter {
               }
             }),
           );
+          const aliases = await this.draftMapStore.aliases();
           const merged = new Map<
             string,
             {
               sessionId: string;
+              cid: string;
               title: string;
               updatedAt: string;
               updatedMs: number;
@@ -1120,12 +1128,12 @@ export class GeminiAcpAdapter {
           for (const { acc, convs } of perAccount) {
             for (const c of convs) {
               this.cidToAccount.set(c.cid, acc.id);
-              const mappedDraft = await this.draftMapStore.resolveDraftId(c.cid);
-              const sid = mappedDraft ?? c.cid;
+              const sid = aliases.get(c.cid) ?? c.cid;
               const prev = merged.get(sid);
               if (!prev || c.updated > prev.updatedMs) {
                 merged.set(sid, {
                   sessionId: sid,
+                  cid: c.cid,
                   title: c.title,
                   updatedAt: new Date(c.updated).toISOString(),
                   updatedMs: c.updated,
@@ -1140,11 +1148,11 @@ export class GeminiAcpAdapter {
           const sessions = [...merged.values()]
             .toSorted((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedMs - a.updatedMs)
             .slice(0, limit)
-            .map(({ sessionId, title, updatedAt, pinned, running, alert, unread }) => ({
+            .map(({ sessionId, cid, title, updatedAt, pinned, running, alert, unread }) => ({
               sessionId,
               title,
               updatedAt,
-              _meta: { pinned, running, alert, unread },
+              _meta: { pinned, running, alert, unread, ...(cid !== sessionId && { remoteCid: cid }) },
             }));
           this.reply(msg.id, { sessions });
           return;
@@ -1261,7 +1269,7 @@ export class GeminiAcpAdapter {
             abortController: null,
           };
           this.sessions.set(sessionId, state);
-          const { marker, path } = await this.receiptLocation(state.accountId, sessionId);
+          const { marker, path } = this.receiptLocation(state.accountId, sessionId);
           const [saved, recent] = await Promise.all([
             readDevboxExecJournal(path, marker),
             readDevboxExecJournal(this.devboxJournalPath, marker),
@@ -1473,7 +1481,7 @@ export class GeminiAcpAdapter {
           // A cancelled draft may already have receipts but no remote CID.
           this.sessions.delete(sessionId);
           if (owner || sessionId.startsWith("gemini-draft:")) {
-            const { path } = await this.receiptLocation(owner ?? "", sessionId);
+            const { path } = this.receiptLocation(owner ?? "", sessionId);
             if (path) await this.receiptWrites.run(() => unlink(path).catch((err) => {
               if (err.code !== "ENOENT") console.error("Could not delete Gemini Devbox receipts.");
             }));
@@ -1534,57 +1542,43 @@ export class GeminiAcpAdapter {
           const abortController = new AbortController();
           session.abortController = abortController;
           const hadRemoteCidBeforeTurn = Boolean(session.remoteCid);
-          let sawDone = false;
           let emittedText = "";
           let emittedThought = "";
-          const startedTools = new Set<string>();
-          const unresolved = new Set<string>();
-          const promptStart = Date.now();
-          let completedRid = "";
-          const activeTools = new Map<
-            string,
-            { toolName: string; rawInput: Record<string, unknown>; startedAtMs: number }
-          >();
-          const { marker, path } = await this.receiptLocation(session.accountId, sessionId);
+          type LiveCall = {
+            tool: GeminiConversationTool;
+            start: number;
+            end?: number;
+            receipt?: DevboxExecJournalEntry;
+          };
+          const calls = new Map<string, LiveCall>();
+          let rid = "";
+          const { marker, path } = this.receiptLocation(session.accountId, sessionId);
           const claimedJournalKeys = new Set<string>();
-          const hydratedTools = new Map<string, DevboxExecJournalEntry>();
+          const promptStart = Date.now();
           let stopReason = "end_turn";
 
-          // Strictly match at most ONE journal entry to an actual Devbox tool call
-          // emitted by THIS session within its exact [startedAtMs, completedAtMs] window.
-          const hydrateSingleDevboxTool = async (
-            callId: string,
-            windowStartMs: number,
-            windowEndMs: number,
-          ): Promise<boolean> => {
-            if (!callId || hydratedTools.has(callId) || !startedTools.has(callId)) {
-              return false;
-            }
-            const entries = await readDevboxExecJournal(this.devboxJournalPath, marker);
-            let best: DevboxExecJournalEntry | null = null;
-            let bestDist = Infinity;
-            for (const e of entries) {
-              if (e.startedMs < windowStartMs - 1_500 || e.startedMs > windowEndMs + 1_500) continue;
-              if (claimedJournalKeys.has(receiptKey(e))) continue;
-              const dist = Math.abs(e.startedMs - windowStartMs);
-              if (dist < bestDist) {
-                bestDist = dist;
-                best = e;
-              }
-            }
-            if (!best) return false;
-            await publishReceipt(callId, best);
-            return true;
+          const publishCall = (call: LiveCall, initial = false) => {
+            const { callId, serverName, toolName, args, status, output } = call.tool;
+            this.notifyUpdate(sessionId, {
+              sessionUpdate: initial ? "tool_call" : "tool_call_update",
+              toolCallId: callId,
+              title: toolName === "tool" ? serverName : `${serverName}: ${toolName}`,
+              kind: toolName === "exec" || toolName === "wait" ? "execute" : "other",
+              status: initial && call.end ? "in_progress" : status,
+              rawInput: { ServerName: serverName, ToolName: toolName, Arguments: args },
+              rawOutput: output ? { text: output } : output,
+            });
           };
-          const publishReceipt = async (callId: string, best: DevboxExecJournalEntry) => {
-            if (this.sessions.get(sessionId) !== session) return;
+          const publishReceipt = async (call: LiveCall, best: DevboxExecJournalEntry) => {
+            const callId = call.tool.callId;
             const key = receiptKey(best);
             if (!claimedJournalKeys.has(key)) {
               claimedJournalKeys.add(key);
               await this.receiptWrites.run(() => retainReceipts(path, [best]));
             }
+            if (!current()) return;
             const devboxCell = yieldedCell(best);
-            hydratedTools.set(callId, best);
+            call.receipt = best;
             const rawInput = {
               ServerName: "Mekugi Devbox",
               ToolName: "exec",
@@ -1595,16 +1589,101 @@ export class GeminiAcpAdapter {
             };
             const outputText = best.output || best.errorText;
             const status = best.errorText && !best.output ? "failed" : "completed";
-            activeTools.delete(callId);
+
             this.notifyUpdate(sessionId, {
               sessionUpdate: "tool_call_update",
               toolCallId: callId,
               title: "Mekugi Devbox: exec",
+              kind: "execute",
               status,
               devboxCell,
               rawInput,
               rawOutput: outputText ? { text: outputText } : undefined,
             });
+          };
+
+          // WebChannel identifies the connector, not the method. The saved
+          // steps grow in call order, with different IDs. Only consume the
+          // common prefix of this exact request, never a previous turn.
+          const current = () => !abortController.signal.aborted &&
+            session.abortController === abortController && this.sessions.get(sessionId) === session;
+          const needsReceipt = (call: LiveCall) => call.end !== undefined && !call.receipt &&
+            (call.tool.toolName === "exec" || call.tool.toolName === "tool") &&
+            typeof call.tool.args.code !== "string";
+          const reconcile = async (ordered: LiveCall[], signal?: AbortSignal) => {
+            if (signal && !signal.aborted && rid && session.remoteCid &&
+                ordered.some(c => c.tool.toolName === "tool")) {
+              const tools = await client.getTurnTools(session.remoteCid, rid, signal).catch(() => []);
+              if (!current()) return;
+              for (const [i, saved] of tools.entries()) {
+                const call = ordered[i];
+                if (!call) break;
+                if (call.tool.toolName !== "tool") continue;
+                const method = resolveDevboxToolName(saved.toolName, saved.serverName, devboxMcp.name);
+                if (method.toolName === "tool") continue;
+                Object.assign(call.tool, method, { timestampMs: saved.timestampMs });
+                if (call.receipt && method.isExec) continue;
+                if (call.receipt) {
+                  // A buffered wait/list frame can precede the actual exec.
+                  claimedJournalKeys.delete(receiptKey(call.receipt));
+                  call.receipt = undefined;
+                  call.tool.output = "";
+                }
+                if (!needsReceipt(call)) publishCall(call);
+              }
+            }
+            const pending = ordered.filter(needsReceipt);
+            if (!pending.length) return;
+            const entries = await readDevboxExecJournal(this.devboxJournalPath, marker);
+            const available = entries.filter(e =>
+              (e.finishedMs ?? e.startedMs) >= promptStart - 1500 && !claimedJournalKeys.has(receiptKey(e))
+            );
+            const matches = matchReceipts(pending.filter(c => c.tool.toolName === "exec")
+              .map(c => c.tool), available);
+            const reserved = new Set(matches.values());
+            for (const call of pending) {
+              if (!current()) return;
+              let best = matches.get(call.tool);
+              if (!best) {
+                let distance = Infinity;
+                for (const entry of available) {
+                  if (reserved.has(entry) || claimedJournalKeys.has(receiptKey(entry))) continue;
+                  for (const time of [entry.startedMs, entry.finishedMs]) {
+                    if (!time || time < call.start - 1500 || time > call.end! + 1500) continue;
+                    const delta = Math.abs(time - call.start);
+                    if (delta < distance) {
+                      best = entry;
+                      distance = delta;
+                    }
+                    break;
+                  }
+                }
+              }
+              if (best) await publishReceipt(call, best);
+            }
+          };
+          // Coalesce overlapping frames. A live step and its journal
+          // write can each lag the stream. Retry both off the stream path.
+          let hydration: Promise<void> | undefined;
+          let dirty = false;
+          const schedule = () => {
+            dirty = true;
+            hydration ??= (async () => {
+              const signal = AbortSignal.any([abortController.signal, AbortSignal.timeout(2000)]);
+              let retries = 0;
+              while (current()) {
+                dirty = false;
+                const ordered = [...calls.values()];
+                await reconcile(ordered, signal);
+                if (dirty) continue;
+                const pending = ordered.some(call =>
+                  needsReceipt(call) || (rid && !signal.aborted && call.tool.toolName === "tool")
+                );
+                if (!pending || retries === 2) break;
+                await Bun.sleep(retries++ ? 225 : 75);
+              }
+            })().finally(() => { hydration = undefined; });
+            return hydration;
           };
 
           try {
@@ -1629,6 +1708,7 @@ export class GeminiAcpAdapter {
             let currentAttachments: GeminiUploadedAttachment[] | undefined =
               attachments.length ? attachments : undefined;
             for (let confirmStep = 0; confirmStep < 6; confirmStep++) {
+            let sawDone = false;
             let pendingConfirmation: ProviderConfirmation | null = null;
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
@@ -1659,53 +1739,28 @@ export class GeminiAcpAdapter {
                   });
                 }
               } else if (ev.type === "tool") {
-                const resolved = resolveDevboxToolName(ev.tool.toolName, "Mekugi Devbox", devboxMcp.name);
-                const toolName = resolved.toolName;
-                const args = ev.tool.args ?? {};
-                const outputText = ev.tool.output;
-                const isActive = ev.tool.status === "pending" || ev.tool.status === "in_progress";
-                const rawInput = {
-                  ServerName: resolved.serverName,
-                  ToolName: toolName,
-                  Arguments: args,
+                const { callId, status } = ev.tool;
+                const active = status === "in_progress" || status === "pending";
+                const existing = calls.get(callId);
+                const call: LiveCall = existing ?? {
+                  tool: {
+                    ...ev.tool,
+                    ...resolveDevboxToolName(ev.tool.toolName, "Mekugi Devbox", devboxMcp.name),
+                    args: ev.tool.args ?? {},
+                  },
+                  start: Date.now(),
                 };
-                if (!startedTools.has(ev.tool.callId)) {
-                  startedTools.add(ev.tool.callId);
-                  this.notifyUpdate(sessionId, {
-                    sessionUpdate: "tool_call",
-                    toolCallId: ev.tool.callId,
-                    title: `${resolved.serverName}: ${toolName}`,
-                    kind: toolName === "exec" || toolName === "wait" ? "execute" : "other",
-                    status: isActive ? ev.tool.status : "in_progress",
-                    rawInput,
-                  });
+                call.tool.status = status;
+                if (!active) call.end = Date.now();
+                if (!existing) {
+                  calls.set(callId, call);
+                  publishCall(call, true);
                 }
-                if (isActive) {
-                  const existing = activeTools.get(ev.tool.callId);
-                  activeTools.set(ev.tool.callId, {
-                    toolName,
-                    rawInput,
-                    startedAtMs: existing?.startedAtMs ?? Date.now(),
-                  });
-                } else {
-                  const startedAtMs = activeTools.get(ev.tool.callId)?.startedAtMs ?? Date.now();
-                  const hydrated =
-                    resolved.isExec && typeof args.code !== "string"
-                      ? await hydrateSingleDevboxTool(ev.tool.callId, startedAtMs, Date.now())
-                      : false;
-                  if (!hydrated) {
-                    if (resolved.isExec && typeof args.code !== "string") unresolved.add(ev.tool.callId);
-                    activeTools.delete(ev.tool.callId);
-                    this.notifyUpdate(sessionId, {
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: ev.tool.callId,
-                      title: `${resolved.serverName}: ${toolName}`,
-                      status: ev.tool.status,
-                      rawInput,
-                      rawOutput: outputText ? { text: outputText } : undefined,
-                    });
-                  }
+                if (!active) {
+                  if (!rid && needsReceipt(call) && !hydration) await reconcile([...calls.values()]);
+                  if (!call.receipt) publishCall(call);
                 }
+                if ((rid && call.tool.toolName === "tool") || needsReceipt(call)) void schedule();
               } else if (ev.type === "append") {
                 emittedText += ev.text;
                 this.notifyUpdate(sessionId, {
@@ -1752,23 +1807,40 @@ export class GeminiAcpAdapter {
               } else if (ev.type === "continuation" || ev.type === "done") {
                 if (ev.type === "done") sawDone = true;
                 session.continuation = ev.continuation;
+                let parsed: { cid?: string; rid?: string };
                 try {
-                  const parsed = JSON.parse(ev.continuation) as { cid?: string; rid?: string };
-                  if (ev.type === "done") completedRid = parsed.rid ?? "";
-                  if (parsed.cid) {
-                    session.remoteCid = parsed.cid;
-                    this.cidToAccount.set(parsed.cid, account.id);
-                    if (ev.type === "done" || hadRemoteCidBeforeTurn || emittedText.length > 0) {
-                      await this.draftMapStore.setMapping(sessionId, parsed.cid, account.id, session.geminiContext);
-                    }
-                  }
+                  parsed = JSON.parse(ev.continuation);
                 } catch {
-                  // Leave remoteCid untouched for opaque continuations.
+                  continue;
+                }
+                if (parsed.cid && parsed.cid !== session.remoteCid) {
+                  await this.draftMapStore.setMapping(sessionId, parsed.cid, account.id, session.geminiContext);
+                  session.remoteCid = parsed.cid;
+                  this.cidToAccount.set(parsed.cid, account.id);
+                }
+                // Done can inherit the previous RID for the next prompt.
+                // Only a continuation event confirms this stream's RID.
+                if (ev.type === "continuation" && parsed.rid && parsed.rid !== rid) {
+                  rid = parsed.rid;
+                  if (calls.size) void schedule();
                 }
               }
             }
             } finally {
-              // stream complete
+              for (const call of calls.values()) {
+                if (call.end !== undefined) continue;
+                call.end = call.start;
+                call.tool.status = abortController.signal.aborted ? "failed" : "completed";
+                if (!sawDone || !current() || !needsReceipt(call)) publishCall(call);
+              }
+              if (sawDone && current()) {
+                await schedule();
+                for (const call of calls.values()) {
+                  if (needsReceipt(call)) publishCall(call);
+                }
+              } else await hydration;
+              calls.clear();
+              rid = "";
             }
             if (!pendingConfirmation || abortController.signal.aborted) {
               break;
@@ -1801,84 +1873,8 @@ export class GeminiAcpAdapter {
               throw err;
             }
           } finally {
-            for (const [callId, meta] of activeTools) {
-              // Task can end without a terminal tool frame. Match only at
-              // the observed start, not across the remaining answer.
-              if (
-                sawDone && stopReason === "end_turn" && !abortController.signal.aborted &&
-                meta.toolName === "exec" &&
-                await hydrateSingleDevboxTool(callId, meta.startedAtMs, meta.startedAtMs)
-              ) continue;
-              if (meta.toolName === "exec") unresolved.add(callId);
-              this.notifyUpdate(sessionId, {
-                sessionUpdate: "tool_call_update",
-                toolCallId: callId,
-                title: `MCP Tool ${meta.toolName}`,
-                status: stopReason === "cancelled" ? "failed" : "completed",
-                rawInput: meta.rawInput,
-              });
-            }
-            activeTools.clear();
-            if (!hadRemoteCidBeforeTurn && !sawDone && !emittedText) {
-              if (session.remoteCid) {
-                this.cidToAccount.delete(session.remoteCid);
-              }
-              session.remoteCid = null;
-              session.continuation = null;
-            }
             if (session.abortController === abortController) {
               session.abortController = null;
-            }
-          }
-
-          // A terminal frame can arrive before the journal write, or represent
-          // list_boxes/wait rather than exec. Only reconcile an exact turn
-          // with the same number of calls; streamed IDs are local UUIDs.
-          if (unresolved.size && completedRid && session.remoteCid && stopReason === "end_turn") {
-            const signal = AbortSignal.any([abortController.signal, AbortSignal.timeout(3000)]);
-            const tools = await client.getTurnTools(session.remoteCid, completedRid, signal).catch(() => []);
-            if (tools.length === startedTools.size && !abortController.signal.aborted &&
-                this.sessions.get(sessionId) === session) {
-              const ids = [...startedTools];
-              const recent = await readDevboxExecJournal(this.devboxJournalPath, marker);
-              const available = recent.filter((e) =>
-                e.startedMs >= promptStart - 1_500 && !claimedJournalKeys.has(receiptKey(e))
-              );
-              // A buffered list_boxes/wait frame may have claimed the next
-              // exec's receipt before we could see the method names.
-              const methods = tools.map((tool) =>
-                resolveDevboxToolName(tool.toolName, tool.serverName, devboxMcp.name));
-              const pending: GeminiConversationTool[] = [];
-              for (const [i, tool] of tools.entries()) {
-                const id = ids[i]!;
-                const claimed = hydratedTools.get(id);
-                if (methods[i]!.isExec) {
-                  if (unresolved.has(id)) pending.push(tool);
-                } else if (claimed) {
-                  unresolved.add(id);
-                  available.push(claimed);
-                }
-              }
-              const matches = matchReceipts(pending, available);
-              for (const [i, tool] of tools.entries()) {
-                const callId = ids[i]!;
-                if (!unresolved.has(callId)) continue;
-                const receipt = matches.get(tool);
-                if (receipt) {
-                  await publishReceipt(callId, receipt);
-                  continue;
-                }
-                const { serverName, toolName, isExec } = methods[i]!;
-                if (!isExec) this.notifyUpdate(sessionId, {
-                  sessionUpdate: "tool_call_update",
-                  toolCallId: callId,
-                  title: `${serverName}: ${toolName}`,
-                  kind: toolName === "wait" ? "execute" : "other",
-                  status: tool.status,
-                  rawInput: { ServerName: serverName, ToolName: toolName, Arguments: tool.args },
-                  rawOutput: "",
-                });
-              }
             }
           }
 

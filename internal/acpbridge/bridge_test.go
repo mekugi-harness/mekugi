@@ -175,6 +175,13 @@ func runFakeACPServer() {
 					mu.Unlock()
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{}`)})
 
+				case "session/resolve":
+					res := msg.Params
+					if extractSessionID(res, "") == "c_known" {
+						res = jsontext.Value(`{"sessionId":"gemini-draft:known"}`)
+					}
+					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
+
 				case "session/list":
 					mu.Lock()
 					am := authedMethod
@@ -472,6 +479,34 @@ func runFakeACPServer() {
 			}
 			return
 		}
+	}
+}
+
+func TestGeminiRawLinkResolvesBeforeSnapshotAndAttach(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	client := connectBridgeWS(t, b)
+	for _, sid := range []string{"c_known", "gemini-draft:known", "c_external"} {
+		params := map[string]string{"agentId": "gemini", "sessionId": sid}
+		resp := client.call("bridge/session/snapshot", params)
+		want := "gemini-draft:known"
+		if sid == "c_external" {
+			want = sid
+		}
+		if extractSessionID(resp.Result, "") != want {
+			t.Fatalf("snapshot %q: %s, %+v", sid, resp.Result, resp.Error)
+		}
+		if resp = client.call("bridge/session/attach", params); resp.Error != nil {
+			t.Fatal(resp.Error)
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.sessions) != 2 || b.sessions[sessionKey{"gemini", "c_known"}] != nil {
+		t.Fatal("raw link registered an independent session")
 	}
 }
 
