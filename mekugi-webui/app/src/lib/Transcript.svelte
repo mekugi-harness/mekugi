@@ -37,6 +37,13 @@
   import { Skeleton } from "./ui/skeleton";
   import { emptyBox, rowAction } from "./ui/styles";
   import { segmentWorkdirRows, workdirGroups } from "./workdir";
+  import {
+    VIRTUALIZE_THRESHOLD,
+    buildWindowLayout,
+    computeWindowRange,
+    estimateAnchoredOffset,
+    spacerHeights,
+  } from "./transcript-window";
 
   import { inspectRow } from "./inspect-row";
 
@@ -91,8 +98,22 @@
   let flashedId = $state<string>();
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let jumping = false;
+  let scrubSeq = 0;
   let jumpGuardTimer: ReturnType<typeof setTimeout> | undefined;
   let jumpSettleFrame: number | undefined;
+  let jumpCleanup: (() => void) | undefined;
+
+  function cancelJump() {
+    clearTimeout(jumpGuardTimer);
+    jumpGuardTimer = undefined;
+    if (jumpSettleFrame !== undefined) {
+      cancelAnimationFrame(jumpSettleFrame);
+      jumpSettleFrame = undefined;
+    }
+    jumpCleanup?.();
+    jumpCleanup = undefined;
+    jumping = false;
+  }
   let inlineOpen = $state<Record<string, { item?: ThreadItem; loading?: boolean; error?: string }>>(
     {},
   );
@@ -329,7 +350,176 @@
   const rowNodes = new Map<string, HTMLElement>();
   const rowSeqNodes = new Map<number, HTMLElement>();
   const activityNodes = new Map<string, HTMLElement>();
+  const segmentNodes = new Map<string, HTMLElement>();
+  const heightsByTranscript = new WeakMap<object, Map<string, number>>();
+  const fallbackHeights = new Map<string, number>();
+  const currentHeights = () => {
+    if (!transcript) return fallbackHeights;
+    let map = heightsByTranscript.get(transcript);
+    if (!map) {
+      map = new Map<string, number>();
+      heightsByTranscript.set(transcript, map);
+    }
+    return map;
+  };
+  let heightsVersion = $state(0);
+  let heightsFlushFrame: number | undefined;
+  let lastViewportWidthBucket = 0;
+  let windowStart = $state(0);
+  let windowEnd = $state(-1);
   let scrollMeasureFrame: number | undefined;
+
+  const segmentKeys = $derived(segments.map(segmentKey));
+  const segmentLookup = $derived.by(() => {
+    const byId = new Map<string, number>();
+    const bySeq = new Map<number, number>();
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const list = seg.kind === "row" ? [seg.row] : seg.rows;
+      for (const row of list) {
+        byId.set(row.id, i);
+        if (row.entry.seq > 0) bySeq.set(row.entry.seq, i);
+        if (row.activity) {
+          for (const member of row.activity.members) {
+            byId.set(member.id, i);
+            if (member.entry.seq > 0) bySeq.set(member.entry.seq, i);
+          }
+        }
+      }
+    }
+    return { byId, bySeq };
+  });
+
+  function estimateSegmentHeight(index: number): number {
+    const seg = segments[index];
+    if (!seg) return 96;
+    if (seg.kind === "group") return 40 + seg.rows.length * 64;
+    if (seg.row.activity) return 40;
+    const len = seg.row.entry.text?.length ?? 0;
+    return Math.min(480, Math.max(72, Math.ceil(len / 80) * 24 + 48));
+  }
+
+  const windowActive = $derived(
+    typeof window !== "undefined" && segments.length > VIRTUALIZE_THRESHOLD,
+  );
+  const windowLayout = $derived.by(() => {
+    void heightsVersion;
+    return buildWindowLayout(segmentKeys, currentHeights(), estimateSegmentHeight);
+  });
+  const effectiveRange = $derived.by(() => {
+    const n = segments.length;
+    if (!windowActive || n === 0) return { start: 0, end: n - 1 };
+    if (windowEnd < windowStart || windowStart >= n) {
+      return computeWindowRange(
+        windowLayout,
+        scroller?.scrollTop ?? 0,
+        scroller?.clientHeight ?? 900,
+        { pinned },
+      );
+    }
+    return { start: Math.max(0, windowStart), end: Math.min(n - 1, windowEnd) };
+  });
+  const visibleSegments = $derived(
+    windowActive ? segments.slice(effectiveRange.start, effectiveRange.end + 1) : segments,
+  );
+  const spacers = $derived(
+    windowActive ? spacerHeights(windowLayout, effectiveRange) : { top: 0, bottom: 0 },
+  );
+
+  let segObserver: ResizeObserver | undefined;
+  const observedSegmentKeys = new WeakMap<Element, string>();
+
+  function getSegmentObserver(): ResizeObserver | undefined {
+    if (typeof ResizeObserver === "undefined") return undefined;
+    if (!segObserver) {
+      segObserver = new ResizeObserver((resized) => {
+        const map = currentHeights();
+        let dirty = false;
+        for (const entry of resized) {
+          const key = observedSegmentKeys.get(entry.target);
+          if (!key) continue;
+          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          if (h > 0 && Math.abs((map.get(key) ?? 0) - h) >= 1) {
+            map.set(key, h);
+            dirty = true;
+          }
+        }
+        if (dirty && heightsFlushFrame === undefined) {
+          heightsFlushFrame = requestAnimationFrame(() => {
+            heightsFlushFrame = undefined;
+            heightsVersion += 1;
+          });
+        }
+      });
+    }
+    return segObserver;
+  }
+
+  function observeSegment(key: string) {
+    return (node: HTMLElement) => {
+      segmentNodes.set(key, node);
+      observedSegmentKeys.set(node, key);
+      const observer = getSegmentObserver();
+      observer?.observe(node);
+      return () => {
+        observer?.unobserve(node);
+        observedSegmentKeys.delete(node);
+        if (segmentNodes.get(key) === node) segmentNodes.delete(key);
+      };
+    };
+  }
+
+  function syncWindow(viewport: HTMLElement, focusIndex?: number) {
+    if (!windowActive) return;
+    const next = computeWindowRange(windowLayout, viewport.scrollTop, viewport.clientHeight, {
+      pinned: focusIndex === undefined ? pinned : false,
+      focusIndex,
+    });
+    if (next.start === effectiveRange.start && next.end === effectiveRange.end) return;
+
+    // Pre-paint anchor compensation for browsers without CSS overflow-anchor (Safari).
+    let anchorNode: HTMLElement | undefined;
+    let anchorBeforeTop = 0;
+    if (!pinned && focusIndex === undefined && next.start !== effectiveRange.start) {
+      const overlapStart = Math.max(effectiveRange.start, next.start);
+      const overlapEnd = Math.min(effectiveRange.end, next.end);
+      for (let i = overlapStart; i <= overlapEnd; i++) {
+        const node = segmentNodes.get(segmentKeys[i]);
+        if (node?.isConnected) {
+          anchorNode = node;
+          anchorBeforeTop = node.getBoundingClientRect().top;
+          break;
+        }
+      }
+    }
+
+    windowStart = next.start;
+    windowEnd = next.end;
+
+    if (anchorNode) {
+      const node = anchorNode;
+      void tick().then(() => {
+        if (scroller !== viewport || !node.isConnected) return;
+        const delta = node.getBoundingClientRect().top - anchorBeforeTop;
+        if (Math.abs(delta) >= 0.5) viewport.scrollTop += delta;
+      });
+    }
+  }
+
+  async function ensureSegmentMounted(index: number): Promise<void> {
+    const viewport = scroller;
+    if (!viewport || !windowActive || index < 0 || index >= segments.length) return;
+    if (index >= effectiveRange.start && index <= effectiveRange.end) return;
+    const next = computeWindowRange(
+      windowLayout,
+      windowLayout.offsets[index],
+      viewport.clientHeight,
+      { focusIndex: index },
+    );
+    windowStart = next.start;
+    windowEnd = next.end;
+    await tick();
+  }
 
   function trackRow(node: HTMLElement) {
     const id = node.dataset.entryId;
@@ -427,11 +617,15 @@
     return undefined;
   }
 
+  function findSegmentIndex(id: string, seq: number): number | undefined {
+    return segmentLookup.byId.get(id) ?? (seq > 0 ? segmentLookup.bySeq.get(seq) : undefined);
+  }
+
   function findJumpTarget(
     viewport: HTMLElement,
-    target: { turnId?: string; itemId?: string; seq: number },
+    target: { id?: string; turnId?: string; itemId?: string; seq: number },
   ): { id: string; row?: HTMLElement; activityId?: string } {
-    const id = JSON.stringify([target.turnId, target.itemId ?? target.seq]);
+    const id = target.id ?? JSON.stringify([target.turnId, target.itemId ?? target.seq]);
     const byId = rowNodes.get(id);
     if (byId && viewport.contains(byId)) return { id, row: byId };
     if (target.seq > 0) {
@@ -443,23 +637,47 @@
     return { id };
   }
 
-  async function jumpToEntry(target: { turnId?: string; itemId?: string; seq: number }) {
+  async function jumpToEntry(target: {
+    id?: string;
+    turnId?: string;
+    itemId?: string;
+    seq: number;
+  }) {
     const viewport = scroller;
     const source = transcript;
     if (!viewport) return;
+    const token = ++scrubSeq;
+    cancelJump();
     let found = findJumpTarget(viewport, target);
-    if (source) {
-      for (let pages = 0; !found.row && !found.activityId && pages < 20; pages++) {
+    let segIdx =
+      !found.row && !found.activityId ? findSegmentIndex(found.id, target.seq) : undefined;
+    if (!found.row && !found.activityId && segIdx === undefined && source) {
+      for (
+        let pages = 0;
+        !found.row && !found.activityId && segIdx === undefined && pages < 20;
+        pages++
+      ) {
         if (!source.hasEarlier || !(await source.earlier())) break;
         await tick();
-        if (scroller !== viewport || transcript !== source) return;
+        if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
         found = findJumpTarget(viewport, target);
+        if (!found.row && !found.activityId) segIdx = findSegmentIndex(found.id, target.seq);
       }
     }
+    if (!found.row && !found.activityId && windowActive && segIdx !== undefined) {
+      await ensureSegmentMounted(segIdx);
+      if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
+      found = findJumpTarget(viewport, target);
+    }
     if (!found.row && found.activityId) {
+      const actIdx = segmentLookup.byId.get(found.activityId);
+      if (actIdx !== undefined) {
+        await ensureSegmentMounted(actIdx);
+        if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
+      }
       openActivities = { ...openActivities, [found.activityId]: true };
       await tick();
-      if (scroller !== viewport || transcript !== source) return;
+      if (scroller !== viewport || transcript !== source || scrubSeq !== token) return;
       found = findJumpTarget(viewport, target);
     }
     const row = found.row;
@@ -474,11 +692,6 @@
     row.setAttribute("data-anchor-layout", "");
     pinned = false;
     jumping = true;
-    clearTimeout(jumpGuardTimer);
-    if (jumpSettleFrame !== undefined) {
-      cancelAnimationFrame(jumpSettleFrame);
-      jumpSettleFrame = undefined;
-    }
     const computeTop = () => {
       const viewRect = viewport.getBoundingClientRect();
       const rowRect = row.getBoundingClientRect();
@@ -498,6 +711,7 @@
     }
     viewport.scrollTo({ top: targetTop, behavior: preferredScrollBehavior() });
     const settle = () => {
+      jumpCleanup = undefined;
       if (scroller === viewport && row.isConnected) {
         // Deferred rows expanding during smooth scroll can shift the target;
         // recenter once if it landed outside the visible band.
@@ -512,11 +726,20 @@
         jumpSettleFrame = undefined;
         jumping = false;
         row.removeAttribute("data-anchor-layout");
+        if (scroller === viewport && transcript === source) {
+          syncWindow(viewport);
+          if (!pinned) syncActiveLandmark(viewport);
+        }
       });
     };
     const onScrollEnd = () => {
       clearTimeout(jumpGuardTimer);
+      jumpGuardTimer = undefined;
       settle();
+    };
+    jumpCleanup = () => {
+      viewport.removeEventListener("scrollend", onScrollEnd);
+      row.removeAttribute("data-anchor-layout");
     };
     viewport.addEventListener("scrollend", onScrollEnd, { once: true });
     jumpGuardTimer = setTimeout(() => {
@@ -532,11 +755,33 @@
 
   function restorePosition(viewport: HTMLElement, position: ReadingPosition) {
     if (position.pinned) {
+      if (windowActive) {
+        const next = computeWindowRange(windowLayout, 0, viewport.clientHeight, { pinned: true });
+        windowStart = next.start;
+        windowEnd = next.end;
+      }
       viewport.scrollTop = viewport.scrollHeight;
       return;
     }
     const anchor = position.anchor;
     const row = anchor && findRow(viewport, anchor.id);
+    if (!row && anchor && windowActive) {
+      const segIdx = segmentLookup.byId.get(anchor.id);
+      if (segIdx !== undefined && (segIdx < effectiveRange.start || segIdx > effectiveRange.end)) {
+        const next = computeWindowRange(
+          windowLayout,
+          windowLayout.offsets[segIdx],
+          viewport.clientHeight,
+          { focusIndex: segIdx },
+        );
+        windowStart = next.start;
+        windowEnd = next.end;
+        void tick().then(() => {
+          if (scroller === viewport) restorePosition(viewport, position);
+        });
+        return;
+      }
+    }
     if (row && row.classList.contains("deferred") && -anchor.offset >= row.offsetHeight) {
       // A deep offset may land past the skipped row's placeholder. Keep only
       // this row laid out until the restored position has been painted.
@@ -610,13 +855,15 @@
         scrollMeasureFrame = requestAnimationFrame(() => {
           scrollMeasureFrame = undefined;
           if (
-            !pinned &&
             mountedScroller === viewport &&
             mountedSource === source &&
             !viewport.closest("[inert]")
           ) {
-            source.scroll = readingPosition(viewport);
-            if (!jumping) syncActiveLandmark(viewport);
+            if (!jumping) syncWindow(viewport);
+            if (!pinned) {
+              source.scroll = readingPosition(viewport);
+              if (!jumping) syncActiveLandmark(viewport);
+            }
           }
         });
       }
@@ -629,18 +876,24 @@
     const viewport = scroller;
     if (!viewport) return;
     cancelScrollMeasure();
+    cancelJump();
     if (mountedSource !== source) {
       for (const controller of inlineAborts.values()) controller.abort();
       inlineAborts.clear();
       inlineOpen = {};
       openActivities = {};
+      windowStart = 0;
+      windowEnd = -1;
     }
     mountedSource = source;
     mountedScroller = viewport;
     const position = source?.scroll ?? { top: 0, pinned: true };
     pinned = position.pinned;
     restorePosition(viewport, position);
-    return () => cancelScrollMeasure();
+    return () => {
+      cancelScrollMeasure();
+      cancelJump();
+    };
   });
 
   const focusables = "a[href], button, input, select, summary, textarea, [tabindex]";
@@ -652,7 +905,7 @@
     if (!viewport || mountedSource !== source || mountedScroller !== viewport) return;
 
     untrack(() => {
-      const position = pinned ? undefined : readingPosition(viewport);
+      const position = pinned || jumping ? undefined : readingPosition(viewport);
       const doc = viewport.ownerDocument;
       const control = doc.activeElement;
       const row = control?.closest<HTMLElement>("[data-entry-id]");
@@ -665,7 +918,7 @@
 
       void tick().then(() => {
         if (transcript !== source || scroller !== viewport) return;
-        if (position && !pinned) restorePosition(viewport, position);
+        if (position && !pinned && !jumping) restorePosition(viewport, position);
         if (!id || index < 0 || doc.activeElement !== doc.body) return;
         const replacement = findRow(viewport, id)?.querySelectorAll<HTMLElement>(focusables)[index];
         if (
@@ -684,6 +937,7 @@
     void jumps;
     const viewport = scroller;
     if (!pinned || !viewport) return;
+    if (windowActive) syncWindow(viewport);
     void tick().then(() => {
       if (pinned && scroller === viewport) viewport.scrollTop = viewport.scrollHeight;
     });
@@ -695,6 +949,12 @@
     if (!viewport || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (scroller !== viewport) return;
+      const bucket = Math.round(viewport.clientWidth / 16);
+      if (lastViewportWidthBucket && bucket !== lastViewportWidthBucket) {
+        currentHeights().clear();
+        heightsVersion += 1;
+      }
+      lastViewportWidthBucket = bucket;
       if (pinned && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) {
         viewport.scrollTop = viewport.scrollHeight;
       }
@@ -703,7 +963,15 @@
     });
     observer.observe(content);
     observer.observe(viewport);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (heightsFlushFrame !== undefined) {
+        cancelAnimationFrame(heightsFlushFrame);
+        heightsFlushFrame = undefined;
+      }
+      segObserver?.disconnect();
+      segObserver = undefined;
+    };
   });
 
   function syncActiveLandmark(viewport: HTMLElement) {
@@ -720,13 +988,43 @@
     if (typeof window !== "undefined" && window.innerWidth < 640) return;
     const viewRect = viewport.getBoundingClientRect();
     const anchorOffset = viewport.scrollTop + viewport.clientHeight * 0.28;
+    let mountedStartTop = spacers.top;
+    let mountedEndBottom =
+      windowLayout.offsets[effectiveRange.end] !== undefined
+        ? windowLayout.offsets[effectiveRange.end] + windowLayout.heights[effectiveRange.end]
+        : 0;
+    if (windowActive && effectiveRange.end >= effectiveRange.start) {
+      const firstNode = segmentNodes.get(segmentKeys[effectiveRange.start]);
+      if (firstNode && viewport.contains(firstNode)) {
+        mountedStartTop = viewport.scrollTop + firstNode.getBoundingClientRect().top - viewRect.top;
+      }
+      const lastNode = segmentNodes.get(segmentKeys[effectiveRange.end]);
+      if (lastNode && viewport.contains(lastNode)) {
+        mountedEndBottom =
+          viewport.scrollTop + lastNode.getBoundingClientRect().bottom - viewRect.top;
+      }
+    }
     activeLandmarkIndex = findActiveLandmarkIndexByProbe(
       landmarks.length,
       (index) => {
         const landmark = landmarks[index];
         const node = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
-        if (!node || !viewport.contains(node)) return undefined;
-        return viewport.scrollTop + node.getBoundingClientRect().top - viewRect.top;
+        if (node && viewport.contains(node)) {
+          return viewport.scrollTop + node.getBoundingClientRect().top - viewRect.top;
+        }
+        if (windowActive) {
+          const segIdx = findSegmentIndex(landmark.id, landmark.seq);
+          if (segIdx !== undefined) {
+            return estimateAnchoredOffset(
+              windowLayout,
+              effectiveRange,
+              segIdx,
+              mountedStartTop,
+              mountedEndBottom,
+            );
+          }
+        }
+        return undefined;
       },
       anchorOffset,
     );
@@ -746,17 +1044,52 @@
     activeLandmarkIndex = index;
     if (options.instant) {
       const viewport = scroller;
+      if (!viewport) return;
+      const token = ++scrubSeq;
+      cancelJump();
       const node = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
-      if (viewport && node && viewport.contains(node)) {
+      if (node && viewport.contains(node)) {
         pinned = false;
         const viewRect = viewport.getBoundingClientRect();
         const rowRect = node.getBoundingClientRect();
         const targetTop = Math.max(0, viewport.scrollTop + rowRect.top - viewRect.top - 24);
         viewport.scrollTop = targetTop;
+        return;
+      }
+      if (windowActive) {
+        const segIdx = findSegmentIndex(landmark.id, landmark.seq);
+        if (segIdx !== undefined) {
+          pinned = false;
+          jumping = true;
+          syncWindow(viewport, segIdx);
+          viewport.scrollTop = Math.max(0, windowLayout.offsets[segIdx] - 24);
+          void tick().then(() => {
+            if (scrubSeq !== token || scroller !== viewport) return;
+            const mounted = rowNodes.get(landmark.id) ?? rowSeqNodes.get(landmark.seq);
+            if (mounted && viewport.contains(mounted)) {
+              const viewRect = viewport.getBoundingClientRect();
+              const rowRect = mounted.getBoundingClientRect();
+              viewport.scrollTop = Math.max(
+                0,
+                viewport.scrollTop + rowRect.top - viewRect.top - 24,
+              );
+            }
+            if (transcript) transcript.scroll = readingPosition(viewport);
+            jumpSettleFrame = requestAnimationFrame(() => {
+              jumpSettleFrame = undefined;
+              jumping = false;
+            });
+          });
+        }
       }
       return;
     }
-    void jumpToEntry({ turnId: landmark.turnId, itemId: landmark.itemId, seq: landmark.seq });
+    void jumpToEntry({
+      id: landmark.id,
+      turnId: landmark.turnId,
+      itemId: landmark.itemId,
+      seq: landmark.seq,
+    });
   }
 
   $effect(() => {
@@ -771,19 +1104,32 @@
   });
 
   function jumpToLatest(options?: { instant?: boolean }) {
+    scrubSeq += 1;
+    cancelJump();
     pinned = true;
-    if (!scroller) return;
-    if (options?.instant) {
-      scroller.scrollTop = scroller.scrollHeight;
-    } else {
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: preferredScrollBehavior() });
+    const viewport = scroller;
+    if (!viewport) return;
+    const scrollBottom = () => {
+      if (!pinned || scroller !== viewport) return;
+      if (options?.instant) {
+        viewport.scrollTop = viewport.scrollHeight;
+      } else {
+        viewport.scrollTo({ top: viewport.scrollHeight, behavior: preferredScrollBehavior() });
+      }
+    };
+    if (windowActive) {
+      syncWindow(viewport);
+      void tick().then(scrollBottom);
+      return;
     }
+    scrollBottom();
   }
 </script>
 
-{#snippet activityRow(row: DisplayRow, groupWorkdir?: string)}
+{#snippet activityRow(row: DisplayRow, groupWorkdir?: string, segKey?: string)}
   {#if row.activity}
     <details
+      {@attach segKey ? observeSegment(segKey) : undefined}
       class="activity group/disclosure"
       open={!!openActivities[row.id]}
       ontoggle={(event) => {
@@ -809,11 +1155,11 @@
       {/if}
     </details>
   {:else}
-    {@render transcriptRow(row, groupWorkdir)}
+    {@render transcriptRow(row, groupWorkdir, segKey)}
   {/if}
 {/snippet}
 
-{#snippet transcriptRow(row: (typeof rows)[number], groupWorkdir?: string)}
+{#snippet transcriptRow(row: (typeof rows)[number], groupWorkdir?: string, segKey?: string)}
   {@const views = row.views?.map(currentEntry)}
   {@const thoughts = renderedThoughts(row.thoughts)}
   {@const entry =
@@ -857,6 +1203,7 @@
   {@const label = openChanges ? "View changes" : "Details"}
   <div
     {@attach trackRow}
+    {@attach segKey ? observeSegment(segKey) : undefined}
     {@attach row.work && inspect ? inspectRow : undefined}
     class:prompt={user}
     class:work={row.work}
@@ -992,7 +1339,7 @@
     <div
       bind:this={scroller}
       {onscroll}
-      class="@container h-full overflow-x-hidden overflow-y-auto overscroll-contain"
+      class="transcript-scroller @container h-full overflow-x-hidden overflow-y-auto overscroll-contain"
     >
       <div
         bind:this={contentEl}
@@ -1005,9 +1352,17 @@
           <span role="status" class="sr-only">Loading earlier turns</span>
         {/if}
         {#if segments.length}
-          {#each segments as seg (segmentKey(seg))}
+          {#if spacers.top > 0}
+            <div class="virtual-spacer" aria-hidden="true" style:height={`${spacers.top}px`}></div>
+          {/if}
+          {#each visibleSegments as seg (segmentKey(seg))}
+            {@const key = segmentKey(seg)}
             {#if seg.kind === "group"}
-              <section data-workdir-group={seg.workdir} class="my-2 first:mt-0">
+              <section
+                {@attach observeSegment(key)}
+                data-workdir-group={seg.workdir}
+                class="my-2 first:mt-0"
+              >
                 <div
                   data-workdir-heading={seg.workdir}
                   class="sticky top-0 z-10 bg-surface/95 py-1.5 backdrop-blur-sm"
@@ -1024,9 +1379,16 @@
                 {/each}
               </section>
             {:else}
-              {@render activityRow(seg.row)}
+              {@render activityRow(seg.row, undefined, key)}
             {/if}
           {/each}
+          {#if spacers.bottom > 0}
+            <div
+              class="virtual-spacer"
+              aria-hidden="true"
+              style:height={`${spacers.bottom}px`}
+            ></div>
+          {/if}
         {:else if transcript?.hydrating || transcript?.connection === "connecting"}
           <div class="mt-6 grid gap-3" role="status" aria-label="Loading thread">
             <Skeleton class="h-5 w-3/4 bg-active" />
@@ -1194,5 +1556,15 @@
   .deferred:focus-within > :global(article),
   .deferred:global([data-anchor-layout]) > :global(article) {
     content-visibility: visible;
+  }
+
+  .transcript-scroller {
+    overflow-anchor: auto;
+  }
+
+  .virtual-spacer {
+    overflow-anchor: none;
+    contain: strict;
+    pointer-events: none;
   }
 </style>
