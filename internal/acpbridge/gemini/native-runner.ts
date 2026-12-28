@@ -9,10 +9,14 @@
 import {
   ConversationGoneError,
   GeminiWebClient,
+  type GeminiBootstrap,
   type GeminiContinuation,
   type GeminiUploadedAttachment,
+  type GeminiUsageLimits,
 } from "./gemini-web";
 import { MultiAccountCookieStore } from "./gemini-cookies";
+import { GeminiSpeech } from "./gemini-speech";
+import { selectBestGeminiAccount } from "./acp-adapter";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +60,24 @@ export type ExternalRunnerRequest =
       threadId: string;
       remoteSessionId: string;
       accountId?: string;
+    }
+  | {
+      method: "dictation/open";
+      id: number;
+      sessionId: string;
+      accountId?: string;
+    }
+  | {
+      method: "dictation/send";
+      id: number;
+      sessionId: string;
+      audio: string[];
+      stop: boolean;
+    }
+  | {
+      method: "dictation/close";
+      id: number;
+      sessionId: string;
     }
   | {
       method: "shutdown";
@@ -104,6 +126,14 @@ export type ExternalRunnerEvent =
       id: number;
     }
   | {
+      event: "dictation/event";
+      sessionId: string;
+      ready?: boolean;
+      text?: string;
+      done?: boolean;
+      failure?: string;
+    }
+  | {
       event: "rpc/error";
       id: number;
       error: string;
@@ -121,6 +151,13 @@ export type StreamChunk =
       accountId?: string;
     };
 
+export interface DictationSession {
+  open(): Promise<void>;
+  send(audio: string[], stop: boolean): Promise<void>;
+  close(): void;
+  readonly events: AsyncGenerator<{ text: string; done?: boolean }, { text: string; done: boolean } | void, unknown>;
+}
+
 export interface GeminiRunnerTransport {
   streamTurn(params: {
     prompt: string;
@@ -133,6 +170,7 @@ export interface GeminiRunnerTransport {
   }): Promise<{ stopReason?: string }>;
 
   deleteConversation(cid: string, accountId?: string): Promise<void>;
+  openDictation?(accountId?: string): Promise<DictationSession>;
 }
 
 /**
@@ -168,6 +206,7 @@ export function buildRolloverPrompt(
 
 export class NativeGeminiRunner {
   private readonly activeTurns = new Map<string, AbortController>();
+  private readonly recordings = new Map<string, DictationSession>();
 
   constructor(
     private readonly transport: GeminiRunnerTransport,
@@ -181,8 +220,108 @@ export class NativeGeminiRunner {
           controller.abort();
         }
         this.activeTurns.clear();
+        for (const speech of this.recordings.values()) {
+          speech.close();
+        }
+        this.recordings.clear();
         this.emit({ event: "rpc/ok", id: req.id });
         return false;
+
+      case "dictation/open": {
+        if (!this.transport.openDictation) {
+          this.emit({ event: "rpc/error", id: req.id, error: "Gemini dictation is unavailable." });
+          return true;
+        }
+        if (this.recordings.has(req.sessionId)) {
+          this.emit({ event: "rpc/error", id: req.id, error: "Duplicate dictation session." });
+          return true;
+        }
+        try {
+          const speech = await this.transport.openDictation(req.accountId);
+          this.recordings.set(req.sessionId, speech);
+          try {
+            await speech.open();
+          } catch (err) {
+            if (this.recordings.delete(req.sessionId)) speech.close();
+            throw err;
+          }
+          this.emit({ event: "rpc/ok", id: req.id });
+          this.emit({ event: "dictation/event", sessionId: req.sessionId, ready: true });
+          void (async () => {
+            try {
+              for (;;) {
+                const next = await speech.events.next();
+                if (!this.recordings.has(req.sessionId)) break;
+                if (next.done) {
+                  const val = next.value;
+                  this.emit({
+                    event: "dictation/event",
+                    sessionId: req.sessionId,
+                    text: val?.text ?? "",
+                    done: true,
+                  });
+                  break;
+                }
+                this.emit({
+                  event: "dictation/event",
+                  sessionId: req.sessionId,
+                  text: next.value.text,
+                  ...(next.value.done ? { done: true } : {}),
+                });
+                if (next.value.done) break;
+              }
+            } catch (err) {
+              if (this.recordings.has(req.sessionId)) {
+                this.emit({
+                  event: "dictation/event",
+                  sessionId: req.sessionId,
+                  failure: err instanceof Error ? err.message : String(err),
+                });
+              }
+            } finally {
+              if (this.recordings.delete(req.sessionId)) {
+                speech.close();
+              }
+            }
+          })();
+        } catch (err) {
+          this.emit({
+            event: "rpc/error",
+            id: req.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return true;
+      }
+
+      case "dictation/send": {
+        const speech = this.recordings.get(req.sessionId);
+        if (!speech) {
+          this.emit({ event: "rpc/error", id: req.id, error: "Unknown Gemini recording." });
+          return true;
+        }
+        try {
+          await speech.send(req.audio, req.stop);
+          this.emit({ event: "rpc/ok", id: req.id });
+        } catch (err) {
+          this.emit({
+            event: "rpc/error",
+            id: req.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return true;
+      }
+
+      case "dictation/close": {
+        const speech = this.recordings.get(req.sessionId);
+        if (speech) {
+          this.recordings.delete(req.sessionId);
+          speech.close();
+        }
+        this.emit({ event: "rpc/ok", id: req.id });
+        return true;
+      }
 
       case "turn/interrupt": {
         const key = `${req.threadId}:${req.turnId}`;
@@ -338,30 +477,87 @@ export class NativeGeminiRunner {
   }
 }
 
-class LiveGeminiTransport implements GeminiRunnerTransport {
-  private client: GeminiWebClient | null = null;
+function defaultCookieFile(): string {
+  const xdg = process.env.XDG_STATE_HOME?.trim();
+  const base = xdg || join(homedir(), ".local", "state");
+  return join(base, "mekugi", "gemini", "cookies.json");
+}
 
-  private async ensureClient(accountId?: string): Promise<GeminiWebClient> {
-    if (this.client) return this.client;
-    const cookiePath =
-      process.env.MEKUGI_GEMINI_COOKIES_FILE ||
-      join(homedir(), ".mekugi", "gemini-cookies.json");
-    const store = new MultiAccountCookieStore(cookiePath);
-    const data = await store.load();
-    const account =
-      (accountId ? data.accounts.find((a) => a.id === accountId) : undefined) ??
-      data.accounts[0];
-    if (!account) {
-      throw new Error(`no Gemini cookies found in ${cookiePath}`);
+type LiveAccount = {
+  id: string;
+  connected: true;
+  client: GeminiWebClient;
+  bootstrap: GeminiBootstrap;
+  usage: GeminiUsageLimits | null;
+};
+
+class LiveGeminiTransport implements GeminiRunnerTransport {
+  private readonly cookiePath =
+    process.env.MEKUGI_GEMINI_COOKIES_FILE || defaultCookieFile();
+  private readonly store = new MultiAccountCookieStore(this.cookiePath);
+  private readonly accounts = new Map<string, LiveAccount>();
+  private loaded = false;
+
+  private async ensureAccounts(): Promise<LiveAccount[]> {
+    if (!this.loaded) {
+      const stored = await this.store.loadAll();
+      for (const acc of stored) {
+        if (this.accounts.has(acc.id)) continue;
+        const client = new GeminiWebClient(acc.state, {
+          onSave: async (next) => {
+            await this.store.updateAccountState(acc.id, next);
+          },
+        });
+        try {
+          const bootstrap = await client.init();
+          const usage = await client.getUsageLimits().catch(() => null);
+          this.accounts.set(acc.id, {
+            id: acc.id,
+            connected: true,
+            client,
+            bootstrap,
+            usage,
+          });
+        } catch {
+          client.stopRotation();
+        }
+      }
+      this.loaded = true;
     }
-    const client = new GeminiWebClient(account.cookies, {
-      onSave: async (next) => {
-        await store.saveAccount(account.id, next);
-      },
-    });
-    await client.init();
-    this.client = client;
-    return client;
+    if (this.accounts.size === 0) {
+      throw new Error(`no Gemini cookies found in ${this.cookiePath}`);
+    }
+    return Array.from(this.accounts.values());
+  }
+
+  private async resolveAccount(accountId?: string): Promise<LiveAccount> {
+    const list = await this.ensureAccounts();
+    if (accountId) {
+      const exact = this.accounts.get(accountId);
+      if (exact) return exact;
+    }
+    return selectBestGeminiAccount(list) ?? list[0]!;
+  }
+
+  private resolveModelMode(bootstrap: GeminiBootstrap, model?: string): number {
+    const trimmed = model?.trim();
+    if (trimmed && trimmed !== "gemini-web") {
+      if (/^\d+$/.test(trimmed)) {
+        const mode = Number(trimmed);
+        if (bootstrap.models.some((m) => m.mode === mode)) return mode;
+      }
+      const lower = trimmed.toLowerCase();
+      const matched = bootstrap.models.find(
+        (m) =>
+          m.displayName.toLowerCase() === lower ||
+          m.hash.toLowerCase() === lower,
+      );
+      if (matched) return matched.mode;
+    }
+    const neon = bootstrap.models.find(
+      (m) => m.displayName.toLowerCase() === "neon",
+    );
+    return neon?.mode ?? bootstrap.defaultModel.mode;
   }
 
   async streamTurn(params: {
@@ -373,7 +569,8 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
     signal: AbortSignal;
     onChunk: (chunk: StreamChunk) => void;
   }): Promise<{ stopReason?: string }> {
-    const client = await this.ensureClient(params.accountId);
+    const account = await this.resolveAccount(params.accountId);
+    const { client, bootstrap } = account;
     const uploaded: GeminiUploadedAttachment[] = [];
     for (const att of params.attachments ?? []) {
       const bytes = new Uint8Array(Buffer.from(att.dataBase64, "base64"));
@@ -382,49 +579,65 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
     const continuationJson = params.continuation
       ? JSON.stringify(params.continuation)
       : null;
+    const modelMode = this.resolveModelMode(bootstrap, params.model);
     let lastBound: GeminiContinuation | undefined = params.continuation;
     let emittedText = "";
-    for await (const ev of client.stream(params.prompt, continuationJson, {
-      attachments: uploaded.length > 0 ? uploaded : undefined,
-      signal: params.signal,
-    })) {
-      if (ev.type === "thought" && ev.text) {
-        params.onChunk({ kind: "thought", text: ev.text });
-      } else if (ev.type === "append" && ev.text) {
-        emittedText += ev.text;
-        params.onChunk({ kind: "text", text: ev.text });
-      } else if (ev.type === "replace" && ev.text) {
-        const delta = ev.text.startsWith(emittedText)
-          ? ev.text.slice(emittedText.length)
-          : ev.text;
-        emittedText = ev.text;
-        if (delta) {
-          params.onChunk({ kind: "text", text: delta });
-        }
-      } else if ((ev.type === "continuation" || ev.type === "done") && ev.continuation) {
-        try {
-          const parsed = JSON.parse(ev.continuation) as Partial<GeminiContinuation>;
-          if (parsed.cid) {
-            lastBound = {
-              cid: parsed.cid,
-              rid: parsed.rid ?? "",
-              rcid: parsed.rcid ?? "",
-              token: parsed.token ?? "",
-              turns: parsed.turns ?? 1,
-              modelMode: parsed.modelMode ?? 0,
-            };
-            params.onChunk({
-              kind: "bound",
-              cid: lastBound.cid,
-              rid: lastBound.rid,
-              rcid: lastBound.rcid,
-              accountId: params.accountId,
-            });
+    try {
+      for await (const ev of client.stream(params.prompt, continuationJson, {
+        modelMode,
+        knownUsage: account.usage,
+        onRetry: (message, usage) => {
+          if (usage) account.usage = usage;
+          params.onChunk({ kind: "thought", text: message + "\n\n" });
+        },
+        attachments: uploaded.length > 0 ? uploaded : undefined,
+        signal: params.signal,
+      })) {
+        if (ev.type === "thought" && ev.text) {
+          params.onChunk({ kind: "thought", text: ev.text });
+        } else if (ev.type === "append" && ev.text) {
+          emittedText += ev.text;
+          params.onChunk({ kind: "text", text: ev.text });
+        } else if (ev.type === "replace" && ev.text) {
+          const delta = ev.text.startsWith(emittedText)
+            ? ev.text.slice(emittedText.length)
+            : ev.text;
+          emittedText = ev.text;
+          if (delta) {
+            params.onChunk({ kind: "text", text: delta });
           }
-        } catch {
-          // Ignore malformed continuation payloads.
+        } else if ((ev.type === "continuation" || ev.type === "done") && ev.continuation) {
+          try {
+            const parsed = JSON.parse(ev.continuation) as Partial<GeminiContinuation>;
+            if (parsed.cid) {
+              lastBound = {
+                cid: parsed.cid,
+                rid: parsed.rid ?? "",
+                rcid: parsed.rcid ?? "",
+                token: parsed.token ?? "",
+                turns: parsed.turns ?? 1,
+                modelMode: parsed.modelMode ?? modelMode,
+              };
+              params.onChunk({
+                kind: "bound",
+                cid: lastBound.cid,
+                rid: lastBound.rid,
+                rcid: lastBound.rcid,
+                accountId: account.id,
+              });
+            }
+          } catch {
+            // Ignore malformed continuation payloads.
+          }
         }
       }
+    } finally {
+      void client
+        .getUsageLimits()
+        .then((next) => {
+          if (next) account.usage = next;
+        })
+        .catch(() => {});
     }
     if (lastBound) {
       params.onChunk({
@@ -432,15 +645,20 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
         cid: lastBound.cid,
         rid: lastBound.rid,
         rcid: lastBound.rcid,
-        accountId: params.accountId,
+        accountId: account.id,
       });
     }
     return { stopReason: params.signal.aborted ? "cancelled" : "end_turn" };
   }
 
   async deleteConversation(cid: string, accountId?: string): Promise<void> {
-    const client = await this.ensureClient(accountId);
-    await client.deleteConversation(cid);
+    const account = await this.resolveAccount(accountId);
+    await account.client.deleteConversation(cid);
+  }
+
+  async openDictation(accountId?: string): Promise<DictationSession> {
+    const account = await this.resolveAccount(accountId);
+    return new GeminiSpeech(account.client);
   }
 }
 
@@ -463,10 +681,13 @@ if (import.meta.main) {
       } catch {
         continue;
       }
-      const keepRunning = await runner.handleRequest(req);
-      if (!keepRunning) {
+      if (req.method === "shutdown") {
+        await runner.handleRequest(req);
         process.exit(0);
       }
+      // Dispatch asynchronously so turn/interrupt and dictation frames are
+      // never blocked behind an in-flight turn/start stream.
+      void runner.handleRequest(req);
     }
   }
 }

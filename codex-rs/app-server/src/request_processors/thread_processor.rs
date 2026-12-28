@@ -659,6 +659,10 @@ impl ThreadRequestProcessor {
         Arc::clone(&self.external_backend)
     }
 
+    pub(crate) fn state_db(&self) -> Option<&codex_state::StateRuntime> {
+        self.state_db.as_deref()
+    }
+
     pub(super) async fn ensure_external_backend_capability(
         &self,
         thread_id: ThreadId,

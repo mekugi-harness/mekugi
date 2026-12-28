@@ -168,4 +168,87 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
     expect(seenPrompts[1]).not.toContain("<preloaded_instructions>");
   });
 
+  test("dictation/open, send, and close stream transcript events and stop cleanly", async () => {
+    const events: ExternalRunnerEvent[] = [];
+    const sent: Array<{ audio: string[]; stop: boolean }> = [];
+    let closed = false;
+    let releaseDone!: () => void;
+    const waitDone = new Promise<void>((resolve) => {
+      releaseDone = resolve;
+    });
+
+    const transport: GeminiRunnerTransport = {
+      async streamTurn() {
+        return { stopReason: "end_turn" };
+      },
+      async deleteConversation() {},
+      async openDictation() {
+        return {
+          async open() {},
+          async send(audio, stop) {
+            sent.push({ audio, stop });
+            if (stop) releaseDone();
+          },
+          close() {
+            closed = true;
+          },
+          events: (async function* () {
+            yield { text: "hello" };
+            await waitDone;
+            return { text: "hello world", done: true };
+          })(),
+        };
+      },
+    };
+
+    const runner = new NativeGeminiRunner(transport, (ev) => events.push(ev));
+    await runner.handleRequest({
+      method: "dictation/open",
+      id: 20,
+      sessionId: "dict-1",
+    });
+    await runner.handleRequest({
+      method: "dictation/send",
+      id: 21,
+      sessionId: "dict-1",
+      audio: ["AAAA"],
+      stop: false,
+    });
+    await runner.handleRequest({
+      method: "dictation/send",
+      id: 22,
+      sessionId: "dict-1",
+      audio: [],
+      stop: true,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    await runner.handleRequest({
+      method: "dictation/close",
+      id: 23,
+      sessionId: "dict-1",
+    });
+
+    expect(sent).toEqual([
+      { audio: ["AAAA"], stop: false },
+      { audio: [], stop: true },
+    ]);
+    expect(closed).toBe(true);
+    expect(events).toContainEqual({
+      event: "dictation/event",
+      sessionId: "dict-1",
+      ready: true,
+    });
+    expect(events).toContainEqual({
+      event: "dictation/event",
+      sessionId: "dict-1",
+      text: "hello",
+    });
+    expect(events).toContainEqual({
+      event: "dictation/event",
+      sessionId: "dict-1",
+      text: "hello world",
+      done: true,
+    });
+  });
+
 });

@@ -178,6 +178,28 @@ pub(crate) enum ExternalRunnerRequest {
         #[serde(default, skip_serializing_if = "Option::is_none", rename = "accountId")]
         account_id: Option<String>,
     },
+    #[serde(rename = "dictation/open")]
+    DictationOpen {
+        id: u64,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "accountId")]
+        account_id: Option<String>,
+    },
+    #[serde(rename = "dictation/send")]
+    DictationSend {
+        id: u64,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        audio: Vec<String>,
+        stop: bool,
+    },
+    #[serde(rename = "dictation/close")]
+    DictationClose {
+        id: u64,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+    },
     #[serde(rename = "shutdown")]
     Shutdown { id: u64 },
 }
@@ -239,8 +261,29 @@ pub(crate) enum ExternalRunnerEvent {
     },
     #[serde(rename = "rpc/ok")]
     RpcOk { id: u64 },
+    #[serde(rename = "dictation/event")]
+    DictationEvent {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(default)]
+        ready: bool,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        done: bool,
+        #[serde(default)]
+        failure: Option<String>,
+    },
     #[serde(rename = "rpc/error")]
     RpcError { id: u64, error: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExternalDictationEvent {
+    pub(crate) ready: bool,
+    pub(crate) text: Option<String>,
+    pub(crate) done: bool,
+    pub(crate) failure: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -272,6 +315,7 @@ struct RunningRunner {
     stdin: Arc<Mutex<ChildStdin>>,
     pending_rpcs: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<ExternalRunnerEvent, String>>>>>,
     turn_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalRunnerEvent>>>>,
+    dictation_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>>,
 }
 
 impl RunningRunner {
@@ -299,9 +343,13 @@ impl RunningRunner {
         > = Arc::new(Mutex::new(HashMap::new()));
         let turn_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalRunnerEvent>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let dictation_streams: Arc<
+            Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>,
+        > = Arc::new(Mutex::new(HashMap::new()));
 
         let pending_reader = Arc::clone(&pending_rpcs);
         let streams_reader = Arc::clone(&turn_streams);
+        let dictation_reader = Arc::clone(&dictation_streams);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -338,6 +386,23 @@ impl RunningRunner {
                             let _ = tx.send(Ok(event));
                         }
                     }
+                    ExternalRunnerEvent::DictationEvent {
+                        session_id,
+                        ready,
+                        text,
+                        done,
+                        failure,
+                    } => {
+                        let streams = dictation_reader.lock().await;
+                        if let Some(tx) = streams.get(session_id) {
+                            let _ = tx.send(ExternalDictationEvent {
+                                ready: *ready,
+                                text: text.clone(),
+                                done: *done,
+                                failure: failure.clone(),
+                            });
+                        }
+                    }
                     ExternalRunnerEvent::RpcError { id, error } => {
                         if let Some(tx) = pending_reader.lock().await.remove(id) {
                             let _ = tx.send(Err(error.clone()));
@@ -350,6 +415,8 @@ impl RunningRunner {
             for (_, tx) in pending.drain() {
                 let _ = tx.send(Err("external runner process exited".to_string()));
             }
+            let mut dictations = dictation_reader.lock().await;
+            dictations.clear();
         });
 
         Ok(Self {
@@ -357,6 +424,7 @@ impl RunningRunner {
             stdin: Arc::new(Mutex::new(stdin)),
             pending_rpcs,
             turn_streams,
+            dictation_streams,
         })
     }
 
@@ -546,6 +614,94 @@ impl ExternalBackendManager {
                 "external runner closed before turn completed"
             )),
         }
+    }
+
+    pub(crate) async fn open_dictation(
+        &self,
+        session_id: String,
+        account_id: Option<String>,
+    ) -> anyhow::Result<mpsc::UnboundedReceiver<ExternalDictationEvent>> {
+        let runner = self.ensure_runner().await?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        runner
+            .dictation_streams
+            .lock()
+            .await
+            .insert(session_id.clone(), tx);
+
+        let id = self.next_request_id();
+        let (rpc_tx, rpc_rx) = oneshot::channel();
+        runner.pending_rpcs.lock().await.insert(id, rpc_tx);
+        if let Err(err) = runner
+            .send_request(&ExternalRunnerRequest::DictationOpen {
+                id,
+                session_id: session_id.clone(),
+                account_id,
+            })
+            .await
+        {
+            runner.pending_rpcs.lock().await.remove(&id);
+            runner.dictation_streams.lock().await.remove(&session_id);
+            return Err(err);
+        }
+        match rpc_rx.await {
+            Ok(Ok(_)) => Ok(rx),
+            Ok(Err(err)) => {
+                runner.dictation_streams.lock().await.remove(&session_id);
+                Err(anyhow::anyhow!("{err}"))
+            }
+            Err(_) => {
+                runner.dictation_streams.lock().await.remove(&session_id);
+                Err(anyhow::anyhow!(
+                    "external runner closed during dictation open"
+                ))
+            }
+        }
+    }
+
+    pub(crate) async fn send_dictation(
+        &self,
+        session_id: String,
+        audio: Vec<String>,
+        stop: bool,
+    ) -> anyhow::Result<()> {
+        let runner = self.ensure_runner().await?;
+        let id = self.next_request_id();
+        let (rpc_tx, rpc_rx) = oneshot::channel();
+        runner.pending_rpcs.lock().await.insert(id, rpc_tx);
+        if let Err(err) = runner
+            .send_request(&ExternalRunnerRequest::DictationSend {
+                id,
+                session_id,
+                audio,
+                stop,
+            })
+            .await
+        {
+            runner.pending_rpcs.lock().await.remove(&id);
+            return Err(err);
+        }
+        match rpc_rx.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(err)) => Err(anyhow::anyhow!("{err}")),
+            Err(_) => Err(anyhow::anyhow!(
+                "external runner closed during dictation send"
+            )),
+        }
+    }
+
+    pub(crate) async fn close_dictation(&self, session_id: &str) {
+        let Ok(runner) = self.ensure_runner().await else {
+            return;
+        };
+        runner.dictation_streams.lock().await.remove(session_id);
+        let id = self.next_request_id();
+        let _ = runner
+            .send_request(&ExternalRunnerRequest::DictationClose {
+                id,
+                session_id: session_id.to_string(),
+            })
+            .await;
     }
 
     pub(crate) async fn interrupt_turn(

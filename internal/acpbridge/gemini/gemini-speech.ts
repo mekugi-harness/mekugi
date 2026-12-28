@@ -60,6 +60,8 @@ export class GeminiSpeech {
   private offset = 0;
   private session = "";
   private complete = false;
+  private stopping = false;
+  private reopening: Promise<void> | null = null;
   readonly events = this.listen();
 
   constructor(client: GeminiWebClient) {
@@ -71,6 +73,9 @@ export class GeminiSpeech {
   }
 
   async open() {
+    this.aid = 0;
+    this.offset = 0;
+    this.session = "";
     const response = await this.channel.request(
       this.query(this.rid++) + "&CVER=22&X-HTTP-Session-Id=gsessionid",
       this.controller.signal, "count=0",
@@ -79,10 +84,28 @@ export class GeminiSpeech {
     const sid = (await response.text()).match(/\["c","([^"]+)"/)?.[1];
     if (!response.ok || !gsid || !sid) throw new Error("Gemini speech rejected connection.");
     this.session = "&gsessionid=" + encodeURIComponent(gsid) + "&SID=" + encodeURIComponent(sid);
-    await this.post([setup(this.channel.language)]);
+    await this.post([setup(this.channel.language)], true);
   }
 
-  private async post(messages: number[][]) {
+  private async reopen() {
+    if (this.reopening) return this.reopening;
+    const prevSession = this.session;
+    this.reopening = (async () => {
+      if (prevSession) {
+        void this.channel
+          .request(`VER=8&RID=${this.rid++}&AID=${this.aid}&zx=${channelZX()}&t=1${prevSession}&TYPE=terminate`, AbortSignal.timeout(2000), "")
+          .then((response) => response.body?.cancel())
+          .catch(() => {});
+      }
+      await this.open();
+    })().finally(() => {
+      this.reopening = null;
+    });
+    return this.reopening;
+  }
+
+  private async post(messages: number[][], bypassReopen = false) {
+    if (!bypassReopen && this.reopening) await this.reopening;
     const body = new URLSearchParams({ count: String(messages.length), ofs: String(this.offset) });
     for (const [index, message] of messages.entries()) {
       body.set("req" + index + "___data__", Buffer.from(message).toString("base64"));
@@ -93,10 +116,20 @@ export class GeminiSpeech {
     if (!response.ok) throw new Error("Gemini speech rejected audio.");
   }
 
-  send(audio: string[], stop: boolean) {
+  async send(audio: string[], stop: boolean) {
+    if (stop) this.stopping = true;
     const frames = audio.map((data) => pbBytesField(293101, pbBytesField(1, Buffer.from(data, "base64"))));
     if (stop) frames.push(pbVarintField(3, 1));
-    return this.post(frames);
+    try {
+      await this.post(frames);
+    } catch (err) {
+      if (!stop && this.reopening) {
+        await this.reopening;
+        await this.post(frames);
+        return;
+      }
+      throw err;
+    }
   }
 
   close() {
@@ -110,9 +143,11 @@ export class GeminiSpeech {
   private async *listen() {
     let committed = "";
     for (;;) {
+      if (this.reopening) await this.reopening;
       const response = await this.channel.request(
         this.query("rpc") + "&CI=0&TYPE=xmlhttp", this.controller.signal,
       );
+      let restarted = false;
       for await (const { seq, payload } of packets(response)) {
         this.aid = seq;
         if (payload === "noop") continue;
@@ -136,10 +171,17 @@ export class GeminiSpeech {
           }
         }
         if (status === 1) {
+          if (!this.stopping && !this.controller.signal.aborted) {
+            if (committed && !/s$/.test(committed)) committed += " ";
+            await this.reopen();
+            restarted = true;
+            break;
+          }
           this.complete = true;
-          return { text: committed, done: true };
+          return { text: committed.trimEnd(), done: true };
         }
       }
+      if (restarted) continue;
     }
   }
 }

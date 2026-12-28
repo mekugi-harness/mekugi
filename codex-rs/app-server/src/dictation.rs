@@ -22,6 +22,7 @@ use super::{ResourceState, check_protocol_header, error_response};
 use crate::request_processors::ThreadRequestProcessor;
 
 const FAILURE: &str = "ChatGPT dictation failed. Check your connection and account access.";
+const GEMINI_FAILURE: &str = "Gemini dictation failed. Check your Gemini cookies and try again.";
 const SIGN_IN: &str = "Dictation requires a ChatGPT sign-in and the OpenAI profile.";
 const INVALID: &str = "Invalid dictation request.";
 const MAX_AUDIO: usize = 16000 * 2 * 210;
@@ -30,8 +31,17 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Target {
-    Thread { thread: String },
-    Draft { profile: Option<String> },
+    Thread {
+        thread: String,
+    },
+    Gemini {
+        provider: String,
+        #[serde(default, rename = "accountId")]
+        account_id: Option<String>,
+    },
+    Draft {
+        profile: Option<String>,
+    },
 }
 
 // Nest the target so older servers reject prewarming instead of starting.
@@ -106,6 +116,7 @@ async fn open(processor: &ThreadRequestProcessor, target: Target) -> Result<WebS
             }
             Arc::new(config)
         }
+        Target::Gemini { .. } => return Err(GEMINI_FAILURE),
         Target::Draft { profile: None } => Arc::new(
             processor
                 .config_manager
@@ -298,6 +309,129 @@ impl Admission {
     }
 }
 
+async fn resolve_gemini_target(
+    processor: &ThreadRequestProcessor,
+    target: &Target,
+) -> Option<Option<String>> {
+    match target {
+        Target::Gemini {
+            provider,
+            account_id,
+        } if provider == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID => {
+            Some(account_id.clone())
+        }
+        Target::Thread { thread } => {
+            let id = ThreadId::from_string(thread).ok()?;
+            let db = processor.state_db()?;
+            let ext = db.get_thread_external_backend(id).await.ok().flatten()?;
+            (ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID)
+                .then_some(ext.account_id)
+        }
+        _ => None,
+    }
+}
+
+#[tracing::instrument(skip_all)]
+async fn gemini_session(
+    socket: &mut WebSocket,
+    processor: &ThreadRequestProcessor,
+    prewarm: bool,
+    account_id: Option<String>,
+) -> Result<()> {
+    if prewarm {
+        let Ok(Some(Ok(Message::Text(data)))) =
+            timeout(Duration::from_secs(15), socket.recv()).await
+        else {
+            return Ok(());
+        };
+        if serde_json::from_str::<Value>(&data).map_err(|_| INVALID)? != json!({"start": true}) {
+            return Err(INVALID);
+        }
+    }
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let backend = processor.external_backend();
+    let mut events = timeout(
+        Duration::from_secs(15),
+        backend.open_dictation(session_id.clone(), account_id),
+    )
+    .await
+    .map_err(|_| GEMINI_FAILURE)?
+    .map_err(|_| GEMINI_FAILURE)?;
+
+    let result = gemini_session_loop(socket, &backend, &session_id, &mut events).await;
+    backend.close_dictation(&session_id).await;
+    result
+}
+
+async fn gemini_session_loop(
+    socket: &mut WebSocket,
+    backend: &crate::external_backend::ExternalBackendManager,
+    session_id: &str,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<
+        crate::external_backend::ExternalDictationEvent,
+    >,
+) -> Result<()> {
+    let mut ready = false;
+    let mut closing = false;
+    let mut total = 0;
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline) => return Err("Dictation timed out."),
+            incoming = socket.recv() => {
+                let Some(Ok(message)) = incoming else { return Ok(()) };
+                match message {
+                    Message::Text(data) if ready && !closing => {
+                        let frame: Frame = serde_json::from_str(&data).map_err(|_| INVALID)?;
+                        match (frame.stop, frame.audio) {
+                            (true, None) => {
+                                backend
+                                    .send_dictation(session_id.to_string(), Vec::new(), true)
+                                    .await
+                                    .map_err(|_| GEMINI_FAILURE)?;
+                                closing = true;
+                                deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+                            }
+                            (false, Some(audio)) => {
+                                total = audio_bytes(&audio, total)?;
+                                backend
+                                    .send_dictation(session_id.to_string(), vec![audio], false)
+                                    .await
+                                    .map_err(|_| GEMINI_FAILURE)?;
+                            }
+                            _ => return Err(INVALID),
+                        }
+                    }
+                    Message::Close(_) => return Ok(()),
+                    Message::Ping(_) | Message::Pong(_) => {}
+                    _ => return Err(INVALID),
+                }
+            }
+            incoming = events.recv() => {
+                let Some(event) = incoming else { return Err(GEMINI_FAILURE) };
+                if event.failure.is_some() {
+                    return Err(GEMINI_FAILURE);
+                }
+                if event.ready && !ready {
+                    ready = true;
+                    deadline = tokio::time::Instant::now() + Duration::from_secs(225);
+                    emit(socket, json!({"ready": true})).await?;
+                }
+                if event.done {
+                    return emit(
+                        socket,
+                        json!({"done": true, "text": event.text.unwrap_or_default()}),
+                    )
+                    .await;
+                }
+                if let Some(text) = event.text {
+                    emit(socket, json!({"text": text})).await?;
+                }
+            }
+        }
+    }
+}
+
 #[tracing::instrument(skip_all)]
 async fn session(socket: &mut WebSocket, processor: &ThreadRequestProcessor) -> Result<()> {
     let Ok(Some(Ok(Message::Text(data)))) = timeout(Duration::from_secs(10), socket.recv()).await
@@ -305,6 +439,13 @@ async fn session(socket: &mut WebSocket, processor: &ThreadRequestProcessor) -> 
         return Err(INVALID);
     };
     let admission: Admission = serde_json::from_str(&data).map_err(|_| INVALID)?;
+    let (is_prewarm, target_ref) = match &admission {
+        Admission::Prewarm { prewarm } => (true, prewarm),
+        Admission::Immediate(target) => (false, target),
+    };
+    if let Some(account_id) = resolve_gemini_target(processor, target_ref).await {
+        return gemini_session(socket, processor, is_prewarm, account_id).await;
+    }
     let Some(mut server) = timeout(
         Duration::from_secs(15),
         admission.connect(socket, |target| open(processor, target)),
