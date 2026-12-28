@@ -608,6 +608,12 @@ export class ThreadControl {
     const threadId = this.#id;
     if (this.#hookReview || !threadId || threadId !== this.#main || machine?.connection !== "open")
       return;
+    const listed = machine.sessions?.find((s) => s.id === threadId);
+    if (listed?.modelProvider === "gemini-web" || streams.current.session?.model === "gemini-web") {
+      this.#hookReviewPending = false;
+      this.hookReviewError = undefined;
+      return;
+    }
     this.#hookReviewPending = attached;
     if (!attached) return;
     this.#hookReview = new AbortController();

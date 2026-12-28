@@ -41,9 +41,22 @@
   // Thread-scoped catalogs need a loaded thread. Wait for this connection's
   // resume; a concurrent request can run before it and fail with "thread not found".
   const catalogAttached = $derived(stream.attached);
+  const isNativeGeminiWeb = $derived(
+    !acpStream &&
+      (stream.machine?.sessions?.find((s) => s.id === catalogThread)?.modelProvider ===
+        "gemini-web" ||
+        stream.session?.model === "gemini-web"),
+  );
 
   $effect(() => {
     if (acpStream) return;
+    if (isNativeGeminiWeb) {
+      threadModels = [];
+      modelsLoaded = true;
+      profiles = [];
+      profileError = undefined;
+      return;
+    }
     const target = stream.machine;
     const threadId = catalogThread;
     if (!target || target.connection !== "open" || !threadId || !catalogAttached) return;
@@ -96,7 +109,7 @@
   const profileLabel = $derived(profiles.find((p) => p.id === currentProfile)?.label);
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
-    profiles.length > 0 || currentApprovalPolicy != null || guard != null,
+    !isNativeGeminiWeb && (profiles.length > 0 || currentApprovalPolicy != null || guard != null),
   );
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   $effect(() => onmodels?.(threadModels, modelsLoaded));
