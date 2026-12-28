@@ -168,9 +168,39 @@ export function referenceContext(text: string): Env {
   return context;
 }
 
+const maxRenderCacheEntries = 512;
+const maxCachedInputChars = 65_536;
+const blockCache = new Map<string, string>();
+const inlineCache = new Map<string, string>();
+const toolLabelCache = new Map<string, string>();
+
+function cachedRender(cache: Map<string, string>, key: string, render: () => string): string {
+  if (key.length > maxCachedInputChars) return render();
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const value = render();
+  cache.set(key, value);
+  if (cache.size > maxRenderCacheEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  return value;
+}
+
 export const block = (text: string, context?: Env, breaks = false) =>
-  (breaks ? mdBreaks : md).render(text, context);
-export const inline = (text: string, context?: Env) => md.renderInline(text, context);
+  context
+    ? (breaks ? mdBreaks : md).render(text, context)
+    : cachedRender(blockCache, (breaks ? "1:" : "0:") + text, () =>
+        (breaks ? mdBreaks : md).render(text),
+      );
+export const inline = (text: string, context?: Env) =>
+  context
+    ? md.renderInline(text, context)
+    : cachedRender(inlineCache, text, () => md.renderInline(text));
 export const literal = (text: string) => md.utils.escapeHtml(text);
 
 const plainBlockTokens = new Set(["paragraph_open", "inline", "paragraph_close", "code_block"]);
@@ -215,26 +245,31 @@ export function hasBlockMarkdown(text: string, context?: Env): boolean {
 // Classified labels already quote operands as Markdown code spans. Keep their
 // boundaries rather than splitting punctuation inside commands or search patterns.
 export function toolLabel(text: string, verb: string): string {
-  // The label sits inside its row's own control, so operands are not links.
-  const tokens = md.parseInline(text, { plainOperands: true });
-  for (const token of tokens) {
-    const children = token.children ?? [];
-    let operand = 0;
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      if (child.type === "code_inline") {
-        child.attrSet("class", verb === "Search" && operand === 0 ? "text-accent" : "tool-operand");
-        operand++;
-      } else if (
-        child.type === "text" &&
-        child.content === ", " &&
-        children[i - 1]?.type === "code_inline" &&
-        children[i + 1]?.type === "code_inline"
-      )
-        child.content = " ";
+  return cachedRender(toolLabelCache, verb + "\0" + text, () => {
+    // The label sits inside its row's own control, so operands are not links.
+    const tokens = md.parseInline(text, { plainOperands: true });
+    for (const token of tokens) {
+      const children = token.children ?? [];
+      let operand = 0;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.type === "code_inline") {
+          child.attrSet(
+            "class",
+            verb === "Search" && operand === 0 ? "text-accent" : "tool-operand",
+          );
+          operand++;
+        } else if (
+          child.type === "text" &&
+          child.content === ", " &&
+          children[i - 1]?.type === "code_inline" &&
+          children[i + 1]?.type === "code_inline"
+        )
+          child.content = " ";
+      }
     }
-  }
-  return md.renderer.render(tokens, md.options, {});
+    return md.renderer.render(tokens, md.options, {});
+  });
 }
 
 // Only published byte spans are markers. Identical unbound text stays ordinary.
