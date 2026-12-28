@@ -3010,7 +3010,8 @@ pub struct ThreadChangeCatalogState {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadChangeFileDiff {
-    /// Present only on catalog reads; no snapshot content was read to produce this row.
+    /// Catalog endpoints, or Git-comparable endpoints on complete single-file
+    /// receipt rows. Compare identities only within the same read mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub catalog_state: Option<ThreadChangeCatalogState>,

@@ -630,13 +630,19 @@ fn read_capture_page(
                         internal_error(format!("could not read captured edits: {error}"))
                     })?
                     .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
-                (
-                    wire_file(ComposedFileDiff {
-                        stats,
-                        unified_diff: String::new(),
-                    }),
-                    None,
-                )
+                let mut file = wire_file(ComposedFileDiff {
+                    stats,
+                    unified_diff: String::new(),
+                });
+                if let [entry] = files.as_slice()
+                    && file.coverage_notes.is_empty()
+                    && record.incomplete.is_none()
+                {
+                    file.catalog_state = entry
+                        .receipt_identities()
+                        .map(|(before, after)| ThreadChangeCatalogState { before, after });
+                }
+                (file, None)
             }
             CapturePageMode::Patches => {
                 let (diff, next) = captured_diff_range_by(

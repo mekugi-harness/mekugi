@@ -363,6 +363,28 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
     let receipts = read(serde_json::json!({"receiptItemIds": ["remove"]}));
     assert_eq!(receipts.files.len(), 1);
     assert!(receipts.changes[0].incomplete);
+    assert!(receipts.files[0].catalog_state.is_none());
+
+    let git = |executable| {
+        store
+            .stage_blob(&b"run"[..], EntryKind::GitRegular { executable })
+            .unwrap()
+    };
+    store
+        .record_evidence(
+            ChangeMetadata {
+                source_kind: ChangeSourceKind::GitShell,
+                ..metadata("shell")
+            },
+            vec![file("tool", git(false), git(true))],
+            None,
+            None,
+        )
+        .unwrap();
+    let observed = read(serde_json::json!({"receiptItemIds": ["chmod", "shell"]}));
+    let state = observed.files[0].catalog_state.as_ref().unwrap();
+    assert_ne!(state.before, state.after);
+    assert_eq!(Some(state), observed.files[1].catalog_state.as_ref());
     let detail = read(serde_json::json!({"itemId": "remove", "paths": [root.join("build/a")]}));
     assert_eq!(detail.files.len(), 1);
     assert!(detail.files[0].unified_diff.contains("-removed"));

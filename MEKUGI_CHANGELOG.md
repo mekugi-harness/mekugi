@@ -552,7 +552,9 @@ git diff rust-v0.173.0 HEAD
   counts. Composed and per-capture reads can filter absolute paths, including move
   sources, to load a selected patch independently of other captured files.
   `receiptItemIds` returns per-capture file metadata and counts without patch
-  text for the requested command items in the selected thread. External and
+  text for the requested items in the selected thread. Complete file
+  receipts can also carry Git-comparable endpoints in the optional
+  `catalogState` field. Older clients may ignore them. External and
   ephemeral files are available with the corresponding scope flags.
   Composed and caller-filtered pages keep their totals and continue at the
   next file when a reply would exceed the connector limit; the first composed

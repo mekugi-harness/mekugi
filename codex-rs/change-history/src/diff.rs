@@ -185,6 +185,22 @@ impl FileEvidence {
     pub fn is_reviewable(&self) -> bool {
         !self.is_binary() || self.before.entry_kind().is_some() || self.after.entry_kind().is_some()
     }
+
+    /// Receipt comparisons use only the mode bits observable in a Git tree.
+    /// Missing is a known endpoint; unknown and non-Git entries are not.
+    pub fn receipt_identities(&self) -> Option<(Option<String>, Option<String>)> {
+        let endpoint = |state: &FileState| {
+            if matches!(state, FileState::Missing) {
+                return Some(None);
+            }
+            Some(Some(format!(
+                "{}:{}",
+                git_file_mode(state)?,
+                state.content_hash()?
+            )))
+        };
+        Some((endpoint(&self.before)?, endpoint(&self.after)?))
+    }
 }
 
 impl FileState {
