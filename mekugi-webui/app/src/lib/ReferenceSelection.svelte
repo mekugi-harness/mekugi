@@ -18,10 +18,27 @@
   let ownsSelection = $state(false);
   let selecting = false;
   let button = $state<HTMLButtonElement>();
+  let measureFrame: number | undefined;
+
+  function cancelMeasure() {
+    if (measureFrame !== undefined) {
+      cancelAnimationFrame(measureFrame);
+      measureFrame = undefined;
+    }
+  }
 
   function clear() {
+    cancelMeasure();
     ownsSelection = false;
     selected = undefined;
+  }
+
+  function scheduleMeasure() {
+    if (measureFrame !== undefined) return;
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = undefined;
+      measure();
+    });
   }
 
   function measure() {
@@ -68,15 +85,22 @@
     };
   }
 
-  $effect(measure);
+  $effect(() => {
+    if (!root) clear();
+    return cancelMeasure;
+  });
+
+  $effect(() => {
+    if (button && selected) scheduleMeasure();
+  });
 
   $effect(() => {
     if (!root || !ownsSelection) return;
     const listeners = new AbortController();
     const { signal } = listeners;
-    document.addEventListener("scroll", measure, { capture: true, passive: true, signal });
-    window.addEventListener("resize", measure, { signal });
-    const observer = new ResizeObserver(measure);
+    document.addEventListener("scroll", scheduleMeasure, { capture: true, passive: true, signal });
+    window.addEventListener("resize", scheduleMeasure, { signal });
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(root);
     return () => {
       listeners.abort();
@@ -94,7 +118,7 @@
 </script>
 
 <svelte:document
-  onselectionchange={measure}
+  onselectionchange={scheduleMeasure}
   onpointerdown={(event) => {
     if (event.button === 0 && !button?.contains(event.target as Node)) {
       selecting = true;
@@ -103,11 +127,11 @@
   }}
   onpointerup={() => {
     selecting = false;
-    measure();
+    scheduleMeasure();
   }}
   onpointercancel={() => {
     selecting = false;
-    measure();
+    scheduleMeasure();
   }}
 />
 

@@ -330,7 +330,6 @@
   const rowSeqNodes = new Map<number, HTMLElement>();
   const activityNodes = new Map<string, HTMLElement>();
   let scrollMeasureFrame: number | undefined;
-  let scrollMeasureDirty = false;
 
   function trackRow(node: HTMLElement) {
     const id = node.dataset.entryId;
@@ -582,7 +581,6 @@
   }
 
   function cancelScrollMeasure() {
-    scrollMeasureDirty = false;
     if (scrollMeasureFrame !== undefined) {
       cancelAnimationFrame(scrollMeasureFrame);
       scrollMeasureFrame = undefined;
@@ -602,31 +600,26 @@
       cancelScrollMeasure();
       source.scroll = { top: viewport.scrollTop, pinned: true };
       if (landmarks.length) activeLandmarkIndex = landmarks.length - 1;
-    } else if (scrollMeasureFrame === undefined) {
-      if (!jumping) syncActiveLandmark(viewport);
-      source.scroll = readingPosition(viewport);
-      scrollMeasureDirty = false;
-      scrollMeasureFrame = requestAnimationFrame(() => {
-        scrollMeasureFrame = undefined;
-        if (!scrollMeasureDirty) return;
-        scrollMeasureDirty = false;
-        if (
-          !pinned &&
-          mountedScroller === viewport &&
-          mountedSource === source &&
-          !viewport.closest("[inert]")
-        ) {
-          source.scroll = readingPosition(viewport);
-          if (!jumping) syncActiveLandmark(viewport);
-        }
-      });
     } else {
-      scrollMeasureDirty = true;
       source.scroll = {
         top: viewport.scrollTop,
         pinned: false,
         anchor: source.scroll?.anchor,
       };
+      if (scrollMeasureFrame === undefined) {
+        scrollMeasureFrame = requestAnimationFrame(() => {
+          scrollMeasureFrame = undefined;
+          if (
+            !pinned &&
+            mountedScroller === viewport &&
+            mountedSource === source &&
+            !viewport.closest("[inert]")
+          ) {
+            source.scroll = readingPosition(viewport);
+            if (!jumping) syncActiveLandmark(viewport);
+          }
+        });
+      }
     }
     void maybeEarlier(viewport);
   }
