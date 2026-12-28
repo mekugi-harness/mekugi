@@ -2,18 +2,12 @@ use super::unified_exec::ExecCommandHandlerOptions;
 use codex_tools::ToolSpec;
 pub(crate) use codex_tools::code_mode_mcp_contract::EXEC_DESCRIPTION;
 use codex_tools::code_mode_mcp_contract::ExecCommandSpecOptions;
-pub(crate) use codex_tools::code_mode_mcp_contract::create_request_permissions_tool;
 pub(crate) use codex_tools::code_mode_mcp_contract::create_wait_command_tool;
-pub(crate) use codex_tools::code_mode_mcp_contract::request_permissions_tool_description;
 
 #[cfg(test)]
 use codex_tools::JsonSchema;
 #[cfg(test)]
-use codex_tools::ResponsesApiTool;
-#[cfg(test)]
 use codex_tools::code_mode_mcp_contract::create_approval_parameters;
-#[cfg(test)]
-use codex_tools::code_mode_mcp_contract::permission_profile_schema;
 #[cfg(test)]
 use codex_tools::code_mode_mcp_contract::windows_shell_guidance;
 #[cfg(test)]

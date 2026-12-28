@@ -235,7 +235,6 @@ async fn cloud_preference_preserves_aliases_reads_and_executor_fallback() -> Tes
                         attachment_store: Arc::new(InlineAttachmentStore),
                         ephemeral: false,
                         environments: vec![ToolEnvironment::new(
-                            "local".to_string(),
                             PathUri::parse("file:///skills")?,
                             &access,
                         )],

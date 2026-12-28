@@ -105,13 +105,10 @@ async fn test_step(
         server_instructions: None,
         server_supports_sandbox_state_meta_capability: supports_sandbox_state_meta,
     });
-    let clients = Arc::new(McpBindingClients::new(
-        HashMap::from([(
-            McpServerKey::unscoped(SERVER_NAME),
-            Arc::clone(&managed_client),
-        )]),
-        Vec::new(),
-    ));
+    let clients = Arc::new(McpBindingClients::new(HashMap::from([(
+        McpServerKey::unscoped(SERVER_NAME),
+        Arc::clone(&managed_client),
+    )])));
     let connections = Arc::new(McpConnectionSet::empty(/*prefix_mcp_tool_names*/ true));
     let mut config = crate::mcp::tests::test_mcp_config(std::env::temp_dir());
     let mut catalog = config.mcp_server_catalog.to_builder();

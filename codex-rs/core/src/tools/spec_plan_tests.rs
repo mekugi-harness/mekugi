@@ -28,7 +28,6 @@ use codex_tools::ToolSpec;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use crate::WaitForEnvironmentToolConfig;
 use crate::environment_selection::EnvironmentAttachment;
 use crate::environment_selection::TurnEnvironmentState;
 use crate::responses_metadata::TurnToolFunctionInfo;
@@ -36,7 +35,6 @@ use crate::responses_metadata::TurnToolNamespacesInfo;
 use crate::responses_metadata::TurnToolSource;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
-use crate::session::tests::mcp_config_for_test;
 use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::McpHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
@@ -52,7 +50,6 @@ const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 struct ToolPlanInputs {
     tool_runtimes: Vec<RegisteredTool>,
     extension_tool_executors: Vec<Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>>,
-    wait_for_environment_tool_config: Option<Arc<WaitForEnvironmentToolConfig>>,
     dynamic_tools: Vec<DynamicToolSpec>,
 }
 
@@ -283,15 +280,7 @@ fn plan_with_model(
     model_info: &ModelInfo,
     inputs: ToolPlanInputs,
 ) -> ToolRouter {
-    let mcp = codex_mcp::McpBinding::empty(mcp_config_for_test(&turn.config));
-    let mut registry = build_core_tool_registry(
-        turn,
-        model_info,
-        &turn.initial_environments,
-        &mcp,
-        /*tool_suggest_candidates*/ None,
-        inputs.wait_for_environment_tool_config.as_ref(),
-    );
+    let mut registry = build_core_tool_registry(turn, model_info, &turn.initial_environments);
     let hosted_specs = append_source_tools(
         turn,
         model_info,
@@ -552,7 +541,7 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
             allowed_tools: allowed.clone(),
             ..Default::default()
         }));
-        registry.add(crate::tools::handlers::RequestPermissionsHandler);
+        registry.add(crate::tools::handlers::WaitCommandHandler);
         let hosted = append_source_tools(
             &turn,
             turn.model_info(),
@@ -627,7 +616,6 @@ async fn reviewer_tool_policy_exclude_optional_core_tools() {
         &step_context.environments,
         &step_context.mcp,
         &turn.extension_data,
-        /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
     .expect("build internal Guardian tool router");
@@ -691,7 +679,6 @@ async fn reviewer_tool_policy_respect_managed_shell_restrictions() {
             &step_context.environments,
             &step_context.mcp,
             &turn.extension_data,
-            /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         )
         .expect("build internal Guardian tool router");
@@ -735,7 +722,6 @@ async fn reviewer_tool_policy_preserve_code_mode() {
         &step_context.environments,
         &step_context.mcp,
         &turn.extension_data,
-        /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
     .expect("build internal Guardian tool router");
@@ -813,7 +799,6 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
             &step_context.environments,
             &step_context.mcp,
             &turn.extension_data,
-            /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         )
         .expect("build internal Guardian tool router");
@@ -1153,21 +1138,11 @@ async fn environment_tools_follow_the_step_context() {
     let environments = turn.initial_environments.clone();
     turn.initial_environments.environments.clear();
     let turn = Arc::new(turn);
-    let mcp = Arc::new(codex_mcp::McpBinding::empty(mcp_config_for_test(
-        &turn.config,
-    )));
 
     let plan = ToolPlanProbe::from_router(ToolRouter::from_registry(
         turn.as_ref(),
         turn.model_info(),
-        build_core_tool_registry(
-            turn.as_ref(),
-            turn.model_info(),
-            &environments,
-            mcp.as_ref(),
-            /*tool_suggest_candidates*/ None,
-            /*wait_for_environment_tool_config*/ None,
-        ),
+        build_core_tool_registry(turn.as_ref(), turn.model_info(), &environments),
         super::hosted_model_tool_specs(turn.as_ref(), turn.model_info(), &[]),
         &Default::default(),
     ));
@@ -1629,9 +1604,6 @@ async fn strict_namespace_ownership_requires_tool_namespace_inventory_opt_in() {
             step_context.turn.as_ref(),
             step_context.turn.model_info(),
             &step_context.environments,
-            step_context.mcp.as_ref(),
-            /*tool_suggest_candidates*/ None,
-            /*wait_for_environment_tool_config*/ None,
         );
         let runtimes = [
             ("first", "lookup", ToolExposure::Direct),
@@ -1888,9 +1860,6 @@ async fn strict_tool_collisions_reject_external_and_synthetic_duplicates() {
             step_context.turn.as_ref(),
             step_context.turn.model_info(),
             &step_context.environments,
-            step_context.mcp.as_ref(),
-            /*tool_suggest_candidates*/ None,
-            inputs.wait_for_environment_tool_config.as_ref(),
         );
         let hosted_specs = append_source_tools(
             step_context.turn.as_ref(),
@@ -2157,9 +2126,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         first_step_context.turn.as_ref(),
         first_step_context.turn.model_info(),
         &first_step_context.environments,
-        first_step_context.mcp.as_ref(),
-        /*tool_suggest_candidates*/ None,
-        /*wait_for_environment_tool_config*/ None,
     );
     let first_tool = mcp_runtime("first", "mcp__first", "lookup", ToolExposure::Deferred);
     first_registry.register_external_with_exposure(first_tool.runtime, first_tool.exposure);
@@ -2191,9 +2157,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         second_step_context.turn.as_ref(),
         second_step_context.turn.model_info(),
         &second_step_context.environments,
-        second_step_context.mcp.as_ref(),
-        /*tool_suggest_candidates*/ None,
-        /*wait_for_environment_tool_config*/ None,
     );
     let second_tool = mcp_runtime("second", "mcp__second", "lookup", ToolExposure::Deferred);
     second_registry.register_external_with_exposure(second_tool.runtime, second_tool.exposure);
@@ -2251,9 +2214,6 @@ async fn tool_search_cache_rebuilds_when_deferred_world_state_changes() {
             step_context.turn.as_ref(),
             step_context.turn.model_info(),
             &step_context.environments,
-            step_context.mcp.as_ref(),
-            /*tool_suggest_candidates*/ None,
-            /*wait_for_environment_tool_config*/ None,
         );
         let tool = mcp_runtime(
             "calendar",

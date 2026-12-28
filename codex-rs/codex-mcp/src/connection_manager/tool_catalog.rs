@@ -491,21 +491,11 @@ impl McpConnectionSet {
                 call,
             );
         }
-        let deferred_servers = self
-            .servers
-            .iter()
-            .filter(|(_, view)| {
-                view.connection.startup_is_dormant()
-                    && !view.connection.client.cancel_token.is_cancelled()
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
         let clients = Arc::new(McpBindingClients::new(
             clients
                 .into_iter()
                 .map(|(key, (client, _))| (key, client))
                 .collect(),
-            deferred_servers,
         ));
         McpBinding::new(
             Arc::clone(self),

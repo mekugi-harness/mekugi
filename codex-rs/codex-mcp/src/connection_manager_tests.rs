@@ -2219,11 +2219,6 @@ async fn resource_template_listings_skip_only_hosted_apps() -> anyhow::Result<()
                 .resource_templates,
             expected
         );
-        let all = binding.list_all_resource_templates(|_| true).await;
-        assert_eq!(
-            all.by_server.get(&McpServerKey::unscoped(name)),
-            (!expected.is_empty()).then_some(&expected)
-        );
     }
     Ok(())
 }
@@ -2593,15 +2588,6 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
         .await
         .is_err(),
         "resources must wait for an omitted server instead of failing immediately"
-    );
-    assert!(
-        tokio::time::timeout(
-            Duration::from_millis(1),
-            binding.list_all_resources(|server| server.name() == "pending-one"),
-        )
-        .await
-        .is_ok(),
-        "resource discovery must not wait for an omitted optional server"
     );
 
     for server_name in ["pending-one", "pending-selected"] {
@@ -4693,14 +4679,6 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         .await
         .expect("refresh must use the reconciled timeout");
     assert_eq!(failed.tools(), old_step.tools());
-    assert_eq!(
-        failed.list_all_resources(|_| true).await.by_server,
-        HashMap::from([(McpServerKey::unscoped("docs"), vec![])])
-    );
-    assert_eq!(
-        failed.list_all_resource_templates(|_| true).await.by_server,
-        HashMap::from([(McpServerKey::unscoped("docs"), vec![])])
-    );
     let retry_started = tokio::time::Instant::now();
     let retry = capture_binding(&reconciled).await;
     assert_eq!(retry.tools(), old_step.tools());

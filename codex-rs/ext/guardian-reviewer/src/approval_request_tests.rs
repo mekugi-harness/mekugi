@@ -15,26 +15,10 @@ fn guardian_request_turn_id_prefers_network_access_owner_turn() {
         port: 443,
         trigger: None,
     };
-    let write_stdin = GuardianApprovalRequest::WriteStdin {
-        id: "call".to_string(),
-        approval_id: "input-approval".to_string(),
-        environment_id: "local".to_string(),
-        process_id: 1,
-        original_command: "echo ready".to_string(),
-        input: "line\n".to_string(),
-        cwd: PathUri::parse("file:///tmp").expect("valid cwd"),
-        tty: false,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        additional_permissions: None,
-    };
 
     assert_eq!(
         guardian_request_turn_id(&network_access, "fallback-turn"),
         "owner-turn"
-    );
-    assert_eq!(
-        guardian_request_turn_id(&write_stdin, "fallback-turn"),
-        "fallback-turn"
     );
 }
 

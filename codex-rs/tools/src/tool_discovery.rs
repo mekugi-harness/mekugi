@@ -4,8 +4,6 @@ use serde::Serialize;
 const TUI_CLIENT_NAME: &str = "codex-tui";
 pub const TOOL_SEARCH_TOOL_NAME: &str = "tool_search";
 pub const TOOL_SEARCH_DEFAULT_LIMIT: usize = 8;
-pub const LIST_AVAILABLE_PLUGINS_TO_INSTALL_TOOL_NAME: &str = "list_available_plugins_to_install";
-pub const REQUEST_PLUGIN_INSTALL_TOOL_NAME: &str = "request_plugin_install";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolSearchSourceInfo {
@@ -18,13 +16,6 @@ pub struct ToolSearchSourceInfo {
 pub enum DiscoverableToolType {
     Connector,
     Plugin,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DiscoverableToolAction {
-    Install,
-    Enable,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,41 +78,6 @@ pub struct DiscoverablePluginInfo {
     pub has_skills: bool,
     pub mcp_server_names: Vec<String>,
     pub app_connector_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct RequestPluginInstallEntry {
-    pub id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub tool_type: DiscoverableToolType,
-    pub has_skills: bool,
-    pub mcp_server_names: Vec<String>,
-    pub app_connector_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct ListAvailablePluginsToInstallResult {
-    pub tools: Vec<RequestPluginInstallEntry>,
-}
-
-pub fn collect_request_plugin_install_entries(
-    discoverable_tools: &[DiscoverableTool],
-) -> Vec<RequestPluginInstallEntry> {
-    discoverable_tools
-        .iter()
-        .map(|tool| match tool {
-            DiscoverableTool::Plugin(plugin) => RequestPluginInstallEntry {
-                id: plugin.id.clone(),
-                name: plugin.name.clone(),
-                description: plugin.description.clone(),
-                tool_type: DiscoverableToolType::Plugin,
-                has_skills: plugin.has_skills,
-                mcp_server_names: plugin.mcp_server_names.clone(),
-                app_connector_ids: plugin.app_connector_ids.clone(),
-            },
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -81,8 +81,6 @@ struct CoreToolPlanContext<'a> {
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
     environments: &'a TurnEnvironmentSnapshot,
-    tool_suggest_candidates: Option<&'a crate::tools::router::ToolSuggestCandidates>,
-    wait_for_environment_tool_config: Option<&'a Arc<crate::WaitForEnvironmentToolConfig>>,
     default_agent_type_description: &'a str,
     wait_agent_timeouts: WaitAgentTimeoutOptions,
 }
@@ -96,15 +94,10 @@ pub(crate) fn build_tool_router(
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
     step_store: &ExtensionData,
-    tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
     dynamic_tools: &[DynamicToolSpec],
 ) -> CodexResult<ToolRouter> {
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
-    let wait_for_environment_tool_config = session
-        .services
-        .thread_extension_data
-        .get::<crate::WaitForEnvironmentToolConfig>();
     let context = CoreToolPlanContext {
         tool_policy: &session.tool_policy,
         wakeups_enabled: !turn_context.session_source.is_non_root_agent()
@@ -112,8 +105,6 @@ pub(crate) fn build_tool_router(
         turn_context,
         model_info,
         environments,
-        tool_suggest_candidates,
-        wait_for_environment_tool_config: wait_for_environment_tool_config.as_ref(),
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };
@@ -127,13 +118,7 @@ pub(crate) fn build_tool_router(
         session.services.mcp_manager.shared_definitions(),
         &mut registry,
     );
-    apply_mcp_tool_exposure_policy(
-        turn_context,
-        model_info,
-        mcp,
-        &registered_mcp_tools,
-        &mut registry,
-    );
+    apply_mcp_tool_exposure_policy(turn_context, mcp, &registered_mcp_tools, &mut registry);
     let standalone_web_search_tool = append_extension_tool_executors(
         turn_context,
         model_info,
@@ -171,7 +156,6 @@ fn code_mode_only_strict_3p_tools(turn_context: &TurnContext) -> bool {
 
 fn apply_mcp_tool_exposure_policy(
     turn_context: &TurnContext,
-    _model_info: &ModelInfo,
     mcp: &codex_mcp::McpBinding,
     registered_mcp_tools: &HashSet<ToolName>,
     registry: &mut ToolRegistry,
@@ -259,9 +243,6 @@ pub(crate) fn build_core_tool_registry(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
     environments: &TurnEnvironmentSnapshot,
-    mcp: &codex_mcp::McpBinding,
-    tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
-    wait_for_environment_tool_config: Option<&Arc<crate::WaitForEnvironmentToolConfig>>,
 ) -> ToolRegistry {
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
@@ -271,8 +252,6 @@ pub(crate) fn build_core_tool_registry(
         turn_context,
         model_info,
         environments,
-        tool_suggest_candidates,
-        wait_for_environment_tool_config,
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
     };

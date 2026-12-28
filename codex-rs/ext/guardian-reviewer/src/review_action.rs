@@ -18,18 +18,7 @@ pub struct ReviewAction {
 
 impl From<GuardianApprovalRequest> for ReviewAction {
     fn from(request: GuardianApprovalRequest) -> Self {
-        let tool_call_id = match &request {
-            // Stdin's display target is the launch; freshness belongs to this write.
-            GuardianApprovalRequest::WriteStdin { approval_id, .. } => Some(approval_id.clone()),
-            GuardianApprovalRequest::ExecCommand { .. }
-            | GuardianApprovalRequest::NetworkAccess { .. }
-            | GuardianApprovalRequest::McpToolCall { .. }
-            | GuardianApprovalRequest::RequestPermissions { .. }
-            | GuardianApprovalRequest::ExternalTreeRemoval { .. }
-            | GuardianApprovalRequest::NativeToolCall { .. } => {
-                guardian_request_target_item_id(&request).map(str::to_owned)
-            }
-        };
+        let tool_call_id = guardian_request_target_item_id(&request).map(str::to_owned);
         Self {
             action: guardian_approval_request_to_json(&request).map_err(|error| error.to_string()),
             category: request.guardian_scope(),
@@ -38,7 +27,3 @@ impl From<GuardianApprovalRequest> for ReviewAction {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "review_action_tests.rs"]
-mod tests;

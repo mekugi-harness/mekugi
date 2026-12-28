@@ -20,7 +20,6 @@ pub(crate) mod tool_search_spec;
 pub(crate) mod unified_exec;
 mod view_image;
 pub(crate) mod view_image_spec;
-mod wait_for_environment;
 
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -51,8 +50,6 @@ pub use mcp::McpHandler;
 pub(crate) use mcp::McpHandlerDefinition;
 pub use new_context_window::NewContextWindowHandler;
 pub(crate) use request_permissions::PreparedPermissionRequest;
-#[cfg(test)]
-pub use request_permissions::RequestPermissionsHandler;
 pub use request_user_input_async::RequestUserInputAsyncHandler;
 pub(crate) use schedule_wakeup::ScheduleWakeup;
 pub use send_message_to_user_async::SendMessageToUserAsyncHandler;
@@ -62,9 +59,6 @@ pub use unified_exec::ExecCommandHandler;
 pub(crate) use unified_exec::ExecCommandHandlerOptions;
 pub use unified_exec::WaitCommandHandler;
 pub use view_image::ViewImageHandler;
-#[cfg(test)]
-pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
-pub use wait_for_environment::WaitForEnvironmentToolConfig;
 
 pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError>
 where

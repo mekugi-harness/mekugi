@@ -1999,7 +1999,6 @@ pub(super) async fn built_tools(
         environments,
         mcp,
         step_store,
-        tool_suggest_candidates.as_ref(),
         dynamic_tools,
     )?;
     if let Some(candidates) = tool_suggest_candidates

@@ -152,7 +152,6 @@ use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::WorldStateItem;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
-use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputResponse;
@@ -305,7 +304,6 @@ use self::turn_context::TurnContext;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
 
-use self::prompts::PendingRequestPermissions;
 use self::prompts::ReplyKey;
 use crate::exec_policy::ExecPolicyUpdateError;
 use crate::guardian::GuardianReviewSessionManager;
@@ -328,8 +326,6 @@ use crate::stream_events_utils::HandleOutputCtx;
 #[cfg(test)]
 use crate::stream_events_utils::handle_output_item_done;
 use crate::tasks::ReviewTask;
-use crate::tools::ApprovalContext;
-use crate::tools::handlers::PreparedPermissionRequest;
 #[cfg(test)]
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::sandboxing::ApprovalStore;
@@ -3501,156 +3497,6 @@ impl Session {
         decision
     }
 
-    pub(crate) async fn request_permissions_for_environment(
-        self: &Arc<Self>,
-        step_context: &Arc<StepContext>,
-        call_id: String,
-        request: PreparedPermissionRequest,
-        cancellation_token: CancellationToken,
-    ) -> Option<RequestPermissionsResponse> {
-        let turn_context = &step_context.turn;
-        let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
-        let approval_policy = step_context.settings.approval_policy();
-        let Some(environment) = step_context
-            .environments
-            .turn_environments()
-            .find(|candidate| candidate.selection.environment_id == request.environment_id)
-            .cloned()
-        else {
-            return Some(RequestPermissionsResponse {
-                permissions: RequestPermissionProfile::default(),
-                scope: PermissionGrantScope::Turn,
-                strict_auto_review: false,
-            });
-        };
-        let cwd = environment.cwd();
-        match approval_policy {
-            AskForApproval::Never => {
-                return Some(RequestPermissionsResponse {
-                    permissions: RequestPermissionProfile::default(),
-                    scope: PermissionGrantScope::Turn,
-                    strict_auto_review: false,
-                });
-            }
-            AskForApproval::Granular(granular_config)
-                if !granular_config.allows_request_permissions() =>
-            {
-                return Some(RequestPermissionsResponse {
-                    permissions: RequestPermissionProfile::default(),
-                    scope: PermissionGrantScope::Turn,
-                    strict_auto_review: false,
-                });
-            }
-            AskForApproval::OnRequest
-            | AskForApproval::UnlessTrusted
-            | AskForApproval::Granular(_) => {}
-        }
-
-        let action = request.approval_action(&call_id, &turn_context.sub_id);
-        let requested_permissions = request.permissions;
-        let sandbox_context = environment.sandbox_context(/*additional_permissions*/ None);
-        let context = sandbox_context.policy_context();
-        {
-            let approval_context = ApprovalContext {
-                exec_requirement: None,
-                review_context: crate::guardian::GuardianReviewContext::from(step_context),
-                cancellation_token: Some(cancellation_token.clone()),
-                call_id: call_id.clone(),
-                strict_auto_review: false,
-                approval_reason: None,
-                retry_reason: None,
-                network_approval_context: None,
-            };
-            let decision = tokio::select! {
-                biased;
-                _ = cancellation_token.cancelled() => return None,
-                decision = self.request_guardian_approval(
-                    action,
-                    &approval_context,
-                ) => decision,
-            };
-            if let Some(decision) = decision {
-                let (permissions, scope) = match decision {
-                    ReviewDecision::Approved
-                    | ReviewDecision::ApprovedExecpolicyAmendment { .. }
-                    | ReviewDecision::NetworkPolicyAmendment {
-                        network_policy_amendment:
-                            NetworkPolicyAmendment {
-                                action: NetworkPolicyRuleAction::Allow,
-                                ..
-                            },
-                    } => (requested_permissions.clone(), PermissionGrantScope::Turn),
-                    ReviewDecision::ApprovedForSession => {
-                        (requested_permissions.clone(), PermissionGrantScope::Session)
-                    }
-                    ReviewDecision::ApprovedMcpPolicyAmendment
-                    | ReviewDecision::NetworkPolicyAmendment {
-                        network_policy_amendment:
-                            NetworkPolicyAmendment {
-                                action: NetworkPolicyRuleAction::Deny,
-                                ..
-                            },
-                    }
-                    | ReviewDecision::Abort
-                    | ReviewDecision::Denied { .. }
-                    | ReviewDecision::TimedOut => (
-                        RequestPermissionProfile::default(),
-                        PermissionGrantScope::Turn,
-                    ),
-                };
-                let response = RequestPermissionsResponse {
-                    permissions,
-                    scope,
-                    strict_auto_review: false,
-                };
-                let response = Self::normalize_request_permissions_response(
-                    requested_permissions,
-                    response,
-                    &context,
-                );
-                self.record_granted_request_permissions_for_turn(
-                    &response,
-                    &environment.selection.environment_id,
-                    turn_context,
-                );
-                return Some(response);
-            }
-        }
-
-        let _elicitation = self.services.elicitations.register();
-        let registration = self
-            .active_turn
-            .lock()
-            .await
-            .as_ref()?
-            .prompts
-            .permissions
-            .register(call_id.clone(), |tx_response| PendingRequestPermissions {
-                cancellation: cancellation_token.clone(),
-                tx_response,
-                requested_permissions: requested_permissions.clone(),
-                environment: environment.clone(),
-                turn_context: Arc::clone(turn_context),
-            });
-        let event = EventMsg::RequestPermissions(RequestPermissionsEvent {
-            reply_id: Some(registration.id),
-            call_id,
-            turn_id: turn_context.sub_id.clone(),
-            environment_id: Some(environment.selection.environment_id.clone()),
-            started_at_ms: now_unix_timestamp_ms(),
-            reason: request.reason,
-            permissions: requested_permissions,
-            cwd: Some(cwd.clone().into()),
-        });
-        let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
-        self.send_event(turn_context.as_ref(), event).await;
-        tokio::select! {
-            biased;
-            _ = cancellation_token.cancelled() => None,
-            result = registration.recv(self, |p| &p.permissions) => result,
-        }
-    }
-
     pub(crate) async fn request_user_input(
         &self,
         turn_context: &TurnContext,
@@ -4664,7 +4510,6 @@ impl Session {
         let (executor_hook_sources, mcp, tool_router, extension_data) = prepared_tools??;
         Ok(Arc::new(StepContext {
             sampled_through_sequence: None,
-            turn_cancellation: cancellation_token.clone(),
             serving_assessment: None,
             guardian_probe: None,
             preempt: turn_context

@@ -18,7 +18,6 @@ use codex_core::EnvironmentConfig;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
-use codex_core::WaitForEnvironmentToolConfig;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
@@ -166,13 +165,7 @@ impl ThreadLifecycleContributor<Config> for WaitForEnvironmentTestExtension {
         &'a self,
         input: ThreadStartInput<'a, Config>,
     ) -> ExtensionFuture<'a, ()> {
-        Box::pin(async move {
-            input.thread_store.insert(WaitForEnvironmentToolConfig {
-                tool_description: WAIT_FOR_ENVIRONMENT_TEST_TOOL_DESCRIPTION.to_string(),
-                environment_id_description: WAIT_FOR_ENVIRONMENT_TEST_ENVIRONMENT_ID_DESCRIPTION
-                    .to_string(),
-            });
-        })
+        Box::pin(async move {})
     }
 }
 
