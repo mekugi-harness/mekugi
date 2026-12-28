@@ -1888,6 +1888,7 @@ async fn run_sampling_request(
         .or_cancel(&preempt)
         .or_cancel(&cancellation_token)
         .await?;
+        retry_state.finish_wait(&sess, &turn_context).await;
         if cancellation_token.is_cancelled() {
             return Err(CodexErr::TurnAborted);
         }

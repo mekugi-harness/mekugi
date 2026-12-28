@@ -537,6 +537,9 @@ git diff rust-v0.173.0 HEAD
   clears the action. After three quiet seconds between response items with
   a dispatched tool, `Waiting for model response` fills an otherwise empty
   action until the stream advances or ends. Provider deadlines are unchanged.
+  Active thread status also exposes `waitingOnCommand` during command
+  waits and `waitingOnRetry` during provider backoff and usage pauses.
+  List and status clients with closed flag enums must accept both values.
   Command waits show `Waiting for a command`. Code
   Mode reports reads and edits from `fs.*`, `utils.replaceFile` and
   `utils.updateJson`. While input streams, the roster names recognized

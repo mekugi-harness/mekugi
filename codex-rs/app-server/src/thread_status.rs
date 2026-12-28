@@ -196,6 +196,11 @@ impl ThreadWatchManager {
         .await;
     }
 
+    pub(crate) async fn note_work_wait(&self, thread_id: &str, wait: Option<ThreadActiveFlag>) {
+        self.update_runtime_for_thread(thread_id, |runtime| runtime.work_wait = wait)
+            .await;
+    }
+
     pub(crate) async fn note_turn_completed(&self, thread_id: &str, _failed: bool) {
         self.clear_active_state(thread_id).await;
     }
@@ -409,6 +414,9 @@ impl ThreadWatchState {
         let was_running = runtime.running;
         runtime.is_loaded = true;
         mutate(runtime);
+        if !runtime.running {
+            runtime.work_wait = None;
+        }
         match (was_running, runtime.running) {
             (false, true) => self.running_turn_count += 1,
             (true, false) => self.running_turn_count -= 1,
@@ -477,6 +485,7 @@ impl ThreadWatchState {
 struct RuntimeFacts {
     is_loaded: bool,
     running: bool,
+    work_wait: Option<ThreadActiveFlag>,
     pending_permission_requests: u32,
     pending_user_input_requests: u32,
     has_system_error: bool,
@@ -494,6 +503,8 @@ fn loaded_thread_status(runtime: &RuntimeFacts) -> ThreadStatus {
     if runtime.pending_user_input_requests > 0 {
         active_flags.push(ThreadActiveFlag::WaitingOnUserInput);
     }
+
+    active_flags.extend(runtime.work_wait);
 
     if runtime.running || !active_flags.is_empty() {
         return ThreadStatus::Active { active_flags };

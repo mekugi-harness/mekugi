@@ -12,6 +12,7 @@ use codex_login::CodexAuth;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::LiveActivityEvent;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -146,6 +147,12 @@ async fn first_capacity_retry_reports_wait_before_http_fallback(
         _ => None,
     });
     assert_eq!(notice.expect("visible fallback wait").message, message);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event.msg,
+            EventMsg::LiveActivity(LiveActivityEvent::RetryWait { waiting: true })
+        ))
+    );
     tokio::time::advance(Duration::from_secs(wait_seconds - 1)).await;
     assert!(futures::poll!(&mut retry).is_pending());
     retry.await.expect("fallback should retry");

@@ -4502,6 +4502,9 @@ pub enum LiveActivityKind {
 pub enum LiveActivityEvent {
     ResponseWaitStarted,
     ResponseWaitEnded,
+    RetryWait {
+        waiting: bool,
+    },
     Started {
         activity_id: String,
         kind: LiveActivityKind,

@@ -83,7 +83,14 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     );
     let mut sender = ThreadScopedOutgoingMessageSender::new(outgoing, vec![], thread_id);
     sender.live_items = Some(LiveItems::new("turn"));
-    sender.family_activity = Some(FamilyActivity::new(Arc::downgrade(&thread), thread_id));
+    let watch = ThreadWatchManager::new();
+    let id = thread_id.to_string();
+    watch.note_turn_started(&id).await;
+    sender.family_activity = Some(FamilyActivity::new(
+        Arc::downgrade(&thread),
+        thread_id,
+        watch.clone(),
+    ));
 
     let worker = ThreadId::new().to_string();
     let start = |payload| {
@@ -284,7 +291,19 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
         .publish_live_activity(&live("wait-1", CommandWait))
         .await;
     check(Some("Waiting for a command")).await?;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![ThreadActiveFlag::WaitingOnCommand],
+        }
+    );
     sender.publish_live_activity(&done("wait-1")).await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Active {
+            active_flags: vec![],
+        }
+    );
     check(Some("Running a command")).await?;
     sender
         .send_server_notification(complete(command("cmd-2", Exited)))
@@ -344,6 +363,25 @@ async fn family_activity_follows_open_items_live_operations_and_streamed_calls()
     }
     sender.publish_live_activity(&finish("cm-2")).await;
     check(None).await?;
+    for waiting in [true, false, true] {
+        sender
+            .publish_live_activity(&LiveActivityEvent::RetryWait { waiting })
+            .await;
+        let active_flags = if waiting {
+            vec![ThreadActiveFlag::WaitingOnRetry]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            watch.loaded_status_for_thread(&id).await,
+            codex_app_server_protocol::ThreadStatus::Active { active_flags }
+        );
+    }
+    watch.note_turn_interrupted(&id).await;
+    assert_eq!(
+        watch.loaded_status_for_thread(&id).await,
+        codex_app_server_protocol::ThreadStatus::Idle
+    );
     thread.shutdown_and_wait().await?;
     Ok(())
 }

@@ -21,6 +21,7 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::LiveActivityEvent;
 use codex_protocol::protocol::WarningEvent;
 use http::StatusCode;
 use tokio::time::Instant;
@@ -102,6 +103,7 @@ pub(crate) fn is_terminal_sampling_outcome(error: &CodexErr) -> bool {
 }
 
 pub(crate) struct ResponsesStreamRetryState {
+    waiting: bool,
     retries: u64,
     capacity_backoff: CapacityRetryBackoff,
     connection_retries: u64,
@@ -111,10 +113,37 @@ pub(crate) struct ResponsesStreamRetryState {
 impl Default for ResponsesStreamRetryState {
     fn default() -> Self {
         Self {
+            waiting: false,
             retries: 0,
             capacity_backoff: CapacityRetryBackoff::default(),
             connection_retries: 0,
             connection_retry_delay: INITIAL_CONNECTION_RETRY_DELAY,
+        }
+    }
+}
+
+impl ResponsesStreamRetryState {
+    async fn wait_until(&mut self, sess: &Session, turn: &TurnContext, deadline: Option<Instant>) {
+        self.waiting = true;
+        sess.send_event(
+            turn,
+            EventMsg::LiveActivity(LiveActivityEvent::RetryWait { waiting: true }),
+        )
+        .await;
+        match deadline {
+            Some(at) => tokio::time::sleep_until(at).await,
+            None => pending().await,
+        }
+    }
+
+    // The caller owns cleanup because steering can drop the sleep future.
+    pub(crate) async fn finish_wait(&mut self, sess: &Session, turn: &TurnContext) {
+        if std::mem::take(&mut self.waiting) {
+            sess.send_event(
+                turn,
+                EventMsg::LiveActivity(LiveActivityEvent::RetryWait { waiting: false }),
+            )
+            .await;
         }
     }
 }
@@ -163,10 +192,7 @@ pub(crate) async fn handle_response_stream_error(
             None => "Usage limit reached. Paused until new input or interruption.".to_owned(),
         };
         sess.notify_stream_error(turn_context, message, err).await;
-        match retry_at {
-            Some(retry_at) => tokio::time::sleep_until(retry_at).await,
-            None => pending().await,
-        }
+        retry_state.wait_until(sess, turn_context, retry_at).await;
         return Ok(());
     }
     if matches!(request, ResponsesStreamRequest::Sampling)
@@ -219,7 +245,9 @@ pub(crate) async fn handle_response_stream_error(
             .await;
         retry_state.connection_retries = retry_state.connection_retries.saturating_add(1);
         codex_client::record_retry!(retry_state.connection_retries, retry_delay, operation);
-        tokio::time::sleep(retry_delay).await;
+        retry_state
+            .wait_until(sess, turn_context, Some(Instant::now() + retry_delay))
+            .await;
         retry_state.connection_retry_delay = retry_delay
             .saturating_mul(2)
             .min(MAX_CONNECTION_RETRY_DELAY);
@@ -239,7 +267,9 @@ pub(crate) async fn handle_response_stream_error(
             }
             // Changing transport must not bypass a capacity wait or provider advice.
             if let Some(retry_at) = capacity_retry_at.or(advised_retry_at) {
-                tokio::time::sleep_until(retry_at).await;
+                retry_state
+                    .wait_until(sess, turn_context, Some(retry_at))
+                    .await;
             }
             sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
                 .await;
@@ -275,7 +305,9 @@ pub(crate) async fn handle_response_stream_error(
             .unwrap_or(now + delay);
         let delay = retry_at.saturating_duration_since(now);
         codex_client::record_retry!(retry_count, delay, operation);
-        tokio::time::sleep_until(retry_at).await;
+        retry_state
+            .wait_until(sess, turn_context, Some(retry_at))
+            .await;
         return Ok(());
     }
 

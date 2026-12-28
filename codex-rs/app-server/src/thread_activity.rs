@@ -2,10 +2,12 @@
 //! clients to child requests, replay history, or keep a child loaded.
 use crate::live_items::LiveItems;
 use crate::outgoing_message::OutgoingMessageSender;
+use crate::thread_status::ThreadWatchManager;
 use codex_app_server_protocol::CommandDisplay;
 use codex_app_server_protocol::CommandStepDetail;
 use codex_app_server_protocol::CommandStepKind;
 use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::ThreadActiveFlag;
 use codex_app_server_protocol::ThreadActivityUpdatedNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_core::CodexThread;
@@ -36,12 +38,25 @@ struct DraftActivity {
 #[derive(Default)]
 struct ActivityState {
     waiting_for_response: bool,
+    waiting_for_retry: bool,
     live_activities: Vec<ActiveLiveActivity>,
     draft: Option<DraftActivity>,
 }
 
+impl ActivityState {
+    fn work_wait(&self) -> Option<ThreadActiveFlag> {
+        match self.live_activities.last().map(|activity| activity.kind) {
+            Some(LiveActivityKind::CommandWait) => Some(ThreadActiveFlag::WaitingOnCommand),
+            Some(LiveActivityKind::FsRead | LiveActivityKind::FsEdit) => None,
+            None if self.waiting_for_retry => Some(ThreadActiveFlag::WaitingOnRetry),
+            None => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct FamilyActivity {
+    watch: ThreadWatchManager,
     thread: Weak<CodexThread>,
     thread_id: ThreadId,
     // Tracks non-item live activities and streamed tool-call drafts. LiveItems owns open items.
@@ -49,8 +64,13 @@ pub(crate) struct FamilyActivity {
 }
 
 impl FamilyActivity {
-    pub(crate) fn new(thread: Weak<CodexThread>, thread_id: ThreadId) -> Self {
+    pub(crate) fn new(
+        thread: Weak<CodexThread>,
+        thread_id: ThreadId,
+        watch: ThreadWatchManager,
+    ) -> Self {
         Self {
+            watch,
             thread,
             thread_id,
             state: Default::default(),
@@ -136,12 +156,14 @@ impl FamilyActivity {
         live_items: Option<&LiveItems>,
         outgoing: &OutgoingMessageSender,
     ) {
-        let next = {
+        let (next, previous_wait, wait) = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous_wait = state.work_wait();
             match event {
+                LiveActivityEvent::RetryWait { waiting } => state.waiting_for_retry = *waiting,
                 LiveActivityEvent::ResponseWaitStarted => state.waiting_for_response = true,
                 LiveActivityEvent::ResponseWaitEnded => state.waiting_for_response = false,
                 LiveActivityEvent::Started { activity_id, kind } => {
@@ -164,8 +186,17 @@ impl FamilyActivity {
                     state.draft = None;
                 }
             }
-            self.resolve_activity(&state, live_items)
+            (
+                self.resolve_activity(&state, live_items),
+                previous_wait,
+                state.work_wait(),
+            )
         };
+        if previous_wait != wait {
+            self.watch
+                .note_work_wait(&self.thread_id.to_string(), wait)
+                .await;
+        }
         self.emit(next, outgoing).await;
     }
 

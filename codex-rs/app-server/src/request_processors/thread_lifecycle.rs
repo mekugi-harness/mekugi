@@ -701,6 +701,7 @@ async fn start_listener(
             crate::thread_activity::FamilyActivity::new(
                 Arc::downgrade(&conversation),
                 conversation_id,
+                thread_watch_manager.clone(),
             )
         });
         let mut can_auto_title = conversation
