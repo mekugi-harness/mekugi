@@ -1753,9 +1753,12 @@ name = "codex-code-mode"
 version = "0.180.0"
 dependencies = [
  "base64 0.22.1",
+ "codex-app-server-protocol",
  "codex-code-mode-protocol",
  "codex-http-client",
  "codex-protocol",
+ "codex-shell-command",
+ "codex-utils-path-uri",
  "futures",
  "http-body-util",
  "libc",
@@ -1765,6 +1768,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "test-case",
  "tokio",
  "tokio-util",

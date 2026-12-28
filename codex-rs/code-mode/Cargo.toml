@@ -14,9 +14,19 @@ workspace = true
 
 [features]
 host-process = ["codex-code-mode-protocol/host-process"]
+receipts = [
+    "dep:codex-app-server-protocol",
+    "dep:codex-shell-command",
+    "dep:codex-utils-path-uri",
+    "dep:sha2",
+]
 
 [dependencies]
 base64 = { workspace = true }
+codex-app-server-protocol = { workspace = true, optional = true }
+codex-shell-command = { workspace = true, optional = true }
+codex-utils-path-uri = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 codex-code-mode-protocol = { workspace = true }
 codex-http-client = { workspace = true }
 codex-protocol = { workspace = true }

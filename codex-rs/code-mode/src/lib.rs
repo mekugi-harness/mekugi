@@ -5,6 +5,8 @@ mod grpc_session;
 mod mcp_session;
 #[cfg(feature = "host-process")]
 mod process_provider;
+#[cfg(feature = "receipts")]
+pub mod receipts;
 mod tool_catalog;
 
 pub use async_user::NormalizeRequestUserInputError;
