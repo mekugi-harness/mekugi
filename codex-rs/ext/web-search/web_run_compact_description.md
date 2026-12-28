@@ -1,4 +1,4 @@
-Tool for accessing the internet.
+Search the web (text/images/literature) and browse pages (open, click, find, screenshot).
 
 ## Decision boundary
 Explicit user requests to browse or not browse must be obeyed and take precedence over all conditional browsing guidance.
