@@ -223,3 +223,42 @@ func TestThreadStatePartialPatchPreservesUnmentionedFields(t *testing.T) {
 		t.Fatalf("clearing archived/unpinned failed: %+v", got)
 	}
 }
+
+func TestThreadStateStoreSkipsNoopWritesAndDetectsExternalChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "thread-state.json")
+	store := newThreadStateStore(path)
+
+	if _, err := store.patch("m1", "t1", threadStatePatch{Pinned: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	info1, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Repeating an identical patch must not rewrite the file on disk.
+	if _, err := store.patch("m1", "t1", threadStatePatch{Pinned: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	info2, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(info1, info2) {
+		t.Fatal("no-op patch rewrote thread-state file")
+	}
+
+	// External modification must invalidate the in-memory cache.
+	external := []byte("{\"states\":[{\"machineId\":\"m1\",\"threadId\":\"t2\",\"pinned\":true}]}\n")
+	if err := os.WriteFile(path, external, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 1 || states[0].ThreadID != "t2" {
+		t.Fatalf("after external write states = %+v, want [t2]", states)
+	}
+}

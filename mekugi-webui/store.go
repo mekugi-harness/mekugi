@@ -7,30 +7,38 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
 type collectionStore[T any] struct {
-	mu      sync.Mutex
-	path    string
-	pattern string
-	decode  func([]byte) ([]T, error)
-	encode  func([]T) ([]byte, error)
-	items   []T
+	mu        sync.Mutex
+	path      string
+	pattern   string
+	syncWrite bool
+	decode    func([]byte) ([]T, error)
+	encode    func([]T) ([]byte, error)
+	items     []T
+	loaded    bool
+	fileInfo  os.FileInfo
+	fileSize  int64
+	fileMod   time.Time
 }
 
 func newCollectionStore[T any](
 	path string,
 	pattern string,
+	syncWrite bool,
 	decode func([]byte) ([]T, error),
 	encode func([]T) ([]byte, error),
 ) *collectionStore[T] {
 	return &collectionStore[T]{
-		path:    path,
-		pattern: pattern,
-		decode:  decode,
-		encode:  encode,
-		items:   []T{},
+		path:      path,
+		pattern:   pattern,
+		syncWrite: syncWrite,
+		decode:    decode,
+		encode:    encode,
+		items:     []T{},
 	}
 }
 
@@ -43,7 +51,7 @@ func (s *collectionStore[T]) list() ([]T, error) {
 	return s.readFileLocked()
 }
 
-func (s *collectionStore[T]) update(mutate func([]T) []T) error {
+func (s *collectionStore[T]) update(mutate func([]T) ([]T, bool)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var current []T
@@ -56,7 +64,10 @@ func (s *collectionStore[T]) update(mutate func([]T) []T) error {
 	} else {
 		current = slices.Clone(s.items)
 	}
-	next := mutate(current)
+	next, changed := mutate(current)
+	if !changed {
+		return nil
+	}
 	if next == nil {
 		next = []T{}
 	}
@@ -65,28 +76,49 @@ func (s *collectionStore[T]) update(mutate func([]T) []T) error {
 			return err
 		}
 	}
-	s.items = next
+	s.items = slices.Clone(next)
 	return nil
 }
 
 func (s *collectionStore[T]) readFileLocked() ([]T, error) {
-	data, err := os.ReadFile(s.path)
+	info, err := os.Stat(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			s.loaded = false
+			s.items = []T{}
 			return []T{}, nil
 		}
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return []T{}, nil
+	if s.loaded && s.fileInfo != nil && os.SameFile(s.fileInfo, info) && info.Size() == s.fileSize && info.ModTime().Equal(s.fileMod) {
+		return slices.Clone(s.items), nil
 	}
-	items, err := s.decode(data)
+	data, err := os.ReadFile(s.path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			s.loaded = false
+			s.items = []T{}
+			return []T{}, nil
+		}
 		return nil, err
 	}
-	if items == nil {
-		return []T{}, nil
+	var items []T
+	if len(strings.TrimSpace(string(data))) == 0 {
+		items = []T{}
+	} else {
+		items, err = s.decode(data)
+		if err != nil {
+			return nil, err
+		}
+		if items == nil {
+			items = []T{}
+		}
 	}
+	s.items = slices.Clone(items)
+	s.loaded = true
+	s.fileInfo = info
+	s.fileSize = info.Size()
+	s.fileMod = info.ModTime()
 	return items, nil
 }
 
@@ -119,9 +151,11 @@ func (s *collectionStore[T]) writeFileLocked(items []T) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
+	if s.syncWrite {
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -130,6 +164,15 @@ func (s *collectionStore[T]) writeFileLocked(items []T) error {
 		return err
 	}
 	cleanup = false
+	if info, err := os.Stat(s.path); err == nil {
+		s.loaded = true
+		s.fileInfo = info
+		s.fileSize = info.Size()
+		s.fileMod = info.ModTime()
+	} else {
+		s.loaded = false
+		s.fileInfo = nil
+	}
 	return nil
 }
 

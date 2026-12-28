@@ -42,6 +42,7 @@ func newMachineStore(path string) *machineStore {
 		store: newCollectionStore(
 			path,
 			".machines-*.tmp",
+			true,
 			func(data []byte) ([]Machine, error) {
 				var payload machinesPayload
 				if err := json.Unmarshal(data, &payload); err != nil {
@@ -61,12 +62,15 @@ func (s *machineStore) list() ([]Machine, error) {
 }
 
 func (s *machineStore) upsert(machine Machine) (Machine, error) {
-	err := s.store.update(func(current []Machine) []Machine {
+	err := s.store.update(func(current []Machine) ([]Machine, bool) {
 		if index := slices.IndexFunc(current, func(item Machine) bool { return item.ID == machine.ID }); index >= 0 {
+			if current[index] == machine {
+				return current, false
+			}
 			current[index] = machine
-			return current
+			return current, true
 		}
-		return append(current, machine)
+		return append(current, machine), true
 	})
 	if err != nil {
 		return Machine{}, err
@@ -75,8 +79,10 @@ func (s *machineStore) upsert(machine Machine) (Machine, error) {
 }
 
 func (s *machineStore) delete(id string) error {
-	return s.store.update(func(current []Machine) []Machine {
-		return slices.DeleteFunc(current, func(item Machine) bool { return item.ID == id })
+	return s.store.update(func(current []Machine) ([]Machine, bool) {
+		before := len(current)
+		next := slices.DeleteFunc(current, func(item Machine) bool { return item.ID == id })
+		return next, len(next) != before
 	})
 }
 

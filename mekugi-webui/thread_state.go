@@ -27,6 +27,26 @@ func (s ThreadState) isEmpty() bool {
 	return !s.Pinned && !s.Unpinned && !s.Archived && s.Alias == "" && s.ReadAt == 0 && s.StateKey == "" && !s.Unread
 }
 
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalThreadState(a, b ThreadState) bool {
+	return a.MachineID == b.MachineID &&
+		a.ThreadID == b.ThreadID &&
+		a.Pinned == b.Pinned &&
+		a.Unpinned == b.Unpinned &&
+		a.Alias == b.Alias &&
+		a.Archived == b.Archived &&
+		a.ReadAt == b.ReadAt &&
+		a.StateKey == b.StateKey &&
+		a.Unread == b.Unread &&
+		equalInt64Ptr(a.ReadUpdatedAt, b.ReadUpdatedAt)
+}
+
 type threadStatePatch struct {
 	MachineID      string  `json:"machineId,omitempty"`
 	ThreadID       string  `json:"threadId,omitempty"`
@@ -54,6 +74,7 @@ func newThreadStateStore(path string) *threadStateStore {
 		store: newCollectionStore(
 			path,
 			".thread-state-*.tmp",
+			false,
 			func(data []byte) ([]ThreadState, error) {
 				var payload threadStatesPayload
 				if err := json.Unmarshal(data, &payload); err != nil {
@@ -74,7 +95,7 @@ func (s *threadStateStore) list() ([]ThreadState, error) {
 
 func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePatch) (ThreadState, error) {
 	var merged ThreadState
-	err := s.store.update(func(current []ThreadState) []ThreadState {
+	err := s.store.update(func(current []ThreadState) ([]ThreadState, bool) {
 		index := slices.IndexFunc(current, func(item ThreadState) bool {
 			return item.MachineID == machineID && item.ThreadID == threadID
 		})
@@ -113,15 +134,18 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 		}
 		if merged.isEmpty() {
 			if index >= 0 {
-				return slices.Delete(current, index, index+1)
+				return slices.Delete(current, index, index+1), true
 			}
-			return current
+			return current, false
 		}
 		if index >= 0 {
+			if equalThreadState(current[index], merged) {
+				return current, false
+			}
 			current[index] = merged
-			return current
+			return current, true
 		}
-		return append(current, merged)
+		return append(current, merged), true
 	})
 	if err != nil {
 		return ThreadState{}, err
@@ -130,10 +154,12 @@ func (s *threadStateStore) patch(machineID, threadID string, patch threadStatePa
 }
 
 func (s *threadStateStore) delete(machineID, threadID string) error {
-	return s.store.update(func(current []ThreadState) []ThreadState {
-		return slices.DeleteFunc(current, func(item ThreadState) bool {
+	return s.store.update(func(current []ThreadState) ([]ThreadState, bool) {
+		before := len(current)
+		next := slices.DeleteFunc(current, func(item ThreadState) bool {
 			return item.MachineID == machineID && item.ThreadID == threadID
 		})
+		return next, len(next) != before
 	})
 }
 
