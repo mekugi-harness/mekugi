@@ -170,7 +170,8 @@ async (page) => {
   Object.assign(moved.file, { status: "R", movedFrom: "src/before.go" });
   receipts.push(receipt("shell", "t2", batch[0], 4), moved);
   files.set("src/race.go", "moved");
-  complete({ id: "shell", type: "commandExecution", command: "build", status: "completed", exitCode: 0 });
+  complete({ id: "shell", type: "commandExecution", command: "prepare && build",
+    display: { segments: ["prepare", "build"] }, status: "completed", exitCode: 0, durationMs: 2300 });
   await tools.getByText("src/race.go", { exact: false }).first().waitFor();
   race.resolve();
   await link("src/race.go").waitFor();
@@ -179,6 +180,13 @@ async (page) => {
   const change = page.locator("#activity-details");
   const shell = tools.filter({ hasText: "build" }).filter({ hasText: "src/race.go" });
   const effect = shell.locator('[data-captured-edit="/repo/src/race.go"]');
+  await shell.getByText("2.3s").waitFor();
+  const [prepare, build, firstEdit, lastEdit, elapsed] = await shell.locator('[data-ai-element="tool"]')
+    .evaluateAll(rows => rows.map(row => row.getBoundingClientRect()));
+  check(firstEdit.top - build.bottom === build.top - prepare.bottom,
+    "Captured edits should follow the last command at the command row gap");
+  check(firstEdit.left > build.left && elapsed.top >= lastEdit.bottom,
+    "Expected nested edits before the elapsed time");
   await effect.getByText(/race.go/).first().click();
   await change.getByText(/captured src\/race.go/).waitFor();
   check(!await page.locator("[data-inline-details]").count(), "Effect opened command output");

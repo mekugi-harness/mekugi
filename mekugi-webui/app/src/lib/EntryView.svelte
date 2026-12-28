@@ -126,6 +126,8 @@
     !(value.hiddenEdits ?? 0);
   let openFiles = $state<Record<number, boolean>>({});
   let shownFolded = $state<Record<number, number>>({});
+  // A single command carries its timing inline unless it has captures.
+  const trailingDuration = $derived(values[1]?.effect && !first?.batchExit && first?.duration);
   const rows = $derived.by(() => {
     const out: {
       value: Value;
@@ -175,6 +177,12 @@
       }
       out.push({ value, index: i });
       i++;
+    }
+    // Render the batch result after captures, retaining its original index
+    // so output highlighting still follows the last command step.
+    const result = out.findIndex(({ value }) => value.batchExit);
+    if (result >= 0 && out[result + 1]?.value.effect) {
+      out.push(...out.splice(result, 1));
     }
     return out;
   });
@@ -618,7 +626,9 @@
                 {/each}
               {:else if !pending(value)}
                 <ValueRow
-                  {value}
+                  value={index === 0 && trailingDuration
+                    ? { ...value, duration: undefined }
+                    : value}
                   contentRef={entry.content}
                   {onload}
                   {groupWorkdir}
@@ -629,6 +639,13 @@
                 />
               {/if}
             {/each}
+            {#if trailingDuration}
+              <span
+                class="col-span-full py-[5px] text-right font-mono text-small text-muted tabular-nums"
+              >
+                {duration(trailingDuration)}
+              </span>
+            {/if}
           </Trace.Root>
         {/snippet}
         {@render toolRows()}
