@@ -592,6 +592,7 @@ pub(crate) struct ThreadRequestProcessor {
     pub(super) sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     pub(super) skills_watcher: Arc<SkillsWatcher>,
     pub(super) initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
+    pub(super) external_backend: Arc<crate::external_backend::ExternalBackendManager>,
 }
 
 /// Whether resume attaches a client or restores a cold runtime during daemon startup.
@@ -650,7 +651,32 @@ impl ThreadRequestProcessor {
             sample_responses,
             skills_watcher,
             initial_config_warnings: Arc::new(initial_config_warnings),
+            external_backend: Arc::new(crate::external_backend::ExternalBackendManager::from_env()),
         }
+    }
+
+    pub(super) async fn ensure_external_backend_capability(
+        &self,
+        thread_id: ThreadId,
+        operation: crate::external_backend::ExternalBackendOperation,
+    ) -> Result<(), JSONRPCErrorError> {
+        if let Some(state_db) = self.state_db.as_ref() {
+            if let Ok(Some(ext)) = state_db.get_thread_external_backend(thread_id).await {
+                crate::external_backend::check_provider_supports_operation(
+                    &ext.backend_kind,
+                    operation,
+                )
+                .map_err(invalid_request)?;
+            }
+            if let Ok(Some(meta)) = state_db.get_thread(thread_id).await {
+                crate::external_backend::check_provider_supports_operation(
+                    &meta.model_provider,
+                    operation,
+                )
+                .map_err(invalid_request)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn thread_start(
@@ -2854,6 +2880,13 @@ impl ThreadRequestProcessor {
         if before_item_id.as_deref() == Some("") {
             return Err(invalid_request("beforeItemId must not be empty"));
         }
+        if let Ok(parsed_id) = ThreadId::from_string(&thread_id) {
+            self.ensure_external_backend_capability(
+                parsed_id,
+                crate::external_backend::ExternalBackendOperation::Rollback,
+            )
+            .await?;
+        }
         let (thread_id, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         let config_snapshot = thread.config_snapshot().await;
@@ -3211,6 +3244,38 @@ impl ThreadRequestProcessor {
             context_reset_request_id,
         } = params;
 
+        if let Ok(parsed_id) = ThreadId::from_string(&thread_id)
+            && let Some(state_db) = self.state_db.as_ref()
+            && let Ok(Some(ext)) = state_db.get_thread_external_backend(parsed_id).await
+            && ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        {
+            let sources = reload.map(|r| r.sources).unwrap_or_default();
+            let previous_preload_source = sources.first().cloned().or_else(|| {
+                ext.pending_preload_json
+                    .as_deref()
+                    .and_then(|raw| {
+                        serde_json::from_str::<crate::external_backend::RolloverPreloadPayload>(raw)
+                            .ok()
+                    })
+                    .and_then(|prev| prev.previous_preload_source)
+            });
+            let instructions = self.config.base_instructions.clone();
+            self.external_backend
+                .reset_thread_session(
+                    state_db.as_ref(),
+                    parsed_id,
+                    crate::external_backend::RolloverPreloadPayload {
+                        instructions,
+                        sources,
+                        previous_preload_source,
+                    },
+                )
+                .await
+                .map_err(|err| {
+                    internal_error(format!("failed to reset gemini-web session: {err}"))
+                })?;
+            return Ok(ThreadCompactStartResponse {});
+        }
         let (_, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         self.config_manager
@@ -6244,6 +6309,15 @@ impl ThreadRequestProcessor {
             defer_goal_continuation,
         } = params;
         let include_turns = !exclude_turns;
+        if let Ok(parsed_id) = ThreadId::from_string(&thread_id) {
+            let op = if attach_to_source {
+                crate::external_backend::ExternalBackendOperation::SideThread
+            } else {
+                crate::external_backend::ExternalBackendOperation::Fork
+            };
+            self.ensure_external_backend_capability(parsed_id, op)
+                .await?;
+        }
         if attach_to_source {
             if ephemeral || defer_goal_continuation {
                 return Err(invalid_request(
@@ -7844,6 +7918,7 @@ fn thread_from_stored_thread(
     let (mut thread, history) =
         codex_core::thread_from_stored_thread(stored, fallback_provider, fallback_cwd);
     thread.cwd = thread_cwd_for_api(&cwd)?;
+    crate::external_backend::apply_thread_capabilities(&mut thread);
     Ok((thread, history))
 }
 
@@ -7862,6 +7937,7 @@ fn build_thread_from_loaded_snapshot(
     thread.cwd = thread_cwd_for_api(config_snapshot.cwd())?;
     thread.daybreak_program_propagation_enrolled =
         Some(loaded_thread.daybreak_program_propagation_enrolled());
+    crate::external_backend::apply_thread_capabilities(&mut thread);
     Ok(thread)
 }
 

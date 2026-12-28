@@ -113,6 +113,7 @@ mod effective_plugin_change;
 mod error_code;
 mod extensions;
 mod external_auth;
+pub(crate) mod external_backend;
 mod feature_use;
 mod filters;
 mod fs_watch;

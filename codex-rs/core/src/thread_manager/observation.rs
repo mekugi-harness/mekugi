@@ -52,6 +52,7 @@ impl RetainedUsage {
                 skills: self.skills,
                 activity: None,
                 background_terminal_count: None,
+                capabilities: None,
             });
         }
     }

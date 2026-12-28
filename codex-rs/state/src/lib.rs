@@ -44,6 +44,7 @@ pub use runtime::MAX_GUARDIAN_REVIEW_RECORDS;
 pub use runtime::MAX_GUARDIAN_REVIEW_RECORDS_PER_THREAD;
 /// Preferred entrypoint: owns configuration and metrics.
 pub use runtime::StateRuntime;
+pub use runtime::ThreadExternalBackend;
 pub use sqlite::SqliteConfig;
 pub use sqlite::SqlitePoolWriteExt;
 pub use sqlite::retry_on_busy as retry_on_sqlite_busy;

@@ -72,6 +72,13 @@ impl ThreadRequestProcessor {
         &self,
         params: ThreadRevertPreviewParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        if let Ok(parsed_id) = ThreadId::from_string(&params.thread_id) {
+            self.ensure_external_backend_capability(
+                parsed_id,
+                crate::external_backend::ExternalBackendOperation::Rollback,
+            )
+            .await?;
+        }
         let (id, thread) = self.load_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         let planned = async {

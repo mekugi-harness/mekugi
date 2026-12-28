@@ -42,6 +42,7 @@ use tracing::warn;
 
 mod backfill;
 mod external_agent_config_imports;
+mod external_backends;
 mod goals;
 mod guardian_feedback;
 mod logs;
@@ -69,6 +70,7 @@ pub use external_agent_config_imports::ExternalAgentConfigImportDetailsRecord;
 pub use external_agent_config_imports::ExternalAgentConfigImportFailureRecord;
 pub use external_agent_config_imports::ExternalAgentConfigImportHistoryRecord;
 pub use external_agent_config_imports::ExternalAgentConfigImportSuccessRecord;
+pub use external_backends::ThreadExternalBackend;
 pub use goals::GoalAccountingMode;
 pub use goals::GoalAccountingOutcome;
 pub use goals::GoalStore;

@@ -3087,6 +3087,7 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns(compacted: b
             },
             activity: None,
             background_terminal_count: Some(0),
+            capabilities: None,
         })
     );
 

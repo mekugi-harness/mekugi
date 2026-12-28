@@ -1253,6 +1253,7 @@ impl CodexThread {
                 skills,
                 activity,
                 background_terminal_count,
+                capabilities: None,
             },
         )
     }

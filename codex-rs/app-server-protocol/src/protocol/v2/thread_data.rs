@@ -162,6 +162,37 @@ impl From<ThreadSource> for CoreThreadSource {
     }
 }
 
+/// Feature capabilities supported by a thread's backing runtime.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub struct ThreadCapabilities {
+    pub rollback: bool,
+    pub fork: bool,
+    pub side_threads: bool,
+    pub context_reset: bool,
+}
+
+impl ThreadCapabilities {
+    pub const fn native() -> Self {
+        Self {
+            rollback: true,
+            fork: true,
+            side_threads: true,
+            context_reset: true,
+        }
+    }
+
+    pub const fn gemini_web() -> Self {
+        Self {
+            rollback: false,
+            fork: false,
+            side_threads: false,
+            context_reset: true,
+        }
+    }
+}
+
 /// Extra app-server data for a thread.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -176,6 +207,10 @@ pub struct ThreadExtra {
     /// Number of active background terminals on this loaded thread, when known.
     #[serde(default)]
     pub background_terminal_count: Option<u32>,
+    /// Explicit thread capability flags when restricted by an external backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub capabilities: Option<ThreadCapabilities>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

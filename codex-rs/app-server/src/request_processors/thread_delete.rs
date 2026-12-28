@@ -47,6 +47,11 @@ impl ThreadRequestProcessor {
                 .map_err(thread_store_delete_error)?;
         }
         for thread_id_to_delete in thread_ids.iter().copied() {
+            if let Some(state_db) = self.state_db.as_ref() {
+                self.external_backend
+                    .delete_thread_session(state_db.as_ref(), thread_id_to_delete)
+                    .await;
+            }
             self.prepare_thread_for_delete(thread_id_to_delete).await?;
         }
 
