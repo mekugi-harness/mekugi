@@ -386,6 +386,10 @@
       // A new thread's workspace can change independently of its profile.
       void workspace;
       if (shell || busy || !connected) return;
+      if (selectedBackend === "gemini-web") {
+        const openaiProfile = profiles?.find((p) => p.providerId === "openai");
+        return { profile: openaiProfile?.id || undefined };
+      }
       if (selectedBackend !== "mekugi") {
         if (activeAcpAgent?.kind === "gemini" && activeGeminiAccountId)
           return { agentId: activeAcpAgent.id, accountId: activeGeminiAccountId };
@@ -1010,7 +1014,7 @@
           {/if}
           {#if profiles?.length || models || acpAgents.length}
             <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
-              {#if !activeAcpAgent && profiles?.length}
+              {#if !activeAcpAgent && !isNativeGeminiWeb && profiles?.length}
                 <Picker
                   class="min-w-0 shrink text-body"
                   label="Profile"
