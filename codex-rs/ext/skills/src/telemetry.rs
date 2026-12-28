@@ -169,3 +169,73 @@ impl TurnLifecycleContributor for SkillTelemetry {
         })
     }
 }
+
+#[derive(Clone)]
+pub(crate) struct SkillAnalytics {
+    metrics: Option<Arc<dyn codex_extension_api::ExtensionMetrics>>,
+    turn_metrics: Option<Arc<SkillTurnMetrics>>,
+}
+
+impl SkillAnalytics {
+    pub(crate) fn from_stores(
+        session_store: &codex_extension_api::ExtensionData,
+        thread_store: &codex_extension_api::ExtensionData,
+    ) -> Option<Self> {
+        Some(Self {
+            metrics: session_store
+                .get::<crate::state::SkillsSessionState>()
+                .and_then(|state| state.extension_metrics.clone()),
+            turn_metrics: thread_store
+                .get_or_init(ActiveSkillTurnMetrics::default)
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .upgrade(),
+        })
+    }
+
+    pub(crate) fn track_skill_invocation(
+        &self,
+        skill: &crate::catalog::SkillCatalogEntry,
+        source: &crate::catalog::SkillSourceLocation,
+        model: String,
+        turn_id: String,
+        invocation_type: crate::invocation::InvocationType,
+    ) {
+        let invocation = skill.invocation(source, invocation_type);
+        let turn_metrics = self
+            .turn_metrics
+            .as_ref()
+            .filter(|turn| turn.turn_id == turn_id);
+        if let Some(turn_metrics) = &turn_metrics {
+            turn_metrics.record_plugin(invocation.plugin_id.as_deref());
+        }
+        if let Some(metrics) = &self.metrics {
+            let skill_name_tag = sanitize_metric_tag_value(skill.name.as_str());
+            let plugin_id_tag = sanitize_metric_tag_value(
+                invocation.plugin_id.as_deref().unwrap_or("unattributed"),
+            );
+            let model_slug_tag = sanitize_metric_tag_value(model.as_str());
+            let reasoning_effort = turn_metrics
+                .as_ref()
+                .map(|turn| turn.reasoning_effort.as_str())
+                .unwrap_or("unknown");
+            let invoke_type = match invocation_type {
+                crate::invocation::InvocationType::Explicit => "explicit",
+                crate::invocation::InvocationType::Implicit => "implicit",
+            };
+            metrics.counter(
+                "codex.skill.injected",
+                /*inc*/ 1,
+                &[
+                    ("status", "ok"),
+                    ("skill", skill_name_tag.as_str()),
+                    ("invoke_type", invoke_type),
+                    ("plugin_id", plugin_id_tag.as_str()),
+                    ("model_slug", model_slug_tag.as_str()),
+                    ("reasoning_effort", reasoning_effort),
+                ],
+            );
+        }
+    }
+}

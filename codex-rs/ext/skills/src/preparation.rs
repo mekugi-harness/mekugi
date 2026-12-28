@@ -4,7 +4,6 @@
 use crate::HostSkillsSnapshot;
 use crate::SkillsExtensionConfig;
 use crate::catalog::SkillCatalog;
-use crate::catalog::SkillCatalogEntry;
 use crate::catalog::apply_plugin_denials;
 use crate::provider::SkillListQuery;
 use crate::provider::attribute_executor_plugins;
@@ -12,7 +11,6 @@ use crate::sources::SkillProviders;
 use crate::state::SkillsSessionState;
 use crate::state::SkillsThreadState;
 use crate::step_state::CatalogStatus;
-use crate::step_state::HostReads;
 use crate::step_state::SkillsStepState;
 use codex_extension_api::StepPreparationInput;
 
@@ -46,25 +44,8 @@ pub(crate) async fn prepare_catalogs(
     } else {
         CatalogStatus::Disabled
     };
-    let tools_enabled =
-        discovery_v2 || cloud_enabled || !input.ready_selected_capability_roots.is_empty();
-    // Keep the pre-existing V1 tool contract unchanged.
-    let host_only = !tools_enabled
-        && host_catalog
-            .as_ref()
-            .is_some_and(|host| host.entries.iter().any(SkillCatalogEntry::is_model_visible));
-    let host_reads = input
-        .step_store
-        .get::<crate::HostSkillsRead>()
-        .filter(|_| discovery_v2 || host_only)
-        .and_then(|runtime| {
-            HostSkillsSnapshot::for_step(input.step_store, input.turn_store)
-                .map(|snapshot| HostReads { runtime, snapshot })
-        });
     SkillsStepState {
-        host_reads,
         discovery_v2,
-        tools_enabled,
         catalog: thread_state.prepare_step_catalog(cloud, executor, discovery_v2),
         host_catalog,
         cloud_status,

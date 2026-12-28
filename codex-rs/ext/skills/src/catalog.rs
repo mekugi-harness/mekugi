@@ -145,26 +145,6 @@ impl SkillResourceId {
             .map(|resource| resource.environment_id.as_str())
     }
 
-    pub(crate) fn bind_environment_package_resource(
-        &self,
-        package: &SkillPackageId,
-        resource: impl Into<String>,
-    ) -> Option<Self> {
-        let resource = resource.into();
-        let relative = package.relative_resource_path(&resource)?;
-        let environment = self.environment_path.as_ref()?;
-        let path = environment.package_root.join(relative).ok()?;
-        path.starts_with(&environment.package_root).then(|| Self {
-            id: resource,
-            environment_path: Some(EnvironmentSkillResource {
-                environment_id: environment.environment_id.clone(),
-                package_root: environment.package_root.clone(),
-                path,
-                contents: None,
-            }),
-        })
-    }
-
     pub(crate) fn environment_path(&self) -> Option<(&str, &PathUri)> {
         self.environment_path
             .as_ref()
@@ -301,7 +281,7 @@ impl SkillCatalogEntry {
         self.name.starts_with("skill://")
             || self.name.contains('@')
             || self.name.len() > crate::render::MAX_SKILL_NAME_BYTES
-            || crate::aliases::SkillLocator::parse_alias_source(&self.name).is_some()
+            || crate::aliases::parse_alias_source(&self.name).is_some()
     }
 
     /// Prefix reserved names so the resolver cannot interpret a handle as an alias or URI.

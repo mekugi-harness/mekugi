@@ -26,15 +26,9 @@ mod sources;
 mod state;
 mod step_state;
 mod telemetry;
-mod tools;
 mod warnings;
 mod world_state;
 mod world_state_catalogs;
-
-use codex_exec_server::ExecutorFileSystem;
-use codex_exec_server::FileSystemSandboxContext;
-use codex_extension_api::ExtensionFuture;
-use std::sync::Arc;
 
 pub use catalog::merge_catalogs;
 pub use config::SkillsExtensionConfig;
@@ -74,13 +68,6 @@ pub struct PathlessHostSkills;
 pub struct GroupedSkills {
     pub layout: codex_config::SkillCatalogLayout,
     pub host_descriptions: std::collections::HashMap<(String, Option<String>), String>,
-}
-
-/// Sandboxed host skill reads captured for one model step.
-pub struct HostSkillsRead {
-    pub file_system: Arc<dyn ExecutorFileSystem>,
-    pub sandbox: FileSystemSandboxContext,
-    pub on_invocation: Box<dyn Fn(SkillInvocation) -> ExtensionFuture<'static, ()> + Send + Sync>,
 }
 
 /// Selected environments whose discovery can use a turn-scoped filesystem grant.

@@ -5,9 +5,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use serde::Deserialize;
-use serde::Serialize;
-
 use crate::catalog::SkillSourceKind;
 use crate::step_state::SkillToolAuthoritySelector;
 
@@ -20,62 +17,27 @@ fn alias_prefix(source: &SkillSourceKind) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(from = "String", into = "String")]
-pub(crate) struct SkillLocator {
-    value: String,
-    alias_source: Option<SkillSourceKind>,
-}
-
-impl From<String> for SkillLocator {
-    fn from(value: String) -> Self {
-        let alias_source = Self::parse_alias_source(&value);
-        Self {
-            value,
-            alias_source,
+pub(crate) fn parse_alias_source(value: &str) -> Option<SkillSourceKind> {
+    value.split_once('/').and_then(|(root, suffix)| {
+        if suffix.is_empty() {
+            return None;
         }
-    }
-}
-
-impl SkillLocator {
-    pub(crate) fn parse_alias_source(value: &str) -> Option<SkillSourceKind> {
-        value.split_once('/').and_then(|(root, suffix)| {
-            if suffix.is_empty() {
-                return None;
-            }
-            let (prefix, index) = root.split_at_checked(1)?;
-            if index.is_empty()
-                || !index.bytes().all(|byte| byte.is_ascii_digit())
-                || (index.len() > 1 && index.starts_with('0'))
-            {
-                return None;
-            }
-            index.parse::<usize>().ok()?;
-            [
-                SkillSourceKind::Cloud,
-                SkillSourceKind::Executor,
-                SkillSourceKind::Host,
-            ]
-            .into_iter()
-            .find(|source| alias_prefix(source) == Some(prefix))
-        })
-    }
-}
-
-impl From<SkillLocator> for String {
-    fn from(locator: SkillLocator) -> Self {
-        locator.value
-    }
-}
-
-impl SkillLocator {
-    pub(crate) fn as_str(&self) -> &str {
-        &self.value
-    }
-
-    pub(crate) fn alias_source(&self) -> Option<&SkillSourceKind> {
-        self.alias_source.as_ref()
-    }
+        let (prefix, index) = root.split_at_checked(1)?;
+        if index.is_empty()
+            || !index.bytes().all(|byte| byte.is_ascii_digit())
+            || (index.len() > 1 && index.starts_with('0'))
+        {
+            return None;
+        }
+        index.parse::<usize>().ok()?;
+        [
+            SkillSourceKind::Cloud,
+            SkillSourceKind::Executor,
+            SkillSourceKind::Host,
+        ]
+        .into_iter()
+        .find(|source| alias_prefix(source) == Some(prefix))
+    })
 }
 
 /// Owns thread-wide alias allocation independently of provider caches.
@@ -114,15 +76,6 @@ pub(crate) struct SkillCatalogAliases {
 }
 
 impl SkillCatalogAliases {
-    pub(crate) fn resolve(&self, locator: &SkillLocator) -> Option<String> {
-        let plan = match locator.alias_source() {
-            Some(SkillSourceKind::Cloud) => &self.cloud,
-            Some(SkillSourceKind::Executor) => &self.executor,
-            Some(SkillSourceKind::Host | SkillSourceKind::Custom(_)) | None => return None,
-        };
-        plan.expand(locator.as_str())
-    }
-
     fn extend<'a>(
         &mut self,
         selector: SkillToolAuthoritySelector,
@@ -237,12 +190,6 @@ impl AliasPlan {
         let root = self.root_for_locator(locator)?;
         let suffix = &locator[root.value.trim_end_matches('/').len()..];
         Some(format!("{}{suffix}", root.name))
-    }
-
-    fn expand(&self, alias: &str) -> Option<String> {
-        let (name, suffix) = alias.split_once('/')?;
-        let root = self.roots.iter().find(|root| root.name == name)?;
-        Some(format!("{}/{suffix}", root.value.trim_end_matches('/')))
     }
 
     pub(crate) fn root_lines_for(&self, used: &HashSet<String>) -> Vec<String> {
