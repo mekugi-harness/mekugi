@@ -1,5 +1,6 @@
 ---
 source: core/tests/first_request_guidance.rs
+assertion_line: 448
 expression: snapshot
 ---
 # settings
@@ -132,6 +133,12 @@ declare const tools: { get_context_remaining(args: {}): Promise<{
 }>; };
 ```
 
+### `request_user_input_async`
+Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in <question_answers>: {id,choice,note?} (1-based), {id,other}, or {id,skipped:true}. Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.
+
+### `send_message_to_user_async`
+Message the user mid-turn.
+
 ### `view_image`
 View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.
 
@@ -262,105 +269,7 @@ Waits on a yielded `exec` cell and returns new output or completion.
   "type": "function"
 }
 
-## tools[2]: function/request_user_input_async
-Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as user messages <question_answers>[answers]</question_answers> containing only newly answered objects: {id,choice,note?} (1-based choice), {id,other}, or {id,skipped:true}. Mark at most one option recommended: true; preserve option order. Omit options for free text only. A preselected option is not submitted automatically. Batch independent questions. If an outstanding answer could change another question's premise or options, apply that answer before asking the dependent question. Continue independent work while waiting.
-
-{
-  "name": "request_user_input_async",
-  "parameters": {
-    "additionalProperties": false,
-    "properties": {
-      "questions": {
-        "description": "One or more questions. Runtime assigns session-unique IDs.",
-        "items": {
-          "additionalProperties": false,
-          "properties": {
-            "header": {
-              "description": "Optional short UI heading.",
-              "type": "string"
-            },
-            "options": {
-              "description": "Choices in order (UI adds Other); omit for free text.",
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "description": {
-                    "description": "Impact or tradeoff of this choice.",
-                    "type": "string"
-                  },
-                  "label": {
-                    "description": "Short user-facing label.",
-                    "type": "string"
-                  },
-                  "preview": {
-                    "description": "Literal copy or Markdown (no HTML). Show the same example per option. Exclusive with preview_figure.",
-                    "type": "string"
-                  },
-                  "preview_figure": {
-                    "additionalProperties": true,
-                    "description": "For visual choices, show the same example per option as a leaf figure. Call text(figure.help()) first. No report or preview.",
-                    "properties": {},
-                    "type": "object"
-                  },
-                  "recommended": {
-                    "description": "At most one per question; preserves option order.",
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "label"
-                ],
-                "type": "object"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "question": {
-              "description": "Complete question shown to the user.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "question"
-          ],
-          "type": "object"
-        },
-        "minItems": 1,
-        "type": "array"
-      }
-    },
-    "required": [
-      "questions"
-    ],
-    "type": "object"
-  },
-  "strict": false,
-  "type": "function"
-}
-
-## tools[3]: function/send_message_to_user_async
-Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-turn user question or status request without ending the turn. The tool returns immediately without waiting for a reply. Do not send questions that need a reply (use request_user_input_async instead), and do not put the final answer here.
-
-{
-  "name": "send_message_to_user_async",
-  "parameters": {
-    "additionalProperties": false,
-    "properties": {
-      "message": {
-        "description": "The concise update, blocker, or answer to send to the user.",
-        "type": "string"
-      }
-    },
-    "required": [
-      "message"
-    ],
-    "type": "object"
-  },
-  "strict": false,
-  "type": "function"
-}
-
-## tools[4]: function/new_context
+## tools[2]: function/new_context
 Start a summary-free context window to continue unfinished work or switch to a new task cleanly. Update durable state and reset at clean boundaries (phase changes such as discovery to implementation or verification, after dead-end debugging, or when switching tasks) whenever dropping stale context helps, not only near the window limit. Batch state updates (task record or handoff) ahead of this call in the same checkpoint. Pass reload.sources with the active task record or handoff, immediately needed guidance, and targeted file line ranges for the next step (omitted reload reuses the retained selection; sources:[] clears it for a clean task switch). Sources are read before inference after this and later manual or automatic resets. Environment state is unchanged.
 
 {
@@ -391,7 +300,7 @@ Start a summary-free context window to continue unfinished work or switch to a n
   "type": "function"
 }
 
-## tools[5]: function/switch_project
+## tools[3]: function/switch_project
 Move this thread to another project from the next step, including resume. Call alone before any recorded workspace edit, after shells and cells finish. For one command use workdir.
 
 {
@@ -413,7 +322,7 @@ Move this thread to another project from the next step, including resume. Call a
   "type": "function"
 }
 
-## tools[6]: web_search
+## tools[4]: web_search
 
 {
   "external_web_access": true,

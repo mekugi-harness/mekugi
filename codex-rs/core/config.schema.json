@@ -859,12 +859,6 @@
             "daybreak_program_propagation": {
               "type": "boolean"
             },
-            "defer_async_user_messaging": {
-              "type": "boolean"
-            },
-            "defer_current_time_tool": {
-              "type": "boolean"
-            },
             "defer_mailbox_preemption": {
               "type": "boolean"
             },
@@ -7607,12 +7601,6 @@
           "type": "boolean"
         },
         "daybreak_program_propagation": {
-          "type": "boolean"
-        },
-        "defer_async_user_messaging": {
-          "type": "boolean"
-        },
-        "defer_current_time_tool": {
           "type": "boolean"
         },
         "defer_mailbox_preemption": {

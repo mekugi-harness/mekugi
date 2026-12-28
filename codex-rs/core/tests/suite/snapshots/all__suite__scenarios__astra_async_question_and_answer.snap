@@ -1,17 +1,18 @@
 ---
 source: core/tests/suite/scenarios.rs
-expression: "context_snapshot::format_context_snapshot(\"Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+assertion_line: 1192
+expression: "context_snapshot::format_context_snapshot(\"Astra uses Code Mode to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
-Scenario: Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
+Scenario: Astra uses Code Mode to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=682f9daf9fc09f27):
-        - namespace/functions; hash=1bcf0b2c022ce11f
+00:additional_tools/developer (1; hash=232fc20eb3493d07):
+        - namespace/functions; hash=3c869bf634904f93
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -35,8 +36,11 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
 06:message/user:
     Draft a short launch update. Ask me who it is for and keep working while I answer.
 -- request 2 (request) --
-07:function_call/functions.request_user_input_async:{"questions":[{"header":"Audience","options":[{"description":"Internal team","label":"Internal team"},{"..."question":"Who should receive the launch update?"}]} [hash=8a9e2a2c486e98e7]
-08:function_call_output:{"ids":["q1"]}
+07:custom_tool_call/exec:text(await tools.request_user_input_async({"questions":[{"header":"Audience","options":[{"description":"...uestion":"Who should receive the launch update?"}]})) [hash=c589eb533027cb18]
+08:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | {"ids":["q1"]}
 -- request 3 (request) --
 09:message/assistant:
     I drafted a short launch update.
@@ -48,13 +52,26 @@ Scenario: Astra uses the catalog question schema to ask who a launch update is f
 11:message/assistant:
     Here is the launch update for customers.
 12:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-13:additional_tools/developer (1; hash=e07a59f3a5cd4cd7):
-        - namespace/functions; hash=dd00fea795a7018b
-          - custom/exec
-14:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### `exec_command`
+    Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+
+    ### Session shell helpers
+
+    <OMITTED 43 LINES; ~680 TOKENS; hash=dcd3d79ba02147ef>
+      session_id?: number;
+      status: "completed" | "backgrounded" | "interactive";
+      termination_reason?: "timeout" | "cancelled" | "failed";
+      total_lines?: number;
+      truncated: boolean;
+      wall_time_seconds: number;
+    }>; };
+    ```
+13:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-15:message/user:
+14:message/user:
     <ENVIRONMENT_CONTEXT>
-16:message/user:
+15:message/user:
     Now give it an email subject.

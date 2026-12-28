@@ -1,5 +1,6 @@
 ---
 source: core/tests/first_request_guidance.rs
+assertion_line: 134
 expression: snapshot
 ---
 You are Codex, an agent based on GPT-6. You and the user share a workspace, and your job is to collaborate with them until their intended goal is completely handled.
@@ -252,6 +253,9 @@ declare const tools: { get_context_remaining(args: {}): Promise<{
 }>; };
 ```
 
+### `request_user_input_async`
+Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in <question_answers>: {id,choice,note?} (1-based), {id,other}, or {id,skipped:true}. Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.
+
 ### `view_image`
 View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.
 
@@ -329,20 +333,6 @@ declare const tools: { write_stdin(args: {
   total_lines?: number;
   truncated: boolean;
   wall_time_seconds: number;
-}>; };
-```
-
-## clock
-Tools for reading and waiting on time.
-
-### `clock__curr_time`
-Return the current time in UTC.
-
-exec tool declaration:
-```ts
-declare const tools: { clock__curr_time(args: {}): Promise<{
-  // Current UTC time formatted as YYYY-MM-DD HH:MM:SS UTC.
-  current_time: string;
 }>; };
 ```
 
