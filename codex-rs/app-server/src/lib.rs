@@ -114,6 +114,7 @@ mod error_code;
 mod extensions;
 mod external_auth;
 pub(crate) mod external_backend;
+pub(crate) mod external_backend_lifecycle;
 mod feature_use;
 mod filters;
 mod fs_watch;

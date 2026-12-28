@@ -80,7 +80,16 @@ export type {
 export const protocolVersion = "9" as const;
 export const subprotocol = "mekugi.control.v9" as const;
 
-export type Thread = StableThread & { extra?: ThreadExtra | null };
+export type ThreadCapabilities = {
+  rollback: boolean;
+  fork: boolean;
+  sideThreads: boolean;
+  contextReset: boolean;
+};
+
+export type Thread = StableThread & {
+  extra?: (ThreadExtra & { capabilities?: ThreadCapabilities | null }) | null;
+};
 export type ThreadResumeResponse = StableThreadResumeResponse & {
   activePermissionProfile?: ActivePermissionProfile | null;
   initialTurnsPage?: TurnsPage | null;
@@ -255,6 +264,8 @@ export type Listed = {
   updated?: number;
   status: Status;
   waiting?: number;
+  modelProvider?: string;
+  capabilities?: ThreadCapabilities;
 };
 
 export type Session = {
@@ -674,6 +685,7 @@ export type Start = {
   workspace?: string;
   profile?: string;
   model?: string;
+  modelProvider?: string;
   effort?: string;
 };
 

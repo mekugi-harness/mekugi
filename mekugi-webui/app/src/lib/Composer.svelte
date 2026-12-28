@@ -503,6 +503,8 @@
               text = "";
             },
             rewind() {
+              const caps = originMachine.sessions?.find((s) => s.id === thread)?.capabilities;
+              if (caps && !caps.rollback) return "Rollback is not supported for this thread.";
               if (stoppable) return "Wait for the thread to be idle before rewinding.";
               finishInDialog();
               rewindThread = thread;
@@ -529,6 +531,8 @@
               text = "";
             },
             async oneOff(task, read, oneOffSkills) {
+              const caps = originMachine.sessions?.find((s) => s.id === thread)?.capabilities;
+              if (caps && !caps.sideThreads) return "Side threads are not supported for this thread.";
               if (oneOffOpen && !replace) {
                 finishInDialog();
                 replacing = true;

@@ -512,7 +512,8 @@ impl MessageProcessor {
             thread_state_manager,
             thread_watch_manager,
             Arc::clone(&skills_watcher),
-        );
+        )
+        .with_external_backend(state_db.clone(), thread_processor.external_backend());
         if let Some(startup_config) = plugin_startup_tasks {
             let reload_config = match startup_config {
                 PluginStartupConfig::Current => {

@@ -90,8 +90,9 @@
       selectedBackend = "mekugi";
     }
   });
+  const isNativeGeminiWeb = $derived(selectedBackend === "gemini-web");
   const activeAcpAgent = $derived(
-    selectedBackend !== "mekugi"
+    selectedBackend !== "mekugi" && selectedBackend !== "gemini-web"
       ? acpAgents.find((agent) => agent.id === selectedBackend)
       : undefined,
   );
@@ -154,6 +155,29 @@
   const modelProviders = $derived.by<ModelProviderGroup[]>(() => {
     const list: ModelProviderGroup[] = [
       { id: "mekugi", label: "Mekugi", kind: "mekugi", models: models ?? [] },
+      {
+        id: "gemini-web",
+        label: "Gemini Web (Native)",
+        kind: "gemini",
+        ready: true,
+        models: [
+          {
+            id: "gemini-web",
+            model: "gemini-web",
+            displayName: "Gemini Web (Native)",
+            description: "Native Gemini Web backend via app-server",
+            hidden: false,
+            isDefault: true,
+            supportedReasoningEfforts: [],
+            defaultReasoningEffort: "medium",
+            upgrade: null,
+            upgradeInfo: null,
+            availabilityNux: null,
+            inputModalities: ["text"],
+            supportsPersonality: false,
+          } as unknown as Model,
+        ],
+      },
     ];
     for (const agent of acpAgents) {
       const cat = acpCatalogToModels(acpState?.agentConfigHints.get(agent.id));
@@ -571,8 +595,7 @@
     }
     if (
       controller ||
-      loadingCatalog ||
-      !models ||
+      (!isNativeGeminiWeb && (loadingCatalog || !models)) ||
       fileRequest ||
       !connected ||
       !workspace.trim() ||
@@ -591,9 +614,10 @@
       const hasDeferred = submitted.some((item) => "path" in item && item.deferred);
       const request: Start = {
         workspace,
-        profile: profile || undefined,
-        model,
-        effort: effort || undefined,
+        profile: isNativeGeminiWeb ? undefined : profile || undefined,
+        model: isNativeGeminiWeb ? model || "gemini-web" : model,
+        modelProvider: isNativeGeminiWeb ? "gemini-web" : undefined,
+        effort: isNativeGeminiWeb ? undefined : effort || undefined,
       };
       const openStarted = (
         started: InitialInput["started"],
@@ -706,6 +730,7 @@
       !busy &&
       !!workspace.trim() &&
       (!!activeAcpAgent ||
+        isNativeGeminiWeb ||
         (!loadingCatalog && !fileRequest && !tray?.checkingPath() && !!models && !emptyShell)),
   );
   const ready = $derived(sendable && (!!text.trim() || !!activeItems.length));

@@ -172,3 +172,78 @@ for line in sys.stdin:
     db.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn external_rollout_init_and_append_round_trip() -> anyhow::Result<()> {
+    let codex_home = tempfile::tempdir()?;
+    let thread_id = ThreadId::new();
+    let cwd = codex_home.path().join("workspace");
+    std::fs::create_dir_all(&cwd)?;
+    let now = chrono::Utc::now();
+
+    let rollout_path = crate::external_backend_lifecycle::init_external_rollout(
+        codex_home.path(),
+        thread_id,
+        &cwd,
+        now,
+    )
+    .await?;
+    assert!(rollout_path.exists());
+
+    let turn_id = "turn-e2e-1".to_string();
+    let items = vec![
+        codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(
+            codex_protocol::protocol::TurnStartedEvent {
+                turn_attribution: None,
+                turn_id: turn_id.clone(),
+                root_turn_id: Some(turn_id.clone()),
+                trace_id: None,
+                started_at: Some(now.timestamp()),
+                model_context_window: None,
+            },
+        )),
+        codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::UserMessage(
+            codex_protocol::protocol::UserMessageEvent {
+                message: "hello native gemini".to_string(),
+                ..Default::default()
+            },
+        )),
+        codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::AgentReasoning(
+            codex_protocol::protocol::AgentReasoningEvent {
+                text: "thinking".to_string(),
+            },
+        )),
+        codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::AgentMessage(
+            codex_protocol::protocol::AgentMessageEvent {
+                moderation: None,
+                message: "hi from native gemini".to_string(),
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+            },
+        )),
+        codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnComplete(
+            codex_protocol::protocol::TurnCompleteEvent {
+                root_turn_id: Some(turn_id.clone()),
+                turn_id,
+                last_agent_message: Some("hi from native gemini".to_string()),
+                error: None,
+                started_at: Some(now.timestamp()),
+                completed_at: Some(now.timestamp()),
+                duration_ms: Some(12),
+                time_to_first_token_ms: None,
+            },
+        )),
+    ];
+    for item in &items {
+        codex_rollout::append_rollout_item_to_path(&rollout_path, item).await?;
+    }
+
+    let raw = std::fs::read_to_string(&rollout_path)?;
+    assert!(raw.contains(GEMINI_WEB_PROVIDER_ID));
+    assert!(raw.contains("hello native gemini"));
+    assert!(raw.contains("hi from native gemini"));
+    assert!(raw.lines().count() >= 6);
+    Ok(())
+}

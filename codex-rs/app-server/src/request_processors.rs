@@ -517,7 +517,7 @@ mod thread_enrichment;
 mod thread_input;
 pub(crate) mod thread_list_state;
 mod thread_memory;
-mod thread_processor;
+pub(crate) mod thread_processor;
 mod thread_queue_processor;
 mod thread_read_state;
 mod thread_sections;

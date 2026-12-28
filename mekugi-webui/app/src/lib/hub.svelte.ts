@@ -221,6 +221,8 @@ function threadToListed(thread: Thread): Listed {
       thread.updatedAt > 0 && Number.isFinite(thread.updatedAt)
         ? thread.updatedAt * 1000
         : undefined,
+    modelProvider: thread.modelProvider || undefined,
+    capabilities: thread.extra?.capabilities ?? undefined,
     ...listedActivity(thread.status),
   };
 }
@@ -1631,6 +1633,7 @@ class Hub {
         cwd: start.workspace || null,
         ...(start.profile ? { profile: start.profile } : {}),
         model: start.model || null,
+        ...(start.modelProvider ? { modelProvider: start.modelProvider } : {}),
         ...(config ? { config } : {}),
       };
       const response = await machine.request<ThreadStartResponse>("thread/start", params, {

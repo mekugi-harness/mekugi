@@ -681,6 +681,8 @@
   }
 
   async function openOneOff(draft: Omit<InitialInput, "started" | "onstarted">) {
+    const caps = machine.sessions?.find((s) => s.id === id)?.capabilities;
+    if (caps && !caps.sideThreads) return "Side threads are not supported for this thread.";
     if (sideChanging) return "One-off is already changing.";
     const owner = machine;
     const main = id;

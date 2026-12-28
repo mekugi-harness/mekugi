@@ -655,6 +655,10 @@ impl ThreadRequestProcessor {
         }
     }
 
+    pub(crate) fn external_backend(&self) -> Arc<crate::external_backend::ExternalBackendManager> {
+        Arc::clone(&self.external_backend)
+    }
+
     pub(super) async fn ensure_external_backend_capability(
         &self,
         thread_id: ThreadId,
@@ -1621,6 +1625,24 @@ impl ThreadRequestProcessor {
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<(), JSONRPCErrorError> {
+        if params.model_provider.as_deref()
+            == Some(codex_model_provider_info::GEMINI_WEB_PROVIDER_ID)
+        {
+            let Some(state_db) = self.state_db.as_ref() else {
+                return Err(internal_error(
+                    "gemini-web threads require state_db to be initialized",
+                ));
+            };
+            return crate::external_backend_lifecycle::start_gemini_web_thread(
+                self.config.as_ref(),
+                state_db.as_ref(),
+                self.thread_store.as_ref(),
+                self.outgoing.as_ref(),
+                request_id,
+                &params,
+            )
+            .await;
+        }
         let ThreadStartParams {
             family,
             profile,
@@ -3274,6 +3296,12 @@ impl ThreadRequestProcessor {
                 .map_err(|err| {
                     internal_error(format!("failed to reset gemini-web session: {err}"))
                 })?;
+            crate::external_backend_lifecycle::record_gemini_web_context_reset(
+                state_db.as_ref(),
+                self.outgoing.as_ref(),
+                parsed_id,
+            )
+            .await;
             return Ok(ThreadCompactStartResponse {});
         }
         let (_, thread) = self.load_thread(&thread_id).await?;
@@ -4781,6 +4809,27 @@ impl ThreadRequestProcessor {
                 .contains_key(&thread_id)
         {
             return Err(thread_closing_for_resume(thread_id));
+        }
+
+        if let Ok(thread_id) = ThreadId::from_string(&params.thread_id)
+            && let Some(state_db) = self.state_db.as_ref()
+            && let Ok(Some(ext)) = state_db.get_thread_external_backend(thread_id).await
+            && ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        {
+            let client_request_id = match target {
+                ThreadResumeTarget::Client(req_id) => Some(req_id.clone()),
+                ThreadResumeTarget::DaemonRecovery(_) => None,
+            };
+            crate::external_backend_lifecycle::resume_gemini_web_thread(
+                self.config.as_ref(),
+                state_db.as_ref(),
+                self.thread_store.as_ref(),
+                self.outgoing.as_ref(),
+                client_request_id,
+                thread_id,
+            )
+            .await?;
+            return Ok(ControlFlow::Break(()));
         }
 
         if params.sandbox.is_some() && params.permissions.is_some() {
@@ -7903,7 +7952,7 @@ fn set_thread_name_from_title(thread: &mut Thread, title: String) {
     thread.name = Some(title);
 }
 
-fn thread_from_stored_thread(
+pub(crate) fn thread_from_stored_thread(
     stored: StoredThread,
     fallback_provider: &str,
     fallback_cwd: &AbsolutePathBuf,

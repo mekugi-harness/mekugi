@@ -107,6 +107,8 @@ pub(crate) struct TurnRequestProcessor {
     thread_watch_manager: ThreadWatchManager,
     steer_recency_writer: Arc<Semaphore>,
     skills_watcher: Arc<SkillsWatcher>,
+    state_db: Option<Arc<codex_state::StateRuntime>>,
+    external_backend: Arc<crate::external_backend::ExternalBackendManager>,
 }
 
 fn map_additional_context(
@@ -175,7 +177,19 @@ impl TurnRequestProcessor {
             thread_watch_manager,
             steer_recency_writer: Arc::new(Semaphore::new(/*permits*/ 1)),
             skills_watcher,
+            state_db: None,
+            external_backend: Arc::new(crate::external_backend::ExternalBackendManager::from_env()),
         }
+    }
+
+    pub(crate) fn with_external_backend(
+        mut self,
+        state_db: Option<Arc<codex_state::StateRuntime>>,
+        external_backend: Arc<crate::external_backend::ExternalBackendManager>,
+    ) -> Self {
+        self.state_db = state_db;
+        self.external_backend = external_backend;
+        self
     }
 
     #[tracing::instrument(skip_all)]
@@ -526,6 +540,20 @@ impl TurnRequestProcessor {
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
+        if let Ok(parsed_id) = ThreadId::from_string(&params.thread_id)
+            && let Some(state_db) = self.state_db.as_ref()
+            && let Ok(Some(ext)) = state_db.get_thread_external_backend(parsed_id).await
+            && ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        {
+            return crate::external_backend_lifecycle::start_gemini_web_turn(
+                Arc::clone(&self.external_backend),
+                Arc::clone(state_db),
+                Arc::clone(&self.outgoing),
+                parsed_id,
+                params,
+            )
+            .await;
+        }
         let (thread_id, thread) = self.load_thread(&params.thread_id).await?;
         self.ensure_direct_input_allowed(thread.as_ref()).await?;
         self.config_manager
@@ -1470,6 +1498,19 @@ impl TurnRequestProcessor {
         params: TurnInterruptParams,
     ) -> Result<Option<TurnInterruptResponse>, JSONRPCErrorError> {
         let TurnInterruptParams { thread_id, turn_id } = params;
+        if let Ok(parsed_id) = ThreadId::from_string(&thread_id)
+            && let Some(state_db) = self.state_db.as_ref()
+            && let Ok(Some(ext)) = state_db.get_thread_external_backend(parsed_id).await
+            && ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        {
+            self.external_backend
+                .interrupt_turn(parsed_id, turn_id)
+                .await
+                .map_err(|err| {
+                    internal_error(format!("failed to interrupt gemini-web turn: {err}"))
+                })?;
+            return Ok(Some(TurnInterruptResponse {}));
+        }
         let (thread_uuid, thread) = self.load_thread(&thread_id).await?;
 
         // Startup interrupts have no target and are acknowledged on submission.

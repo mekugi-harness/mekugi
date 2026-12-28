@@ -1487,6 +1487,8 @@ export class ThreadControl {
     machine: Machine;
     id: string;
   }): Promise<{ id: string } | { error: string }> {
+    const caps = machine.sessions?.find((s) => s.id === id)?.capabilities;
+    if (caps && !caps.fork) return { error: "Fork is not supported for this thread." };
     const active = machine === this.#machine && id === this.#id;
     if (active) this.pending++;
     try {
@@ -1509,6 +1511,8 @@ export class ThreadControl {
     beforeItemId: string | null,
     changeIds: string[] | null,
   ): Promise<string | undefined> {
+    const caps = machine.sessions?.find((s) => s.id === threadId)?.capabilities;
+    if (caps && !caps.rollback) return "Rollback is not supported for this thread.";
     if (machine !== this.#machine || threadId !== this.#id || streams.current.activeTurnId)
       return "The selected thread is no longer idle and open.";
     this.pending++;
