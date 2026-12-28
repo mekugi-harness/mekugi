@@ -199,7 +199,7 @@ impl CommandDisplay {
         }
     }
 
-    /// Restore missing details and revisit variable-path reads cached as runs.
+    /// Restore missing details, variable reads and truncated list/search targets.
     pub fn restore_step_display(&mut self) {
         if self.skill_reads.is_empty() && !self.script.is_empty() {
             self.skill_reads = confirmed_skill_reads(&self.script);
@@ -214,6 +214,42 @@ impl CommandDisplay {
             && !self.step_details.is_empty()
             && !possible_variable_read
         {
+            // Older displays stored only the final path component. Refresh
+            // affected steps without reparsing unrelated commands in history.
+            for (i, kind) in self.step_kinds.iter().enumerate() {
+                if !matches!(kind, CommandStepKind::List | CommandStepKind::Search) {
+                    continue;
+                }
+                let source = self.segments.get(i).unwrap_or(&self.script);
+                if !source.contains(['/', '\\']) {
+                    continue;
+                }
+                let (Some(subject), Some(detail)) =
+                    (self.step_subjects.get_mut(i), self.step_details.get_mut(i))
+                else {
+                    continue;
+                };
+                let target = match detail {
+                    Some(CommandStepDetail::Reads { targets, .. }) if targets.len() == 1 => {
+                        &targets[0].path
+                    }
+                    Some(CommandStepDetail::Search { targets, .. }) if targets.len() == 1 => {
+                        &targets[0]
+                    }
+                    None => match subject {
+                        Some(s) => s,
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                if !target.contains(['/', '\\']) {
+                    let (new_kind, new_subject, new_detail) = shell_step(source);
+                    if new_kind == *kind {
+                        *subject = new_subject;
+                        *detail = new_detail;
+                    }
+                }
+            }
             return;
         }
         let steps: Vec<&str> = if self.segments.is_empty() {

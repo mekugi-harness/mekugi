@@ -3380,6 +3380,41 @@ fn command_display_preserves_steps_and_only_attributes_a_resolved_cd() {
 }
 
 #[test]
+fn command_display_preserves_nested_list_and_search_targets_on_resume() {
+    use crate::protocol::item_builders::command_display;
+
+    let script = "ls -lh .codex/sessions/2026/12/28 | tail; rg -il needle .codex/sessions | wc -l";
+    let argv = ["bash", "-lc", script].map(str::to_owned);
+    let display = command_display(&argv, None, Some(0), "").expect("command display");
+    assert_eq!(
+        display.step_kinds,
+        [CommandStepKind::List, CommandStepKind::Search]
+    );
+    assert_eq!(
+        display.step_subjects,
+        [
+            Some(".codex/sessions/2026/12/28".into()),
+            Some("needle .codex/sessions".into())
+        ]
+    );
+    let mut cached = display.clone();
+    let [
+        Some(CommandStepDetail::Reads { targets: paths, .. }),
+        Some(CommandStepDetail::Search { targets, .. }),
+    ] = cached.step_details.as_mut_slice()
+    else {
+        panic!("unexpected details: {:?}", cached.step_details);
+    };
+    assert_eq!(paths[0].path, ".codex/sessions/2026/12/28");
+    assert_eq!(targets, &[".codex/sessions"]);
+    paths[0].path = "28".into();
+    targets[0] = "sessions".into();
+    cached.step_subjects = vec![Some("28".into()), Some("needle sessions".into())];
+    cached.restore_step_display();
+    assert_eq!(cached, display);
+}
+
+#[test]
 fn command_display_classifies_authored_steps_without_assigning_execution_results() {
     use crate::protocol::item_builders::command_display;
 

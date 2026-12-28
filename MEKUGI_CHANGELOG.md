@@ -612,7 +612,8 @@ git diff rust-v0.173.0 HEAD
   (`stepDetails`, derived from a display-only shell parser that supports globs,
   named variables in `mcat` paths and harmless stderr redirects without
   affecting approval or execution), and resolved effective working directory
-  for live and saved commands.
+  for live and saved commands. List and search targets preserve their
+  directory components without changing the wire format.
   Batch status and output still belong to the whole invocation, not to
   individual segments.
 - `item/fileChange/patchUpdated` carries optional `complete: true` on a
