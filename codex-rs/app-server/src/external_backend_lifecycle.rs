@@ -11,13 +11,17 @@ use crate::error_code::INTERNAL_ERROR_CODE;
 use crate::error_code::INVALID_REQUEST_ERROR_CODE;
 use crate::external_backend::ExternalBackendManager;
 use crate::external_backend::ExternalRunnerEvent;
+use crate::external_backend::ExternalTurnAttachment;
+use crate::external_backend::RolloverPreloadPayload;
 use crate::external_backend::apply_thread_capabilities;
 use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
+use base64::Engine as _;
 use chrono::Utc;
 use codex_app_server_protocol::AgentMessageDeltaNotification;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
+use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCErrorError;
@@ -41,6 +45,7 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStartedNotification;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
+use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_model_provider_info::GEMINI_WEB_PROVIDER_ID;
 use codex_protocol::ThreadId;
@@ -58,6 +63,7 @@ use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageEvent;
 use codex_rollout::RolloutItem;
 use codex_rollout::append_rollout_item_to_path;
+use codex_skills::SkillMetadata;
 use codex_state::StateRuntime;
 use codex_state::ThreadExternalBackend;
 use codex_state::ThreadMetadataBuilder;
@@ -65,6 +71,7 @@ use codex_thread_store::ReadThreadParams as StoreReadThreadParams;
 use codex_thread_store::ThreadStore;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::LegacyAppPathString;
+use codex_utils_path_uri::PathUri;
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -315,14 +322,442 @@ fn extract_remote_model(ext: &ThreadExternalBackend) -> Option<String> {
         .and_then(|v| v.get("model").and_then(|m| m.as_str()).map(str::to_string))
 }
 
-fn extract_prompt_text(input: &[UserInput]) -> String {
-    let mut parts = Vec::new();
-    for item in input {
-        if let UserInput::Text { text, .. } = item {
-            parts.push(text.as_str());
+const MAX_INLINED_TEXT_FILE_BYTES: usize = 512 * 1024;
+
+/// Output of preparing a UserInput list for an external turn runner while
+/// keeping the rollout representation intact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreparedExternalTurnInput {
+    /// Plain user text persisted to rollout UserMessageEvent.
+    pub(crate) rollout_message: String,
+    /// Effective prompt sent to the runner (user text + attached skills & text files).
+    pub(crate) prompt_for_runner: String,
+    /// Binary/media attachments forwarded to the runner for upload.
+    pub(crate) attachments: Vec<ExternalTurnAttachment>,
+}
+
+fn infer_mime_type(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_binary_media_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "pdf"
+                | "mp3"
+                | "wav"
+                | "ogg"
+                | "mp4"
+                | "webm"
+        )
+    )
+}
+
+fn parse_base64_data_url(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    if !meta.ends_with(";base64") {
+        return None;
+    }
+    let mime = meta
+        .strip_suffix(";base64")
+        .unwrap_or("application/octet-stream");
+    let mime = if mime.is_empty() {
+        "application/octet-stream"
+    } else {
+        mime
+    };
+    Some((mime.to_string(), data.to_string()))
+}
+
+fn is_text_mime(mime: &str) -> bool {
+    mime.starts_with("text/")
+        || matches!(
+            mime,
+            "application/json" | "application/xml" | "application/javascript"
+        )
+}
+
+fn resolve_skill_markdown_path(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        path.join("SKILL.md")
+    } else {
+        path.to_path_buf()
+    }
+}
+
+async fn read_regular_utf8_file(path: &Path) -> Option<String> {
+    let meta = tokio::fs::symlink_metadata(path).await.ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(text)
+}
+
+/// Collects standing instruction files (CORE.md, INDEX.md, ~/.codex/AGENTS.md,
+/// <cwd>/AGENTS.md) matching Codex / Gemini ACP conventions.
+pub(crate) async fn collect_standing_instructions(
+    home_dir: Option<&Path>,
+    codex_home: &Path,
+    cwd: &Path,
+) -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home_dir {
+        candidates.push(home.join(".agents").join("memories").join("CORE.md"));
+        candidates.push(home.join(".agents").join("memories").join("INDEX.md"));
+        candidates.push(home.join(".codex").join("AGENTS.md"));
+    }
+    let codex_agents = codex_home.join("AGENTS.md");
+    if !candidates.contains(&codex_agents) {
+        candidates.push(codex_agents);
+    }
+    if cwd.is_absolute() {
+        let cwd_agents = cwd.join("AGENTS.md");
+        if !candidates.contains(&cwd_agents) {
+            candidates.push(cwd_agents);
         }
     }
-    parts.join("\n")
+
+    let mut seen = HashSet::new();
+    let mut sections = Vec::new();
+    for path in candidates {
+        let canonical = tokio::fs::canonicalize(&path)
+            .await
+            .unwrap_or_else(|_| path.clone());
+        if !seen.insert(canonical) {
+            continue;
+        }
+        if let Some(text) = read_regular_utf8_file(&path).await {
+            sections.push(format!("### {}\n\n{}", path.display(), text.trim()));
+        }
+    }
+    if sections.is_empty() {
+        None
+    } else {
+        Some(sections.join("\n\n"))
+    }
+}
+
+/// Renders the discovered Codex skill catalog into a concise prompt section.
+pub(crate) fn render_skill_catalog_section(
+    skills: &[SkillMetadata],
+    disabled_paths: &HashSet<PathUri>,
+) -> Option<String> {
+    let mut lines = Vec::new();
+    for skill in skills {
+        if disabled_paths.contains(&skill.path_to_skills_md) {
+            continue;
+        }
+        let path_str = skill.path_to_skills_md.to_string();
+        let desc = skill
+            .short_description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(skill.description.as_str())
+            .trim();
+        if desc.is_empty() {
+            lines.push(format!("- {}: (file: {})", skill.name, path_str));
+        } else {
+            lines.push(format!("- {}: {} (file: {})", skill.name, desc, path_str));
+        }
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "## Skills\nA skill is a set of local instructions stored in a SKILL.md file.\n### Available skills\n{}",
+            lines.join("\n")
+        ))
+    }
+}
+
+/// Builds the first-turn / rollover instruction bundle for a native gemini-web
+/// thread: config base instructions + standing instruction files + Codex skill
+/// catalog loaded through codex-skills-extension.
+pub(crate) async fn build_first_turn_context(
+    config: &Config,
+    thread_manager: &ThreadManager,
+    cwd: &AbsolutePathBuf,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(base) = config.base_instructions.as_deref() {
+        let trimmed = base.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_string());
+        }
+    }
+
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(standing) =
+        collect_standing_instructions(home_dir.as_deref(), &config.codex_home, cwd.as_path()).await
+    {
+        parts.push(standing);
+    }
+
+    let skills_service = thread_manager.skills_service();
+    let plugins_manager = thread_manager.plugins_manager();
+    let fs = thread_manager
+        .environment_manager()
+        .default_environment()
+        .map(|environment| environment.get_filesystem());
+    let plugins_input = config.plugins_config_input();
+    let plugins = plugins_manager.plugins_for_config(&plugins_input).await;
+    let plugin_skill_snapshots = plugins_manager.plugin_skill_snapshots_for_config(&plugins_input);
+    let mut skills_input = codex_skills_extension::HostSkillsLoadInput::new(
+        cwd.clone(),
+        plugins.effective_plugin_skill_roots(),
+        config.config_layer_stack.clone(),
+    )
+    .with_plugin_skill_snapshots(plugin_skill_snapshots);
+    if let Some(environment_id) = thread_manager
+        .environment_manager()
+        .default_environment_id()
+    {
+        skills_input = skills_input.with_environment_id(environment_id);
+    }
+    let skills_request = skills_service.for_request();
+    let snapshot = skills_request
+        .snapshot_for_cwd(&skills_input, false, fs)
+        .await;
+    let outcome = snapshot.outcome();
+    if let Some(catalog) = render_skill_catalog_section(&outcome.skills, &outcome.disabled_paths) {
+        parts.push(catalog);
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
+    }
+}
+
+/// Resolves UserInput items (Text, Skill, Mention, LocalImage, Image, File,
+/// LocalFile) into the prompt + media attachments sent to native-runner.ts
+/// while keeping the plain user text intact for rollout persistence.
+pub(crate) async fn prepare_external_turn_input(
+    input: &[UserInput],
+    cwd: &Path,
+) -> PreparedExternalTurnInput {
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut extra_sections: Vec<String> = Vec::new();
+    let mut attachments: Vec<ExternalTurnAttachment> = Vec::new();
+    let mut seen_skills: HashSet<PathBuf> = HashSet::new();
+    let mut seen_files: HashSet<PathBuf> = HashSet::new();
+
+    for item in input {
+        match item {
+            UserInput::Text { text, .. } => {
+                text_parts.push(text.clone());
+            }
+            UserInput::Skill { name, path } => {
+                let skill_path = resolve_skill_markdown_path(path);
+                let canonical = tokio::fs::canonicalize(&skill_path)
+                    .await
+                    .unwrap_or_else(|_| skill_path.clone());
+                if !seen_skills.insert(canonical) {
+                    continue;
+                }
+                match tokio::fs::read_to_string(&skill_path).await {
+                    Ok(contents) => {
+                        extra_sections.push(format!(
+                            "<skill>\n<name>{name}</name>\n<path>{}</path>\n{}\n</skill>",
+                            skill_path.display(),
+                            contents.trim()
+                        ));
+                    }
+                    Err(err) => {
+                        warn!(skill = %name, path = %skill_path.display(), error = %err, "failed to read selected skill for gemini-web turn");
+                    }
+                }
+            }
+            UserInput::LocalImage { path, .. } => {
+                let resolved = if path.is_absolute() {
+                    path.clone()
+                } else {
+                    cwd.join(path)
+                };
+                if let Ok(bytes) = tokio::fs::read(&resolved).await {
+                    let name = resolved
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("image.png")
+                        .to_string();
+                    attachments.push(ExternalTurnAttachment {
+                        name,
+                        mime_type: infer_mime_type(&resolved).to_string(),
+                        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+                    });
+                }
+            }
+            UserInput::Image { image, .. } => match image {
+                ImageReference::Inline { url } => {
+                    if let Some((mime_type, data_base64)) = parse_base64_data_url(url) {
+                        let ext = mime_type.strip_prefix("image/").unwrap_or("png");
+                        attachments.push(ExternalTurnAttachment {
+                            name: format!("image.{ext}"),
+                            mime_type,
+                            data_base64,
+                        });
+                    } else {
+                        extra_sections.push(format!("[Attached image: {url}]"));
+                    }
+                }
+                ImageReference::File { file_id } => {
+                    extra_sections.push(format!("[Attached image file: {file_id}]"));
+                }
+            },
+            UserInput::File { name, url } => {
+                if let Some((mime_type, data_base64)) = parse_base64_data_url(url) {
+                    if is_text_mime(&mime_type)
+                        && let Ok(bytes) =
+                            base64::engine::general_purpose::STANDARD.decode(&data_base64)
+                        && let Ok(text) = String::from_utf8(bytes)
+                    {
+                        extra_sections.push(format!("<file path=\"{name}\">\n{text}\n</file>"));
+                    } else {
+                        attachments.push(ExternalTurnAttachment {
+                            name: name.clone(),
+                            mime_type,
+                            data_base64,
+                        });
+                    }
+                }
+            }
+            UserInput::LocalFile { path } => {
+                attach_local_file_path(
+                    path,
+                    cwd,
+                    &mut seen_files,
+                    &mut extra_sections,
+                    &mut attachments,
+                )
+                .await;
+            }
+            UserInput::Mention { path, .. } => {
+                let candidate = Path::new(path);
+                attach_local_file_path(
+                    candidate,
+                    cwd,
+                    &mut seen_files,
+                    &mut extra_sections,
+                    &mut attachments,
+                )
+                .await;
+            }
+            UserInput::Audio { .. } | UserInput::LocalAudio { .. } => {}
+        }
+    }
+
+    let rollout_message = text_parts.join("\n");
+    let prompt_for_runner = if extra_sections.is_empty() {
+        rollout_message.clone()
+    } else if rollout_message.trim().is_empty() {
+        extra_sections.join("\n\n")
+    } else {
+        format!("{}\n\n{}", rollout_message, extra_sections.join("\n\n"))
+    };
+
+    PreparedExternalTurnInput {
+        rollout_message,
+        prompt_for_runner,
+        attachments,
+    }
+}
+
+async fn attach_local_file_path(
+    raw_path: &Path,
+    cwd: &Path,
+    seen_files: &mut HashSet<PathBuf>,
+    extra_sections: &mut Vec<String>,
+    attachments: &mut Vec<ExternalTurnAttachment>,
+) {
+    let resolved = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        cwd.join(raw_path)
+    };
+    let canonical = tokio::fs::canonicalize(&resolved)
+        .await
+        .unwrap_or_else(|_| resolved.clone());
+    if !seen_files.insert(canonical) {
+        return;
+    }
+    let Ok(bytes) = tokio::fs::read(&resolved).await else {
+        return;
+    };
+    if is_binary_media_path(&resolved) {
+        let name = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        attachments.push(ExternalTurnAttachment {
+            name,
+            mime_type: infer_mime_type(&resolved).to_string(),
+            data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        });
+        return;
+    }
+    match String::from_utf8(bytes) {
+        Ok(mut text) => {
+            if text.len() > MAX_INLINED_TEXT_FILE_BYTES {
+                let mut end = MAX_INLINED_TEXT_FILE_BYTES;
+                while !text.is_char_boundary(end) && end > 0 {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push_str("\n... [truncated]");
+            }
+            extra_sections.push(format!(
+                "<file path=\"{}\">\n{text}\n</file>",
+                raw_path.display()
+            ));
+        }
+        Err(err) => {
+            let bytes = err.into_bytes();
+            let name = resolved
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("attachment.bin")
+                .to_string();
+            attachments.push(ExternalTurnAttachment {
+                name,
+                mime_type: infer_mime_type(&resolved).to_string(),
+                data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            });
+        }
+    }
 }
 
 /// Appends a ContextCompacted marker to the rollout file and broadcasts a
@@ -364,6 +799,8 @@ pub(crate) async fn record_gemini_web_context_reset(
 /// Handles turn/start for a gemini-web thread.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_gemini_web_turn(
+    config: Arc<Config>,
+    thread_manager: Arc<ThreadManager>,
     external_backend: Arc<ExternalBackendManager>,
     state_db: Arc<StateRuntime>,
     outgoing: Arc<OutgoingMessageSender>,
@@ -381,7 +818,24 @@ pub(crate) async fn start_gemini_web_turn(
         .map_err(|err| internal_error(format!("failed to read thread metadata: {err}")))?
         .ok_or_else(|| invalid_request(format!("thread metadata missing for {thread_id}")))?;
 
-    let prompt = extract_prompt_text(&params.input);
+    let prepared = prepare_external_turn_input(&params.input, &meta.cwd).await;
+    let first_turn_preload =
+        if ext.remote_session_id.is_none() && ext.pending_preload_json.is_none() {
+            let thread_cwd = AbsolutePathBuf::from_absolute_path(meta.cwd.clone())
+                .unwrap_or_else(|_| config.cwd.clone());
+            build_first_turn_context(config.as_ref(), thread_manager.as_ref(), &thread_cwd)
+                .await
+                .map(|instructions| RolloverPreloadPayload {
+                    instructions: Some(instructions),
+                    sources: Vec::new(),
+                    previous_preload_source: None,
+                })
+        } else {
+            None
+        };
+    let rollout_message = prepared.rollout_message;
+    let prompt_for_runner = prepared.prompt_for_runner;
+    let attachments = prepared.attachments;
     let turn_id = uuid::Uuid::now_v7().to_string();
     let started_at_utc = Utc::now();
     let started_at_sec = started_at_utc.timestamp();
@@ -437,7 +891,7 @@ pub(crate) async fn start_gemini_web_turn(
         }));
         let user_msg_rollout = RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
             client_id: client_user_message_id.clone(),
-            message: prompt.clone(),
+            message: rollout_message,
             ..UserMessageEvent::default()
         }));
         append_and_index(
@@ -647,9 +1101,11 @@ pub(crate) async fn start_gemini_web_turn(
                 Some(state_db.as_ref()),
                 thread_id,
                 turn_id.clone(),
-                prompt,
+                prompt_for_runner,
                 cwd,
                 model,
+                attachments,
+                first_turn_preload,
                 event_tx,
             )
             .await;

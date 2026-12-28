@@ -3281,7 +3281,19 @@ impl ThreadRequestProcessor {
                     })
                     .and_then(|prev| prev.previous_preload_source)
             });
-            let instructions = self.config.base_instructions.clone();
+            let thread_cwd = state_db
+                .get_thread(parsed_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|meta| AbsolutePathBuf::from_absolute_path(meta.cwd).ok())
+                .unwrap_or_else(|| self.config.cwd.clone());
+            let instructions = crate::external_backend_lifecycle::build_first_turn_context(
+                self.config.as_ref(),
+                self.thread_manager.as_ref(),
+                &thread_cwd,
+            )
+            .await;
             self.external_backend
                 .reset_thread_session(
                     state_db.as_ref(),

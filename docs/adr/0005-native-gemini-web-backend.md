@@ -63,7 +63,29 @@ Enforcement happens at two layers:
 1. **Protocol**: `codex-app-server-protocol` exposes `ThreadCapabilities` (optional field on `Thread` / `ExternalBackendCapabilities`) indicating `rollback: false`, `fork: false`, `side_threads: false`, `context_reset: true` so WebUI and TUI can hide or disable unsupported actions cleanly.
 2. **Server**: `ThreadRequestProcessor` rejects `thread/revert`, `thread/revert/preview`, and `thread/fork` (including `attach_to_source: true`) on `gemini-web` threads with a clear `invalid_request` error before mutating state.
 
-### 5. Incremental Rollout & Migration
+### 5. First-Turn & Rollover Context Injection
+
+- On the **first remote turn** of a `gemini-web` thread (when `remote_session_id` is still `NULL`) and on every `thread/compact/start` session rollover, `mekugi-app-server` builds a `RolloverPreloadPayload` containing:
+  1. Config `base_instructions` (when set).
+  2. Standing instruction files discovered in canonical Codex order (`~/.agents/memories/CORE.md`, `~/.agents/memories/INDEX.md`, `~/.codex/AGENTS.md`, `<cwd>/AGENTS.md`), canonicalized and deduplicated.
+  3. The rendered Codex skill catalog for the thread's `cwd`, loaded via `codex-skills-extension` (`thread_manager.skills_service()` + `plugins_manager()`) rather than duplicating skill discovery in TypeScript.
+- On **follow-up turns** within an already-bound remote Gemini session (`remote_session_id IS NOT NULL`), `ExternalBackendManager::run_turn` omits `preload` so standing instructions and the skill catalog are never duplicated across turns.
+- `native-runner.ts` prepends `<preloaded_instructions>` / `<preloaded_context>` from `preload` cleanly when starting a fresh remote session.
+
+### 6. Explicit `$skill`, File, and Media Attachments on `turn/start`
+
+- `prepare_external_turn_input` resolves all `UserInput` variants without dropping structured inputs while keeping the persisted `rollout-*.jsonl` `UserMessageEvent` intact:
+  - **`UserInput::Skill`**: Resolves the selected skill's `SKILL.md` (matching Codex's selection behavior), deduplicates by canonical path, and appends `<skill><name>...</name><path>...</path>...</skill>` to the prompt sent to `native-runner.ts`.
+  - **`UserInput::Mention` & `UserInput::LocalFile`**: Text files (up to 512 KiB) are inlined as `<file path="...">...</file>` matching Codex's treatment; binary/media files (images, PDFs, audio, video) are base64-encoded as `ExternalTurnAttachment` entries.
+  - **`UserInput::LocalImage`, `UserInput::Image`, & `UserInput::File`**: Decoded or read into `ExternalTurnAttachment` entries (or inlined for text data URLs) and forwarded in the `turn/start` NDJSON payload.
+- `native-runner.ts` uploads each `ExternalTurnAttachment` via `GeminiWebClient.uploadFile()` before calling `GeminiWebClient.stream(..., { attachments })`, matching `acp-adapter.ts`.
+
+### 7. `@` Mention Menu UX (`CompletionMenu.svelte`)
+
+- Native `gemini-web` threads use the standard Codex composer completion flow (`$` skills and `@` file mentions).
+- Typing bare `@` with an empty query now queries `thread/files/search` (`FuzzyFileSearchMode::Workspace` permits empty queries) and immediately displays workspace file suggestions instead of rendering the static `"Type to search for files"` placeholder.
+
+### 8. Incremental Rollout & Migration
 
 - **Phase 1 (this branch, `feat/native-gemini-backend`)**:
   - `codex-state` migration `0068_thread_external_backends.sql` + `StateRuntime` CRUD + unit tests.

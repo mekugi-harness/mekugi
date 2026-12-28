@@ -546,6 +546,8 @@ impl TurnRequestProcessor {
             && ext.backend_kind == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
         {
             return crate::external_backend_lifecycle::start_gemini_web_turn(
+                Arc::clone(&self.config),
+                Arc::clone(&self.thread_manager),
                 Arc::clone(&self.external_backend),
                 Arc::clone(state_db),
                 Arc::clone(&self.outgoing),

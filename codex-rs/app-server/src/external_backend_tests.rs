@@ -113,6 +113,16 @@ for line in sys.stdin:
     });
 
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let first_preload = RolloverPreloadPayload {
+        instructions: Some("first turn standing instructions".to_string()),
+        sources: Vec::new(),
+        previous_preload_source: None,
+    };
+    let first_attachments = vec![ExternalTurnAttachment {
+        name: "shot.png".to_string(),
+        mime_type: "image/png".to_string(),
+        data_base64: "iVBORw0KGgo=".to_string(),
+    }];
     let final_event = manager
         .run_turn(
             Some(db.as_ref()),
@@ -121,6 +131,8 @@ for line in sys.stdin:
             "hi".to_string(),
             tmp.path().display().to_string(),
             Some("gemini-2.5-pro".to_string()),
+            first_attachments,
+            Some(first_preload.clone()),
             tx,
         )
         .await?;
@@ -144,6 +156,26 @@ for line in sys.stdin:
     let bound = db.get_thread_external_backend(thread_id).await?.unwrap();
     assert_eq!(bound.remote_session_id.as_deref(), Some("c_new_1"));
 
+    // Follow-up turn in the bound session must NOT duplicate first-turn preload.
+    let (tx2, _rx2) = mpsc::unbounded_channel();
+    let second_event = manager
+        .run_turn(
+            Some(db.as_ref()),
+            thread_id,
+            "turn-2".to_string(),
+            "follow up".to_string(),
+            tmp.path().display().to_string(),
+            Some("gemini-2.5-pro".to_string()),
+            Vec::new(),
+            Some(first_preload),
+            tx2,
+        )
+        .await?;
+    assert!(matches!(
+        second_event,
+        ExternalRunnerEvent::TurnCompleted { .. }
+    ));
+
     // Context reset deletes old remote session and stages rollover preload.
     let preload = RolloverPreloadPayload {
         instructions: Some("standing instructions".to_string()),
@@ -165,6 +197,32 @@ for line in sys.stdin:
         .interrupt_turn(thread_id, "turn-1".to_string())
         .await?;
     let log_contents = std::fs::read_to_string(&log_path)?;
+    let log_lines: Vec<serde_json::Value> = log_contents
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid runner request json"))
+        .collect();
+    let turn1 = log_lines
+        .iter()
+        .find(|v| v.get("turnId").and_then(|t| t.as_str()) == Some("turn-1"))
+        .expect("turn-1 logged");
+    assert_eq!(
+        turn1
+            .pointer("/preload/instructions")
+            .and_then(|v| v.as_str()),
+        Some("first turn standing instructions")
+    );
+    assert_eq!(
+        turn1
+            .pointer("/attachments/0/name")
+            .and_then(|v| v.as_str()),
+        Some("shot.png")
+    );
+    let turn2 = log_lines
+        .iter()
+        .find(|v| v.get("turnId").and_then(|t| t.as_str()) == Some("turn-2"))
+        .expect("turn-2 logged");
+    assert!(turn2.get("preload").is_none());
     assert!(log_contents.contains(r#""method":"session/delete""#));
     assert!(log_contents.contains(r#""remoteSessionId":"c_new_1""#));
     assert!(log_contents.contains(r#""method":"turn/interrupt""#));
@@ -245,5 +303,164 @@ async fn external_rollout_init_and_append_round_trip() -> anyhow::Result<()> {
     assert!(raw.contains("hello native gemini"));
     assert!(raw.contains("hi from native gemini"));
     assert!(raw.lines().count() >= 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn first_turn_standing_instructions_and_skill_catalog_render() -> anyhow::Result<()> {
+    let tmp = TempDir::new()?;
+    let home = tmp.path().join("home");
+    let codex_home = home.join(".codex");
+    let cwd = tmp.path().join("repo");
+    std::fs::create_dir_all(home.join(".agents/memories"))?;
+    std::fs::create_dir_all(&codex_home)?;
+    std::fs::create_dir_all(&cwd)?;
+
+    std::fs::write(home.join(".agents/memories/CORE.md"), "core memory rules")?;
+    std::fs::write(
+        home.join(".agents/memories/INDEX.md"),
+        "memory index entries",
+    )?;
+    std::fs::write(codex_home.join("AGENTS.md"), "global agent rules")?;
+    std::fs::write(cwd.join("AGENTS.md"), "repo agent rules")?;
+
+    let standing = crate::external_backend_lifecycle::collect_standing_instructions(
+        Some(&home),
+        &codex_home,
+        &cwd,
+    )
+    .await
+    .expect("standing instructions collected");
+    assert!(standing.contains("core memory rules"));
+    assert!(standing.contains("memory index entries"));
+    assert!(standing.contains("global agent rules"));
+    assert!(standing.contains("repo agent rules"));
+    // Deduplicates ~/.codex/AGENTS.md when codex_home == home/.codex.
+    assert_eq!(standing.matches("global agent rules").count(), 1);
+
+    let enabled_path = tmp.path().join("skills/alpha/SKILL.md");
+    let disabled_path = tmp.path().join("skills/beta/SKILL.md");
+    let skills = vec![
+        codex_skills::SkillMetadata {
+            name: "alpha".to_string(),
+            description: "Alpha long description".to_string(),
+            short_description: Some("Alpha short".to_string()),
+            interface: None,
+            dependencies: None,
+            policy: None,
+            path_to_skills_md: enabled_path.abs().into(),
+            scope: codex_protocol::protocol::SkillScope::User,
+            plugin_id: None,
+            remote_plugin_id: None,
+        },
+        codex_skills::SkillMetadata {
+            name: "beta".to_string(),
+            description: "Beta disabled".to_string(),
+            short_description: None,
+            interface: None,
+            dependencies: None,
+            policy: None,
+            path_to_skills_md: disabled_path.abs().into(),
+            scope: codex_protocol::protocol::SkillScope::User,
+            plugin_id: None,
+            remote_plugin_id: None,
+        },
+    ];
+    let mut disabled = std::collections::HashSet::new();
+    disabled.insert(disabled_path.abs().into());
+    let catalog =
+        crate::external_backend_lifecycle::render_skill_catalog_section(&skills, &disabled)
+            .expect("catalog rendered");
+    assert!(catalog.contains("## Skills"));
+    assert!(catalog.contains("- alpha: Alpha short"));
+    assert!(!catalog.contains("beta"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepare_external_turn_input_handles_skills_mentions_and_media() -> anyhow::Result<()> {
+    let tmp = TempDir::new()?;
+    let cwd = tmp.path();
+
+    let skill_dir = cwd.join("skills/demo");
+    std::fs::create_dir_all(&skill_dir)?;
+    let skill_md = skill_dir.join("SKILL.md");
+    std::fs::write(&skill_md, "# Demo Skill\nFollow demo steps.")?;
+
+    let text_file = cwd.join("notes.txt");
+    std::fs::write(&text_file, "hello from mentioned file")?;
+
+    let local_img = cwd.join("diagram.png");
+    std::fs::write(&local_img, [0x89u8, 0x50, 0x4E, 0x47])?;
+
+    let mentioned_pdf = cwd.join("spec.pdf");
+    std::fs::write(&mentioned_pdf, b"%PDF-1.4")?;
+
+    let inputs = vec![
+        codex_app_server_protocol::UserInput::Text {
+            text: "Please review $demo and @notes.txt".to_string(),
+            text_elements: Vec::new(),
+        },
+        codex_app_server_protocol::UserInput::Skill {
+            name: "demo".to_string(),
+            path: skill_md.clone(),
+        },
+        codex_app_server_protocol::UserInput::Mention {
+            name: "notes.txt".to_string(),
+            path: "notes.txt".to_string(),
+        },
+        codex_app_server_protocol::UserInput::Mention {
+            name: "spec.pdf".to_string(),
+            path: "spec.pdf".to_string(),
+        },
+        codex_app_server_protocol::UserInput::LocalImage {
+            path: local_img.clone(),
+            detail: None,
+        },
+        codex_app_server_protocol::UserInput::Image {
+            image: codex_app_server_protocol::ImageReference::Inline {
+                url: "data:image/jpeg;base64,/9j/4AAQ".into(),
+            },
+            detail: None,
+        },
+    ];
+
+    let prepared =
+        crate::external_backend_lifecycle::prepare_external_turn_input(&inputs, cwd).await;
+    // Rollout message stays clean plain user text.
+    assert_eq!(
+        prepared.rollout_message,
+        "Please review $demo and @notes.txt"
+    );
+    // Runner prompt includes attached SKILL.md and mentioned text file.
+    assert!(prepared.prompt_for_runner.contains("<skill>"));
+    assert!(prepared.prompt_for_runner.contains("<name>demo</name>"));
+    assert!(prepared.prompt_for_runner.contains("Follow demo steps."));
+    assert!(prepared.prompt_for_runner.contains("<file path="));
+    assert!(
+        prepared
+            .prompt_for_runner
+            .contains("hello from mentioned file")
+    );
+    // Binary/media items are forwarded as ExternalTurnAttachment entries.
+    assert_eq!(prepared.attachments.len(), 3);
+    assert!(
+        prepared
+            .attachments
+            .iter()
+            .any(|a| a.name == "spec.pdf" && a.mime_type == "application/pdf")
+    );
+    assert!(
+        prepared
+            .attachments
+            .iter()
+            .any(|a| a.name == "diagram.png" && a.mime_type == "image/png")
+    );
+    assert!(
+        prepared
+            .attachments
+            .iter()
+            .any(|a| a.mime_type == "image/jpeg" && a.data_base64 == "/9j/4AAQ")
+    );
     Ok(())
 }

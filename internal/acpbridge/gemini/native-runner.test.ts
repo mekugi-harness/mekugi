@@ -107,4 +107,65 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
       { event: "rpc/ok", id: 3 },
     ]);
   });
+
+  test("forwards media attachments on turn/start and skips preload on follow-up turns", async () => {
+    const seenPrompts: string[] = [];
+    const seenAttachments: Array<Array<{ name: string; mimeType: string; dataBase64: string }>> = [];
+    const events: ExternalRunnerEvent[] = [];
+
+    const transport: GeminiRunnerTransport = {
+      async streamTurn({ prompt, attachments, onChunk }) {
+        seenPrompts.push(prompt);
+        seenAttachments.push(attachments ?? []);
+        onChunk({ kind: "bound", cid: "c_att_1", rid: "r_att_1", rcid: "rc_att_1" });
+        onChunk({ kind: "text", text: "ok" });
+        return { stopReason: "end_turn" };
+      },
+      async deleteConversation() {},
+    };
+
+    const runner = new NativeGeminiRunner(transport, (ev) => events.push(ev));
+
+    // First turn (no remoteSessionId): preload injected + media attachment forwarded.
+    await runner.handleRequest({
+      method: "turn/start",
+      id: 10,
+      threadId: "t-att",
+      turnId: "turn-1",
+      prompt: "describe this image",
+      cwd: "/tmp",
+      preload: {
+        instructions: "### /tmp/AGENTS.md\n\nStanding rule\n\n## Skills\n- my-skill",
+      },
+      attachments: [
+        { name: "shot.png", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" },
+      ],
+    });
+
+    // Follow-up turn (remoteSessionId bound): preload must NOT be duplicated.
+    await runner.handleRequest({
+      method: "turn/start",
+      id: 11,
+      threadId: "t-att",
+      turnId: "turn-2",
+      prompt: "follow up question",
+      cwd: "/tmp",
+      remoteSessionId: "c_att_1",
+      remoteResponseId: "r_att_1",
+      remoteChoiceId: "rc_att_1",
+      preload: {
+        instructions: "### /tmp/AGENTS.md\n\nStanding rule",
+      },
+    });
+
+    expect(seenPrompts[0]).toContain("<preloaded_instructions>");
+    expect(seenPrompts[0]).toContain("## Skills");
+    expect(seenPrompts[0]).toContain("describe this image");
+    expect(seenAttachments[0]).toEqual([
+      { name: "shot.png", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" },
+    ]);
+    expect(seenPrompts[1]).toBe("follow up question");
+    expect(seenPrompts[1]).not.toContain("<preloaded_instructions>");
+  });
+
 });

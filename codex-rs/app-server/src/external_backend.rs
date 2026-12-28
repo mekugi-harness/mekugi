@@ -111,6 +111,15 @@ pub(crate) struct RolloverPreloadPayload {
     pub previous_preload_source: Option<String>,
 }
 
+/// Binary/media attachment forwarded to the external runner for upload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExternalTurnAttachment {
+    pub(crate) name: String,
+    pub(crate) mime_type: String,
+    pub(crate) data_base64: String,
+}
+
 /// NDJSON request sent from `mekugi-app-server` to the external turn runner.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "camelCase")]
@@ -148,6 +157,8 @@ pub(crate) enum ExternalRunnerRequest {
         remote_choice_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preload: Option<RolloverPreloadPayload>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<ExternalTurnAttachment>,
     },
     #[serde(rename = "turn/interrupt")]
     TurnInterrupt {
@@ -413,6 +424,8 @@ impl ExternalBackendManager {
         prompt: String,
         cwd: String,
         model: Option<String>,
+        attachments: Vec<ExternalTurnAttachment>,
+        first_turn_preload: Option<RolloverPreloadPayload>,
         event_tx: mpsc::UnboundedSender<ExternalRunnerEvent>,
     ) -> anyhow::Result<ExternalRunnerEvent> {
         let runner = self.ensure_runner().await?;
@@ -420,10 +433,19 @@ impl ExternalBackendManager {
             Some(db) => db.get_thread_external_backend(thread_id).await?,
             None => None,
         };
-        let preload = existing
+        let has_remote_session = existing
             .as_ref()
-            .and_then(|row| row.pending_preload_json.as_deref())
-            .and_then(|raw| serde_json::from_str::<RolloverPreloadPayload>(raw).ok());
+            .and_then(|row| row.remote_session_id.as_deref())
+            .is_some_and(|id| !id.is_empty());
+        let preload = if has_remote_session {
+            None
+        } else {
+            existing
+                .as_ref()
+                .and_then(|row| row.pending_preload_json.as_deref())
+                .and_then(|raw| serde_json::from_str::<RolloverPreloadPayload>(raw).ok())
+                .or(first_turn_preload)
+        };
 
         let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
         let thread_key = thread_id.to_string();
@@ -449,6 +471,7 @@ impl ExternalBackendManager {
             remote_response_id: existing.as_ref().and_then(|r| r.remote_response_id.clone()),
             remote_choice_id: existing.as_ref().and_then(|r| r.remote_choice_id.clone()),
             preload,
+            attachments,
         };
         if let Err(err) = runner.send_request(&req).await {
             runner.pending_rpcs.lock().await.remove(&id);

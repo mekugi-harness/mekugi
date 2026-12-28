@@ -10,6 +10,7 @@ import {
   ConversationGoneError,
   GeminiWebClient,
   type GeminiContinuation,
+  type GeminiUploadedAttachment,
 } from "./gemini-web";
 import { MultiAccountCookieStore } from "./gemini-cookies";
 import { homedir } from "node:os";
@@ -19,6 +20,12 @@ export type RolloverPreloadPayload = {
   instructions?: string;
   sources?: string[];
   previousPreloadSource?: string;
+};
+
+export type ExternalTurnAttachment = {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
 };
 
 export type ExternalRunnerRequest =
@@ -35,6 +42,7 @@ export type ExternalRunnerRequest =
       remoteResponseId?: string;
       remoteChoiceId?: string;
       preload?: RolloverPreloadPayload;
+      attachments?: ExternalTurnAttachment[];
     }
   | {
       method: "turn/interrupt";
@@ -119,6 +127,7 @@ export interface GeminiRunnerTransport {
     model?: string;
     accountId?: string;
     continuation?: GeminiContinuation;
+    attachments?: ExternalTurnAttachment[];
     signal: AbortSignal;
     onChunk: (chunk: StreamChunk) => void;
   }): Promise<{ stopReason?: string }>;
@@ -235,6 +244,7 @@ export class NativeGeminiRunner {
             model: req.model,
             accountId: req.accountId,
             continuation,
+            attachments: req.attachments,
             signal: controller.signal,
             onChunk: (chunk) => {
               if (chunk.kind === "bound") {
@@ -359,29 +369,61 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
     model?: string;
     accountId?: string;
     continuation?: GeminiContinuation;
+    attachments?: ExternalTurnAttachment[];
     signal: AbortSignal;
     onChunk: (chunk: StreamChunk) => void;
   }): Promise<{ stopReason?: string }> {
     const client = await this.ensureClient(params.accountId);
+    const uploaded: GeminiUploadedAttachment[] = [];
+    for (const att of params.attachments ?? []) {
+      const bytes = new Uint8Array(Buffer.from(att.dataBase64, "base64"));
+      uploaded.push(await client.uploadFile(bytes, att.mimeType, att.name));
+    }
+    const continuationJson = params.continuation
+      ? JSON.stringify(params.continuation)
+      : null;
     let lastBound: GeminiContinuation | undefined = params.continuation;
-    for await (const ev of client.streamProcessSession(params.prompt, {
-      model: params.model,
-      continuation: params.continuation,
+    let emittedText = "";
+    for await (const ev of client.stream(params.prompt, continuationJson, {
+      attachments: uploaded.length > 0 ? uploaded : undefined,
       signal: params.signal,
     })) {
       if (ev.type === "thought" && ev.text) {
         params.onChunk({ kind: "thought", text: ev.text });
-      } else if (ev.type === "text" && ev.text) {
+      } else if (ev.type === "append" && ev.text) {
+        emittedText += ev.text;
         params.onChunk({ kind: "text", text: ev.text });
-      } else if (ev.type === "continuation" && ev.continuation) {
-        lastBound = ev.continuation;
-        params.onChunk({
-          kind: "bound",
-          cid: ev.continuation.cid,
-          rid: ev.continuation.rid,
-          rcid: ev.continuation.rcid,
-          accountId: params.accountId,
-        });
+      } else if (ev.type === "replace" && ev.text) {
+        const delta = ev.text.startsWith(emittedText)
+          ? ev.text.slice(emittedText.length)
+          : ev.text;
+        emittedText = ev.text;
+        if (delta) {
+          params.onChunk({ kind: "text", text: delta });
+        }
+      } else if ((ev.type === "continuation" || ev.type === "done") && ev.continuation) {
+        try {
+          const parsed = JSON.parse(ev.continuation) as Partial<GeminiContinuation>;
+          if (parsed.cid) {
+            lastBound = {
+              cid: parsed.cid,
+              rid: parsed.rid ?? "",
+              rcid: parsed.rcid ?? "",
+              token: parsed.token ?? "",
+              turns: parsed.turns ?? 1,
+              modelMode: parsed.modelMode ?? 0,
+            };
+            params.onChunk({
+              kind: "bound",
+              cid: lastBound.cid,
+              rid: lastBound.rid,
+              rcid: lastBound.rcid,
+              accountId: params.accountId,
+            });
+          }
+        } catch {
+          // Ignore malformed continuation payloads.
+        }
       }
     }
     if (lastBound) {
