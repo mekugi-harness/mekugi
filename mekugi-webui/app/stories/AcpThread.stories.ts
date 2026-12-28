@@ -308,6 +308,14 @@ export const GeminiReopenedDevboxAndFigure: Story = {
           },
           {
             kind: "tool",
+            id: "missing",
+            title: "Mekugi Devbox: exec",
+            toolKind: "execute",
+            status: "completed",
+            rawInput: { ServerName: "Mekugi Devbox", ToolName: "exec", Arguments: {} },
+          },
+          {
+            kind: "tool",
             id: "test",
             title: "Mekugi Devbox: exec",
             toolKind: "execute",
@@ -332,6 +340,7 @@ export const GeminiReopenedDevboxAndFigure: Story = {
     },
   },
   async play({ canvas, canvasElement, userEvent }) {
+    await expect(canvas.getByText(/Command unavailable/)).toBeVisible();
     const inspection = canvas.getByText(/2 read steps · 1 search step/);
     await userEvent.click(inspection);
     await expect(canvasElement).toHaveTextContent("figures.go");

@@ -1546,7 +1546,10 @@ function computeCodeModeValues(
         {
           kind: "op",
           verb: running ? "Running" : "Ran",
-          label: cell.box ? `Mekugi Devbox · ${cell.box}` : "Mekugi Devbox",
+          label: [
+            cell.box || "Devbox",
+            running ? "Waiting for command details" : "Command unavailable",
+          ].join(" · "),
           workdir: cell.workdir,
           duration: cell.durationMs,
           running,

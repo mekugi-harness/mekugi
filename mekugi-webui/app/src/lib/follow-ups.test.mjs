@@ -91,6 +91,26 @@ test("only the last eligible assistant reply in a completed turn projects action
     assert.equal(entry.followUps, undefined);
 });
 
+test("answering a question in the same turn retires actions without exposing XML", () => {
+  const reply = { type: "agentMessage", id: "a", phase: "final_answer", text: "Done\n" + frame };
+  const turn = { id: "t", status: "completed", items: [reply] };
+  const itemRows = new WeakMap();
+  const feed = () => buildFeed([turn], undefined, undefined, [], { itemRows });
+  assert.equal(feed().latestFollowUp.followUps.actions.length, 2);
+  turn.items.push({ type: "userMessage", id: "u", content: [{ type: "text", text: "Archived" }] });
+  for (const status of ["inProgress", "completed"]) {
+    turn.status = status;
+    const next = feed();
+    assert.equal(next.entries[1].text, "Done");
+    assert.equal(next.entries[1].followUps, undefined);
+    assert.equal(next.latestFollowUp, undefined);
+  }
+  assert.equal(
+    project([{ ...reply, text: "Done\n" + frame + " extra" }, turn.items[1]]).text,
+    "Done\n" + frame + " extra",
+  );
+});
+
 test("ACP projection excludes tools, unfinished output and unrelated agents", () => {
   let state = appendAcpUserMessage(createAcpProjectionState(), "Investigate the crash.");
   const text = "Answer\n" + gemini;

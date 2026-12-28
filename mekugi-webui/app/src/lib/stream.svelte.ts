@@ -1133,7 +1133,7 @@ function hookDedupKey(run: HookRunSummary): string {
 }
 
 type CachedFeedEntry = {
-  replyStatus?: Turn["status"];
+  replyStatus?: Turn["status"] | "historical";
   entry: ProjectedEntry;
   seq: number;
   turnIndex: number;
@@ -1242,12 +1242,13 @@ export function buildFeed(
       const nextSeq = seq + 1;
       const live = !!liveItemIds?.has(item.id);
       const replyStatus =
-        i === lastMessage &&
         item.type === "agentMessage" &&
         !item.delivery &&
         (!item.phase || item.phase === "final_answer") &&
         !live
-          ? turn.status
+          ? i === lastMessage
+            ? turn.status
+            : "historical"
           : undefined;
       const cached = itemRows?.get(item);
       let entry: ProjectedEntry | undefined =
@@ -1267,6 +1268,10 @@ export function buildFeed(
         if (entry) {
           if (entry.text && replyStatus === "completed") {
             Object.assign(entry, replyContent(entry.text, "mekugi"));
+          } else if (entry.text && replyStatus === "historical") {
+            // An async answer can extend the same turn after a final reply.
+            // Keep its prose, but never reactivate a superseded offer.
+            entry.text = replyContent(entry.text, "mekugi").text;
           } else if (entry.text && replyStatus === "inProgress") {
             entry.text = streamingProse(entry.text);
           }

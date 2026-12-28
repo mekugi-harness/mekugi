@@ -466,6 +466,31 @@ test("projectAcpToEntries guards against false figure extraction, third-party ex
   assert.equal(fsEntry?.values?.[0]?.path, "a.ts");
 });
 
+test("a Devbox call distinguishes pending details, a missing receipt and a late command", () => {
+  let state = createAcpProjectionState();
+  const call = devboxExec("delayed", undefined);
+  const row = () => projectAcpToEntries(state).flatMap((entry) => entry.values ?? [])[0];
+  state = applyAcpSessionUpdate(state, {
+    ...call,
+    sessionUpdate: "tool_call",
+    status: "in_progress",
+  });
+  assert.equal(row().label, "Devbox · Waiting for command details");
+  state = applyAcpSessionUpdate(state, {
+    ...call,
+    sessionUpdate: "tool_call_update",
+    status: "completed",
+  });
+  assert.equal(row().label, "Devbox · Command unavailable");
+  state = applyAcpSessionUpdate(state, {
+    ...devboxExec("delayed", 'text(await tools.exec_command({cmd:"git status"}))'),
+    sessionUpdate: "tool_call_update",
+    status: "completed",
+  });
+  assert.match(JSON.stringify(projectAcpToEntries(state)), /git status/);
+  assert.doesNotMatch(JSON.stringify(projectAcpToEntries(state)), /Command unavailable/);
+});
+
 function devboxExec(toolCallId, code) {
   return {
     toolCallId,
