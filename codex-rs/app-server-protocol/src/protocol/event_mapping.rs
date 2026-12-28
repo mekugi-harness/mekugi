@@ -381,13 +381,12 @@ pub fn item_event_to_server_notification(
             ))
         }
         EventMsg::AgentMessageContentDelta(event) => {
-            let codex_protocol::protocol::AgentMessageContentDeltaEvent { item_id, delta, .. } =
-                event;
             ServerNotification::AgentMessageDelta(AgentMessageDeltaNotification {
                 thread_id,
                 turn_id,
-                item_id,
-                delta,
+                item_id: event.item_id,
+                delta: event.delta,
+                ui: event.ui,
             })
         }
         EventMsg::ReasoningContentDelta(event) => {
@@ -515,6 +514,44 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
+    fn assistant_ui_only_deltas_preserve_the_wire_shape_of_prose() {
+        let mut event = codex_protocol::protocol::AgentMessageContentDeltaEvent {
+            thread_id: "thread".into(),
+            turn_id: "turn".into(),
+            item_id: "answer".into(),
+            delta: "Intro".into(),
+            ui: None,
+        };
+        let params = |event| {
+            let notification = item_event_to_server_notification(
+                EventMsg::AgentMessageContentDelta(event),
+                "thread",
+                "turn",
+            );
+            let ServerNotification::AgentMessageDelta(delta) = notification else {
+                panic!("expected assistant delta");
+            };
+            serde_json::to_value(delta).unwrap()
+        };
+        let mut expected = serde_json::json!({
+            "threadId": "thread", "turnId": "turn", "itemId": "answer", "delta": "Intro"
+        });
+        assert_eq!(params(event.clone()), expected);
+        event.delta.clear();
+        event.ui = Some(codex_protocol::protocol::AgentUiPatch {
+            revision: 2,
+            start: 41,
+            remove: 3,
+            insert: "λ".into(),
+        });
+        expected["delta"] = serde_json::json!("");
+        expected["ui"] = serde_json::json!({
+            "revision": 2, "start": 41, "remove": 3, "insert": "λ"
+        });
+        assert_eq!(params(event), expected);
+    }
+
+    #[test]
     fn assistant_completion_count_is_optional_envelope_metadata() {
         let item = codex_protocol::items::TurnItem::AgentMessage(
             codex_protocol::items::AgentMessageItem {
@@ -530,6 +567,7 @@ mod tests {
             },
         );
         let payload = ThreadItemPayload::from(item.clone());
+        assert!(serde_json::to_value(&payload).unwrap().get("ui").is_none());
         for count in [None, Some(0), Some(23)] {
             let event = codex_protocol::protocol::ItemCompletedEvent {
                 thread_id: ThreadId::new(),

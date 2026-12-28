@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub const FIGURE_SCHEMA_VERSION: u32 = 1;
-const INVALID: &str = "Invalid figure. Use text(figure.help()).";
+const INVALID: &str = "Invalid component data. See text(ui.help()).";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidatedFigure {
@@ -180,6 +180,16 @@ pub fn validate_figure_json_with_meta(raw: &str) -> Result<ValidatedFigure, Stri
     })
 }
 
+pub(crate) fn freeze_component(data: Value) -> Result<Value, String> {
+    common::validate_tree(&data, 0)?;
+    let normalize = data["type"]
+        .as_str()
+        .and_then(family)
+        .and_then(|owner| owner.normalize)
+        .ok_or(INVALID)?;
+    normalize_v1(data, normalize)
+}
+
 fn normalize_v1(
     mut data: Value,
     normalize: impl FnOnce(Value) -> Result<Value, String>,
@@ -203,7 +213,7 @@ pub fn format_figure_receipt(json: &str) -> String {
         return INVALID.into();
     };
     match data["type"].as_str() {
-        Some(kind) if discovery::page(kind).is_some() && kind != "shared" => receipt(kind),
+        Some(kind) if kind == "ui" || family(kind).is_some() => receipt(kind),
         _ => INVALID.into(),
     }
 }

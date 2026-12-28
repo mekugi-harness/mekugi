@@ -38,12 +38,11 @@ git diff rust-v0.173.0 HEAD
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
   `schedule_wakeup`, `switch_project`). Async questions and messages are
-  nested in `exec`, alongside `fs`, `utils` and `figure`. The server uses
-  its sibling `codex-code-mode-host` for bundled ACP
-  connector sessions without changing the stock app-server JSON-RPC protocol,
-  and persists content-keyed structured execution receipts (`<figure_dir>/receipts/`)
-  for client transcript projection. Async results include a receipt ID
-  instead of repeating user-facing text and previews in model output.
+  nested in `exec`, alongside `fs`, `utils` and `ui`. The server uses its
+  sibling `codex-code-mode-host` for bundled ACP sessions. It persists
+  structured execution receipts in `<figure_dir>/receipts/`. Async
+  results include a receipt ID instead of repeating compiled messages,
+  question bodies and previews in model output.
   `codex-code-mode` exposes the MCP session, async tool validation and
   host file operations to other MCP servers without requiring `codex-core`.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS
@@ -249,7 +248,7 @@ git diff rust-v0.173.0 HEAD
   retained authored IDs do not reset the runtime question counter. The shared
   question schema instructs using option `preview` for appearance or interaction
   choices to show the same concrete example under each option in the picker, and
-  also accepts a mutually exclusive `preview_figure` leaf figure object (validated
+  also accepts a mutually exclusive `preview_ui` source string (validated
   and size-capped at admission time; v2 clients receive a tagged text-or-figure
   `preview` object rather than a raw string).
   `request_user_input_async` appends sequencing guidance (batch independent
@@ -274,20 +273,27 @@ git diff rust-v0.173.0 HEAD
   history with prior store calls. Failed `eval(load(key))()` calls identify
   missing keys. Optional reads still return `undefined`.
 
-- Code Mode preserves v1 tables, bars, trends and diagrams. Version 2 adds
-  typed cells, grouped and signed bars, styled diagrams, cards with static
-  thumbnails, metrics, ratings, status, steps, timelines and PR snapshots.
-  Native validation freezes links, measurement interpretations and counts.
-  A v2 report combines plain text and up to eight figures in at most 12
-  blocks. It retains one function call output and emits one receipt.
-  `figure.help()` lists available types. Passing a type returns fields and
-  an example without emitting output. Original shapes default to v1.
-  HTTPS sources require v2 and are deduplicated by canonical URL.
-  Clients limited to v1 show an unsupported-version fallback for v2.
-  Each observation retains up to 16 figures and 512 KiB of normalized JSON
-  for the transcript. Raw and normalized figures each have a 64 KiB limit.
-  Models receive budgeted type-only receipts and a single loss count when
-  figures or receipts are omitted. Accessors and custom serializers fail.
+- `codex-answer-ui` owns view admission for assistant answers, Code Mode
+  and async input. Code Mode re-exports the same compiler and figure API.
+  The app-server also accepts private JSON-RPC on inherited pipes with
+  `--answer-ui-worker`. It retains independent answer projections until
+  settlement or EOF. This does not change the public app-server API.
+- Assistant `mekugi-ui` fences compile to inert `mekugi-view` data in
+  streamed and retained transcript items. Model history keeps the original
+  reply. Up to eight blocks can interleave JSX and local declarations.
+  Agent message deltas add optional revisioned UTF-8 splices for a live
+  UI tail. Unfinished item snapshots carry the latest provisional view.
+  Committed text replaces that tail. Older consumers can ignore both
+  fields. No generated UI code executes.
+  The Code Mode `ui` tag binds computed JSON without invoking accessors
+  or custom serializers. It uses the existing v1 figure transport with
+  type `ui`; older clients can still read surrounding text. Each source
+  and compiled block is limited to 64 KiB. JSX includes mapped child
+  templates, composable cards and native data components. Timelines,
+  diagrams, checks and measurements share the v1 display contracts.
+  Code Mode retains up to 16 figures and 512 KiB per observation with
+  budgeted type-only receipts.
+  Saved v1 figures and reports do not require recompilation.
 
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
@@ -320,9 +326,12 @@ git diff rust-v0.173.0 HEAD
   replies through `child_reply_summary`. Plugin discovery is explicit rather
   than advertised automatically in model context. The managed skills catalog
   uses concise base guidance. Code-mode batching lives in the exec description.
-  Bundled and fallback prompts route inline illustrations to Code Mode figures,
-  not Mermaid; exportable figures remain standalone artifacts. Tool help owns
-  figure schemas. Visual picker choices use leaf figures; literal copy uses text.
+  Prompts show one interactive fence. `ui.help()` supplies expression
+  limits and component examples. Async messages compile the
+  same fences. Questions accept an interactive `body_ui` above their
+  static choices. Nested calls deliver views after validation, not
+  from streamed JavaScript.
+  Requested exports remain standalone files.
   Astra defaults to a stripped prompt that delegates routine choices,
   reuses existing authorization and distinguishes optional clarification
   from required approval.

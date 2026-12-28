@@ -207,6 +207,7 @@ impl ReceiptRecorder {
                         id: format!("cm-message-{}", items.len()),
                         text,
                         questions,
+                        ui: None,
                         delivery: Some(AgentMessageDelivery::Async),
                         phase: None,
                         moderation: None,

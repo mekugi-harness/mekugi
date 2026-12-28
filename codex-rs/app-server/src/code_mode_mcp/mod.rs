@@ -1,5 +1,5 @@
 //! Built-in localhost Streamable HTTP MCP server exposing Mekugi Code Mode
-//! (`exec`, `wait`, `fs`, `utils`, `figure`) backed directly by the sibling
+//! (`exec`, `wait`, `fs`, `utils`, `ui`) backed directly by the sibling
 //! `codex-code-mode-host` binary.
 //!
 //! Used by `mekugi connector --acp-agy` so ACP agents get Mekugi's full Code
@@ -176,10 +176,10 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
             }
             match invocation.tool_name.name.as_str() {
                 codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME => {
-                    let questions = codex_code_mode::async_questions(input)?;
+                    let (body, questions) = codex_code_mode::async_questions(input)?;
                     let result =
                         json!({"ids": questions.iter().map(|q| &q.id).collect::<Vec<_>>()});
-                    recorder.record_message(String::new(), Some(questions))?;
+                    recorder.record_message(body, Some(questions))?;
                     Ok(CodeModeToolResult::Json(result))
                 }
                 codex_code_mode::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME => {
@@ -312,7 +312,7 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, figure, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
+const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, ui, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
 
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,

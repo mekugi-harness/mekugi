@@ -15,19 +15,16 @@ pub(super) const FAMILY: Family = Family {
     pages: &[
         (
             "status",
-            r#"status Checks and confirmations
-Required title, items of {label,state} with state passed|failed|running|pending|blocked|skipped|cancelled|unknown
-Optional item detail, layout auto|inline|list|summary, meta (strings), links ({label,url} HTTPS), note, unit, sources, version
-Limits 1-64 items (inline exactly 1), 6 metadata labels, 4 links, label 100 characters, detail 200
-figure({"type":"status","title":"Verification","items":[{"label":"Unit tests","state":"passed"}]})"#,
+            r#"Status: checks with an automatic summary
+Check(label,state,detail?). States: passed failed running pending blocked skipped cancelled unknown.
+layout: auto/inline (one check)/list/summary. Up to 64 checks, 6 meta strings and 4 links.
+<Status title="Verification"><Check label="Unit tests" state="passed"/><Check label="Release" state="pending"/></Status>"#,
         ),
         (
             "table",
-            r#"table Compare rows and typed cells
-Required title, columns (strings), matching rows of strings, numbers, booleans, null or objects with kind: status (state, optional label), link (label,url HTTPS), badge (label), value (number value, optional display,unit,delta boolean,better higher|lower|neutral)
-Optional unit, note, sources, version. See status help for states.
-Limits 1-16 columns, 1-256 rows, 512 characters per string cell
-figure({"type":"table","title":"CI","columns":["Job","Result"],"rows":[["Tests",{"kind":"status","state":"running"}]]})"#,
+            r#"Table: columns selects and orders fields from data records (up to 256). Omit it to infer keys from the first row.
+For a matrix use title, columns and rows of scalars or cells with kind: status(state,label?), link(label,url), badge(label), value(value,display?,unit?,delta?,better?).
+<Table title="CI" columns={["Job","Result"]} rows={[["Tests",{kind:"status",state:"running"}]]}/>"#,
         ),
     ],
     normalize: Some(normalize),

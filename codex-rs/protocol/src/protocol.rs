@@ -2469,12 +2469,30 @@ const fn default_item_completed_at_ms() -> i64 {
     0
 }
 
+/// Splice the active tail's frozen UI JSON at UTF-8 scalar boundaries.
+/// Revision 1 inserts into an empty view. Advance by one per patch;
+/// ignore duplicate or older revisions and resume for a snapshot on gaps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AgentUiPatch {
+    pub revision: u32,
+    /// Byte offset into the previous view.
+    pub start: u32,
+    /// Number of bytes replaced at `start`.
+    pub remove: u32,
+    pub insert: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct AgentMessageContentDeltaEvent {
     pub thread_id: String,
     pub turn_id: String,
     pub item_id: String,
     pub delta: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ui: Option<AgentUiPatch>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]

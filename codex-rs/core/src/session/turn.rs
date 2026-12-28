@@ -8,6 +8,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use crate::answer_ui::AnswerStream;
+use crate::answer_ui::CoreRefResolver;
 use crate::client::ModelClientSession;
 use crate::client::SamplingOptions;
 use crate::client_common::Prompt;
@@ -119,7 +121,6 @@ use codex_tools::ToolSpec;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_stream_parser::AssistantTextChunk;
-use codex_utils_stream_parser::AssistantTextStreamParser;
 use futures::prelude::*;
 use futures::stream::FuturesOrdered;
 use tokio_util::sync::CancellationToken;
@@ -2038,7 +2039,8 @@ struct SamplingRequestResult {
 
 #[derive(Debug, Default)]
 pub(super) struct AssistantMessageStreamParsers {
-    parsers_by_item: HashMap<String, AssistantTextStreamParser>,
+    parsers_by_item: HashMap<String, AnswerStream>,
+    resolver: Option<Arc<CoreRefResolver>>,
 }
 
 type ParsedAssistantTextDelta = AssistantTextChunk;
@@ -2047,11 +2049,25 @@ impl AssistantMessageStreamParsers {
     pub(super) fn new() -> Self {
         Self {
             parsers_by_item: HashMap::new(),
+            resolver: None,
         }
     }
 
-    fn parser_mut(&mut self, item_id: &str) -> &mut AssistantTextStreamParser {
-        self.parsers_by_item.entry(item_id.to_string()).or_default()
+    pub(super) fn with_resolver(resolver: Arc<CoreRefResolver>) -> Self {
+        Self {
+            parsers_by_item: HashMap::new(),
+            resolver: Some(resolver),
+        }
+    }
+
+    fn parser_mut(&mut self, item_id: &str) -> &mut AnswerStream {
+        let resolver = self.resolver.clone();
+        self.parsers_by_item
+            .entry(item_id.to_string())
+            .or_insert_with(|| match resolver {
+                Some(r) => AnswerStream::with_resolver(r),
+                None => AnswerStream::default(),
+            })
     }
 
     pub(super) fn seed_item_text(&mut self, item_id: &str, text: &str) -> ParsedAssistantTextDelta {
@@ -2070,6 +2086,27 @@ impl AssistantMessageStreamParsers {
             return ParsedAssistantTextDelta::default();
         };
         parser.finish()
+    }
+
+    // Owned by the sampling loop, not a detached debounce task: cancellation
+    // and completion retire the timer together with the item's parser.
+    async fn next_preview(&mut self) -> (String, codex_protocol::protocol::AgentUiPatch) {
+        loop {
+            let next = self
+                .parsers_by_item
+                .iter_mut()
+                .filter_map(|(id, parser)| parser.preview_deadline().map(|time| (time, id, parser)))
+                .min_by_key(|(time, ..)| *time);
+            let Some((deadline, id, parser)) = next else {
+                return std::future::pending().await;
+            };
+            if deadline > tokio::time::Instant::now() {
+                tokio::time::sleep_until(deadline).await;
+            }
+            if let Some(patch) = parser.preview() {
+                return (id.clone(), patch);
+            }
+        }
     }
 
     fn drain_finished(&mut self) -> Vec<(String, ParsedAssistantTextDelta)> {
@@ -2262,6 +2299,7 @@ async fn emit_streamed_assistant_text_delta(
         turn_id: turn_context.sub_id.clone(),
         item_id: item_id.to_string(),
         delta: parsed.visible_text,
+        ui: None,
     };
     sess.send_event(turn_context, EventMsg::AgentMessageContentDelta(event))
         .await;
@@ -2488,7 +2526,15 @@ async fn try_run_sampling_request(
             .as_ref())
         .map(std::string::ToString::to_string)
         .unwrap_or_else(|| "default".to_string());
-    let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new();
+    let session_tmp = std::env::temp_dir().join(format!("mekugi-session-{}", sess.thread_id));
+    let resolver = Arc::new(CoreRefResolver::new(
+        turn_context.cwd.to_path_buf(),
+        turn_context.config.codex_home.to_path_buf(),
+        Some(sess.thread_id),
+        Some(session_tmp),
+    ));
+    let mut assistant_message_stream_parsers =
+        AssistantMessageStreamParsers::with_resolver(resolver);
     let defer_streamed_turn_items_for_contributors =
         !sess.services.extensions.turn_item_contributors().is_empty();
     let mut active_item_is_streaming_to_client = false;
@@ -2578,6 +2624,18 @@ async fn try_run_sampling_request(
                 } else {
                     sess.send_event(&turn_context, frame).await;
                 }
+                continue;
+            }
+            (item_id, patch) = assistant_message_stream_parsers.next_preview(),
+                if active_item_is_streaming_to_client && !stopping_tools => {
+                let event = AgentMessageContentDeltaEvent {
+                    thread_id: sess.thread_id.to_string(),
+                    turn_id: turn_context.sub_id.clone(),
+                    item_id,
+                    delta: String::new(),
+                    ui: Some(patch),
+                };
+                sess.send_event(&turn_context, EventMsg::AgentMessageContentDelta(event)).await;
                 continue;
             }
             event = receive => event,
@@ -3112,6 +3170,7 @@ async fn try_run_sampling_request(
                             turn_id: turn_context.sub_id.clone(),
                             item_id,
                             delta,
+                            ui: None,
                         };
                         sess.send_event(&turn_context, EventMsg::AgentMessageContentDelta(event))
                             .await;

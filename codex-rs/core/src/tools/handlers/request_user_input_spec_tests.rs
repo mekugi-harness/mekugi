@@ -8,6 +8,7 @@ fn request_user_input_tool_includes_shared_questions_schema() {
     let question = &schema["properties"]["questions"]["items"];
     assert_eq!(question["required"], json!(["question"]));
     assert_eq!(question["properties"].get("id"), None);
+    assert_eq!(question["properties"]["body_ui"]["type"], "string");
     assert_eq!(
         question["properties"]["options"]["items"]["required"],
         json!(["label"])
@@ -21,7 +22,7 @@ fn request_user_input_tool_includes_shared_questions_schema() {
         "string"
     );
     assert_eq!(
-        question["properties"]["options"]["items"]["properties"]["preview_figure"]["type"],
-        "object"
+        question["properties"]["options"]["items"]["properties"]["preview_ui"]["type"],
+        "string"
     );
 }

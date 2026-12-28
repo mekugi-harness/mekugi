@@ -9,7 +9,7 @@ use serde_json::Value;
 use sha2::Digest as _;
 use sha2::Sha256;
 
-/// Validated figure receipt returned after persisting an emitted `figure(spec)`.
+/// Validated figure receipt returned after persisting an emitted UI block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SavedFigure {
     pub(crate) id: String,

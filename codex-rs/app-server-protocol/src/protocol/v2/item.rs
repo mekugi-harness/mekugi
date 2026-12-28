@@ -51,6 +51,7 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::parse_command::ParsedCommand as CoreParsedCommand;
 use codex_protocol::protocol::AgentStatus as CoreAgentStatus;
+pub use codex_protocol::protocol::AgentUiPatch;
 use codex_protocol::protocol::ExecCommandSource as CoreExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus as CoreExecCommandStatus;
 use codex_protocol::protocol::GuardianRiskLevel as CoreGuardianRiskLevel;
@@ -464,6 +465,10 @@ pub enum ThreadItemPayload {
         delivery: Option<AgentMessageDelivery>,
         #[serde(default)]
         questions: Option<Vec<AsyncUserInputQuestion>>,
+        /// Unfinished UI after `text`, only on live snapshots and replayed starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        ui: Option<AgentUiSnapshot>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -1174,6 +1179,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                     memory_citation: agent.memory_citation.map(Into::into),
                     delivery: agent.delivery,
                     questions: agent.questions,
+                    ui: None,
                 }
             }
             CoreTurnItem::FunctionCallOutput(output) => Self::FunctionCallOutput {
@@ -1778,11 +1784,25 @@ pub struct CodeModeInputDeltaNotification {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct AgentUiSnapshot {
+    pub revision: u32,
+    /// Complete frozen v1 JSON for the current provisional block, without fences.
+    pub view: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct AgentMessageDeltaNotification {
     pub thread_id: String,
     pub turn_id: String,
     pub item_id: String,
+    /// Append to text. A nonempty delta also clears the previous UI tail and revision.
     pub delta: String,
+    /// Apply after `delta`, including when it is empty. Completion supersedes the tail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ui: Option<AgentUiPatch>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

@@ -5,14 +5,7 @@ use serde_json::Value;
 
 pub(super) const FAMILY: Family = Family {
     types: &["report"],
-    pages: &[(
-        "report",
-        r#"report Combine figures and plain text
-Required title, blocks of {type:"heading"|"text",text} or complete figures with their own titles
-Optional note, unit, sources, version
-Limits 1-12 blocks, up to 8 figures, no reports or version fields inside, 2000 characters per text block
-figure({"type":"report","title":"Build","blocks":[{"type":"text","text":"Linux passed."},{"type":"metrics","title":"Duration","items":[{"label":"Linux","value":8,"unit":"s"}]}]})"#,
-    )],
+    pages: &[],
     normalize: Some(normalize),
 };
 

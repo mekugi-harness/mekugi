@@ -11,11 +11,10 @@ pub(super) const FAMILY: Family = Family {
     types: &["pr"],
     pages: &[(
         "pr",
-        r#"pr Frozen pull request snapshot
-Required title, repo (owner/repository), number (positive integer), url (HTTPS), state draft|open|merged|closed
-Optional author, head, base, commit (7-64 hex), observedAt (Unix seconds), changes {files,additions,deletions,commits?}, checks ({label,state,detail?}, see status help for states, omit if unknown, [] if none), review approved|changes_requested|required|pending|unknown, unresolved, links ({label,url} HTTPS), sources, note, version
-Limits repo 200, author 100, branches 255 characters, 64 checks, 4 links, nonnegative safe integer counts
-figure({"type":"pr","title":"Fix retry","repo":"org/app","number":42,"url":"https://github.com/org/app/pull/42","state":"open"})"#,
+        r#"PullRequest: repo="owner/repo", number, HTTPS url, title and state (draft/open/merged/closed).
+Optional author, head, base, commit (7-64 hex), observedAt (Unix seconds), changes={{files,additions,deletions,commits}}, review (approved/changes_requested/required/pending/unknown), unresolved, links.
+Use Check children for known checks, checks={[]} for none. Omit for unknown.
+<PullRequest title="Fix retry" repo="org/app" number={42} url="https://github.com/org/app/pull/42" state="open"><Check label="CI" state="passed"/></PullRequest>"#,
     )],
     normalize: Some(normalize),
 };

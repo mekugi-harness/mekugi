@@ -1,5 +1,6 @@
 use super::*;
 use pretty_assertions::assert_eq;
+use serde_json::Value;
 use serde_json::json;
 use test_case::test_case;
 
@@ -17,11 +18,11 @@ fn normalize_request_user_input_rejects_invalid(value: serde_json::Value, expect
 }
 
 #[test]
-fn normalize_request_user_input_accepts_text_and_leaf_figure_previews() {
+fn normalize_request_user_input_accepts_text_and_ui_previews() {
     let value = json!({"questions":[
         {"question":"Describe it"},
         {"question":"Which?", "options":[
-            {"label":"A", "preview_figure":{"type":"bar","title":"Latency","unit":"ms","items":[{"label":"Now","value":12}]}},
+            {"label":"A", "preview_ui":"<Metric label=\"Latency\" value={12} unit=\"ms\"/>"},
             {"label":"B","recommended":true,"preview":"diff"}
         ]}
     ]});
@@ -32,8 +33,13 @@ fn normalize_request_user_input_accepts_text_and_leaf_figure_previews() {
     match &options[0].preview {
         Some(QuestionOptionPreview::Figure { figure }) => {
             let parsed: Value = serde_json::from_str(figure).unwrap();
-            assert_eq!(parsed["type"], "bar");
-            assert_eq!(parsed["title"], "Latency");
+            assert_eq!(parsed["type"], "ui");
+            assert_eq!(
+                parsed["nodes"][0],
+                json!({
+                    "kind": "Metric", "props": {"label": "Latency", "value": 12, "unit": "ms"}
+                })
+            );
         }
         other => panic!("expected figure preview, got {other:?}"),
     }
@@ -48,67 +54,61 @@ fn normalize_request_user_input_accepts_text_and_leaf_figure_previews() {
 }
 
 #[test]
-fn normalize_request_user_input_rejects_invalid_and_oversized_preview_figures() {
-    let both: RequestUserInputToolArgs = serde_json::from_value(json!({
-        "questions": [{"question":"Which?", "options":[{"label":"A","preview":"text","preview_figure":{"type":"bar","title":"T","items":[{"label":"x","value":1}]}}]}]
-    })).unwrap();
+fn normalize_request_user_input_rejects_invalid_and_oversized_ui_previews() {
+    let reject = |options: Value| {
+        let args = serde_json::from_value(json!({
+            "questions": [{"question": "Which?", "options": options}]
+        }))
+        .unwrap();
+        normalize_request_user_input_tool_args(args).unwrap_err()
+    };
     assert!(
-        normalize_request_user_input_tool_args(both)
-            .unwrap_err()
+        reject(json!([{"label":"A","preview":"text","preview_ui":"<Text>A</Text>"}]))
             .contains("mutually exclusive")
     );
+    assert!(reject(json!([{"label":"A","preview_ui":"<script/>"}])).starts_with("preview_ui:"));
+    let source = format!("<Text>{}</Text>", "x".repeat(MAX_PREVIEW_UI_BYTES));
+    assert!(reject(json!([{"label":"A","preview_ui":source}])).contains("16384 bytes"));
 
-    let report: RequestUserInputToolArgs = serde_json::from_value(json!({
-        "questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"report","title":"T","blocks":[{"type":"text","text":"hi"}]}}]}]
-    })).unwrap();
-    assert!(
-        normalize_request_user_input_tool_args(report)
-            .unwrap_err()
-            .contains("report")
-    );
+    // Backticks expand to \u0060 in the one-line frozen representation.
+    let rows = json!(vec![json!({"name":"`".repeat(80)}); 40]);
+    let expanded = format!("<Table data={{{rows}}}/>");
+    assert!(expanded.len() < MAX_PREVIEW_UI_BYTES);
+    assert!(reject(json!([{"label":"A","preview_ui":expanded}])).contains("16384 bytes"));
 
-    let invalid: RequestUserInputToolArgs = serde_json::from_value(json!({
-        "questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"unknown","title":"Bad"}}]}]
-    })).unwrap();
-    assert!(
-        normalize_request_user_input_tool_args(invalid)
-            .unwrap_err()
-            .contains("figure.help()")
-    );
+    let rows = json!(vec![json!({"name":"Build","result":"x".repeat(150)}); 80]);
+    let table = format!("<Table data={{{rows}}}/>");
+    let options = (1..=5)
+        .map(|label| json!({"label": label.to_string(), "preview_ui":table}))
+        .collect::<Vec<_>>();
+    assert!(reject(Value::Array(options)).contains("65536 bytes"));
+}
 
-    let big_note = "x".repeat(MAX_PREVIEW_FIGURE_BYTES);
-    let oversized: RequestUserInputToolArgs = serde_json::from_value(json!({
-        "questions": [{"question":"Which?", "options":[{"label":"A","preview_figure":{"type":"bar","title":"T","note":big_note,"items":[{"label":"a","value":1}]}}]}]
-    })).unwrap();
-    assert!(
-        normalize_request_user_input_tool_args(oversized)
-            .unwrap_err()
-            .contains("16384 bytes")
-    );
-
-    let mut rows = Vec::new();
-    for i in 0..80 {
-        rows.push(json!([format!("row-{i:03}"), "a".repeat(160)]));
+#[test]
+fn question_bodies_are_strict_bounded_and_separate_from_previews() {
+    for source in [
+        "<Stack><Text>Incomplete".to_string(),
+        "<Text>{fetch(url)}</Text>".to_string(),
+        format!("<Text>{}</Text>", "x".repeat(64 * 1024)),
+    ] {
+        let args = serde_json::from_value(json!({
+            "questions": [{"question": "Which?", "body_ui": source}]
+        }))
+        .unwrap();
+        let err = normalize_request_user_input_tool_args_detailed(args).unwrap_err();
+        assert!(!err.is_preview_figure());
+        assert!(err.into_message().starts_with("body_ui:"));
     }
-    let medium_fig = json!({"type":"table","title":"Big","columns":["K","V"],"rows":rows});
-    let medium_len = serde_json::to_string(&medium_fig).unwrap().len();
-    assert!(
-        medium_len < MAX_PREVIEW_FIGURE_BYTES && medium_len * 5 > MAX_TOTAL_PREVIEW_FIGURE_BYTES
-    );
-    let total_oversized: RequestUserInputToolArgs = serde_json::from_value(json!({
-        "questions": [{"question":"Which?", "options":[
-            {"label":"1","preview_figure":medium_fig},
-            {"label":"2","preview_figure":medium_fig},
-            {"label":"3","preview_figure":medium_fig},
-            {"label":"4","preview_figure":medium_fig},
-            {"label":"5","preview_figure":medium_fig}
-        ]}]
-    }))
-    .unwrap();
-    assert!(
-        normalize_request_user_input_tool_args(total_oversized)
-            .unwrap_err()
-            .contains("65536 bytes")
+    let mut questions = vec![json!({"question": "Which?", "body_ui": "<Badge>Test</Badge>"}); 8];
+    questions.push(json!({"question": "Anything else?"}));
+    let args = serde_json::from_value(json!({"questions": questions})).unwrap();
+    let normalized = normalize_request_user_input_tool_args(args).unwrap();
+    assert_eq!(normalized.questions[8].question, "Anything else?");
+    questions[8]["body_ui"] = json!("<Text>Ninth</Text>");
+    let args = serde_json::from_value(json!({"questions": questions})).unwrap();
+    assert_eq!(
+        normalize_request_user_input_tool_args(args).unwrap_err(),
+        "at most 8 body_ui blocks per call"
     );
 }
 
@@ -133,7 +133,7 @@ fn request_user_input_detailed_error_distinguishes_preview_figure_rejections() {
     let bad_figure: RequestUserInputToolArgs = serde_json::from_value(json!({
         "questions": [{
             "question": "Which?",
-            "options": [{"label": "A", "preview_figure": {"type": "nope"}}]
+            "options": [{"label": "A", "preview_ui": "<Unknown/>"}]
         }]
     }))
     .unwrap();

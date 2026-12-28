@@ -39,6 +39,7 @@ async fn host_callbacks_admit_no_new_effects_after_exit_is_requested() {
             r#"
 markExit();
 text("still working");
+ui.help(); ui`<Text>late</Text>`;
 content({type: "text", text: "late"});
 image("data:image/png;base64,AAA");
 audio("data:audio/mpeg;base64,YXVkaW8=");
@@ -170,45 +171,56 @@ tools.echo("before");
 }
 
 #[test]
-fn figure_data_rejects_active_properties_without_running_author_code() {
+fn ui_rejects_active_or_oversized_data_without_running_author_code() {
     ensure_v8_initialized().expect("initialize V8");
     let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
     v8::scope!(let scope, isolate);
     let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
-    let mut extract = |source: &str| {
-        let program = v8::String::new(scope, source).expect("source");
-        let value = v8::Script::compile(scope, program, None)
-            .and_then(|script| script.run(scope))
-            .expect("evaluate fixture");
-        super::extract_figure_data(scope, value)
-    };
-    for source in [
-        "({ get title() { globalThis.called = true } })",
-        "({ rows: new Proxy([], { ownKeys(){ globalThis.called = true } }) })",
-        "({ toJSON() { globalThis.called = true } })",
-        "Object.defineProperty({}, 'hidden', {get(){ globalThis.called = true }})",
-        "Object.setPrototypeOf(new Date(), null)",
-        "(() => { const a = {}; a.child = a; return a })()",
-        "({rows: [,,]})",
-        "({rows: [NaN]})",
-        "({rows: [() => 1]})",
-        "'{}'",
-    ] {
-        assert_eq!(extract(source), Err(super::INVALID_FIGURE), "{source}");
+    globals::install_globals(scope, &[]).expect("globals");
+    let program = v8::String::new(scope, r#"
+        let calls = 0;
+        const trap = () => { calls++; return "bad" };
+        const cycle = {};
+        cycle.child = cycle;
+        const fakeParts = Object.defineProperty([], "0", {get:trap});
+        const badParts = new Proxy(["<Text>bad</Text>"], { get: trap });
+        const bad = [
+          { get title() { return trap() } },
+          { rows: new Proxy([], { ownKeys: trap }) },
+          { toJSON: trap },
+          Object.defineProperty({}, "hidden", {get:trap}),
+          Object.setPrototypeOf(new Date(), null), cycle,
+          [,,], [NaN], [trap], undefined, Symbol(), 1n
+        ];
+        function reject(emit) {
+          try { emit() } catch (error) { return error }
+          throw Error("invalid data accepted");
+        }
+        JSON.stringify({
+          invalid: [...bad.map(value => reject(() => ui`const rows = ${value}; <Table data={rows}/>`)),
+                    reject(() => ui(fakeParts)), reject(() => ui(badParts))],
+          large: [reject(() => ui`const rows = ${new Array(0xffffffff)}; <Table data={rows}/>`),
+                  reject(() => ui`const a = ${"x".repeat(33000)}; const b = ${"y".repeat(33000)}; <Text>{a}{b}</Text>`)],
+          calls
+        });
+    "#).expect("source");
+    let result = v8::Script::compile(scope, program, None)
+        .and_then(|script| script.run(scope))
+        .expect("exercise ui");
+    let json: serde_json::Value =
+        serde_json::from_str(&result.to_rust_string_lossy(scope)).unwrap();
+    assert_eq!(json["calls"], 0);
+    for diagnostic in json["invalid"].as_array().unwrap() {
+        assert_eq!(diagnostic, super::INVALID_UI);
     }
-    assert_eq!(
-        extract("({rows: new Array(0xffffffff)})"),
-        Err(super::FIGURE_TOO_LARGE)
-    );
-    assert_eq!(
-        extract("({called: globalThis.called ?? false})").expect("valid object"),
-        r#"{"called":false}"#
-    );
+    for diagnostic in json["large"].as_array().unwrap() {
+        assert_eq!(diagnostic, super::UI_TOO_LARGE);
+    }
 }
 
 #[test]
-fn figure_help_returns_strings_without_host_output_or_coercion() {
+fn ui_help_returns_strings_without_host_output_or_coercion() {
     ensure_v8_initialized().expect("initialize V8");
     let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
     v8::scope!(let scope,isolate);
@@ -216,9 +228,9 @@ fn figure_help_returns_strings_without_host_output_or_coercion() {
     let scope = &mut v8::ContextScope::new(scope, context);
     globals::install_globals(scope, &[]).expect("globals");
     for (source, kind) in [
-        ("figure.help()", None),
-        ("figure.help('table')", Some("table")),
-        ("figure.help({toString(){throw Error()}})", Some("unknown")),
+        ("ui.help()", None),
+        ("ui.help('table')", Some("table")),
+        ("ui.help({toString(){throw Error()}})", Some("unknown")),
     ] {
         let script = v8::String::new(scope, source).unwrap();
         let result = v8::Script::compile(scope, script, None)

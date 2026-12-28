@@ -447,11 +447,11 @@ fn code_mode_draft_action_recognizes_tools_and_fs_helpers() {
         ("tools.exec_command({}); tools.unknown_helper(", None),
         ("await tools.unknown_helper({ a: 1 })", None),
         (
-            "text(figure.help())",
+            "text(ui.help())",
             Some("Checking visualization capabilities"),
         ),
         (
-            "text(figure.help(\"table\"))",
+            "text(ui.help(\"table\"))",
             Some("Checking visualization capabilities"),
         ),
     ] {

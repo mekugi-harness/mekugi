@@ -298,7 +298,7 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
     skip_if_no_network!(Ok(()));
 
     const CALL_ID: &str = "send-msg-async-call";
-    const MESSAGE: &str = "Blocked on missing staging credentials.";
+    const MESSAGE: &str = "Blocked on missing staging credentials.\n```mekugi-ui\n<Badge>Staging</Badge>\n```\n```mekugi-view\n{}\n```";
     let server = start_mock_server().await;
     let responses = mount_sse_sequence(
         &server,
@@ -361,7 +361,10 @@ text(JSON.stringify(await tools.send_message_to_user_async({})))"#, json!({ "mes
         moderation: None,
         id: started.id.clone(),
         content: vec![AgentMessageContent::Text {
-            text: MESSAGE.to_string(),
+            text: format!(
+                "Blocked on missing staging credentials.\n```mekugi-view\n{}\n```\n```json\n{{}}\n```",
+                codex_code_mode::compile_ui("<Badge>Staging</Badge>").unwrap()
+            ),
         }],
         phase: Some(MessagePhase::FinalAnswer),
         memory_citation: None,
@@ -456,7 +459,7 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
                 ev_response_created("resp-1"),
                 ev_custom_tool_call(CALL_ID, "exec", &format!(r#"const tool = ALL_TOOLS.find(t => t.name === "request_user_input_async");
 const schema = tool.signature ?? tool.description;
-if (!schema.includes("questions:") || !schema.includes("preview_figure")) throw Error("missing question schema");
+if (!schema.includes("questions:") || !schema.includes("body_ui") || !schema.includes("preview_ui")) throw Error("missing question schema");
 text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({ "questions": [
                         {"question": TITLE, "options": [{"label": "Staging"}, {"label": "Production"}]},
                         {"question": "What deadline should I use?"}
@@ -604,10 +607,10 @@ text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({ "quest
 }
 
 #[test_case(json!({"questions": []}), "questions must not be empty"; "no_questions")]
+#[test_case(json!({"questions": [{"question": "First?"}, {"question": "Which?", "body_ui": "<script/>"}]}), "body_ui: Unsupported UI component: script"; "invalid_body_rejects_whole_call")]
 #[test_case(json!({"questions": [{"question": " "}]}), "questions must contain non-empty question text"; "blank_question")]
 #[test_case(json!({"questions": [{"question": "Which?", "options": []}]}), "options must contain at least one non-empty label"; "empty_options")]
-#[test_case(json!({"questions": [{"question": "Which?", "options": [{"label": "A", "preview": "x", "preview_figure": {"type": "bar", "title": "T", "items": [{"label": "a", "value": 1}]}}]}]}), "option preview and preview_figure are mutually exclusive"; "both_preview_and_preview_figure")]
-#[test_case(json!({"questions": [{"question": "Which?", "options": [{"label": "A", "preview_figure": {"type": "report", "title": "R", "sections": [{"type": "bar", "title": "B", "items": [{"label": "a", "value": 1}]}]}}]}]}), "preview_figure does not support report; use a leaf figure type. Use text(figure.help())."; "report_preview_figure")]
+#[test_case(json!({"questions": [{"question": "Which?", "options": [{"label": "A", "preview": "x", "preview_ui": "<Text>x</Text>"}]}]}), "option preview and preview_ui are mutually exclusive"; "both_preview_and_preview_ui")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_async_questions_do_not_emit_an_item(
     arguments: serde_json::Value,
@@ -664,18 +667,14 @@ async fn invalid_async_questions_do_not_emit_an_item(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<()> {
+async fn async_question_preview_ui_emits_frozen_figure_preview() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    const CALL_ID: &str = "async-figure-preview";
-    let figure = json!({
-        "type": "bar",
-        "title": "Latency (ms)",
-        "items": [
-            {"label": "Direct", "value": 42},
-            {"label": "Queued", "value": 120}
-        ]
-    });
+    const CALL_ID: &str = "async-ui-preview";
+    let preview_ui = r#"<Metric label="Latency" value={42} unit="ms"/>"#;
+    let body_ui = r#"const [n, setN] = useState(2);
+        <Slider label="Requests" value={n} onChange={setN}/>
+        <Metric label="Latency" value={42 * n} unit="ms"/>"#;
     let server = start_mock_server().await;
     let responses = mount_sse_sequence(
         &server,
@@ -685,8 +684,9 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
                 ev_custom_tool_call(CALL_ID, "exec", &format!(r#"text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({
                         "questions": [{
                             "question": "Which delivery path?",
+                            "body_ui": body_ui,
                             "options": [
-                                {"label": "Direct", "preview_figure": figure, "recommended": true},
+                                {"label": "Direct", "preview_ui": preview_ui, "recommended": true},
                                 {"label": "Text", "preview": "Plain text preview"}
                             ]
                         }]
@@ -732,6 +732,15 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
     .await;
 
     let questions = started.questions.expect("questions");
+    let prompt = format!(
+        "```mekugi-view\n{}\n```\n\nWhich delivery path?",
+        codex_code_mode::compile_ui(body_ui).unwrap()
+    );
+    assert_eq!(questions[0].question, "Which delivery path?");
+    let [AgentMessageContent::Text { text }] = started.content.as_slice() else {
+        panic!("expected a single async message")
+    };
+    assert_eq!(text, &format!("{prompt}\n- Direct\n- Text"));
     let options = questions[0].options.as_ref().expect("options");
     let Some(codex_protocol::request_user_input::QuestionOptionPreview::Figure { figure: frozen }) =
         options[0].preview.as_ref()
@@ -742,11 +751,11 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
         );
     };
     let parsed: serde_json::Value = serde_json::from_str(frozen)?;
-    assert_eq!(parsed["type"], "bar");
+    assert_eq!(parsed["type"], "ui");
     assert_eq!(parsed["version"], 1);
-    assert_eq!(parsed["title"], "Latency (ms)");
-    assert_eq!(parsed["items"][0]["label"], "Direct");
-    assert_eq!(parsed["items"][0]["value"], 42.0);
+    assert_eq!(parsed["nodes"][0]["kind"], "Metric");
+    assert_eq!(parsed["nodes"][0]["props"]["label"], "Latency");
+    assert_eq!(parsed["nodes"][0]["props"]["value"], 42);
     assert_eq!(
         options[1].preview,
         Some(

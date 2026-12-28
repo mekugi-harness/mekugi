@@ -10,11 +10,11 @@ pub(super) const FAMILY: Family = Family {
     types: &["diagram"],
     pages: &[(
         "diagram",
-        r#"diagram Show a directed acyclic workflow
-Required title, nodes of {id,label}, edges of {from,to}
-Optional unit, note, sources, version, direction auto/down/right, node detail, role normal/decision/outcome, tone neutral/accent/positive/warning/negative, edge label, style solid/dashed
-Limits 1-24 nodes with unique IDs, 48 edges between distinct nodes; DAG only (no cycles: model retry/fix loops as a branch or re-run node)
-figure({"type":"diagram","title":"Release","nodes":[{"id":"test","label":"Passed?","role":"decision"},{"id":"go","label":"Ship","role":"outcome","tone":"positive"}],"edges":[{"from":"test","to":"go","label":"Yes"}]})"#,
+        r#"Diagram: directed acyclic workflow
+Node(id,label,detail?,role?,tone?) and Edge(from,to,label?,style?). Bind arrays with nodes and edges.
+direction: auto/down/right. Roles: normal/decision/outcome. Tones: neutral/accent/positive/warning/negative. Styles: solid/dashed.
+Up to 24 unique nodes and 48 edges. Show a retry as a separate node.
+<Diagram title="Release"><Node id="test" label="Passed?" role="decision"/><Node id="go" label="Ship" tone="positive"/><Edge from="test" to="go" label="Yes"/></Diagram>"#,
     )],
     normalize: Some(normalize),
 };

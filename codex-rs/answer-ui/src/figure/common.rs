@@ -138,7 +138,7 @@ impl Link {
     }
 }
 
-pub(super) fn sources(value: Value) -> Result<Value, String> {
+pub(crate) fn sources(value: Value) -> Result<Value, String> {
     let links: Vec<Link> = serde_json::from_value(value).map_err(|_| INVALID)?;
     if links.len() > MAX_SOURCES {
         return Err("figure.sources exceeds 8 links".into());
@@ -237,6 +237,19 @@ pub struct Counts {
     cancelled: usize,
     unknown: usize,
 }
+impl State {
+    pub(crate) const PRIORITY: [State; 8] = [
+        State::Failed,
+        State::Blocked,
+        State::Running,
+        State::Pending,
+        State::Cancelled,
+        State::Unknown,
+        State::Skipped,
+        State::Passed,
+    ];
+}
+
 impl FromIterator<State> for Counts {
     fn from_iter<T: IntoIterator<Item = State>>(states: T) -> Self {
         let mut counts = Self::default();
@@ -256,32 +269,24 @@ impl FromIterator<State> for Counts {
         counts
     }
 }
+
 impl Counts {
     pub fn aggregate(&self) -> State {
-        if self.failed > 0 {
-            return State::Failed;
-        }
-        if self.blocked > 0 {
-            return State::Blocked;
-        }
-        if self.running > 0 {
-            return State::Running;
-        }
-        if self.pending > 0 {
-            return State::Pending;
-        }
-        if self.cancelled > 0 {
-            return State::Cancelled;
-        }
-        if self.unknown > 0 {
-            return State::Unknown;
-        }
-        if self.skipped > 0 {
-            return State::Skipped;
-        }
-        if self.passed > 0 {
-            return State::Passed;
-        }
-        State::Unknown
+        State::PRIORITY
+            .into_iter()
+            .find(|state| {
+                let count = match state {
+                    State::Failed => self.failed,
+                    State::Blocked => self.blocked,
+                    State::Running => self.running,
+                    State::Pending => self.pending,
+                    State::Cancelled => self.cancelled,
+                    State::Unknown => self.unknown,
+                    State::Skipped => self.skipped,
+                    State::Passed => self.passed,
+                };
+                count != 0
+            })
+            .unwrap_or(State::Unknown)
     }
 }

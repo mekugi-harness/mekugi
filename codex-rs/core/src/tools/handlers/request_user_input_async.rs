@@ -12,7 +12,6 @@ use codex_protocol::feature_use::FeatureUseEvent;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
-use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::request_user_input::QuestionOptionPreview;
@@ -113,24 +112,21 @@ impl RequestUserInputAsyncHandler {
             .questions
             .into_iter()
             .zip(&ids)
-            .map(|(question, id)| AsyncUserInputQuestion {
-                id: id.clone(),
-                header: question.header,
-                question: question.question,
-                options: question.options,
-            })
+            .map(|(question, id)| question.with_id(id.clone()))
             .collect::<Vec<_>>();
-        let text = questions
-            .iter()
-            .map(|question| {
-                let mut lines = vec![question.question.clone()];
-                if let Some(options) = &question.options {
-                    lines.extend(options.iter().map(|option| format!("- {}", option.label)));
+        let mut text = args.body;
+        for question in &questions {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&question.question);
+            if let Some(options) = &question.options {
+                for option in options {
+                    text.push_str("\n- ");
+                    text.push_str(&option.label);
                 }
-                lines.join("\n")
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
+            }
+        }
         session.remember_async_questions(&questions).await;
         let item = TurnItem::AgentMessage(AgentMessageItem {
             moderation: None,

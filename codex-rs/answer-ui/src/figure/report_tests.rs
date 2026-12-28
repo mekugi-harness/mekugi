@@ -1,4 +1,3 @@
-use crate::figure::figure_help;
 use crate::figure::validate_figure_json;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -9,22 +8,13 @@ fn report(blocks: Value) -> String {
 }
 
 #[test]
-fn embeds_each_help_example_with_inherited_version_and_frozen_facts() {
-    for kind in [
-        "bar", "table", "trend", "diagram", "cards", "status", "metrics", "ratings", "steps", "pr",
-        "timeline",
+fn embeds_display_data_with_inherited_version_and_frozen_facts() {
+    for mut leaf in [
+        json!({"type":"status","title":"CI","items":[{"label":"Test","state":"passed"}]}),
+        json!({"type":"metrics","title":"Usage","items":[{"label":"Size","value":12}]}),
+        json!({"type":"timeline","title":"Jobs","axis":{"label":"Time","min":0,"max":1},"lanes":[{"label":"Build","spans":[]}]}),
+        json!({"type":"cards","title":"Apps","items":[{"title":"Editor"}]}),
     ] {
-        let help = figure_help(Some(kind));
-        let example = help
-            .lines()
-            .last()
-            .unwrap()
-            .strip_prefix("figure(")
-            .unwrap()
-            .strip_suffix(')')
-            .unwrap();
-        let mut leaf: Value = serde_json::from_str(example).unwrap();
-        leaf["version"] = json!(1);
         let mut expected: Value =
             serde_json::from_str(&validate_figure_json(&leaf.to_string()).unwrap()).unwrap();
         for v in [&mut leaf, &mut expected] {

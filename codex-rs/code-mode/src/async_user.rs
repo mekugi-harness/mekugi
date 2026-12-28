@@ -9,8 +9,9 @@ use serde_json::Value;
 pub const REQUEST_USER_INPUT_ASYNC_TOOL_NAME: &str = "request_user_input_async";
 pub const SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME: &str = "send_message_to_user_async";
 
-const MAX_PREVIEW_FIGURE_BYTES: usize = 16 * 1024;
-const MAX_TOTAL_PREVIEW_FIGURE_BYTES: usize = 64 * 1024;
+const MAX_BODY_UI_BLOCKS: usize = 8;
+const MAX_PREVIEW_UI_BYTES: usize = 16 * 1024;
+const MAX_TOTAL_PREVIEW_UI_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +23,7 @@ pub struct RequestUserInputToolArgs {
 #[serde(deny_unknown_fields)]
 pub struct QuestionInput {
     pub question: String,
+    pub body_ui: Option<String>,
     pub header: Option<String>,
     pub options: Option<Vec<QuestionOptionInput>>,
 }
@@ -32,13 +34,15 @@ pub struct QuestionOptionInput {
     pub label: String,
     pub description: Option<String>,
     pub preview: Option<String>,
-    pub preview_figure: Option<Value>,
+    pub preview_ui: Option<String>,
     #[serde(default)]
     pub recommended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedRequestUserInputToolArgs {
+    /// Frozen Markdown blocks above the batch, separate from answer matching.
+    pub body: String,
     pub questions: Vec<NormalizedQuestionInput>,
 }
 
@@ -67,29 +71,61 @@ impl NormalizeRequestUserInputError {
     }
 }
 
-fn normalize_preview_figure(raw_value: Value) -> Result<String, String> {
-    let Some(obj) = raw_value.as_object() else {
-        return Err("preview_figure must be a JSON object. Use text(figure.help()).".into());
-    };
-    if obj.get("type").and_then(Value::as_str) == Some("report") {
-        return Err(
-            "preview_figure does not support report; use a leaf figure type. Use text(figure.help())."
-                .into(),
-        );
-    }
-    let raw = raw_value.to_string();
-    if raw.len() > MAX_PREVIEW_FIGURE_BYTES {
-        return Err(format!(
-            "preview_figure exceeds {MAX_PREVIEW_FIGURE_BYTES} bytes"
+fn normalize_options(
+    options: Vec<QuestionOptionInput>,
+    total_ui_bytes: &mut usize,
+) -> Result<Vec<RequestUserInputQuestionOption>, NormalizeRequestUserInputError> {
+    use NormalizeRequestUserInputError::{Invalid, PreviewFigure};
+
+    if options.is_empty() || options.iter().any(|option| option.label.trim().is_empty()) {
+        return Err(Invalid(
+            "options must contain at least one non-empty label".into(),
         ));
     }
-    let frozen = crate::validate_figure_json(&raw)?;
-    if frozen.len() > MAX_PREVIEW_FIGURE_BYTES {
-        return Err(format!(
-            "preview_figure exceeds {MAX_PREVIEW_FIGURE_BYTES} bytes"
+    if options.iter().filter(|option| option.recommended).count() > 1 {
+        return Err(Invalid(
+            "at most one option may be recommended per question".into(),
         ));
     }
-    Ok(frozen)
+
+    let mut out = Vec::with_capacity(options.len());
+    for option in options {
+        let preview = match (option.preview, option.preview_ui) {
+            (Some(_), Some(_)) => {
+                return Err(PreviewFigure(
+                    "option preview and preview_ui are mutually exclusive".into(),
+                ));
+            }
+            (Some(text), None) => Some(QuestionOptionPreview::Text { text }),
+            (None, Some(source)) => {
+                let oversized =
+                    || PreviewFigure(format!("preview_ui exceeds {MAX_PREVIEW_UI_BYTES} bytes"));
+                if source.len() > MAX_PREVIEW_UI_BYTES {
+                    return Err(oversized());
+                }
+                let figure = crate::compile_ui(&source)
+                    .map_err(|err| PreviewFigure(format!("preview_ui: {err}")))?;
+                if figure.len() > MAX_PREVIEW_UI_BYTES {
+                    return Err(oversized());
+                }
+                *total_ui_bytes += figure.len();
+                if *total_ui_bytes > MAX_TOTAL_PREVIEW_UI_BYTES {
+                    return Err(PreviewFigure(format!(
+                        "total preview_ui payloads exceed {MAX_TOTAL_PREVIEW_UI_BYTES} bytes"
+                    )));
+                }
+                Some(QuestionOptionPreview::Figure { figure })
+            }
+            (None, None) => None,
+        };
+        out.push(RequestUserInputQuestionOption {
+            label: option.label,
+            description: option.description,
+            preview,
+            recommended: option.recommended,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -103,74 +139,50 @@ fn normalize_request_user_input_tool_args(
 pub fn normalize_request_user_input_tool_args_detailed(
     args: RequestUserInputToolArgs,
 ) -> Result<NormalizedRequestUserInputToolArgs, NormalizeRequestUserInputError> {
+    use NormalizeRequestUserInputError::Invalid;
+
     if args.questions.is_empty() {
-        return Err(NormalizeRequestUserInputError::Invalid(
-            "questions must not be empty".into(),
-        ));
+        return Err(Invalid("questions must not be empty".into()));
     }
-    let mut total_figure_bytes = 0usize;
+    let mut body = String::new();
+    let mut body_blocks = 0;
+    let mut total_ui_bytes = 0usize;
     let mut normalized_questions = Vec::with_capacity(args.questions.len());
     for question in args.questions {
         if question.question.trim().is_empty() {
-            return Err(NormalizeRequestUserInputError::Invalid(
+            return Err(Invalid(
                 "questions must contain non-empty question text".into(),
             ));
         }
-        let normalized_options = match question.options {
-            None => None,
-            Some(options) => {
-                if options.is_empty() || options.iter().any(|option| option.label.trim().is_empty())
-                {
-                    return Err(NormalizeRequestUserInputError::Invalid(
-                        "options must contain at least one non-empty label".into(),
-                    ));
-                }
-                if options.iter().filter(|option| option.recommended).count() > 1 {
-                    return Err(NormalizeRequestUserInputError::Invalid(
-                        "at most one option may be recommended per question".into(),
-                    ));
-                }
-                let mut out = Vec::with_capacity(options.len());
-                for option in options {
-                    let preview = match (option.preview, option.preview_figure) {
-                        (Some(_), Some(_)) => {
-                            return Err(NormalizeRequestUserInputError::PreviewFigure(
-                                "option preview and preview_figure are mutually exclusive".into(),
-                            ));
-                        }
-                        (Some(text), None) => Some(QuestionOptionPreview::Text { text }),
-                        (None, Some(figure_value)) => {
-                            let frozen = normalize_preview_figure(figure_value)
-                                .map_err(NormalizeRequestUserInputError::PreviewFigure)?;
-                            total_figure_bytes = total_figure_bytes.saturating_add(frozen.len());
-                            if total_figure_bytes > MAX_TOTAL_PREVIEW_FIGURE_BYTES {
-                                return Err(NormalizeRequestUserInputError::PreviewFigure(
-                                    format!(
-                                        "total preview_figure payloads exceed {MAX_TOTAL_PREVIEW_FIGURE_BYTES} bytes"
-                                    ),
-                                ));
-                            }
-                            Some(QuestionOptionPreview::Figure { figure: frozen })
-                        }
-                        (None, None) => None,
-                    };
-                    out.push(RequestUserInputQuestionOption {
-                        label: option.label,
-                        description: option.description,
-                        preview,
-                        recommended: option.recommended,
-                    });
-                }
-                Some(out)
+        // Only body_ui may introduce a view into the question Markdown.
+        if let Some(source) = question.body_ui {
+            body_blocks += 1;
+            if body_blocks > MAX_BODY_UI_BLOCKS {
+                return Err(Invalid(format!(
+                    "at most {MAX_BODY_UI_BLOCKS} body_ui blocks per call"
+                )));
             }
-        };
+            let view =
+                crate::compile_ui(&source).map_err(|err| Invalid(format!("body_ui: {err}")))?;
+            if !body.is_empty() {
+                body.push_str("\n\n");
+            }
+            body.push_str("```mekugi-view\n");
+            body.push_str(&view);
+            body.push_str("\n```");
+        }
+        let options = question
+            .options
+            .map(|options| normalize_options(options, &mut total_ui_bytes))
+            .transpose()?;
         normalized_questions.push(NormalizedQuestionInput {
-            question: question.question,
+            question: question.question.replace("mekugi-view", "mekugi\\-view"),
             header: question.header,
-            options: normalized_options,
+            options,
         });
     }
     Ok(NormalizedRequestUserInputToolArgs {
+        body,
         questions: normalized_questions,
     })
 }
@@ -183,30 +195,39 @@ pub struct SendMessageToUserAsyncArgs {
 
 impl SendMessageToUserAsyncArgs {
     pub fn into_message(self) -> Result<String, String> {
-        let message = self.message.trim();
+        let mut message = self.message.trim().to_owned();
         if message.is_empty() {
             return Err("message must not be empty".to_string());
         }
-        Ok(message.to_string())
+        crate::compile_answer(&mut message);
+        Ok(message)
+    }
+}
+
+impl NormalizedQuestionInput {
+    pub fn with_id(self, id: String) -> AsyncUserInputQuestion {
+        AsyncUserInputQuestion {
+            id,
+            question: self.question,
+            header: self.header,
+            options: self.options,
+        }
     }
 }
 
 /// Receipt questions can survive MCP reconnects and replay across sessions.
-pub fn async_questions(args: Value) -> Result<Vec<AsyncUserInputQuestion>, String> {
+/// Return the display body separately, so the caller only sends IDs to the model.
+pub fn async_questions(args: Value) -> Result<(String, Vec<AsyncUserInputQuestion>), String> {
     let parsed: RequestUserInputToolArgs = serde_json::from_value(args)
         .map_err(|err| format!("invalid request_user_input_async arguments: {err}"))?;
     let normalized = normalize_request_user_input_tool_args_detailed(parsed)
         .map_err(NormalizeRequestUserInputError::into_message)?;
-    Ok(normalized
+    let questions = normalized
         .questions
         .into_iter()
-        .map(|q| AsyncUserInputQuestion {
-            id: format!("q{}", uuid::Uuid::new_v4().as_u128() as u64),
-            question: q.question,
-            header: q.header,
-            options: q.options,
-        })
-        .collect())
+        .map(|q| q.with_id(format!("q{}", uuid::Uuid::new_v4().as_u128() as u64)))
+        .collect();
+    Ok((normalized.body, questions))
 }
 
 /// Validate and trim a message with the native handler's argument type.

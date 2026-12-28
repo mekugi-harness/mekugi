@@ -11,27 +11,21 @@ pub(super) const FAMILY: Family = Family {
     pages: &[
         (
             "metrics",
-            r#"metrics Compare headline numbers
-Required title, items of {label,value}
-Optional layout auto|strip|cards, unit, note, sources, better and delta defaults. Items accept detail, unit, display, better higher|lower|neutral, delta boolean and meter {min,max} with min default 0. Use one numeric unit and domain for comparable meters.
-Limits 1-12 items, finite values inside meter range
-figure({"type":"metrics","title":"Changes","items":[{"label":"Cost","value":-6.1,"unit":"%","better":"lower","delta":true}]})"#,
+            r#"Metrics: up to 12 numeric Metric children
+layout: auto/strip/cards. Items accept unit, display, detail and meter={{min:0,max:100}}. Use delta={true} and better="higher" or "lower" to highlight changes.
+<Metrics title="Changes"><Metric label="Cost" value={-6.1} unit="%" better="lower" delta={true}/></Metrics>"#,
         ),
         (
             "bar",
-            r#"bar Compare signed or grouped values
-Required title and either items of {label,value} or labels and series of {name,values}
-Optional unit, note, sources, better higher|lower|neutral, delta boolean. Items and series accept better, delta and display (parallel strings for series). Use one numeric unit, display for conversions.
-Limits 1-64 items or 1-32 labels and 1-6 series, one finite number per label, 128 total
-figure({"type":"bar","title":"Sizes","unit":"MB","labels":["Small","Large"],"series":[{"name":"Disk","values":[500,1200],"display":["500 MB","1.2 GB"]}]})"#,
+            r#"BarChart: one Bar(label,value) per item or labels and Series(name,values) for groups. For records use data, x and y.
+Optional unit, better (higher/lower/neutral), delta boolean and display (parallel strings on Series). Up to 64 bars or 32 labels × 6 series, 128 values total.
+<BarChart title="Sizes" unit="MB" labels={["Small","Large"]}><Series name="Disk" values={[500,1200]} display={["500 MB","1.2 GB"]}/></BarChart>"#,
         ),
         (
             "ratings",
-            r#"ratings Score by criterion
-Required title, criteria strings and items of {label,scores} in criteria order
-Optional max (default 5), unit, note, sources
-Limits 1-10 criteria, 1-24 items, integer max 2-10, scores null for missing or integers 0 through max
-figure({"type":"ratings","title":"Apps","criteria":["Speed","Cost"],"items":[{"label":"Editor","scores":[4,null]}]})"#,
+            r#"Ratings: Rating(label,scores) in criteria order
+1-10 criteria and up to 24 items. Scores are integers from 0 through max (default 5, range 2-10) or null for missing.
+<Ratings title="Apps" criteria={["Speed","Cost"]}><Rating label="Editor" scores={[4,null]}/></Ratings>"#,
         ),
     ],
     normalize: Some(normalize),

@@ -8,11 +8,11 @@ pub(super) const FAMILY: Family = Family {
     types: &["timeline"],
     pages: &[(
         "timeline",
-        r#"timeline Concurrent work and milestones
-Required title, axis {label,min,max}, lanes [{label,spans:[{start,end}]}]
-Optional axis kind number (default, optional unit) or epoch_seconds (nonnegative integer UTC, no unit), span label and state (passed/failed/running/pending/blocked/skipped/cancelled/unknown), markers [{at,label,tone?}] (neutral/info/success/warning/danger), note, sources
-Limits 1-16 lanes, 128 spans, 16 markers. Inside axis bounds, order positive spans without overlap per lane.
-figure({"type":"timeline","title":"Release","axis":{"label":"Time","min":0,"max":5,"unit":"min"},"lanes":[{"label":"Deploy","spans":[{"start":1,"end":4,"state":"blocked"}]}],"markers":[{"at":4,"label":"Approval"}]})"#,
+        r#"Timeline: parallel work and milestones
+Lane(label) contains ordered, non-overlapping Span(start,end,label?,state?). Marker(at,label,tone?) is a sibling of Lane.
+Bounds fit the data. Set min, max, label, unit or kind="epoch_seconds" (UTC). Marker tones: neutral info success warning danger. States: see Status.
+Up to 16 lanes, 128 spans, 16 markers. Bind arrays with lanes, spans or markers.
+<Timeline title="Release" unit="min"><Lane label="Deploy"><Span start={1} end={4} state="blocked"/></Lane><Marker at={4} label="Approval"/></Timeline>"#,
     )],
     normalize: Some(normalize),
 };

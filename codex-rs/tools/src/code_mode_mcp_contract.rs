@@ -368,12 +368,6 @@ pub fn switch_project_tool_spec() -> ToolSpec {
 }
 
 pub fn question_parameters() -> JsonSchema {
-    let mut preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
-    preview_figure.description = Some(
-        "Leaf figure instead of preview. Call text(figure.help()) first. Use the same example per option."
-            .into(),
-    );
-
     let option = JsonSchema::object(
         BTreeMap::from([
             (
@@ -387,15 +381,18 @@ pub fn question_parameters() -> JsonSchema {
             (
                 "preview".into(),
                 JsonSchema::string(Some(
-                    "Picker text or Markdown. Show the same example per option.".into(),
+                    "Text or Markdown. Show the same example per option.".into(),
                 )),
             ),
-            ("preview_figure".into(), preview_figure),
+            (
+                "preview_ui".into(),
+                JsonSchema::string(Some(
+                    "Static mekugi-ui source without fences, instead of preview.".into(),
+                )),
+            ),
             (
                 "recommended".into(),
-                JsonSchema::boolean(Some(
-                    "At most one per question. Preselects in place for user confirmation.".into(),
-                )),
+                JsonSchema::boolean(Some("Preselects one choice for user confirmation.".into())),
             ),
         ]),
         Some(vec!["label".into()]),
@@ -415,6 +412,12 @@ pub fn question_parameters() -> JsonSchema {
             (
                 "header".into(),
                 JsonSchema::string(Some("Optional short UI heading.".into())),
+            ),
+            (
+                "body_ui".into(),
+                JsonSchema::string(Some(
+                    "Interactive mekugi-ui source without fences. Controls are local.".into(),
+                )),
             ),
             ("options".into(), options),
         ]),
@@ -459,7 +462,10 @@ pub fn default_request_user_input_async_tool_spec() -> ToolSpec {
 }
 
 pub fn send_message_to_user_async_tool_spec() -> ToolSpec {
-    let properties = BTreeMap::from([("message".to_string(), JsonSchema::string(None))]);
+    let properties = BTreeMap::from([(
+        "message".to_string(),
+        JsonSchema::string(Some("Markdown with optional mekugi-ui fences.".into())),
+    )]);
     ToolSpec::Function(ResponsesApiTool {
         name: SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME.to_string(),
         description: "Message the user mid-turn.".to_string(),

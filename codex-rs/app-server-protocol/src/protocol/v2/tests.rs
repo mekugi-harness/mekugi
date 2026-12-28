@@ -3912,6 +3912,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             memory_citation: None,
             delivery: None,
             questions: None,
+            ui: None,
         }
     );
 
@@ -3959,6 +3960,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
             }),
             delivery: None,
             questions: None,
+            ui: None,
         }
     );
 

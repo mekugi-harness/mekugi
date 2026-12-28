@@ -450,6 +450,33 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
 }
 
 #[tokio::test]
+async fn answer_ui_freezes_only_the_transcript_item() {
+    let (session, _) = make_session_and_context().await;
+    let source = "Result\n```mekugi-ui\n<Metric label=\"Time\" value={12} />\n```";
+    let item = assistant_output_text(source);
+    let finalized =
+        finalize_non_tool_response_item(&session, TurnItemContributorPolicy::Skip, &item)
+            .await
+            .expect("assistant message");
+    assert_eq!(finalized.facts.last_agent_message.unwrap().text, source);
+    assert_eq!(
+        last_assistant_message_from_item(&item).as_deref(),
+        Some(source)
+    );
+    let TurnItem::AgentMessage(message) = finalized.turn_item else {
+        panic!("no reply")
+    };
+    let AgentMessageContent::Text { text } = &message.content[0];
+    let frozen = text
+        .strip_prefix("Result\n```mekugi-view\n")
+        .unwrap()
+        .strip_suffix("\n```")
+        .unwrap();
+    let view: serde_json::Value = serde_json::from_str(frozen).unwrap();
+    assert_eq!(view["nodes"][0]["props"]["value"], 12);
+}
+
+#[tokio::test]
 async fn finalized_turn_item_defers_mailbox_for_contributed_visible_text() {
     let (mut session, turn_context) = make_session_and_context().await;
     let mut builder = codex_extension_api::ExtensionRegistryBuilder::new();

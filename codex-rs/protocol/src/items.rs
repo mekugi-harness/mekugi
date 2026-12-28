@@ -138,7 +138,7 @@ impl FunctionCallOutputItem {
         }
     }
 
-    /// Completed visualization capability check (`figure.help()`), surfaced as a transcript event.
+    /// Completed visualization capability check (`ui.help()`), surfaced as a transcript event.
     pub fn code_mode_figure_help(call_id: &str) -> Self {
         Self {
             id: format!("{}{call_id}", Self::CODE_MODE_FIGURE_HELP_PREFIX),

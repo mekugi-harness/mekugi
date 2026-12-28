@@ -310,7 +310,7 @@ impl RealtimeHistoryState {
                     self.streaming_agent_message = None;
                 }
             }
-            EventMsg::AgentMessageContentDelta(event) => {
+            EventMsg::AgentMessageContentDelta(event) if !event.delta.is_empty() => {
                 let message =
                     self.streaming_agent_message
                         .get_or_insert_with(|| StreamingAgentMessage {

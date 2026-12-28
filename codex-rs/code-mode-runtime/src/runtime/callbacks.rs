@@ -132,69 +132,123 @@ pub(super) fn audio_callback(
     retval.set(v8::undefined(scope).into());
 }
 
-const INVALID_FIGURE: &str = "Invalid figure. Use text(figure.help()).";
-const FIGURE_TOO_LARGE: &str = "figure.payload exceeds 65536 bytes";
+const INVALID_UI: &str = "Use ui as a tagged template with plain JSON data. See text(ui.help()).";
+const UI_TOO_LARGE: &str = "UI source exceeds 65536 bytes";
 
-struct FigurePrototypes<'s> {
+struct Prototypes<'s> {
     object: v8::Local<'s, v8::Value>,
     array: v8::Local<'s, v8::Value>,
 }
 
-fn extract_figure_data<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    value: v8::Local<'s, v8::Value>,
+/// Bind substitutions as independent JSON constants. Only the identifier ever
+/// enters a template hole, even inside a quoted prop or a JSX text node.
+fn ui_source(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments,
 ) -> Result<String, &'static str> {
-    let prototypes = FigurePrototypes {
+    use codex_code_mode_protocol::MAX_FIGURE_JSON_BYTES as LIMIT;
+
+    let template = v8::Local::new(scope, args.get(0));
+    if template.is_proxy() {
+        return Err(INVALID_UI);
+    }
+    let parts = v8::Local::<v8::Array>::try_from(template).map_err(|_| INVALID_UI)?;
+    if parts.length() != args.length() as u32 {
+        return Err(INVALID_UI);
+    }
+    let prototypes = Prototypes {
         object: v8::Object::new(scope)
             .get_prototype(scope)
-            .ok_or(INVALID_FIGURE)?,
+            .ok_or(INVALID_UI)?,
         array: v8::Array::new(scope, 0)
             .get_prototype(scope)
-            .ok_or(INVALID_FIGURE)?,
+            .ok_or(INVALID_UI)?,
     };
-    let mut raw = String::new();
-    write_figure_data(scope, value, &prototypes, &mut Vec::new(), &mut raw)?;
-    Ok(raw)
+    let mut source = String::new();
+    let mut body = String::new();
+    for index in 0..args.length() {
+        if index > 0 {
+            let name = format!("uiSlot{index}");
+            source.push_str("const ");
+            source.push_str(&name);
+            source.push('=');
+            let value = v8::Local::new(scope, args.get(index));
+            write_ui_data(scope, value, &prototypes, &mut Vec::new(), &mut source)?;
+            source.push_str(";\n");
+            body.push_str(&name);
+        }
+        let key = v8::String::new(scope, &index.to_string()).ok_or(INVALID_UI)?;
+        let value = own_data_value(scope, parts.into(), key)?;
+        let part = v8::Local::<v8::String>::try_from(value).map_err(|_| INVALID_UI)?;
+        if source.len() + body.len() + part.length() > LIMIT {
+            return Err(UI_TOO_LARGE);
+        }
+        body.push_str(&part.to_rust_string_lossy(scope));
+        if source.len() + body.len() > LIMIT {
+            return Err(UI_TOO_LARGE);
+        }
+    }
+    source.push_str(&body);
+    Ok(source)
+}
+
+fn own_data_value<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+    name: v8::Local<'s, v8::String>,
+) -> Result<v8::Local<'s, v8::Value>, &'static str> {
+    let descriptor = object
+        .get_own_property_descriptor(scope, name.into())
+        .ok_or(INVALID_UI)?;
+    let descriptor = v8::Local::<v8::Object>::try_from(descriptor).map_err(|_| INVALID_UI)?;
+    let data = v8::String::new(scope, "value").ok_or(INVALID_UI)?;
+    if descriptor.has_own_property(scope, data.into()) != Some(true) {
+        return Err(INVALID_UI);
+    }
+    descriptor.get(scope, data.into()).ok_or(INVALID_UI)
 }
 
 /// Read only own data descriptors. JSON.stringify sees primitives only, so
 /// neither accessors nor author serialization hooks can run during extraction.
-fn write_figure_data<'s>(
+fn write_ui_data<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     value: v8::Local<'s, v8::Value>,
-    prototypes: &FigurePrototypes<'s>,
+    prototypes: &Prototypes<'s>,
     ancestors: &mut Vec<v8::Local<'s, v8::Value>>,
     raw: &mut String,
 ) -> Result<(), &'static str> {
     use codex_code_mode_protocol::MAX_FIGURE_JSON_BYTES as LIMIT;
     if raw.len() >= LIMIT {
-        return Err(FIGURE_TOO_LARGE);
+        return Err(UI_TOO_LARGE);
     }
     if ancestors.len() > codex_code_mode_protocol::figure_contract::MAX_DEPTH
         || value.is_proxy()
         || value.is_function()
     {
-        return Err(INVALID_FIGURE);
+        return Err(INVALID_UI);
     }
     if !value.is_object() {
-        if ancestors.is_empty()
-            || !(value.is_null()
-                || value.is_boolean()
-                || value.is_string()
-                || (value.is_number() && value.number_value(scope).is_some_and(f64::is_finite)))
+        if !(value.is_null()
+            || value.is_boolean()
+            || value.is_string()
+            || (value.is_number() && value.number_value(scope).is_some_and(f64::is_finite)))
         {
-            return Err(INVALID_FIGURE);
+            return Err(INVALID_UI);
         }
         if let Ok(string) = v8::Local::<v8::String>::try_from(value)
             && string.length() > LIMIT - raw.len()
         {
-            return Err(FIGURE_TOO_LARGE);
+            return Err(UI_TOO_LARGE);
         }
-        raw.push_str(
-            &v8::json::stringify(scope, value)
-                .ok_or(INVALID_FIGURE)?
-                .to_rust_string_lossy(scope),
-        );
+        // Keep JSX delimiters in user data out of the declaration/markup split.
+        let literal = v8::json::stringify(scope, value)
+            .ok_or(INVALID_UI)?
+            .to_rust_string_lossy(scope);
+        if literal.contains('<') {
+            raw.push_str(&literal.replace('<', "\\u003c"));
+        } else {
+            raw.push_str(&literal);
+        }
         return Ok(());
     }
     if ancestors.iter().any(|parent| parent.strict_equals(value))
@@ -214,33 +268,33 @@ fn write_figure_data<'s>(
         || value.is_big_int_object()
         || value.is_symbol_object()
     {
-        return Err(INVALID_FIGURE);
+        return Err(INVALID_UI);
     }
-    let object = v8::Local::<v8::Object>::try_from(value).map_err(|_| INVALID_FIGURE)?;
-    let proto = object.get_prototype(scope).ok_or(INVALID_FIGURE)?;
+    let object = v8::Local::<v8::Object>::try_from(value).map_err(|_| INVALID_UI)?;
+    let proto = object.get_prototype(scope).ok_or(INVALID_UI)?;
     let plain = prototypes.object;
     let array = v8::Local::<v8::Array>::try_from(value).ok();
     if let Some(array) = array {
-        if ancestors.is_empty() || !proto.strict_equals(prototypes.array) {
-            return Err(INVALID_FIGURE);
+        if !proto.strict_equals(prototypes.array) {
+            return Err(INVALID_UI);
         }
         if array.length() as usize > (LIMIT - raw.len()) / 2 {
-            return Err(FIGURE_TOO_LARGE);
+            return Err(UI_TOO_LARGE);
         }
         // Do not follow a modified Array.prototype into a proxy.
-        let prototype = v8::Local::<v8::Object>::try_from(proto).map_err(|_| INVALID_FIGURE)?;
+        let prototype = v8::Local::<v8::Object>::try_from(proto).map_err(|_| INVALID_UI)?;
         if !prototype
             .get_prototype(scope)
             .is_some_and(|p| p.strict_equals(plain))
         {
-            return Err(INVALID_FIGURE);
+            return Err(INVALID_UI);
         }
     } else if !proto.is_null() && !proto.strict_equals(plain) {
-        return Err(INVALID_FIGURE);
+        return Err(INVALID_UI);
     }
-    let hook = v8::String::new(scope, "toJSON").ok_or(INVALID_FIGURE)?;
+    let hook = v8::String::new(scope, "toJSON").ok_or(INVALID_UI)?;
     if object.has(scope, hook.into()) != Some(false) {
-        return Err(INVALID_FIGURE);
+        return Err(INVALID_UI);
     }
     let keys = object
         .get_own_property_names(
@@ -251,45 +305,36 @@ fn write_figure_data<'s>(
                 ..Default::default()
             },
         )
-        .ok_or(INVALID_FIGURE)?;
+        .ok_or(INVALID_UI)?;
     let count = array.map_or_else(|| keys.length(), |a| a.length());
     if count as usize > (LIMIT - raw.len()) / 2 || (array.is_some() && keys.length() != count + 1) {
-        return Err(INVALID_FIGURE);
+        return Err(INVALID_UI);
     }
-    let data = v8::String::new(scope, "value").ok_or(INVALID_FIGURE)?;
     ancestors.push(value);
     raw.push(if array.is_some() { '[' } else { '{' });
     for index in 0..count {
         if index != 0 {
             raw.push(',');
         }
-        let key = keys.get_index(scope, index).ok_or(INVALID_FIGURE)?;
-        let name = v8::Local::<v8::String>::try_from(key).map_err(|_| INVALID_FIGURE)?;
+        let key = keys.get_index(scope, index).ok_or(INVALID_UI)?;
+        let name = v8::Local::<v8::String>::try_from(key).map_err(|_| INVALID_UI)?;
         if array.is_some() {
             if name.length() > 10 || name.to_rust_string_lossy(scope) != index.to_string() {
-                return Err(INVALID_FIGURE);
+                return Err(INVALID_UI);
             }
         } else {
-            write_figure_data(scope, key, prototypes, ancestors, raw)?;
+            write_ui_data(scope, key, prototypes, ancestors, raw)?;
             raw.push(':');
         }
-        let descriptor = object
-            .get_own_property_descriptor(scope, name.into())
-            .ok_or(INVALID_FIGURE)?;
-        let descriptor =
-            v8::Local::<v8::Object>::try_from(descriptor).map_err(|_| INVALID_FIGURE)?;
-        if descriptor.has_own_property(scope, data.into()) != Some(true) {
-            return Err(INVALID_FIGURE);
-        }
-        let child = descriptor.get(scope, data.into()).ok_or(INVALID_FIGURE)?;
-        write_figure_data(scope, child, prototypes, ancestors, raw)?;
+        let child = own_data_value(scope, object, name)?;
+        write_ui_data(scope, child, prototypes, ancestors, raw)?;
     }
     ancestors.pop();
     raw.push(if array.is_some() { ']' } else { '}' });
     Ok(())
 }
 
-pub(super) fn figure_help_callback(
+pub(super) fn ui_help_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
@@ -332,17 +377,16 @@ pub(super) fn figure_help_callback(
     }
 }
 
-pub(super) fn figure_callback(
+pub(super) fn ui_callback(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
-    let root = v8::Local::new(scope, args.get(0));
-    let validated = match extract_figure_data(scope, root)
+    let json = match ui_source(scope, &args)
         .map_err(str::to_owned)
-        .and_then(|raw| codex_code_mode_protocol::validate_figure_json_with_meta(&raw))
+        .and_then(|source| codex_code_mode_protocol::compile_ui(&source))
     {
-        Ok(validated) => validated,
+        Ok(json) => json,
         Err(error_text) => {
             emit_figure_usage(
                 scope,
@@ -359,16 +403,10 @@ pub(super) fn figure_callback(
         scope,
         codex_code_mode_protocol::CodeModeFigureUsage {
             valid: 1,
-            reports: u64::from(validated.is_report),
             ..Default::default()
         },
     );
-    emit_output_item(
-        scope,
-        OutputItem::InputFigure {
-            json: validated.json,
-        },
-    );
+    emit_output_item(scope, OutputItem::InputFigure { json });
     retval.set(v8::undefined(scope).into());
 }
 

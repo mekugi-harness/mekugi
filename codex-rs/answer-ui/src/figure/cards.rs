@@ -13,11 +13,11 @@ pub(super) const FAMILY: Family = Family {
     types: &["cards"],
     pages: &[(
         "cards",
-        r#"cards Products and comparisons
-Required title, items of {title}
-Optional layout auto|list|compare|profile, note, sources, unit, version. Item strings headline, badge, description; metadata strings, facts {label,value} strings, links {label,url} HTTPS, thumbnail {data,alt}
-Limits 1-16 items, 3 columns, 8 facts, 6 metadata, 4 links per item. Up to 4 static data:image/png;base64,... (also jpeg, webp), 512x512, 12 KiB each, 36 KiB total, alt required <=200 chars
-figure({"type":"cards","title":"Recorders","items":[{"title":"Field","headline":"Free","metadata":["Linux"],"facts":[{"label":"Export","value":"WAV"}]}]})"#,
+        r#"Cards: responsive columns of Card children
+Each Card takes a title and any components. Use columns={1} for a list. Link(label,url) opens HTTPS. Image(src,alt) takes PNG, JPEG or WebP data URIs up to 512×512 and 12 KiB.
+Map data to cards and bind buttons to local state:
+const apps=[{name:"Field",os:"Linux"}]; const [pick,setPick]=useState("");
+<Cards columns={2}>{apps.map(a=><Card title={a.name}><Badge>{a.os}</Badge><Button onClick={()=>setPick(a.name)}>Select</Button></Card>)}</Cards><Text>{pick}</Text>"#,
     )],
     normalize: Some(normalize),
 };

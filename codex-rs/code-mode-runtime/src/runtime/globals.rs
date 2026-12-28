@@ -3,7 +3,6 @@ use std::sync::Arc;
 use super::callbacks::audio_callback;
 use super::callbacks::content_block_callback;
 use super::callbacks::exit_callback;
-use super::callbacks::figure_callback;
 use super::callbacks::generated_image_callback;
 use super::callbacks::image_callback;
 use super::callbacks::load_callback;
@@ -11,6 +10,7 @@ use super::callbacks::replace_text_error_callback;
 use super::callbacks::store_callback;
 use super::callbacks::text_callback;
 use super::callbacks::tool_callback;
+use super::callbacks::ui_callback;
 use crate::ToolPreload;
 use codex_code_mode_protocol::EnabledToolMetadata;
 
@@ -30,9 +30,9 @@ pub(super) fn install_globals(
     let content_block = helper_function(scope, "content", content_block_callback)?;
     let image = helper_function(scope, "image", image_callback)?;
     let audio = helper_function(scope, "audio", audio_callback)?;
-    let figure = helper_function(scope, "figure", figure_callback)?;
-    let help = helper_function(scope, "help", super::callbacks::figure_help_callback)?;
-    set_global(scope, figure.into(), "help", help.into())?;
+    let ui = helper_function(scope, "ui", ui_callback)?;
+    let help = helper_function(scope, "help", super::callbacks::ui_help_callback)?;
+    set_global(scope, ui.into(), "help", help.into())?;
     let generated_image = helper_function(scope, "generatedImage", generated_image_callback)?;
     let store = helper_function(scope, "store", store_callback)?;
     let load = helper_function(scope, "load", load_callback)?;
@@ -49,7 +49,7 @@ pub(super) fn install_globals(
     set_global(scope, global, "content", content_block.into())?;
     set_global(scope, global, "image", image.into())?;
     set_global(scope, global, "audio", audio.into())?;
-    set_global(scope, global, "figure", figure.into())?;
+    set_global(scope, global, "ui", ui.into())?;
     set_global(scope, global, "generatedImage", generated_image.into())?;
     set_global(scope, global, "store", store.into())?;
     set_global(scope, global, "load", load.into())?;

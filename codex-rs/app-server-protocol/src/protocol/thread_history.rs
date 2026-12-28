@@ -747,6 +747,7 @@ impl ThreadHistoryBuilder {
             memory_citation: payload.memory_citation.clone().map(Into::into),
             delivery: payload.delivery,
             questions: payload.questions.clone(),
+            ui: None,
         });
     }
 
@@ -2442,6 +2443,7 @@ mod tests {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                ui: None,
             }
         );
         assert_eq!(
@@ -2479,6 +2481,7 @@ mod tests {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                ui: None,
             }
         );
     }
@@ -3244,6 +3247,7 @@ mod tests {
                 memory_citation: None,
                 delivery: Some(AgentMessageDelivery::Async),
                 questions: Some(questions),
+                ui: None,
             }
         );
     }
@@ -3485,6 +3489,7 @@ mod tests {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                ui: None,
             }
         );
 
@@ -3513,6 +3518,7 @@ mod tests {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                ui: None,
             }
         );
     }
@@ -3602,6 +3608,7 @@ mod tests {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    ui: None,
                 },
             ]
         );
@@ -3625,6 +3632,7 @@ mod tests {
                     memory_citation: None,
                     delivery: None,
                     questions: None,
+                    ui: None,
                 },
             ]
         );

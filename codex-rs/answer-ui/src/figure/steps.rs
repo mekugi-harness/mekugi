@@ -7,11 +7,9 @@ pub(super) const FAMILY: Family = Family {
     types: &["steps"],
     pages: &[(
         "steps",
-        r#"steps Explain a sequence or command correction
-Required title, items of {title, text or code or both}. Titles are auto-numbered; omit number prefixes.
-Optional unit, note, sources, version, item diagnostic and tone (neutral, info, success, warning, error)
-Limits 1-16 items, text 2000 characters, code 2048, diagnostic 500
-figure({"type":"steps","title":"Run tests","items":[{"title":"Select package","code":"go test ./api"},{"title":"Check races","code":"go test -race ./api"}]})"#,
+        r#"Steps: up to 16 auto-numbered instructions
+Step takes title and text, code or both. Optional diagnostic and tone: neutral/info/success/warning/error.
+<Steps title="Run tests"><Step title="Select package" code="go test ./api"/><Step title="Check races" code="go test -race ./api"/></Steps>"#,
     )],
     normalize: Some(normalize),
 };
