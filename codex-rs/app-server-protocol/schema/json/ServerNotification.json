@@ -192,6 +192,7 @@
     "AgentMessageDeltaNotification": {
       "properties": {
         "delta": {
+          "description": "Append to text. A nonempty delta also clears the previous UI tail and revision.",
           "type": "string"
         },
         "itemId": {
@@ -202,6 +203,17 @@
         },
         "turnId": {
           "type": "string"
+        },
+        "ui": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentUiPatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Apply after `delta`, including when it is empty. Completion supersedes the tail."
         }
       },
       "required": [
@@ -402,6 +414,56 @@
           "type": "string"
         }
       ]
+    },
+    "AgentUiPatch": {
+      "description": "Splice the active tail's frozen UI JSON at UTF-8 scalar boundaries. Revision 1 inserts into an empty view. Advance by one per patch; ignore duplicate or older revisions and resume for a snapshot on gaps.",
+      "properties": {
+        "insert": {
+          "type": "string"
+        },
+        "remove": {
+          "description": "Number of bytes replaced at `start`.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "Byte offset into the previous view.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "insert",
+        "remove",
+        "revision",
+        "start"
+      ],
+      "type": "object"
+    },
+    "AgentUiSnapshot": {
+      "properties": {
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "view": {
+          "description": "Complete frozen v1 JSON for the current provisional block, without fences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "view"
+      ],
+      "type": "object"
     },
     "AnswerAnnotation": {
       "oneOf": [
@@ -5876,6 +5938,17 @@
               ],
               "title": "AgentMessageThreadItemType",
               "type": "string"
+            },
+            "ui": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentUiSnapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unfinished UI after `text`, only on live snapshots and replayed starts."
             }
           },
           "required": [

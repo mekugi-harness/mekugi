@@ -1372,6 +1372,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-answer-ui"
+version = "0.180.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tiktoken-rs",
+ "tokio",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "url",
+]
+
+[[package]]
 name = "codex-api"
 version = "0.180.0"
 dependencies = [
@@ -1421,6 +1437,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
+ "codex-answer-ui",
  "codex-app-server-protocol",
  "codex-app-server-transport",
  "codex-arg0",
@@ -1810,19 +1827,17 @@ dependencies = [
 name = "codex-code-mode-protocol"
 version = "0.180.0"
 dependencies = [
- "base64 0.22.1",
+ "codex-answer-ui",
  "codex-protocol",
  "codex-utils-process",
  "glob",
  "hyper-util",
- "image",
  "insta",
  "pretty_assertions",
  "prost",
  "protoc-bin-vendored",
  "serde",
  "serde_json",
- "tiktoken-rs",
  "tokio",
  "tokio-util",
  "tonic",
@@ -1830,7 +1845,6 @@ dependencies = [
  "tonic-prost-build",
  "tower",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -1943,6 +1957,7 @@ dependencies = [
  "chrono",
  "codex-agent-graph-store",
  "codex-agent-roles",
+ "codex-answer-ui",
  "codex-api",
  "codex-app-server-protocol",
  "codex-async-utils",
