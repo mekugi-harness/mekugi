@@ -875,6 +875,7 @@ func (c *directNativeConnection) deleteBTW(ctx context.Context, btwID string) er
 	c.btwThread = ""
 	c.btwMainThread = ""
 	c.btw = conversation.SideAnswer{}
+	c.btwTail = nil
 	c.btwCompletedAnswer = ""
 	c.btwRunning = false
 	c.publishLocked()

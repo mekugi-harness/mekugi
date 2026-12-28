@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/figureview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	activitypresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 
@@ -62,6 +63,8 @@ type conversationPaint struct{ first, last, lead int }
 // painter and viewport logic.
 func (v *View) RenderConversation(width int) Feed {
 	v.beginRuns()
+	clear(v.answers.controls)
+	v.answers.controls = v.answers.controls[:0]
 	items := v.conversationItems[:0]
 	// A question keeps its own rows without preventing operation groups on
 	// either side from folding out of view.
@@ -289,6 +292,10 @@ func (v *View) RenderConversation(width int) Feed {
 			feed.separator()
 		}
 		head := len(feed.Lines)
+		for _, control := range run.controls {
+			control.row += head
+			v.answers.controls = append(v.answers.controls, control)
+		}
 		if !run.Colored {
 			if feed.paints == nil {
 				feed.paints = make([]liveActivityPaint, 0, len(items)-k)
@@ -330,6 +337,15 @@ func (v *View) RenderConversation(width int) Feed {
 		if entry.Kind == "question_reply" {
 			if row, ok := v.QuestionRows[entry.Question]; ok {
 				v.QuestionRows[entry.Seq] = row
+			}
+		}
+	}
+	if focus := v.answers.focus; focus.block != nil {
+		v.answers.focus = answerControl{}
+		for _, control := range v.answers.controls {
+			if focus.block == control.block && focus.index == control.index {
+				v.answers.focus = control
+				break
 			}
 		}
 	}
@@ -533,6 +549,7 @@ type conversationLines struct {
 	questions []uint64
 	snippets  []Snippet
 	workdirs  workdirSpans
+	controls  []answerControl
 }
 
 func (c *conversationLines) add(target uint64, lines ...string) {
@@ -656,6 +673,11 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			v.userItemContinued(&out, next, width, k != first)
 		}
 	case v.conversationTool(entry):
+		if entry.QuestionBody != "" {
+			entry.Text = entry.QuestionBody
+			gutter := mainGutter(v.Painter.Theme, p, entry.Agent)
+			out.hang(gutter, gutter, v.answer(&out, entry, nil, width-2))
+		}
 		var group []Block
 		for k := first; k <= last; k++ {
 			if v.Visible(v.entries[k]) && v.conversationTool(v.entries[k]) {
@@ -753,11 +775,7 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 				}
 			}
 		}
-		if len(blocks) > 0 && blocks[0].Figure != nil {
-			out.hang(gutter, gutter, p.Block(blocks[0], width-2))
-		} else {
-			out.hang(gutter, gutter, p.Markdown(entry.Text, width-2, false))
-		}
+		out.hang(gutter, gutter, v.answer(&out, entry, blocks, width-2))
 	default:
 		v.agentItem(&out, entry, blocks, first, width, thread)
 		if len(blocks) > 1 && blocks[1].AttachmentID != "" {
@@ -770,7 +788,7 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			}
 		}
 	}
-	return Run{Lines: out.lines, Blocks: laid, Snippets: out.snippets, Questions: out.questions, EntryRows: entryRows, workdirs: out.workdirs}
+	return Run{Lines: out.lines, Blocks: laid, Snippets: out.snippets, Questions: out.questions, EntryRows: entryRows, workdirs: out.workdirs, controls: out.controls}
 }
 
 // conversationHeading is one item heading: a glyph, a name, optional dim
@@ -1011,7 +1029,7 @@ func (v *View) agentItem(out *conversationLines, entry activitypresentation.Entr
 				if entry.Activity != 0 || v.Conversation && !v.conversationLocal(entry.Agent) {
 					v.childReply(out, entry, block, gutter, tail, body, limit)
 				} else {
-					out.hang(gutter, gutter, p.Markdown(block.Body, body, false))
+					out.hang(gutter, gutter, figureview.Answer(&p.Painter, block.Body, body, nil))
 				}
 				continue
 			}
@@ -1102,11 +1120,11 @@ func (v *View) replyContext(out *conversationLines, question activitypresentatio
 
 func (v *View) childReply(out *conversationLines, entry activitypresentation.Entry, block Block, gutter, tail string, width, limit int) {
 	if v.ChildReplySummary && block.ReplySummary != "" {
-		out.hang(gutter, gutter, v.Painter.Markdown(block.ReplySummary, width, false))
+		out.hang(gutter, gutter, figureview.Answer(&v.Painter.Painter, block.ReplySummary, width, nil))
 		if v.Expansion == 0 {
 			out.add(entry.Seq, tail+ansi.Truncate(v.Painter.Theme.Accent()+"↩ Open reply"+terminalui.Reset, width, "…"))
 		} else {
-			out.hang(gutter, gutter, v.Painter.Markdown(block.ReplyDetails, width, false))
+			out.hang(gutter, gutter, figureview.Answer(&v.Painter.Painter, block.ReplyDetails, width, nil))
 		}
 		return
 	}
@@ -1118,7 +1136,7 @@ func (v *View) childReply(out *conversationLines, entry activitypresentation.Ent
 }
 
 func (v *View) replyExcerpt(out *conversationLines, entry activitypresentation.Entry, text, gutter, tail string, width, limit int) {
-	v.linkedExcerpt(out, entry, "reply", v.Painter.Markdown(text, width, false), gutter, tail, width, limit)
+	v.linkedExcerpt(out, entry, "reply", figureview.Answer(&v.Painter.Painter, text, width, nil), gutter, tail, width, limit)
 }
 
 // sentExcerpt shortens a sent message that has scrolled out of view the way a

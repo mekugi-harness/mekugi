@@ -124,6 +124,12 @@ func parseFigure(raw string, embedded bool) *Figure {
 	if h.Version != nil && *h.Version != 1 {
 		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
 	}
+	if h.Type == "ui" {
+		if embedded || h.Version == nil {
+			return fallback("invalid interface")
+		}
+		return &Figure{Kind: h.Type, Frozen: raw, Heading: title}
+	}
 	f := &Figure{Heading: cmp.Or(title, "Figure"), Note: figureText(h.Note)}
 	original := h.Type == "bar" || h.Type == "table" || h.Type == "trend" || h.Type == "diagram"
 	if embedded || !original || len(h.Sources) > 0 || hasExtendedFigureFields(raw) {

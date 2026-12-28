@@ -290,7 +290,7 @@ func (c *directNativeConnection) restoreAttachment(ctx context.Context, state di
 				last := turns[len(turns)-1]
 				c.btw.Answer = nil
 				for _, item := range last.Items {
-					c.upsertWireItemLocked(id, last.ID, item, true)
+					c.projectWireItemLocked(id, last.ID, item, true, last.Status == "inProgress")
 				}
 				c.btwRunning = last.Status == "inProgress"
 				if !c.btwRunning {

@@ -610,7 +610,7 @@ func (p *Painter) blockRows(block Block, width int) []string {
 		}
 		return append([]string{terminalui.Dim + "• " + header + terminalui.Undim}, rows...)
 	case "final":
-		return append([]string{p.Theme.Success() + "✓ Final answer" + terminalui.Reset}, liveActivityIndent(p.Markdown(block.Body, width-2, false), "  ")...)
+		return append([]string{p.Theme.Success() + "✓ Final answer" + terminalui.Reset}, liveActivityIndent(figureview.Answer(&p.Painter, block.Body, width-2, nil), "  ")...)
 	case "reads":
 		return p.outcomeRows(block, p.readRows(block, width), width)
 	case "op":
@@ -1556,7 +1556,7 @@ func (p *Painter) Event(block Block, width int) []string {
 		rows, _ := p.finalCard(block, width)
 		return rows
 	case "text":
-		return p.Flash(block, p.Markdown(block.Body, width, false))
+		return p.Flash(block, figureview.Answer(&p.Painter, block.Body, width, nil))
 	}
 	return p.Flash(block, p.Block(block, width))
 }
@@ -1571,7 +1571,7 @@ func (p *Painter) finalCard(block Block, width int) ([]string, int) {
 	if inner < 8 {
 		inner = width
 	}
-	rows := p.Markdown(block.Body, inner, false)
+	rows := figureview.Answer(&p.Painter, block.Body, inner, nil)
 	frame := 2
 	if width < 12 {
 		frame = 1
@@ -1684,10 +1684,18 @@ func (p *Painter) Summary(blocks []Block, width int) string {
 			return p.statusStyle(block.Live) + strings.TrimPrefix(ansi.Strip(rows[0]), "• ") + terminalui.Reset
 		}
 		return ""
-	case "final":
-		text := p.MarkdownPreview(block.Body)
-		// The roster's status glyph already marks a sent final answer.
-		return text
+	case "final", "text":
+		// Roster rows summarize the prose, never the frozen payload. Native
+		// replies use this exact fence even for an indented source block.
+		if strings.HasPrefix(strings.TrimSpace(block.Body), "```mekugi-view\n") {
+			return "Answer view"
+		}
+		prose, _, _ := strings.Cut(block.Body, "\n```mekugi-view\n")
+		return p.MarkdownPreview(prose)
+	case "figure":
+		if f := block.Figure; f != nil && f.Kind == "ui" && f.Heading == "" {
+			return "Answer view"
+		}
 	case "reads":
 		detail := ansi.Strip(p.Inline(block.ReadSubject()))
 		if outcome := outcomeSuffix(p.Theme, block); outcome != "" {

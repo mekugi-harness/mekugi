@@ -122,7 +122,7 @@ func (p *Painter) markdownTable(table markdownTable, width int) []string {
 		for c, cell := range row {
 			styled[r][c] = p.Inline(cell)
 			if copies != nil {
-				f := copyInline(cell)
+				f := p.copyInline(cell)
 				f.ID = CopyID(cell, identity+uint64(r*n+c))
 				f.Table, f.Row, f.Cell, f.Align = identity, r, c, alignment
 				f.Hard = false

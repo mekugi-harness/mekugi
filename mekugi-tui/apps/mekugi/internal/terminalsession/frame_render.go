@@ -71,6 +71,15 @@ func (in FrameInput) displayedTranscript() *activityui.View {
 	return in.Transcript
 }
 
+// Alt+i can explicitly focus a local control while an async question is
+// open. Esc returns to the dock. Modal prompts always own their input.
+func (in FrameInput) answerKeys() bool {
+	m := in.Main
+	return in.Dialog == nil && in.Shell.Focus == 0 && in.Selection == nil &&
+		(m.session.Questions.Call == nil || !m.session.Questions.Call.Sync && !m.session.Questions.Call.Local) && !m.session.Approvals.Open &&
+		!m.Menu.Open() && !m.Panel.Open() && !m.Resume.Open() && !m.BTW.Open() && !m.Keybindings
+}
+
 // EmptyComposer reports whether arrow keys reach the stat-line navigation:
 // Main holds no draft and no prompt, menu or overlay takes the arrows.
 // Read-only views have no composer, so their arrows are always free.
@@ -80,6 +89,9 @@ func (in FrameInput) EmptyComposer() bool {
 		return false
 	}
 	v := m.session
+	if view := in.displayedTranscript(); view != nil && view.AnswerFocused() {
+		return false
+	}
 	if v.ReadOnly != sessionpresentation.Editable {
 		return true
 	}
@@ -201,6 +213,9 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 	}
 	caller := view.Displayed.Caller
 	transcript := in.displayedTranscript()
+	if !in.answerKeys() {
+		transcript.BlurAnswer()
+	}
 	transcript.ImageDemands, transcript.ImagePlacements = nil, nil
 	in.Agents.Hits = nil
 	// The roster sheet needs subagents; it closes when the last one leaves.

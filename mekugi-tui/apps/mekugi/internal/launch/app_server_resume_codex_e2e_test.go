@@ -24,6 +24,7 @@ import (
 )
 
 type appResumeProvider struct {
+	answer   string
 	mu       sync.Mutex
 	threads  []string
 	settings []appResumeInferenceSettings
@@ -51,6 +52,9 @@ func (p *appResumeProvider) respond(_ context.Context, body []byte, headers http
 	p.threads = append(p.threads, thread)
 	p.settings = append(p.settings, settings)
 	p.mu.Unlock()
+	if p.answer != "" {
+		return fixtureTextResponse("resume", p.answer), nil
+	}
 	return fixtureResponsesSuccess(), nil
 }
 
@@ -76,6 +80,7 @@ func (p *appResumeProvider) snapshot() []string {
 func TestAppServerResumeNativeCodex(t *testing.T) {
 	t.Run("settings", testAppServerResumeSettingsNativeCodex)
 	t.Run("picker", testAppServerResumePickerNativeCodex)
+	t.Run("interactive", testAppServerResumeInteractiveAnswer)
 }
 
 // Runs fresh managed processes to exercise native persistence and settings
@@ -419,21 +424,18 @@ func TestAppServerOptionWordNavigationNativeCodex(t *testing.T) {
 	}
 }
 
-// The picker lists Mekugi's saved sessions, switches the running UI
-// to one, and serves a bare startup resume. Provider thread identities prove
-// where later input went.
-func testAppServerResumePickerNativeCodex(t *testing.T) {
+func resumeFixtureCommand(t *testing.T, provider *appResumeProvider) func(context.Context) *exec.Cmd {
+	t.Helper()
 	codex, err := exec.LookPath("mekugi-app-server")
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider := &appResumeProvider{}
 	server := httptest.NewServer(fixtureResponsesHandler(provider))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	environment := routerFaultCodexEnvironment(t)
 	workspace := t.TempDir()
-	newCommand := func(ctx context.Context) *exec.Cmd {
+	return func(ctx context.Context) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, codex,
 			"-c", `model_providers.pickerpreview={name="preview",base_url=`+strconv.Quote(server.URL+"/v1")+`,wire_api="responses",requires_openai_auth=false}`,
 			"-c", `model_provider="pickerpreview"`, "-c", `model="gpt-6-astra"`,
@@ -442,6 +444,41 @@ func testAppServerResumePickerNativeCodex(t *testing.T) {
 		cmd.Dir = workspace
 		return cmd
 	}
+}
+
+// A cold resume must restore the recorded answer, not its source code or
+// the previous client's local adjustments. Neither client needs a new turn.
+func testAppServerResumeInteractiveAnswer(t *testing.T) {
+	provider := &appResumeProvider{answer: "Recorded settings\n\n```mekugi-ui\n" +
+		`const [n,setN] = useState(10);
+<Slider label="Threshold" min={0} max={50} step={5} value={n} onChange={setN}/>
+<Text>Minimum: {n}%</Text>` + "\n```"}
+	command := resumeFixtureCommand(t, provider)
+	for _, resume := range []string{"", "--last"} {
+		terminal := startAppResumeTerminal(t, command, resume)
+		terminal.awaitReady()
+		if resume == "" {
+			terminal.send("Show current settings\r")
+			terminal.awaitStatus("Completed")
+		}
+		terminal.await("Minimum: 10%")
+		terminal.send("\x1bi\x1b[C") // Alt+i, Right
+		terminal.await("Minimum: 15%")
+		terminal.send("\x1b")
+		terminal.await("Alt+I interact")
+		terminal.quit()
+	}
+	if got := provider.snapshot(); len(got) != 1 {
+		t.Fatalf("expected only the original turn, got requests for %q", got)
+	}
+}
+
+// The picker lists Mekugi's saved sessions, switches the running UI
+// to one, and serves a bare startup resume. Provider thread identities prove
+// where later input went.
+func testAppServerResumePickerNativeCodex(t *testing.T) {
+	provider := &appResumeProvider{}
+	newCommand := resumeFixtureCommand(t, provider)
 
 	first := startAppResumeTerminal(t, newCommand, "")
 	first.awaitReady()

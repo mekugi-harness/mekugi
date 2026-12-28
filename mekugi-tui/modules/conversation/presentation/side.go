@@ -34,6 +34,7 @@ type SideAnswer struct {
 }
 
 type SideView struct {
+	DraftView        string
 	Key              string
 	History          []SideExchange
 	ID               uint64

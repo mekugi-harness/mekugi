@@ -34,8 +34,11 @@ type Painter struct {
 	// ActionLink admits in-app destinations that need no file lookup.
 	ActionLink func(target string) bool
 	// DeferFileLinks keeps local candidates private until visible-row admission.
-	DeferFileLinks bool
-	noUnclosedBold bool
+	DeferFileLinks  bool
+	noUnclosedBold  bool
+	StreamingAnswer bool
+	answerMath      bool
+	mathTail        string
 }
 
 const (
@@ -179,6 +182,11 @@ func (p *Painter) Inline(line string) string {
 	var out strings.Builder
 	boldDepth := 0
 	for i := 0; i < len(line); {
+		if math, end := p.mathSpan(line, i); end != 0 {
+			out.WriteString(p.Theme.Accent() + math + "\x1b[39m")
+			i = end
+			continue
+		}
 		if line[i] == '[' {
 			if label, target, end, ok := markdownLink(line[i:]); ok {
 				if p.linkAllowed(target) {
@@ -440,6 +448,30 @@ func (p *Painter) MarkdownComplete(text string, width int, subdued bool) []strin
 // Markdown paints authored text. Subdued presentation preserves paragraph
 // indentation on soft wraps and omits heading colors and generated heading rules.
 func (p *Painter) Markdown(text string, width int, subdued bool) []string {
+	return p.markdown(text, width, subdued, nil)
+}
+
+// MarkdownAnswer substitutes completed, top-level mekugi-view fences only in
+// assistant replies. Quoted examples, user input and generated Markdown use
+// Markdown instead. The callback receives the first row in this answer.
+func (p *Painter) MarkdownAnswer(text string, width int, view func(string, int) []string) []string {
+	bold := p.noUnclosedBold
+	if view == nil {
+		p.noUnclosedBold = true
+	} else if !strings.Contains(text, "mekugi-view") {
+		view = nil
+	}
+	enabled, last := p.answerMath, p.mathTail
+	p.answerMath = true
+	if p.StreamingAnswer {
+		p.mathTail = text[strings.LastIndexByte(text, '\n')+1:]
+	}
+	rows := p.markdown(text, width, false, view)
+	p.noUnclosedBold, p.answerMath, p.mathTail = bold, enabled, last
+	return rows
+}
+
+func (p *Painter) markdown(text string, width int, subdued bool, view func(string, int) []string) []string {
 	width = max(1, width)
 	copying := p.CopySource && !p.LayoutOnly
 	identity := uint64(0)
@@ -450,7 +482,7 @@ func (p *Painter) Markdown(text string, width int, subdued bool) []string {
 		if !copying {
 			return rows
 		}
-		f := copyInline(source)
+		f := p.copyInline(source)
 		f.ID = CopyID(strconv.Itoa(index), identity)
 		f.Prefix = prefix
 		return p.CopyWrapped(rows, f, gutter)
@@ -485,6 +517,15 @@ func (p *Painter) Markdown(text string, width int, subdued bool) []string {
 				continue
 			}
 			body := strings.Join(program, "\n")
+			if view != nil && lang == "mekugi-view" {
+				// Match Markdown's outer whitespace trimming before assigning rows.
+				for len(lines) > 0 && ansi.Strip(lines[0]) == "" {
+					lines = lines[1:]
+				}
+				lines = append(lines, view(body, len(lines))...)
+				fence, program = "", nil
+				continue
+			}
 			var diagram []string
 			if strings.EqualFold(lang, "mermaid") {
 				diagram, _ = mermaid.Render(textsanitize.Safe(body, false), width)
@@ -503,12 +544,24 @@ func (p *Painter) Markdown(text string, width int, subdued bool) []string {
 			continue
 		}
 		flushQuote()
-		if delimiter, ok := markdownsyntax.FenceDelimiter(line); ok {
-			fence, lang = delimiter, strings.TrimSpace(strings.TrimLeft(line, " ")[len(delimiter):])
+		delimiter, ok := markdownsyntax.FenceDelimiter(line)
+		// A tilde-fenced example can contain literal backtick fences.
+		if view != nil && len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, "~~~") {
+			delimiter, ok = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, "~"))], true
+		}
+		if ok {
+			fence, lang = delimiter, strings.TrimSpace(trimmed[len(delimiter):])
 			if copying {
 				fenceIdentity = CopyID(strconv.Itoa(i), identity)
 			}
 			continue
+		}
+		if p.answerMath && strings.TrimSpace(line) == "$$" {
+			if math, consumed := p.displayMath(source[i:]); consumed > 0 {
+				lines = append(lines, Wrap(p.Theme.Accent()+math+"\x1b[39m", width, false)...)
+				i += consumed - 1
+				continue
+			}
 		}
 		if table, consumed := parseMarkdownTable(source[i:]); consumed > 0 {
 			if copying {
@@ -531,7 +584,7 @@ func (p *Painter) Markdown(text string, width int, subdued bool) []string {
 			inline := strings.NewReplacer(Reset, Reset+style, Undim, Undim+"\x1b[1m", "\x1b[39m", "\x1b[39m"+color, "\x1b[24;39m", "\x1b[24;39m"+color).Replace(p.Inline(title))
 			rows := Wrap(style+inline+Reset, width, false)
 			if copying {
-				f := copyInline(title)
+				f := p.copyInline(title)
 				f.ID, f.Prefix = CopyID(strconv.Itoa(i), identity), prefix
 				if closing != "" {
 					f.Styles = append(f.Styles, copyStyle{0, len(f.Text), "", closing, -1})
@@ -588,7 +641,9 @@ func (p *Painter) Markdown(text string, width int, subdued bool) []string {
 		}
 	}
 	flushQuote()
-	if fence != "" {
+	if fence != "" && view != nil && lang == "mekugi-view" {
+		lines = append(lines, Wrap(Dim+"Incomplete view"+Reset, width, false)...)
+	} else if fence != "" {
 		lines = append(lines, p.fenced(lang, strings.Join(program, "\n"), width, fenceIdentity)...)
 	}
 	// Providers may open or close a message with blank lines; they only pad the block.

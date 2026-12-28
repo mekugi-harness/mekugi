@@ -90,6 +90,7 @@ type View struct {
 
 	reveals map[uint64]streamReveal // Live command tails and reasoning text being painted.
 
+	answers             answerViews
 	conversationItems   []conversationItem
 	conversationOrdered []conversationItem
 	conversationHeld    []conversationItem
@@ -146,6 +147,7 @@ type Run struct {
 	Colored    bool   // Syntax decoration has been materialized.
 	painted    []bool // Decorated rows in a partially visible run.
 	workdirs   workdirSpans
+	controls   []answerControl
 	Lines      []string
 	Blocks     []Block        // Laid-out blocks, indexed by the snippets naming them.
 	Snippets   []Snippet      // Aligned with lines.
@@ -632,7 +634,7 @@ func (v *View) Render(width, height int, now time.Time) []string {
 	}
 	switch {
 	case v.FeedOnly:
-		hint := !v.Following && v.ActiveDetail.Zero() && body > 1
+		hint := !v.Following && !v.AnswerFocused() && v.ActiveDetail.Zero() && body > 1
 		feedRows := body
 		if hint {
 			feedRows--
@@ -1646,6 +1648,12 @@ func (v *View) viewportPositionWithRuns(feed Feed, rows int, runs detailRunIndex
 	offset, following := v.Offset, v.Following
 	if following {
 		offset = len(feed.Lines) - rows
+	}
+	if v.AnswerFocused() && rows > 0 {
+		row := v.answers.focus.row
+		if row < offset || row >= offset+rows {
+			offset, following = row-rows/3, false
+		}
 	}
 	if v.ActiveDetailReveal && rows > 0 {
 		if start, end, ok := v.activeDetailRevealRange(feed, runs); ok {
