@@ -27,7 +27,7 @@
   one to three plain `action` labels. Gemini uses `ElicitationsGroup`.
   Send a matching label as literal user input. If the query differs,
   show it first and require Send. Leave drafts, attachments and approval
-  checks intact. Past choices stay visible but inactive. Skip automatic
+  checks intact. Hide choices after the turn. Skip automatic
   composer predictions for turns with actions.
 - Edit composer attachment placeholders as indivisible units.
 - Show permission profile labels in model settings and the composer.

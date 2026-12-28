@@ -921,12 +921,9 @@
       ondetails={inspect}
       onjump={jumpToEntry}
     />
-    {#if entry.followUps}
+    {#if entry.followUps && followUp?.seq === entry.seq}
       {#key entry.followUps}
-        <FollowUps
-          group={entry.followUps}
-          onsend={followUp?.seq === entry.seq ? followUp.send : undefined}
-        />
+        <FollowUps group={entry.followUps} onsend={followUp.send} />
       {/key}
     {/if}
     {#if (!row.work && inspect) || response || userText || stamp}

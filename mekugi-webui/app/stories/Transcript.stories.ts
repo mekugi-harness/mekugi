@@ -53,7 +53,10 @@ export const FollowUpActions: Story = {
 export const HistoricalActions: Story = {
   args: { entries: [offered, { ...prompt, seq: 3, position: 3, text: "Deploy to staging" }] },
   async play({ canvas }) {
-    await expect(canvas.getByRole("button", { name: verify })).toBeDisabled();
+    await expect(
+      canvas.queryByRole("group", { name: "Follow-up actions" }),
+    ).not.toBeInTheDocument();
+    await expect(canvas.queryByRole("button", { name: verify })).not.toBeInTheDocument();
   },
 };
 
