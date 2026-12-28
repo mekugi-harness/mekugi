@@ -205,9 +205,14 @@
         {/each}
         {#if count > 1}
           {#if !expanded}
-            <div class="flex justify-center gap-1" role="img" aria-label={`Provider ${active + 1} of ${count}`}>
+            <div
+              class="flex justify-center gap-1"
+              role="img"
+              aria-label={`Provider ${active + 1} of ${count}`}
+            >
               {#each providers as provider, i (provider.id)}
-                <span class={["size-1 rounded-full", i === active ? "bg-ink" : "bg-muted/40"]}></span>
+                <span class={["size-1 rounded-full", i === active ? "bg-ink" : "bg-muted/40"]}
+                ></span>
               {/each}
             </div>
           {/if}

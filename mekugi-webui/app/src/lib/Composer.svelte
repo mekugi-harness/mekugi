@@ -753,7 +753,9 @@
     {machine}
     {now}
     {asking}
-    wakeAt={acpStream ? acp.wakeupFor(machine.id, acpStream.agentId, acpStream.threadId) : machine.wakeups[thread]}
+    wakeAt={acpStream
+      ? acp.wakeupFor(machine.id, acpStream.agentId, acpStream.threadId)
+      : machine.wakeups[thread]}
   />
   <ComposerCard
     {speech}

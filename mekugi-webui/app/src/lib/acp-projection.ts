@@ -1397,7 +1397,12 @@ export function asyncMessages(item: Extract<AcpProjectedItem, { kind: "tool_call
   if (item.mekugiItems) {
     const messages: string[] = [];
     for (const ti of item.mekugiItems) {
-      if (ti.type === "agentMessage" && ti.delivery === "async" && !ti.questions?.length && ti.text) {
+      if (
+        ti.type === "agentMessage" &&
+        ti.delivery === "async" &&
+        !ti.questions?.length &&
+        ti.text
+      ) {
         messages.push(ti.text);
       }
     }
