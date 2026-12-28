@@ -38,9 +38,10 @@ instruction files, Devbox request and chat label for the whole thread,
 including when reopened. It does not change Google's Task mode.
 
 With context on (the default), each prompt asks Gemini to use Mekugi
-Devbox and include a chat label in scripts. Only the first prompt adds
-the workspace path and sends the full contents of these files to Google,
-including any private sections:
+Devbox and include a chat label in scripts. Google also receives a
+one-turn ticket for [async delivery](remote.md#gemini-web).
+Only the first prompt adds the workspace path and sends the full
+contents of these files to Google, including any private sections:
 
 - `~/.agents/memories/CORE.md` and `~/.agents/memories/INDEX.md`
 - `~/.codex/AGENTS.md`

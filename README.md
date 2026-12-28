@@ -71,7 +71,7 @@ Captured from synthetic sessions across the terminal and browser clients.
   polling loops, pairing progress check-ins with retained change evidence.
 - **Async questions & mid-turn updates:**
   - Non-blocking questions (`request_user_input_async`) let agents keep working
-    while you answer in any order, with optional `preview_figure` visuals and
+    while you answer in any order, with optional `preview_ui` visuals and
     compact timeline anchors for delayed replies.
   - Async user messages (`send_message_to_user_async`, where supported) let
     agents post mid-turn progress updates without ending the turn.
@@ -103,7 +103,7 @@ Captured from synthetic sessions across the terminal and browser clients.
   [Agents sheet](docs/guide/terminal-ui.md#agents) streams live subagent
   transcripts and metrics in place.
 - **Inline figures, reports & HiDPI images.** Render structured diagrams,
-  charts, tables, and [reports](docs/guide/sessions.md#figures-and-reports)
+  charts, tables, and [interactive answers](docs/guide/sessions.md#interactive-answers)
   inline in both clients, with native HiDPI Kitty previews (including tmux
   passthrough) in the terminal and a zoom-and-pan
   [image viewer](docs/guide/sessions.md#images-in-messages) in the browser.

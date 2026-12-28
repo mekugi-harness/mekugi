@@ -86,15 +86,30 @@ Non-TUI Go owners under root `internal/`:
 
 ## Figure owners
 
-- `codex-rs/code-mode-protocol/src/figure.rs` dispatches admission.
+- `codex-rs/answer-ui/src/figure.rs` dispatches admission.
   `figure/` owns v1 shapes, shared normalization, discovery and families.
-  The Code Mode runtime installs `figure.help` beside the output callback.
+  The UI compiler in `codex-rs/answer-ui/src/ui.rs` serves
+  assistant fences (`answer-ui/src/answer.rs`), the Code Mode `ui` tag
+  and async messages and questions. `ui/stream.rs` admits usable prefixes.
+  `ui/template.rs` compiles mapped children. `ui/visual.rs` groups data
+  components for the same v1 validators and local expression engine.
+  `code-mode/src/async_user.rs` validates async calls; dispatch lives in
+  `core/src/tools/handlers/` (`request_user_input_async.rs` and
+  `send_message_to_user_async.rs`).
+  `app-server/src/live_items.rs` retains active views for reattachment.
+  ACP compiles through `app-server/src/answer_ui_worker.rs`.
+  `internal/acpbridge/answers.go` owns batching and transcript settlement.
+  `app-server/src/code_mode_mcp/receipts.rs` stores display data for
+  built-in ACP calls. `internal/acpbridge/receipts.go` attaches it.
+  `acp-projection.ts` applies versioned patches and snapshot recovery.
+  `internal/acpbridge/gemini/acp-adapter.ts` reads scoped Devbox receipts
+  for live delivery and history. See [Gemini setup](docs/guide/remote.md#gemini-web).
 - Terminal parsing and width-adaptive rendering live in `libraries/figureview/`
   (shared by `modules/activity/terminalview` and `modules/conversation/terminalview`).
 - In `mekugi-webui/app/src/lib/`, `figure.ts` and `FigureView.svelte` route
   frozen data to `figures/<family>/`. Family changes own their entrypoints.
-  Reports reuse the leaf views with the inherited v2 schema.
-- [Figures and reports](docs/guide/sessions.md#figures-and-reports) covers
+  Interactive views live in `figures/ui/`. Saved reports inherit v1.
+- [Interactive answers](docs/guide/sessions.md#interactive-answers) covers
   composition, discovery and replay.
 
 ## Key non-obvious boundaries

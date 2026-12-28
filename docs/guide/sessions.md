@@ -155,46 +155,108 @@ Selecting a remote image opens its original URL. Reopening a conversation
 uses saved copies without contacting the host. An older local file can
 still open if it exists. A missing remote copy leaves the link available.
 
-## Figures and reports
+## Interactive answers
 
-Ask for a report when you want a conclusion beside the evidence. For
-example, ask “Compare build times, show the checks and include the pull
-request as it looks now.” Mekugi saves the figures with the conversation.
-Reopening a report shows the recorded values. Follow a source link or ask
-for another check to see what changed.
+Ask “Which checks slowed down? Give me a threshold I can adjust.”
+Mekugi can put a slider, count, chart and table in one answer. Moving
+the slider updates the evidence locally. It sends no message, runs no
+command and doesn't change the data in the saved conversation. Other
+clients can explore the same answer independently. Reopening a session
+starts from the recorded data and initial controls.
 
-In the browser, drag an overflowing diagram or table to pan it. When only
-the width overflows, the mouse wheel scrolls sideways. Click a node to
-inspect its connections, or use **Expand figure** for a larger view.
+In the browser, Codex, AGY and Gemini can all stream these blocks. If
+Gemini corrects part of its answer, the corrected text replaces the
+earlier version. Reconnecting restores the latest view, not the series
+of edits that produced it. If the local compiler is unavailable, you
+can still read the answer and the uncompiled code.
 
-The terminal wraps the same data to fit the pane and uses text for dense
-charts and image descriptions.
-Opening a saved report never runs the original JavaScript or fetches
-remote images, checks or reviews.
+In the terminal, press **Alt+i** to focus an interactive answer.
+Use **Tab** or **Shift+Tab** to switch controls, **←** or **→** to change
+a slider, **Enter** to activate a button and **Esc** to return to your draft.
 
-In Code Mode, use `text(figure.help())` for the index and
-`text(figure.help("pr"))` for fields and an example. Use `shared` for
-common limits and sources. A report combines up to 12 blocks, including
-at most eight figures. Give each figure its own title. Blocks inherit
-version 2, so omit their version and keep reports at the top level.
+In the browser, drag an overflowing figure to pan it, inspect a diagram
+node or use **Expand figure** for a closer look. Saved figures and reports
+stay readable without rerunning JavaScript or checking reviews.
 
-```js
-figure({
-  type: "report",
-  title: "Build comparison",
-  blocks: [
-    { type: "heading", text: "Linux" },
-    { type: "text", text: "The build finished in eight seconds." },
-    {
-      type: "metrics",
-      title: "Elapsed time",
-      items: [{ label: "Build", value: 8, unit: "s" }],
-    },
-  ],
-})
+### Composing an answer
+
+Use prose for ordinary answers. For a visual or local interaction, an
+assistant can put a `mekugi-ui` block between Markdown paragraphs. Text
+can appear mid-line and controls work before the closing fence arrives.
+An incomplete value stays hidden until the model finishes writing it.
+Try changing the threshold while the chart is still arriving:
+
+```mekugi-ui
+const rows = [{check:"Build",change:30},{check:"Tests",change:12.5}];
+const [min,setMin] = useState(10);
+<Slider label="Threshold" min={0} max={50} step={5} unit="%"
+        value={min} onChange={setMin}/>
+const slow = rows.filter(row => row.change >= min);
+<Text>{slow.length} at or above threshold</Text>
+<BarChart data={slow} x="check" y="change" unit="%"/>
+<Table data={slow} columns={["check","change"]}/>
 ```
 
-Headings and text are plain text. Each can contain up to 2,000 characters.
-The authored and saved JSON must each fit in 64 KiB. The model receives
-one `[figure: report]` receipt for the report. Include any values needed
-for further reasoning in a separate tool result.
+Set `columns` to select and order the table fields. A table of record
+literals follows the first record's field order, even after filtering.
+
+A `Card` can contain any components. Map a list to cards to let the
+reader try alternatives. Here each button updates the same timeline:
+
+```mekugi-ui
+const jobs = [{name:"Standard",time:9},{name:"Parallel",time:5}];
+const [time,setTime] = useState(9);
+<Cards columns={2}>
+  {jobs.map(job => (
+    <Card title={job.name}>
+      <Metric label="Build time" value={job.time} unit="min"/>
+      <Button onClick={() => setTime(job.time)}>Use {job.name}</Button>
+    </Card>
+  ))}
+</Cards>
+<Timeline title="Release" unit="min" max={12}>
+  <Lane label="Build"><Span start={0} end={time}/></Lane>
+  <Lane label="Tests"><Span start={time} end={time+2}/></Lane>
+  <Marker at={time+2} label="Ready"/>
+</Timeline>
+```
+
+Declare constants before use, including between top-level components.
+Expressions can use local state, arithmetic, comparisons, conditionals and bounded
+`filter` or `map`. There are no imports, arbitrary functions, HTML or
+tool calls. Use an explicit question for a decision, not a local button.
+If the block stops early, Mekugi keeps usable components and shows
+unparsed source as code. Edits are local to each client. A new client
+can join a live answer but starts with the model's default values.
+
+For formulas in prose, use `$x^2$` inline or `$$x^2$$` for display.
+Inside a block, use `<Math tex="x^2" display={true}/>`. The browser
+typesets supported TeX. The terminal uses Unicode where possible and
+leaves unfamiliar notation readable. TeX displays a formula; compute
+values with expressions.
+
+To show data already in Code Mode, use the `ui` template tag. Bind the
+data directly instead of printing and rewriting the rows:
+
+```js
+const rows = [{check: "Build", seconds: 13}];
+ui`const checks = ${rows}; <Table data={checks}/>`
+```
+
+Use `text(ui.help())` for the component list or
+`text(ui.help("Diagram"))` for a workflow with nodes and edges.
+For grouped data, write child components or bind arrays. For example,
+`<Lane label="Jobs" spans={spans}/>` takes an array of intervals with
+`start` and `end` fields.
+Each source and compiled view must fit in 64 KiB. A reply can contain
+eight interactive blocks. Code Mode returns a short receipt, not the
+dataset. Return facts separately if the model needs them for reasoning.
+
+Async messages accept the same Markdown fences. Each async question
+can include an interactive `body_ui` without fences. Bodies appear above
+the question batch. Only complete, admitted calls can request a choice.
+For a question option, `preview_ui` accepts a static block without fences
+instead of a text `preview`. The source and compiled preview must
+each fit in 16 KiB per option. Compiled previews across the call must total
+at most 64 KiB. Choosing an option and sending an answer remain separate
+actions.

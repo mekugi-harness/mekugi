@@ -44,6 +44,24 @@ just test ./mekugi-tui/apps/mekugi/internal/launch \
   -run '^TestRewindCacheEligibilityLiveOpenAI$' -tags=codex_e2e,e2e -count=1 -v
 ```
 
+To compare interactive answers, stage the native runtime in `bin/native`
+and run `just webui`. Use a fresh, empty directory per model:
+
+```sh
+PATH="$PWD/bin/native:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 \
+  MEKUGI_E2E_MODEL=gpt-6-luna \
+  MEKUGI_INTELLIGENT_UI_DIR="$PWD/bin/proof/luna" \
+  just test ./mekugi-tui/apps/mekugi/internal/launch \
+    -run '^TestIntelligentUILiveOpenAI$' -tags=codex_e2e,e2e -count=1 -v
+```
+
+`TestIntelligentUILiveOpenAI` sends one CI regression example, attaches the
+browser to the terminal's thread and checks the inference trace. It saves
+both screens before and after moving the threshold from 10% to 15%.
+Both tables must show name, before, after and percent change in order.
+Inspect the count and chart: Build and Tests should narrow to Build.
+Check for private material before sharing the screenshots.
+
 The scheduled GC check uses a temporary managed daemon. The model
 receives a baseline and a future GC time, then chooses how to follow up.
 The test verifies a native wake-up receipt without waiting for the GC.
