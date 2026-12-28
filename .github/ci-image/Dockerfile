@@ -8,7 +8,6 @@ FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
 ARG GO_VERSION=1.27.3
-ARG RUST_TOOLCHAIN=1.99.1
 ARG NODE_VERSION=26.13.1
 ARG BUN_VERSION=1.4.5
 ARG JUST_VERSION=1.51.0
@@ -147,13 +146,18 @@ ENV GOPATH=/opt/go \
     RUST_MIN_STACK=8388608 \
     PATH="/opt/cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# 6. Pinned Rust toolchain (matches codex-rs/rust-toolchain.toml; RUSTUP_AUTO_INSTALL=0 prevents re-install).
-RUN set -eux; \
+# 6. Pinned Rust toolchain (read from codex-rs/rust-toolchain.toml; RUSTUP_AUTO_INSTALL=0 prevents re-install).
+RUN --mount=type=bind,source=codex-rs/rust-toolchain.toml,target=/tmp/rust-toolchain.toml,readonly \
+    set -eux; \
+    rust_toolchain="$(python3 -c 'import tomllib; print(tomllib.load(open("/tmp/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"; \
+    rust_components="$(python3 -c 'import tomllib; print(" ".join(tomllib.load(open("/tmp/rust-toolchain.toml", "rb"))["toolchain"].get("components", [])))')"; \
     mkdir -p /opt/cargo /opt/rustup /opt/go/pkg/mod /opt/bun/cache /opt/v8-artifacts; \
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"; \
-    rustup component add clippy rustfmt rust-src; \
-    rustc --version | grep -q "${RUST_TOOLCHAIN}"; \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${rust_toolchain}"; \
+    if [ -n "${rust_components}" ]; then \
+      rustup component add ${rust_components}; \
+    fi; \
+    rustc --version | grep -q "${rust_toolchain}"; \
     cargo --version
 
 # Browser tests run only on Linux amd64. Verify reuse offline outside root's HOME.
