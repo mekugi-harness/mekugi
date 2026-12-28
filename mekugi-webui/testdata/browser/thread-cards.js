@@ -361,9 +361,17 @@ async (page) => {
   await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
   await page.keyboard.press("Control+Shift+j");
   await shortcut.waitFor({state:"detached"});
-  await archiveToast.waitFor({ state: "detached", timeout: 10000 });
-  await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
-  await card(page, "First").waitFor();
+  await archiveToast.waitFor();
+  await card(page, "First").getByRole("link").click();
+  await page.getByRole("heading", {name:"First", exact:true}).waitFor();
+  // The toast disappears before the RPC returns. Wait for listing cleanup.
+  await page.waitForResponse((r) => r.url().includes("/api/threads/state/demo/") &&
+    r.request().method() === "DELETE" && r.ok(), { timeout: 10000 });
+  await archiveToast.waitFor({ state: "detached" });
+  if (actions.at(-1)?.[1] !== "Shortcut")
+    throw Error("Archive followed navigation: " + JSON.stringify(actions));
+  if (await shortcut.count() || !(await card(page, "First").count()))
+    throw Error("Archive restored the original row or removed the new selection");
 
   await action("First", "Fork");
   await page.getByRole("heading", { name: "First fork", exact: true }).waitFor();

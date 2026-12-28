@@ -618,38 +618,35 @@
   }
 
   const currentSession = $derived(!!session && session.thread === displayed);
-  const pinId = $derived(acpStream?.stateId ?? displayed);
+  const displayedStateId = $derived(acpStream?.stateId ?? displayed);
   const remotePinned = $derived(
-    acpStream?.machineState?.rows.find((row) => row.stateId === pinId)?.pinned,
+    acpStream?.machineState?.rows.find((row) => row.stateId === displayedStateId)?.pinned,
   );
   const canAct = $derived(currentSession && activeStream.connection === "open");
-  const archiveStateId = $derived(
-    acpStream ? acpStream.stateId : showingSide && oneOff ? oneOff.thread : id,
-  );
   const canArchive = $derived(
     canAct &&
       !!composer &&
-      !undo.isHidden(threadUndoKey(machine.id, archiveStateId)) &&
+      !undo.isHidden(threadUndoKey(machine.id, displayedStateId)) &&
       (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
   );
   function scheduleArchive() {
     const owner = machine;
-    const stateId = archiveStateId;
-    const targetTitle = title;
-    const targetAcp = acpStream;
+    const stateId = displayedStateId;
+    const main = id;
+    const isAcp = !!acpStream;
     const targetSide = showingSide;
     undo.schedule({
       targetKey: threadUndoKey(owner.id, stateId),
       label: targetSide ? "One-off archived" : "Thread archived",
-      title: targetTitle,
+      title,
       machine: owner.label,
       icon: "archive",
       commit: () =>
-        targetAcp
-          ? hub.archiveAcpThread(owner.id, targetAcp.stateId)
+        isAcp
+          ? hub.archiveAcpThread(owner.id, stateId)
           : targetSide
-            ? closeOneOff()
-            : semantic.archive(),
+            ? closeOneOff(owner, main, stateId)
+            : hub.archiveThread(owner, stateId),
     });
   }
   function onkeydown(event: KeyboardEvent) {
@@ -748,14 +745,12 @@
     }
   }
 
-  async function closeOneOff() {
-    const side = oneOff;
-    if (!side || sideChanging) return;
-    const main = id;
+  async function closeOneOff(owner: Machine, main: string, threadId: string) {
+    if (oneOffs.get(main)?.thread !== threadId || sideChanging) return;
     sideChanging = true;
     sideError = undefined;
     try {
-      await machine.request("thread/archive", { threadId: side.thread });
+      await owner.request("thread/archive", { threadId });
       const remaining = new Map(oneOffs);
       remaining.delete(main);
       if (selectedSide?.main === main) selectedSide = undefined;
@@ -911,7 +906,7 @@
           {/snippet}
         </SessionTitle>
 
-        {#key machine.id + ":" + pinId}
+        {#key machine.id + ":" + displayedStateId}
           <ThreadActions
             placement="title"
             {machine}
@@ -979,7 +974,7 @@
         icon="close"
         label="Close One-off"
         disabled={sideChanging || machine.connection !== "open"}
-        onclick={closeOneOff}
+        onclick={() => closeOneOff(machine, id, oneOff.thread)}
       />
     </div>
     {#if sideError}

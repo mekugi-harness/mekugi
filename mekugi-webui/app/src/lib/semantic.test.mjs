@@ -51,9 +51,6 @@ function fakeMachine(handlers = {}) {
     requests,
     responses,
     errorResponses,
-    removeListing(id) {
-      requests.push({ kind: "removeListing", id });
-    },
     onNotification(fn) {
       notificationListeners.add(fn);
       return () => notificationListeners.delete(fn);
@@ -3515,9 +3512,11 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   assert.equal(await control.sendInput("/compact", []), undefined);
   assert.equal(await control.sendInput("/compact", [], { queue: true }), undefined);
   assert.match(await control.sendInput("/archive", []), /Confirm archive/);
+  let scheduled = 0;
+  const slashActions = { archive: () => scheduled++ };
+  assert.equal(await control.sendInput("/archive", [], { slashActions }), undefined);
+  assert.equal(scheduled, 1);
   assert.ok(!machine.requests.some((r) => r.method === "thread/archive"));
-  assert.equal(await control.archive(), undefined);
-  assert.ok(machine.requests.some((r) => r.kind === "removeListing" && r.id === "t-slash"));
 
   assert.equal(
     machine.requests.some((r) => r.method === "turn/start"),
@@ -3532,7 +3531,6 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   );
   assert.ok(resets.every((r) => r.contextResetRequestId));
   assert.notEqual(resets[0].contextResetRequestId, resets[1].contextResetRequestId);
-  assert.ok(machine.requests.some((r) => r.method === "thread/archive"));
 
   const messages = [
     "/model example",
