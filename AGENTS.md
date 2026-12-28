@@ -9,8 +9,8 @@ Mekugi has one interactive UI and one stock JavaScript execution interface.
 Preserve host/internal identifiers without presenting extra user-facing
 modes. Never design or implement direct mode.
 
-Delegates report issues to their parent instead of creating Plane items.
-Main records observed Mekugi friction in MEKUGI's FIXME state with impact
+Delegates report issues to their parent. Main reports observed Mekugi
+friction in the final message instead of filing tickets. Include the impact
 and a concrete next step. Count failures or costs caused by Mekugi tools,
 injected guidance, interface or session handling, not agent decisions
 governed by instructions. Distinguish current failures from fixed history;
