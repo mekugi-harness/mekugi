@@ -14,7 +14,11 @@
   import NewThread from "./lib/NewThread.svelte";
   import Notifications from "./lib/Notifications.svelte";
   import { undo } from "./lib/undo.svelte";
-  import { acpAttention, BrowserNotifications, nativeAttention } from "./lib/notifications.svelte";
+  import {
+    acpAttention,
+    BrowserNotifications,
+    nativeAttention,
+  } from "./lib/notifications.svelte.ts";
   import Sidebar from "./lib/Sidebar.svelte";
   import ThreadView from "./lib/ThreadView.svelte";
   import Button from "./lib/ui/Button.svelte";
