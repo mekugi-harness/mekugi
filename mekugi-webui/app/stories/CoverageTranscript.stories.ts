@@ -118,6 +118,32 @@ export const PublicReasoning: Story = {
     await expect(canvas.getByText(/Check how the thread list/)).toBeVisible();
   },
 };
+export const AnsweredQuestion: Story = {
+  args: {
+    entries: [
+      prompt,
+      thought,
+      {
+        position: 3,
+        seq: 3,
+        kind: "question",
+        values: [
+          {
+            kind: "question",
+            verb: "Question",
+            questions: [
+              {
+                question: "Which threads should stay visible while reconnecting?",
+                answer: "Keep all previously loaded threads.",
+              },
+            ],
+          },
+        ],
+      },
+      reply,
+    ],
+  },
+};
 export const LongToolRows: Story = {
   args: {
     entries: [

@@ -303,6 +303,22 @@
   ]);
 </script>
 
+{#snippet answerImages(images: QuestionAnswerImage[] | undefined)}
+  {#if images?.length}
+    <div class="mt-2 flex flex-wrap items-start gap-2">
+      {#each images as image, i (`${image.itemId}:${image.index}`)}
+        <UserImage
+          entry={image}
+          index={image.index}
+          image=""
+          label={`Answer image ${i + 1}`}
+          small
+        />
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet rowBody()}
   <div
     {@attach fold || outputDisclosure ? inspectRow : undefined}
@@ -547,6 +563,36 @@
       {:else if value.label}
         <span title={editPathTitle} {@attach commandLabel(label)}>{@html label}</span>
       {/if}
+      {#if value.questions?.length}
+        <ul class="grid gap-2 py-0.5 text-small [&_.prose]:text-small">
+          {#each value.questions as q, i (i)}
+            {@const questionText = q.text ?? q.question}
+            {@const questionContext = referenceContext(questionText)}
+            {@const blockQuestion = hasBlockMarkdown(questionText)}
+            {@const answer = q.skipped ? "Skipped" : q.answer}
+            {@const blockAnswer = answer ? hasBlockMarkdown(answer, questionContext) : false}
+            <li>
+              {#if blockQuestion}
+                <Markdown text={questionText} breaks />
+              {:else}
+                <Markdown text={questionText} inline />
+              {/if}
+              {#if answer}
+                <div class="text-muted">
+                  <Markdown text={answer} context={questionContext} inline={!blockAnswer} breaks />
+                </div>
+              {/if}
+              {#if q.note}
+                <div class="text-muted">
+                  <Markdown text={q.note} context={questionContext} breaks />
+                </div>
+              {/if}
+              {@render answerImages(q.images)}
+            </li>
+          {/each}
+        </ul>
+        {@render answerImages(value.questionImages)}
+      {/if}
       {#each value.sources ?? [] as source, i (i)}
         <Tag mono class="ml-1.5 align-[1px]">{source}</Tag>
       {/each}
@@ -656,65 +702,16 @@
     </div>
   {/if}
 
-  {#if value.questions?.length || value.waits?.length}
-    {#snippet answerImages(images: QuestionAnswerImage[] | undefined)}
-      {#if images?.length}
-        <div class="mt-2 flex flex-wrap items-start gap-2">
-          {#each images as image, i (`${image.itemId}:${image.index}`)}
-            <UserImage
-              entry={image}
-              index={image.index}
-              image=""
-              label={`Answer image ${i + 1}`}
-              small
-            />
-          {/each}
-        </div>
-      {/if}
-    {/snippet}
-    <div class={value.questions?.length ? "col-span-full min-w-0" : extra}>
-      {#if value.questions?.length}
-        <ul class="mt-1 grid gap-3 text-base leading-[1.5625]">
-          {#each value.questions as q, i (i)}
-            {@const questionText = q.text ?? q.question}
-            {@const questionContext = referenceContext(questionText)}
-            {@const blockQuestion = hasBlockMarkdown(questionText)}
-            {@const answer = q.skipped ? "Skipped" : q.answer}
-            {@const blockAnswer = answer ? hasBlockMarkdown(answer, questionContext) : false}
-            <li>
-              {#if blockQuestion}
-                <Markdown text={questionText} breaks />
-              {:else}
-                <Markdown text={questionText} inline />
-              {/if}
-              {#if answer}
-                <div class="mt-1 text-muted">
-                  <Markdown text={answer} context={questionContext} inline={!blockAnswer} breaks />
-                </div>
-              {/if}
-              {#if q.note}
-                <div class="mt-1 text-muted">
-                  <Markdown text={q.note} context={questionContext} breaks />
-                </div>
-              {/if}
-              {@render answerImages(q.images)}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {@render answerImages(value.questionImages)}
-      {#if value.waits?.length}
-        <div class="flex flex-wrap items-center gap-2 text-muted">
-          <span>Waiting on</span>
-          {#each value.waits as wait}
-            <Tag>
-              {streams.current.label(wait.name)}{#if wait.status}
-                <span class="ml-1">({wait.status})</span>
-              {/if}
-            </Tag>
-          {/each}
-        </div>
-      {/if}
+  {#if value.waits?.length}
+    <div class={[extra, "flex flex-wrap items-center gap-2 text-muted"]}>
+      <span>Waiting on</span>
+      {#each value.waits as wait}
+        <Tag>
+          {streams.current.label(wait.name)}{#if wait.status}
+            <span class="ml-1">({wait.status})</span>
+          {/if}
+        </Tag>
+      {/each}
     </div>
   {/if}
 
