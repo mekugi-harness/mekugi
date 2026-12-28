@@ -1048,7 +1048,9 @@
           />
         {/key}
         {#if !acpStream && hasPrompts}
-          <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
+          <div
+            class="mx-auto grid max-h-[50dvh] w-full max-w-column gap-2 overflow-y-auto px-6 pt-2 max-sm:px-4"
+          >
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
                 item={approval}
@@ -1085,7 +1087,9 @@
           </div>
         {/if}
         {#if acpStream && (acpPermissions.length > 0 || currentQuestion)}
-          <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
+          <div
+            class="mx-auto grid max-h-[50dvh] w-full max-w-column gap-2 overflow-y-auto px-6 pt-2 max-sm:px-4"
+          >
             {#each acpPermissions as perm (perm.requestId)}
               <div
                 role="region"

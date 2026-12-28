@@ -40,7 +40,11 @@ const question: QuestionCall = {
         { label: "Entire workspace", description: "Include both clients." },
       ],
     },
-    { id: "note", header: "Release note", question: "What should the release note say?" },
+    {
+      id: "note",
+      header: "Release note",
+      question: "What should the release note say?",
+    },
   ],
 };
 
@@ -58,27 +62,52 @@ export const CommandApproval: Story = {
     await expect(canvas.getByRole("button", { name: "Allow for this session" })).toBeEnabled();
   },
 };
+const mcpApproval: Approval = {
+  ...command,
+  id: "approval-mcp",
+  method: "mcpServer/elicitation/request",
+  title: "Approve MCP tool: work:update_status",
+  subject: JSON.stringify({ status: "done" }, null, 2),
+  details: ['Allow the work MCP server to run tool "update_status"?'],
+  choices: [
+    { id: 0, label: "Allow once", decision: "accept" },
+    { id: 1, label: "Decline", decision: "decline" },
+  ],
+};
+
 export const McpToolApproval: Story = {
-  args: {
-    item: {
-      ...command,
-      id: "approval-mcp",
-      method: "mcpServer/elicitation/request",
-      title: "Approve MCP tool: work:update_status",
-      subject: JSON.stringify({ status: "done" }, null, 2),
-      details: ['Allow the work MCP server to run tool "update_status"?'],
-      choices: [
-        { id: 0, label: "Allow once", decision: "accept" },
-        { id: 1, label: "Decline", decision: "decline" },
-      ],
-    },
-  },
+  args: { item: mcpApproval },
   async play({ canvas }) {
     await expect(canvas.getByRole("heading", { name: /work:update_status/ })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Allow once" })).toBeEnabled();
     await expect(canvas.getByRole("button", { name: "Decline" })).toBeEnabled();
   },
 };
+export const LongMcpToolApproval: Story = {
+  args: {
+    item: {
+      ...mcpApproval,
+      subject: JSON.stringify(
+        {
+          evidence: "Checked the release build and verified the package contents. ".repeat(120),
+          status: "done",
+        },
+        null,
+        2,
+      ),
+    },
+  },
+  async play({ canvas }) {
+    const payload = canvas.getByRole("code").parentElement!;
+    const decline = canvas.getByRole("button", { name: "Decline" });
+    expect(decline.getBoundingClientRect().bottom).toBeLessThan(window.innerHeight);
+    expect(payload.scrollHeight).toBeGreaterThan(payload.clientHeight);
+    payload.scrollTop = payload.scrollHeight;
+    expect(payload.scrollTop).toBeGreaterThan(0);
+    payload.scrollTop = 0;
+  },
+};
+
 export const FileApproval: Story = {
   args: {
     item: {
@@ -151,7 +180,12 @@ export const MultipleQuestions: Story = {
   },
 };
 export const WrittenAnswer: Story = {
-  args: { item: { ...question, id: "question-written" }, total: 2, position: 1, questionIndex: 1 },
+  args: {
+    item: { ...question, id: "question-written" },
+    total: 2,
+    position: 1,
+    questionIndex: 1,
+  },
   async play({ canvas }) {
     await expect(canvas.getByText("2 of 2")).toBeVisible();
     await expect(canvas.getByRole("textbox")).toBeVisible();
