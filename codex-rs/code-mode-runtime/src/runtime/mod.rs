@@ -6,7 +6,6 @@ mod json_equality;
 mod mcp_result;
 mod module_loader;
 mod replay;
-mod timers;
 mod value;
 
 use std::collections::HashMap;
@@ -42,9 +41,6 @@ pub(crate) enum RuntimeCommand {
     ToolError {
         id: String,
         error_text: String,
-    },
-    TimeoutFired {
-        id: u64,
     },
     ObservePendingFrontier,
     Terminate,
@@ -167,12 +163,10 @@ struct RuntimeConfig {
 pub(super) struct RuntimeState {
     event_tx: RuntimeEventSender,
     pending_tool_calls: HashMap<String, v8::Global<v8::PromiseResolver>>,
-    pending_timeouts: HashMap<u64, timers::ScheduledTimeout>,
     stored_values: HashMap<String, Arc<JsonValue>>,
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     enabled_tools: ToolCatalog,
     next_tool_call_id: u64,
-    next_timeout_id: u64,
     tool_call_id: String,
     runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
     exit_requested: bool,
@@ -230,12 +224,10 @@ fn run_runtime(
     scope.set_slot(RuntimeState {
         event_tx: event_tx.clone(),
         pending_tool_calls: HashMap::new(),
-        pending_timeouts: HashMap::new(),
         stored_values: config.stored_values,
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
         next_tool_call_id: 1,
-        next_timeout_id: 1,
         tool_call_id: config.tool_call_id,
         runtime_command_tx,
         exit_requested: false,
@@ -289,12 +281,6 @@ fn run_runtime(
                 if let Err(runtime_error) =
                     module_loader::resolve_tool_response(scope, &id, Err(error_text))
                 {
-                    send_scope_result(scope, &event_tx, Some(runtime_error));
-                    return;
-                }
-            }
-            RuntimeCommand::TimeoutFired { id } => {
-                if let Err(runtime_error) = timers::invoke_timeout_callback(scope, id) {
                     send_scope_result(scope, &event_tx, Some(runtime_error));
                     return;
                 }

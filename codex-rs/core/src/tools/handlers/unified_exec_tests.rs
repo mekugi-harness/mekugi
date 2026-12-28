@@ -2,6 +2,7 @@ use super::*;
 use crate::shell::ShellType;
 use crate::shell::default_user_shell;
 use crate::shell::get_shell;
+use crate::tools::handlers::parse_arguments;
 #[cfg(not(windows))]
 use codex_exec_server::Environment;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -577,32 +578,6 @@ async fn exec_command_pre_tool_use_cwd_rejects_invalid_environment_and_path() {
             });
         assert!(matches!(cwd, Err(FunctionCallError::RespondToModel(_))));
     }
-}
-
-#[tokio::test]
-async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
-    let payload = ToolPayload::Function {
-        arguments: serde_json::json!({ "chars": "echo hi" }).to_string(),
-    };
-    let (session, turn) = make_session_and_context().await;
-    let turn = Arc::new(turn);
-    let handler = WriteStdinHandler;
-
-    assert_eq!(
-        handler.pre_tool_use_payload(&ToolInvocation {
-            session: session.into(),
-            step_context: StepContext::for_test(Arc::clone(&turn)),
-            turn,
-            cancellation_token: tokio_util::sync::CancellationToken::new(),
-            call_id: "call-44".to_string(),
-            tool_name: codex_tools::ToolName::plain("write_stdin"),
-            source: crate::tools::context::ToolCallSource::Direct,
-            payload,
-            native_call: None,
-            environments: Default::default(),
-        }),
-        None
-    );
 }
 
 #[tokio::test]

@@ -10,10 +10,7 @@ use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::GetContextRemainingHandler;
 use crate::tools::handlers::ListAvailablePluginsToInstallHandler;
-use crate::tools::handlers::ListMcpResourceTemplatesHandler;
-use crate::tools::handlers::ListMcpResourcesHandler;
 use crate::tools::handlers::NewContextWindowHandler;
-use crate::tools::handlers::ReadMcpResourceHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
@@ -23,7 +20,6 @@ use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitCommandHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
-use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
@@ -91,7 +87,6 @@ struct CoreToolPlanContext<'a> {
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
     environments: &'a TurnEnvironmentSnapshot,
-    mcp: &'a codex_mcp::McpBinding,
     tool_suggest_candidates: Option<&'a crate::tools::router::ToolSuggestCandidates>,
     wait_for_environment_tool_config: Option<&'a Arc<crate::WaitForEnvironmentToolConfig>>,
     default_agent_type_description: &'a str,
@@ -123,7 +118,6 @@ pub(crate) fn build_tool_router(
         turn_context,
         model_info,
         environments,
-        mcp,
         tool_suggest_candidates,
         wait_for_environment_tool_config: wait_for_environment_tool_config.as_ref(),
         default_agent_type_description: &default_agent_type_description,
@@ -283,7 +277,6 @@ pub(crate) fn build_core_tool_registry(
         turn_context,
         model_info,
         environments,
-        mcp,
         tool_suggest_candidates,
         wait_for_environment_tool_config,
         default_agent_type_description: &default_agent_type_description,
@@ -928,10 +921,9 @@ fn register_code_mode_executors(
     let incremental_exec_enabled = model_info.use_responses_lite
         && features.enabled(Feature::IncrementalTools)
         && features.enabled(Feature::IncrementalExecTools);
-    let has_mcp_surface = registry.entries().any(|tool| {
-        tool.runtime.mcp_server_name().is_some()
-            || tool.runtime.tool_name() == ToolName::plain("list_mcp_resources")
-    });
+    let has_mcp_surface = registry
+        .entries()
+        .any(|tool| tool.runtime.mcp_server_name().is_some());
     let suppressed_mcp_preamble_messages = (!has_mcp_surface).then(|| {
         let mut messages = model_messages.code_mode().cloned().unwrap_or_default();
         messages.mcp_typescript_preamble = Some(String::new());
@@ -1068,7 +1060,6 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     }
 
     add_shell_tools(context, registry);
-    add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry);
     add_collaboration_tools(context, registry);
 }
@@ -1174,30 +1165,7 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
     registry.add(command.with_helper_guidance(helper_guidance));
     if unified_exec {
         registry.add(WaitCommandHandler);
-        registry.add(WriteStdinHandler);
     }
-}
-
-#[instrument(level = "trace", skip_all)]
-fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
-    if !context.mcp.has_servers() {
-        return;
-    }
-    let messages = ResolvedModelMessages::from_model(context.model_info).mcp_resources();
-    let include_environment_id = context.mcp.config().mcp_server_catalog.exposure()
-        == codex_mcp::McpServerExposure::EnvironmentQualified;
-    registry.add(ListMcpResourcesHandler::new(
-        messages.and_then(|messages| messages.list_mcp_resources.as_ref()),
-        include_environment_id,
-    ));
-    registry.add(ListMcpResourceTemplatesHandler::new(
-        messages.and_then(|messages| messages.list_mcp_resource_templates.as_ref()),
-        include_environment_id,
-    ));
-    registry.add(ReadMcpResourceHandler::new(
-        messages.and_then(|messages| messages.read_mcp_resource.as_ref()),
-        include_environment_id,
-    ));
 }
 
 #[instrument(level = "trace", skip_all)]

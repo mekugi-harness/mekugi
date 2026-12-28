@@ -40,10 +40,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
 - `figure(spec)`: prefer over Markdown/Mermaid for comparisons, plans and charts. Start with `text(figure.help())` or `text(figure.help("bar"))` for ranked values.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
-- `notify(value)`: Inject an extra output item mid-call.
-- `setTimeout(callback: () => void, delayMs?: number)` / `clearTimeout(timeoutId?: number)`: Schedule or cancel a timer (await a promise to keep `exec` alive).
-{{ all_tools }}
-- `yield_control()`: Yield accumulated output immediately while the script continues."#;
+{{ all_tools }}"#;
 const LEGACY_ALL_TOOLS: &str =
     "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.";
 const SIGNATURE_ALL_TOOLS: &str = "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.";
@@ -889,7 +886,7 @@ bar"
     }
 
     #[test]
-    fn exec_description_mentions_timeout_helpers() {
+    fn exec_description_omits_removed_runtime_helpers() {
         let (description, _) = build_exec_tool_description_and_definitions(
             &[],
             &[],
@@ -902,8 +899,11 @@ bar"
             /*messages*/ None,
         );
         assert!(description.contains("`audio(audioUrlOrItem:"));
-        assert!(description.contains("`setTimeout(callback: () => void, delayMs?: number)`"));
-        assert!(description.contains("`clearTimeout(timeoutId?: number)`"));
+        assert!(description.contains("`generatedImage(result:"));
+        assert!(!description.contains("setTimeout"));
+        assert!(!description.contains("clearTimeout"));
+        assert!(!description.contains("notify("));
+        assert!(!description.contains("yield_control("));
     }
 
     #[test]

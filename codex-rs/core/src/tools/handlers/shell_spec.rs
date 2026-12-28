@@ -4,7 +4,6 @@ pub(crate) use codex_tools::code_mode_mcp_contract::EXEC_DESCRIPTION;
 use codex_tools::code_mode_mcp_contract::ExecCommandSpecOptions;
 pub(crate) use codex_tools::code_mode_mcp_contract::create_request_permissions_tool;
 pub(crate) use codex_tools::code_mode_mcp_contract::create_wait_command_tool;
-pub(crate) use codex_tools::code_mode_mcp_contract::create_write_stdin_tool;
 pub(crate) use codex_tools::code_mode_mcp_contract::request_permissions_tool_description;
 
 #[cfg(test)]

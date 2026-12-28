@@ -1,20 +1,16 @@
 use std::sync::Arc;
 
 use super::callbacks::audio_callback;
-use super::callbacks::clear_timeout_callback;
 use super::callbacks::content_block_callback;
 use super::callbacks::exit_callback;
 use super::callbacks::figure_callback;
 use super::callbacks::generated_image_callback;
 use super::callbacks::image_callback;
 use super::callbacks::load_callback;
-use super::callbacks::notify_callback;
 use super::callbacks::replace_text_error_callback;
-use super::callbacks::set_timeout_callback;
 use super::callbacks::store_callback;
 use super::callbacks::text_callback;
 use super::callbacks::tool_callback;
-use super::callbacks::yield_control_callback;
 use crate::ToolPreload;
 use codex_code_mode_protocol::EnabledToolMetadata;
 
@@ -30,8 +26,6 @@ pub(super) fn install_globals(
     delete_global(scope, global, "SharedArrayBuffer")?;
     delete_global(scope, global, "WebAssembly")?;
 
-    let clear_timeout = helper_function(scope, "clearTimeout", clear_timeout_callback)?;
-    let set_timeout = helper_function(scope, "setTimeout", set_timeout_callback)?;
     let text = helper_function(scope, "text", text_callback)?;
     let content_block = helper_function(scope, "content", content_block_callback)?;
     let image = helper_function(scope, "image", image_callback)?;
@@ -42,8 +36,6 @@ pub(super) fn install_globals(
     let generated_image = helper_function(scope, "generatedImage", generated_image_callback)?;
     let store = helper_function(scope, "store", store_callback)?;
     let load = helper_function(scope, "load", load_callback)?;
-    let notify = helper_function(scope, "notify", notify_callback)?;
-    let yield_control = helper_function(scope, "yield_control", yield_control_callback)?;
     let exit = helper_function(scope, "exit", exit_callback)?;
 
     for name in ["tools", "ALL_TOOLS"] {
@@ -53,8 +45,6 @@ pub(super) fn install_globals(
             return Err(format!("failed to install {name}"));
         }
     }
-    set_global(scope, global, "clearTimeout", clear_timeout.into())?;
-    set_global(scope, global, "setTimeout", set_timeout.into())?;
     set_global(scope, global, "text", text.into())?;
     set_global(scope, global, "content", content_block.into())?;
     set_global(scope, global, "image", image.into())?;
@@ -63,8 +53,6 @@ pub(super) fn install_globals(
     set_global(scope, global, "generatedImage", generated_image.into())?;
     set_global(scope, global, "store", store.into())?;
     set_global(scope, global, "load", load.into())?;
-    set_global(scope, global, "notify", notify.into())?;
-    set_global(scope, global, "yield_control", yield_control.into())?;
     set_global(scope, global, "exit", exit.into())?;
 
     // fs.js replaces this callback with the declared API before any cell code runs.

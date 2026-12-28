@@ -158,7 +158,7 @@ impl ToolRouter {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn has_terminal_controls(&self) -> bool {
         self.exposes_tool(&ToolName::plain("exec_command"))
-            && self.exposes_tool(&ToolName::plain("write_stdin"))
+            && self.exposes_tool(&ToolName::plain("wait_command"))
     }
 
     /// Whether the configured collaboration backend's child-management tools remain exposed.

@@ -656,7 +656,7 @@ async fn reviewer_tool_policy_exclude_optional_core_tools() {
             .keys()
             .map(String::as_str)
             .collect::<Vec<_>>(),
-        vec!["exec_command", "view_image", "wait_command", "write_stdin"]
+        vec!["exec_command", "view_image", "wait_command"]
     );
 }
 
@@ -770,7 +770,7 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
                 codex_code_mode::PUBLIC_TOOL_NAME,
                 codex_code_mode::WAIT_TOOL_NAME,
             ],
-            vec!["exec_command", "view_image", "wait_command", "write_stdin"],
+            vec!["exec_command", "view_image", "wait_command"],
         ),
         (
             codex_protocol::models::PermissionProfile::Disabled,
@@ -1137,8 +1137,8 @@ async fn shell_family_registers_only_unified_exec_tools() {
         codex_code_mode::PUBLIC_TOOL_NAME,
         codex_code_mode::WAIT_TOOL_NAME,
     ]);
-    plan.assert_code_mode_contains(&["exec_command", "wait_command", "write_stdin"]);
-    plan.assert_registered_contains(&["exec_command", "wait_command", "write_stdin"]);
+    plan.assert_code_mode_contains(&["exec_command", "wait_command"]);
+    plan.assert_registered_contains(&["exec_command", "wait_command"]);
     assert!(plan.has_terminal_controls);
     assert!(has_parameter(plan.registered_spec("exec_command"), "shell"));
 }
@@ -1720,7 +1720,7 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
 
     candidate.assert_visible_contains(&["exec", "wait"]);
     candidate.assert_visible_lacks(&["exec_command", "wait_command", "write_stdin", "apply_patch"]);
-    candidate.assert_registered_contains(&["exec_command", "wait_command", "write_stdin"]);
+    candidate.assert_registered_contains(&["exec_command", "wait_command"]);
     candidate.assert_registered_lacks(&["apply_patch"]);
     assert!(candidate.has_terminal_controls);
     assert_eq!(

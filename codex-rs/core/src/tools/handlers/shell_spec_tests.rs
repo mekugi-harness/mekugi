@@ -129,55 +129,6 @@ fn login_description_follows_the_reported_shell() {
 }
 
 #[test]
-fn write_stdin_tool_matches_expected_spec() {
-    let tool = create_write_stdin_tool();
-
-    let properties = BTreeMap::from([
-        (
-            "session_id".to_string(),
-            JsonSchema::number(Some(
-                "Identifier of the running unified exec session.".to_string(),
-            )),
-        ),
-        (
-            "chars".to_string(),
-            JsonSchema::string(Some(
-                "Nonempty input for the terminal.".to_string(),
-            )),
-        ),
-        (
-            "max_output_tokens".to_string(),
-            JsonSchema::number(Some(
-                "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.".to_string(),
-            )),
-        ),
-    ]);
-
-    let ToolSpec::Function(tool) = tool else {
-        panic!("expected a function tool")
-    };
-    assert_eq!(tool.name, "write_stdin");
-    assert_eq!((tool.strict, tool.defer_loading), (false, None));
-    assert_eq!(
-        tool.parameters,
-        JsonSchema::object(
-            properties,
-            Some(vec!["session_id".to_string(), "chars".to_string()]),
-            Some(false.into())
-        )
-    );
-    let output = tool
-        .output_schema
-        .expect("stdin output schema")
-        .into_value();
-    assert_eq!(
-        output["properties"]["status"]["enum"],
-        json!(["completed", "interactive"])
-    );
-    assert!(output["properties"].get("handoff_reason").is_none());
-}
-
-#[test]
 fn request_permissions_tool_includes_full_permission_schema() {
     let tool =
         create_request_permissions_tool("Request extra permissions for this turn.".to_string());
