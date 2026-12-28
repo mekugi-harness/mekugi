@@ -293,7 +293,10 @@
     {#if activeTime}
       <span
         class="active-time tabular-nums"
-        style:top={anchorTop !== undefined ? `${anchorTop}px` : "50%"}
+        style:top={anchorTop !== undefined ? "0px" : "50%"}
+        style:transform={anchorTop !== undefined
+          ? `translateY(${anchorTop}px) translateY(-50%)`
+          : "translateY(-50%)"}
         aria-hidden="true"
       >
         {activeTime}
@@ -303,7 +306,10 @@
     {#if showReadout && (isLatestActive || activeLandmark)}
       <div
         class="scrubber-readout"
-        style:top={anchorTop !== undefined ? `${anchorTop}px` : "50%"}
+        style:top={anchorTop !== undefined ? "0px" : "50%"}
+        style:transform={anchorTop !== undefined
+          ? `translateY(${anchorTop}px) translateY(-50%)`
+          : "translateY(-50%)"}
         role="status"
         aria-live="polite"
       >
@@ -474,7 +480,8 @@
     opacity: 0.72;
     white-space: nowrap;
     pointer-events: none;
-    transition: top 90ms ease-out;
+    will-change: transform;
+    transition: transform 90ms ease-out;
   }
 
   .scrubber-readout {
@@ -488,7 +495,8 @@
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
     pointer-events: none;
-    transition: top 90ms ease-out;
+    will-change: transform;
+    transition: transform 90ms ease-out;
   }
 
   .readout-head {

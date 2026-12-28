@@ -114,8 +114,8 @@
       {#each Array(waveformBars) as _, i}
         {@const level = speech.levels[i + speech.levels.length - waveformBars] ?? 0}
         <span
-          class="w-0.5 shrink-0 rounded-full bg-current motion-safe:transition-[height] motion-safe:duration-100"
-          style:height={2 + level * 25 + "px"}
+          class="h-[27px] w-0.5 shrink-0 origin-center rounded-full bg-current will-change-transform motion-safe:transition-transform motion-safe:duration-100"
+          style:transform={`scaleY(${(2 + level * 25) / 27})`}
           style:opacity={level ? 0.95 : 0.4}
         ></span>
       {/each}

@@ -118,7 +118,7 @@ async (page) => {
     const recording = page.getByRole("group", { name: "Dictation" });
     await recording.getByRole("timer").filter({ hasText: "0:01" }).waitFor();
     if (!await recording.evaluate((bar) => Array.from(bar.querySelectorAll("[aria-hidden=true] span"))
-        .some((sample) => sample.offsetHeight > 6))) throw Error("Tone produced no waveform");
+        .some((sample) => sample.getBoundingClientRect().height > 6))) throw Error("Tone produced no waveform");
     if (await draft.textContent() !== "Keep: ") throw Error("Preview changed draft");
     await recording.dispatchEvent("keydown", { ...chord, repeat: true });
     if (!await button("Stop dictation").isEnabled()) throw Error("Key repeat stopped recording");

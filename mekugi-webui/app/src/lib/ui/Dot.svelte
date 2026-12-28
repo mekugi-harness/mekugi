@@ -25,9 +25,12 @@
 </script>
 
 <span
-  class="inline-block flex-none rounded-full {color ? (roleTones[tone] ?? 'bg-role') : tones[tone]}"
+  class="inline-block flex-none rounded-full contain-strict {color
+    ? (roleTones[tone] ?? 'bg-role')
+    : tones[tone]}"
   style:width="{size}px"
   style:height="{size}px"
+  style:will-change={tone === "running" ? "opacity" : undefined}
   style:--role={color}
   aria-hidden="true"
 ></span>
