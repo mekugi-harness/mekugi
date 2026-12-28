@@ -557,11 +557,13 @@ async (page) => {
             (innerWidth >= 640 || (box.width >= 44 && box.height >= 44));
         }, name)) throw new Error("Expected a touch-safe icon button with tooltip: " + name);
       }
-      const transcript = await reply.evaluate(async (prose) => {
+      const transcript = await reply.evaluate(async (prose, tablet) => {
         await document.fonts.ready;
         const [paragraph, reference] = prose.querySelectorAll("p");
         const block = prose.querySelector("pre");
         const bounds = prose.getBoundingClientRect();
+        const scrubber = document.querySelector('[aria-label="Message and answer navigator"]');
+        const rail = scrubber?.getBoundingClientRect();
         const table = prose.querySelector("table").getBoundingClientRect();
         const composer = document.getElementById("composer-text")
           .closest('[data-slot="prompt-input"]').getBoundingClientRect();
@@ -576,7 +578,9 @@ async (page) => {
           width: innerWidth,
           height: innerHeight,
           proseWidth: Math.round(bounds.width),
-          aligned: Math.abs(bounds.left - composer.left) <= 1 &&
+          // On tablet, the navigator reserves 5rem instead of the normal 1.5rem.
+          aligned: (!tablet || (rail?.width > 0 && rail.right <= bounds.left)) &&
+            Math.abs(bounds.left - composer.left - (tablet ? 56 : 0)) <= 1 &&
             Math.abs(bounds.right - composer.right) <= 1,
           contained: bounds.left >= 0 && bounds.right <= innerWidth &&
             document.documentElement.scrollWidth === innerWidth &&
@@ -585,7 +589,7 @@ async (page) => {
             block.getBoundingClientRect().right <= bounds.right,
           codeScrolls,
         };
-      });
+      }, device === "Tablet");
       const resetFits = await reset.evaluate((button) => {
         const bounds = button.getBoundingClientRect();
         return bounds.left >= 0 && bounds.right <= innerWidth && button.scrollWidth <= button.clientWidth;
@@ -640,7 +644,7 @@ async (page) => {
           canReachTail,
           panelWidth: Math.round(panel.width),
           columns: Array.from(table.querySelectorAll("thead th"), (column) =>
-            Math.round(column.getBoundingClientRect().width)),
+            Math.round(100 * column.getBoundingClientRect().width / tableBox.width)),
           background: styles.backgroundColor,
           ink: styles.color,
         };
@@ -648,7 +652,7 @@ async (page) => {
       const label = `${device}, ${palette}, ${transcript.width}×${transcript.height}`;
       for (const [check, passed] of Object.entries({
         "transcript contained": transcript.contained,
-        "composer and transcript share a column": transcript.aligned,
+        "composer and transcript share a column except for the tablet scrubber": transcript.aligned,
         "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
         "code block has its own action": await reply.getByRole("button", { name: "Copy code" })
@@ -671,7 +675,7 @@ async (page) => {
         `  Prompts: ${rhythm.promptGap}px apart; progress to inspection: ${rhythm.readGap}px\n` +
         `  Activity offsets (thought, wrapped command, group, failure): ${offsets.join(" / ")}px\n` +
         `  Popover: ${layout.panelWidth}px; long paths elided; last row reachable\n` +
-        `  Features columns: ${layout.columns.join(" / ")}px\n` +
+        `  Features columns: ${layout.columns.join("% / ")}%\n` +
         `  Popover background / ink: ${layout.background} / ${layout.ink}\n`,
       );
       await page.keyboard.press("Escape");

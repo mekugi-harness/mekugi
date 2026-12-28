@@ -407,7 +407,7 @@ async (page) => {
   await workbenchAction("Fourth", "Pin");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).click();
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
-  await page.keyboard.press("Control+Shift+j");
+  await archiveItem.press("Control+Shift+j");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
   await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await workbenchAction("First", "Delete");

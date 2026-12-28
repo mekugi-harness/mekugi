@@ -250,8 +250,8 @@ Features table
       - cell "410760"
 
 Edit rows
-Edit src/fs_call.rs +3 −2 ×2 Source 7 lines
-Edit src/mod.rs +1 −1 Source 3 lines
+Edit src/fs_call.rs +3 −2 ×2
+Edit src/mod.rs +1 −1
 
 Attachment Details
 @delivery.txt
@@ -276,7 +276,7 @@ Desktop, light, 1280×900
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
   - menu "Thread actions":
@@ -293,7 +293,7 @@ Desktop, dark, 1280×900
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
 
   - menu "Thread actions":
@@ -306,11 +306,11 @@ Desktop, dark, 1280×900
 
 Tablet, light, 820×900
   Sidebar: closed drawer
-  Transcript: 732px, 3 prose lines; code scrolls locally
+  Transcript: 676px, 4 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
   - menu "Thread actions":
@@ -323,11 +323,11 @@ Tablet, light, 820×900
 
 Tablet, dark, 820×900
   Sidebar: closed drawer
-  Transcript: 732px, 3 prose lines; code scrolls locally
+  Transcript: 676px, 4 prose lines; code scrolls locally
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0.5 / 0 / 0.5px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
 
   - menu "Thread actions":
@@ -344,7 +344,7 @@ Phone, light, 390×844
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 1 1 1 / 0.94) / rgb(25, 25, 30)
 
   - menu "Thread actions":
@@ -361,7 +361,7 @@ Phone, dark, 390×844
   Prompts: 6px apart; progress to inspection: 2px
   Activity offsets (thought, wrapped command, group, failure): 0 / 0 / 0 / 0px
   Popover: 360px; long paths elided; last row reachable
-  Features columns: 161 / 64 / 97px
+  Features columns: 50% / 20% / 30%
   Popover background / ink: color(srgb 0.101961 0.101961 0.113725 / 0.94) / rgb(242, 242, 244)
 
   - menu "Thread actions":

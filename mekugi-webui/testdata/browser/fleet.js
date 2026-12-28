@@ -386,6 +386,9 @@ async (page) => {
   await title("Review keyboard controls").waitFor();
   check(await nav.getByText("Guardian review").count() === 0, "Guardian reviewer in sidebar");
   await checkTurn("Studio");
+  // The paused clock keeps incoming notices over the Details toolbar.
+  const dismiss = notices.getByRole("button", { name: "Dismiss notification" });
+  while (await dismiss.count()) await dismiss.first().click();
   await button("Close details", details).click();
   await page.locator("#composer-text").fill("Studio draft");
   const current = nav.getByRole("link", { name: /Review keyboard controls.*design.*Studio.*Updated/ });
@@ -402,6 +405,7 @@ async (page) => {
   await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await button("Latest").waitFor();
   const noteTop = () => note.evaluate((el) => el.getBoundingClientRect().top);
+  await page.clock.runFor(100);
   const before = await noteTop();
   // As on Safari, a pointer click need not focus a button before activation.
   await button("Settings", nav).evaluate((b) =>
@@ -417,6 +421,7 @@ async (page) => {
   await liveDiff(settings).click();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
+  await page.clock.runFor(100);
   check(Math.abs(await noteTop() - before) < 1, "Changing Hooks in Settings moved the reading position");
   check(await button("Settings", nav).evaluate((b) => b === document.activeElement),
     "Closing Settings lost the footer trigger");
