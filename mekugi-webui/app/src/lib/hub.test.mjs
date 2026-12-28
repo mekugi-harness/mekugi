@@ -259,7 +259,7 @@ test("pinned threads sort ahead of newer unpinned threads", async () => {
   );
 });
 
-test("thread order follows outstanding requests, work, unread messages, then pins", async () => {
+test("thread order distinguishes approvals, questions, active work and waits", async () => {
   const owner = await restore();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
   owner.machines = [machine];
@@ -269,15 +269,51 @@ test("thread order follows outstanding requests, work, unread messages, then pin
     { id: "pin", status: {}, updated: 6 },
     { id: "message", status: {}, updated: 5 },
     { id: "work", status: { running: true }, updated: 4 },
-    { id: "approval", status: { running: true }, waiting: 1, updated: 3 },
+    {
+      id: "approval",
+      status: { running: true, activeFlags: ["waitingOnApproval"] },
+      waiting: 1,
+      updated: 1,
+    },
+    { id: "command", status: { running: true, activeFlags: ["waitingOnCommand"] }, updated: 8 },
+    { id: "retry", status: { running: true, activeFlags: ["waitingOnRetry"] }, updated: 9 },
+    { id: "scheduled", status: {}, updated: 1 },
     { id: "question", status: {}, waiting: 1, updated: 2 },
   ];
+  machine.wakeups = { scheduled: 1, question: 1 };
   await owner.togglePin("m1", "question");
+  await owner.markUnread("m1", "question");
   await owner.togglePin("m1", "pin");
   const ids = () => owner.threads.map((row) => row.thread.id);
-  assert.deepEqual(ids(), ["approval", "question", "work", "pin", "idle", "message"]);
   await owner.markUnread("m1", "message");
-  assert.deepEqual(ids(), ["approval", "question", "work", "message", "pin", "idle"]);
+  const first = ["approval", "question", "work", "command", "retry"];
+  assert.deepEqual(ids(), [...first, "message", "scheduled", "pin", "idle"]);
+  await owner.togglePin("m1", "scheduled");
+  assert.deepEqual(ids(), [...first, "scheduled", "message", "pin", "idle"]);
+  await owner.markUnread("m1", "scheduled");
+  assert.deepEqual(ids(), [
+    "approval",
+    "question",
+    "scheduled",
+    "work",
+    "command",
+    "retry",
+    "message",
+    "pin",
+    "idle",
+  ]);
+  machine.wakeups = { message: 1 };
+  assert.deepEqual(ids(), [
+    "approval",
+    "question",
+    "message",
+    "work",
+    "scheduled",
+    "command",
+    "retry",
+    "pin",
+    "idle",
+  ]);
 });
 
 test("isThreadUnread flags only explicit unread messages, ignoring timestamp or status changes", () => {
@@ -1559,6 +1595,88 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   sessions = [{ sessionId: "chat", _meta: { pinned: false } }];
   await state.refreshSessions(true);
   checkPin(false);
+});
+
+test("ACP wake-ups, pins and unanswered questions rank with native activity", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "mixed");
+  const state = new AcpMachineState(machine);
+  state.connection = "open";
+  state.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
+  acp.machines.set(machine.id, state);
+  t.after(() => acp.machines.delete(machine.id));
+  t.mock.method(AcpConnector.prototype, "request", async () => ({ attached: true, items: [] }));
+  let notify;
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    notify = listener;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "connect", () => () => {});
+  state.start();
+  await state.attachSession("gemini", "chat");
+  const native = { owner: machine, thread: { id: "native", status: {} } };
+  await hub.markUnread(machine.id, "native");
+  await hub.togglePin(machine.id, "acp:gemini:chat");
+  const first = () => {
+    const [row] = acp.listedRows([machine]);
+    return hub.orderThreads([native, { ...row, acp: row }])[0].thread.id;
+  };
+  assert.equal(first(), "native");
+  state.wakeups = { "gemini:chat": 1 };
+  assert.equal(first(), "acp:gemini:chat");
+  state.wakeups = {};
+  assert.equal(first(), "native");
+
+  native.thread.status = { running: true };
+  const emit = (update) =>
+    notify({
+      method: "session/update",
+      params: { agentId: "gemini", sessionId: "chat", update },
+    });
+  emit({
+    sessionUpdate: "tool_call",
+    toolCallId: "ask",
+    status: "completed",
+    title: "MCP Tool request_user_input_async",
+    rawInput: {
+      server: "mekugi-code-mode",
+      tool: "request_user_input_async",
+      args: { questions: [{ question: "Ship?" }] },
+    },
+  });
+  assert.equal(first(), "acp:gemini:chat");
+  emit({
+    sessionUpdate: "user_message_chunk",
+    content: {
+      type: "text",
+      text: '<question_answers>[{"id":"q1","other":"yes"}]</question_answers>',
+    },
+  });
+  assert.equal(first(), "native");
+
+  emit({
+    sessionUpdate: "tool_call",
+    toolCallId: "cell",
+    title: "MCP Tool wait",
+    status: "completed",
+    mekugiItems: [
+      {
+        type: "agentMessage",
+        delivery: "async",
+        id: "ask-2",
+        questions: [{ id: "q5", question: "Deploy?", options: null }],
+      },
+    ],
+  });
+  assert.equal(first(), "acp:gemini:chat");
+  assert.equal(acp.listedRows([machine])[0].thread.status.text, "Waiting for input");
+  emit({
+    sessionUpdate: "user_message_chunk",
+    content: {
+      type: "text",
+      text: '<question_answers>[{"id":"q5","other":"no"}]</question_answers>',
+    },
+  });
+  assert.equal(first(), "native");
 });
 
 test("a background Gemini reply stays above pins until reopened", async (t) => {

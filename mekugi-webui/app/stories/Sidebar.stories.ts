@@ -78,6 +78,7 @@ export const PinnedAndUnread: Story = {
   args: {
     pinnedIds: ["attention", "unknown"],
     unreadIds: ["working", "alert"],
+    wakeups: { unknown: Math.floor(now / 1000) + 600 },
   },
   async play({ canvas }) {
     const links = await canvas.findAllByRole("link");
@@ -85,8 +86,8 @@ export const PinnedAndUnread: Story = {
     await expect(titles).toEqual([
       expect.stringContaining("Review permissions"),
       expect.stringContaining("Build the release"),
-      expect.stringContaining("Recover the workspace"),
       expect.stringContaining("Scratch notes"),
+      expect.stringContaining("Recover the workspace"),
       expect.stringContaining("Restore the session list"),
     ]);
   },

@@ -71,9 +71,13 @@ Secret prompts (`sudo`/GPG) and native-local filesystem/editor actions remain na
   machines. Selecting one scopes the thread list, workspace and activity filters, and new
   threads. Chat and composition keep the machine visible. Missing targets require selection.
 - **Chat layout & controls**: with multiple machines the sidebar defaults
-  to all standalone threads. Both scopes show threads awaiting a question
-  response or approval first, then working, unread, pinned, and remaining
-  threads. Use the first matching group and sort each by latest update.
+  to all standalone threads. Both scopes and the workbench sort by total
+  score, then latest update (falling back to start time), descending.
+  Count one activity: approval 200, question 120, command wait 40,
+  retry or usage-reset wait 35, other active work 50, otherwise 0.
+  Approvals take precedence over questions and both override work.
+  Add unread 30, pending wake-up 20 (including due), and pinned 15
+  independently, once each.
   A sidebar dot marks unread messages
   (assistant messages, final replies, and async user messages).
   An online idle thread with scheduled wake-ups shows a moon and the

@@ -135,6 +135,27 @@ async (page) => {
   await alerts.close();
 
   const notify = await open(page);
+  const showOrder = async (...names) => {
+    await page.waitForFunction((names) => {
+      const cards = document.querySelectorAll(".navigation-thread");
+      return names.every((name, index) => cards[index]?.textContent.includes(name));
+    }, names);
+  };
+  const active = (threadId, ...activeFlags) =>
+    notify("thread/status/changed", { threadId, status: { type: "active", activeFlags } });
+  active("First", "waitingOnRetry");
+  active("Second", "waitingOnCommand");
+  active("Third");
+  notify("thread/pendingQuestions/changed", { threadIds: ["Fourth"] });
+  active("Shortcut", "waitingOnApproval");
+  await showOrder("Shortcut", "Fourth", "Third", "Second", "First");
+  notify("thread/wakeups/changed", { nextAt: { First: 1 } });
+  await showOrder("Shortcut", "Fourth", "First", "Third", "Second");
+  notify("thread/wakeups/changed", { nextAt: {} });
+  notify("thread/pendingQuestions/changed", { threadIds: [] });
+  for (const { id: threadId, status } of threads)
+    notify("thread/status/changed", { threadId, status });
+  await showOrder("First", "Second", "Third", "Fourth", "Shortcut");
   const second = card(page, "Second");
   const dot = second.getByRole("img", { name: "Unread" });
   if (await dot.count()) throw Error("Existing thread started unread");

@@ -1483,31 +1483,32 @@ class Hub {
     ),
   );
 
-  orderThreads<T extends { owner: Machine; thread: Listed; acp?: { pinned?: boolean } }>(
-    rows: T[],
-  ): T[] {
+  orderThreads<
+    T extends { owner: Machine; thread: Listed; acp?: { pinned?: boolean; wakeAt?: number } },
+  >(rows: T[]): T[] {
     void this.#orderVersion;
-    const blocked: T[] = [];
-    const working: T[] = [];
-    const unread: T[] = [];
-    const pinned: T[] = [];
-    const rest: T[] = [];
-    for (const row of rows) {
-      const { owner, thread } = row;
-      if (thread.waiting) blocked.push(row);
-      else if (thread.status.running) working.push(row);
-      else if (this.isUnread(owner.id, thread)) unread.push(row);
-      else if (this.isPinned(owner.id, thread.id, row.acp?.pinned)) pinned.push(row);
-      else rest.push(row);
-    }
-    const groups = [blocked, working, unread, pinned, rest];
-    for (const group of groups) {
-      group.sort(
-        (a, b) =>
-          (b.thread.updated ?? b.thread.started ?? 0) - (a.thread.updated ?? a.thread.started ?? 0),
-      );
-    }
-    return groups.flat();
+    const ranked = rows.map((row) => {
+      const { owner, thread, acp } = row;
+      const { status } = thread;
+      // Active flags can include a request and work at the same time.
+      // Use one activity score, then add the independent card signals.
+      const needs = !acp && (thread.waiting || status.alert) ? owner.needs(thread) : [];
+      let score = 0;
+      const permission =
+        acp && thread.waiting && !status.activeFlags?.includes("waitingOnUserInput");
+      if (permission || needs.some((need) => need.kind === "approval")) score = 200;
+      else if (thread.waiting || needs.length) score = 120;
+      else if (status.activeFlags?.includes("waitingOnRetry")) score = 35;
+      else if (status.activeFlags?.includes("waitingOnCommand")) score = 40;
+      else if (status.running) score = 50;
+
+      if (this.isUnread(owner.id, thread)) score += 30;
+      if ((acp ? acp.wakeAt : owner.wakeups[thread.id]) != null) score += 20;
+      if (this.isPinned(owner.id, thread.id, acp?.pinned)) score += 15;
+      return { row, score, updated: thread.updated ?? thread.started ?? 0 };
+    });
+    ranked.sort((a, b) => b.score - a.score || b.updated - a.updated);
+    return ranked.map(({ row }) => row);
   }
 
   threadLink({ thread, owner }: { thread: Listed; owner: Machine }) {

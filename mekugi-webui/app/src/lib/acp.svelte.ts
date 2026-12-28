@@ -135,6 +135,7 @@ export interface AcpListedRow {
   sessionId: string;
   thread: Listed;
   pinned?: boolean;
+  wakeAt?: number;
   listedRunning?: boolean;
 }
 
@@ -250,14 +251,28 @@ function hasAsyncUserMessage(item: AcpProjectionState["items"][number] | undefin
   return !!item && item.kind === "tool_call" && !!acpProjection?.asyncMessages(item).length;
 }
 
-function isAgentMessageUpdate(
+function hasQuestionTool(item: AcpProjectionState["items"][number] | undefined): boolean {
+  return (
+    item?.kind === "tool_call" &&
+    (item.mcp?.tool === "request_user_input_async" ||
+      !!item.mekugiItems?.some(
+        (ti) => ti.type === "agentMessage" && ti.delivery === "async" && ti.questions?.length,
+      ))
+  );
+}
+
+function listingChanges(
   update: Record<string, unknown>,
   prevProjection: AcpProjectionState,
   nextProjection: AcpProjectionState,
-): boolean {
+) {
   if (update.sessionUpdate === "agent_message_chunk") {
     const content = update.content as { type?: string; text?: string } | undefined;
-    return content?.type === "text" && typeof content.text === "string" && content.text.length > 0;
+    return {
+      isMessage:
+        content?.type === "text" && typeof content.text === "string" && content.text.length > 0,
+      questionsChanged: false,
+    };
   }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined;
@@ -267,9 +282,12 @@ function isAgentMessageUpdate(
     const nextItem = toolCallId
       ? nextProjection.items.find((it) => it.kind === "tool_call" && it.toolCallId === toolCallId)
       : nextProjection.items.at(-1);
-    return !hasAsyncUserMessage(prevItem) && hasAsyncUserMessage(nextItem);
+    return {
+      isMessage: !hasAsyncUserMessage(prevItem) && hasAsyncUserMessage(nextItem),
+      questionsChanged: hasQuestionTool(prevItem) || hasQuestionTool(nextItem),
+    };
   }
-  return false;
+  return { isMessage: false, questionsChanged: update.sessionUpdate === "user_message_chunk" };
 }
 
 function provisionalAcpTitle(text: string): string | undefined {
@@ -286,6 +304,25 @@ export class AcpSessionState {
   cwd = $state<string | undefined>();
   updatedAt = $state<number | undefined>();
   projection = $state.raw<AcpProjectionState>(createAcpProjectionState());
+  // Only loaded ACP sessions expose async questions. Reuse transcript
+  // settlement without projecting unrelated tools or assistant messages.
+  hasQuestion = $state(false);
+
+  refreshQuestions(projection: AcpProjectionModule) {
+    const { items } = this.projection;
+    const first = items.findIndex(hasQuestionTool);
+    if (first < 0) {
+      this.hasQuestion = false;
+      return;
+    }
+    const relevant = items.filter(
+      (item, index) => index >= first && (item.kind === "user" || hasQuestionTool(item)),
+    );
+    this.hasQuestion =
+      projection.projectAcpTranscript({ ...this.projection, items: relevant }, {}).questions
+        .length > 0;
+  }
+
   activeTurn = $state(false);
   activeTurnId = $state<string | undefined>();
   followUpSource = $state<string | undefined>();
@@ -1012,7 +1049,12 @@ export class AcpMachineState {
           });
         }
         const now = Date.now();
-        const isMessage = isAgentMessageUpdate(update, prevProjection, nextProjection);
+        const { isMessage, questionsChanged } = listingChanges(
+          update,
+          prevProjection,
+          nextProjection,
+        );
+        if (questionsChanged) session.refreshQuestions(projection);
         if (isMessage) session.updatedAt = now;
         session.lastActivityAt = now;
         if (session.latestDelivery && session.latestDelivery.state !== "read") {
@@ -1120,6 +1162,7 @@ export class AcpMachineState {
           displayText,
           userImages,
         );
+        if (session.hasQuestion) session.refreshQuestions(projection);
         if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
         let lastUserId: string | undefined;
         for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
@@ -1294,6 +1337,7 @@ export class AcpMachineState {
         proj = projection.applyAcpPermissionRequest(proj, perm);
       }
       session.projection = session.working ? proj : projection.finalizeAcpStreaming(proj);
+      session.refreshQuestions(projection);
       if (proj.title && proj.title !== session.title) {
         session.title = proj.title;
         this.upsertListing(agentId, sessionId, { title: proj.title });
@@ -1370,6 +1414,7 @@ export class AcpMachineState {
           ...session.projection,
           items: [...mergedOlder, ...remaining],
         };
+        session.refreshQuestions(projection);
       }
       session.startIndex = snap?.startIndex ?? 0;
       session.totalItems = snap?.totalItems ?? session.totalItems;
@@ -1535,6 +1580,7 @@ export class AcpMachineState {
       displayText,
       userImages,
     );
+    if (session.hasQuestion) session.refreshQuestions(projection);
     if (!session.title && displayText) session.title = provisionalAcpTitle(displayText);
     let lastUserId: string | undefined;
     for (let idx = session.projection.items.length - 1; idx >= 0; idx -= 1) {
@@ -2025,7 +2071,21 @@ class AcpStore {
         const card = hub.threadState(machine.id, row.stateId);
         if (card?.archived || undo.isHidden(threadUndoKey(machine.id, row.stateId))) continue;
         const title = state.localTitle(row.agentId, card?.alias);
-        out.push(title ? { ...row, thread: { ...row.thread, title } } : row);
+        const wakeAt = this.wakeupFor(machine.id, row.agentId, row.sessionId);
+        const session = state.sessions.get(acpSessionKey(row.agentId, row.sessionId));
+        let thread = title ? { ...row.thread, title } : row.thread;
+        if (!thread.waiting && session?.hasQuestion) {
+          thread = {
+            ...thread,
+            waiting: 1,
+            status: {
+              ...thread.status,
+              activeFlags: ["waitingOnUserInput"],
+              text: "Waiting for input",
+            },
+          };
+        }
+        out.push(thread !== row.thread || wakeAt != null ? { ...row, thread, wakeAt } : row);
       }
     }
     return out;

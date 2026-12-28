@@ -90,9 +90,19 @@ a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
 With multiple machines, **All machines** shows threads from every machine.
-In both views, threads waiting for an answer or approval come first,
-followed by working threads, unread threads, pinned threads, and the rest.
-Each thread appears in its first matching group, newest updates first.
+In the sidebar and workbench, approvals come first and questions second.
+The list adds up points for each thread. Higher scores come first, with
+the most recently updated thread winning ties.
+
+Active work scores more than waiting on a shell command, which scores
+more than waiting for a retry or usage reset. Unread messages, scheduled
+wake-ups and pins each add points, in that order. A due wake-up counts
+until the server clears it. See the [Web UI spec](../../mekugi-webui/SPEC.md#current-approach-replaceable)
+for the scoring rules.
+
+For example, a pinned thread with a wake-up (35) ranks above an unread
+thread (30). An unread thread with a wake-up (50) ties active work.
+
 The first option in the sidebar’s machine menu shows the total number
 configured. Opening a thread keeps the combined list.
 Choose a machine when starting a new thread or use the footer to narrow
