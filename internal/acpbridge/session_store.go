@@ -617,12 +617,16 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		limit = maxSnapshotLimit
 	}
 
+	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
 	cwd := params.Cwd
+	b.mu.Lock()
+	if override, ok := b.sessionCwds[key]; ok && override != "" {
+		cwd = override
+	}
+	b.mu.Unlock()
 	if cwd == "" {
 		cwd = agent.cfg.DefaultCwd
 	}
-
-	key := sessionKey{agentID: params.AgentID, sessionID: params.SessionID}
 
 	needLoad := params.Before == nil
 	if !needLoad {
@@ -740,6 +744,11 @@ func (b *Bridge) ensureSessionLoaded(
 	forceRefresh bool,
 ) error {
 	key := sessionKey{agentID: agent.cfg.ID, sessionID: sessionID}
+	b.mu.Lock()
+	if override, ok := b.sessionCwds[key]; ok && override != "" {
+		cwd = override
+	}
+	b.mu.Unlock()
 	adapter := adapterForKind(agent.cfg.Kind)
 	extMod, hasExtMod := adapter.ExternalModTime(agent.cfg, sessionID)
 

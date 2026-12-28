@@ -110,3 +110,58 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 		t.Fatalf("expected absolute path")
 	}
 }
+
+func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {
+	b := &Bridge{
+		stateDir:    t.TempDir(),
+		sessions:    make(map[sessionKey]*sessionState),
+		sessionCwds: make(map[sessionKey]string),
+	}
+	key := sessionKey{agentID: "gemini", sessionID: "sess-cwd"}
+	b.recordSessionCwd(key, "/tmp/switched-project")
+
+	paramMap := map[string]jsontext.Value{
+		"sessionId": jsontext.Value(`"sess-cwd"`),
+		"cwd":       jsontext.Value(`"/tmp/original-project"`),
+	}
+	b.mu.Lock()
+	savedCwd := b.sessionCwds[key]
+	b.mu.Unlock()
+	if savedCwd != "/tmp/switched-project" {
+		t.Fatalf("savedCwd = %q, want /tmp/switched-project", savedCwd)
+	}
+	enc, err := json.Marshal(savedCwd)
+	if err != nil {
+		t.Fatalf("marshal savedCwd: %v", err)
+	}
+	paramMap["cwd"] = enc
+
+	cfg := AgentConfig{
+		ID:         "gemini",
+		DefaultCwd: "/tmp/default-project",
+		MCPServers: []MCPServerConfig{{
+			Name: "mekugi-code-mode",
+			Type: "http",
+			URL:  "http://127.0.0.1:9999/mcp",
+		}},
+	}
+	if err := mergeSessionParams(t.Context(), paramMap, cfg, false, ""); err != nil {
+		t.Fatalf("mergeSessionParams: %v", err)
+	}
+	var servers []MCPServerConfig
+	if err := json.Unmarshal(paramMap["mcpServers"], &servers); err != nil {
+		t.Fatalf("unmarshal mcpServers: %v", err)
+	}
+	if len(servers) != 1 {
+		t.Fatalf("len(servers) = %d, want 1", len(servers))
+	}
+	var gotWorkdir string
+	for _, h := range servers[0].Headers {
+		if h.Name == "X-Mekugi-Workdir" {
+			gotWorkdir = h.Value
+		}
+	}
+	if gotWorkdir != "/tmp/switched-project" {
+		t.Fatalf("X-Mekugi-Workdir = %q, want /tmp/switched-project", gotWorkdir)
+	}
+}

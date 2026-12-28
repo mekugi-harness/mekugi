@@ -794,6 +794,16 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	}
 
 	startedHere := msg.Method == "session/new" || msg.Method == "session/fork"
+	if !startedHere && sessionID != "" && (msg.Method == "session/load" || msg.Method == "session/resume") {
+		b.mu.Lock()
+		savedCwd := b.sessionCwds[sessionKey{agentID: agentID, sessionID: sessionID}]
+		b.mu.Unlock()
+		if savedCwd != "" {
+			if encoded, mErr := json.Marshal(savedCwd); mErr == nil {
+				paramMap["cwd"] = encoded
+			}
+		}
+	}
 	if startedHere || msg.Method == "session/load" {
 		if err := mergeSessionParams(client.ctx, paramMap, agent.cfg, startedHere, b.environmentFactsBin); err != nil {
 			b.sendError(client, msg.ID, -32602, err.Error())
