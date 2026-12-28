@@ -179,7 +179,6 @@ pub use policy::into_persisted_rollout_items;
 pub use policy::persisted_rollout_item;
 pub use policy::persisted_rollout_items;
 pub use policy::should_persist_response_item;
-pub use policy::should_persist_response_item_for_memories;
 pub use recorder::RolloutImageMode;
 pub use recorder::RolloutRecorder;
 pub use recorder::RolloutRecorderParams;

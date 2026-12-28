@@ -24,7 +24,6 @@ use crate::responses_metadata::filter_extra_metadata;
 use crate::responses_metadata::subagent_header_value;
 use crate::responses_metadata::subagent_metadata_kind;
 use crate::sandbox_tags::SandboxTags;
-use crate::sandbox_tags::record_policy_metadata;
 use crate::session::step_settings::ResolvedStepSettings;
 use codex_git_utils::GitHeadState;
 use codex_git_utils::GitWorktreeStatus;
@@ -46,7 +45,6 @@ use futures::FutureExt;
 use futures::future::FusedFuture;
 
 // Memory requests await this optional metadata before sending their model request.
-const MEMORY_GIT_METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 const MODEL_KEY: &str = "model";
 const CODEX_VERSION_KEY: &str = "codex_version";
@@ -101,38 +99,6 @@ impl<'a> ExecutionMetadata<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn detached_memory_responses_metadata(
-    thread_manager: &crate::ThreadManager,
-    installation_id: String,
-    session_id: String,
-    thread_id: String,
-    window_id: String,
-    session_source: &SessionSource,
-    cwd: &AbsolutePathBuf,
-    permission_profile: &PermissionProfile,
-    sandbox: Option<&str>,
-) -> CodexResponsesMetadata {
-    let turn_id = uuid::Uuid::now_v7().to_string();
-    let mut metadata = CodexResponsesMetadata {
-        turn_id: Some(turn_id.clone()),
-        root_turn_id: Some(turn_id),
-        request_kind: Some(CodexResponsesRequestKind::Memory),
-        thread_source: Some(ThreadSource::MemoryConsolidation),
-        turn_trigger: Some("memory_consolidation".to_owned()),
-        subagent_header: subagent_header_value(session_source),
-        sandbox: sandbox.map(ToString::to_string),
-        workspaces: memory_workspaces(
-            cwd,
-            thread_manager.git_root_discovery().discover(cwd.clone()),
-        )
-        .await,
-        ..CodexResponsesMetadata::new(installation_id, session_id, thread_id, window_id)
-    };
-    record_policy_metadata(permission_profile, cwd.as_path(), &mut metadata);
-    metadata
-}
-
 /// A single turn owns both its current Git snapshot and the task publishing it.
 #[derive(Debug, Default)]
 pub(crate) struct TurnGitEnrichment {
@@ -147,14 +113,9 @@ impl TurnGitEnrichment {
         let (admission, request) = oneshot::channel();
         let task = tokio::spawn(async move {
             let repo_root = git_root_discovery.discover(cwd.clone());
-            collect_git_workspaces(
-                &cwd,
-                repo_root,
-                GitCollectionAdmission::Pending(request),
-                |observed| {
-                    updates.send_replace(observed);
-                },
-            )
+            collect_git_workspaces(&cwd, repo_root, request, |observed| {
+                updates.send_replace(observed);
+            })
             .await;
         });
         Self {
@@ -538,6 +499,7 @@ impl TurnMetadataState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn wait_for_git_enrichment(&self) {
         if let Some(mut workspaces) = self.workspace_updates() {
             // Only the collector owns a sender. Completion and cancellation both close it.
@@ -566,25 +528,10 @@ impl TurnMetadataState {
     }
 }
 
-async fn memory_workspaces(
-    cwd: &AbsolutePathBuf,
-    repo_root: impl Future<Output = Option<PathBuf>>,
-) -> BTreeMap<String, TurnMetadataWorkspace> {
-    let mut workspaces = BTreeMap::new();
-    let collect = collect_git_workspaces(
-        cwd,
-        repo_root,
-        GitCollectionAdmission::Immediate,
-        |observed| workspaces = observed,
-    );
-    let _ = tokio::time::timeout(MEMORY_GIT_METADATA_TIMEOUT, collect).await;
-    workspaces
-}
-
 async fn collect_git_workspaces(
     cwd: &AbsolutePathBuf,
     repo_root: impl Future<Output = Option<PathBuf>>,
-    admission: GitCollectionAdmission,
+    admission: oneshot::Receiver<()>,
     mut publish: impl FnMut(BTreeMap<String, TurnMetadataWorkspace>),
 ) {
     let Some(repo_root) = repo_root.await else {
@@ -604,18 +551,11 @@ async fn collect_git_workspaces(
     .await;
 }
 
-enum GitCollectionAdmission {
-    Immediate,
-    Pending(oneshot::Receiver<()>),
-}
-
 async fn collect_git_status_after_admission(
-    admission: GitCollectionAdmission,
+    admission: oneshot::Receiver<()>,
     status: impl Future<Output = Option<GitWorktreeStatus>>,
 ) -> Option<GitWorktreeStatus> {
-    if let GitCollectionAdmission::Pending(request) = admission
-        && request.await.is_err()
-    {
+    if admission.await.is_err() {
         return None;
     }
     status.await

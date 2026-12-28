@@ -59,6 +59,7 @@ pub(crate) fn resolve_repository_root(path: &Path) -> Result<PathBuf, GitTooling
     Ok(PathBuf::from(root))
 }
 
+#[cfg(test)]
 pub(crate) fn run_git_for_status<I, S>(
     dir: &Path,
     args: I,

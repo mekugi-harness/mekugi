@@ -130,7 +130,6 @@ pub(crate) const MAX_EXTRA_METADATA_VALUE_BYTES: usize = 128;
 pub(crate) enum CodexResponsesRequestKind {
     Turn,
     Prewarm,
-    Memory,
 }
 
 impl CodexResponsesRequestKind {
@@ -138,12 +137,7 @@ impl CodexResponsesRequestKind {
         match self {
             CodexResponsesRequestKind::Turn => "turn",
             CodexResponsesRequestKind::Prewarm => "prewarm",
-            CodexResponsesRequestKind::Memory => "memory",
         }
-    }
-
-    fn has_thread_identity(self) -> bool {
-        !matches!(self, CodexResponsesRequestKind::Memory)
     }
 }
 
@@ -243,31 +237,6 @@ pub struct CodexResponsesMetadata {
 }
 
 impl CodexResponsesMetadata {
-    /// Adds a Git-confirmed positive observation to an otherwise unknown Memory status.
-    /// A completed full scan wins, and an independently observed HEAD must match.
-    pub fn apply_memory_git_change_observation(
-        &mut self,
-        repo_root: &std::path::Path,
-        observed: codex_git_utils::GitWorktreeStatus,
-    ) {
-        if !matches!(self.request_kind, Some(CodexResponsesRequestKind::Memory))
-            || !observed.has_changes
-        {
-            return;
-        }
-        let Some(workspace) = self
-            .workspaces
-            .get_mut(repo_root.to_string_lossy().as_ref())
-        else {
-            return;
-        };
-        if workspace.has_changes.is_none()
-            && let Some(head) = observed.head_commit_hash
-            && workspace.latest_git_commit_hash.as_deref() == Some(head.0.as_str())
-        {
-            workspace.has_changes = Some(true);
-        }
-    }
     pub(crate) fn new(
         installation_id: String,
         session_id: String,
@@ -448,18 +417,13 @@ impl CodexResponsesMetadata {
     fn turn_metadata_payload(&self) -> CodexTurnMetadataPayload<'_> {
         let request_kind = self.request_kind;
         let request_kind_value = request_kind.map(CodexResponsesRequestKind::as_str);
-        let has_thread_identity =
-            request_kind.is_none_or(CodexResponsesRequestKind::has_thread_identity);
-        let has_request_identity =
-            request_kind.is_some_and(CodexResponsesRequestKind::has_thread_identity);
+        let has_request_identity = request_kind.is_some();
         CodexTurnMetadataPayload {
             guardian_recorded_items: self.guardian_recorded_items.then_some(true),
             installation_id: has_request_identity.then_some(self.installation_id.as_str()),
-            session_id: has_thread_identity.then_some(self.session_id.as_str()),
-            thread_id: has_thread_identity.then_some(self.thread_id.as_str()),
-            agent_name: has_thread_identity
-                .then_some(self.agent_name.as_deref())
-                .flatten(),
+            session_id: Some(self.session_id.as_str()),
+            thread_id: Some(self.thread_id.as_str()),
+            agent_name: self.agent_name.as_deref(),
             turn_id: self.turn_id.as_deref(),
             window_id: has_request_identity.then_some(self.window_id.as_str()),
             window_number: has_request_identity.then_some(self.window_number).flatten(),

@@ -18,7 +18,6 @@ use crate::tools::call_trace;
 use crate::tools::parallel::ToolCallRuntime;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
-use codex_protocol::memory_citation::MemoryCitation;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::McpOutputMode;
@@ -193,7 +192,6 @@ pub(crate) struct FinalizedTurnItem {
 
 #[derive(Clone, Default)]
 pub(crate) struct FinalizedTurnItemFacts {
-    pub(crate) memory_citation: Option<MemoryCitation>,
     pub(crate) last_agent_message: Option<AssistantText>,
     pub(crate) defers_mailbox_delivery_to_next_turn: bool,
 }
@@ -204,30 +202,28 @@ pub(crate) async fn finalize_non_tool_response_item(
     item: &ResponseItem,
 ) -> Option<FinalizedTurnItem> {
     let turn_item = handle_non_tool_response_item(sess, contributor_policy, item).await?;
-    let (memory_citation, last_agent_message, defers_mailbox_delivery_to_next_turn) =
-        match &turn_item {
-            TurnItem::AgentMessage(agent_message) => {
-                let combined = agent_message
-                    .content
-                    .iter()
-                    .map(|entry| match entry {
-                        codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
-                    })
-                    .collect::<String>();
-                let has_text = !combined.trim().is_empty();
-                let is_final_answer =
-                    assistant_message_is_final(agent_message.phase.as_ref(), || has_text);
-                (
-                    agent_message.memory_citation.clone(),
-                    has_text.then_some(AssistantText {
-                        text: combined,
-                        is_final_answer,
-                    }),
+    let (last_agent_message, defers_mailbox_delivery_to_next_turn) = match &turn_item {
+        TurnItem::AgentMessage(agent_message) => {
+            let combined = agent_message
+                .content
+                .iter()
+                .map(|entry| match entry {
+                    codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
+                })
+                .collect::<String>();
+            let has_text = !combined.trim().is_empty();
+            let is_final_answer =
+                assistant_message_is_final(agent_message.phase.as_ref(), || has_text);
+            (
+                has_text.then_some(AssistantText {
+                    text: combined,
                     is_final_answer,
-                )
-            }
-            _ => (None, None, false),
-        };
+                }),
+                is_final_answer,
+            )
+        }
+        _ => (None, false),
+    };
     Some(FinalizedTurnItem {
         content_token_count: match item {
             ResponseItem::Message {
@@ -241,7 +237,6 @@ pub(crate) async fn finalize_non_tool_response_item(
         },
         turn_item,
         facts: FinalizedTurnItemFacts {
-            memory_citation,
             last_agent_message,
             defers_mailbox_delivery_to_next_turn,
         },

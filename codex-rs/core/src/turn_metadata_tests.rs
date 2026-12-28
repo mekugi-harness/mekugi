@@ -123,175 +123,6 @@ async fn wait_for_git_enrichment(state: &TurnMetadataState) -> Value {
     serde_json::from_str(&test_turn_metadata_header(state)).expect("json")
 }
 
-#[tokio::test]
-async fn detached_memory_responses_metadata_starts_an_independent_root_turn() {
-    let (_temp_dir, repo_path) = create_clean_git_repo("repo-東京").await;
-
-    let thread_manager = crate::ThreadManager::with_models_provider_for_tests(
-        codex_login::CodexAuth::from_api_key("test"),
-        crate::config::test_config().await.model_provider,
-    );
-
-    let metadata = detached_memory_responses_metadata(
-        &thread_manager,
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        &SessionSource::Unknown,
-        &repo_path,
-        &PermissionProfile::read_only(),
-        Some("none"),
-    )
-    .await;
-    let header = metadata.turn_metadata_json().expect("header");
-    assert!(header.is_ascii());
-    assert!(!header.contains("東京"));
-    let parsed: Value = serde_json::from_str(&header).expect("valid json");
-    assert_eq!(parsed["request_kind"].as_str(), Some("memory"));
-    assert_eq!(
-        parsed["thread_source"].as_str(),
-        Some("memory_consolidation")
-    );
-    assert_eq!(parsed[SANDBOX_MODE_KEY].as_str(), Some("read-only"));
-    assert!(parsed.get("session_id").is_none());
-    assert!(parsed.get("thread_id").is_none());
-    assert!(parsed.get("forked_from_thread_id").is_none());
-    let turn_id = parsed["turn_id"].as_str().expect("memory turn ID");
-    uuid::Uuid::parse_str(turn_id).expect("memory turn ID is a UUID");
-    assert_eq!(parsed[ROOT_TURN_ID_KEY], parsed["turn_id"]);
-    let client_metadata = metadata.client_metadata(/*include_internal*/ true);
-    assert_eq!(
-        client_metadata.get("turn_id").map(String::as_str),
-        Some(turn_id)
-    );
-    assert_eq!(
-        client_metadata.get(ROOT_TURN_ID_KEY).map(String::as_str),
-        Some(turn_id)
-    );
-    assert!(parsed.get(WINDOW_ID_KEY).is_none());
-
-    let expected_repo_path = repo_path.to_string_lossy().into_owned();
-    let actual_repo_path = parsed
-        .get("workspaces")
-        .and_then(Value::as_object)
-        .and_then(|workspaces| workspaces.keys().next())
-        .expect("workspace path");
-    assert_eq!(actual_repo_path, &expected_repo_path);
-    let workspace = parsed
-        .get("workspaces")
-        .and_then(Value::as_object)
-        .and_then(|workspaces| workspaces.values().next())
-        .cloned()
-        .expect("workspace");
-    assert_eq!(
-        workspace.get("has_changes").and_then(Value::as_bool),
-        Some(false)
-    );
-}
-
-#[tokio::test]
-async fn detached_memory_responses_metadata_omits_empty_workspace_metadata() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-
-    let thread_manager = crate::ThreadManager::with_models_provider_for_tests(
-        codex_login::CodexAuth::from_api_key("test"),
-        crate::config::test_config().await.model_provider,
-    );
-
-    let header = detached_memory_responses_metadata(
-        &thread_manager,
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        &SessionSource::Unknown,
-        &cwd,
-        &PermissionProfile::read_only(),
-        /*sandbox*/ None,
-    )
-    .await
-    .turn_metadata_json()
-    .expect("detached memory should emit its request kind");
-    let parsed: Value = serde_json::from_str(&header).expect("valid json");
-    let turn_id = parsed["turn_id"].as_str().expect("memory turn ID");
-    uuid::Uuid::parse_str(turn_id).expect("memory turn ID is a UUID");
-
-    assert_eq!(
-        parsed,
-        serde_json::json!({
-            "turn_id": turn_id,
-            "root_turn_id": turn_id,
-            "request_kind": "memory",
-            "sandbox_mode": "read-only",
-            "thread_source": "memory_consolidation",
-            "turn_trigger": "memory_consolidation",
-        })
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn memory_workspaces_times_out_pending_git_discovery() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-
-    let workspaces = tokio::time::timeout(
-        Duration::from_secs(2),
-        memory_workspaces(&cwd, std::future::pending()),
-    )
-    .await
-    .expect("memory metadata should stop waiting for Git discovery");
-
-    assert!(workspaces.is_empty());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn memory_workspaces_keep_observed_refs_when_status_exceeds_the_deadline() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let head = get_head_commit_hash(&repo).await.expect("read HEAD");
-    let url = "https://example.invalid/repo.git";
-    assert!(
-        Command::new("git")
-            .args(["remote", "add", "origin", url])
-            .current_dir(&repo)
-            .status()
-            .await
-            .expect("add remote")
-            .success()
-    );
-
-    // Only status reads the index; block it without delaying HEAD or remote discovery.
-    let index = repo.join(".git/index");
-    std::fs::remove_file(&index).expect("remove index");
-    assert!(
-        Command::new("mkfifo")
-            .arg(index.as_path())
-            .status()
-            .await
-            .expect("create index FIFO")
-            .success()
-    );
-
-    let started = tokio::time::Instant::now();
-    let workspaces = memory_workspaces(
-        &repo,
-        std::future::ready(Some(repo.as_path().to_path_buf())),
-    )
-    .await;
-    assert!(started.elapsed() >= MEMORY_GIT_METADATA_TIMEOUT);
-    assert_eq!(
-        serde_json::to_value(workspaces).expect("serialize workspaces"),
-        serde_json::json!({
-            (repo.to_string_lossy().into_owned()): {
-                "associated_remote_urls": {"origin": url},
-                "latest_git_commit_hash": head.0,
-            }
-        }),
-    );
-}
-
 #[test_case::test_case(true, false; "pending remotes")]
 #[test_case::test_case(false, true; "pending HEAD")]
 #[tokio::test(start_paused = true)]
@@ -325,9 +156,9 @@ async fn git_collection_keeps_independently_observed_refs_until_the_deadline(
         async { status_probe.await.ok() },
         |workspace| latest = Some(workspace),
     );
-    let _ = tokio::time::timeout(MEMORY_GIT_METADATA_TIMEOUT, collect).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), collect).await;
 
-    assert_eq!(start.elapsed(), MEMORY_GIT_METADATA_TIMEOUT);
+    assert_eq!(start.elapsed(), Duration::from_secs(1));
     assert!(send_status.is_closed());
     let workspace = latest.expect("workspace before deadline");
     assert_eq!(
@@ -1214,7 +1045,6 @@ async fn only_turn_requests_refresh_their_initial_git_snapshot() {
     let kinds = [
         CodexResponsesRequestKind::Turn,
         CodexResponsesRequestKind::Prewarm,
-        CodexResponsesRequestKind::Memory,
     ];
     let snapshots =
         kinds.map(|kind| state.to_responses_metadata("install".into(), "window".into(), kind));
@@ -1237,11 +1067,10 @@ async fn only_turn_requests_refresh_their_initial_git_snapshot() {
 async fn turn_git_status_waits_for_admission() {
     let (admission, request) = oneshot::channel();
     let started = AtomicBool::new(false);
-    let status =
-        collect_git_status_after_admission(GitCollectionAdmission::Pending(request), async {
-            started.store(true, Ordering::SeqCst);
-            None
-        });
+    let status = collect_git_status_after_admission(request, async {
+        started.store(true, Ordering::SeqCst);
+        None
+    });
     tokio::pin!(status);
     assert!(futures::poll!(status.as_mut()).is_pending());
     assert!(!started.load(Ordering::SeqCst));
@@ -1382,7 +1211,7 @@ async fn git_enrichment_requires_confirmed_head_for_unborn_status(head_ready: bo
         })),
         |workspace| published_dirty = workspace.has_changes,
     );
-    let _ = tokio::time::timeout(MEMORY_GIT_METADATA_TIMEOUT, collect).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), collect).await;
     assert_eq!(published_dirty, head_ready.then_some(true));
 }
 
@@ -1401,10 +1230,12 @@ async fn git_enrichment_keeps_dirty_status_when_an_unborn_repo_contains_a_head_f
     );
     std::fs::write(repo.join("HEAD"), "untracked").expect("write HEAD file");
     let mut workspaces = BTreeMap::new();
+    let (admission, request) = oneshot::channel();
+    let _ = admission.send(());
     collect_git_workspaces(
         &repo,
         std::future::ready(Some(repo.as_path().to_path_buf())),
-        GitCollectionAdmission::Immediate,
+        request,
         |observed| workspaces = observed,
     )
     .await;
