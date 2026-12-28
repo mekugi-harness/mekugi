@@ -73,6 +73,7 @@ impl DaemonExecutableIdentity {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DaemonStatusSnapshot {
     pub(crate) pid: u32,
+    pub(crate) revision: String,
     pub(crate) managed_daemon: bool,
     pub(crate) draining: bool,
     pub(crate) connections: usize,
@@ -153,6 +154,7 @@ impl DaemonRuntimeStatus {
             .unwrap_or_default();
         DaemonStatusSnapshot {
             pid: self.pid,
+            revision: codex_build_info::BuildInfo::get().build_commit().to_owned(),
             managed_daemon: self.managed_daemon,
             draining: self.draining.load(Ordering::Relaxed),
             connections: self.connections.load(Ordering::Relaxed),

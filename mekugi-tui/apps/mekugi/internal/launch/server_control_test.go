@@ -183,6 +183,7 @@ func runLifecycleServerFixture() {
 				turns.Store(0)
 			}
 			snap := daemonStatusResponse{
+				Revision:               "abc1234-dirty",
 				PID:                    os.Getpid(),
 				ManagedDaemon:          managed,
 				Draining:               draining.Load(),
@@ -537,6 +538,9 @@ func TestRunningDaemonWithMissingInstallation(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := RunServer(ctx, []string{"status", "--socket", h.socket}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "missing on disk") {
 		t.Fatalf("status: exit=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "revision: abc1234-dirty\n") {
+		t.Fatalf("status lost running revision with binary removed: %s", out.String())
 	}
 	if code := RunServer(ctx, []string{"restart", "--if-idle", "--socket", h.socket}, &out, &errOut); code != 0 || !strings.Contains(errOut.String(), "missing on disk") {
 		t.Fatalf("conditional restart: exit=%d stderr=%q", code, errOut.String())

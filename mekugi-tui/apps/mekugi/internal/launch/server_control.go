@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	json "encoding/json/v2"
 	"errors"
@@ -39,6 +40,7 @@ const (
 
 // daemonStatusResponse mirrors Rust's DaemonStatusSnapshot from GET /daemon/status.
 type daemonStatusResponse struct {
+	Revision               string                    `json:"revision,omitzero"`
 	PID                    int                       `json:"pid"`
 	ManagedDaemon          bool                      `json:"managedDaemon"`
 	Draining               bool                      `json:"draining"`
@@ -715,6 +717,7 @@ func runServerStatus(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		fmt.Fprintf(stdout, "status: %s\npid: %d\nmode: %s\nsocket: %s\nconnections: %d\nrunningTurns: %d\nactiveAdmissions: %d\n",
 			health, status.PID, mode, socket, status.Connections, status.RunningTurns, status.ActiveAdmissions)
+		fmt.Fprintf(stdout, "revision: %s\n", cmp.Or(status.Revision, "unknown"))
 		if status.ServerExecutable != nil {
 			fmt.Fprintf(stdout, "binary: %s\n", status.ServerExecutable.Path)
 		}

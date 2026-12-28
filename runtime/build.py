@@ -549,6 +549,17 @@ def main():
     staged_configs = tuple(release_configs)
     if profile == "release" and "CARGO_PROFILE_RELEASE_LTO" in env:
         staged_configs += ("CARGO_PROFILE_RELEASE_LTO=" + env["CARGO_PROFILE_RELEASE_LTO"],)
+    if args.action in {"build", "package"} or (args.action == "test" and not cargo_args):
+        try:
+            revision = subprocess.check_output(
+                ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"], cwd=CODEX
+            ).decode().strip()
+        except (OSError, subprocess.CalledProcessError):
+            if args.action == "package":
+                raise
+            revision = "dev"
+        env["STABLE_GIT_COMMIT"] = revision
+        staged_configs += ("STABLE_GIT_COMMIT=" + revision,)
     if args.reuse_staged:
         required = [*(binary for _, binary in binaries), "mekugi-models.json"]
         missing = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
@@ -565,7 +576,7 @@ def main():
             raise RuntimeError(
                 f"cannot reuse staged native runtime in {output}: staged identity does not match current checkout/profile"
             )
-        package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
+        package_archive(args.archive.resolve(), output, binaries, spec.is_linux, revision)
         return
     metadata_raw = subprocess.check_output(
         ["cargo", "metadata", "-q", "--locked", "--no-deps", "--format-version", "1"],
@@ -898,14 +909,12 @@ def main():
         print(output)
         return
 
-    package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
+    package_archive(args.archive.resolve(), output, binaries, spec.is_linux, revision)
 
 
-def package_archive(archive: Path, output: Path, binaries, is_linux: bool):
+def package_archive(archive: Path, output: Path, binaries, is_linux: bool, revision: str):
     archive.parent.mkdir(parents=True, exist_ok=True)
-    revision = subprocess.check_output(
-        ["git", "describe", "--always", "--dirty", "--abbrev=40"], cwd=CODEX
-    ).strip() + b"\n"
+    revision_bytes = (revision + "\n").encode()
     with tarfile.open(archive, "w:gz") as bundle:
         for _, binary in binaries:
             bundle.add(output / binary, arcname=binary)
@@ -914,9 +923,9 @@ def package_archive(archive: Path, output: Path, binaries, is_linux: bool):
             bundle.add(CODEX / name, arcname=name)
         bundle.add(RUST / "app-server-protocol/schema", arcname="protocol")
         source = tarfile.TarInfo("SOURCE_REVISION")
-        source.size = len(revision)
+        source.size = len(revision_bytes)
         source.mode = 0o644
-        bundle.addfile(source, io.BytesIO(revision))
+        bundle.addfile(source, io.BytesIO(revision_bytes))
     print(archive)
 
 

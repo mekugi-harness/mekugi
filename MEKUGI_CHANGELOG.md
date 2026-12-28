@@ -637,8 +637,8 @@ git diff rust-v0.173.0 HEAD
 - The private Unix control socket serves a restricted remote-human WebSocket
   endpoint (`/api/control`, negotiating `mekugi.control.v9`), authenticated HTTP
   endpoints for version, content, files, and images, and a local-only
-  `GET /daemon/status` endpoint reporting daemon PID, managed-daemon/drain
-  state, live connection/turn counts, and startup executable identities for
+  `GET /daemon/status` endpoint reporting daemon PID, build revision,
+  managed-daemon/drain state, live counts and startup executable identities for
   `mekugi-app-server` and `codex-code-mode-host`. Local clients can request
   `POST /daemon/drain-if-idle/{pid}` to drain an idle managed daemon without
   interrupting connected clients or active turns. Managed daemons recover

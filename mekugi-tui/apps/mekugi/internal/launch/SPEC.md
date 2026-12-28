@@ -61,7 +61,8 @@ The shared-daemon client does not add these interactive flags:
 - Launches resolve `mekugi-app-server` and bundled `mekugi-models.json` from `PATH` then beside
   `mekugi` (no fallback to stock `codex`). Managed daemons start with `--managed-daemon`, record
   socket-scoped PID/process/binary identity in `<socket>.pid`, and expose local-only
-  `GET /daemon/status` on the private Unix control socket. `mekugi server {status,stop,restart}`
+  `GET /daemon/status` on the private Unix control socket. Status shows the
+  native revision from that process. `mekugi server {status,stop,restart}`
   manages the daemon under the startup lock; interactive startup auto-restarts stale idle managed
   daemons and surfaces a notice when busy or externally managed. Native runtime enforces
   JavaScript-only execution and disables `features.sleep_tool` and Codex goals.

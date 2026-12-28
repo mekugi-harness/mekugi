@@ -1425,6 +1425,7 @@ dependencies = [
  "codex-app-server-transport",
  "codex-arg0",
  "codex-backend-client",
+ "codex-build-info",
  "codex-change-history",
  "codex-code-mode",
  "codex-config",

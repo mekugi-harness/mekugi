@@ -303,7 +303,7 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual((output / name).stat().st_mode & 0o777, 0o555)
 
 
-    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, repeat_lto=None, release_codegen_units=None, nextest=False, package="runner-test"):
+    def run_action(self, *arguments, stack=None, target_config="shared-target", target_env=None, release_lto=None, repeat_lto=None, repeat_revision=None, release_codegen_units=None, nextest=False, package="runner-test"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rust = root / "codex-rs"
@@ -349,11 +349,15 @@ class NativeRunnerTests(unittest.TestCase):
                 argv.extend(["--archive", str(root / "native.tar.gz")])
             check_output = build.subprocess.check_output
 
+            revision = b"test-revision"
+
             def compiler_or_metadata(command, **kwargs):
                 if command[0] == "rustc":
                     return "host: x86_64-unknown-linux-gnu\n"
+                if command[:2] == ["git", "describe"]:
+                    return revision
                 if command[0] == "git":
-                    return b"test-revision"
+                    return b""
                 return check_output(command, **kwargs)
 
             with (
@@ -371,6 +375,9 @@ class NativeRunnerTests(unittest.TestCase):
                 patch.object(build.tarfile, "open"),
             ):
                 build.main()
+                if repeat_revision is not None:
+                    revision = repeat_revision
+                    build.main()
                 if repeat_lto is not None:
                     os.environ["CARGO_PROFILE_RELEASE_LTO"] = repeat_lto
                     build.main()
@@ -614,6 +621,13 @@ class NativeRunnerTests(unittest.TestCase):
                 else:
                     self.assertNotIn("profile.release.codegen-units=16", extra_configs)
                 self.assertEqual(copies, 3)
+
+    def test_staged_build_relinks_when_only_git_revision_changes(self):
+        calls, _, _ = self.run_action("build", repeat_revision=b"another-revision")
+        self.assertEqual(
+            [call.args[1]["STABLE_GIT_COMMIT"] for call in calls],
+            ["test-revision", "another-revision"],
+        )
 
     def test_staged_build_reuse_tracks_lto_override(self):
         for second_lto, expected_builds in [("off", 1), ("false", 2), ("thin", 2)]:

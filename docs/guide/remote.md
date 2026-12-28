@@ -12,6 +12,11 @@ mekugi server status
 mekugi server restart
 ```
 
+The `revision` line identifies the running native server, not the CLI or
+the binary currently on disk. A `-dirty` suffix indicates tracked changes
+at build time. Unstamped builds report `dev`; older servers that omit the
+field show `unknown`.
+
 Restart waits for active turns to finish before starting the replacement.
 Draining rejects new turns and disconnects clients when it finishes.
 Restart also starts the daemon if it was stopped. Use `mekugi server stop` to
