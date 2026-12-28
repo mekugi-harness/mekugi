@@ -152,8 +152,32 @@ func (e *uiEval) apply(op string, args []any) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	if op == "!" {
-		return !uiTruthy(a), len(args) == 1
+	if len(args) == 1 {
+		if op == "!" {
+			return !uiTruthy(a), true
+		}
+		x, ok := a.(float64)
+		if !ok {
+			return nil, false
+		}
+		var result float64
+		switch op {
+		case "abs":
+			result = math.Abs(x)
+		case "round":
+			result = math.Floor(x + 0.5)
+		case "floor":
+			result = math.Floor(x)
+		case "ceil":
+			result = math.Ceil(x)
+		case "trunc":
+			result = math.Trunc(x)
+		case "sqrt":
+			result = math.Sqrt(x)
+		default:
+			return nil, false
+		}
+		return result, !math.IsNaN(result) && !math.IsInf(result, 0)
 	}
 	if len(args) == 3 {
 		switch op {
@@ -267,6 +291,8 @@ func (e *uiEval) apply(op string, args []any) (any, bool) {
 		result = x / y
 	case "%":
 		result = math.Mod(x, y)
+	case "**":
+		result = math.Pow(x, y)
 	case "<":
 		return x < y, true
 	case ">":

@@ -648,3 +648,26 @@ const rows = [{ id: "a", name: "Alpha" }, { id: "b", name: "Beta" }];
     assert_eq!(children[5]["props"]["alt"], "");
     assert_eq!(children[6]["kind"], "Repeat");
 }
+
+#[test]
+fn power_math_helpers_unary_minus_and_reactive_table_rows_compile() {
+    let src = r#"
+const [rate, setRate] = useState(6.5);
+const [years, setYears] = useState(10);
+const growth = (1 + rate / 100) ** years;
+const neg = -years;
+const rounded = Math.round(Math.abs(1000 * growth + neg));
+const bounded = Math.min(Math.max(Math.floor(growth), 1), Math.ceil(Math.pow(2, 3)), Math.trunc(Math.sqrt(81)));
+<Slider label="Rate" min={0} max={12} step={0.5} value={rate} onChange={setRate}/>
+<Metric label="Projected" value={rounded}/>
+<Text>{bounded}</Text>
+<Table columns={["Metric", "Value"]} rows={[["Growth", rounded], ["Years", years]]}/>
+"#;
+    let compiled = compile_ui(src).expect("math and reactive table rows should compile");
+    let doc: serde_json::Value = serde_json::from_str(&compiled).unwrap();
+    let table = &doc["nodes"][3];
+    assert_eq!(table["kind"], "Table");
+    assert_eq!(table["props"]["columns"], json!(["Metric", "Value"]));
+    assert_eq!(table["props"]["data"][0]["Metric"], "Growth");
+    assert_eq!(table["props"]["data"][0]["Value"]["ref"], "rounded");
+}

@@ -58,6 +58,71 @@ fn slot(parent: &str, child: &str) -> Result<Option<&'static str>, String> {
     }))
 }
 
+fn is_expr_object(v: &Value) -> bool {
+    v.as_object()
+        .is_some_and(|o| o.contains_key("ref") || o.contains_key("op"))
+}
+
+// Lower <Table columns={[...]} rows={[[...]]}/> to reactive <Table data={...} columns={...}/>
+// when rows contain reactive expressions or no title is given (unless rich figure cells are used).
+fn lower_table_rows(element: &mut Element<'_>, compiler: &mut Compiler<'_>) -> Result<(), String> {
+    if element.props.contains_key("data")
+        || !element.props.contains_key("columns")
+        || !element.props.contains_key("rows")
+        || !element
+            .props
+            .keys()
+            .all(|k| matches!(k.as_str(), "title" | "columns" | "rows"))
+    {
+        return Ok(());
+    }
+    let needs_reactive = dynamic(&element.props["rows"]) || !element.props.contains_key("title");
+    if !needs_reactive {
+        return Ok(());
+    }
+    let mut cols_val = element.props["columns"].clone();
+    compiler.program.expand(&mut cols_val)?;
+    let Some(cols_arr) = cols_val.as_array() else {
+        return Ok(());
+    };
+    let mut cols = Vec::with_capacity(cols_arr.len());
+    for c in cols_arr {
+        let Some(s) = c.as_str().filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        if cols.iter().any(|existing: &String| existing == s) {
+            return Ok(());
+        }
+        cols.push(s.to_owned());
+    }
+    if cols.is_empty() {
+        return Ok(());
+    }
+    let mut rows_val = element.props["rows"].clone();
+    compiler.program.expand(&mut rows_val)?;
+    let Some(rows_arr) = rows_val.as_array() else {
+        return Ok(());
+    };
+    let mut records = Vec::with_capacity(rows_arr.len());
+    for row in rows_arr {
+        let Some(cells) = row.as_array().filter(|r| r.len() == cols.len()) else {
+            return Ok(());
+        };
+        let mut obj = Map::with_capacity(cols.len());
+        for (col, cell) in cols.iter().zip(cells.iter()) {
+            if cell.is_object() && !is_expr_object(cell) {
+                return Ok(());
+            }
+            obj.insert(col.clone(), cell.clone());
+        }
+        records.push(Value::Object(obj));
+    }
+    element.props.remove("rows");
+    element.props.insert("columns".into(), cols_val);
+    element.props.insert("data".into(), Value::Array(records));
+    Ok(())
+}
+
 impl Element<'_> {
     // The record shortcuts use the client's existing reactive projection.
     // Rich charts, matrices and item lists use their full family contracts.
@@ -99,11 +164,14 @@ impl Element<'_> {
 impl View {
     pub(super) fn component(
         &mut self,
-        element: Element<'_>,
+        mut element: Element<'_>,
         open: bool,
         compiler: &mut Compiler<'_>,
     ) -> Result<bool, String> {
         let parent = self.parts.last().map_or("", |p| &p.kind);
+        if parent.is_empty() && element.kind == "Table" {
+            lower_table_rows(&mut element, compiler)?;
+        }
         if slot(parent, element.kind)?.is_none() && !element.aggregate()? {
             let ready = !open || element.standalone();
             self.write(element, open)?;

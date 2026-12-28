@@ -55,6 +55,8 @@ function binary(op: string, a: unknown, b: unknown) {
       return number(x / y);
     case "%":
       return number(x % y);
+    case "**":
+      return number(x ** y);
     case ">":
       return x > y;
     case "<":
@@ -119,7 +121,15 @@ export function evaluator(state: Record<string, unknown>, bindings: unknown[]) {
     const { op, args } = expr;
     check(typeof op === "string" && Array.isArray(args) && Object.keys(expr).length === 2);
     const many = op === "filter" || op === "map";
-    check(args.length === (op === "!" ? 1 : many || op === "?:" ? 3 : 2));
+    const unary =
+      op === "!" ||
+      op === "abs" ||
+      op === "round" ||
+      op === "floor" ||
+      op === "ceil" ||
+      op === "trunc" ||
+      op === "sqrt";
+    check(args.length === (unary ? 1 : many || op === "?:" ? 3 : 2));
     const a = arg(args[0]);
     if (many) {
       const [, name, body] = args;
@@ -143,6 +153,22 @@ export function evaluator(state: Record<string, unknown>, bindings: unknown[]) {
       return filtered;
     }
     if (op === "!") return !a;
+    if (unary) {
+      const x = number(a);
+      const result =
+        op === "abs"
+          ? Math.abs(x)
+          : op === "round"
+            ? Math.round(x)
+            : op === "floor"
+              ? Math.floor(x)
+              : op === "ceil"
+                ? Math.ceil(x)
+                : op === "trunc"
+                  ? Math.trunc(x)
+                  : Math.sqrt(x);
+      return number(result);
+    }
     if (op === "?:") return arg(a ? args[1] : args[2]);
     if (op === "&&") return a && arg(args[1]);
     if (op === "||") return a || arg(args[1]);

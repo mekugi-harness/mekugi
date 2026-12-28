@@ -355,3 +355,42 @@ test("checklist, sources, resolved refs and host action buttons parse cleanly", 
     line: 12,
   });
 });
+
+test("evaluates exponentiation and unary Math helpers", () => {
+  const parsed = parseFigure(
+    JSON.stringify({
+      version: 1,
+      type: "ui",
+      state: { x: 2, y: 3 },
+      bindings: [
+        ["p", op("**", ref("x"), ref("y"))],
+        ["r", op("round", op("abs", -4.5))],
+        ["f", op("floor", 2.9)],
+        ["c", op("ceil", 2.1)],
+        ["t", op("trunc", -2.9)],
+        ["s", op("sqrt", 9)],
+      ],
+      nodes: [
+        {
+          kind: "Text",
+          children: [
+            show(ref("p")),
+            show("/"),
+            show(ref("r")),
+            show("/"),
+            show(ref("f")),
+            show("/"),
+            show(ref("c")),
+            show("/"),
+            show(ref("t")),
+            show("/"),
+            show(ref("s")),
+          ],
+        },
+      ],
+    }),
+  );
+  const model = parsed?.initial ? parsed : parsed?.model;
+  assert.ok(model);
+  assert.equal(model.initial.nodes[0].text, "8/5/2/3/-2/3");
+});

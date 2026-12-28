@@ -207,6 +207,7 @@ impl<'a> Compiler<'a> {
                         | "*"
                         | "/"
                         | "%"
+                        | "**"
                         | ">="
                         | "<="
                         | ">"
@@ -227,6 +228,8 @@ impl<'a> Compiler<'a> {
                 match self.text(field(node, "operator")?) {
                     "!" => Ok(op("!", vec![self.expr(arg, next, scope)?])),
                     "-" if arg.kind() == "number" => number(&format!("-{}", self.text(arg))),
+                    "-" => Ok(op("-", vec![json!(0), self.expr(arg, next, scope)?])),
+                    "+" => self.expr(arg, next, scope),
                     _ => Err("Unsupported unary operator".into()),
                 }
             }
@@ -236,8 +239,69 @@ impl<'a> Compiler<'a> {
                 let no = self.expr(field(node, "alternative")?, next, scope)?;
                 Ok(op("?:", vec![condition, yes, no]))
             }
-            "call_expression" if matches!(scope, Scope::Root) => self.collection(node, next),
+            "call_expression" => {
+                if let Some(result) = self.math_call(node, next, scope)? {
+                    return Ok(result);
+                }
+                if matches!(scope, Scope::Root) {
+                    return self.collection(node, next);
+                }
+                Err("Unsupported UI call expression".into())
+            }
             _ => Err(format!("Unsupported UI expression: {}", node.kind())),
+        }
+    }
+
+    fn math_call(
+        &mut self,
+        call: Node<'_>,
+        depth: usize,
+        scope: Scope<'_>,
+    ) -> Result<Option<Value>, String> {
+        let method = field(call, "function")?;
+        if method.kind() != "member_expression"
+            || method.child_by_field_name("optional_chain").is_some()
+        {
+            return Ok(None);
+        }
+        let receiver = field(method, "object")?;
+        if receiver.kind() != "identifier" || self.text(receiver) != "Math" {
+            return Ok(None);
+        }
+        let name = self.text(field(method, "property")?);
+        let args_node = field(call, "arguments")?;
+        let mut args = Vec::new();
+        for child in args_node.named_children(&mut args_node.walk()) {
+            if child.kind() == "spread_element" {
+                return Err("Spread arguments are not supported in Math calls".into());
+            }
+            args.push(self.expr(child, depth, scope)?);
+        }
+        match name {
+            "abs" | "round" | "floor" | "ceil" | "trunc" | "sqrt" => {
+                if args.len() != 1 {
+                    return Err(format!("Math.{name} expects 1 argument"));
+                }
+                Ok(Some(op(name, args)))
+            }
+            "pow" => {
+                if args.len() != 2 {
+                    return Err("Math.pow expects 2 arguments".into());
+                }
+                Ok(Some(op("**", args)))
+            }
+            "min" | "max" => {
+                if args.len() < 2 {
+                    return Err(format!("Math.{name} expects at least 2 arguments"));
+                }
+                let mut iter = args.into_iter();
+                let mut acc = iter.next().unwrap();
+                for arg in iter {
+                    acc = op(name, vec![acc, arg]);
+                }
+                Ok(Some(acc))
+            }
+            _ => Err(format!("Unsupported Math helper: Math.{name}")),
         }
     }
 

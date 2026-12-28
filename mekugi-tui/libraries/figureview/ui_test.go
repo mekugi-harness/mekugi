@@ -430,3 +430,25 @@ func TestUIChecklistSourcesResolvedRefsAndHostActions(t *testing.T) {
 		t.Fatal("expected TakeAction to clear pending action")
 	}
 }
+
+func TestUIEvalPowerAndMathHelpers(t *testing.T) {
+	ev := uiEval{vars: map[string]any{"x": float64(2), "y": float64(3)}, work: 256, space: 4096}
+	cases := []struct {
+		expr any
+		want float64
+	}{
+		{map[string]any{"op": "**", "args": []any{map[string]any{"ref": "x"}, map[string]any{"ref": "y"}}}, 8},
+		{map[string]any{"op": "abs", "args": []any{float64(-4.5)}}, 4.5},
+		{map[string]any{"op": "round", "args": []any{float64(2.5)}}, 3},
+		{map[string]any{"op": "floor", "args": []any{float64(2.9)}}, 2},
+		{map[string]any{"op": "ceil", "args": []any{float64(2.1)}}, 3},
+		{map[string]any{"op": "trunc", "args": []any{float64(-2.9)}}, -2},
+		{map[string]any{"op": "sqrt", "args": []any{float64(9)}}, 3},
+	}
+	for _, tc := range cases {
+		got, ok := ev.resolve(tc.expr)
+		if !ok || got != tc.want {
+			t.Fatalf("resolve(%v) = (%v, %v), want (%v, true)", tc.expr, got, ok, tc.want)
+		}
+	}
+}
