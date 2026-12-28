@@ -137,7 +137,7 @@ impl ToolExecutor<ToolInvocation> for ScheduleWakeup {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: NAME.to_string(),
-            description: "Schedule one user-requested follow-up with after or at. Wakes this thread when idle, even after restart.".to_string(),
+            description: r#"For a user-requested future check, schedule one wake-up instead of sleeping or polling. Use after: "5m" or at: an RFC 3339 timestamp with offset. Resumes this thread when idle, even after restart."#.to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(BTreeMap::from([

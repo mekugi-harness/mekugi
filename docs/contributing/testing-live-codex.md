@@ -44,6 +44,18 @@ just test ./mekugi-tui/apps/mekugi/internal/launch \
   -run '^TestRewindCacheEligibilityLiveOpenAI$' -tags=codex_e2e,e2e -count=1 -v
 ```
 
+The scheduled GC check uses a temporary managed daemon. The model
+receives a baseline and a future GC time, then chooses how to follow up.
+The test verifies a native wake-up receipt without waiting for the GC.
+Put the checkout's staged runtime first on `PATH`:
+
+```sh
+just build-native --profile dev-small
+PATH="$PWD/bin/native:$PATH" just test \
+  ./mekugi-tui/apps/mekugi/internal/launch -tags=codex_e2e,e2e \
+  -run '^TestScheduledGCWakeupLiveOpenAI$' -count=1 -v
+```
+
 Compile these fixtures without making live requests:
 
 ```sh
