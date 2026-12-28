@@ -88,6 +88,7 @@ export type InitialInput = {
     | "reasoningEffort"
     | "serviceTier"
     | "activePermissionProfile"
+    | "approvalPolicy"
     | "remoteWriteGuard"
   >;
   text: string;

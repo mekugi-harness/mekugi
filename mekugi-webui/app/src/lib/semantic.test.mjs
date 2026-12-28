@@ -2190,6 +2190,31 @@ test("a project switch updates only the matching live thread", async () => {
   await stream.close();
 });
 
+test("approvalPolicy syncs from thread/resume, thread/settings/updated, and updateSettings", async () => {
+  const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread, approvalPolicy: "on-request" }),
+    "thread/subtree/list": () => ({ data: [] }),
+    "thread/settings/update": () => ({}),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  assert.equal(stream.session.approvalPolicy, "on-request");
+  machine.emitNotification({
+    method: "thread/settings/updated",
+    params: { threadId: thread.id, threadSettings: { approvalPolicy: "never" } },
+  });
+  assert.equal(stream.session.approvalPolicy, "never");
+  const control = new ThreadControl();
+  control.connect(thread.id, machine, thread.id);
+  assert.equal(await control.updateSettings({ approvalPolicy: "untrusted" }), undefined);
+  const updateReq = machine.requests.find((r) => r.method === "thread/settings/update");
+  assert.deepEqual(updateReq?.params, { threadId: thread.id, approvalPolicy: "untrusted" });
+  control.release();
+  await stream.close();
+});
+
 test("a retry notice belongs to the active turn and clears on model progress", async () => {
   const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
   const machine = fakeMachine({

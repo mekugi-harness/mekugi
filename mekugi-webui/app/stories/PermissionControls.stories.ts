@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import PermissionControls from "../src/lib/PermissionControls.svelte";
 
 const meta = {
@@ -14,6 +14,7 @@ const meta = {
       { id: ":danger-full-access", label: "Full access", description: null, allowed: true },
       { id: "audit", label: "audit", description: "Team profile", allowed: false },
     ],
+    approvalPolicy: "on-request",
     guard: true,
     onchange: fn(),
   },
@@ -34,8 +35,16 @@ export const GuardOn: Story = {
     );
     await userEvent.click(page.getByRole("option", { name: "Read only" }));
     await expect(args.onchange).toHaveBeenCalledWith({ permissions: ":read-only" });
+    await waitFor(() => expect(page.queryByRole("listbox")).toBeNull());
+    await userEvent.click(page.getByRole("combobox", { name: "Approval" }));
+    await userEvent.click(await page.findByRole("option", { name: /Never/ }));
+    await expect(args.onchange).toHaveBeenCalledWith({ approvalPolicy: "never" });
   },
 };
-export const GuardOff: Story = { args: { guard: false, profile: ":danger-full-access" } };
-export const Unavailable: Story = { args: { guard: null, profile: ":read-only" } };
+export const GuardOff: Story = {
+  args: { guard: false, profile: ":danger-full-access", approvalPolicy: "never" },
+};
+export const Unavailable: Story = {
+  args: { guard: null, profile: ":read-only", approvalPolicy: "untrusted" },
+};
 export const Compact: Story = { args: { compact: true } };

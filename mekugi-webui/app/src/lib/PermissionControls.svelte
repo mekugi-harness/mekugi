@@ -3,9 +3,28 @@
   import Picker from "./ui/Picker.svelte";
   import Switch from "./ui/Switch.svelte";
 
+  const APPROVAL_MODES = [
+    {
+      value: "untrusted",
+      label: "Untrusted",
+      detail: "Ask before untrusted commands and tools",
+    },
+    {
+      value: "on-request",
+      label: "On request",
+      detail: "Ask when a command or tool needs approval",
+    },
+    {
+      value: "never",
+      label: "Never",
+      detail: "Auto-approve without asking",
+    },
+  ] as const;
+
   let {
     profiles,
     profile,
+    approvalPolicy,
     guard,
     compact = false,
     disabled = false,
@@ -13,10 +32,16 @@
   }: {
     profiles: PermissionProfileListResponse["data"];
     profile: string;
+    approvalPolicy?: string | null;
     guard?: boolean | null;
     compact?: boolean;
     disabled?: boolean;
-    onchange: (patch: Pick<ThreadSettingsUpdateParams, "permissions" | "remoteWriteGuard">) => void;
+    onchange: (
+      patch: Pick<
+        ThreadSettingsUpdateParams,
+        "permissions" | "approvalPolicy" | "remoteWriteGuard"
+      >,
+    ) => void;
   } = $props();
 </script>
 
@@ -40,6 +65,20 @@
       ]}
       {disabled}
       onchange={(permissions) => onchange({ permissions })}
+    />
+  {/if}
+  {#if approvalPolicy != null}
+    <Picker
+      label="Approval"
+      class="max-w-36"
+      confirmed
+      value={approvalPolicy}
+      text={APPROVAL_MODES.find((m) => m.value === approvalPolicy)?.label ??
+        (approvalPolicy || "Approval")}
+      groups={[{ choices: [...APPROVAL_MODES] }]}
+      {disabled}
+      onchange={(mode) =>
+        onchange({ approvalPolicy: mode as "untrusted" | "on-request" | "never" })}
     />
   {/if}
   {#if guard != null}

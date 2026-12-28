@@ -14,6 +14,12 @@ import {
   type InitialInput,
 } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
+
+function approvalPolicyValue(policy: AskForApproval | null | undefined): string | null {
+  if (typeof policy === "string") return policy;
+  if (policy && typeof policy === "object") return "granular";
+  return null;
+}
 import { errorText, TransportError, type Connection } from "./transport";
 import {
   questionOptions,
@@ -29,6 +35,7 @@ import type {
   Agent,
   AgentIdentity,
   AgentState,
+  AskForApproval,
   BackgroundTerminal,
   BackgroundTerminalsPage,
   ContentReference,
@@ -2144,6 +2151,7 @@ export class Stream {
         effort: started.reasoningEffort ?? undefined,
         serviceTier: started.serviceTier ?? undefined,
         permissionProfile: started.activePermissionProfile?.id ?? null,
+        approvalPolicy: approvalPolicyValue(started.approvalPolicy),
         remoteWriteGuard: started.remoteWriteGuard ?? null,
       });
     } else if (machine.connection === "open") {
@@ -2273,6 +2281,7 @@ export class Stream {
       let effort: string | undefined;
       let serviceTier: string | undefined;
       let permissionProfile: string | null | undefined;
+      let approvalPolicy: string | null | undefined;
       let remoteWriteGuard: boolean | null | undefined;
       let turnsBackwardsCursor: string | undefined;
       let initialPage: TurnsPage | null | undefined;
@@ -2316,6 +2325,7 @@ export class Stream {
         effort = resumed.reasoningEffort ?? thread.reasoningEffort ?? undefined;
         serviceTier = resumed.serviceTier ?? thread.serviceTier ?? undefined;
         permissionProfile = resumed.activePermissionProfile?.id ?? null;
+        approvalPolicy = approvalPolicyValue(resumed.approvalPolicy);
         remoteWriteGuard = resumed.remoteWriteGuard ?? null;
         turnsBackwardsCursor = resumed.turnsBackwardsCursor ?? undefined;
         initialPage = resumed.initialTurnsPage;
@@ -2400,6 +2410,7 @@ export class Stream {
         effort,
         serviceTier,
         permissionProfile,
+        approvalPolicy,
         remoteWriteGuard,
       });
       const hidden = Math.max(0, this.main.order.length - transcriptPageSize);
@@ -2438,7 +2449,12 @@ export class Stream {
     thread: Thread,
     settings: Pick<
       Session,
-      "model" | "effort" | "serviceTier" | "permissionProfile" | "remoteWriteGuard"
+      | "model"
+      | "effort"
+      | "serviceTier"
+      | "permissionProfile"
+      | "approvalPolicy"
+      | "remoteWriteGuard"
     >,
   ): void {
     this.#workspaces.set(thread.id, thread.cwd);
@@ -2481,6 +2497,10 @@ export class Stream {
         settings.permissionProfile === undefined
           ? this.session?.permissionProfile
           : settings.permissionProfile,
+      approvalPolicy:
+        settings.approvalPolicy === undefined
+          ? this.session?.approvalPolicy
+          : settings.approvalPolicy,
       remoteWriteGuard:
         settings.remoteWriteGuard === undefined
           ? this.session?.remoteWriteGuard
@@ -3168,6 +3188,7 @@ export class Stream {
           effort: settings.effort ?? undefined,
           serviceTier: settings.serviceTier ?? undefined,
           permissionProfile: settings.activePermissionProfile?.id ?? null,
+          approvalPolicy: approvalPolicyValue(settings.approvalPolicy),
           remoteWriteGuard: settings.remoteWriteGuard ?? null,
         };
         break;

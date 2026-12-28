@@ -5,6 +5,7 @@ import type { ReasoningEffort } from "@codex-protocol/ReasoningEffort";
 import type { RequestId } from "@codex-protocol/RequestId";
 import type { ServerRequest as NativeServerRequest } from "@codex-protocol/ServerRequest";
 import type { ActivePermissionProfile } from "@codex-protocol/v2/ActivePermissionProfile";
+import type { AskForApproval } from "@codex-protocol/v2/AskForApproval";
 import type { AdditionalPermissionProfile } from "@codex-protocol/v2/AdditionalPermissionProfile";
 import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
 import type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
@@ -66,6 +67,7 @@ export type { TurnInterruptParams } from "@codex-protocol/v2/TurnInterruptParams
 export type { TurnStartParams } from "@codex-protocol/v2/TurnStartParams";
 export type { TurnStartResponse } from "@codex-protocol/v2/TurnStartResponse";
 export type {
+  AskForApproval,
   QueuedSubmission,
   ReasoningEffort,
   RequestId,
@@ -174,6 +176,7 @@ export type ThreadSettingsUpdateParams = {
   effort?: ReasoningEffort | null;
   serviceTier?: string | null;
   permissions?: string;
+  approvalPolicy?: AskForApproval | null;
   remoteWriteGuard?: boolean;
 };
 
@@ -265,6 +268,7 @@ export type Session = {
   effort?: string;
   serviceTier?: string;
   permissionProfile?: string | null;
+  approvalPolicy?: string | null;
   remoteWriteGuard?: boolean | null;
 };
 

@@ -92,9 +92,12 @@
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
+  const currentApprovalPolicy = $derived(session?.approvalPolicy ?? null);
   const profileLabel = $derived(profiles.find((p) => p.id === currentProfile)?.label);
   const guard = $derived(session?.remoteWriteGuard);
-  const hasPermissions = $derived(profiles.length > 0 || guard != null);
+  const hasPermissions = $derived(
+    profiles.length > 0 || currentApprovalPolicy != null || guard != null,
+  );
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   $effect(() => onmodels?.(threadModels, modelsLoaded));
   const selectedModel = $derived(
@@ -159,6 +162,7 @@
   <PermissionControls
     {profiles}
     profile={currentProfile}
+    approvalPolicy={currentApprovalPolicy}
     {guard}
     {compact}
     disabled={disabled || busy}
