@@ -65,6 +65,7 @@ export interface AcpSessionSummary {
   updatedAt?: string | number;
   _meta?: {
     pinned?: boolean;
+    remoteCid?: string;
     running?: boolean;
     alert?: boolean;
     unread?: boolean;
@@ -453,6 +454,7 @@ export type AcpNotification =
     };
 
 export interface AcpRequestOptions {
+  onSent?: () => void;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -609,7 +611,7 @@ class AcpChannel {
   async request<T>(method: string, params?: unknown, options?: AcpRequestOptions): Promise<T> {
     await waitForSignal(this.ready, options?.signal);
     if (options?.signal?.aborted) throw acpCanceled();
-    return this.#dispatch<T>(method, params, options?.signal, options?.timeoutMs);
+    return this.#dispatch<T>(method, params, options?.signal, options?.timeoutMs, options?.onSent);
   }
 
   #dispatch<T>(
@@ -617,6 +619,7 @@ class AcpChannel {
     params?: unknown,
     signal?: AbortSignal,
     timeoutMs = defaultTimeoutMs(method),
+    onSent?: () => void,
   ): Promise<T> {
     if (signal?.aborted) return Promise.reject(acpCanceled());
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) {
@@ -661,7 +664,9 @@ class AcpChannel {
         this.#socket.send(encoded);
       } catch {
         this.close();
+        return;
       }
+      onSent?.();
     });
   }
 

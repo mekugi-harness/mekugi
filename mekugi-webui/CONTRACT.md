@@ -32,6 +32,14 @@ across coordinated updates while preserving those requirements.
   large content and images. Answers to server requests go back on the control connection,
   including images associated with individual question answers. Credentials never enter URLs,
   cookies, or UI-host requests.
+- **ACP sessions**: reconnect by requesting fresh snapshots for open
+  and active sessions, never by resending prompts. A dropped socket is
+  not a turn end. Combine bridge activity, runtime, and subagents with
+  Gemini’s `session/list` running flag. An idle bridge alone cannot end
+  remote work. When the provider reports completion, refresh the reply.
+  For mapped Gemini conversations the draft ID remains canonical.
+  Listings include `_meta.remoteCid` for removing stale rows. Old links
+  resolve to the same bridge session before snapshot subscription.
 - **ACP attachments**: use advertised prompt capabilities for native audio
   and embedded resources. Queue editing restores bytes from prompt blocks.
 - **Codex attachments**: non-text uploads use native `file` input with an

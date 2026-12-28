@@ -564,6 +564,24 @@ test("Gemini Devbox groups labeled multiline reads and searches live and on reop
   }
 });
 
+test("Gemini waits without arguments have a label on replay and after reconciliation", () => {
+  const tool = {
+    toolCallId: "wait-1",
+    status: "completed",
+    title: "Mekugi Devbox: wait",
+    rawInput: { ServerName: "Mekugi Devbox", ToolName: "wait", Arguments: {} },
+  };
+  const items = snapshotItemsToProjectedItems([{ kind: "tool", id: "wait-1", ...tool }]);
+  const live = applyAcpSessionUpdate(createAcpProjectionState(), {
+    sessionUpdate: "tool_call",
+    ...devboxExec(tool.toolCallId, undefined),
+  });
+  const updated = applyAcpSessionUpdate(live, { sessionUpdate: "tool_call_update", ...tool });
+  for (const state of [updated, { ...createAcpProjectionState(), items }]) {
+    assert.equal(projectAcpToEntries(state)[0].values[0].label, "Wait");
+  }
+});
+
 test("Devbox hides only the injected sandbox declaration and treats argv as data", () => {
   const preamble = [
     "const sbx = Object.freeze({",
@@ -575,7 +593,7 @@ test("Devbox hides only the injected sandbox declaration and treats argv as data
   const userCode = 'const sbx = Object.freeze({ title: "});" });\ntext(sbx.title);';
   const path = "file; echo '=== title ==='";
   const code = [
-    "// @exec: {}\n" + preamble + "\n" + script,
+    "// @exec: {}\n" + preamble + "\n// mekugi-chat:0123456789abcdef01234567\n" + script,
     userCode,
     preamble + "\nawait tools.exec_command({argv: " + JSON.stringify(["cat", path]) + "});",
   ];
@@ -588,6 +606,7 @@ test("Devbox hides only the injected sandbox declaration and treats argv as data
     })),
   );
   const [js, user, read] = projectAcpToEntries({ ...createAcpProjectionState(), items });
+  assert.equal(items[0].rawInput.Arguments.code, code[0]);
   assert.equal(items[0].codeMode.summary, script);
   assert.equal(js.values[0].code, "// @exec: {}\n" + script);
   assert.equal(user.values[0].code, userCode);
@@ -1079,7 +1098,20 @@ test("AcpConnector sends initialize with token, marks unsupported silently on 40
   assert.equal(fetchUrl, "https://box.example/api/acp/figures/fig_1234");
   assert.equal(fetchAuth, "Bearer tok-secret");
   assert.ok(fig.includes('"type":"bar"'));
-  conn.close();
+  let dispatched = false;
+  const prompt = conn.request(
+    "session/prompt",
+    {},
+    {
+      onSent: () => {
+        assert.equal(sent.at(-1).method, "session/prompt");
+        dispatched = true;
+        conn.close();
+      },
+    },
+  );
+  await assert.rejects(prompt);
+  assert.ok(dispatched);
 
   // Verify silent unsupported state when WebSocket closes before opening (HTTP 404).
   class Failing404Socket extends EventTarget {

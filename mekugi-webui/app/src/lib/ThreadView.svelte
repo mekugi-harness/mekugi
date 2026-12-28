@@ -211,17 +211,16 @@
     if (agent) {
       const fixture = acpFixture;
       const acpState = fixture ? undefined : acp.machines.get(owner.id);
-      const isOpen = acpState?.connection === "open";
       untrack(() => {
         inspectorOpener = undefined;
         selectedEntry = undefined;
         selectedLink = undefined;
         panel = undefined;
-        if (!fixture && acpState && isOpen) void acpState.attachSession(agent, main);
+        if (!fixture && acpState) void acpState.attachSession(agent, main);
       });
       return () => {
         hub.clearThreadFocus(owner.id, `acp:${agent}:${main}`);
-        if (!fixture && acpState && isOpen) untrack(() => acpState.detachSession(agent, main));
+        if (!fixture && acpState) untrack(() => acpState.detachSession(agent, main));
       };
     }
     untrack(() => {

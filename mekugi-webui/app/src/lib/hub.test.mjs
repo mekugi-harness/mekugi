@@ -1534,8 +1534,11 @@ test("a background Gemini reply stays above pins until reopened", async (t) => {
   t.mock.method(AcpConnector.prototype, "connect", () => () => {});
   const prompt = Promise.withResolvers();
   let detached = false;
-  t.mock.method(AcpConnector.prototype, "request", async (method) => {
-    if (method === "session/prompt") return prompt.promise;
+  t.mock.method(AcpConnector.prototype, "request", async (method, params, options) => {
+    if (method === "session/prompt") {
+      options.onSent();
+      return prompt.promise;
+    }
     if (method === "bridge/session/detach") detached = true;
     return { attached: true, items: [] };
   });
@@ -1738,6 +1741,115 @@ function geminiTitleFixture(t) {
   const stream = new AcpStreamAdapter(machine, "gemini", "chat");
   return { machine, state, stream, notify };
 }
+
+test("a slow agent cannot block Gemini listings or restore an older result", async (t) => {
+  const { state } = geminiTitleFixture(t);
+  state.agents.push({ id: "slow", kind: "agy", ready: true });
+  const slow = Promise.withResolvers();
+  const older = Promise.withResolvers();
+  let polls = 0;
+  t.mock.method(AcpConnector.prototype, "request", async (method, { agentId }) => {
+    assert.equal(method, "session/list");
+    if (agentId === "slow") return slow.promise;
+    if (++polls === 2) return older.promise;
+    return { sessions: [{ sessionId: "chat", _meta: { running: polls === 1 } }] };
+  });
+  const first = state.refreshSessions(true);
+  await new Promise(setImmediate);
+  assert.equal(state.rows[0]?.thread.status.running, true);
+  const second = state.refreshSessions(true);
+  const third = state.refreshSessions(true);
+  await new Promise(setImmediate);
+  assert.equal(state.rows[0].thread.status.running, false);
+  older.resolve({ sessions: [{ sessionId: "chat", _meta: { running: true } }] });
+  slow.reject(new Error("timeout"));
+  await Promise.all([first, second, third]);
+  assert.equal(state.rows[0].thread.status.running, false);
+});
+
+test("a prompt rejected before socket dispatch leaves the composer send failed", async (t) => {
+  const { state, stream } = geminiTitleFixture(t);
+  t.mock.method(AcpConnector.prototype, "request", async () => {
+    throw new TransportError("not connected", "network");
+  });
+  await assert.rejects(
+    stream.send("Check", [], [{ name: "note", text: "details" }]),
+    /not connected/,
+  );
+  const session = state.getOrCreateSession("gemini", "chat");
+  assert.equal(session.latestDelivery.state, "failed");
+  assert.equal(session.activeTurn, false);
+  assert.equal(state.rows[0].thread.status.running, false);
+});
+
+test("Gemini listing activity survives idle snapshots and runtime, then refreshes the reply", async (t) => {
+  const { state, stream, notify } = geminiTitleFixture(t);
+  let running = true;
+  let snapshots = 0;
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "session/list") return { sessions: [{ sessionId: "chat", _meta: { running } }] };
+    if (method !== "bridge/session/snapshot") throw new Error(method);
+    snapshots++;
+    return {
+      attached: true,
+      activeTurn: false,
+      working: false,
+      items: [{ kind: "assistant", id: "reply", text: running ? "Partial" : "Finished" }],
+    };
+  });
+  const runtime = (working, subagents = []) =>
+    notify({
+      method: "bridge/session/runtime",
+      params: { agentId: "gemini", sessionId: "chat", working, subagents },
+    });
+  const check = (expected) => {
+    assert.equal(state.rows[0].thread.status.running, expected);
+    assert.equal(stream.status.running, expected);
+  };
+  await state.refreshSessions(true);
+  const session = await state.attachSession("gemini", "chat");
+  runtime(false);
+  check(true);
+  running = false;
+  await state.refreshSessions(true);
+  await new Promise(setImmediate);
+  check(false);
+  assert.equal(snapshots, 2);
+  assert.equal(session.projection.items.at(-1).text, "Finished");
+  runtime(true);
+  await state.refreshSessions(true);
+  check(true);
+  runtime(false, [{ state: "working", sessionId: "child", label: "Helper" }]);
+  await state.refreshSessions(true);
+  check(true);
+  runtime(false);
+  check(false);
+});
+
+test("Gemini raw links and retained rows converge on the mapped draft", async (t) => {
+  const { state } = geminiTitleFixture(t);
+  const draft = "gemini-draft:known";
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "session/list") {
+      return { sessions: [{ sessionId: draft, _meta: { remoteCid: "c_known" } }] };
+    }
+    return { attached: true, sessionId: draft, items: [] };
+  });
+  const session = await state.attachSession("gemini", "c_known");
+  assert.equal(session.sessionId, draft);
+  assert.deepEqual(
+    state.rows.map((r) => r.sessionId),
+    [draft],
+  );
+  state.getOrCreateSession("gemini", "c_known").draftText = "unsent";
+  await state.refreshSessions(true);
+  assert.equal(session.draftText, "unsent");
+  assert.deepEqual(
+    state.rows.map((r) => r.sessionId),
+    [draft],
+  );
+  assert.equal(state.sessions.size, 1);
+});
 
 test("Gemini listing titles survive snapshots and streaming in the sidebar and breadcrumb", async (t) => {
   const { machine, state, stream, notify } = geminiTitleFixture(t);
@@ -2038,6 +2150,74 @@ test("archiving or deleting the active thread keeps the sidebar thread view open
     hub.machines = prevMachines;
     select(undefined);
   }
+});
+
+test("ACP prompt disconnect preserves live work and reattaches without resending or leaking refs", async (t) => {
+  const state = new AcpMachineState(
+    new Machine("Alpha", "https://alpha.example", "fixture", "resume"),
+  );
+  t.after(() => state.close());
+  let connect, open, notify;
+  t.mock.method(AcpConnector.prototype, "connect", (onState, onOpen) => {
+    connect = onState;
+    open = onOpen;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    notify = listener;
+    return () => {};
+  });
+  const prompt = Promise.withResolvers();
+  const calls = [];
+  const detached = Promise.withResolvers();
+  let activeTurn = false;
+  t.mock.method(AcpConnector.prototype, "request", async (method, params, options) => {
+    calls.push(method);
+    if (method === "bridge/session/detach") detached.resolve();
+    if (method === "session/prompt") {
+      options.onSent();
+      return prompt.promise;
+    }
+    if (method === "bridge/session/snapshot") return { activeTurn, attached: true, items: [] };
+    return {};
+  });
+  const reconnect = () => {
+    connect("open");
+    open({ agents: [{ id: "gemini", kind: "gemini", ready: true }] });
+  };
+  const target = { agentId: "gemini", sessionId: "chat" };
+  state.start();
+  reconnect();
+  const session = await state.attachSession("gemini", "chat");
+  await state.sendPrompt("gemini", "chat", "Check");
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Starting" } },
+    },
+  });
+  connect("lost");
+  prompt.reject(new TransportError("disconnected", "network"));
+  await new Promise(setImmediate);
+  assert.equal(session.activeTurn, true);
+  assert.equal(session.projection.items.at(-1).streaming, true);
+  assert.equal(session.error, undefined);
+  assert.equal(state.rows[0].thread.status.running, true);
+  for (const working of [true, false]) {
+    activeTurn = working;
+    reconnect();
+    await new Promise(setImmediate);
+    assert.equal(session.activeTurn, working);
+    assert.equal(state.rows[0].thread.status.running, working);
+    if (working) connect("lost");
+  }
+  state.detachSession("gemini", "chat");
+  const timeout = setTimeout(() => detached.reject(new Error("no detach")), 2000);
+  await detached.promise.finally(() => clearTimeout(timeout));
+  assert.equal(calls.filter((m) => m === "session/prompt").length, 1);
+  assert.equal(calls.filter((m) => m === "bridge/session/snapshot").length, 3);
+  assert.equal(calls.filter((m) => m === "bridge/session/detach").length, 1);
 });
 
 test("ACP attach clears stale activeTurnId on idle snapshot and honors turn/ended after reattach", async (t) => {

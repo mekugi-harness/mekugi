@@ -308,6 +308,28 @@ export const GeminiReopenedDevboxAndFigure: Story = {
           },
           {
             kind: "tool",
+            id: "wait",
+            title: "Mekugi Devbox: wait",
+            toolKind: "execute",
+            status: "completed",
+            rawInput: { ServerName: "Mekugi Devbox", ToolName: "wait", Arguments: {} },
+          },
+          {
+            kind: "tool",
+            id: "poll",
+            title: "Mekugi Devbox: exec",
+            toolKind: "execute",
+            status: "completed",
+            rawInput: {
+              ServerName: "Mekugi Devbox",
+              ToolName: "exec",
+              Arguments: {
+                code: "// mekugi-chat:0123456789abcdef01234567\nawait tools.wait_command({ session_ids: [42] });",
+              },
+            },
+          },
+          {
+            kind: "tool",
             id: "missing",
             title: "Mekugi Devbox: exec",
             toolKind: "execute",
@@ -340,6 +362,9 @@ export const GeminiReopenedDevboxAndFigure: Story = {
     },
   },
   async play({ canvas, canvasElement, userEvent }) {
+    await expect(canvas.getByText("Wait", { selector: ":not(.sr-only)" })).toBeVisible();
+    await expect(canvasElement).toHaveTextContent("tools.wait_command");
+    await expect(canvasElement).not.toHaveTextContent("mekugi-chat:");
     await expect(canvas.getByText(/Command unavailable/)).toBeVisible();
     const inspection = canvas.getByText(/2 read steps · 1 search step/);
     await userEvent.click(inspection);

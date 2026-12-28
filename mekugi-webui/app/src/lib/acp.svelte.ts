@@ -135,6 +135,7 @@ export interface AcpListedRow {
   sessionId: string;
   thread: Listed;
   pinned?: boolean;
+  listedRunning?: boolean;
 }
 
 export class AcpThreadActions {
@@ -318,6 +319,16 @@ export class AcpSessionState {
   loadingEarlier = $state(false);
   runtimeActivity = $state<string | undefined>();
   runtimeWorking = $state(false);
+  listedRunning = $state(false);
+
+  get working(): boolean {
+    return (
+      this.activeTurn ||
+      this.listedRunning ||
+      this.runtimeWorking ||
+      this.subagents.some((s) => s.state === "working")
+    );
+  }
   subagents = $state.raw<AcpSessionSubagent[]>([]);
   processes = $state.raw<AcpSessionProcess[]>([]);
   queued = $state.raw<AcpQueuedMessage[]>([]);
@@ -370,6 +381,9 @@ export class AcpMachineState {
   #pendingDetach = new Map<string, ReturnType<typeof setTimeout>>();
   #pendingNotifications: AcpNotification[] = [];
   #lastListSync = 0;
+  #listRevision = 0;
+  #appliedLists = new Map<string, number>();
+  #connectionRevision = 0;
   #usageController?: AbortController;
   #usagePollTimer?: ReturnType<typeof setInterval>;
   #usageUnsupported = false;
@@ -507,6 +521,9 @@ export class AcpMachineState {
       (state) => {
         this.connection = state;
         if (state !== "open") {
+          this.#appliedLists.clear();
+          this.#connectionRevision++;
+          this.#attachInFlight.clear();
           this.wakeups = {};
           this.#stopUsagePolling();
         }
@@ -521,6 +538,12 @@ export class AcpMachineState {
           }
         }
         this.#usageUnsupported = false;
+        // Restore subscriptions without adding another view reference.
+        for (const [key, session] of this.sessions) {
+          if ((this.#attachRefs.get(key) ?? 0) > 0 || session.activeTurn) {
+            void this.#refreshSnapshot(session);
+          }
+        }
         void this.refreshSessions(true);
         if (this.#hasQuotaAgents()) {
           void this.refreshUsage(false);
@@ -668,6 +691,7 @@ export class AcpMachineState {
         cwd: initial?.cwd ?? existingRow?.thread.workspace,
         updatedAt: initial?.updatedAt ?? existingRow?.thread.updated,
       });
+      session.listedRunning = !!existingRow?.listedRunning;
       this.sessions.set(key, session);
     } else {
       if (initial?.title && !session.title) session.title = initial.title;
@@ -683,45 +707,56 @@ export class AcpMachineState {
     if (this.connection !== "open") return;
     if (!force && Date.now() - this.#lastListSync < 10_000) return;
     this.#lastListSync = Date.now();
+    const revision = ++this.#listRevision;
     const ready = this.agents.filter((agent) => agent.ready);
     if (!ready.length) {
       this.rows = [];
       return;
     }
 
-    const nextRows: AcpListedRow[] = [];
-    const seen = new Set<string>();
-    const prevByKey = new Map(this.rows.map((row) => [row.key, row]));
-
+    const connection = this.#connectionRevision;
+    this.rows = this.rows.filter((row) => this.agent(row.agentId)?.ready);
     await Promise.all(
       ready.map(async (agent) => {
-        try {
-          const result = await this.#connector.request<AcpSessionListResult>("session/list", {
-            agentId: agent.id,
-          });
-          for (const summary of result?.sessions ?? []) {
-            const row = this.#summaryToRow(agent, summary, prevByKey);
-            if (!seen.has(row.key)) {
-              seen.add(row.key);
-              nextRows.push(row);
-            }
-          }
-        } catch {
-          // Preserve previous sessions for this agent if session/list fails transiently.
-          for (const prev of this.rows) {
-            if (prev.agentId === agent.id && !seen.has(prev.key)) {
-              seen.add(prev.key);
-              nextRows.push(prev);
-            }
-          }
-        }
+        const result = await this.#connector
+          .request<AcpSessionListResult>("session/list", { agentId: agent.id })
+          .catch(() => undefined);
+        // Apply each agent independently. A slower poll may still be the
+        // freshest result until a newer response actually arrives.
+        if (
+          !result ||
+          connection !== this.#connectionRevision ||
+          !this.agent(agent.id)?.ready ||
+          revision <= (this.#appliedLists.get(agent.id) ?? 0)
+        )
+          return;
+        this.#appliedLists.set(agent.id, revision);
+        this.#applyListing(agent, result);
       }),
     );
+  }
+
+  #applyListing(agent: AcpAgentInfo, result: AcpSessionListResult): void {
+    const prevByKey = new Map(
+      this.rows.filter((row) => row.agentId === agent.id).map((row) => [row.key, row]),
+    );
+    const nextRows = this.rows.filter((row) => row.agentId !== agent.id);
+    const seen = new Set<string>();
+    for (const summary of result.sessions ?? []) {
+      const alias = summary["_meta"]?.remoteCid;
+      if (agent.kind === "gemini" && alias) {
+        this.#redirectAlias(agent.id, alias, summary.sessionId);
+      }
+      const row = this.#summaryToRow(agent, summary, prevByKey);
+      if (!seen.has(row.key)) {
+        seen.add(row.key);
+        nextRows.push(row);
+      }
+    }
 
     // Retain any locally-created active sessions not yet returned by session/list.
     for (const session of this.sessions.values()) {
-      const agent = this.agent(session.agentId);
-      if (!agent) continue;
+      if (session.agentId !== agent.id) continue;
       const rowKey = this.#rowKey(agent.id, session.sessionId);
       if (seen.has(rowKey)) continue;
       seen.add(rowKey);
@@ -737,6 +772,23 @@ export class AcpMachineState {
     }
 
     this.rows = nextRows;
+  }
+
+  #redirectAlias(agentId: string, cid: string, draft: string): void {
+    if (!cid.startsWith("c_") || !draft.startsWith("gemini-draft:")) return;
+    const key = acpSessionKey(agentId, cid);
+    const alias = this.sessions.get(key);
+    if (alias) {
+      const target = this.getOrCreateSession(agentId, draft);
+      if (!target.draftText) target.draftText = alias.draftText;
+      if (!target.draftImages.length) target.draftImages = alias.draftImages;
+      this.sessions.delete(key);
+      this.#attachRefs.delete(key);
+      this.rows = this.rows.filter((row) => row.key !== this.#rowKey(agentId, cid));
+    }
+    if (view.machine === this.machine.id && view.acpAgent === agentId && view.acpSession === cid) {
+      selectAcp(this.machine.id, agentId, draft, true);
+    }
   }
 
   #rowKey(agentId: string, sessionId: string): string {
@@ -757,12 +809,20 @@ export class AcpMachineState {
     const parsedUpdated = parseAcpTimestamp(summary.updatedAt);
     const updated = Math.max(parsedUpdated ?? 0, prev?.thread.updated ?? 0, active?.updatedAt ?? 0);
     const meta = summary["_meta"];
+    const listedRunning = agent.kind === "gemini" && meta?.running === true;
+    if (active) {
+      const wasRunning = active.listedRunning;
+      active.listedRunning = listedRunning;
+      // A remote provider turn has no local turn/ended notification.
+      if (wasRunning && !active.working && active.attached) void this.#refreshSnapshot(active);
+    }
     return this.#buildRow(agent, {
       sessionId: summary.sessionId,
       cwd: summary.cwd || active?.cwd || prev?.thread.workspace,
       title,
       updatedAt: updated || undefined,
-      running: meta?.running === true ? true : undefined,
+      running: meta?.running,
+      listedRunning,
       pinned: meta?.pinned === true ? true : undefined,
     });
   }
@@ -775,6 +835,7 @@ export class AcpMachineState {
       title?: string;
       updatedAt?: number;
       running?: boolean;
+      listedRunning?: boolean;
       waiting?: number;
       pinned?: boolean;
     },
@@ -784,7 +845,8 @@ export class AcpMachineState {
       summary.waiting !== undefined
         ? summary.waiting || undefined
         : active?.projection.pendingPermissions.length || undefined;
-    const running = summary.running ?? !!active?.activeTurn;
+    const listedRunning = summary.listedRunning ?? active?.listedRunning;
+    const running = !!(summary.running || listedRunning || active?.working);
     const stateId = acpThreadStateId(agent.id, summary.sessionId);
     return {
       key: this.#rowKey(agent.id, summary.sessionId),
@@ -795,6 +857,7 @@ export class AcpMachineState {
       agentKind: agent.kind,
       sessionId: summary.sessionId,
       pinned: summary.pinned || undefined,
+      listedRunning,
       thread: {
         id: stateId,
         title: summary.title || undefined,
@@ -836,7 +899,8 @@ export class AcpMachineState {
       title: patch?.title ?? active?.title ?? existing?.thread.title,
       cwd: patch?.cwd ?? active?.cwd ?? existing?.thread.workspace,
       updatedAt: updated || undefined,
-      running: patch?.running ?? active?.activeTurn ?? existing?.thread.status.running ?? false,
+      running: patch?.running ?? active?.working ?? existing?.thread.status.running,
+      listedRunning: active?.listedRunning ?? existing?.listedRunning,
       waiting: patch?.waiting,
       pinned: existing?.pinned,
     });
@@ -964,15 +1028,10 @@ export class AcpMachineState {
             (it.kind === "tool_call" && (it.status === "in_progress" || it.status === "pending")) ||
             ((it.kind === "thought" || it.kind === "assistant") && it.streaming),
         );
-        const anyRunning =
-          session.activeTurn ||
-          session.runtimeWorking ||
-          hasLiveItem ||
-          session.subagents.some((s) => s.state === "working");
         const row = this.upsertListing(agentId, sessionId, {
           title: session.title,
           ...(isMessage ? { updatedAt: now } : {}),
-          running: anyRunning,
+          running: hasLiveItem || session.working,
         });
         if (isMessage) this.#syncReadState(agentId, sessionId, row);
         break;
@@ -1016,15 +1075,11 @@ export class AcpMachineState {
         session.runtimeWorking = !!working;
         session.subagents = subagents ?? [];
         session.processes = processes ?? [];
-        const anyWorking =
-          session.activeTurn ||
-          session.runtimeWorking ||
-          session.subagents.some((s) => s.state === "working");
-        if (anyWorking) {
+        if (session.working) {
           session.lastActivityAt = Date.now();
         }
         this.upsertListing(agentId, sessionId, {
-          running: anyWorking,
+          running: session.working,
           waiting: session.projection.pendingPermissions.length,
         });
         break;
@@ -1134,8 +1189,6 @@ export class AcpMachineState {
 
   async attachSession(agentId: string, sessionId: string): Promise<AcpSessionState> {
     const session = this.getOrCreateSession(agentId, sessionId);
-    if (this.connection !== "open") return session;
-
     const loadKey = acpSessionKey(agentId, sessionId);
     const pendingDetach = this.#pendingDetach.get(loadKey);
     if (pendingDetach) {
@@ -1144,6 +1197,13 @@ export class AcpMachineState {
     }
     this.#attachRefs.set(loadKey, (this.#attachRefs.get(loadKey) ?? 0) + 1);
 
+    return this.#refreshSnapshot(session);
+  }
+
+  #refreshSnapshot(session: AcpSessionState): Promise<AcpSessionState> {
+    if (this.connection !== "open") return Promise.resolve(session);
+    const { agentId, sessionId } = session;
+    const loadKey = acpSessionKey(agentId, sessionId);
     const inFlight = this.#attachInFlight.get(loadKey);
     if (inFlight) return inFlight;
 
@@ -1159,9 +1219,10 @@ export class AcpMachineState {
   async #runAttachSession(
     agentId: string,
     sessionId: string,
-    _loadKey: string,
+    loadKey: string,
     session: AcpSessionState,
   ): Promise<AcpSessionState> {
+    const connection = this.#connectionRevision;
     session.loading = true;
     session.error = undefined;
     try {
@@ -1176,9 +1237,24 @@ export class AcpMachineState {
           limit: 40,
         }),
       ]);
+      if (connection !== this.#connectionRevision) return session;
+      if (
+        agent?.kind === "gemini" &&
+        sessionId.startsWith("c_") &&
+        snap?.sessionId?.startsWith("gemini-draft:")
+      ) {
+        this.#redirectAlias(agentId, sessionId, snap.sessionId);
+        sessionId = snap.sessionId;
+        session = this.getOrCreateSession(agentId, sessionId);
+      } else if (this.sessions.get(loadKey) !== session) {
+        return session;
+      }
       const snapItems = projection.snapshotItemsToProjectedItems(snap?.items ?? []);
       const preserveOptimistic =
-        snapItems.length === 0 && session.activeTurn && session.projection.items.length > 0;
+        snapItems.length === 0 &&
+        !!session.activeTurnId &&
+        session.activeTurn &&
+        session.projection.items.length > 0;
       session.attached = !!snap?.attached;
       session.followUpSource = snap?.followUpSource;
       if (session.followUpSource) session.stopReason = undefined;
@@ -1222,7 +1298,7 @@ export class AcpMachineState {
       for (const perm of snap?.pendingPermissions ?? []) {
         proj = projection.applyAcpPermissionRequest(proj, perm);
       }
-      session.projection = session.activeTurn ? proj : projection.finalizeAcpStreaming(proj);
+      session.projection = session.working ? proj : projection.finalizeAcpStreaming(proj);
       if (proj.title && proj.title !== session.title) {
         session.title = proj.title;
         this.upsertListing(agentId, sessionId, { title: proj.title });
@@ -1238,21 +1314,19 @@ export class AcpMachineState {
       });
       session.loaded = true;
 
-      const anyWorking =
-        session.activeTurn ||
-        session.runtimeWorking ||
-        session.subagents.some((s) => s.state === "working");
       this.upsertListing(agentId, sessionId, {
-        running: anyWorking,
+        running: session.working,
         waiting: session.projection.pendingPermissions.length,
       });
     } catch (error) {
-      if (this.connection === "open") {
+      if (connection === this.#connectionRevision && this.connection === "open") {
         session.error = errorText(error);
       }
     } finally {
-      session.loading = false;
-      this.#detachIfIdle(session);
+      if (connection === this.#connectionRevision || !this.#attachInFlight.has(loadKey)) {
+        session.loading = false;
+        this.#detachIfIdle(session);
+      }
     }
     return session;
   }
@@ -1332,6 +1406,7 @@ export class AcpMachineState {
       this.#pendingDetach.delete(key);
       const session = this.sessions.get(key);
       if (session) this.#detachIfIdle(session);
+      else this.#attachRefs.delete(key);
     }, 25);
     this.#pendingDetach.set(key, timer);
   }
@@ -1341,6 +1416,7 @@ export class AcpMachineState {
     session.activeTurn = false;
     session.activeTurnId = undefined;
     session.turnStartedAt = undefined;
+    session.listedRunning = false;
     session.runtimeWorking = false;
     session.runtimeActivity = undefined;
     this.#detachIfIdle(session);
@@ -1492,48 +1568,71 @@ export class AcpMachineState {
     hub.focusThread(this.machine.id, sentStateId, sentRow?.thread);
     void hub.markRead(this.machine.id, sentStateId, sentRow?.thread, true);
 
-    if (session.latestDelivery?.itemId === turnId && session.latestDelivery.state === "sending") {
-      session.latestDelivery = { itemId: turnId, state: "delivered" };
-    }
-    // Dispatch session/prompt in the background so callers (such as Composer)
-    // do not stay stuck in a "Sending…" / disabled state for the entire turn.
-    const requestPromise = this.#connector.request<AcpPromptResult>("session/prompt", {
-      ...(followUpSource && { followUpSource }),
-      agentId,
-      sessionId,
-      prompt: blocks,
+    // Let Composer clear its draft only after the socket accepts the
+    // prompt. The reply can take the whole turn, so handle it separately.
+    return new Promise<void>((resolve, reject) => {
+      let dispatched = false;
+      const onSent = () => {
+        dispatched = true;
+        if (
+          session.latestDelivery?.itemId === turnId &&
+          session.latestDelivery.state === "sending"
+        ) {
+          session.latestDelivery = { itemId: turnId, state: "delivered" };
+        }
+        resolve();
+      };
+      void this.#connector
+        .request<AcpPromptResult>(
+          "session/prompt",
+          {
+            ...(followUpSource && { followUpSource }),
+            agentId,
+            sessionId,
+            prompt: blocks,
+          },
+          { onSent },
+        )
+        .then(
+          (result) => {
+            resolve();
+            const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
+            if (turnUsage) {
+              session.turnUsage = turnUsage;
+            }
+            if (session.latestDelivery?.itemId === turnId) {
+              session.latestDelivery = { itemId: turnId, state: "read" };
+            }
+            if (session.activeTurnId !== turnId) return;
+            this.#finishTurn(session, projection);
+            session.stopReason = result?.stopReason;
+            this.upsertListing(agentId, sessionId, {
+              title: session.title,
+              running: session.subagents.some((s) => s.state === "working"),
+            });
+          },
+          (error) => {
+            if (!dispatched) reject(error);
+            if (session.activeTurnId !== turnId) return;
+            // The bridge owns a dispatched prompt even after this socket dies.
+            // Clear only the optimistic ID; the next snapshot settles the turn.
+            if (dispatched && error instanceof TransportError && error.kind === "network") {
+              session.activeTurnId = undefined;
+              return;
+            }
+            this.#finishTurn(session, projection);
+            session.error = errorText(error, true);
+            session.latestDelivery = {
+              itemId: turnId,
+              state: "failed",
+              error: session.error,
+            };
+            this.upsertListing(agentId, sessionId, {
+              running: session.subagents.some((s) => s.state === "working"),
+            });
+          },
+        );
     });
-    void requestPromise.then(
-      (result) => {
-        const turnUsage = result?.["_meta"]?.antigravity?.turnUsage;
-        if (turnUsage) {
-          session.turnUsage = turnUsage;
-        }
-        if (session.latestDelivery?.itemId === turnId) {
-          session.latestDelivery = { itemId: turnId, state: "read" };
-        }
-        if (session.activeTurnId !== turnId) return;
-        this.#finishTurn(session, projection);
-        session.stopReason = result?.stopReason;
-        this.upsertListing(agentId, sessionId, {
-          title: session.title,
-          running: session.subagents.some((s) => s.state === "working"),
-        });
-      },
-      (error) => {
-        if (session.activeTurnId !== turnId) return;
-        this.#finishTurn(session, projection);
-        session.error = errorText(error, true);
-        session.latestDelivery = {
-          itemId: turnId,
-          state: "failed",
-          error: session.error,
-        };
-        this.upsertListing(agentId, sessionId, {
-          running: session.subagents.some((s) => s.state === "working"),
-        });
-      },
-    );
   }
 
   async cancelTurn(agentId: string, sessionId: string): Promise<void> {
@@ -1717,7 +1816,7 @@ export class AcpMachineState {
         updatedAt: now,
         running: true,
       });
-      void this.sendPrompt(
+      await this.sendPrompt(
         agentId,
         sessionId,
         text,

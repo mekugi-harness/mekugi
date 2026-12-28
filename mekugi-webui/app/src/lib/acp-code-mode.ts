@@ -407,11 +407,15 @@ function isDevboxPreamble(node: AstNode): boolean {
   );
 }
 
+const stripMarker = (source: string) =>
+  source.replace(/^(?:[ \t]*\/\/ mekugi-chat:[\da-f]{24}[ \t]*\r?\n)+/, "");
+
 export function analyzeCodeModeScript(
   code: string | undefined,
   title: string,
 ): Pick<AcpCodeModeCell, "code" | "summary" | "analysis"> {
   if (!code) return { code, summary: title || "exec" };
+  code = stripMarker(code);
   let program: Program;
   try {
     program = parseJs(code, {
@@ -427,7 +431,8 @@ export function analyzeCodeModeScript(
   const preamble = first && isDevboxPreamble(first) ? program.body.shift() : undefined;
   const body = program.body[0];
   const summary = (body ? code.slice(body.start).split("\n", 1)[0].trim() : "") || title || "exec";
-  if (preamble) code = code.slice(0, preamble.start) + code.slice(preamble.end).trimStart();
+  if (preamble)
+    code = code.slice(0, preamble.start) + stripMarker(code.slice(preamble.end).trimStart());
 
   const bindings = new Map<string, string>();
   const wrapperNames = new Set<string>();
@@ -1336,7 +1341,7 @@ function computeCodeModeValues(
         {
           kind: "op",
           verb: "Wait",
-          label: cell.cellId ? `cell ${cell.cellId}` : undefined,
+          label: cell.cellId ? `cell ${cell.cellId}` : "Wait",
           workdir: cell.workdir,
           duration: cell.durationMs,
           running,

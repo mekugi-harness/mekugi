@@ -429,7 +429,7 @@ export class AcpStreamAdapter extends AcpThreadActions {
   }
 
   get #effectiveWorking(): boolean {
-    if (this.activeTurn) return true;
+    if (this.activeTurn || this.liveSession?.listedRunning) return true;
     if (this.#fixture?.runtimeWorking ?? this.liveSession?.runtimeWorking) return true;
     if (this.#inProgressActivity) return true;
     if (this.subagentRoster.some((a) => a.state === "working")) return true;
