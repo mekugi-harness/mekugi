@@ -213,7 +213,7 @@
   // the displayed agent's own replies remain complete.
   const reply = $derived(traffic?.incoming);
   const toolGrid = $derived([
-    "grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3",
+    "grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-2",
     preferences.eventLabels && "max-sm:grid-cols-[minmax(0,1fr)_auto]",
   ]);
   const thought = (ms?: number) => (ms && ms >= 1000 ? `Thought for ${duration(ms)}` : "Thought");
