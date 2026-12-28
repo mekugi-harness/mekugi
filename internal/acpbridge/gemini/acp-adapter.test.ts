@@ -1585,6 +1585,121 @@ try {
     assert.deepEqual(emitted.find(m => m.id === 98)?.result, { stopReason: "cancelled" });
     ps.quota = undefined;
 
+    // Auto-continue: sentinel-only after tool call suppresses marker and continues seamlessly
+    {
+      const mkText = (done: number, text: string) =>
+        wrapPsFrame(done, [
+          ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps_ac")]),
+          ...pbB(5, [...pbS(1, "rc_ps_ac"), ...pbB(2, pbS(1, text))]),
+          ...(done ? pbS(26, "tok_ac") : []),
+        ]);
+      const beforePrompts = ps.prompts.length;
+      ps.replies.push(
+        [toolStatus(4), mkText(0, "[mek"), mkText(0, "[mekugi:continue]"), mkText(1, "[mekugi:continue]")],
+        [mkText(0, "All done."), mkText(1, "All done.")],
+      );
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 101,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Run long job" }] },
+      });
+      assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+      assert.equal(ps.prompts.length, beforePrompts + 2);
+      assert.ok(ps.text(-2).includes("[mekugi:continue]"));
+      assert.equal(visibleGeminiPrompt(ps.text(-1)), "Continue.");
+      assert.ok(ps.text(-1).includes("[mekugi:auto-continue]"));
+      const msgText = emitted
+        .filter((m) => m.method === "session/update" && (m.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate === "agent_message_chunk")
+        .map((m) => (m.params as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      assert.equal(msgText, "All done.");
+    }
+
+    // Auto-continue: brief progress note + trailing sentinel keeps note and separates next segment
+    {
+      const mkText = (done: number, text: string) =>
+        wrapPsFrame(done, [
+          ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps_ac2")]),
+          ...pbB(5, [...pbS(1, "rc_ps_ac2"), ...pbB(2, pbS(1, text))]),
+          ...(done ? pbS(26, "tok_ac2") : []),
+        ]);
+      const beforePrompts = ps.prompts.length;
+      ps.replies.push(
+        [toolStatus(4), mkText(0, "Checked 3 files.\n[mek"), mkText(1, "Checked 3 files.\n[mekugi:continue]")],
+        [mkText(0, "Fixed the bug."), mkText(1, "Fixed the bug.")],
+      );
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 102,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Check and fix" }] },
+      });
+      assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+      assert.equal(ps.prompts.length, beforePrompts + 2);
+      const msgText = emitted
+        .filter((m) => m.method === "session/update" && (m.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate === "agent_message_chunk")
+        .map((m) => (m.params as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      assert.equal(msgText, "Checked 3 files.\n\nFixed the bug.");
+    }
+
+    // Auto-continue guard: without any tool call in the segment, do not auto-continue and keep text verbatim
+    {
+      const mkText = (done: number, text: string) =>
+        wrapPsFrame(done, [
+          ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps_no_tool")]),
+          ...pbB(5, [...pbS(1, "rc_ps_no_tool"), ...pbB(2, pbS(1, text))]),
+          ...(done ? pbS(26, "tok_no_tool") : []),
+        ]);
+      const beforePrompts = ps.prompts.length;
+      ps.replies.push([mkText(1, "[mekugi:continue]")]);
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 103,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Echo the marker" }] },
+      });
+      assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+      assert.equal(ps.prompts.length, beforePrompts + 1);
+      const msgText = emitted
+        .filter((m) => m.method === "session/update" && (m.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate === "agent_message_chunk")
+        .map((m) => (m.params as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      assert.equal(msgText, "[mekugi:continue]");
+    }
+
+    // Auto-continue guard: cap at 3 auto-continues per user prompt (4 total turns) and strip marker
+    {
+      const mkText = (done: number, text: string) =>
+        wrapPsFrame(done, [
+          ...pbB(2, [...pbS(1, "c_ps00000000000001"), ...pbS(2, "r_ps_cap")]),
+          ...pbB(5, [...pbS(1, "rc_ps_cap"), ...pbB(2, pbS(1, text))]),
+          ...(done ? pbS(26, "tok_cap") : []),
+        ]);
+      const beforePrompts = ps.prompts.length;
+      for (let i = 1; i <= 4; i++) {
+        ps.replies.push([toolStatus(4), mkText(1, `Part ${i}.\n[mekugi:continue]`)]);
+      }
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0",
+        id: 104,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Infinite task" }] },
+      });
+      assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+      assert.equal(ps.prompts.length, beforePrompts + 4);
+      const msgText = emitted
+        .filter((m) => m.method === "session/update" && (m.params as { update?: { sessionUpdate?: string } })?.update?.sessionUpdate === "agent_message_chunk")
+        .map((m) => (m.params as { update: { content: { text: string } } }).update.content.text)
+        .join("");
+      assert.equal(msgText, "Part 1.\n\nPart 2.\n\nPart 3.\n\nPart 4.");
+    }
+
     // Reopen a stale empty handshake, but never resend a submitted image.
     const headersBefore = ps.headers.length;
     const promptsBefore = ps.prompts.length;

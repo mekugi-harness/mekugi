@@ -44,6 +44,9 @@ const GENERIC_BACKEND_REJECTION_RE =
 const SESSION_CONTEXT_START =
   "\n\n<mekugi-session-context>\nStanding instructions already loaded for this session. Do not repeat them in your reply.\n\n";
 const SESSION_CONTEXT_END = "\n</mekugi-session-context>";
+export const AUTO_CONTINUE_MARKER = "[mekugi:continue]";
+export const AUTO_CONTINUE_PROMPT = "Continue.";
+export const AUTO_CONTINUE_CONTEXT_TAG = "[mekugi:auto-continue]";
 const CLIENT_FEATURES = [4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52];
 const HOST_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const GRAPHQL_LIST_CONVERSATIONS_SIGNATURE = "2/rBkzGjB6qy5rfbeDYKSDRzIhryTVO6zb7ACzjCRKEtQ=";
@@ -1530,7 +1533,8 @@ export class GeminiWebClient implements Provider {
         : typeof promptParts === "string"
           ? promptParts.trim()
           : "";
-      const displayUserText = visibleGeminiPrompt(userText);
+      const syntheticContinue = isSyntheticAutoContinuePrompt(userText);
+      const displayUserText = syntheticContinue ? "" : visibleGeminiPrompt(userText);
       const files = valueAt(promptParts, 4, 0, 3);
       const images = Array.isArray(files)
         ? files.filter((file) => typeof file?.[11] === "string" && file[11].startsWith("image/"))
@@ -1567,8 +1571,9 @@ export class GeminiWebClient implements Provider {
               ? rawParts.trim()
               : "";
           const cleaned = cleanGeminiMarkdown(rawReplyText);
-          if (cleaned) {
-            replyText = cleaned;
+          const stripped = stripAutoContinueMarker(cleaned);
+          if (stripped.text || stripped.continued) {
+            replyText = stripped.text;
             if (rcid) chosenRcid = rcid;
             break;
           }
@@ -2554,6 +2559,42 @@ function buildGeminiPrompt(input: string, mentions?: ProviderMention[]): string 
   const missing = connectorNames.filter((name) => !lower.includes(name.toLowerCase()));
   if (!missing.length) return normalized;
   return `[Use ${missing.join(", ")} for shell, files, and figures]\n\n${normalized}`;
+}
+
+export function stripAutoContinueMarker(text: string): { text: string; continued: boolean } {
+  const trimmedEnd = text.trimEnd();
+  if (!trimmedEnd.endsWith(AUTO_CONTINUE_MARKER)) {
+    return { text, continued: false };
+  }
+  const idx = trimmedEnd.length - AUTO_CONTINUE_MARKER.length;
+  const lineStart = idx > 0 ? trimmedEnd.lastIndexOf("\n", idx - 1) + 1 : 0;
+  if (trimmedEnd.slice(lineStart, idx).trim() !== "") {
+    return { text, continued: false };
+  }
+  return { text: trimmedEnd.slice(0, lineStart).trimEnd(), continued: true };
+}
+
+export function isAutoContinueTailPrefix(text: string): boolean {
+  let i = 0;
+  while (i < text.length && text[i] === "\n") i++;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+  if (i === text.length) return true;
+  const rest = text.slice(i);
+  if (AUTO_CONTINUE_MARKER.startsWith(rest)) return true;
+  if (!rest.startsWith(AUTO_CONTINUE_MARKER)) return false;
+  for (let j = AUTO_CONTINUE_MARKER.length; j < rest.length; j++) {
+    const ch = rest[j];
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") return false;
+  }
+  return true;
+}
+
+export function isSyntheticAutoContinuePrompt(rawUserText: string): boolean {
+  const context = rawUserText.lastIndexOf(SESSION_CONTEXT_START);
+  if (context < 0 || !rawUserText.endsWith(SESSION_CONTEXT_END)) return false;
+  const body = rawUserText.slice(context + SESSION_CONTEXT_START.length, -SESSION_CONTEXT_END.length);
+  const firstLine = body.split("\n", 1)[0]?.trim();
+  return firstLine === AUTO_CONTINUE_CONTEXT_TAG && visibleGeminiPrompt(rawUserText) === AUTO_CONTINUE_PROMPT;
 }
 
 export function visibleGeminiPrompt(text: string): string {

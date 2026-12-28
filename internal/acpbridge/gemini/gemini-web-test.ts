@@ -8,7 +8,13 @@ import {
   parseGoogleCookies,
 } from "./gemini-cookies";
 import {
+  AUTO_CONTINUE_CONTEXT_TAG,
+  AUTO_CONTINUE_MARKER,
+  AUTO_CONTINUE_PROMPT,
   cleanGeminiMarkdown,
+  isAutoContinueTailPrefix,
+  isSyntheticAutoContinuePrompt,
+  stripAutoContinueMarker,
   computeSapisidHash,
   encodeJSPB,
   GeminiAuthError,
@@ -392,6 +398,38 @@ try {
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
+
+  // Auto-continue marker stripping, tail prefix matching, and synthetic prompt detection
+  assert.deepEqual(stripAutoContinueMarker(AUTO_CONTINUE_MARKER), { text: "", continued: true });
+  assert.deepEqual(stripAutoContinueMarker(`  ${AUTO_CONTINUE_MARKER}\n`), { text: "", continued: true });
+  assert.deepEqual(stripAutoContinueMarker(`Checked 3 files.\n\n  ${AUTO_CONTINUE_MARKER}  \n`), {
+    text: "Checked 3 files.",
+    continued: true,
+  });
+  assert.deepEqual(stripAutoContinueMarker(`Use ${AUTO_CONTINUE_MARKER} on the last line.`), {
+    text: `Use ${AUTO_CONTINUE_MARKER} on the last line.`,
+    continued: false,
+  });
+  assert.deepEqual(stripAutoContinueMarker(`A\n${AUTO_CONTINUE_MARKER}\nB`), {
+    text: `A\n${AUTO_CONTINUE_MARKER}\nB`,
+    continued: false,
+  });
+  assert.equal(isAutoContinueTailPrefix("\n[mek"), true);
+  assert.equal(isAutoContinueTailPrefix(`\n  ${AUTO_CONTINUE_MARKER}\n`), true);
+  assert.equal(isAutoContinueTailPrefix("\n[mekugi:other"), false);
+  const ctxStart = "\n\n<mekugi-session-context>\nStanding instructions already loaded for this session. Do not repeat them in your reply.\n\n";
+  const ctxEnd = "\n</mekugi-session-context>";
+  assert.equal(
+    isSyntheticAutoContinuePrompt(
+      `[Use Mekugi Devbox for shell, files, and figures]\n\n${AUTO_CONTINUE_PROMPT}${ctxStart}${AUTO_CONTINUE_CONTEXT_TAG}\nrest${ctxEnd}`,
+    ),
+    true,
+  );
+  assert.equal(
+    isSyntheticAutoContinuePrompt(`${AUTO_CONTINUE_PROMPT}${ctxStart}regular context${ctxEnd}`),
+    false,
+  );
+  assert.equal(isSyntheticAutoContinuePrompt(AUTO_CONTINUE_PROMPT), false);
 
   // Clean lmdx_content placeholders without eating adjacent prose
   assert.equal(

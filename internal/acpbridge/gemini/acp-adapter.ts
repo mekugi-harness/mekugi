@@ -13,10 +13,15 @@ import {
   type CookieState,
 } from "./gemini-cookies";
 import {
+  AUTO_CONTINUE_CONTEXT_TAG,
+  AUTO_CONTINUE_MARKER,
+  AUTO_CONTINUE_PROMPT,
   GeminiAuthError,
   GeminiWebClient,
+  isAutoContinueTailPrefix,
   prependWorkspaceContext,
   isFreeGeminiAccount,
+  stripAutoContinueMarker,
   type GeminiBootstrap,
   type GeminiConversationTool,
   type GeminiEndpoints,
@@ -1652,7 +1657,7 @@ export class GeminiAcpAdapter {
           const abortController = new AbortController();
           session.abortController = abortController;
           const hadRemoteCidBeforeTurn = Boolean(session.remoteCid);
-          let emittedText = "";
+          let emittedVisibleInTurn = false;
           let emittedThought = "";
           type LiveCall = {
             tool: GeminiConversationTool;
@@ -1834,27 +1839,76 @@ export class GeminiAcpAdapter {
             for (const { data, mimeType, name } of uploads) {
               attachments.push(await client.uploadFile(Buffer.from(data, "base64"), mimeType, name));
             }
+            const MAX_CONFIRM_STEPS = 6;
+            const MAX_AUTO_CONTINUES = 3;
             const firstWithContext = session.geminiContext && !hadRemoteCidBeforeTurn;
             const context = !firstWithContext
               ? ""
               : await firstTurnInstructions(this.instructionHome, session.cwd);
-            const instructions = [
-              context,
+            const baseInstructions = [
               "Include this exact comment line in every Mekugi Devbox exec script for this chat:",
               marker,
               "Pass the same ticket below to tools.request_user_input_async and tools.send_message_to_user_async.",
+              `If a step limit stops you mid-task, end with a final line containing only ${AUTO_CONTINUE_MARKER} to auto-continue (skip prose unless a brief update helps).`,
               `For schedule_wakeup, pass ticket="${chat}:${turn}" for this turn only.`,
-            ].filter(Boolean).join("\n");
+            ].join("\n");
+            const initialInstructions = [context, baseInstructions].filter(Boolean).join("\n");
+            const autoContinueInstructions = `${AUTO_CONTINUE_CONTEXT_TAG}\n${baseInstructions}`;
             let currentInput =
               firstWithContext && session.cwd
                 ? prependWorkspaceContext(input, session.cwd)
                 : input;
             let currentMentions = session.geminiContext ? mentions : undefined;
+            let currentInstructions = session.geminiContext ? initialInstructions : undefined;
             let currentAttachments: GeminiUploadedAttachment[] | undefined =
               attachments.length ? attachments : undefined;
-            for (let confirmStep = 0; confirmStep < 6; confirmStep++) {
+            let confirmSteps = 0;
+            let autoContinues = 0;
+            for (;;) {
             let sawDone = false;
             let pendingConfirmation: ProviderConfirmation | null = null;
+            let segmentText = "";
+            let segmentEmitted = false;
+            let segmentHadTools = false;
+            let pendingTail = "";
+            const emitVisible = (chunk: string) => {
+              if (!chunk) return;
+              const text = !segmentEmitted && emittedVisibleInTurn && !chunk.startsWith("\n")
+                ? `\n\n${chunk}`
+                : chunk;
+              segmentEmitted = true;
+              emittedVisibleInTurn = true;
+              this.notifyUpdate(sessionId, {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text },
+              });
+            };
+            const pushSegmentDelta = (delta: string) => {
+              if (!delta) return;
+              if (!session.geminiContext || !segmentHadTools) {
+                emitVisible(delta);
+                return;
+              }
+              const combined = pendingTail + delta;
+              let splitAt = -1;
+              if (!segmentEmitted && isAutoContinueTailPrefix(combined)) {
+                splitAt = 0;
+              } else {
+                for (let i = 0; i < combined.length; i++) {
+                  if (combined[i] === "\n" && isAutoContinueTailPrefix(combined.slice(i))) {
+                    splitAt = i;
+                    break;
+                  }
+                }
+              }
+              if (splitAt >= 0) {
+                emitVisible(combined.slice(0, splitAt));
+                pendingTail = combined.slice(splitAt);
+              } else {
+                emitVisible(combined);
+                pendingTail = "";
+              }
+            };
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
               onRetry: (message, usage) => {
@@ -1865,7 +1919,7 @@ export class GeminiAcpAdapter {
                 });
               },
               mentions: currentMentions,
-              instructions: session.geminiContext && confirmStep === 0 ? instructions : undefined,
+              instructions: currentInstructions,
               attachments: currentAttachments,
               signal: abortController.signal,
             });
@@ -1891,6 +1945,7 @@ export class GeminiAcpAdapter {
                   });
                 }
               } else if (ev.type === "tool") {
+                segmentHadTools = true;
                 const { callId, status } = ev.tool;
                 const active = status === "in_progress" || status === "pending";
                 const existing = calls.get(callId);
@@ -1915,46 +1970,38 @@ export class GeminiAcpAdapter {
                 if ((rid && call.tool.toolName === "tool") || needsReceipt(call) ||
                     (!active && call.tool.serverName === "Mekugi Devbox")) void schedule();
               } else if (ev.type === "append") {
-                emittedText += ev.text;
-                this.notifyUpdate(sessionId, {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: ev.text },
-                });
+                segmentText += ev.text;
+                pushSegmentDelta(ev.text);
               } else if (ev.type === "replace") {
                 let delta = "";
-                if (!emittedText) {
+                if (!segmentText) {
                   delta = ev.text;
-                  emittedText = ev.text;
-                } else if (ev.text.startsWith(emittedText)) {
-                  delta = ev.text.slice(emittedText.length);
-                  emittedText = ev.text;
-                } else if (emittedText.startsWith(ev.text) || emittedText.includes(ev.text)) {
+                  segmentText = ev.text;
+                } else if (ev.text.startsWith(segmentText)) {
+                  delta = ev.text.slice(segmentText.length);
+                  segmentText = ev.text;
+                } else if (segmentText.startsWith(ev.text) || segmentText.includes(ev.text)) {
                   // Shorter or trimmed revision of already-emitted text: never duplicate.
-                } else if (ev.text.includes(emittedText)) {
-                  const idx = ev.text.indexOf(emittedText);
-                  delta = ev.text.slice(idx + emittedText.length);
-                  emittedText = ev.text;
-                } else if (ev.text.length > emittedText.length) {
+                } else if (ev.text.includes(segmentText)) {
+                  const idx = ev.text.indexOf(segmentText);
+                  delta = ev.text.slice(idx + segmentText.length);
+                  segmentText = ev.text;
+                } else if (ev.text.length > segmentText.length) {
                   let common = 0;
-                  const maxLen = Math.min(emittedText.length, ev.text.length);
-                  while (common < maxLen && emittedText[common] === ev.text[common]) common++;
-                  if (common >= Math.floor(emittedText.length * 0.35)) {
-                    delta = ev.text.slice(emittedText.length);
-                    emittedText = ev.text;
-                  } else if (emittedText.length < 40) {
+                  const maxLen = Math.min(segmentText.length, ev.text.length);
+                  while (common < maxLen && segmentText[common] === ev.text[common]) common++;
+                  if (common >= Math.floor(segmentText.length * 0.35)) {
+                    delta = ev.text.slice(segmentText.length);
+                    segmentText = ev.text;
+                  } else if (segmentText.length < 40) {
                     delta = `\n\n${ev.text}`;
-                    emittedText = ev.text;
+                    segmentText = ev.text;
                   } else {
                     // Revised full snapshot with different prefix: advance watermark without repeating.
-                    emittedText = ev.text;
+                    segmentText = ev.text;
                   }
                 }
-                if (delta) {
-                  this.notifyUpdate(sessionId, {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: delta },
-                  });
-                }
+                if (delta) pushSegmentDelta(delta);
               } else if (ev.type === "confirmation") {
                 pendingConfirmation = ev.confirmation;
               } else if (ev.type === "continuation" || ev.type === "done") {
@@ -2000,26 +2047,52 @@ export class GeminiAcpAdapter {
               calls.clear();
               rid = "";
             }
-            if (!pendingConfirmation || abortController.signal.aborted) {
+            const tail = session.geminiContext && segmentHadTools
+              ? stripAutoContinueMarker(pendingTail)
+              : { text: pendingTail, continued: false };
+            if (tail.text) emitVisible(tail.text);
+            pendingTail = "";
+            if (abortController.signal.aborted) {
               break;
             }
-            const permResp = await this.requestPermission(
-              sessionId,
-              pendingConfirmation,
-              abortController.signal,
-            );
-            const outcome = permResp?.outcome;
-            const chosen =
-              outcome?.outcome === "selected" && outcome.optionId
-                ? pendingConfirmation.options.find((o) => o.id === outcome.optionId)
-                : pendingConfirmation.options.find((o) => o.kind === "reject_once");
-            if (!chosen) {
-              stopReason = "cancelled";
-              break;
+            if (pendingConfirmation) {
+              if (confirmSteps >= MAX_CONFIRM_STEPS) break;
+              confirmSteps++;
+              const permResp = await this.requestPermission(
+                sessionId,
+                pendingConfirmation,
+                abortController.signal,
+              );
+              const outcome = permResp?.outcome;
+              const chosen =
+                outcome?.outcome === "selected" && outcome.optionId
+                  ? pendingConfirmation.options.find((o) => o.id === outcome.optionId)
+                  : pendingConfirmation.options.find((o) => o.kind === "reject_once");
+              if (!chosen) {
+                stopReason = "cancelled";
+                break;
+              }
+              currentInput = chosen.replyText;
+              currentMentions = undefined;
+              currentInstructions = undefined;
+              currentAttachments = undefined;
+              continue;
             }
-            currentInput = chosen.replyText;
-            currentMentions = undefined;
-            currentAttachments = undefined;
+            if (
+              session.geminiContext &&
+              sawDone &&
+              tail.continued &&
+              segmentHadTools &&
+              autoContinues < MAX_AUTO_CONTINUES
+            ) {
+              autoContinues++;
+              currentInput = AUTO_CONTINUE_PROMPT;
+              currentMentions = mentions;
+              currentInstructions = autoContinueInstructions;
+              currentAttachments = undefined;
+              continue;
+            }
+            break;
             }
           } catch (err) {
             if (abortController.signal.aborted) {
