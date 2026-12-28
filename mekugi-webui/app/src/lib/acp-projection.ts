@@ -32,6 +32,7 @@ import {
 } from "./acp-code-mode";
 import { parseFigure } from "./figure";
 import {
+  questionOptions,
   questionReplyAnchorLabel,
   questionReplyAnchorText,
   readQuestionReplies,
@@ -1392,6 +1393,25 @@ function projectReply(
   return reply;
 }
 
+export function asyncMessages(item: Extract<AcpProjectedItem, { kind: "tool_call" }>): string[] {
+  if (item.mekugiItems) {
+    const messages: string[] = [];
+    for (const ti of item.mekugiItems) {
+      if (ti.type === "agentMessage" && ti.delivery === "async" && !ti.questions?.length && ti.text) {
+        messages.push(ti.text);
+      }
+    }
+    return messages;
+  }
+  const message = item.mcp?.args?.message;
+  return item.status !== "failed" &&
+    item.mcp?.tool === "send_message_to_user_async" &&
+    typeof message === "string" &&
+    message.trim()
+    ? [message.trim()]
+    : [];
+}
+
 export function projectAcpTranscript(
   projection: AcpProjectionState,
   figures: ReadonlyMap<string, AcpFigureLookup> | Record<string, AcpFigureLookup>,
@@ -1432,14 +1452,11 @@ export function projectAcpTranscript(
       for (const seg of item.segments) {
         if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
       }
-    } else if (
-      item.kind === "tool_call" &&
-      item.status !== "failed" &&
-      item.mcp?.tool === "send_message_to_user_async" &&
-      typeof item.mcp.args?.message === "string"
-    ) {
-      for (const seg of parseAcpFigureSegments(item.mcp.args.message)) {
-        if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+    } else if (item.kind === "tool_call") {
+      for (const message of asyncMessages(item)) {
+        for (const seg of parseAcpFigureSegments(message)) {
+          if (seg.kind === "figure" && seg.id) embeddedFigureIds.add(seg.id);
+        }
       }
     }
   }
@@ -1480,6 +1497,68 @@ export function projectAcpTranscript(
         ],
       });
     }
+  };
+
+  const pushMessage = (itemId: string, turnId: string, message: string, running: boolean) => {
+    const segs = parseAcpFigureSegments(message);
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (seg.kind === "markdown") {
+        if (!seg.text) continue;
+        entries.push({
+          seq: seq++,
+          position: seq - 1,
+          turnId,
+          itemId: `${itemId}:msg:${i}`,
+          kind: "final",
+          text: seg.text,
+          running,
+        });
+      } else if (seg.kind === "figure") {
+        if (seg.raw) {
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turnId,
+            itemId: `${itemId}:fig:${i}`,
+            kind: "figure",
+            text: seg.raw,
+          });
+        } else {
+          pushFigureById(`${itemId}:fig:${seg.id ?? i}`, turnId, seg.id, seg.label);
+        }
+      }
+    }
+  };
+
+  const ask = (
+    itemId: string,
+    turnId: string,
+    questions: Question[],
+    hidden: boolean,
+    running: boolean,
+  ) => {
+    const summaries = questions.map((question) => {
+      const summary = { header: question.header, question: question.question };
+      unsettled.set(question.id, { question, summary, entrySeq: hidden ? 0 : seq, turnId, itemId });
+      return summary;
+    });
+    calls.set(itemId, {
+      id: `async:${itemId}`,
+      threadId: threadId ?? "acp",
+      blocking: false,
+      questions,
+    });
+    if (!hidden)
+      entries.push({
+        seq: seq++,
+        position: seq - 1,
+        turnId,
+        itemId,
+        kind: "question",
+        running,
+        values: [{ kind: "question", verb: "Ask", questions: summaries }],
+      });
   };
 
   for (let itemIdx = 0; itemIdx < projection.items.length; itemIdx++) {
@@ -1588,62 +1667,89 @@ export function projectAcpTranscript(
 
     const turnId = currentTurnId ?? activeTurnId ?? "acp-turn-0";
 
-    // Hidden non-user items only need lightweight async-question registration
-    // (skipping AST parsing, Markdown splitting, and DOM entry creation).
-    if (hidden) {
-      if (
-        item.kind === "tool_call" &&
-        item.status !== "failed" &&
-        item.mcp?.tool === "request_user_input_async"
-      ) {
-        const rawQuestions = item.mcp.args?.questions;
-        if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
-          const parsedOut = parseAsyncQuestionOutput(item.outputText);
-          const questions: Question[] = [];
-          for (let qi = 0; qi < rawQuestions.length; qi++) {
-            const qObj = asJsonRecord(rawQuestions[qi]);
-            if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
-            const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
-            const numMatch = /^q(\d+)$/.exec(qId);
-            if (numMatch) {
-              fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
-            }
-            const header = typeof qObj.header === "string" ? qObj.header : undefined;
-            const summary: QuestionSummary = {
-              header,
-              question: qObj.question,
-            };
-            const question: Question = {
-              id: qId,
-              header,
-              question: qObj.question,
-              options: normalizeAcpQuestionOptions(
-                qObj.options,
-                qId,
-                parsedOut?.previewFigures ?? {},
-              ),
-            };
-            questions.push(question);
-            unsettled.set(qId, {
-              question,
-              summary,
-              entrySeq: 0,
+    // Receipts can mix ordinary work and multiple async calls. Register
+    // pending questions even outside the visible transcript window.
+    if (item.kind === "tool_call" && item.mekugiItems?.length) {
+      for (const [idx, ti] of item.mekugiItems.entries()) {
+        const itemId = `${item.toolCallId}:${ti.id || idx}`;
+        if (ti.type === "agentMessage" && ti.delivery === "async") {
+          if (ti.questions?.length) {
+            ask(
+              itemId,
               turnId,
-              itemId: item.toolCallId,
-            });
-          }
-          if (questions.length > 0) {
-            calls.set(item.toolCallId, {
-              id: `async:${item.toolCallId}`,
-              threadId: threadId ?? "acp",
-              blocking: false,
-              questions,
-            });
-          }
+              ti.questions.map((q) => ({
+                id: q.id,
+                header: q.header ?? undefined,
+                question: q.question,
+                options: questionOptions(q.options),
+              })),
+              hidden,
+              false,
+            );
+          } else if (!hidden && ti.text) pushMessage(itemId, turnId, ti.text, false);
+          continue;
         }
+        if (hidden) continue;
+        if (
+          ti.type === "functionCallOutput" &&
+          ti.namespace === "functions" &&
+          ti.name === "figure" &&
+          ti.id.startsWith("code-mode-figure:")
+        ) {
+          const figId = ti.id.slice("code-mode-figure:".length);
+          if (embeddedFigureIds.has(figId)) continue;
+          embeddedFigureIds.add(figId);
+        }
+        const projected = itemToEntry(ti, seq, seq, turnId);
+        if (!projected) continue;
+        seq++;
+        entries.push({ ...projected, agent: undefined, content: undefined, itemId });
       }
       continue;
     }
+    if (
+      item.kind === "tool_call" &&
+      item.status !== "failed" &&
+      item.mcp?.tool === "request_user_input_async"
+    ) {
+      const rawQuestions = item.mcp.args?.questions;
+      if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
+        const parsedOut = parseAsyncQuestionOutput(item.outputText);
+        const questions: Question[] = [];
+        for (let qi = 0; qi < rawQuestions.length; qi++) {
+          const qObj = asJsonRecord(rawQuestions[qi]);
+          if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
+          const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
+          const numMatch = /^q(\d+)$/.exec(qId);
+          if (numMatch) {
+            fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
+          }
+          const header = typeof qObj.header === "string" ? qObj.header : undefined;
+          const question: Question = {
+            id: qId,
+            header,
+            question: qObj.question,
+            options: normalizeAcpQuestionOptions(
+              qObj.options,
+              qId,
+              parsedOut?.previewFigures ?? {},
+            ),
+          };
+          questions.push(question);
+        }
+        if (questions.length) {
+          ask(
+            item.toolCallId,
+            turnId,
+            questions,
+            hidden,
+            item.status === "pending" || item.status === "in_progress",
+          );
+          continue;
+        }
+      }
+    }
+    if (hidden) continue;
 
     if (item.kind === "thought") {
       const label = extractThoughtFirstLine(item.text);
@@ -1710,42 +1816,10 @@ export function projectAcpTranscript(
       const running = item.status === "pending" || item.status === "in_progress";
       const failed = item.status === "failed";
 
-      // Project native Mekugi async user communication tools from mekugi-code-mode.
-      if (!failed && item.mcp?.tool === "send_message_to_user_async") {
-        const message =
-          typeof item.mcp.args?.message === "string" ? item.mcp.args.message.trim() : "";
-        if (message) {
-          const segs = parseAcpFigureSegments(message);
-          for (let i = 0; i < segs.length; i++) {
-            const seg = segs[i];
-            if (seg.kind === "markdown") {
-              if (!seg.text) continue;
-              entries.push({
-                seq: seq++,
-                position: seq - 1,
-                turnId,
-                itemId: `${item.toolCallId}:msg:${i}`,
-                kind: "final",
-                text: seg.text,
-                running,
-              });
-            } else if (seg.kind === "figure") {
-              if (seg.raw) {
-                entries.push({
-                  seq: seq++,
-                  position: seq - 1,
-                  turnId,
-                  itemId: `${item.toolCallId}:fig:${i}`,
-                  kind: "figure",
-                  text: seg.raw,
-                });
-              } else {
-                pushFigureById(`${item.toolCallId}:fig:${seg.id ?? i}`, turnId, seg.id, seg.label);
-              }
-            }
-          }
-          continue;
-        }
+      const [message] = asyncMessages(item);
+      if (message) {
+        pushMessage(item.toolCallId, turnId, message, running);
+        continue;
       }
 
       if (
@@ -1845,119 +1919,6 @@ export function projectAcpTranscript(
           });
           continue;
         }
-      }
-
-      if (!failed && item.mcp?.tool === "request_user_input_async") {
-        const rawQuestions = item.mcp.args?.questions;
-        if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
-          const parsedOut = parseAsyncQuestionOutput(item.outputText);
-          const summaries: QuestionSummary[] = [];
-          const questions: Question[] = [];
-          const entrySeq = seq;
-          for (let qi = 0; qi < rawQuestions.length; qi++) {
-            const qObj = asJsonRecord(rawQuestions[qi]);
-            if (!qObj || typeof qObj.question !== "string" || !qObj.question.trim()) continue;
-            const qId = parsedOut?.ids[qi] ?? `q${fallbackQuestionNum++}`;
-            const numMatch = /^q(\d+)$/.exec(qId);
-            if (numMatch) {
-              fallbackQuestionNum = Math.max(fallbackQuestionNum, Number(numMatch[1]) + 1);
-            }
-            const header = typeof qObj.header === "string" ? qObj.header : undefined;
-            const summary: QuestionSummary = {
-              header,
-              question: qObj.question,
-            };
-            const question: Question = {
-              id: qId,
-              header,
-              question: qObj.question,
-              options: normalizeAcpQuestionOptions(
-                qObj.options,
-                qId,
-                parsedOut?.previewFigures ?? {},
-              ),
-            };
-            summaries.push(summary);
-            questions.push(question);
-            unsettled.set(qId, {
-              question,
-              summary,
-              entrySeq,
-              turnId,
-              itemId: item.toolCallId,
-            });
-          }
-          if (questions.length > 0) {
-            calls.set(item.toolCallId, {
-              id: `async:${item.toolCallId}`,
-              threadId: threadId ?? "acp",
-              blocking: false,
-              questions,
-            });
-            entries.push({
-              seq: seq++,
-              position: seq - 1,
-              turnId,
-              itemId: item.toolCallId,
-              kind: "question",
-              running,
-              values: [{ kind: "question", verb: "Ask", questions: summaries }],
-            });
-            continue;
-          }
-        }
-      }
-
-      if (item.mekugiItems?.length) {
-        for (let tiIdx = 0; tiIdx < item.mekugiItems.length; tiIdx++) {
-          const ti = item.mekugiItems[tiIdx];
-          if (
-            ti.type === "functionCallOutput" &&
-            ti.namespace === "functions" &&
-            ti.name === "figure" &&
-            ti.id.startsWith("code-mode-figure:")
-          ) {
-            const figId = ti.id.slice("code-mode-figure:".length);
-            if (embeddedFigureIds.has(figId)) continue;
-            embeddedFigureIds.add(figId);
-          }
-          const projected = itemToEntry(ti, seq, seq, turnId);
-          if (!projected) continue;
-          seq++;
-          entries.push({
-            ...projected,
-            agent: undefined,
-            content: undefined,
-            itemId: `${item.toolCallId}:${ti.id || tiIdx}`,
-          });
-        }
-        continue;
-      }
-
-      if (item.mekugiItems?.length) {
-        for (let tiIdx = 0; tiIdx < item.mekugiItems.length; tiIdx++) {
-          const ti = item.mekugiItems[tiIdx];
-          if (
-            ti.type === "functionCallOutput" &&
-            ti.namespace === "functions" &&
-            ti.name === "figure" &&
-            ti.id.startsWith("code-mode-figure:")
-          ) {
-            const figId = ti.id.slice("code-mode-figure:".length);
-            if (embeddedFigureIds.has(figId)) continue;
-            embeddedFigureIds.add(figId);
-          }
-          const projected = itemToEntry(ti, seq, seq, turnId);
-          if (!projected) continue;
-          seq++;
-          entries.push({
-            ...projected,
-            agent: undefined,
-            content: undefined,
-            itemId: `${item.toolCallId}:${ti.id || tiIdx}`,
-          });
-        }
-        continue;
       }
 
       if (item.mekugiOps?.length) {

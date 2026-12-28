@@ -1886,3 +1886,56 @@ test("projectAcpTranscript projects schedule_wakeup, scheduled_wakeup, and switc
   assert.ok(sw, "expected Switch row");
   assert.equal(sw.label, "/home/yusing/projects/mekugi");
 });
+
+test("exec and wait receipts retain async questions and messages across the visible tail", () => {
+  const items = [
+    { type: "agentMessage", delivery: "async", id: "m0", text: "Ready" },
+    {
+      type: "agentMessage",
+      delivery: "async",
+      id: "m1",
+      questions: [
+        {
+          id: "q5",
+          question: "Target?",
+          options: [
+            { label: "Linux", preview: { kind: "text", text: "amd64" }, recommended: true },
+          ],
+        },
+      ],
+    },
+    {
+      type: "agentMessage",
+      delivery: "async",
+      id: "m2",
+      questions: [{ id: "q6", question: "Deploy?", options: null }],
+    },
+  ];
+  let state = appendAcpUserMessage(createAcpProjectionState(), "Build");
+  state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "cell",
+    title: "MCP Tool wait",
+    status: "completed",
+    mekugiItems: items,
+  });
+  const before = projectAcpTranscript(state, new Map());
+  assert.deepEqual(
+    before.entries.slice(-3).map((e) => e.kind),
+    ["final", "question", "question"],
+  );
+  assert.equal(before.entries.at(-3).text, "Ready");
+  assert.equal(before.questions[0].questions[0].options[0].preview.text, "amd64");
+  state = appendAcpUserMessage(
+    state,
+    '<question_answers>[{"id":"q5","choice":1}]</question_answers>',
+  );
+  for (const tail of [1, undefined]) {
+    const after = projectAcpTranscript(state, new Map(), undefined, "session", tail);
+    assert.deepEqual(
+      after.questions.map((c) => c.questions[0].id),
+      ["q6"],
+    );
+    assert.equal(after.entries.at(-1).kind, "question_reply");
+  }
+});

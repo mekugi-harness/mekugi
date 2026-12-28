@@ -33,7 +33,7 @@ type receiptLookupRequest struct {
 }
 
 // fetchCodeModeReceipt asks `mekugi-app-server --code-mode-mcp` for the
-// structured receipt persisted for a completed `exec` call. Supports v2 native
+// structured receipt persisted for an `exec` or `wait` result. Supports v2 native
 // Codex ThreadItem arrays as well as legacy v1 ops arrays.
 func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput string) (codeModeReceipt, bool) {
 	base := b.codeModeMCPBaseURL()
@@ -85,62 +85,51 @@ func (b *Bridge) fetchCodeModeReceipt(parent context.Context, rawCode, rawOutput
 	return codeModeReceipt{}, false
 }
 
-// extractCodeModeExecCode returns the raw JS code if rawInput represents a
-// `mekugi-code-mode` `exec` MCP tool call.
-func extractCodeModeExecCode(toolName string, rawInput jsontext.Value) (string, bool) {
-	if len(rawInput) == 0 || rawInput.Kind() != '{' {
+// Receipt keys use the original source for exec and the cell ID for wait.
+func receiptSource(toolName string, rawInput jsontext.Value) (string, bool) {
+	var input struct {
+		Server string         `json:"serverName,case:ignore"`
+		Tool   string         `json:"toolName,case:ignore"`
+		Args   jsontext.Value `json:"arguments,case:ignore"`
+	}
+	if json.Unmarshal(rawInput, &input) != nil {
 		return "", false
 	}
-	var envelope struct {
-		ServerName string         `json:"ServerName"`
-		ToolName   string         `json:"ToolName"`
-		Arguments  jsontext.Value `json:"Arguments"`
-		Code       string         `json:"code"`
+	var args struct {
+		Code   string `json:"code"`
+		CellID string `json:"cell_id"`
 	}
-	if err := json.Unmarshal(rawInput, &envelope); err != nil {
-		return "", false
-	}
-	// Wrapped agy call_mcp_tool shape: { ServerName: "mekugi-code-mode", ToolName: "exec", Arguments: { code } }
-	if envelope.ServerName != "" || envelope.ToolName != "" {
-		if envelope.ServerName != "mekugi-code-mode" && envelope.ServerName != "mekugi-mcp" {
+	raw := input.Args
+	if input.Server == "" && input.Tool == "" {
+		name := strings.ToLower(toolName)
+		if !strings.Contains(name, "mekugi-code-mode") {
 			return "", false
 		}
-		if envelope.ToolName != "exec" {
-			return "", false
+		switch {
+		case strings.HasSuffix(name, "exec"):
+			input.Tool = "exec"
+		case strings.HasSuffix(name, "wait"):
+			input.Tool = "wait"
 		}
-		return extractCodeField(envelope.Arguments)
-	}
-	// Direct MCP tool shape (e.g. mcp__mekugi-code-mode__exec): { code }
-	lower := strings.ToLower(toolName)
-	if strings.Contains(lower, "mekugi-code-mode") && strings.HasSuffix(lower, "exec") && envelope.Code != "" {
-		return envelope.Code, true
-	}
-	return "", false
-}
-
-func extractCodeField(raw jsontext.Value) (string, bool) {
-	if len(raw) == 0 {
+		raw = rawInput
+	} else if input.Server != "mekugi-code-mode" && input.Server != "mekugi-mcp" {
 		return "", false
 	}
 	if raw.Kind() == '"' {
-		var s string
-		if json.Unmarshal(raw, &s) == nil && s != "" {
-			var inner struct {
-				Code string `json:"code"`
-			}
-			if json.Unmarshal([]byte(s), &inner) == nil && inner.Code != "" {
-				return inner.Code, true
-			}
+		var inner string
+		if json.Unmarshal(raw, &inner) != nil {
+			return "", false
 		}
+		raw = []byte(inner)
+	}
+	if json.Unmarshal(raw, &args) != nil {
 		return "", false
 	}
-	if raw.Kind() == '{' {
-		var inner struct {
-			Code string `json:"code"`
-		}
-		if json.Unmarshal(raw, &inner) == nil && inner.Code != "" {
-			return inner.Code, true
-		}
+	switch input.Tool {
+	case "exec":
+		return args.Code, args.Code != ""
+	case "wait":
+		return "wait:" + args.CellID, args.CellID != ""
 	}
 	return "", false
 }

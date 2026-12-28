@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::build_router;
 use super::create_server_state;
+use super::receipts::load_receipt;
 use super::shutdown_all_sessions;
 
 async fn post_mcp(
@@ -103,7 +104,6 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
         "mekugi-code-mode"
     );
 
-    // tools/list returns exec, wait, request_user_input_async, and send_message_to_user_async.
     let (status, _, list_body) = post_mcp(
         &client,
         &mcp_url,
@@ -118,14 +118,7 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(
         tool_names,
-        vec![
-            "exec",
-            "wait",
-            "request_user_input_async",
-            "send_message_to_user_async",
-            "schedule_wakeup",
-            "switch_project",
-        ]
+        vec!["exec", "wait", "schedule_wakeup", "switch_project",]
     );
     let exec_desc = tools[0]["description"].as_str().unwrap();
     assert!(exec_desc.contains("Mekugi Code Mode"));
@@ -269,118 +262,97 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
         "expected figure functionCallOutput: {items:?}"
     );
 
-    // request_user_input_async allocates session-unique IDs and validates preview_figure.
-    let (status, _, ask_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "request_user_input_async",
-                "arguments": {
-                    "questions": [{
-                        "header": "Target",
-                        "question": "Which target should we build?",
-                        "options": [
-                            {
-                                "label": "Linux",
-                                "recommended": true,
-                                "preview_figure": {
-                                    "type": "status",
-                                    "title": "Linux",
-                                    "items": [{ "label": "amd64", "state": "passed" }]
-                                }
-                            },
-                            { "label": "macOS", "preview": "arm64 bundle" }
-                        ]
-                    }]
-                }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(ask_body["result"]["isError"], false);
-    let ask_json: Value =
-        serde_json::from_str(ask_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(ask_json["ids"], json!(["q1"]));
-    assert!(ask_json["preview_figures"]["q1:0"].is_string());
+    let code = r#"
+text(await tools.request_user_input_async({questions:[{
+    question: "Build target?", options: [
+        {label:"Linux", recommended:true, preview_figure:{type:"status",title:"Linux",items:[{label:"amd64",state:"passed"}]}},
+        {label:"macOS",preview:"arm64 bundle"}
+    ]
+}]}));
+text(await tools.send_message_to_user_async({message:" Builds are green. "}));
+"#;
+    let call = async |name: &str, args: Value| {
+        let (_,_,body) = post_mcp(&client,&mcp_url,"secret-tok",Some(&sid),None,
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":name,"arguments":args}})).await;
+        let result = &body["result"];
+        assert_eq!(result["isError"], false, "{result}");
+        result["content"][0]["text"].as_str().unwrap().to_string()
+    };
+    let output = call("exec", json!({"code":code})).await;
+    assert!(output.contains(r#"{"accepted":true}"#));
+    let receipt: Value =
+        serde_json::from_str(&load_receipt(&figure_dir, code, &output).unwrap()).unwrap();
+    let items = &receipt["items"];
+    assert_eq!(items[0]["type"], "agentMessage");
+    assert_eq!(items[0]["delivery"], "async");
+    let q = &items[0]["questions"][0];
+    let first_id = q["id"].as_str().unwrap();
+    assert!(
+        output.contains(&json!({"ids":[first_id]}).to_string()),
+        "{output}"
+    );
+    assert_eq!(q["options"][0]["preview"]["kind"], "figure");
+    assert_eq!(items[1]["text"], "Builds are green.");
 
-    // Second request_user_input_async increments to q2.
-    let (status, _, ask2_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "tools/call",
-            "params": {
-                "name": "request_user_input_async",
-                "arguments": {
-                    "questions": [{ "question": "Proceed with deploy?" }]
-                }
-            }
-        }),
+    let output = call(
+        "exec",
+        json!({"code":r#"
+await yield_control();
+try { await tools.send_message_to_user_async({message:" "}); } catch(e) { text(String(e)); }
+text(await tools.request_user_input_async({questions:[{question:"Deploy?"}]}));
+"#}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(ask2_body["result"]["isError"], false);
-    let ask2_json: Value =
-        serde_json::from_str(ask2_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(ask2_json, json!({ "ids": ["q2"] }));
-
-    // send_message_to_user_async accepts non-empty messages and rejects empty ones.
-    let (status, _, msg_body) = post_mcp(
-        &client,
-        &mcp_url,
-        "secret-tok",
-        Some(&sid),
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "tools/call",
-            "params": {
-                "name": "send_message_to_user_async",
-                "arguments": { "message": "Builds are green." }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(msg_body["result"]["isError"], false);
-    assert_eq!(
-        msg_body["result"]["content"][0]["text"],
-        r#"{"accepted":true}"#
+    let id = output
+        .split_once("Script running with cell ID ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let output = call("wait", json!({"cell_id":id})).await;
+    assert!(output.contains("message must not be empty"), "{output}");
+    let receipt: Value =
+        serde_json::from_str(&load_receipt(&figure_dir, &format!("wait:{id}"), &output).unwrap())
+            .unwrap();
+    let second_id = receipt["items"][0]["questions"][0]["id"].as_str().unwrap();
+    assert_ne!(first_id, second_id);
+    assert!(
+        output.contains(&json!({"ids":[second_id]}).to_string()),
+        "{output}"
     );
 
-    let (status, _, empty_msg_body) = post_mcp(
+    // A delivery failure must not strand a running cell or hide its output.
+    std::fs::rename(figure_dir.join("receipts"), figure_dir.join("previous")).unwrap();
+    std::fs::write(figure_dir.join("receipts"), "").unwrap();
+    let (_, _, body) = post_mcp(
         &client,
         &mcp_url,
         "secret-tok",
         Some(&sid),
         None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": "tools/call",
-            "params": {
-                "name": "send_message_to_user_async",
-                "arguments": { "message": "   " }
-            }
-        }),
+        json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{
+            "name":"exec","arguments":{"code":r#"
+await tools.send_message_to_user_async({message:"Running"});
+text("progress");
+await yield_control();
+text("done");
+"#}}}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(empty_msg_body["result"]["isError"], true);
+    let result = &body["result"];
+    assert_eq!(result["isError"], true);
+    let output = result["content"][0]["text"].as_str().unwrap();
+    assert!(output.contains("progress"), "{output}");
+    assert!(output.contains("Receipt delivery failed:"), "{output}");
+    let id = output
+        .split_once("Script running with cell ID ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    assert!(call("wait", json!({"cell_id":id})).await.contains("done"));
 
     // schedule_wakeup validates after/at and returns id + at.
     let (status, _, wake_body) = post_mcp(
@@ -524,7 +496,6 @@ async fn pty_manager_does_not_reinsert_cancelled_or_shutdown_processes() {
 fn receipts_emit_native_thread_items_suppress_mutated_reads_and_save_by_key() {
     use super::receipts::CodeModeReceipt;
     use super::receipts::ReceiptRecorder;
-    use super::receipts::load_receipt;
     use super::receipts::receipt_key;
     use super::receipts::record_exec_command;
     use super::receipts::record_fs_op;
@@ -806,14 +777,7 @@ async fn schedule_wakeup_and_switch_project_work_over_mcp() {
         .collect();
     assert_eq!(
         tool_names,
-        vec![
-            "exec",
-            "wait",
-            "request_user_input_async",
-            "send_message_to_user_async",
-            "schedule_wakeup",
-            "switch_project",
-        ]
+        vec!["exec", "wait", "schedule_wakeup", "switch_project",]
     );
 
     let (status, _, wake_body) = post_mcp(

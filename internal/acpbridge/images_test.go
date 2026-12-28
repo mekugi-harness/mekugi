@@ -25,7 +25,7 @@ func TestMarkdownImageScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range []string{artifact, other, filepath.Join(home, "outside.png"),
-		filepath.Join(cwd, "not published.png"), filepath.Join(cwd, "tool image.png")} {
+		filepath.Join(cwd, "not published.png"), filepath.Join(cwd, "tool image.png"), filepath.Join(cwd, "receipt.png")} {
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -46,6 +46,13 @@ func TestMarkdownImageScope(t *testing.T) {
 	sess.applyUpdateLocked([]byte(`{"sessionUpdate":"tool_call","toolCallId":"message","rawInput":{
 		"ToolName":"send_message_to_user_async","Arguments":{"message":"![tool](tool%20image.png)"},
 		"message":"![not published](not%20published.png)"}}`), AgentConfig{}, false)
+	_, effect := sess.applyUpdateLocked([]byte(`{"sessionUpdate":"tool_call","toolCallId":"cell","status":"failed",
+		"rawInput":{"ServerName":"mekugi-code-mode","ToolName":"wait","Arguments":{"cell_id":"2"}},
+		"rawOutput":{"text":"Script failed"}}`), AgentConfig{}, true)
+	if effect == nil || effect.receiptCode != "wait:2" {
+		t.Fatalf("missing wait receipt: %+v", effect)
+	}
+	sess.attachReceiptLocked("cell", codeModeReceipt{Items: []byte(`[{"type":"agentMessage","delivery":"async","text":"![result](receipt.png)"}]`)})
 	b := &Bridge{
 		agents:   map[string]*agentProcess{"agy": {cfg: AgentConfig{Kind: "agy"}}},
 		sessions: map[sessionKey]*sessionState{key: sess},
@@ -56,6 +63,7 @@ func TestMarkdownImageScope(t *testing.T) {
 	}{
 		{artifact, "active", 200},
 		{"tool%20image.png", "active", 200},
+		{"receipt.png", "active", 200},
 		{artifact, "unknown", 404},
 		{other, "active", 404},
 		{"not%20published.png", "active", 404},
@@ -97,5 +105,17 @@ func TestGeminiMarkdownVideo(t *testing.T) {
 	b.ServeMarkdownImage(rec, req)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "video/mp4" || !bytes.Contains(rec.Body.Bytes(), []byte("ftypmp42")) {
 		t.Fatalf("video response: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestGeminiAsyncReceiptProjection(t *testing.T) {
+	var sess sessionState
+	update := []byte(`{"sessionUpdate":"tool_call_update","toolCallId":"devbox-message:m","status":"completed",
+		"mekugiItems":[{"type":"agentMessage","id":"m","delivery":"async","text":"Working"}]}`)
+	for range 2 {
+		sess.applyUpdateLocked(update, AgentConfig{Kind: "gemini"}, false)
+	}
+	if len(sess.items) != 1 || sess.items[0].toolMessage != "Working" || len(sess.items[0].MekugiItems) == 0 {
+		t.Fatalf("unexpected Gemini snapshot: %+v", sess.items)
 	}
 }

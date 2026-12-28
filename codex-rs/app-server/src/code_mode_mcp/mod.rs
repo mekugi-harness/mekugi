@@ -33,10 +33,7 @@ use axum::routing::get;
 use axum::routing::post;
 use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
-use codex_code_mode::CodeModeOutputTruncation;
-use codex_code_mode::CodeModeSession;
 use codex_code_mode::CodeModeSessionDelegate;
-use codex_code_mode::CodeModeSessionOptions;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS;
@@ -44,14 +41,13 @@ use codex_code_mode::DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL;
 use codex_code_mode::DEFAULT_WAIT_YIELD_TIME_MS;
 use codex_code_mode::ExecuteRequest;
 use codex_code_mode::FunctionCallOutputContentItem;
+use codex_code_mode::McpSession;
 use codex_code_mode::NotificationFuture;
 use codex_code_mode::ProcessOwnedGrpcCodeModeSessionProvider;
 use codex_code_mode::RuntimeResponse;
-use codex_code_mode::TerminateRequest;
 use codex_code_mode::ToolCatalogFormat;
 use codex_code_mode::ToolDefinition;
 use codex_code_mode::ToolInvocationFuture;
-use codex_code_mode::WaitOutcome;
 use codex_code_mode::WaitRequest;
 use codex_code_mode::execute_fs_op;
 use codex_code_mode::parse_exec_source;
@@ -68,9 +64,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::code_mode_mcp::async_user::handle_request_user_input_async;
 use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
-use crate::code_mode_mcp::async_user::handle_send_message_to_user_async;
 use crate::code_mode_mcp::async_user::handle_switch_project;
 use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
@@ -107,9 +101,8 @@ pub struct CodeModeMcpConfig {
 struct McpSessionState {
     workdir: Mutex<PathBuf>,
     acp_session_id: Mutex<Option<String>>,
-    code_mode: Mutex<Option<Arc<dyn CodeModeSession>>>,
+    code_mode: Mutex<Option<Arc<McpSession<McpSessionDelegate>>>>,
     pty: Arc<PtyManager>,
-    next_question_id: AtomicU64,
     next_wakeup_id: AtomicU64,
     last_used: Mutex<Instant>,
 }
@@ -121,7 +114,6 @@ impl McpSessionState {
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
             pty: Arc::new(PtyManager::new()),
-            next_question_id: AtomicU64::new(1),
             next_wakeup_id: AtomicU64::new(1),
             last_used: Mutex::new(Instant::now()),
         }
@@ -153,7 +145,7 @@ struct ServerState {
 struct McpSessionDelegate {
     workdir: PathBuf,
     pty: Arc<PtyManager>,
-    recorder: Arc<ReceiptRecorder>,
+    recorder: ReceiptRecorder,
 }
 
 impl CodeModeSessionDelegate for McpSessionDelegate {
@@ -164,7 +156,7 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
     ) -> ToolInvocationFuture<'a> {
         let workdir = self.workdir.clone();
         let pty = Arc::clone(&self.pty);
-        let recorder = Arc::clone(&self.recorder);
+        let recorder = &self.recorder;
         Box::pin(async move {
             let input = invocation.input.unwrap_or(Value::Null);
             if invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
@@ -179,15 +171,26 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                 .await
                 .map_err(|err| format!("fs task panicked: {err}"))?;
                 let result = result?;
-                record_fs_op(&recorder, &input_for_rec, &result, before);
+                record_fs_op(recorder, &input_for_rec, &result, before);
                 return Ok(CodeModeToolResult::Json(result));
             }
             match invocation.tool_name.name.as_str() {
+                codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME => {
+                    let questions = codex_code_mode::async_questions(input)?;
+                    let result =
+                        json!({"ids": questions.iter().map(|q| &q.id).collect::<Vec<_>>()});
+                    recorder.record_message(String::new(), Some(questions))?;
+                    Ok(CodeModeToolResult::Json(result))
+                }
+                codex_code_mode::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME => {
+                    recorder.record_message(codex_code_mode::async_message(input)?, None)?;
+                    Ok(CodeModeToolResult::Json(json!({"accepted": true})))
+                }
                 "exec_command" => {
                     let result = pty
                         .exec_command(&input, &workdir, cancellation_token)
                         .await?;
-                    record_exec_command(&recorder, &input, &result);
+                    record_exec_command(recorder, &input, &result);
                     Ok(CodeModeToolResult::Json(result))
                 }
                 "write_stdin" => {
@@ -204,7 +207,7 @@ impl CodeModeSessionDelegate for McpSessionDelegate {
                         tokio::task::spawn_blocking(move || execute_view_image(&input, &workdir))
                             .await
                             .map_err(|err| format!("view_image task panicked: {err}"))??;
-                    record_view_image(&recorder, &input_for_rec);
+                    record_view_image(recorder, &input_for_rec);
                     Ok(CodeModeToolResult::Json(result))
                 }
                 other => Err(format!("unknown nested tool: {other}")),
@@ -309,7 +312,7 @@ fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, figure, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image).";
+const MCP_EXEC_DESCRIPTION: &str = "Execute an async JavaScript module in Mekugi Code Mode (V8 isolate with text, image, figure, fs, utils, and nested tools: exec_command, wait_command, write_stdin, view_image, request_user_input_async, send_message_to_user_async).";
 
 fn create_server_state(
     provider: Arc<dyn CodeModeSessionProvider>,
@@ -348,8 +351,6 @@ fn create_server_state(
         "tools": [
             exec_mcp,
             tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::request_user_input_async_tool_spec()),
-            tool_spec_to_mcp_json(&code_mode_mcp_contract::send_message_to_user_async_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::switch_project_tool_spec()),
         ]
@@ -718,16 +719,6 @@ async fn handle_mcp_post(
             let call_res = match tool_name {
                 "exec" => handle_exec_tool(&state, &session, &arguments).await,
                 "wait" => handle_wait_tool(&state, &session, &arguments).await,
-                "request_user_input_async" => handle_request_user_input_async(
-                    &arguments,
-                    &session.next_question_id,
-                )
-                .map(|(text, is_error)| (vec![json!({ "type": "text", "text": text })], is_error)),
-                "send_message_to_user_async" => {
-                    handle_send_message_to_user_async(&arguments).map(|(text, is_error)| {
-                        (vec![json!({ "type": "text", "text": text })], is_error)
-                    })
-                }
                 "schedule_wakeup" => handle_schedule_wakeup(&arguments, &session.next_wakeup_id)
                     .map(|(text, is_error)| {
                         (vec![json!({ "type": "text", "text": text })], is_error)
@@ -822,7 +813,7 @@ async fn get_or_create_session(
 
 async fn reset_broken_code_mode_session(
     session: &McpSessionState,
-    failed: &Arc<dyn CodeModeSession>,
+    failed: &Arc<McpSession<McpSessionDelegate>>,
 ) {
     let removed = {
         let mut guard = session.code_mode.lock().await;
@@ -843,19 +834,14 @@ async fn reset_broken_code_mode_session(
 async fn ensure_code_mode_session(
     state: &ServerState,
     session: &McpSessionState,
-) -> Result<Arc<dyn CodeModeSession>, String> {
+) -> Result<Arc<McpSession<McpSessionDelegate>>, String> {
     {
         let guard = session.code_mode.lock().await;
         if let Some(existing) = guard.as_ref() {
             return Ok(Arc::clone(existing));
         }
     }
-    let options = CodeModeSessionOptions {
-        output_truncation: CodeModeOutputTruncation::Server,
-        heartbeat_interval_s: 15,
-        ..CodeModeSessionOptions::default()
-    };
-    let created = state.provider.create_session_with_options(options).await?;
+    let created = Arc::new(McpSession::open(state.provider.as_ref()).await?);
     let extra = {
         let mut guard = session.code_mode.lock().await;
         if let Some(existing) = guard.as_ref() {
@@ -911,11 +897,10 @@ async fn handle_exec_tool(
     };
 
     let cm_session = ensure_code_mode_session(state, session).await?;
-    let recorder = Arc::new(ReceiptRecorder::new());
-    let delegate: Arc<dyn CodeModeSessionDelegate> = Arc::new(McpSessionDelegate {
-        workdir: cell_workdir.clone(),
+    let delegate = Arc::new(McpSessionDelegate {
+        workdir: cell_workdir,
         pty: Arc::clone(&session.pty),
-        recorder: Arc::clone(&recorder),
+        recorder: ReceiptRecorder::new(),
     });
 
     let started = Instant::now();
@@ -927,14 +912,7 @@ async fn handle_exec_tool(
         max_output_tokens: Some(max_output_tokens),
     };
 
-    let cell = match cm_session.execute(request, delegate, None).await {
-        Ok(cell) => cell,
-        Err(err) => {
-            reset_broken_code_mode_session(session, &cm_session).await;
-            return Err(err);
-        }
-    };
-    let response = match cell.initial_response().await {
+    let response = match cm_session.execute(request, delegate.clone()).await {
         Ok(resp) => resp,
         Err(err) => {
             reset_broken_code_mode_session(session, &cm_session).await;
@@ -946,7 +924,7 @@ async fn handle_exec_tool(
         &state.figure_dir,
         response,
         elapsed,
-        Some((raw_code, &cell_workdir, &recorder)),
+        Some((raw_code, &delegate.workdir, &delegate.recorder)),
     )
     .await)
 }
@@ -977,26 +955,12 @@ async fn handle_wait_tool(
 
     let cm_session = ensure_code_mode_session(state, session).await?;
     let started = Instant::now();
-    let outcome = if terminate {
-        cm_session
-            .terminate(TerminateRequest {
-                cell_id: CellId::new(cell_id.to_string()),
-                max_output_tokens,
-            })
-            .await
-    } else {
-        cm_session
-            .wait(
-                WaitRequest {
-                    cell_id: CellId::new(cell_id.to_string()),
-                    yield_time_ms,
-                    max_output_tokens,
-                },
-                None,
-            )
-            .await
+    let request = WaitRequest {
+        cell_id: CellId::new(cell_id.to_string()),
+        yield_time_ms,
+        max_output_tokens,
     };
-    let outcome = match outcome {
+    let (outcome, delegate) = match cm_session.observe(request, terminate).await {
         Ok(outcome) => outcome,
         Err(err) => {
             reset_broken_code_mode_session(session, &cm_session).await;
@@ -1004,10 +968,12 @@ async fn handle_wait_tool(
         }
     };
     let elapsed = started.elapsed();
-    let response = match outcome {
-        WaitOutcome::LiveCell(resp) | WaitOutcome::MissingCell(resp) => resp,
-    };
-    Ok(format_runtime_response(&state.figure_dir, response, elapsed, None).await)
+    let response = RuntimeResponse::from(outcome);
+    let wait_key = format!("wait:{cell_id}");
+    let receipt = delegate
+        .as_ref()
+        .map(|d| (wait_key.as_str(), d.workdir.as_path(), &d.recorder));
+    Ok(format_runtime_response(&state.figure_dir, response, elapsed, receipt).await)
 }
 
 fn parse_data_url_image(image_url: &str) -> Option<(&str, &str)> {
@@ -1027,7 +993,7 @@ async fn format_runtime_response(
     receipt_ctx: Option<(&str, &std::path::Path, &ReceiptRecorder)>,
 ) -> (Vec<Value>, bool) {
     let wall_secs = elapsed.as_secs_f64();
-    let (header, items, failed, script_error) = match response {
+    let (header, items, mut failed, script_error) = match response {
         RuntimeResponse::Yielded {
             cell_id,
             content_items,
@@ -1142,14 +1108,28 @@ async fn format_runtime_response(
         let receipt_items = recorder.build_items(cell_workdir, script_error.as_deref());
         if !receipt_items.is_empty() {
             let dir = figure_dir.to_path_buf();
+            // Identical scripts or wait IDs and rounded timings can carry different events.
+            let messaging = receipt_items.iter().any(|item| {
+                matches!(
+                    item,
+                    codex_app_server_protocol::ThreadItemPayload::AgentMessage { .. }
+                )
+            });
+            let receipt_start = out.len();
+            out.push_str(&format!("\nReceipt: {}", uuid::Uuid::now_v7().simple()));
             let code_owned = raw_code.to_string();
             let out_owned = out.clone();
             let save_res = tokio::task::spawn_blocking(move || {
                 save_receipt(&dir, &code_owned, &out_owned, receipt_items)
             })
             .await;
-            if let Ok(Err(err)) = save_res {
+            if let Err(err) = save_res.map_err(|e| e.to_string()).and_then(|r| r) {
+                out.truncate(receipt_start);
                 tracing::warn!("failed to persist code-mode receipt: {err}");
+                if messaging {
+                    out.push_str(&format!("\nReceipt delivery failed: {err}"));
+                    failed = true;
+                }
             }
         }
     }

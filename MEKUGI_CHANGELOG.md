@@ -27,11 +27,13 @@ git diff rust-v0.173.0 HEAD
   owns its app-server lifecycle and private control socket.
   `mekugi-app-server` also exposes a hidden `--code-mode-mcp` mode that serves
   a localhost Streamable HTTP MCP endpoint (`exec`, `wait`,
-  `request_user_input_async`, `send_message_to_user_async`, plus `fs`, `utils`,
-  and `figure`) backed by its sibling `codex-code-mode-host` for bundled ACP
+  `schedule_wakeup`, `switch_project`). Async questions and messages are
+  nested in `exec`, alongside `fs`, `utils` and `figure`. The server uses
+  its sibling `codex-code-mode-host` for bundled ACP
   connector sessions without changing the stock app-server JSON-RPC protocol,
   and persists content-keyed structured execution receipts (`<figure_dir>/receipts/`)
-  for client transcript projection without adding tokens to model output.
+  for client transcript projection. Async results include a receipt ID
+  instead of repeating user-facing text and previews in model output.
   `codex-code-mode` exposes the MCP session, async tool validation and
   host file operations to other MCP servers without requiring `codex-core`.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS

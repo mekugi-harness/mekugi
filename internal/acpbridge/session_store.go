@@ -54,21 +54,21 @@ type updateSideEffect struct {
 // sessionItem is a normalized, chunk-collapsed ACP transcript entry cached
 // server-side in acpbridge so browsers only fetch paginated tail snapshots.
 type sessionItem struct {
-	toolMessage string // Markdown published by an async message tool.
-	Kind       string           `json:"kind"` // "user" | "thought" | "assistant" | "tool"
-	ID         string           `json:"id"`
-	Text       string           `json:"text,omitempty"`
-	Images     []jsontext.Value `json:"images,omitempty"`
-	ToolCallID string           `json:"toolCallId,omitempty"`
-	Name       string           `json:"name,omitempty"`
-	Title      string           `json:"title,omitempty"`
-	ToolKind   string           `json:"toolKind,omitempty"`
-	Status     string           `json:"status,omitempty"`
-	RawInput   jsontext.Value   `json:"rawInput,omitzero"`
-	RawOutput  jsontext.Value   `json:"rawOutput,omitzero"`
-	Content    jsontext.Value   `json:"content,omitzero"`
-	Locations  jsontext.Value   `json:"locations,omitzero"`
-	Meta       jsontext.Value   `json:"meta,omitzero"`
+	toolMessage string           // Markdown published by an async message tool.
+	Kind        string           `json:"kind"` // "user" | "thought" | "assistant" | "tool"
+	ID          string           `json:"id"`
+	Text        string           `json:"text,omitempty"`
+	Images      []jsontext.Value `json:"images,omitempty"`
+	ToolCallID  string           `json:"toolCallId,omitempty"`
+	Name        string           `json:"name,omitempty"`
+	Title       string           `json:"title,omitempty"`
+	ToolKind    string           `json:"toolKind,omitempty"`
+	Status      string           `json:"status,omitempty"`
+	RawInput    jsontext.Value   `json:"rawInput,omitzero"`
+	RawOutput   jsontext.Value   `json:"rawOutput,omitzero"`
+	Content     jsontext.Value   `json:"content,omitzero"`
+	Locations   jsontext.Value   `json:"locations,omitzero"`
+	Meta        jsontext.Value   `json:"meta,omitzero"`
 	MekugiItems jsontext.Value   `json:"mekugiItems,omitzero"`
 	MekugiOps   jsontext.Value   `json:"mekugiOps,omitzero"`
 }
@@ -277,9 +277,10 @@ func (s *sessionState) applyUpdateLocked(
 
 	case "tool_call", "tool_call_update":
 		var u struct {
-			DevboxCell *struct {
+			MekugiItems jsontext.Value `json:"mekugiItems"`
+			DevboxCell  *struct {
 				CellID    string `json:"cellId"`
-				StartedMs int64 `json:"startedMs"`
+				StartedMs int64  `json:"startedMs"`
 			} `json:"devboxCell"`
 			ToolCallID string         `json:"toolCallId"`
 			Name       string         `json:"name"`
@@ -334,7 +335,10 @@ func (s *sessionState) applyUpdateLocked(
 		} else if len(it.RawInput) == 0 && len(u.Args) > 0 && u.Args.Kind() != 'n' {
 			it.RawInput = bytes.Clone(u.Args)
 		}
-		if u.Title != "" || u.Name != "" || len(u.RawInput) > 0 || len(u.Args) > 0 {
+		if cfg.Kind == "gemini" && u.MekugiItems.Kind() == '[' {
+			s.attachReceiptLocked(u.ToolCallID, codeModeReceipt{Items: u.MekugiItems})
+		}
+		if len(it.MekugiItems) == 0 && (u.Title != "" || u.Name != "" || len(u.RawInput) > 0 || len(u.Args) > 0) {
 			it.toolMessage = asyncToolMessage(it)
 		}
 		if len(u.RawOutput) > 0 && u.RawOutput.Kind() != 'n' {
@@ -373,7 +377,7 @@ func (s *sessionState) applyUpdateLocked(
 		}
 		shouldRefreshRuntime := isRuntimeRelevantTool(it.Name, it.Title)
 		if len(it.MekugiItems) == 0 && len(it.MekugiOps) == 0 && canFetchReceipts {
-			if code, ok := extractCodeModeExecCode(it.Name, it.RawInput); ok {
+			if code, ok := receiptSource(it.Name, it.RawInput); ok {
 				if outText := extractToolOutputText(it.RawOutput, it.Content); outText != "" {
 					return nil, &updateSideEffect{
 						receiptToolCallID: u.ToolCallID,
@@ -467,6 +471,7 @@ func (s *sessionState) attachReceiptLocked(toolCallID string, rec codeModeReceip
 	apply := func(it *sessionItem) {
 		if len(rec.Items) > 0 {
 			it.MekugiItems = bytes.Clone(rec.Items)
+			it.toolMessage = receiptMessages(rec.Items)
 		}
 		if len(rec.Ops) > 0 {
 			it.MekugiOps = bytes.Clone(rec.Ops)

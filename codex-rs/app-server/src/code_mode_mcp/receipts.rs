@@ -19,6 +19,8 @@ use codex_app_server_protocol::FileUpdateChange;
 use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::PatchChangeKind;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_protocol::items::AgentMessageDelivery;
+use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::CommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::TurnItem as CoreTurnItem;
@@ -45,6 +47,10 @@ const MAX_RECEIPT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 enum RecordedEvent {
+    Message {
+        text: String,
+        questions: Option<Vec<AsyncUserInputQuestion>>,
+    },
     Read {
         path: String,
     },
@@ -95,6 +101,19 @@ impl ReceiptRecorder {
         }
     }
 
+    pub(crate) fn record_message(
+        &self,
+        text: String,
+        questions: Option<Vec<AsyncUserInputQuestion>>,
+    ) -> Result<(), String> {
+        let mut events = self.events.lock().map_err(|_| "receipt unavailable")?;
+        if events.len() >= MAX_EVENTS_PER_RECEIPT {
+            return Err("cell receipt full".into());
+        }
+        events.push(RecordedEvent::Message { text, questions });
+        Ok(())
+    }
+
     pub(crate) fn record_figure(&self, id: String, raw_json: String) {
         self.push(RecordedEvent::Figure { id, raw_json });
     }
@@ -135,6 +154,23 @@ impl ReceiptRecorder {
 
         for event in events {
             match event {
+                RecordedEvent::Message { text, questions } => {
+                    flush_reads(
+                        &mut pending_reads,
+                        &mut pending_read_norms,
+                        cell_workdir,
+                        &mut items,
+                    );
+                    items.push(ThreadItemPayload::AgentMessage {
+                        id: format!("cm-message-{}", items.len()),
+                        text,
+                        questions,
+                        delivery: Some(AgentMessageDelivery::Async),
+                        phase: None,
+                        moderation: None,
+                        memory_citation: None,
+                    });
+                }
                 RecordedEvent::Read { path } => {
                     let norm = normalize_rel_path(&path);
                     if mutated_paths.contains(&norm) {
@@ -518,6 +554,9 @@ pub(crate) fn save_receipt(
     }
     let payload = serde_json::to_vec(&CodeModeReceipt { version: 2, items })
         .map_err(|err| format!("serialize receipt failed: {err}"))?;
+    if payload.len() as u64 > MAX_RECEIPT_FILE_BYTES {
+        return Err("receipt exceeds the delivery limit".into());
+    }
     write_atomic_if_absent(&receipt_dir, &format!("{key}.json"), &payload)
         .map_err(|err| format!("write receipt {key} failed: {err}"))?;
     Ok(key)

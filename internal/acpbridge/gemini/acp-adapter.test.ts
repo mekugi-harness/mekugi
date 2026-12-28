@@ -556,6 +556,7 @@ try {
         status?: string;
         rawInput?: { ServerName?: string; ToolName?: string; Arguments?: { code?: string } };
         rawOutput?: { text?: string };
+        mekugiItems?: unknown[];
         devboxCell?: { cellId: string; startedMs: number };
       };
     };
@@ -666,12 +667,22 @@ try {
 
   // Gemini saves only the method. The authenticated Devbox receipt, not
   // the time quoted by the assistant, drives both live and replay updates.
+  const message = { type: "agentMessage", delivery: "async", id: "notice", text: "Running checks" };
   const wakePrompt = Promise.withResolvers<string>();
   channel.onPrompt = wakePrompt.resolve;
   const at = new Date(Date.now() + 900_000).toISOString();
   channel.beforeReply = wakePrompt.promise.then(async text => {
     const ticket = text.match(/ticket="([a-f0-9]{24}):([a-f0-9]{32})"/);
     assert.ok(ticket);
+    assert.match(text, /tools\.request_user_input_async/);
+    assert.match(text, /tools\.send_message_to_user_async/);
+    const messages = join(tempRoot, "devbox-messages");
+    await mkdir(messages);
+    await writeFile(join(messages, ticket[1] + ".jsonl"), [
+      JSON.stringify({ turn: "old", items: [{ ...message, text: "wrong" }] }),
+      JSON.stringify({ turn: ticket[2], items: [message] }),
+      "{",
+    ].join("\n"));
     wakeupTime = Date.now();
     const dir = join(tempRoot, "devbox-wakeups");
     await mkdir(dir);
@@ -689,6 +700,9 @@ try {
       params: { sessionId: sid, prompt: [{ type: "text", text: "Schedule a check" }] },
     });
     assert.equal(emitted.pop()?.error, undefined);
+    const messages = (emitted.filter(m => m.method === "session/update") as typeof updates)
+      .flatMap(m => m.params.update.mekugiItems ?? []);
+    assert.deepEqual(messages, [message]);
     const receipts = (emitted.filter(m => m.method === "session/update") as typeof updates)
       .map(m => m.params.update)
       .filter(u => u.rawInput?.ToolName === "schedule_wakeup" && u.rawOutput?.text);
@@ -704,7 +718,7 @@ try {
     id: 111, method: "session/prompt",
     params: { sessionId: sid, prompt: [{ type: "text", text: "Another check" }] },
   });
-  assert.doesNotMatch(JSON.stringify(emitted), /Check CI|wrong/);
+  assert.doesNotMatch(JSON.stringify(emitted), /Check CI|wrong|Running checks/);
   assert.match(JSON.stringify(emitted), /did not schedule/);
   emitted.length = 0;
   await cold.handleMessage({ id: 112, method: "session/load", params: { sessionId: sid } });
@@ -721,6 +735,7 @@ try {
   assert.deepEqual(emitted.at(-1)?.result, {});
   assert.deepEqual(await readdir(receiptDir), []);
   assert.deepEqual(await readdir(join(tempRoot, "devbox-wakeups")), []);
+  assert.deepEqual(await readdir(join(tempRoot, "devbox-messages")), []);
   // A second adapter already has the pre-turn file. Keep WebChannel
   // open, with no assistant text, while checking both IDs and tool names.
   const peer = makeJournalAdapter();

@@ -28,7 +28,8 @@ external service dependencies:
   bound to `127.0.0.1:0` with a random per-process bearer token and stdin-EOF
   parent-death cleanup. That helper runs Mekugi's own sibling
   `codex-code-mode-host`, serves Streamable HTTP MCP (`exec`, `wait`,
-  `request_user_input_async`, `send_message_to_user_async`) with
+  `schedule_wakeup`, `switch_project`) with nested
+  `tools.request_user_input_async`, `tools.send_message_to_user_async`,
   native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
   `figure(spec)`, and writes emitted figures directly into `acpbridge`'s figure
   directory. `acpbridge` attaches the server via ACP `mcpServers` (passing
@@ -70,9 +71,10 @@ external service dependencies:
 - **Code Mode cell rendering & structured receipts**: `mekugi-app-server
   --code-mode-mcp` records structured execution receipts (exact `fs` unified
   diffs, `exec_command` exit codes/output, `view_image` paths, and `figure`
-  emissions) under `<figure_dir>/receipts/` keyed by a content digest of the
-  script and output text so zero extra tokens enter model output. `acpbridge`
-  attaches those receipts (`mekugiOps`) to both `bridge/session/snapshot` items
+  emissions, plus async messages and questions) under `<figure_dir>/receipts/`.
+  The key hashes the script (or `wait` cell ID) and output. Each receipt
+  adds a unique ID to the output to disambiguate repeated calls. `acpbridge`
+  attaches those receipts (`mekugiItems`) to both `bridge/session/snapshot` items
   and live `tool_call` / `tool_call_update` updates, and the WebUI projects
   them directly into native `Read` / `Edit` / `Run` / `Image` / `Figure` rows
   (falling back to lightweight JS AST parsing only for legacy sessions without

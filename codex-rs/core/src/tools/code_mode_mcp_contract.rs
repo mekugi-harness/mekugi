@@ -6,10 +6,7 @@ use std::path::PathBuf;
 use chrono::DateTime;
 use chrono::TimeDelta;
 use chrono::Utc;
-use codex_code_mode::NormalizeRequestUserInputError;
-use codex_code_mode::RequestUserInputToolArgs;
-use codex_code_mode::normalize_request_user_input_tool_args_detailed;
-use codex_protocol::request_user_input::QuestionOptionPreview;
+use codex_prompts::ResolvedModelMessages;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
 use serde_json::Value;
@@ -27,34 +24,11 @@ use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::handlers::view_image_spec::create_view_image_tool;
 use crate::tools::registry::ToolExecutor as _;
 
-const DEFAULT_REQUEST_USER_INPUT_ASYNC_DESCRIPTION: &str =
-    "Ask questions mid-turn. Returns {ids:[...]}. Replies arrive in <question_answers>.";
-
-/// Normalized preview figures extracted from one validated async question.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NormalizedAsyncQuestionPreviews {
-    /// `(option_index, frozen_figure_json)` pairs for options with `preview_figure`.
-    pub preview_figures: Vec<(usize, String)>,
-}
-
 /// Canonical `wait` tool spec owned by `codex-core`.
 pub fn wait_tool_spec() -> ToolSpec {
     create_wait_tool(
         /*description_override*/ None, /*parameters_override*/ None,
     )
-}
-
-/// Canonical `request_user_input_async` tool spec owned by `codex-core`.
-pub fn request_user_input_async_tool_spec() -> ToolSpec {
-    RequestUserInputAsyncHandler {
-        description: DEFAULT_REQUEST_USER_INPUT_ASYNC_DESCRIPTION.to_string(),
-    }
-    .spec()
-}
-
-/// Canonical `send_message_to_user_async` tool spec owned by `codex-core`.
-pub fn send_message_to_user_async_tool_spec() -> ToolSpec {
-    SendMessageToUserAsyncHandler.spec()
 }
 
 /// Canonical `schedule_wakeup` tool spec owned by `codex-core`.
@@ -67,8 +41,7 @@ pub fn switch_project_tool_spec() -> ToolSpec {
     SwitchProject.spec()
 }
 
-/// Canonical nested Code Mode tool specs (`exec_command`, `write_stdin`,
-/// `wait_command`, `view_image`) owned by `codex-core`.
+/// Tools available inside the built-in MCP server's JavaScript cells.
 pub fn nested_code_mode_tool_specs() -> Vec<ToolSpec> {
     let mut exec_command = create_exec_command_tool(ExecCommandHandlerOptions {
         allow_tty: true,
@@ -85,6 +58,13 @@ pub fn nested_code_mode_tool_specs() -> Vec<ToolSpec> {
             .push_str(&crate::mekugi_guidance::mcp_shell_guidance(&path));
     }
     vec![
+        RequestUserInputAsyncHandler {
+            description: ResolvedModelMessages::bundled()
+                .request_user_input_async_description()
+                .into_owned(),
+        }
+        .spec(),
+        SendMessageToUserAsyncHandler.spec(),
         exec_command,
         create_write_stdin_tool(),
         create_wait_command_tool(),
@@ -94,51 +74,6 @@ pub fn nested_code_mode_tool_specs() -> Vec<ToolSpec> {
             include_environment_id: false,
         }),
     ]
-}
-
-/// Validates `request_user_input_async` arguments using `codex-core`'s
-/// canonical normalization and returns per-question frozen `preview_figure` payloads.
-pub fn validate_request_user_input_async_args(
-    args: Value,
-) -> Result<Vec<NormalizedAsyncQuestionPreviews>, String> {
-    let parsed: RequestUserInputToolArgs = serde_json::from_value(args)
-        .map_err(|err| format!("invalid request_user_input_async arguments: {err}"))?;
-    let normalized = normalize_request_user_input_tool_args_detailed(parsed)
-        .map_err(NormalizeRequestUserInputError::into_message)?;
-    Ok(normalized
-        .questions
-        .into_iter()
-        .map(|question| {
-            let preview_figures = question
-                .options
-                .unwrap_or_default()
-                .into_iter()
-                .enumerate()
-                .filter_map(|(idx, opt)| match opt.preview {
-                    Some(QuestionOptionPreview::Figure { figure }) => Some((idx, figure)),
-                    _ => None,
-                })
-                .collect();
-            NormalizedAsyncQuestionPreviews { preview_figures }
-        })
-        .collect())
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendMessageArgs {
-    message: String,
-}
-
-/// Validates `send_message_to_user_async` arguments.
-pub fn validate_send_message_to_user_async_args(args: Value) -> Result<String, String> {
-    let parsed: SendMessageArgs = serde_json::from_value(args)
-        .map_err(|err| format!("invalid send_message_to_user_async arguments: {err}"))?;
-    let trimmed = parsed.message.trim();
-    if trimmed.is_empty() {
-        return Err("message must not be empty".to_string());
-    }
-    Ok(trimmed.to_string())
 }
 
 #[derive(Debug, Deserialize)]

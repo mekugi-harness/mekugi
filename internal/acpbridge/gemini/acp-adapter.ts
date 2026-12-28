@@ -104,6 +104,41 @@ async function readWakeups(path: string): Promise<WakeupReceipt[]> {
   return entries;
 }
 
+type UserMessage = { id: string; type: "agentMessage"; delivery: "async" };
+
+// Live reconciliation reads only complete new records. Replay starts at zero.
+async function readMessages(path: string, offset = 0) {
+  const byTurn = new Map<string, UserMessage[]>();
+  const file = path && await open(path, "r").catch(() => null);
+  if (file) {
+    try {
+      const { size } = await file.stat();
+      if (size > offset) {
+        const data = Buffer.alloc(size - offset);
+        const { bytesRead } = await file.read(data, 0, data.length, offset);
+        const complete = data.subarray(0, bytesRead).lastIndexOf(10) + 1;
+        for (const line of data.toString("utf8", 0, complete).split("\n")) {
+          if (!line) continue;
+          try {
+            const { turn, items } = JSON.parse(line);
+            if (typeof turn !== "string" || !Array.isArray(items)) continue;
+            const batch = byTurn.get(turn) ?? [];
+            for (const item of items) {
+              if (item?.type === "agentMessage" && item.delivery === "async" &&
+                  typeof item.id === "string" && item.id) batch.push(item);
+            }
+            byTurn.set(turn, batch);
+          } catch { /* Ignore a torn append. */ }
+        }
+        offset += complete;
+      }
+    } finally {
+      await file.close();
+    }
+  }
+  return { byTurn, offset };
+}
+
 function applyWakeup(tool: GeminiConversationTool, receipt?: WakeupReceipt) {
   if (!receipt) {
     tool.status = "failed";
@@ -624,7 +659,21 @@ export class GeminiAcpAdapter {
     const wakeupPath = this.devboxJournalPath
       ? join(dirname(this.devboxJournalPath), "devbox-wakeups", chat + ".jsonl")
       : "";
-    return { marker, chat, wakeupPath, path: this.receiptDir ? join(this.receiptDir, key + ".jsonl") : "" };
+    const messagePath = this.devboxJournalPath
+      ? join(dirname(this.devboxJournalPath), "devbox-messages", chat + ".jsonl")
+      : "";
+    return { marker, chat, wakeupPath, messagePath, path: this.receiptDir ? join(this.receiptDir, key + ".jsonl") : "" };
+  }
+
+  private publishMessages(sessionId: string, items?: UserMessage[]) {
+    for (const item of items ?? []) {
+      this.notifyUpdate(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "devbox-message:" + item.id,
+        status: "completed",
+        mekugiItems: [item],
+      });
+    }
   }
 
   private notifyUpdate(sessionId: string, update: Record<string, unknown>): void {
@@ -1311,10 +1360,11 @@ export class GeminiAcpAdapter {
             abortController: null,
           };
           this.sessions.set(sessionId, state);
-          const { marker, path, wakeupPath } = this.receiptLocation(state.accountId, sessionId);
-          const [saved, recent] = await Promise.all([
+          const { marker, path, wakeupPath, messagePath } = this.receiptLocation(state.accountId, sessionId);
+          const [saved, recent, messages] = await Promise.all([
             readDevboxExecJournal(path, marker),
             readDevboxExecJournal(this.devboxJournalPath, marker),
+            readMessages(messagePath),
           ]);
           const receipts = new Map(saved.map((e) => [receiptKey(e), e]));
           const savedKeys = new Set(receipts.keys());
@@ -1410,6 +1460,7 @@ export class GeminiAcpAdapter {
                 }
               }
             }
+            if (item.wakeupTurn) this.publishMessages(sessionId, messages.byTurn.get(item.wakeupTurn));
             for (const image of item.images ?? []) {
               this.notifyUpdate(sessionId, {
                 sessionUpdate: "user_message_chunk",
@@ -1535,8 +1586,8 @@ export class GeminiAcpAdapter {
           // A cancelled draft may already have receipts but no remote CID.
           this.sessions.delete(sessionId);
           if (owner || sessionId.startsWith("gemini-draft:")) {
-            const { path, wakeupPath } = this.receiptLocation(owner ?? "", sessionId);
-            for (const file of [path, wakeupPath]) {
+            const { path, wakeupPath, messagePath } = this.receiptLocation(owner ?? "", sessionId);
+            for (const file of [path, wakeupPath, messagePath]) {
               if (file) await this.receiptWrites.run(() => unlink(file).catch((err) => {
                 if (err.code !== "ENOENT") console.error("Could not delete Gemini Devbox receipts.");
               }));
@@ -1608,8 +1659,9 @@ export class GeminiAcpAdapter {
           };
           const calls = new Map<string, LiveCall>();
           let rid = "";
-          const { marker, path, chat, wakeupPath } = this.receiptLocation(session.accountId, sessionId);
+          const { marker, path, chat, wakeupPath, messagePath } = this.receiptLocation(session.accountId, sessionId);
           const turn = crypto.randomUUID().replaceAll("-", "");
+          let messageOffset = messagePath ? await stat(messagePath).then(s => s.size, () => 0) : 0;
           const claimedWakeups = new Set<string>();
           const claimedJournalKeys = new Set<string>();
           const promptStart = Date.now();
@@ -1691,6 +1743,10 @@ export class GeminiAcpAdapter {
                 if (!needsReceipt(call)) publishCall(call);
               }
             }
+            const messages = await readMessages(messagePath, messageOffset);
+            if (!current()) return;
+            messageOffset = messages.offset;
+            this.publishMessages(sessionId, messages.byTurn.get(turn));
             const wakeups = ordered.filter(({ tool, end }) =>
               end !== undefined && tool.serverName === "Mekugi Devbox" &&
               tool.toolName === "schedule_wakeup" && !tool.output
@@ -1773,6 +1829,7 @@ export class GeminiAcpAdapter {
               context,
               "Include this exact comment line in every Mekugi Devbox exec script for this chat:",
               marker,
+              "Pass the same ticket below to tools.request_user_input_async and tools.send_message_to_user_async.",
               `For schedule_wakeup, pass ticket="${chat}:${turn}" for this turn only.`,
             ].filter(Boolean).join("\n");
             let currentInput =
@@ -1843,7 +1900,7 @@ export class GeminiAcpAdapter {
                   if (!call.receipt) publishCall(call);
                 }
                 if ((rid && call.tool.toolName === "tool") || needsReceipt(call) ||
-                    (!active && call.tool.toolName === "schedule_wakeup")) void schedule();
+                    (!active && call.tool.serverName === "Mekugi Devbox")) void schedule();
               } else if (ev.type === "append") {
                 emittedText += ev.text;
                 this.notifyUpdate(sessionId, {

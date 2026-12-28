@@ -8,6 +8,7 @@ import {
 } from "./acp.svelte";
 import {
   acpCatalogToModels,
+  asyncMessages,
   parseAcpFigureSegments,
   projectAcpTranscript,
   type AcpCatalogView,
@@ -555,12 +556,8 @@ export class AcpStreamAdapter extends AcpThreadActions {
             untrack(() => state.loadFigure(fig.id));
           }
         }
-        if (
-          item.status !== "failed" &&
-          item.mcp?.tool === "send_message_to_user_async" &&
-          typeof item.mcp.args?.message === "string"
-        ) {
-          for (const seg of parseAcpFigureSegments(item.mcp.args.message)) {
+        for (const message of asyncMessages(item)) {
+          for (const seg of parseAcpFigureSegments(message)) {
             if (seg.kind === "figure" && seg.id) {
               untrack(() => state.loadFigure(seg.id!));
             }

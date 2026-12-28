@@ -108,12 +108,31 @@ func (b *Bridge) imageMessages(key sessionKey) (AgentConfig, string, []string) {
 		item := &sess.items[i]
 		if item.Text != "" {
 			messages = append(messages, item.Text)
-		} else if item.toolMessage != "" && item.Status != "failed" {
+		} else if item.toolMessage != "" && (item.Status != "failed" || len(item.MekugiItems) != 0) {
 			messages = append(messages, item.toolMessage)
 		}
 	}
 	b.mu.Unlock()
 	return cfg, cwd, messages
+}
+
+// Async messages survive a subsequent error in the same cell.
+func receiptMessages(raw []byte) string {
+	var items []struct {
+		Type     string `json:"type"`
+		Delivery string `json:"delivery"`
+		Text     string `json:"text"`
+	}
+	if json.Unmarshal(raw, &items) != nil {
+		return ""
+	}
+	var messages []string
+	for _, item := range items {
+		if item.Type == "agentMessage" && item.Delivery == "async" && item.Text != "" {
+			messages = append(messages, item.Text)
+		}
+	}
+	return strings.Join(messages, "\n\n")
 }
 
 // Match extractMcpEnvelope and detectMcpMeta in the ACP projection. Resolve

@@ -247,14 +247,7 @@ function isAcpSessionFocused(machineId: string, agentId: string, sessionId: stri
 }
 
 function hasAsyncUserMessage(item: AcpProjectionState["items"][number] | undefined): boolean {
-  return (
-    !!item &&
-    item.kind === "tool_call" &&
-    item.status !== "failed" &&
-    item.mcp?.tool === "send_message_to_user_async" &&
-    typeof item.mcp.args?.message === "string" &&
-    item.mcp.args.message.trim().length > 0
-  );
+  return !!item && item.kind === "tool_call" && !!acpProjection?.asyncMessages(item).length;
 }
 
 function isAgentMessageUpdate(
