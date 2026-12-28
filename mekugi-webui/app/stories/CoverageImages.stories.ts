@@ -98,3 +98,30 @@ export const TranscriptScreenshots: Story = {
     }
   },
 };
+
+export const TranscriptVideos: Story = {
+  args: {
+    markdown: [
+      "Here is the recorded preview:",
+      "![Preview](demo.webm)",
+      "[Open recording](demo.webm)",
+      "![Expired](missing.mp4)",
+    ].join("\n\n"),
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    const player = (await canvas.findByLabelText("Preview", {
+      selector: "video",
+    })) as HTMLVideoElement;
+    await waitFor(() => expect(player.videoWidth).toBe(320));
+    await expect(player.controls).toBe(true);
+    await expect(player.paused).toBe(true);
+    await expect(player.src).toMatch(/^blob:/);
+    await expect(await canvas.findByText("Video unavailable · Expired")).toBeVisible();
+    const trigger = canvas.getByRole("link", { name: "Open recording" });
+    await userEvent.click(trigger);
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole("dialog");
+    await waitFor(() => expect(dialog.querySelector("video")?.videoWidth).toBe(320));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+  },
+};

@@ -20,8 +20,8 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   admission (`app-server/src/request_processors/file_inputs.rs`), session
   copies and native media (`core/src/session/file_upload.rs`,
   `core/src/client/video.rs`), Markdown
-  image capture (`app-server/src/transcript_images.rs`), retained session
-  images (`utils/image/src/retained.rs`),
+  media capture (`app-server/src/transcript_images.rs`), retained session
+  media (`utils/image/src/retained.rs`),
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   executor filesystem observations and effects (`exec-server`),
@@ -74,7 +74,7 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, Markdown images, AGY and Gemini dictation |
+| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, Markdown media, Gemini videos, AGY and Gemini dictation |
 | `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
 | `internal/headless` | Noninteractive automation client and JSONL host evidence |

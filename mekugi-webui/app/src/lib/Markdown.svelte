@@ -163,7 +163,11 @@
     if (!value) return;
     event.preventDefault();
     const link = parseDetailLink(value);
-    if (link?.kind === "file" && !link.range && /\.(?:png|jpe?g|gif|webp)$/i.test(link.path)) {
+    if (
+      link?.kind === "file" &&
+      !link.range &&
+      /\.(?:png|jpe?g|gif|webp|mp4|webm)$/i.test(link.path)
+    ) {
       linkError = undefined;
       selectedImage = { path: link.path, trigger: target };
       return;

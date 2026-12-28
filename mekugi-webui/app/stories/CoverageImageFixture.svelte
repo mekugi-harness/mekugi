@@ -38,6 +38,9 @@
     return png;
   };
   stream.markdownImage = async (path) => {
+    if (path.endsWith("demo.webm"))
+      return (await fetch(new URL("./demo.webm", import.meta.url))).blob();
+    if (path.endsWith("missing.mp4")) throw new Error("Unavailable");
     if (path.endsWith("missing.png")) throw new Error("Unavailable");
     return png;
   };

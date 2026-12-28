@@ -78,6 +78,17 @@ func runFakeACPServer() {
 				}
 
 				switch msg.Method {
+				case "session/video":
+					var params struct {
+						SessionID string `json:"sessionId"`
+						Path      string `json:"path"`
+					}
+					var clip []byte
+					if json.Unmarshal(msg.Params, &params) == nil && params.SessionID == "owned" && params.Path == "gemini-video/123.mp4" {
+						clip = []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08mdat")
+					}
+					result, _ := json.Marshal(map[string][]byte{"data": clip})
+					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: result})
 				case "dictation/open":
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{"ready":true}`)})
 				case "dictation/send":

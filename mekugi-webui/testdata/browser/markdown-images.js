@@ -32,6 +32,17 @@ async (page) => {
   await page.goto(base + "/?agy#machine=demo&acp=review&session=source", { waitUntil: "commit" });
   await verify("Proposal", 180);
   await verify("Workspace", 64);
+  const clip = page.locator('video[aria-label="Replay"]');
+  await clip.scrollIntoViewIfNeeded();
+  const played = await clip.evaluate(async video => {
+    if (!video.controls || !video.paused || !video.src.startsWith("blob:")) return false;
+    video.muted = true;
+    await video.play();
+    await new Promise(resolve => video.requestVideoFrameCallback(resolve));
+    video.pause();
+    return video.videoWidth === 320;
+  });
+  if (!played) throw Error("Transcript video did not play");
   await page.getByText("Image unavailable · Missing", { exact: true }).waitFor();
   await page.locator('a[href="' + remote + '"]').getByText("Image unavailable · Remote").waitFor();
   if (contacted || requests.length) throw Error("ACP image used the wrong host");

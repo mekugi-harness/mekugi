@@ -10,7 +10,7 @@ use base64::Engine;
 use sha2::Digest;
 use sha2::Sha256;
 
-/// Immutable raster payloads shared by transcript items within one thread.
+/// Immutable media payloads shared by transcript items within one thread.
 #[derive(Clone)]
 pub struct RetainedImages(Storage);
 
@@ -107,7 +107,31 @@ impl RetainedImages {
         self.save(bytes, None).await.map(|(digest, _)| digest)
     }
 
-    /// Decode before publishing a reference. Keep the exact encoded bytes for display.
+    /// Recognize video containers only for Markdown. The browser decodes the stream.
+    pub fn video_mime(data: &[u8]) -> Option<&'static str> {
+        if data.starts_with(b"\x1a\x45\xdf\xa3")
+            && data[..data.len().min(512)]
+                .windows(7)
+                .any(|w| w == b"\x42\x82\x84webm")
+        {
+            return Some("video/webm");
+        }
+        let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+        if !(16..=512).contains(&size) || !size.is_multiple_of(4) || data.get(4..8)? != b"ftyp" {
+            return None;
+        }
+        let brands = data.get(8..size)?;
+        if brands
+            .chunks_exact(4)
+            .enumerate()
+            .any(|(index, brand)| index != 1 && brand.starts_with(b"mp4"))
+        {
+            return Some("video/mp4");
+        }
+        None
+    }
+
+    /// Decode rasters before publishing. Only keyed Markdown media may be video.
     #[tracing::instrument(skip_all)]
     pub async fn save(&self, bytes: Vec<u8>, key: Option<String>) -> Option<(String, Vec<u8>)> {
         if bytes.len() > Self::LIMIT {
@@ -116,7 +140,13 @@ impl RetainedImages {
         let storage = self.0.clone();
         tokio::task::spawn_blocking(move || {
             let digest = format!("{:x}", Sha256::digest(&bytes));
-            if !matches!(&storage, Storage::Persistent(root) if root.join(&digest).is_file()) {
+            let video = Self::video_mime(&bytes).is_some();
+            if video && key.is_none() {
+                return None;
+            }
+            let stored =
+                matches!(&storage, Storage::Persistent(root) if root.join(&digest).is_file());
+            if !stored && !video {
                 let mut reader = image::ImageReader::new(Cursor::new(&bytes))
                     .with_guessed_format()
                     .ok()?;
@@ -137,9 +167,9 @@ impl RetainedImages {
                 limits.max_image_height = Some(16384);
                 reader.limits(limits);
                 reader.decode().ok()?;
-                if let Storage::Persistent(root) = &storage {
-                    publish(root, &digest, &bytes).ok()?;
-                }
+            }
+            if !stored && let Storage::Persistent(root) = &storage {
+                publish(root, &digest, &bytes).ok()?;
             }
             match storage {
                 Storage::Persistent(root) => {

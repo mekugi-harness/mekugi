@@ -631,10 +631,11 @@ git diff rust-v0.173.0 HEAD
   reads, path checks and `POST /api/resources/attachment-image` accept
   paths in the selected thread's workspace or its `SESSION_TMP`. Without
   a thread ID, attachment reads still require an admitted workspace.
-  Completed messages can retain decoded and verified raster images by
-  thread. Ephemeral threads keep images in memory. Markdown previews use
-  `markdown` and `itemId` on the attachment endpoint. Only message arrival
-  can fetch public HTTP(S) images.
+  Completed messages can retain decoded raster images and signature-checked
+  MP4 and WebM containers by thread. Ephemeral threads keep media in memory.
+  Markdown previews use `markdown` and `itemId` on the attachment endpoint,
+  which can also return video bytes. Only message arrival can fetch public
+  HTTP(S) media.
   Code Mode publishes image digests as `functions.image` function outputs.
   Clients can request the bytes by item ID and digest via
   `POST /api/resources/image` or ignore these transcript items.

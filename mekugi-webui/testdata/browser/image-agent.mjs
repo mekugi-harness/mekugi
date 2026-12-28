@@ -14,6 +14,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
       const text = [
         "![Proposal](" + process.argv[2] + ")",
         "![Workspace](icon-64.png)",
+        "![Replay](" + process.argv[2].replace("btw-proposal.png", "demo.webm") + ")",
         "![Missing](missing.png)",
         "![Remote](https://example.invalid/image.png)",
       ].join("\n\n");

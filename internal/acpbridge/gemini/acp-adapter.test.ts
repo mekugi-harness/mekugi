@@ -463,16 +463,18 @@ try {
     await writeFile(journal, [unmarked, other, ...records].map((v) => JSON.stringify(v)).join("\n"));
   });
   const resultText = "Done.\n\n[Figure: Status](mekugi:figure/fig_1234567890abcdef)";
+  const videoMarker = "http://googleusercontent.com/generated_video_content/123";
+  const videoRef = "![Generated video](gemini-video/123.mp4)";
   channel.replies.push([
     toolStatus(1),
     toolStatus(4),
     // The final exec has no terminal frame before the answer.
     toolStatus(1),
     wrapPsFrame(0, pbB(5, [
-      ...pbB(2, pbS(1, resultText + "\n\nhttp://googleusercontent.com/lmdx_content/abc123")),
+      ...pbB(2, pbS(1, resultText + "\n\nhttp://googleusercontent.com/lmdx_content/abc123\n\n" + videoMarker)),
       ...pbB(37, pbB(1, pbS(1, "Inspecting repository status... Done."))),
     ])),
-    wrapPsFrame(1, pbB(5, pbB(2, pbS(1, resultText)))),
+    wrapPsFrame(1, pbB(5, pbB(2, pbS(1, resultText + "\n\n" + videoMarker)))),
   ]);
   emitted.length = 0;
   await adapter.handleMessage({
@@ -531,7 +533,7 @@ try {
     .filter((u) => u.params.update.sessionUpdate === "agent_message_chunk")
     .map((u) => u.params.update.content?.text ?? "")
     .join("");
-  assert.equal(msgChunks, "Done.\n\n[Figure: Status](mekugi:figure/fig_1234567890abcdef)");
+  assert.equal(msgChunks, resultText + "\n\n" + videoRef);
 
   setSystemTime();
   const projected = (events: typeof updates) => events
@@ -971,6 +973,17 @@ try {
             reply[24] = mode;
             return [["c_loaded", "r_loaded"], null, [[prompt, null, null, null, [[null, null, null, files]]]], reply];
           };
+          if (body.includes("c_video")) {
+            const history = turn(3, "Show me");
+            const candidate = history[3][0][0];
+            candidate[1] = ["Here\n\n" + videoMarker];
+            const file = Array(12).fill(null);
+            file[2] = "generated_video_123.mp4";
+            file[7] = [null, "https://contribution.usercontent.google.com/clip?private=yes"];
+            file[11] = "video/mp4";
+            candidate[12] = [{ "60": [[[[file]]]] }];
+            return new Response(batchRpcBody(rpc, [[history]]));
+          }
           if (body.includes("c_images")) {
             const file = (name: string) => {
               const entry = Array(12).fill(null);
@@ -1158,6 +1171,8 @@ try {
         requested.push(url.hostname + url.pathname + ":" + url.searchParams.get("authuser"));
         const headers = { "content-type": "image/png" };
         switch (url.pathname) {
+          case "/clip":
+            return new Response("movie", { headers: { "content-type": "video/mp4" } });
           case "/blue=s512":
             return Response.redirect("https://lh3.google.com/blue?authuser=9");
           case "/blue":
@@ -1190,6 +1205,28 @@ try {
       assert.ok(requested.includes("lh3.google.com/blue:0"));
       assert.ok(requested.every((s) => !s.includes("untrusted") && s.endsWith(":0")));
       assert.ok(!JSON.stringify(emitted).includes("googleusercontent.com"));
+
+      emitted.length = 0;
+      await psAdapter.handleMessage({
+        jsonrpc: "2.0", id: 72, method: "session/load", params: { sessionId: "c_video" },
+      });
+      assert.ok(!JSON.stringify(emitted).includes("private=yes"));
+      const events = emitted.filter((m) => m.method === "session/update") as typeof updates;
+      assert.equal(events.at(-1)?.params.update.content?.text, "Here\n\n" + videoRef);
+      for (const sessionId of ["c_images", "c_video"]) {
+        await psAdapter.handleMessage({
+          jsonrpc: "2.0", id: 73, method: "session/video",
+          params: { sessionId, path: "gemini-video/123.mp4" },
+        });
+        const result = emitted.pop();
+        if (sessionId === "c_images") assert.ok(result?.error);
+        else assert.deepEqual(result?.result, {
+          mimeType: "video/mp4", data: Buffer.from("movie").toString("base64"),
+        });
+      }
+      assert.deepEqual(requested.filter((s) => s.includes("/clip")), [
+        "contribution.usercontent.google.com/clip:0",
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }

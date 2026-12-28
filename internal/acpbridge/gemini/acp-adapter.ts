@@ -1366,6 +1366,18 @@ export class GeminiAcpAdapter {
           });
           return;
         }
+        case "session/video": {
+          const session = typeof params.sessionId === "string" && this.sessions.get(params.sessionId);
+          if (!session || !session.remoteCid || typeof params.path !== "string") {
+            this.replyError(msg.id, -32602, "Unknown video.");
+            return;
+          }
+          const client = this.accounts.get(session.accountId)?.client;
+          const video = await client?.readVideo(session.remoteCid, params.path).catch(() => null);
+          if (!video) this.replyError(msg.id, -32004, "Video unavailable.");
+          else this.reply(msg.id, video);
+          return;
+        }
         case "session/set_config_option": {
           const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
           const configId = typeof params.configId === "string" ? params.configId.trim() : "";

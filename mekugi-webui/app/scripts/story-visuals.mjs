@@ -186,14 +186,33 @@ async function capture(browser, origin, { id, tags }, layout, destination) {
     );
     const paired = tags?.includes("paired");
     await waitForPaint(page, paired);
-    const png = await page.screenshot({
-      animations: "disabled",
-      caret: "hide",
-      fullPage: true,
-      // Chromium can briefly shrink the page while capturing overflow.
-      // Keep that resize from disposing the painted xterm under a paused clock.
-      style: paired ? `body { min-width: ${width}px !important }` : undefined,
-    });
+    const screenshot = () =>
+      page.screenshot({
+        animations: "disabled",
+        caret: "hide",
+        fullPage: true,
+        // Chromium can briefly shrink the page while capturing overflow.
+        // Keep that resize from disposing the painted xterm under a paused clock.
+        style: paired ? `body { min-width: ${width}px !important }` : undefined,
+      });
+    let png = await screenshot();
+    if (await page.locator("video").count()) {
+      // Chromium's native loading animation outlives loadeddata and ignores
+      // the paused page clock. Capture only after the controls settle.
+      await page.waitForFunction(
+        () => [...document.querySelectorAll("video")].every((video) => video.readyState >= 2),
+        null,
+        { timeout: 5000, polling: 50 },
+      );
+      const deadline = performance.now() + 5000;
+      let stable = 0;
+      while (stable < 2) {
+        const next = await screenshot();
+        stable = next.equals(png) ? stable + 1 : 0;
+        if (performance.now() > deadline) throw Error("Video controls did not settle");
+        png = next;
+      }
+    }
     await Bun.write(join(destination, id + "--" + layout + ".png"), png);
     return createHash("sha256").update(png).digest("hex");
   } catch (error) {

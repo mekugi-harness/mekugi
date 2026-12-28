@@ -29,6 +29,13 @@ func setupImageConnector(t *testing.T, origin, machines string) {
 	if err := os.WriteFile(path, png, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	clip, err := os.ReadFile("app/stories/demo.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brain, "demo.webm"), clip, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fixture, err := filepath.Abs("testdata/browser/image-agent.mjs")
 	if err != nil {
 		t.Fatal(err)

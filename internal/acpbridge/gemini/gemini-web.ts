@@ -1338,16 +1338,17 @@ export class GeminiWebClient implements Provider {
       .slice(0, limit);
   }
 
-  private async readPreview(source: string, signal: AbortSignal): Promise<GeminiPreview | null> {
+  private async readMedia(source: string, kind: "image" | "video", signal: AbortSignal): Promise<GeminiPreview | null> {
     let url = new URL(source);
-    if (url.origin !== "https://lh3.googleusercontent.com") return null;
-    url.pathname += "=s512";
+    const video = kind === "video";
+    const origin = video ? "https://contribution.usercontent.google.com" : "https://lh3.googleusercontent.com";
+    if (url.origin !== origin) return null;
+    if (!video) url.pathname += "=s512";
     const slot = String(this.jar.authUser);
     // Private uploads bounce through lh3.google.com for authorization.
     // Check each hop before selecting cookies; never replay a signed URL.
     for (let hop = 0; hop < 4; hop++) {
-      if (url.origin !== "https://lh3.googleusercontent.com" &&
-          url.origin !== "https://lh3.google.com") return null;
+      if (url.origin !== origin && (video || url.origin !== "https://lh3.google.com")) return null;
       if (url.username || url.password) return null;
       url.searchParams.set("authuser", slot);
       const response = await this.fetchWithCookies(url.href, { signal });
@@ -1358,9 +1359,9 @@ export class GeminiWebClient implements Provider {
         continue;
       }
       const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-      const limit = 1 << 20;
+      const limit = video ? 20 << 20 : 1 << 20;
       if (!response.ok || !response.body || !mimeType ||
-          !/^image\/(png|jpeg|webp|gif|avif)$/.test(mimeType) ||
+          (video ? mimeType !== "video/mp4" : !/^image\/(png|jpeg|webp|gif|avif)$/.test(mimeType)) ||
           Number(response.headers.get("content-length")) > limit) {
         await response.body?.cancel();
         return null;
@@ -1395,9 +1396,39 @@ export class GeminiWebClient implements Provider {
     return extractTurnSteps(turn, undefined, rid).tools;
   }
 
-  async getConversation(cid: string): Promise<GeminiConversationDetail> {
+  // Resolve the provider's placeholder against this conversation only. Never
+  // put signed URLs or video bytes into the transcript or its snapshots.
+  async readVideo(cid: string, path: string): Promise<GeminiPreview | null> {
+    const id = /^gemini-video\/(\d+)\.mp4$/.exec(path)?.[1];
+    if (!id) return null;
+    const signal = AbortSignal.timeout(30_000);
+    for await (const turns of this.conversationPages(cid, signal)) {
+      for (const turn of turns) {
+        const candidates = valueAt(turn, 3, 0);
+        if (!Array.isArray(candidates)) continue;
+        for (const candidate of candidates) {
+          // Unlike the surrounding positional arrays, extensions are keyed by field number.
+          const extensions = valueAt(candidate, 12, 0);
+          if (!extensions || typeof extensions !== "object" || !("60" in extensions)) continue;
+          const videos = valueAt(extensions[60], 0);
+          if (!Array.isArray(videos)) continue;
+          for (const video of videos) {
+            const file = valueAt(video, 0, 0);
+            const name = valueAt(file, 2);
+            const source = valueAt(file, 7, 1);
+            if (name === `generated_video_${id}.mp4` &&
+                valueAt(file, 11) === "video/mp4" && typeof source === "string") {
+              return this.readMedia(source, "video", signal);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private async *conversationPages(cid: string, signal?: AbortSignal) {
     const bootstrap = this.bootstrap ?? (await this.init());
-    const rawTurns: unknown[] = [];
     let cursor: string | null = null;
     for (let page = 0; page < 4; page++) {
       const payload = await this.batchExecute(
@@ -1405,15 +1436,21 @@ export class GeminiWebClient implements Provider {
         "hNvQHb",
         JSON.stringify([cid, 50, cursor, 1, [0], [4], null, 1]),
         bootstrap.language,
+        !signal,
+        signal,
       );
       const pageTurns = Array.isArray(payload[0]) ? (payload[0] as unknown[]) : [];
-      if (pageTurns.length > 0) {
-        rawTurns.push(...pageTurns);
-      }
+      yield pageTurns;
       const nextCursor = typeof payload[1] === "string" && payload[1] ? payload[1] : null;
       if (!nextCursor || nextCursor === cursor) break;
       cursor = nextCursor;
     }
+  }
+
+  async getConversation(cid: string): Promise<GeminiConversationDetail> {
+    const bootstrap = this.bootstrap ?? (await this.init());
+    const rawTurns: unknown[] = [];
+    for await (const page of this.conversationPages(cid)) rawTurns.push(...page);
     if (rawTurns.length === 0) {
       throw new ConversationGoneError("Conversation no longer exists.");
     }
@@ -1512,7 +1549,7 @@ export class GeminiWebClient implements Provider {
       for (let i = 0; i < jobs.length && remaining && !signal.aborted; i += 4) {
         const batch = jobs.slice(i, i + 4);
         const results = await Promise.all(batch.map(({ source }) =>
-          this.readPreview(source, signal).catch(() => null),
+          this.readMedia(source, "image", signal).catch(() => null),
         ));
         for (const [index, image] of results.entries()) {
           if (!image || image.data.length > remaining) continue;
@@ -2228,6 +2265,8 @@ export function cleanGeminiMarkdown(text: string): string {
   if (!text) return "";
   if (!text.includes("googleusercontent.com/")) return text;
   return text
+    .replace(/https?:\/\/googleusercontent\.com\/generated_video_content\/(\d+)/g,
+      "![Generated video](gemini-video/$1.mp4)")
     .replace(/^[ \t]*https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+[ \t]*$/gm, "")
     .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[A-Za-z0-9_-]+?\d+(?=[A-Z][a-z])/g, "")
     .replace(/https?:\/\/googleusercontent\.com\/[a-z0-9_]+_content\/[^\s)\]]+/g, "")

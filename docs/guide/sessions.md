@@ -138,18 +138,22 @@ reset ignores it).
 
 In the browser, Markdown images appear inline. Select a local screenshot
 or a link to a PNG, JPEG, GIF or WebP file to open the image viewer.
-In Codex sessions, links to files in `SESSION_TMP` work alongside
-workspace links.
+Embed an MP4 or WebM with `![Preview](demo.mp4)` to play it inline.
+Select a local video link to open the player in a dialog. Playback
+depends on your browser's codec support. In Codex sessions, links to
+files in `SESSION_TMP` work alongside workspace links.
 
-In ACP sessions, local images must still exist in the workspace or the
-current Antigravity conversation's brain directory. Remote images remain
-links. The browser never loads a remote image directly from the transcript.
+In ACP sessions, local images and videos must still exist in the workspace
+or the current Antigravity conversation's brain directory. Remote media
+remain links. Gemini's generated videos play through the signed-in
+account while the original clip is available. ACP previews are limited
+to 20 MiB each. The browser never loads remote media directly.
 
 In Codex sessions, the execution machine can fetch public HTTP(S)
-images and save verified copies with the session. Selecting a remote
-image opens its original URL. Reopening a conversation uses saved copies
-without contacting the image host. An older local image can still open
-if the file exists. A missing remote copy leaves the link available.
+images and videos up to 32 MiB and save copies with the session.
+Selecting a remote image opens its original URL. Reopening a conversation
+uses saved copies without contacting the host. An older local file can
+still open if it exists. A missing remote copy leaves the link available.
 
 ## Figures and reports
 

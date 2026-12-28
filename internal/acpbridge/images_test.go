@@ -74,3 +74,28 @@ func TestMarkdownImageScope(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiMarkdownVideo(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	key := sessionKey{agentID: "gemini", sessionID: "owned"}
+	b.sessions[key] = &sessionState{items: []sessionItem{
+		{Kind: "assistant", Text: "![Generated video](gemini-video/123.mp4)"},
+	}}
+	params := map[string]string{"agentId": "gemini", "sessionId": "owned", "path": "gemini-video/123.mp4"}
+	client := connectBridgeWS(t, b)
+	if resp := client.call("session/video", params); resp.Error == nil {
+		t.Fatal("private video method exposed on ACP proxy")
+	}
+	body := url.Values{"agentId": {"gemini"}, "sessionId": {"owned"}, "path": {"gemini-video/123.mp4"}}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	b.ServeMarkdownImage(rec, req)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "video/mp4" || !bytes.Contains(rec.Body.Bytes(), []byte("ftypmp42")) {
+		t.Fatalf("video response: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}

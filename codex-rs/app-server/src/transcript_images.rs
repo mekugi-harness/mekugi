@@ -1,4 +1,4 @@
-//! Retain Markdown image bytes independently of transcript text and scratch lifetimes.
+//! Retain Markdown media bytes independently of transcript text and scratch lifetimes.
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -64,7 +64,7 @@ fn sources(text: &str) -> impl Iterator<Item = String> + '_ {
             if !is_web(&dest_url)
                 && matches!(
                     dest_url.rsplit('.').next()?.to_ascii_lowercase().as_str(),
-                    "png" | "jpg" | "jpeg" | "gif" | "webp"
+                    "png" | "jpg" | "jpeg" | "gif" | "webp" | "mp4" | "webm"
                 ) =>
         {
             normalize(&dest_url)
@@ -245,7 +245,7 @@ pub(super) async fn preview(
     let captures = &processor.thread_state_manager.image_captures;
     captures.wait(thread, &key).await;
     if let Some(bytes) = scope.store.lookup(&key).await {
-        return raster_image_response(bytes);
+        return media_response(bytes);
     }
     // Earlier recordings can still reference files on this machine.
     if !is_web(&source)
@@ -253,9 +253,16 @@ pub(super) async fn preview(
         && let Some(bytes) = scope.read_local(&source).await
         && let Some((_, bytes)) = scope.store.save(bytes, Some(key)).await
     {
-        return raster_image_response(bytes);
+        return media_response(bytes);
     }
     attachment_unavailable_response()
+}
+
+fn media_response(bytes: Vec<u8>) -> Response {
+    if let Some(mime) = RetainedImages::video_mime(&bytes) {
+        return super::binary_response(mime, bytes);
+    }
+    raster_image_response(bytes)
 }
 
 impl Scope {

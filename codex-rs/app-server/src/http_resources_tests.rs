@@ -871,7 +871,10 @@ async fn session_screenshots_survive_scratch_cleanup_and_stay_private() -> Resul
             expected
         );
     }
-    let mut markdown = String::new();
+    let clip = dir.path().join("demo.mp4");
+    let mp4 = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom\0\0\0\x08mdat";
+    std::fs::write(&clip, mp4)?;
+    let mut markdown = format!("[Demo]({})\n\n", clip.display());
     let names = ["hidpi-vs-legacy", "native-hidpi", "composer-thumbnails"];
     let paths = names.map(|name| dir.path().join(format!("{name}.png")));
     for (path, name) in paths.iter().zip(names) {
@@ -941,6 +944,9 @@ async fn session_screenshots_survive_scratch_cleanup_and_stay_private() -> Resul
     dir.close()?;
     let preview =
         |path: &Path| request(serde_json::json!({"path":path,"markdown":true,"itemId":"reply"}));
+    let video = handle_attachment_image(&processor, preview(&clip)).await;
+    assert_eq!(video.headers()[CONTENT_TYPE], "video/mp4");
+    assert_eq!(response_parts(video).await, (StatusCode::OK, mp4.to_vec()));
     for path in paths {
         let response = handle_attachment_image(&processor, preview(&path)).await;
         assert_eq!(response.headers()[CONTENT_TYPE], "image/png");
