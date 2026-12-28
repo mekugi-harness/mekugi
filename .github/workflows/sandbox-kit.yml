@@ -32,6 +32,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test harness tool updater
+        run: sh sandbox-kit/test-harness-tools.sh
+
       - name: Extract kit metadata
         id: meta
         run: |

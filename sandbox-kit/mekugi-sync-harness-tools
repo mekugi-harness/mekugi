@@ -1,0 +1,303 @@
+#!/bin/sh
+# Keep mekugi-harness CLI tools (kantei, kagami, togi) installed and up to date.
+# Supports --build (pinned fatal install into /usr/local/bin) and runtime prep
+# (parallel latest-release checks with 1h cache, SHA256 verification, atomic
+# replacement in /home/agent/.local/bin, non-fatal fallback if baseline works).
+set -eu
+
+BUILD_MODE=0
+FORCE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --build) BUILD_MODE=1 ;;
+        --force) FORCE=1 ;;
+        -h|--help)
+            printf '%s\n' "Usage: mekugi-sync-harness-tools [--build] [--force]"
+            exit 0
+            ;;
+        *)
+            printf 'mekugi-sync-harness-tools: unknown option: %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+BASE_URL="${MEKUGI_HARNESS_BASE_URL:-https://github.com/mekugi-harness}"
+CONNECT_TIMEOUT="${MEKUGI_HARNESS_CONNECT_TIMEOUT:-5}"
+MAX_TIME="${MEKUGI_HARNESS_MAX_TIME:-30}"
+CACHE_TTL="${MEKUGI_HARNESS_CACHE_TTL:-3600}"
+
+if [ "$BUILD_MODE" -eq 1 ]; then
+    BIN_DIR="${MEKUGI_HARNESS_BIN_DIR:-/usr/local/bin}"
+    FALLBACK_BIN_DIR=""
+    CACHE_DIR=""
+else
+    BIN_DIR="${MEKUGI_HARNESS_BIN_DIR:-/home/agent/.local/bin}"
+    FALLBACK_BIN_DIR="${MEKUGI_HARNESS_FALLBACK_BIN_DIR:-/usr/local/bin}"
+    CACHE_DIR="${MEKUGI_HARNESS_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/mekugi-harness-tools}"
+fi
+
+resolve_triple() {
+    arch="${MEKUGI_HARNESS_ARCH:-$(uname -m)}"
+    case "$arch" in
+        x86_64|amd64) printf '%s' "x86_64-unknown-linux-gnu" ;;
+        aarch64|arm64) printf '%s' "aarch64-unknown-linux-gnu" ;;
+        *)
+            printf 'mekugi-sync-harness-tools: unsupported architecture: %s\n' "$arch" >&2
+            return 1
+            ;;
+    esac
+}
+
+TRIPLE="$(resolve_triple)"
+
+if [ "$BUILD_MODE" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ -n "$CACHE_DIR" ]; then
+    stamp="$CACHE_DIR/last-check"
+    if [ -f "$stamp" ]; then
+        now="$(date +%s)"
+        prev="$(cat "$stamp" 2>/dev/null || printf '0')"
+        case "$prev" in
+            ''|*[!0-9]*) prev=0 ;;
+        esac
+        if [ $((now - prev)) -lt "$CACHE_TTL" ]; then
+            exit 0
+        fi
+    fi
+fi
+
+mkdir -p "$BIN_DIR"
+[ -z "$CACHE_DIR" ] || mkdir -p "$CACHE_DIR"
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mekugi-sync-tools.XXXXXX")"
+trap 'rm -rf -- "$WORK_DIR"' EXIT HUP INT TERM
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+semver_gt() {
+    # Returns 0 if $1 > $2 (strip optional leading v).
+    a="${1#v}"
+    b="${2#v}"
+    [ "$a" != "$b" ] || return 1
+    IFS=. read -r a1 a2 a3 <<EOF
+$a
+EOF
+    IFS=. read -r b1 b2 b3 <<EOF
+$b
+EOF
+    a1="${a1:-0}"; a2="${a2:-0}"; a3="${a3:-0}"
+    b1="${b1:-0}"; b2="${b2:-0}"; b3="${b3:-0}"
+    a3="${a3%%-*}"; b3="${b3%%-*}"
+    for pair in "$a1:$b1" "$a2:$b2" "$a3:$b3"; do
+        x="${pair%%:*}"; y="${pair#*:}"
+        case "$x$y" in
+            *[!0-9]*)
+                return 0
+                ;;
+        esac
+        if [ "$x" -gt "$y" ]; then return 0; fi
+        if [ "$x" -lt "$y" ]; then return 1; fi
+    done
+    return 1
+}
+
+installed_version() {
+    tool="$1"
+    for dir in "$BIN_DIR" "$FALLBACK_BIN_DIR"; do
+        [ -n "$dir" ] || continue
+        if [ -x "$dir/$tool" ]; then
+            out="$("$dir/$tool" --version 2>/dev/null || true)"
+            ver="$(printf '%s' "$out" | awk '{print $2; exit}')"
+            if [ -n "$ver" ]; then
+                printf '%s' "${ver#v}"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+pinned_version() {
+    case "$1" in
+        kantei) printf '%s' "${KANTEI_VERSION:-}" ;;
+        kagami) printf '%s' "${KAGAMI_VERSION:-}" ;;
+        togi)   printf '%s' "${TOGI_VERSION:-}" ;;
+    esac
+}
+
+sync_one() {
+    tool="$1"
+    status_file="$WORK_DIR/${tool}.status"
+    msg_file="$WORK_DIR/${tool}.msg"
+    tdir="$WORK_DIR/$tool"
+    mkdir -p "$tdir"
+
+    cur_ver="$(installed_version "$tool" || true)"
+    pin="$(pinned_version "$tool")"
+
+    if [ "$BUILD_MODE" -eq 1 ] && [ -n "$pin" ]; then
+        tag="v${pin#v}"
+        manifest_url="${BASE_URL}/${tool}/releases/download/${tag}/SHA256SUMS.txt"
+    else
+        manifest_url="${BASE_URL}/${tool}/releases/latest/download/SHA256SUMS.txt"
+    fi
+
+    manifest="$tdir/SHA256SUMS.txt"
+    if ! curl -fsSL --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
+        "$manifest_url" -o "$manifest" 2>"$tdir/curl.err"; then
+        err="$(cat "$tdir/curl.err" 2>/dev/null || true)"
+        if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+            printf 'warn' > "$status_file"
+            printf '%s: retained %s (manifest fetch failed: %s)\n' "$tool" "$cur_ver" "$err" > "$msg_file"
+            return 0
+        fi
+        printf 'fail' > "$status_file"
+        printf '%s: failed to fetch %s (%s)\n' "$tool" "$manifest_url" "$err" > "$msg_file"
+        return 1
+    fi
+
+    entry="$(awk -v t="$tool" -v tr="$TRIPLE" '
+        NF >= 2 {
+            name = $2
+            sub(/^\*/, "", name)
+            if (index(name, t "-v") == 1 && substr(name, length(name) - length("-" tr ".tar.gz") + 1) == "-" tr ".tar.gz") {
+                print $1 " " name
+                exit
+            }
+        }
+    ' "$manifest")"
+
+    if [ -z "$entry" ]; then
+        if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+            printf 'warn' > "$status_file"
+            printf '%s: retained %s (no %s asset in SHA256SUMS.txt)\n' "$tool" "$cur_ver" "$TRIPLE" > "$msg_file"
+            return 0
+        fi
+        printf 'fail' > "$status_file"
+        printf '%s: no %s asset found in SHA256SUMS.txt\n' "$tool" "$TRIPLE" > "$msg_file"
+        return 1
+    fi
+
+    expected_sha="${entry%% *}"
+    archive_name="${entry#* }"
+    stem="${archive_name%.tar.gz}"
+    tag_and_rest="${stem#"${tool}-"}"
+    target_tag="${tag_and_rest%"-${TRIPLE}"}"
+    target_ver="${target_tag#v}"
+
+    if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ] && ! semver_gt "$target_ver" "$cur_ver"; then
+        printf 'ok' > "$status_file"
+        printf '%s: %s (up to date)\n' "$tool" "$cur_ver" > "$msg_file"
+        return 0
+    fi
+
+    archive_url="${BASE_URL}/${tool}/releases/download/${target_tag}/${archive_name}"
+    archive_path="$tdir/$archive_name"
+    if ! curl -fsSL --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
+        "$archive_url" -o "$archive_path" 2>"$tdir/dl.err"; then
+        err="$(cat "$tdir/dl.err" 2>/dev/null || true)"
+        if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+            printf 'warn' > "$status_file"
+            printf '%s: retained %s (download failed: %s)\n' "$tool" "$cur_ver" "$err" > "$msg_file"
+            return 0
+        fi
+        printf 'fail' > "$status_file"
+        printf '%s: failed to download %s (%s)\n' "$tool" "$archive_url" "$err" > "$msg_file"
+        return 1
+    fi
+
+    actual_sha="$(sha256_file "$archive_path")"
+    if [ "$actual_sha" != "$expected_sha" ]; then
+        if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+            printf 'warn' > "$status_file"
+            printf '%s: retained %s (checksum mismatch for %s)\n' "$tool" "$cur_ver" "$archive_name" > "$msg_file"
+            return 0
+        fi
+        printf 'fail' > "$status_file"
+        printf '%s: checksum mismatch for %s (expected %s, got %s)\n' "$tool" "$archive_name" "$expected_sha" "$actual_sha" > "$msg_file"
+        return 1
+    fi
+
+    mkdir -p "$tdir/extract"
+    if ! tar -xzf "$archive_path" -C "$tdir/extract" "${stem}/${tool}" 2>"$tdir/tar.err"; then
+        if ! tar -xzf "$archive_path" -C "$tdir/extract" "${tool}" 2>>"$tdir/tar.err"; then
+            err="$(cat "$tdir/tar.err" 2>/dev/null || true)"
+            if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+                printf 'warn' > "$status_file"
+                printf '%s: retained %s (extract failed: %s)\n' "$tool" "$cur_ver" "$err" > "$msg_file"
+                return 0
+            fi
+            printf 'fail' > "$status_file"
+            printf '%s: failed to extract %s (%s)\n' "$tool" "$archive_name" "$err" > "$msg_file"
+            return 1
+        fi
+        extracted="$tdir/extract/${tool}"
+    else
+        extracted="$tdir/extract/${stem}/${tool}"
+    fi
+
+    chmod 0755 "$extracted"
+    if ! "$extracted" --version >/dev/null 2>&1; then
+        if [ "$BUILD_MODE" -eq 0 ] && [ -n "$cur_ver" ]; then
+            printf 'warn' > "$status_file"
+            printf '%s: retained %s (extracted binary failed --version)\n' "$tool" "$cur_ver" > "$msg_file"
+            return 0
+        fi
+        printf 'fail' > "$status_file"
+        printf '%s: extracted binary failed --version\n' "$tool" > "$msg_file"
+        return 1
+    fi
+
+    tmp_dest="${BIN_DIR}/.${tool}.tmp.$$"
+    cp "$extracted" "$tmp_dest"
+    chmod 0755 "$tmp_dest"
+    mv -f "$tmp_dest" "${BIN_DIR}/${tool}"
+
+    printf 'ok' > "$status_file"
+    if [ -n "$cur_ver" ]; then
+        printf '%s: updated %s -> %s\n' "$tool" "$cur_ver" "$target_ver" > "$msg_file"
+    else
+        printf '%s: installed %s\n' "$tool" "$target_ver" > "$msg_file"
+    fi
+}
+
+pids=""
+for tool in kantei kagami togi; do
+    sync_one "$tool" &
+    pids="$pids $!"
+done
+
+for pid in $pids; do
+    wait "$pid" || true
+done
+
+failed=0
+all_ok=1
+for tool in kantei kagami togi; do
+    st="$(cat "$WORK_DIR/${tool}.status" 2>/dev/null || printf 'fail')"
+    msg="$(cat "$WORK_DIR/${tool}.msg" 2>/dev/null || printf '%s: unknown failure\n' "$tool")"
+    if [ "$st" = "fail" ]; then
+        printf '%s\n' "$msg" >&2
+        failed=1
+        all_ok=0
+    elif [ "$st" = "warn" ]; then
+        printf '%s\n' "$msg" >&2
+        all_ok=0
+    else
+        printf '%s\n' "$msg" >&2
+    fi
+done
+
+if [ "$failed" -ne 0 ]; then
+    exit 1
+fi
+
+if [ "$BUILD_MODE" -eq 0 ] && [ "$all_ok" -eq 1 ] && [ -n "$CACHE_DIR" ]; then
+    date +%s > "$CACHE_DIR/last-check"
+fi

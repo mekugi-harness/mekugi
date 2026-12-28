@@ -2,14 +2,14 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.2.1"
+version: "1.3.0"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
   linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.101.0 with
   clippy/rustfmt/rust-src, mold, cargo-nextest, cargo-cas-restore, Node.js 26.13 LTS,
-  Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, ripgrep, Docker Engine,
-  and native Linux build libraries).
+  Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, kantei, kagami, togi,
+  ripgrep, Docker Engine, and native Linux build libraries).
 sourceUrl: https://github.com/mekugi-harness/mekugi
 licenses: [MIT, Apache-2.0]
 
@@ -59,6 +59,21 @@ args:
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
     description: uv version for locked Python maintenance tools (just fmt)
     buildArg: UV_VERSION
+  kanteiVersion:
+    default: "0.10.1"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Baseline kantei version (refreshed during prep via mekugi-sync-harness-tools)
+    buildArg: KANTEI_VERSION
+  kagamiVersion:
+    default: "0.14.2"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Baseline kagami version (refreshed during prep via mekugi-sync-harness-tools)
+    buildArg: KAGAMI_VERSION
+  togiVersion:
+    default: "0.1.3"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Baseline togi version (refreshed during prep via mekugi-sync-harness-tools)
+    buildArg: TOGI_VERSION
   memory:
     default: "8g"
     pattern: '^[0-9]+[kKmMgGtT]i?[bB]?$'
@@ -75,6 +90,9 @@ provides:
   - "cargo-cas-restore@0.5.3"
   - "cargo-nextest@${{ kit.args.nextestVersion }}"
   - "uv@${{ kit.args.uvVersion }}"
+  - "kantei@${{ kit.args.kanteiVersion }}"
+  - "kagami@${{ kit.args.kagamiVersion }}"
+  - "togi@${{ kit.args.togiVersion }}"
 
 dockerfile: ./mekugi-dev.dockerfile
 
@@ -229,8 +247,8 @@ capabilities:
         toolchain for Mekugi (`mekugi-tui`, `mekugi-webui`, and the native Rust
         runtime in `codex-rs`): Go (CGO), `golangci-lint`, `deadcode`, Rust
         (`clippy`, `rustfmt`, `rust-src`), `mold`,
-        `cargo-nextest`, `cargo-cas-restore`, Node.js, Bun, Just, Python 3,
-        `uv`, `ripgrep`,
+        `cargo-nextest`, `cargo-cas-restore`, `kantei`, `kagami`, `togi`,
+        Node.js, Bun, Just, Python 3, `uv`, `ripgrep`,
         clang/gcc/cmake, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`, and Docker Engine.
 
         Run `just --list` from the repository root for recipes (`just build`,

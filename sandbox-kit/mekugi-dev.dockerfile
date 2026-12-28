@@ -22,6 +22,9 @@ ARG GOLANGCI_LINT_VERSION=2.14.0
 ARG DEADCODE_VERSION=0.51.0
 ARG NEXTEST_VERSION=0.9.152
 ARG UV_VERSION=0.13.10
+ARG KANTEI_VERSION=0.10.1
+ARG KAGAMI_VERSION=0.14.2
+ARG TOGI_VERSION=0.1.3
 
 # 1. Platform floor, Docker Engine, and Mekugi native/Go build dependencies.
 #    Matches .github/workflows/release.yml and docs/contributing/development.md:
@@ -134,6 +137,14 @@ RUN set -eux; \
     curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${rust_triple}.tar.gz" \
       | tar -xz -C /usr/local/bin --strip-components=1 "uv-${rust_triple}/uv" "uv-${rust_triple}/uvx"; \
     /usr/local/bin/uv --version | grep -q "${UV_VERSION}"
+
+# 5b. Mekugi harness CLI tools (kantei, kagami, togi) and runtime prep updater.
+COPY --chmod=0755 mekugi-sync-harness-tools /usr/local/bin/mekugi-sync-harness-tools
+RUN KANTEI_VERSION="${KANTEI_VERSION}" \
+    KAGAMI_VERSION="${KAGAMI_VERSION}" \
+    TOGI_VERSION="${TOGI_VERSION}" \
+    MEKUGI_HARNESS_ARCH="${TARGETARCH}" \
+    /usr/local/bin/mekugi-sync-harness-tools --build
 
 # 6. Rename Ubuntu's uid/gid 1000 account to `agent` (matching sbx@1 and agent mixins)
 #    and prepare cache directories, proxy CA dir, and idempotent persistent shell env.
