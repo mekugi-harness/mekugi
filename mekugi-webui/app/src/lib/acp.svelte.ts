@@ -747,13 +747,16 @@ export class AcpMachineState {
     const key = this.#rowKey(agent.id, summary.sessionId);
     const prev = prevByKey.get(key);
     const active = this.sessions.get(acpSessionKey(agent.id, summary.sessionId));
+    // Gemini publishes generated titles through session/list, not session/update.
+    const title = summary.title?.trim() || active?.title || prev?.thread.title;
+    if (agent.kind === "gemini" && active && title) active.title = title;
     const parsedUpdated = parseAcpTimestamp(summary.updatedAt);
     const updated = Math.max(parsedUpdated ?? 0, prev?.thread.updated ?? 0, active?.updatedAt ?? 0);
     const meta = summary["_meta"];
     return this.#buildRow(agent, {
       sessionId: summary.sessionId,
       cwd: summary.cwd || active?.cwd || prev?.thread.workspace,
-      title: summary.title || active?.title || prev?.thread.title,
+      title,
       updatedAt: updated || undefined,
       running: meta?.running === true ? true : undefined,
       pinned: meta?.pinned === true ? true : undefined,
@@ -934,7 +937,7 @@ export class AcpMachineState {
         const prevProjection = session.projection;
         const nextProjection = projection.applyAcpSessionUpdate(prevProjection, update);
         session.projection = nextProjection;
-        if (nextProjection.title && nextProjection.title !== session.title) {
+        if (update.sessionUpdate === "session_info_update" && update.title?.trim()) {
           session.title = nextProjection.title;
         }
         if (nextProjection.configOptions.length || nextProjection.modes) {
@@ -1185,7 +1188,11 @@ export class AcpMachineState {
       let proj: AcpProjectionState = {
         ...createAcpProjectionState(),
         items,
-        title: snap?.title ?? session.projection.title,
+        // Gemini bridge snapshots can still carry the first prompt after naming.
+        title:
+          (agent?.kind === "gemini" ? session.title : undefined) ??
+          snap?.title ??
+          session.projection.title,
         modes: snap?.modes ?? session.projection.modes,
         models: snap?.models ?? session.projection.models,
         configOptions: snap?.configOptions ?? session.projection.configOptions,
@@ -1744,8 +1751,11 @@ export class AcpMachineState {
       });
       // List-only clients are not subscribed to session_info_update.
       const key = this.#rowKey(agentId, sessionId);
+      const saved = result?.title ?? title;
+      const active = this.sessions.get(acpSessionKey(agentId, sessionId));
+      if (active && this.agent(agentId)?.kind === "gemini") active.title = saved;
       if (this.rows.some((row) => row.key === key))
-        this.upsertListing(agentId, sessionId, { title: result?.title ?? title });
+        this.upsertListing(agentId, sessionId, { title: saved });
     } catch (error) {
       return errorText(error, true);
     }

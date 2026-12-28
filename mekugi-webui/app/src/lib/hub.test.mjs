@@ -1709,7 +1709,7 @@ test("AGY uses a saved WebUI name and forks the original session in its workspac
   assert.equal((await restore()).threadState(machine.id, stream.stateId)?.alias, "My review");
 });
 
-test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
+function geminiTitleFixture(t) {
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "title-host");
   const state = new AcpMachineState(machine);
   acp.machines.set(machine.id, state);
@@ -1736,6 +1736,46 @@ test("Gemini renames reach the adapter and only archive state is saved locally",
     },
   ];
   const stream = new AcpStreamAdapter(machine, "gemini", "chat");
+  return { machine, state, stream, notify };
+}
+
+test("Gemini listing titles survive snapshots and streaming in the sidebar and breadcrumb", async (t) => {
+  const { machine, state, stream, notify } = geminiTitleFixture(t);
+  const target = { agentId: "gemini", sessionId: "chat" };
+  const prompt = "Check the build";
+  let title;
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "session/list") return { sessions: [{ sessionId: "chat", title }] };
+    if (method === "bridge/session/snapshot") return { attached: true, items: [], title: prompt };
+    throw new Error(method);
+  });
+  function checkTitles(expected) {
+    assert.equal(acp.listedRows([machine])[0].thread.title, expected);
+    assert.equal(stream.session.title, expected);
+  }
+
+  await state.attachSession("gemini", "chat");
+  checkTitles(prompt);
+  title = "Build review";
+  await state.refreshSessions(true);
+  checkTitles(title);
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } },
+    },
+  });
+  checkTitles(title);
+  await state.attachSession("gemini", "chat");
+  checkTitles(title);
+  title = "Updated review";
+  await state.refreshSessions(true);
+  checkTitles(title);
+});
+
+test("Gemini renames reach the adapter and only archive state is saved locally", async (t) => {
+  const { machine, state, stream, notify } = geminiTitleFixture(t);
   assert.equal(stream.canRename, true);
   assert.equal(stream.canFork, false);
   assert.ok((await stream.fork()).error);
@@ -1764,7 +1804,7 @@ test("Gemini renames reach the adapter and only archive state is saved locally",
   assert.equal(await listedActions(rows()[0]).rename("From list"), undefined);
   assert.equal(rows()[0].thread.title, "Confirmed list title");
   await state.attachSession("gemini", "chat");
-  assert.equal(stream.session.title, "Original");
+  assert.equal(stream.session.title, "Confirmed list title");
   assert.equal(await stream.rename("New name"), undefined);
   assert.equal(stream.session.title, "New name");
   assert.equal(rows()[0].thread.title, "New name");
