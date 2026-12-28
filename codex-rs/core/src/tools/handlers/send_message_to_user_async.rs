@@ -1,10 +1,8 @@
-use super::request_user_input_spec::AsyncUserToolNamespace;
+use super::multi_agents_common::agent_tool_output;
 use super::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
-use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
-use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
@@ -20,15 +18,7 @@ use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-pub struct SendMessageToUserAsyncHandler {
-    namespace: AsyncUserToolNamespace,
-}
-
-impl SendMessageToUserAsyncHandler {
-    pub(in crate::tools) fn new(namespace: AsyncUserToolNamespace) -> Self {
-        Self { namespace }
-    }
-}
+pub struct SendMessageToUserAsyncHandler;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,21 +28,15 @@ struct SendMessageToUserAsyncArgs {
 
 impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
     fn tool_name(&self) -> ToolName {
-        self.namespace.tool_name(TOOL_NAME)
+        ToolName::plain(TOOL_NAME)
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([(
-            "message".to_string(),
-            JsonSchema::string(Some(
-                "The concise update, blocker, or answer to send to the user.".to_string(),
-            )),
-        )]);
+        let properties = BTreeMap::from([("message".to_string(), JsonSchema::string(None))]);
 
-        self.namespace.spec(ResponsesApiTool {
+        ToolSpec::Function(ResponsesApiTool {
             name: TOOL_NAME.to_string(),
-            description: "Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-turn user question or status request without ending the turn. The tool returns immediately without waiting for a reply. Do not send questions that need a reply (use request_user_input_async instead), and do not put the final answer here."
-                .to_string(),
+            description: "Message the user mid-turn.".to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(
@@ -60,7 +44,13 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
                 Some(vec!["message".to_string()]),
                 /*additional_properties*/ Some(false.into()),
             ),
-            output_schema: None,
+            output_schema: Some(
+                serde_json::json!({
+                    "type":"object","properties":{"accepted":{"type":"boolean"}},
+                    "required":["accepted"],"additionalProperties":false
+                })
+                .into(),
+            ),
         })
     }
 
@@ -103,29 +93,12 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
             session.emit_turn_item_started(turn.as_ref(), &item).await;
             session.emit_turn_item_completed(turn.as_ref(), item).await;
 
-            Ok(boxed_tool_output(FunctionToolOutput::from_text(
-                r#"{"accepted":true}"#.to_string(),
-                /*success*/ Some(true),
-            )))
+            Ok(agent_tool_output(
+                TOOL_NAME,
+                serde_json::json!({"accepted":true}),
+            ))
         })
     }
 }
 
 impl CoreToolRuntime for SendMessageToUserAsyncHandler {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spec_omits_commentary_and_requires_message() {
-        let ToolSpec::Function(spec) =
-            SendMessageToUserAsyncHandler::new(AsyncUserToolNamespace::Functions).spec()
-        else {
-            panic!("expected function spec");
-        };
-        assert_eq!(spec.name, "send_message_to_user_async");
-        assert!(!spec.description.to_ascii_lowercase().contains("commentary"));
-        assert!(spec.description.contains("request_user_input_async"));
-    }
-}

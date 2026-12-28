@@ -25,8 +25,7 @@ fn persistent_instructions_follow_mode_and_catalog_updates_without_duplicates() 
         world_state.add_section(PersistentModeState::new(
             enabled,
             instructions,
-            /*approval_request_tool*/ None,
-            "functions.send_user_message_async",
+            /*async_message_tool*/ None,
         ));
         let (snapshot, fragments) =
             world_state.render_history_fragment_diff(previous.as_ref(), &history);
@@ -103,8 +102,7 @@ fn retained_persistent_instructions_are_replaced_or_retired_without_a_snapshot()
         world_state.add_section(PersistentModeState::new(
             enabled,
             "current instructions",
-            /*approval_request_tool*/ None,
-            "functions.send_user_message_async",
+            /*async_message_tool*/ None,
         ));
         assert_eq!(
             world_state

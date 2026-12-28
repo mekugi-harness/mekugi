@@ -22,14 +22,16 @@ async fn schedule_wakeup_from_js_defers_busy_turn_then_resumes_once() -> anyhow:
     let (mut processor, _outgoing) = test_processor(&test).await?;
     processor.state_db = Some(Arc::clone(&db));
     let mut changes = db.subscribe_wakeups();
-    responses::mount_sse_once(
+    let initial = responses::mount_sse_once(
         &server,
         responses::sse(vec![
             responses::ev_response_created("schedule"),
             responses::ev_custom_tool_call(
                 "alarm",
                 "exec",
-                r#"text(await tools.schedule_wakeup({after:"24h", reason:"SSD metrics"}))"#,
+                r#"const wake = ALL_TOOLS.find(t => t.name === "schedule_wakeup");
+if (!(wake.signature ?? wake.description).includes("schedule_wakeup(")) throw Error("missing signature");
+text(await tools.schedule_wakeup({after:"24h", reason:"SSD metrics"}))"#,
             ),
             responses::ev_completed("schedule"),
         ]),
@@ -37,6 +39,22 @@ async fn schedule_wakeup_from_js_defers_busy_turn_then_resumes_once() -> anyhow:
     .await;
     let receipt = responses::mount_sse_once(&server, responses::sse_completed("scheduled")).await;
     test.submit_text_turn("Check the SSD in 24 hours").await?;
+    let request = initial.single_request().body_json();
+    let exec = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "exec")
+        .unwrap();
+    let description = exec["description"].as_str().unwrap();
+    let (_, wakeup) = description.split_once("### `schedule_wakeup`\n").unwrap();
+    assert!(
+        wakeup
+            .lines()
+            .next()
+            .is_some_and(|line| !line.trim().is_empty())
+    );
+    assert!(!description.contains("schedule_wakeup("));
     let output = receipt.single_request().custom_tool_call_output("alarm");
     let text = output["output"]
         .as_str()

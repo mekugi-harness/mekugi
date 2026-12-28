@@ -50,7 +50,7 @@ fn subagent_guidance_preserves_selected_role_and_attribution() {
         assert_eq!(instructions.markers(), markers);
         assert!(text.starts_with(base.lines().next().unwrap()));
         assert!(text.contains("authenticated parent assignment carries the parent's authority"));
-        assert!(text.contains("functions.request_user_input_async"));
+        assert!(text.contains("tools.request_user_input_async"));
         assert!(text.contains("Route assignment changes and blockers to your parent."));
         assert!(
             text.contains("Include exact mchanges source references in your ordinary final answer")

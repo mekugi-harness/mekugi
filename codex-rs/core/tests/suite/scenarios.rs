@@ -1078,12 +1078,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
             gate: None,
             body: sse(vec![
                 ev_response_created("question-response"),
-                ev_function_call_with_namespace(
-                    "audience-question",
-                    "functions",
-                    "request_user_input_async",
-                    &json!({"questions": [{"header": "Audience", "question": question, "options": [{"label": "Internal team", "description": "Internal team"}, {"label": "Customers", "description": "Customers"}]}]}).to_string(),
-                ),
+                ev_custom_tool_call("audience-question", "exec", &format!("text(await tools.request_user_input_async({}))", json!({"questions": [{"header": "Audience", "question": question, "options": [{"label": "Internal team", "description": "Internal team"}, {"label": "Customers", "description": "Customers"}]}]}))),
                 ev_completed("question-response"),
             ]),
         }],
@@ -1188,21 +1183,16 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .iter()
         .map(|body| serde_json::from_slice(body))
         .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
-    for request in &requests {
-        let tool = request["input"][0]["tools"]
-            .as_array()
-            .expect("Responses Lite tools")
-            .iter()
-            .flat_map(|namespace| namespace["tools"].as_array().into_iter().flatten())
-            .find(|tool| tool["name"] == "request_user_input_async")
-            .expect("the async question tool should be directly visible to the model");
-        assert!(tool["parameters"]["properties"]["questions"].is_object());
-    }
+    assert!(
+        requests[0]["input"]
+            .to_string()
+            .contains("### `request_user_input_async`")
+    );
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(
         "astra_async_question_and_answer",
         context_snapshot::format_context_snapshot(
-            "Astra uses the catalog question schema to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.",
+            "Astra uses Code Mode to ask who a launch update is for, keeps working, and receives the user's answer in the active turn.",
             &entries,
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )

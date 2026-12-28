@@ -1,51 +1,15 @@
 use codex_protocol::request_user_input::QuestionOptionPreview;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
 use codex_tools::JsonSchema;
-use codex_tools::ResponsesApiNamespace;
-use codex_tools::ResponsesApiNamespaceTool;
-use codex_tools::ResponsesApiTool;
-use codex_tools::ToolName;
-use codex_tools::ToolSpec;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(crate) const MESSAGE_USER_NAMESPACE: &str = "message_user";
 pub(crate) const REQUEST_USER_INPUT_ASYNC_TOOL_NAME: &str = "request_user_input_async";
 pub(crate) const SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME: &str = "send_message_to_user_async";
 
 const MAX_PREVIEW_FIGURE_BYTES: usize = 16 * 1024;
 const MAX_TOTAL_PREVIEW_FIGURE_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, Copy)]
-pub(in crate::tools) enum AsyncUserToolNamespace {
-    Functions,
-    MessageUser,
-}
-
-impl AsyncUserToolNamespace {
-    pub(in crate::tools) fn tool_name(self, name: &str) -> ToolName {
-        match self {
-            Self::Functions => ToolName::plain(name),
-            Self::MessageUser => ToolName::namespaced(MESSAGE_USER_NAMESPACE, name),
-        }
-    }
-
-    pub(super) fn spec(self, tool: ResponsesApiTool) -> ToolSpec {
-        match self {
-            Self::Functions => ToolSpec::Function(tool),
-            Self::MessageUser => message_user_spec(tool),
-        }
-    }
-}
-
-fn message_user_spec(tool: ResponsesApiTool) -> ToolSpec {
-    ToolSpec::Namespace(ResponsesApiNamespace {
-        name: MESSAGE_USER_NAMESPACE.to_string(),
-        description: "Ask the user questions.".to_string(),
-        tools: vec![ResponsesApiNamespaceTool::Function(tool)],
-    })
-}
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -87,7 +51,7 @@ pub(crate) struct NormalizedQuestionInput {
 pub(crate) fn question_parameters() -> JsonSchema {
     let mut preview_figure = JsonSchema::object(BTreeMap::new(), None, Some(true.into()));
     preview_figure.description = Some(
-        "For visual choices, show the same example per option as a leaf figure. Call text(figure.help()) first. No report or preview."
+        "Leaf figure instead of preview. Call text(figure.help()) first. Use the same example per option."
             .into(),
     );
 
@@ -104,15 +68,14 @@ pub(crate) fn question_parameters() -> JsonSchema {
             (
                 "preview".into(),
                 JsonSchema::string(Some(
-                    "Literal copy or Markdown (no HTML). Show the same example per option. Exclusive with preview_figure."
-                        .into(),
+                    "Picker text or Markdown. Show the same example per option.".into(),
                 )),
             ),
             ("preview_figure".into(), preview_figure),
             (
                 "recommended".into(),
                 JsonSchema::boolean(Some(
-                    "At most one per question; preserves option order.".into(),
+                    "At most one per question. Preselects in place for user confirmation.".into(),
                 )),
             ),
         ]),
@@ -121,7 +84,7 @@ pub(crate) fn question_parameters() -> JsonSchema {
     );
     let mut options = JsonSchema::array(
         option,
-        Some("Choices in order (UI adds Other); omit for free text.".into()),
+        Some("Omit for free text. The picker adds Other.".into()),
     );
     options.min_items = Some(1);
     let question = JsonSchema::object(
@@ -141,7 +104,7 @@ pub(crate) fn question_parameters() -> JsonSchema {
     );
     let mut questions = JsonSchema::array(
         question,
-        Some("One or more questions. Runtime assigns session-unique IDs.".into()),
+        Some("Returns one session-unique ID per question.".into()),
     );
     questions.min_items = Some(1);
     JsonSchema::object(

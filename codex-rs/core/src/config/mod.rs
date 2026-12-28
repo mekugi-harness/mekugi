@@ -1147,7 +1147,7 @@ pub struct Config {
     pub token_budget_startup_config: Option<TokenBudgetStartupConfig>,
     /// Shared token budget for the root thread and its sub-agents.
     pub rollout_budget: Option<RolloutBudgetConfig>,
-    /// Current-time reminder and clock tool configuration, when enabled.
+    /// Current-time reminder configuration, when enabled.
     pub current_time_reminder: Option<CurrentTimeReminderConfig>,
     /// Authentication mode used when runtime agent instances are enabled.
     pub runtime_auth_mode: RuntimeAuthMode,

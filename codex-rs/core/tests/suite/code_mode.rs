@@ -31,7 +31,6 @@ use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
-use codex_core::config::CurrentTimeReminderConfig;
 use codex_core::context::NodeReplReviewEvidence;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
@@ -45,7 +44,6 @@ use codex_extension_api::ToolFinishInput;
 use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
 use codex_extension_api::ToolStartInput;
-use codex_features::CurrentTimeSource;
 use codex_features::Feature;
 use codex_http_client::DestinationPolicy;
 use codex_http_client::NetworkPolicyController;
@@ -4093,55 +4091,6 @@ text(JSON.stringify(result));
             "tokens_left": 9000,
         })
     );
-
-    Ok(())
-}
-
-#[test_case("{}"; "object")]
-#[test_case(""; "omitted")]
-#[test_case("undefined"; "undefined")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_current_time_returns_structured_result(argument: &str) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_config(
-        &server,
-        "use exec to get the current time",
-        &format!(
-            r#"
-const result = await tools.clock__curr_time({argument});
-text(JSON.stringify(result));
-"#,
-        ),
-        |config| {
-            config
-                .features
-                .enable(Feature::CurrentTimeReminder)
-                .expect("test config should allow current-time reminders");
-            config.current_time_reminder = Some(CurrentTimeReminderConfig {
-                reminder_interval_seconds: 3_000,
-                clock_source: CurrentTimeSource::System,
-                ..CurrentTimeReminderConfig::default()
-            });
-        },
-    )
-    .await?;
-
-    let req = second_mock.single_request();
-    let (output, success) = custom_tool_output_body_and_success(&req, "call-1");
-    assert_ne!(
-        success,
-        Some(false),
-        "exec clock.curr_time call failed unexpectedly: {output}"
-    );
-
-    let parsed: Value = serde_json::from_str(&output)?;
-    let current_time = parsed
-        .get("current_time")
-        .and_then(Value::as_str)
-        .expect("clock.curr_time should return current_time");
-    assert_regex_match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$", current_time);
 
     Ok(())
 }

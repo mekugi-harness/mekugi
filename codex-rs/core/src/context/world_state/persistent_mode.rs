@@ -58,17 +58,19 @@ impl PersistentModeState {
     pub(crate) fn new(
         enabled: bool,
         instructions_template: &str,
-        approval_request_tool: Option<&str>,
-        async_message_tool: &str,
+        async_message_tool: Option<&str>,
     ) -> Self {
         let instructions = if enabled {
-            let channel = approval_request_tool
+            let channel = async_message_tool
                 .map(|tool| format!(" via {tool}"))
                 .unwrap_or_default();
             instructions_template
                 .trim()
                 .replace("{{ approval_request_channel }}", &channel)
-                .replace("{{ async_message_tool }}", async_message_tool)
+                .replace(
+                    "{{ async_message_tool }}",
+                    async_message_tool.unwrap_or("mid-turn updates"),
+                )
         } else {
             String::new()
         };

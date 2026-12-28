@@ -380,7 +380,14 @@ pub fn build_exec_tool_description_and_definitions(
 
         for tool in enabled_tools {
             let name = tool.name.as_str();
-            let nested_description = render_code_mode_sample_for_definition(tool);
+            let nested_description = if matches!(
+                name,
+                "schedule_wakeup" | "request_user_input_async" | "send_message_to_user_async"
+            ) {
+                tool.description.clone()
+            } else {
+                render_code_mode_sample_for_definition(tool)
+            };
             let namespace_description = tool
                 .tool_name
                 .namespace

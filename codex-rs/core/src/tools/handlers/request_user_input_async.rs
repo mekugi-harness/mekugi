@@ -1,10 +1,8 @@
-use super::request_user_input_spec::AsyncUserToolNamespace;
+use super::multi_agents_common::agent_tool_output;
 use super::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
-use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
-use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::handlers::request_user_input_spec::RequestUserInputToolArgs;
 use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args_detailed;
@@ -24,22 +22,27 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
 pub struct RequestUserInputAsyncHandler {
-    pub(in crate::tools) namespace: AsyncUserToolNamespace,
     pub description: String,
 }
 
 impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
     fn tool_name(&self) -> ToolName {
-        self.namespace.tool_name(TOOL_NAME)
+        ToolName::plain(TOOL_NAME)
     }
     fn spec(&self) -> ToolSpec {
-        self.namespace.spec(ResponsesApiTool {
+        ToolSpec::Function(ResponsesApiTool {
             name: TOOL_NAME.into(),
             description: self.description.clone(),
             strict: false,
             defer_loading: None,
             parameters: question_parameters(),
-            output_schema: None,
+            output_schema: Some(
+                serde_json::json!({
+                    "type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},
+                    "required":["ids"],"additionalProperties":false
+                })
+                .into(),
+            ),
         })
     }
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
@@ -167,11 +170,13 @@ impl RequestUserInputAsyncHandler {
                 .wait_for(|current| current.revision != state.revision)
                 .await;
         }
-        Ok(boxed_tool_output(FunctionToolOutput::from_text(
-            serde_json::json!({"ids": ids}).to_string(),
-            Some(true),
-        )))
+        Ok(agent_tool_output(TOOL_NAME, serde_json::json!({"ids":ids})))
     }
 }
 
-impl CoreToolRuntime for RequestUserInputAsyncHandler {}
+impl CoreToolRuntime for RequestUserInputAsyncHandler {
+    // Away mode holds the result until the user returns.
+    fn pauses_cell_deadline(&self) -> bool {
+        true
+    }
+}

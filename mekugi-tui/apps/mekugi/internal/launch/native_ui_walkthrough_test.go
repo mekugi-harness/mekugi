@@ -232,10 +232,10 @@ func (p *walkthroughProvider) serve(w http.ResponseWriter, req *http.Request) {
 	case "delegated":
 		message("The pane now opens while its first frame loads.")
 	case "user:questions":
-		question("async-question", "request_user_input_async", `{"questions":[
+		execute("async-question", `text(await tools.request_user_input_async({"questions":[
 			{"header":"Audience","question":"Who should receive the release update?","options":[
 				{"label":"Customers","preview":"Announce the release to all customers."},
-				{"label":"Internal team","preview":"Share with the team for feedback first.","recommended":true}]}]}`)
+				{"label":"Internal team","preview":"Share with the team for feedback first.","recommended":true}]}]}))`)
 	case "async-question":
 		message("Release audience question sent.")
 	case "audience-reply":

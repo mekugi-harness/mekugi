@@ -1,3 +1,4 @@
+use super::code_mode::custom_tool_output_last_non_empty_text;
 use anyhow::Result;
 use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
@@ -20,7 +21,7 @@ use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call_with_namespace;
+use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
@@ -102,7 +103,9 @@ async fn async_question_registration_respects_user_input_setting(
     assert_eq!(
         tools
             .iter()
-            .filter(|tool| tool["name"] == "request_user_input_async")
+            .filter(|tool| tool["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("### `request_user_input_async`")))
             .count(),
         usize::from(expect_question_tool),
     );
@@ -131,11 +134,11 @@ async fn persistent_async_message_guidance_follows_tool_availability(
             model.tool_mode = Some(ToolMode::CodeModeOnly);
             model
                 .experimental_supported_tools
-                .retain(|tool| tool != "send_user_message_async");
+                .retain(|tool| tool != "send_message_to_user_async");
             if model_supports_tool {
                 model
                     .experimental_supported_tools
-                    .push("send_user_message_async".to_string());
+                    .push("send_message_to_user_async".to_string());
             }
             model
                 .supported_reasoning_levels
@@ -185,7 +188,7 @@ async fn persistent_async_message_guidance_follows_tool_availability(
         .find(|text| text.starts_with("<persistent_mode>"))
         .expect("persistent guidance should remain available to every agent");
     assert_eq!(
-        persistent_instructions.contains("via functions.send_user_message_async"),
+        persistent_instructions.contains("tools.send_message_to_user_async"),
         expect_tool_guidance,
     );
     assert_eq!(
@@ -193,7 +196,9 @@ async fn persistent_async_message_guidance_follows_tool_availability(
             .as_array()
             .expect("request tools")
             .iter()
-            .any(|tool| tool["name"] == "request_user_input_async"),
+            .any(|tool| tool["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("### `request_user_input_async`"))),
         !is_non_root,
     );
 
@@ -264,49 +269,12 @@ async fn send_message_to_user_async_respects_model_capability_and_root_gate(
     wait_for_event(&thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
     let request = responses.single_request();
-    let body = request.body_json();
-    let mut matching = body["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|tool| tool["name"] == "send_message_to_user_async")
-        .cloned()
-        .collect::<Vec<_>>();
-    matching.extend(
-        request
-            .inputs_of_type("additional_tools")
-            .iter()
-            .filter_map(|item| {
-                core_test_support::responses::namespace_child_tool(
-                    item,
-                    "functions",
-                    "send_message_to_user_async",
-                )
-            })
-            .cloned(),
+    let tools = request.body_json()["tools"].to_string()
+        + &serde_json::Value::Array(request.inputs_of_type("additional_tools")).to_string();
+    assert_eq!(
+        tools.contains("### `send_message_to_user_async`"),
+        expect_tool
     );
-    assert_eq!(matching.len(), usize::from(expect_tool));
-    if !expect_tool {
-        let additional_tools = serde_json::Value::Array(request.inputs_of_type("additional_tools"));
-        assert!(
-            !body["tools"]
-                .to_string()
-                .contains("send_message_to_user_async")
-                && !additional_tools
-                    .to_string()
-                    .contains("send_message_to_user_async"),
-            "unexpected send_message_to_user_async tool in request: {body}"
-        );
-    }
-    if let Some(tool) = matching.first() {
-        let description = tool["description"]
-            .as_str()
-            .expect("send_message_to_user_async description");
-        assert!(
-            !description.to_ascii_lowercase().contains("commentary"),
-            "non-GPT tool description must omit commentary: {description}"
-        );
-    }
     if model == "non-gpt-model" {
         assert!(
             !request
@@ -337,12 +305,9 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
-                    CALL_ID,
-                    "functions",
-                    "send_message_to_user_async",
-                    &json!({ "message": MESSAGE }).to_string(),
-                ),
+                ev_custom_tool_call(CALL_ID, "exec", &format!(r#"const tool = ALL_TOOLS.find(t => t.name === "send_message_to_user_async");
+if (!(tool.signature ?? tool.description).includes("send_message_to_user_async(")) throw Error("missing signature");
+text(JSON.stringify(await tools.send_message_to_user_async({})))"#, json!({ "message": MESSAGE }))),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -368,7 +333,7 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
     let started = wait_for_event_match(test.codex.as_ref(), |event| {
         if let EventMsg::ItemStarted(item_started) = event
             && let TurnItem::AgentMessage(message) = &item_started.item
-            && message.id == CALL_ID
+            && message.delivery == Some(AgentMessageDelivery::Async)
         {
             Some(message.clone())
         } else {
@@ -379,7 +344,7 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
     let completed = wait_for_event_match(test.codex.as_ref(), |event| {
         if let EventMsg::ItemCompleted(item_completed) = event
             && let TurnItem::AgentMessage(message) = &item_completed.item
-            && message.id == CALL_ID
+            && message.delivery == Some(AgentMessageDelivery::Async)
         {
             Some(message.clone())
         } else {
@@ -394,7 +359,7 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
 
     let expected = serde_json::to_value(AgentMessageItem {
         moderation: None,
-        id: CALL_ID.to_string(),
+        id: started.id.clone(),
         content: vec![AgentMessageContent::Text {
             text: MESSAGE.to_string(),
         }],
@@ -409,7 +374,7 @@ async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(
-        requests[1].function_call_output_text(CALL_ID),
+        custom_tool_output_last_non_empty_text(&requests[1], CALL_ID),
         Some(r#"{"accepted":true}"#.to_string())
     );
     Ok(())
@@ -435,21 +400,20 @@ const CATALOG_ASYNC_PARAMETERS: &str = r#"{
     "additionalProperties": false
 }"#;
 
-#[test_case(None, "send_user_message_async", None; "fallback_description")]
-#[test_case(None, "request_user_input_async", None; "current_catalog_name")]
-#[test_case(Some(ToolMessages::default()), "send_user_message_async", None; "missing_tool")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage::default()), ..Default::default() }), "send_user_message_async", None; "missing_description")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), ..Default::default() }), ..Default::default() }), "send_user_message_async", None; "catalog_description")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some(String::new()), ..Default::default() }), ..Default::default() }), "send_user_message_async", None; "empty_description")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { parameters: Some(CATALOG_ASYNC_PARAMETERS.to_string()), ..Default::default() }), ..Default::default() }), "send_user_message_async", Some(CATALOG_ASYNC_PARAMETERS); "catalog_parameters")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), parameters: Some(CATALOG_ASYNC_PARAMETERS.to_string()) }), ..Default::default() }), "request_user_input_async", Some(CATALOG_ASYNC_PARAMETERS); "catalog_description_and_parameters")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { parameters: Some(String::new()), ..Default::default() }), ..Default::default() }), "send_user_message_async", None; "empty_parameters_fallback")]
-#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), parameters: Some(r#"{"type":"object","properties":{"questions":{"type":"unsupported"}}}"#.to_string()) }), ..Default::default() }), "send_user_message_async", None; "invalid_parameters_preserve_description")]
+#[test_case(None, "send_user_message_async"; "fallback_description")]
+#[test_case(None, "request_user_input_async"; "current_catalog_name")]
+#[test_case(Some(ToolMessages::default()), "send_user_message_async"; "missing_tool")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage::default()), ..Default::default() }), "send_user_message_async"; "missing_description")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), ..Default::default() }), ..Default::default() }), "send_user_message_async"; "catalog_description")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some(String::new()), ..Default::default() }), ..Default::default() }), "send_user_message_async"; "empty_description")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { parameters: Some(CATALOG_ASYNC_PARAMETERS.to_string()), ..Default::default() }), ..Default::default() }), "send_user_message_async"; "catalog_parameters")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), parameters: Some(CATALOG_ASYNC_PARAMETERS.to_string()) }), ..Default::default() }), "request_user_input_async"; "catalog_description_and_parameters")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { parameters: Some(String::new()), ..Default::default() }), ..Default::default() }), "send_user_message_async"; "empty_parameters_fallback")]
+#[test_case(Some(ToolMessages { send_user_message_async: Some(ToolMessage { description: Some("Catalog async message description.".to_string()), parameters: Some(r#"{"type":"object","properties":{"questions":{"type":"unsupported"}}}"#.to_string()) }), ..Default::default() }), "send_user_message_async"; "invalid_parameters_preserve_description")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
     tool_messages: Option<ToolMessages>,
     catalog_tool_name: &'static str,
-    expected_parameters: Option<&'static str>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -490,16 +454,13 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
-                    CALL_ID,
-                    "functions",
-                    "request_user_input_async",
-                    &json!({ "questions": [
+                ev_custom_tool_call(CALL_ID, "exec", &format!(r#"const tool = ALL_TOOLS.find(t => t.name === "request_user_input_async");
+const schema = tool.signature ?? tool.description;
+if (!schema.includes("questions:") || !schema.includes("preview_figure")) throw Error("missing question schema");
+text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({ "questions": [
                         {"question": TITLE, "options": [{"label": "Staging"}, {"label": "Production"}]},
                         {"question": "What deadline should I use?"}
-                    ] })
-                    .to_string(),
-                ),
+                    ] }))),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -526,10 +487,9 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
             }
         })
         .unwrap_or_else(|| {
-            format!(
-                "Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as user messages <question_answers>[answers]</question_answers> containing only newly answered objects: {{id,choice,note?}} (1-based choice), {{id,other}}, or {{id,skipped:true}}. Mark at most one option recommended: true; preserve option order. Omit options for free text only. A preselected option is not submitted automatically. {}",
-                codex_prompts::REQUEST_USER_INPUT_ASYNC_SEQUENCING_GUIDANCE,
-            )
+            codex_prompts::ResolvedModelMessages::bundled()
+                .request_user_input_async_description()
+                .into_owned()
         });
     let test = test_codex()
         .with_model_info_override("gpt-5.2", move |model| {
@@ -573,7 +533,7 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
         serde_json::to_value(&started)?,
         serde_json::to_value(AgentMessageItem {
             moderation: None,
-            id: CALL_ID.to_string(),
+            id: started.id.clone(),
             content: vec![AgentMessageContent::Text {
                 text: MESSAGE.to_string(),
             }],
@@ -612,38 +572,13 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
     for request in &requests {
         let body = request.body_json();
         let tools = body["tools"].as_array().expect("request tools");
-        let tool = tools
-            .iter()
-            .find(|tool| tool["type"] == "function" && tool["name"] == "request_user_input_async")
-            .expect("the async message tool should be directly visible to the model");
-        assert_eq!(tool["description"], expected_description);
-        assert_eq!(tool["strict"], false);
-        if let Some(legacy_parameters) = expected_parameters {
-            assert_ne!(
-                tool["parameters"],
-                serde_json::from_str::<serde_json::Value>(legacy_parameters)?
-            );
-        }
-        {
-            assert_eq!(tool["parameters"]["required"], json!(["questions"]));
-            assert_eq!(tool["parameters"]["additionalProperties"], false);
-            let schema = &tool["parameters"]["properties"]["questions"];
-            assert_eq!(schema["minItems"], 1);
-            assert_eq!(schema["items"]["required"], json!(["question"]));
-            assert_eq!(schema["items"]["additionalProperties"], false);
-            assert_eq!(schema["items"]["properties"]["options"]["minItems"], 1);
-            assert_eq!(
-                schema["items"]["properties"]["options"]["items"]["type"],
-                "object"
-            );
-            let preview_description = schema["items"]["properties"]["options"]["items"]
-                ["properties"]["preview"]["description"]
+        let exec = tools.iter().find(|t| t["name"] == "exec").unwrap();
+        assert!(
+            exec["description"]
                 .as_str()
-                .expect("preview description");
-            assert!(preview_description.contains("picker"));
-            assert!(preview_description.contains("appearance or interaction choices"));
-            assert!(preview_description.contains("same concrete example under each option"));
-        }
+                .unwrap()
+                .contains(&expected_description)
+        );
         assert!(
             tools
                 .iter()
@@ -651,7 +586,7 @@ async fn request_user_input_async_emits_item_and_does_not_end_the_turn(
         );
     }
     assert_eq!(
-        requests[1].function_call_output_text(CALL_ID),
+        custom_tool_output_last_non_empty_text(&requests[1], CALL_ID),
         Some(r#"{"ids":["q1","q2"]}"#.to_string())
     );
     let has_synthetic_assistant_message = requests[1].input().into_iter().any(|item| {
@@ -683,11 +618,10 @@ async fn invalid_async_questions_do_not_emit_an_item(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
+                ev_custom_tool_call(
                     "invalid",
-                    "functions",
-                    "request_user_input_async",
-                    &arguments.to_string(),
+                    "exec",
+                    &format!("await tools.request_user_input_async({arguments})"),
                 ),
                 ev_completed("resp-1"),
             ]),
@@ -720,8 +654,8 @@ async fn invalid_async_questions_do_not_emit_an_item(
         matches!(event, EventMsg::TurnComplete(_))
     }).await;
     assert_eq!(
-        responses.requests()[1].function_call_output_text("invalid"),
-        Some(expected_error.to_string())
+        custom_tool_output_last_non_empty_text(&responses.requests()[1], "invalid"),
+        Some(format!("Script error:\n{expected_error}"))
     );
     Ok(())
 }
@@ -745,11 +679,7 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
-                    CALL_ID,
-                    "functions",
-                    "request_user_input_async",
-                    &json!({
+                ev_custom_tool_call(CALL_ID, "exec", &format!(r#"text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({
                         "questions": [{
                             "question": "Which delivery path?",
                             "options": [
@@ -757,9 +687,7 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
                                 {"label": "Text", "preview": "Plain text preview"}
                             ]
                         }]
-                    })
-                    .to_string(),
-                ),
+                    }))),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -825,7 +753,7 @@ async fn async_question_preview_figure_emits_frozen_figure_preview() -> Result<(
         )
     );
     assert_eq!(
-        responses.requests()[1].function_call_output_text(CALL_ID),
+        custom_tool_output_last_non_empty_text(&responses.requests()[1], CALL_ID),
         Some(r#"{"ids":["q1"]}"#.to_string())
     );
     Ok(())

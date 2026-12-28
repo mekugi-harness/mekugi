@@ -17,7 +17,7 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
     for (originator, capability) in [
         ("provider-default", None),
         ("codex_work_cca", Some("test_sync_tool")),
-        ("chatgpt_cca", Some("clock")),
+        ("chatgpt_cca", Some("send_message_to_user_async")),
     ] {
         let mut model = model_info_from_slug("gpt-5.5");
         model.visibility = ModelVisibility::List;
@@ -101,7 +101,7 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
         assert_eq!(
             (
                 description.contains("### `test_sync_tool`"),
-                description.contains("### `clock__curr_time`")
+                description.contains("### `send_message_to_user_async`")
             ),
             expected,
         );

@@ -60,19 +60,22 @@ func (p *questionCodexProvider) respond(ctx context.Context, body []byte, _ http
 	if turn > 1 {
 		return fixtureResponsesSuccess(), nil
 	}
+	if p.mode == "async" {
+		args := map[string]any{"questions": []any{map[string]any{
+			"question": "Who should receive the update?", "options": []any{map[string]any{"label": "Customers"}, map[string]any{"label": "Internal team"}},
+		}}}
+		return mchangesNestedCodexResponse(turn, map[string]any{
+			"type": "custom_tool_call", "id": "question-item-async", "call_id": "question-call-async",
+			"name": "exec", "namespace": "functions", "status": "completed",
+			"input": fmt.Sprintf("text(await tools.request_user_input_async(%s))", e2eMustMarshalJSON(args)),
+		}), nil
+	}
 	name, args := "request_user_input", map[string]any{"questions": []any{map[string]any{
 		"header": "Scope", "question": "Which release scope?",
 		"options": []any{map[string]any{"label": "Narrow", "description": "Only the affected path"}, map[string]any{"label": "Broad", "description": "Every path"}},
 	}}}
-	if p.mode == "async" {
-		name, args = "request_user_input_async", map[string]any{"questions": []any{map[string]any{
-			"question": "Who should receive the update?", "options": []any{map[string]any{"label": "Customers"}, map[string]any{"label": "Internal team"}},
-		}}}
-	}
 	item := map[string]any{"type": "function_call", "id": fmt.Sprintf("question-item-%s", p.mode), "call_id": fmt.Sprintf("question-call-%s", p.mode), "name": name, "arguments": string(e2eMustMarshalJSON(args)), "status": "completed"}
-	if p.mode == "async" {
-		item["namespace"] = "functions"
-	}
+
 	response := map[string]any{"id": "question-response", "status": "completed", "output": []any{item}, "usage": map[string]any{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}
 	return fixtureResponsesStream(fixtureResponsesSSE(
 		map[string]any{"type": "response.created", "response": map[string]any{"id": "question-response", "status": "in_progress", "output": []any{}}},

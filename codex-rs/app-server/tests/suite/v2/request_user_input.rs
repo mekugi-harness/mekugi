@@ -29,11 +29,13 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
     let question = "Proceed with the plan?";
     let body = responses::sse(vec![
         responses::ev_response_created("ask"),
-        responses::ev_function_call_with_namespace(
+        responses::ev_custom_tool_call(
             "call1",
-            "functions",
-            "request_user_input_async",
-            &json!({"questions":[{"question":question}]}).to_string(),
+            "exec",
+            &format!(
+                "text(await tools.request_user_input_async({}))",
+                json!({"questions":[{"question":question}]})
+            ),
         ),
         responses::ev_completed("ask"),
     ]);

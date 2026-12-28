@@ -32,6 +32,7 @@ use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
+use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
@@ -445,16 +446,6 @@ async fn system_time_source_adds_current_time_reminder(clock_setup: ClockSetup) 
     test.submit_text_turn("what time is it?").await?;
 
     let request = responses.single_request();
-    assert_eq!(
-        ["curr_time", "sleep"].map(|name| request.tool_by_name("clock", name).is_some()),
-        match clock_setup {
-            ClockSetup::Configured => [true, false],
-            ClockSetup::Persistent | ClockSetup::ModelTools => [true, true],
-            ClockSetup::OrdinaryEffort
-            | ClockSetup::ExplicitlyDisabled
-            | ClockSetup::RequiredOff => [false, false],
-        }
-    );
     if matches!(
         clock_setup,
         ClockSetup::OrdinaryEffort
@@ -519,8 +510,8 @@ async fn client_feature_map_can_disable_sleep_tool(
 
     let request = responses.single_request();
     assert_eq!(
-        ["curr_time", "sleep"].map(|name| request.tool_by_name("clock", name).is_some()),
-        [true, sleep_tool_enabled]
+        request.tool_by_name("clock", "sleep").is_some(),
+        sleep_tool_enabled
     );
     assert_eq!(
         current_time_reminders(&request).is_empty(),
@@ -529,18 +520,18 @@ async fn client_feature_map_can_disable_sleep_tool(
     Ok(())
 }
 
-#[test_case("[features]\nsleep_tool = true", Some(true), [true, true]; "boolean_enabled")]
-#[test_case("[features]\nsleep_tool = false", Some(true), [true, false]; "boolean_disabled")]
-#[test_case("[features.sleep_tool]\nmode = 'always_on'", None, [false, true]; "always_on_without_model_clock")]
-#[test_case("[features.sleep_tool]\nenabled = false\nmode = 'always_on'", Some(true), [true, false]; "disabled_overrides_always_on")]
-#[test_case("[features.sleep_tool]\nmode = 'model_driven'", None, [false, false]; "model_driven_without_model_clock")]
-#[test_case("[features.sleep_tool]\nmode = 'model_driven'", Some(false), [true, false]; "model_driven_preserves_legacy_disable")]
-#[test_case("[features.sleep_tool]\nmode = 'always_on'", Some(false), [true, true]; "always_on_overrides_legacy_disable")]
+#[test_case("[features]\nsleep_tool = true", Some(true), true; "boolean_enabled")]
+#[test_case("[features]\nsleep_tool = false", Some(true), false; "boolean_disabled")]
+#[test_case("[features.sleep_tool]\nmode = 'always_on'", None, true; "always_on_without_model_clock")]
+#[test_case("[features.sleep_tool]\nenabled = false\nmode = 'always_on'", Some(true), false; "disabled_overrides_always_on")]
+#[test_case("[features.sleep_tool]\nmode = 'model_driven'", None, false; "model_driven_without_model_clock")]
+#[test_case("[features.sleep_tool]\nmode = 'model_driven'", Some(false), false; "model_driven_preserves_legacy_disable")]
+#[test_case("[features.sleep_tool]\nmode = 'always_on'", Some(false), true; "always_on_overrides_legacy_disable")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sleep_tool_configuration_controls_registration(
     sleep_config: &str,
     legacy_sleep_tool: Option<bool>,
-    expected_tools: [bool; 2],
+    expected_sleep: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -577,8 +568,8 @@ async fn sleep_tool_configuration_controls_registration(
 
     let request = responses.single_request();
     assert_eq!(
-        ["curr_time", "sleep"].map(|name| request.tool_by_name("clock", name).is_some()),
-        expected_tools
+        request.tool_by_name("clock", "sleep").is_some(),
+        expected_sleep
     );
     assert_eq!(
         current_time_reminders(&request).is_empty(),
@@ -699,19 +690,18 @@ async fn time_provider_failure_stops_before_inference() -> Result<()> {
 async fn opted_in_clock_failures_reach_the_model_without_aborting() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    const CALL_ID: &str = "failed-current-time";
     let server = start_mock_server().await;
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace(CALL_ID, "clock", "curr_time", "{}"),
+                ev_custom_tool_call("first", "exec", "text(1)"),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 80),
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call_with_namespace("clock-before-compact", "clock", "curr_time", "{}"),
+                ev_custom_tool_call("before-compact", "exec", "text(1)"),
                 ev_completed_with_tokens("resp-2", /*total_tokens*/ 500),
             ]),
             sse(vec![
@@ -749,10 +739,6 @@ async fn opted_in_clock_failures_reach_the_model_without_aborting() -> Result<()
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 4);
-    assert_eq!(
-        requests[1].function_call_output_text(CALL_ID),
-        Some("failed to read current time".to_string()),
-    );
     for index in [0, 1, 3] {
         let request = &requests[index];
         let developer_messages = request.message_input_texts("developer");
@@ -846,52 +832,6 @@ async fn opted_in_clock_failures_are_reported_again_after_recovery() -> Result<(
             vec![CLOCK_UNAVAILABLE, FIRST_REMINDER, CLOCK_UNAVAILABLE],
         ]
     );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn current_time_tool_returns_the_latest_time() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    const CALL_ID: &str = "current-time";
-
-    let server = start_mock_server().await;
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call_with_namespace(CALL_ID, "clock", "curr_time", "{}"),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-        ],
-    )
-    .await;
-    let test = test_codex()
-        .with_config(|config| {
-            enable_current_time_reminder(
-                config,
-                /*interval*/ 3_000,
-                CurrentTimeSource::External,
-            )
-        })
-        .with_external_time_provider(Arc::new(TestTimeProvider::default()))
-        .build(&server)
-        .await?;
-
-    test.submit_turn("check the current time").await?;
-
-    let requests = responses.requests();
-    assert!(
-        requests[0].tool_by_name("clock", "curr_time").is_some(),
-        "clock.curr_time should be exposed when current-time reminders are enabled"
-    );
-    assert_eq!(
-        requests[1].function_call_output_text(CALL_ID),
-        Some("It is 2026-06-17 17:35:15 UTC.".to_string())
-    );
-
     Ok(())
 }
 
@@ -1060,7 +1000,7 @@ async fn persistent_turn_budget_survives_summary_free_reset(
                     .fetch_add(elapsed, Ordering::SeqCst);
                 vec![
                     ev_response_created("resp-1"),
-                    ev_function_call_with_namespace("read-time", "clock", "curr_time", "{}"),
+                    ev_custom_tool_call("step", "exec", "text(1)"),
                     ev_completed("resp-1"),
                 ]
             }

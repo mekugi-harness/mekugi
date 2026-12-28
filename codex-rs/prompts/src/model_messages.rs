@@ -56,8 +56,8 @@ impl<'a> ResolvedMessage<'a> {
     }
 }
 
-pub const REQUEST_USER_INPUT_ASYNC_SEQUENCING_GUIDANCE: &str = "Batch independent questions. If an outstanding answer could change another question's premise or options, apply that answer before asking the dependent question. Continue independent work while waiting.";
-const REQUEST_USER_INPUT_ASYNC_DESCRIPTION: &str = "Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as user messages <question_answers>[answers]</question_answers> containing only newly answered objects: {id,choice,note?} (1-based choice), {id,other}, or {id,skipped:true}. Mark at most one option recommended: true; preserve option order. Omit options for free text only. A preselected option is not submitted automatically. Batch independent questions. If an outstanding answer could change another question's premise or options, apply that answer before asking the dependent question. Continue independent work while waiting.";
+pub const REQUEST_USER_INPUT_ASYNC_SEQUENCING_GUIDANCE: &str = "Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.";
+const REQUEST_USER_INPUT_ASYNC_DESCRIPTION: &str = "Ask questions mid-turn. Returns {ids:[...]}. User messages carry new replies in <question_answers>: {id,choice,note?} (1-based), {id,other}, or {id,skipped:true}. Batch independent questions. Wait for prerequisite answers before asking dependent questions. Continue independent work meanwhile.";
 const REMINDER_MESSAGE_TEMPLATE: &str =
     "Your context window is nearly exhausted (only {n_remaining} tokens remaining).";
 const PERSISTENT_INSTRUCTIONS: &str = include_str!("../templates/persistent_mode.md");

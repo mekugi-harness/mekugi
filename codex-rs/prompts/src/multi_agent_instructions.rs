@@ -10,7 +10,7 @@ const DEFAULT_MULTI_AGENT_V2_MODEL_OVERRIDE_USAGE_HINT_TEXT: &str = "Full-histor
 const DEFAULT_MULTI_AGENT_V2_WAIT_AGENT_USAGE_HINT_TEXT: &str =
     "When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.";
 const DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT: &str = "Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.\n";
-const DEFAULT_MULTI_AGENT_V2_SUBAGENT_GUIDANCE: &str = "For the explicit-request-only delegation rule, an explicit delegation request in your authenticated parent assignment carries the parent's authority within that assignment, subject to higher-priority limits.\nAsk the user directly for clarification with functions.request_user_input_async. Questions share the session family's question dialog. Route assignment changes and blockers to your parent.\nInclude exact mchanges source references in your ordinary final answer so your parent can review retained changes.\n";
+const DEFAULT_MULTI_AGENT_V2_SUBAGENT_GUIDANCE: &str = "For the explicit-request-only delegation rule, an explicit delegation request in your authenticated parent assignment carries the parent's authority within that assignment, subject to higher-priority limits.\nAsk the user directly for clarification with tools.request_user_input_async. Questions share the session family's question dialog. Route assignment changes and blockers to your parent.\nInclude exact mchanges source references in your ordinary final answer so your parent can review retained changes.\n";
 
 /// Multi-agent role text and the captured capabilities used to render its context segment.
 #[derive(Debug, Clone, PartialEq, Eq)]

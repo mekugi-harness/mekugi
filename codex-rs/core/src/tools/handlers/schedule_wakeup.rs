@@ -137,13 +137,13 @@ impl ToolExecutor<ToolInvocation> for ScheduleWakeup {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: NAME.to_string(),
-            description: "Wake this thread once when idle, even after restart. Use after or at for a user-requested follow-up. No new user input.".to_string(),
+            description: "Schedule one user-requested follow-up with after or at. Wakes this thread when idle, even after restart.".to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(BTreeMap::from([
                 ("after".into(), JsonSchema::string(Some("Delay: e.g. 30s, 5m, 24h, 2d.".into()))),
                 ("at".into(), JsonSchema::string(Some("RFC 3339 timestamp with offset.".into()))),
-                ("reason".into(), JsonSchema::string(Some("Optional reminder label, not a prompt (512 bytes max).".into()))),
+                ("reason".into(), JsonSchema::string(Some("Reminder label, 1–512 bytes.".into()))),
             ]), None, Some(false.into())),
             output_schema: Some(json!({
                 "type":"object", "properties":{"id":{"type":"string"}, "at":{"type":"string"}},

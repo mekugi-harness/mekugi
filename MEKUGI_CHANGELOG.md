@@ -99,8 +99,11 @@ git diff rust-v0.173.0 HEAD
   the loaded paths on workspace changes, or an empty list to clear them.
   Completed switches also emit and retain a `projectSwitch` (`from`, `to`)
   transcript item.
-- The managed daemon adds deferred `schedule_wakeup` to persistent root
-  threads. SQLite stores one-shot deadlines independently of shell sessions.
+- Code Mode omits the stock clock tool and its deferral flag. Automatic
+  time reminders and deadlines are independent of tool availability.
+- The managed daemon adds `schedule_wakeup` to persistent root threads.
+  Only its description appears in `exec`; the signature is in `ALL_TOOLS`.
+  SQLite stores one-shot deadlines independently of shell sessions.
   Overdue alarms resume the original thread and request an idle-only turn
   with internal context, without adding a user message. The additive v2
   `thread/wakeups/changed` notification reports the next pending deadline
@@ -280,6 +283,8 @@ git diff rust-v0.173.0 HEAD
   Bundled GPT models use commentary for updates, while non-GPT and fallback
   models advertise `send_message_to_user_async` through catalog capabilities
   for unrestricted root threads without commentary prompt instructions;
+  Both async tools appear in `exec` with descriptions only. `ALL_TOOLS`
+  supplies their schemas instead of provider functions or tool search.
   `request_user_input_async` is always registered for unrestricted root threads
   regardless of model catalog capabilities (subject to
   `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.

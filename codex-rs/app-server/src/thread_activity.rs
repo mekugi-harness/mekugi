@@ -400,7 +400,6 @@ fn code_mode_call_action(root: &str, method: &str) -> Option<&'static str> {
         ("tools", "list_available_plugins_to_install" | "request_plugin_install") => {
             Some("Checking plugins")
         }
-        ("tools", "clock__curr_time" | "curr_time") => Some("Checking time"),
         ("tools", name) if name.starts_with("mcp__") => Some("Calling an MCP tool"),
         _ => None,
     }

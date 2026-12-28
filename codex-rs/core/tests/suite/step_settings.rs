@@ -2226,7 +2226,9 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                     body["tools"].as_array().expect("request tools")
                         .iter().find(|tool| tool["name"] == name).expect(name)
                 };
-                assert_eq!(tool("request_user_input_async")["parameters"], tool("request_user_input")["parameters"]);
+                let exec = tool("exec")["description"].as_str().expect("exec description");
+                let question = exec.split_once("### `request_user_input_async`\n")
+                    .expect("question description").1.lines().next();
                 let multi_agent_messages = MULTI_AGENT_TOOLS.map(|name| {
                     let tool = namespace_child_tool(&body, "collaboration", name).expect(name);
                     (name.to_string(), json!({
@@ -2237,7 +2239,7 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                 let channel_post = namespace_child_tool(&body, "collaboration", "post").expect("post");
                 json!({
                     "model": body["model"],
-                    "async_description": tool("request_user_input_async")["description"],
+                    "async_description": question,
                     "multi_agent_messages": multi_agent_messages,
                     "channel_post_description": channel_post["description"].as_str().expect("post description").lines().next(),
                     "channel_post_required": channel_post["parameters"]["required"],
@@ -2286,7 +2288,7 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
             gate: Some(gate),
             body: sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call_with_namespace("read-time", "clock", "curr_time", "{}"),
+                ev_custom_tool_call("step", "exec", "text(1)"),
                 ev_completed("resp-1"),
             ]),
         }],

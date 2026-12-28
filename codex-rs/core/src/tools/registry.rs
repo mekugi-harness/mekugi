@@ -18,7 +18,6 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::flat_tool_name;
-use crate::tools::handlers::request_tool_namespace;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_finish;
 use crate::tools::lifecycle::notify_tool_start;
@@ -1122,12 +1121,6 @@ pub(crate) async fn apply_pre_tool_use(
 }
 
 fn function_hook_tool_name(invocation: &ToolInvocation) -> HookToolName {
-    // Preserve hook names across request tool namespace moves.
-    if let Some(namespace) = request_tool_namespace(&invocation.tool_name.name)
-        && invocation.tool_name.namespace.as_deref() == Some(namespace)
-    {
-        return HookToolName::new(invocation.tool_name.name.as_str());
-    }
     if invocation.tool_name.name == "spawn_agent" && invocation.tool_name.is_default_namespace() {
         return HookToolName::spawn_agent();
     }

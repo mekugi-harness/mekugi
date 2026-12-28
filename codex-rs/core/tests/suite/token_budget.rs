@@ -1596,7 +1596,6 @@ async fn new_context_recovers_completed_user_text_live_and_after_resume(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_context_retains_active_prompt_steer_and_answer_twice() -> Result<()> {
-    use core_test_support::responses::ev_function_call_with_namespace;
     use core_test_support::streaming_sse::StreamingSseChunk;
     use core_test_support::streaming_sse::start_streaming_sse_server;
     use tokio::sync::oneshot;
@@ -1621,11 +1620,10 @@ async fn new_context_retains_active_prompt_steer_and_answer_twice() -> Result<()
     let (streaming, _) = start_streaming_sse_server(vec![
         vec![response(
             "ask",
-            vec![ev_function_call_with_namespace(
+            vec![ev_custom_tool_call(
                 "request",
-                "functions",
-                "request_user_input_async",
-                &questions.to_string(),
+                "exec",
+                &format!("text(await tools.request_user_input_async({questions}))"),
             )],
         )],
         vec![response(

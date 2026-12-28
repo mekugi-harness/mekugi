@@ -1,4 +1,3 @@
-mod current_time;
 mod dynamic;
 pub(crate) mod extension_tools;
 mod get_context_remaining;
@@ -54,7 +53,6 @@ pub(crate) use crate::tools::code_mode::CodeModeExecuteHandler;
 pub(crate) use crate::tools::code_mode::CodeModeWaitHandler;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::protocol::AskForApproval;
-pub use current_time::CurrentTimeHandler;
 pub use dynamic::DynamicToolHandler;
 pub use get_context_remaining::GetContextRemainingHandler;
 pub use list_available_plugins_to_install::ListAvailablePluginsToInstallHandler;
@@ -80,17 +78,6 @@ pub use unified_exec::WriteStdinHandler;
 pub use view_image::ViewImageHandler;
 pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
 pub use wait_for_environment::WaitForEnvironmentToolConfig;
-
-/// The canonical namespaces for request tools that previously used plain function names.
-pub(crate) fn request_tool_namespace(name: &str) -> Option<&'static str> {
-    match name {
-        request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME
-        | request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME => {
-            Some(request_user_input_spec::MESSAGE_USER_NAMESPACE)
-        }
-        _ => None,
-    }
-}
 
 pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError>
 where

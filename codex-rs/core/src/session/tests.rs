@@ -9624,7 +9624,7 @@ async fn build_initial_context_adds_multi_agent_v2_subagent_usage_hint_as_develo
         subagent_guidance
             .contains("authenticated parent assignment carries the parent's authority")
     );
-    assert!(subagent_guidance.contains("functions.request_user_input_async"));
+    assert!(subagent_guidance.contains("tools.request_user_input_async"));
     assert!(subagent_guidance.contains("Route assignment changes and blockers to your parent."));
     assert!(
         subagent_guidance

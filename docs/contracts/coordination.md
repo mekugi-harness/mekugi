@@ -38,8 +38,9 @@ Inherited from [product requirements](../product.md#user-requirements):
   A queued message alone does not assign work.
   `new_context` owns summary-free reset and source reload separately (wait-specific reset
   composition is deferred; a `new_context` acknowledgement is not completion proof).
-- **One-shot wake-ups**: the managed daemon exposes deferred
+- **One-shot wake-ups**: the managed daemon exposes
   `schedule_wakeup` on persistent root threads with `exec` enabled.
+  `exec` shows the description; `ALL_TOOLS` includes the declaration.
   Pass either `after` (a
   positive integer followed by `s`, `m`, `h` or `d`) or `at` (RFC 3339
   with offset). Optional `reason` is an agent-written label up to 512 bytes.

@@ -83,7 +83,8 @@ activity line and named measurements without adding a generic status row.
 Port material earlier snapshot cases and check every saved snapshot file has
 an exercising test. Restore material welcome and first-screen release checks.
 The native preview uses a real terminal and native runtime; its scripted
-provider emits `request_user_input_async` and exercises its picker. Host
+provider calls `tools.request_user_input_async` in `exec` and exercises its
+picker. Host
 acceptance retains the material earlier `test-host` outcomes alongside current
 checks. CI acceptance uses a real browser and native app-server, including the
 Web-to-terminal shell-approval crossing, not only compilation.

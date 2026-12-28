@@ -16,7 +16,6 @@ use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::ScheduleWakeup;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::SwitchProject;
-use crate::tools::handlers::request_user_input_spec::AsyncUserToolNamespace;
 use crate::tools::handlers::request_user_input_spec::NormalizeRequestUserInputError;
 use crate::tools::handlers::request_user_input_spec::RequestUserInputToolArgs;
 use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args_detailed;
@@ -28,7 +27,8 @@ use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::handlers::view_image_spec::create_view_image_tool;
 use crate::tools::registry::ToolExecutor as _;
 
-const DEFAULT_REQUEST_USER_INPUT_ASYNC_DESCRIPTION: &str = "Ask the user one or more structured questions without blocking the turn. Returns session-unique question IDs (`{\"ids\":[\"q1\",...]}`). User answers arrive later as user messages containing `<question_answers>[...]</question_answers>`.";
+const DEFAULT_REQUEST_USER_INPUT_ASYNC_DESCRIPTION: &str =
+    "Ask questions mid-turn. Returns {ids:[...]}. Replies arrive in <question_answers>.";
 
 /// Normalized preview figures extracted from one validated async question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,6 @@ pub fn wait_tool_spec() -> ToolSpec {
 /// Canonical `request_user_input_async` tool spec owned by `codex-core`.
 pub fn request_user_input_async_tool_spec() -> ToolSpec {
     RequestUserInputAsyncHandler {
-        namespace: AsyncUserToolNamespace::Functions,
         description: DEFAULT_REQUEST_USER_INPUT_ASYNC_DESCRIPTION.to_string(),
     }
     .spec()
@@ -55,7 +54,7 @@ pub fn request_user_input_async_tool_spec() -> ToolSpec {
 
 /// Canonical `send_message_to_user_async` tool spec owned by `codex-core`.
 pub fn send_message_to_user_async_tool_spec() -> ToolSpec {
-    SendMessageToUserAsyncHandler::new(AsyncUserToolNamespace::Functions).spec()
+    SendMessageToUserAsyncHandler.spec()
 }
 
 /// Canonical `schedule_wakeup` tool spec owned by `codex-core`.

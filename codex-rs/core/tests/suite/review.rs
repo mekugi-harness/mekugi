@@ -1048,7 +1048,7 @@ async fn review_uses_custom_review_model_from_config() {
 }
 
 /// Ensure that when `review_model` is not set in the config, the review request
-/// uses the session model without exposing disabled clock tools or reminders.
+/// uses the session model without exposing disabled time reminders.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_uses_session_model_when_review_model_unset() {
     skip_if_no_network!();
@@ -1098,10 +1098,6 @@ async fn review_uses_session_model_when_review_model_unset() {
     let body = request.body_json();
     assert_eq!(body["model"].as_str().unwrap(), "gpt-5.4");
     assert_eq!(body["reasoning"]["effort"].as_str(), Some("disabled"));
-    assert_eq!(
-        ["curr_time", "sleep"].map(|name| request.tool_by_name("clock", name).is_some()),
-        [false, false]
-    );
     assert!(!request.has_content_kinds(&["current_time.reminder"]));
 
     let _codex_home_guard = codex_home;

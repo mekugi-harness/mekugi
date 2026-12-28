@@ -453,8 +453,6 @@ pub enum Feature {
     SendAsyncMessage,
     /// Stock async user-message flag, disabled by Mekugi.
     SendMessageToUserAsync,
-    /// Defer async user messaging tools when native tool search is available.
-    DeferAsyncUserMessaging,
     /// Enable automatic review for approval prompts.
     GuardianApproval,
     /// Include standalone additional-context tool outputs in Guardian review history.
@@ -499,8 +497,6 @@ pub enum Feature {
     ReasoningEffortOverride,
     /// Add current-time reminders to model-visible context.
     CurrentTimeReminder,
-    /// Make the current-time tool discoverable on demand in Code Mode.
-    DeferCurrentTimeTool,
     /// Use UTC for the date in model-visible environment context.
     UtcEnvironmentDate,
     /// Report failed clock reads to the model without failing the turn.
@@ -2205,12 +2201,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::DeferAsyncUserMessaging,
-        key: "defer_async_user_messaging",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
         id: Feature::TerminalVisualizationInstructions,
         key: "terminal_visualization_instructions",
         stage: Stage::UnderDevelopment,
@@ -2345,12 +2335,6 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::CurrentTimeReminder,
         key: "current_time_reminder",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::DeferCurrentTimeTool,
-        key: "defer_current_time_tool",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

@@ -61,8 +61,8 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 
 ## Async user communication
 
-- `request_user_input_async({ questions: [{ question, header?, options?: [{ label, description?, preview?, preview_figure?, recommended? }] }] })`: ask structured questions without blocking the turn (returns `{"ids":[...]}`; replies arrive in `<question_answers>[...]</question_answers>`).
-- `send_message_to_user_async({ message })`: send a concise non-blocking update, blocker, or mid-turn answer (never questions or final answers).
+- `request_user_input_async({ questions: [{ question, header?, options?: [{ label, description?, preview?, preview_figure?, recommended? }] }] })`: ask questions mid-turn. Returns `{ids:[...]}`; replies arrive in `<question_answers>`.
+- `send_message_to_user_async({ message })`: message the user mid-turn.
 - `schedule_wakeup({ after?, at?, reason? })`: wake this thread once when idle, even after restart (pass exactly one of `after` like `30s`/`5m`/`24h`/`2d` or RFC 3339 `at`; optional `reason` label).
 - `switch_project({ cwd })`: move this thread to another absolute project directory from the next step, including resume.
 
