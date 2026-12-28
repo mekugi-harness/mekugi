@@ -22213,7 +22213,9 @@
     "ThreadActiveFlag": {
       "enum": [
         "waitingOnApproval",
-        "waitingOnUserInput"
+        "waitingOnUserInput",
+        "waitingOnCommand",
+        "waitingOnRetry"
       ],
       "type": "string"
     },
