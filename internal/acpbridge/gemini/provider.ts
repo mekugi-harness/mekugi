@@ -22,7 +22,7 @@ export type ProviderConfirmation = {
 };
 
 export type ProviderEvent =
-  | { type: "append" | "replace"; text: string }
+  | { type: "append" | "replace"; text: string; candidateId?: string }
   | { type: "thought"; text: string }
   | { type: "tool"; tool: ProviderToolEvent }
   | { type: "confirmation"; confirmation: ProviderConfirmation }

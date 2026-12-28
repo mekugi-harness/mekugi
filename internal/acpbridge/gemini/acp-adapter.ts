@@ -179,7 +179,15 @@ function yieldedCell(entry?: DevboxExecJournalEntry) {
   }
 }
 
-async function readDevboxExecJournal(path: string, marker: string): Promise<DevboxExecJournalEntry[]> {
+// Only the connector's per-chat log records which messages had reached
+// the user when they stopped a turn. Devbox may finish writing later.
+type CancelledTurn = { cancelledTurn: string; delivered: string[] };
+
+async function readDevboxExecJournal(
+  path: string,
+  marker: string,
+  cancelled?: Map<string, Set<string>>,
+): Promise<DevboxExecJournalEntry[]> {
   if (!path) return [];
   let raw = "";
   try {
@@ -192,7 +200,11 @@ async function readDevboxExecJournal(path: string, marker: string): Promise<Devb
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
-      const parsed = JSON.parse(trimmed) as Partial<DevboxExecJournalEntry>;
+      const parsed = JSON.parse(trimmed) as Partial<DevboxExecJournalEntry & CancelledTurn>;
+      if (cancelled && typeof parsed.cancelledTurn === "string" && Array.isArray(parsed.delivered)) {
+        cancelled.set(parsed.cancelledTurn, new Set(parsed.delivered));
+        continue;
+      }
       if (typeof parsed.startedMs === "number" && typeof parsed.code === "string" && parsed.code.trim()) {
         const labels = parsed.code.split("\n").filter((line) => line.startsWith("// mekugi-chat:"));
         if (labels.length !== 1 || labels[0]!.trimEnd() !== marker) continue;
@@ -246,7 +258,7 @@ function receiptKey(entry: DevboxExecJournalEntry): string {
 
 // The shared journal rotates. Retain only this chat's receipts, not a copy of
 // Gemini's transcript. A torn final line must not swallow the next append.
-async function retainReceipts(path: string, entries: DevboxExecJournalEntry[]) {
+async function retainReceipts(path: string, entries: (DevboxExecJournalEntry | CancelledTurn)[]) {
   if (!path || !entries.length) return;
   try {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -672,15 +684,13 @@ export class GeminiAcpAdapter {
     return { marker, chat, wakeupPath, messagePath, path: this.receiptDir ? join(this.receiptDir, key + ".jsonl") : "" };
   }
 
-  private publishMessages(sessionId: string, items?: UserMessage[]) {
-    for (const item of items ?? []) {
-      this.notifyUpdate(sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "devbox-message:" + item.id,
-        status: "completed",
-        mekugiItems: [item],
-      });
-    }
+  private publishMessage(sessionId: string, item: UserMessage) {
+    this.notifyUpdate(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "devbox-message:" + item.id,
+      status: "completed",
+      mekugiItems: [item],
+    });
   }
 
   private notifyUpdate(sessionId: string, update: Record<string, unknown>): void {
@@ -1367,9 +1377,10 @@ export class GeminiAcpAdapter {
             abortController: null,
           };
           this.sessions.set(sessionId, state);
-          const { marker, path, wakeupPath, messagePath } = this.receiptLocation(state.accountId, sessionId);
+          const { marker, path, chat, wakeupPath, messagePath } = this.receiptLocation(state.accountId, sessionId);
+          const cancelled = new Map<string, Set<string>>();
           const [saved, recent, messages] = await Promise.all([
-            readDevboxExecJournal(path, marker),
+            readDevboxExecJournal(path, marker, cancelled),
             readDevboxExecJournal(this.devboxJournalPath, marker),
             readMessages(messagePath),
           ]);
@@ -1380,13 +1391,15 @@ export class GeminiAcpAdapter {
           const tools = detail.messages.flatMap((item) => item.tools ?? []);
           // Use the saved prompt's ticket even when adjacent turns have
           // identical step timestamps. Never borrow a different turn's alarm.
+          const receiptTurn = (ticket?: string) =>
+            ticket?.startsWith(chat + ":") ? ticket.slice(chat.length + 1) : undefined;
           let wakeups: Map<string, WakeupReceipt[]> | undefined;
           for (const item of detail.messages) {
             for (const tool of item.tools ?? []) {
               const method = resolveDevboxToolName(tool.toolName, tool.serverName, devboxName);
               if (method.serverName !== "Mekugi Devbox" || method.toolName !== "schedule_wakeup") continue;
               wakeups ??= Map.groupBy(await readWakeups(wakeupPath), w => w.turn);
-              applyWakeup(tool, wakeups.get(item.wakeupTurn ?? "")?.shift());
+              applyWakeup(tool, wakeups.get(receiptTurn(item.receiptTicket) ?? "")?.shift());
             }
           }
           const execs = tools.filter((tool) =>
@@ -1468,7 +1481,13 @@ export class GeminiAcpAdapter {
                 }
               }
             }
-            if (item.wakeupTurn) this.publishMessages(sessionId, messages.byTurn.get(item.wakeupTurn));
+            const turn = receiptTurn(item.receiptTicket);
+            if (turn) {
+              const delivered = cancelled.get(turn);
+              for (const message of messages.byTurn.get(turn) ?? []) {
+                if (!delivered || delivered.has(message.id)) this.publishMessage(sessionId, message);
+              }
+            }
             for (const image of item.images ?? []) {
               this.notifyUpdate(sessionId, {
                 sessionUpdate: "user_message_chunk",
@@ -1669,6 +1688,7 @@ export class GeminiAcpAdapter {
           let rid = "";
           const { marker, path, chat, wakeupPath, messagePath } = this.receiptLocation(session.accountId, sessionId);
           const turn = crypto.randomUUID().replaceAll("-", "");
+          const delivered: string[] = [];
           let messageOffset = messagePath ? await stat(messagePath).then(s => s.size, () => 0) : 0;
           const claimedWakeups = new Set<string>();
           const claimedJournalKeys = new Set<string>();
@@ -1764,7 +1784,11 @@ export class GeminiAcpAdapter {
             const messages = await readMessages(messagePath, messageOffset);
             if (!current()) return;
             messageOffset = messages.offset;
-            this.publishMessages(sessionId, messages.byTurn.get(turn));
+            for (const message of messages.byTurn.get(turn) ?? []) {
+              if (!current()) return;
+              this.publishMessage(sessionId, message);
+              delivered.push(message.id);
+            }
             const wakeups = ordered.filter(({ tool, end }) =>
               end !== undefined && tool.serverName === "Mekugi Devbox" &&
               tool.toolName === "schedule_wakeup" && !tool.output
@@ -1853,7 +1877,11 @@ export class GeminiAcpAdapter {
               "Never dump base64 or binary blobs via text() in Devbox exec scripts; reference local file paths instead.",
               `For schedule_wakeup, pass ticket="${chat}:${turn}" for this turn only.`,
             ].join("\n");
-            const initialInstructions = [context, baseInstructions].filter(Boolean).join("\n");
+            const initialInstructions = [
+              context,
+              firstWithContext && "Interactive replies: mekugi-ui fences. Components: text(ui.help()) in exec.",
+              baseInstructions,
+            ].filter(Boolean).join("\n");
             const autoContinueInstructions = `${AUTO_CONTINUE_CONTEXT_TAG}\n${baseInstructions}`;
             let currentInput =
               firstWithContext && session.cwd
@@ -1868,47 +1896,71 @@ export class GeminiAcpAdapter {
             for (;;) {
             let sawDone = false;
             let pendingConfirmation: ProviderConfirmation | null = null;
-            let segmentText = "";
+            const answerId = crypto.randomUUID();
+            let lastCandidateId: string | undefined;
             let segmentEmitted = false;
             let segmentHadTools = false;
             let pendingTail = "";
-            const emitVisible = (chunk: string) => {
-              if (!chunk) return;
-              const text = !segmentEmitted && emittedVisibleInTurn && !chunk.startsWith("\n")
-                ? `\n\n${chunk}`
-                : chunk;
-              segmentEmitted = true;
-              emittedVisibleInTurn = true;
+            const emitVisible = (
+              chunk: string,
+              operation: "append" | "replace" = "append",
+              candidateId?: string,
+            ) => {
+              if (!chunk && operation === "append") return;
+              const text =
+                operation === "append" && !segmentEmitted && emittedVisibleInTurn && !chunk.startsWith("\n")
+                  ? `\n\n${chunk}`
+                  : chunk;
+              if (text) {
+                segmentEmitted = true;
+                emittedVisibleInTurn = true;
+              }
               this.notifyUpdate(sessionId, {
                 sessionUpdate: "agent_message_chunk",
+                answerId,
+                candidateId: candidateId ?? lastCandidateId,
+                operation,
                 content: { type: "text", text },
               });
             };
-            const pushSegmentDelta = (delta: string) => {
-              if (!delta) return;
-              if (!session.geminiContext || !segmentHadTools) {
-                emitVisible(delta);
-                return;
-              }
-              const combined = pendingTail + delta;
+            const splitAutoContinueTail = (text: string, allowStart: boolean) => {
               let splitAt = -1;
-              if (!segmentEmitted && isAutoContinueTailPrefix(combined)) {
+              if (allowStart && isAutoContinueTailPrefix(text)) {
                 splitAt = 0;
               } else {
-                for (let i = 0; i < combined.length; i++) {
-                  if (combined[i] === "\n" && isAutoContinueTailPrefix(combined.slice(i))) {
+                for (let i = 0; i < text.length; i++) {
+                  if (text[i] === "\n" && isAutoContinueTailPrefix(text.slice(i))) {
                     splitAt = i;
                     break;
                   }
                 }
               }
               if (splitAt >= 0) {
-                emitVisible(combined.slice(0, splitAt));
-                pendingTail = combined.slice(splitAt);
-              } else {
-                emitVisible(combined);
-                pendingTail = "";
+                return { visible: text.slice(0, splitAt), tail: text.slice(splitAt) };
               }
+              return { visible: text, tail: "" };
+            };
+            const pushSegmentDelta = (delta: string, candidateId?: string) => {
+              if (candidateId) lastCandidateId = candidateId;
+              if (!delta) return;
+              if (!session.geminiContext || !segmentHadTools) {
+                emitVisible(delta, "append", candidateId);
+                return;
+              }
+              const { visible, tail } = splitAutoContinueTail(pendingTail + delta, !segmentEmitted);
+              emitVisible(visible, "append", candidateId);
+              pendingTail = tail;
+            };
+            const replaceSegmentText = (fullText: string, candidateId?: string) => {
+              if (candidateId) lastCandidateId = candidateId;
+              if (!session.geminiContext || !segmentHadTools) {
+                pendingTail = "";
+                emitVisible(fullText, "replace", candidateId);
+                return;
+              }
+              const { visible, tail } = splitAutoContinueTail(fullText, true);
+              pendingTail = tail;
+              emitVisible(visible, "replace", candidateId);
             };
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
@@ -1971,38 +2023,9 @@ export class GeminiAcpAdapter {
                 if ((rid && call.tool.toolName === "tool") || needsReceipt(call) ||
                     (!active && call.tool.serverName === "Mekugi Devbox")) void schedule();
               } else if (ev.type === "append") {
-                segmentText += ev.text;
-                pushSegmentDelta(ev.text);
+                pushSegmentDelta(ev.text, ev.candidateId);
               } else if (ev.type === "replace") {
-                let delta = "";
-                if (!segmentText) {
-                  delta = ev.text;
-                  segmentText = ev.text;
-                } else if (ev.text.startsWith(segmentText)) {
-                  delta = ev.text.slice(segmentText.length);
-                  segmentText = ev.text;
-                } else if (segmentText.startsWith(ev.text) || segmentText.includes(ev.text)) {
-                  // Shorter or trimmed revision of already-emitted text: never duplicate.
-                } else if (ev.text.includes(segmentText)) {
-                  const idx = ev.text.indexOf(segmentText);
-                  delta = ev.text.slice(idx + segmentText.length);
-                  segmentText = ev.text;
-                } else if (ev.text.length > segmentText.length) {
-                  let common = 0;
-                  const maxLen = Math.min(segmentText.length, ev.text.length);
-                  while (common < maxLen && segmentText[common] === ev.text[common]) common++;
-                  if (common >= Math.floor(segmentText.length * 0.35)) {
-                    delta = ev.text.slice(segmentText.length);
-                    segmentText = ev.text;
-                  } else if (segmentText.length < 40) {
-                    delta = `\n\n${ev.text}`;
-                    segmentText = ev.text;
-                  } else {
-                    // Revised full snapshot with different prefix: advance watermark without repeating.
-                    segmentText = ev.text;
-                  }
-                }
-                if (delta) pushSegmentDelta(delta);
+                replaceSegmentText(ev.text, ev.candidateId);
               } else if (ev.type === "confirmation") {
                 pendingConfirmation = ev.confirmation;
               } else if (ev.type === "continuation" || ev.type === "done") {
@@ -2105,6 +2128,11 @@ export class GeminiAcpAdapter {
               throw err;
             }
           } finally {
+            if (!current()) stopReason = "cancelled";
+            if (stopReason === "cancelled" && messagePath && session.geminiContext &&
+                this.sessions.get(sessionId) === session) {
+              await this.receiptWrites.run(() => retainReceipts(path, [{ cancelledTurn: turn, delivered }]));
+            }
             if (session.abortController === abortController) {
               session.abortController = null;
             }

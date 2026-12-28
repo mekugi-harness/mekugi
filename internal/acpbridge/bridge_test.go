@@ -661,7 +661,7 @@ func helperAgentConfig(t *testing.T, id, kind string) AgentConfig {
 			URL:     "http://127.0.0.1:9999/mcp",
 			Headers: []HTTPHeader{{Name: "Authorization", Value: "Bearer secret-mcp"}},
 		}},
-		SystemPromptAppend: "Use mekugi-mcp exec cells and figure(spec).",
+		SystemPromptAppend: "Use mekugi-mcp exec cells and ui tagged template.",
 		AutoReview:         &autoReview,
 	}
 }
@@ -837,7 +837,7 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 		t.Fatalf("unexpected AgyDefaultConfig mcpServers: %+v", def.MCPServers)
 	}
 	if !slices.Contains(def.Args, "--agent") {
-		if !strings.Contains(def.SystemPromptAppend, "figure(spec)") || !strings.Contains(def.SystemPromptAppend, "mekugi:figure/") {
+		if !strings.Contains(def.SystemPromptAppend, "`ui` tagged template") || !strings.Contains(def.SystemPromptAppend, "mekugi:figure/") {
 			t.Fatalf("unexpected fallback AgyDefaultConfig systemPromptAppend: %q", def.SystemPromptAppend)
 		}
 	} else if def.SystemPromptAppend != "" {
@@ -957,7 +957,7 @@ EOF
 		t.Fatalf("unexpected merged mcpServers: %+v", newOut.EchoParams.MCPServers)
 	}
 	appendText := newOut.EchoParams.Meta.Antigravity.SystemPrompt.Append
-	if !strings.HasPrefix(appendText, "Use mekugi-mcp exec cells and figure(spec).\n\n<environment_facts>\n") ||
+	if !strings.HasPrefix(appendText, "Use mekugi-mcp exec cells and ui tagged template.\n\n<environment_facts>\n") ||
 		!strings.Contains(appendText, "<git_repository status=\"absent\" />") ||
 		!strings.HasSuffix(appendText, "\n</environment_facts>") {
 		t.Fatalf("unexpected systemPrompt.append: %q", appendText)
@@ -1725,7 +1725,7 @@ func TestBridgeSteerCancelDoesNotClearReplacementTurn(t *testing.T) {
 	}
 
 	// Start a held turn.
-	client.send("session/prompt", map[string]any{
+	firstID := client.send("session/prompt", map[string]any{
 		"agentId":   "agy",
 		"sessionId": newOut.SessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
@@ -1745,21 +1745,15 @@ func TestBridgeSteerCancelDoesNotClearReplacementTurn(t *testing.T) {
 		"sessionId": newOut.SessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
 	})
-	// Wait until replacement turn is registered as active.
-	b.mu.Lock()
-	sess := b.sessions[sessionKey{agentID: "agy", sessionID: newOut.SessionID}]
-	b.mu.Unlock()
-	if sess == nil {
-		t.Fatal("expected session state")
+	// The fixture releases the first held prompt on cancel. An explicit
+	// set_mode release here would release the *replacement* if it won
+	// the race. Wait for both events, in either order.
+	var completed, started bool
+	for !completed || !started {
+		msg := client.nextMsg()
+		completed = completed || string(msg.ID) == `"`+firstID+`"`
+		started = started || (msg.Method == "session/update" && strings.Contains(string(msg.Params), "before-disconnect"))
 	}
-
-	// Release the first held turn; its late completion must NOT clear the replacement turn.
-	_ = client.call("session/set_mode", map[string]any{
-		"agentId":   "agy",
-		"sessionId": newOut.SessionID,
-		"modeId":    "release",
-	})
-	time.Sleep(100 * time.Millisecond)
 
 	attachResp := client.call("bridge/session/attach", map[string]any{
 		"agentId":   "agy",

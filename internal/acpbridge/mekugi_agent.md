@@ -26,7 +26,8 @@ and mid-turn communication.
 
 - `text(value)`: append text output (non-strings use `JSON.stringify`).
 - `image(dataUrlOrItem)`: append a base64 `data:` image URL or MCP `ImageContent`.
-- `figure(spec)`: diagrams, charts, timelines, tables, cards, status, PRs, reports. Prefer over Mermaid/ASCII/Markdown; call `text(figure.help())` first. When it prints `[Figure: <title>](mekugi:figure/<id>)`, include that link on its own line in your reply.
+- Interactive replies: `mekugi-ui` fences. In `exec`, the `ui` tagged template
+  emits a `mekugi:figure/` link. Components: `text(ui.help())`.
 - `store(key, value)` / `load(key)`: persist serializable values across `exec` cells in this session.
 - `setTimeout(cb, delayMs?)` / `clearTimeout(id?)`, `yield_control()`, `exit()`, `ALL_TOOLS`.
 
@@ -46,11 +47,11 @@ Use `fs` / `utils` (relative to `workdir` / turn cwd) for authored edits and rem
 - `await tools.write_stdin({ session_id: number, chars: string, max_output_tokens? })` -> `{ status, exit_code?, output, session_id? }`.
 - `await tools.view_image({ path: string })` -> `{ image_url }` (pass to `image(res.image_url)`).
 - `await tools.request_user_input_async({ questions })`: ask mid-turn.
-  Each question takes `{ question, header?, options? }`. Each option takes
-  `{ label, description?, preview?, preview_figure?, recommended? }`.
+  Questions: `{ question, header?, body_ui?, options? }`. Options:
+  `{ label, description?, preview?, preview_ui?, recommended? }`.
+  Use unfenced `mekugi-ui` for interactive bodies or static previews.
   Returns `{ids:[...]}`; replies arrive in `<question_answers>`.
-- `await tools.send_message_to_user_async({ message })`: message the user
-  mid-turn.
+- `await tools.send_message_to_user_async({ message })`: mid-turn Markdown.
 
 ### Session shell helpers
 

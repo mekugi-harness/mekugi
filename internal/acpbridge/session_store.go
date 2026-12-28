@@ -28,6 +28,7 @@ type sessionUsage struct {
 // singleflight session/load so a failed or canceled reload never wipes
 // previously committed session state.
 type sessionTranscript struct {
+	answers          []*answerSource
 	ownedDevboxCells map[string]int64
 	items            []sessionItem
 	toolIndex        map[string]int
@@ -39,6 +40,9 @@ type sessionTranscript struct {
 // updateSideEffect carries disk-backed enrichment work discovered under b.mu
 // so the caller can perform disk I/O after releasing b.mu.
 type updateSideEffect struct {
+	discardAnswer       bool
+	answer              *sessionItem
+	immediate           *answerUpdate
 	receiptToolCallID   string
 	receiptCode         string
 	receiptOutput       string
@@ -54,6 +58,11 @@ type updateSideEffect struct {
 // sessionItem is a normalized, chunk-collapsed ACP transcript entry cached
 // server-side in acpbridge so browsers only fetch paginated tail snapshots.
 type sessionItem struct {
+	answer      *answerSource
+	UI          *answerTail      `json:"ui,omitempty"`
+	Generation  uint64           `json:"generation,omitzero"`
+	Sequence    uint64           `json:"sequence,omitzero"`
+	Streaming   bool             `json:"streaming,omitzero"`
 	toolMessage string           // Markdown published by an async message tool.
 	Kind        string           `json:"kind"` // "user" | "thought" | "assistant" | "tool"
 	ID          string           `json:"id"`
@@ -254,27 +263,7 @@ func (s *sessionState) applyUpdateLocked(
 		})
 
 	case "agent_message_chunk":
-		var u struct {
-			Content jsontext.Value `json:"content"`
-		}
-		if json.Unmarshal(update, &u) != nil {
-			return nil, nil
-		}
-		text, _ := extractContentChunk(u.Content)
-		if text == "" {
-			return nil, nil
-		}
-		items := *itemsPtr
-		if n := len(items); n > 0 && items[n-1].Kind == "assistant" {
-			items[n-1].Text += text
-			return nil, nil
-		}
-		*itemsPtr = append(items, sessionItem{
-			Kind: "assistant",
-			ID:   "a-" + strconv.Itoa(len(items)),
-			Text: text,
-		})
-
+		return nil, s.appendAnswerLocked(itemsPtr, update)
 	case "tool_call", "tool_call_update":
 		var u struct {
 			MekugiItems jsontext.Value `json:"mekugiItems"`
@@ -922,6 +911,7 @@ func (b *Bridge) runServerSideSessionLoad(
 	}
 
 	b.mu.Lock()
+	b.finishHistoryLocked(staging)
 	var stagedUsage *sessionUsage
 	var stagedRawSize int64
 	if staging.usageSeq > 0 && staging.usage != nil {

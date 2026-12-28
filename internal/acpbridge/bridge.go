@@ -49,6 +49,7 @@ type sessionKey struct {
 }
 
 type sessionState struct {
+	answers               []*answerSource
 	activeTurn            bool
 	activePrompts         int
 	turnGen               uint64
@@ -190,8 +191,10 @@ func (c *wsClient) closeQueue() {
 
 // Bridge manages configured ACP agent processes and multi-client WebSocket sessions.
 type Bridge struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	compiler  answerWorker
+	answerBin string
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	agentOrder []string
 	agents     map[string]*agentProcess
@@ -245,6 +248,7 @@ func New(cfg Config) (*Bridge, error) {
 		wakeupNotify:        make(chan struct{}, 1),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
+	b.answerBin = resolveEnvironmentFactsBin(cfg.EnvironmentFactsBin)
 	b.loadManagedSessions()
 	b.loadWakeupsAndCwds()
 
@@ -311,6 +315,7 @@ func (b *Bridge) Close() error {
 		b.agents[id].close()
 	}
 	b.turnWG.Wait()
+	b.compiler.close()
 	if b.onClose != nil {
 		return b.onClose()
 	}
@@ -868,18 +873,8 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 			key := sessionKey{agentID: agentID, sessionID: sessionID}
 			b.mu.Lock()
 			if sess, ok := b.sessions[key]; ok {
-				wasActive := sess.activeTurn || sess.activePrompts > 0
-				sess.turnGen++
-				sess.turnCancelled = true
-				sess.activePrompts = 0
-				sess.activeTurn = false
-				sess.turnStartedAt = time.Time{}
-				sess.recordedPromptPending = false
-				sess.lastTurnEndedAt = time.Now()
 				cwd = sess.cwd
-				if wasActive {
-					b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, jsontext.Value(`{"stopReason":"cancelled"}`), "", "")
-				}
+				b.cancelTurnLocked(key, sess, jsontext.Value(`{"stopReason":"cancelled"}`), "")
 			}
 			b.mu.Unlock()
 			if cwd == "" {
@@ -910,6 +905,13 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 	}
 
 	reply, err := proc.call(client.ctx, msg.Method, forwardParams)
+	if msg.Method == "session/load" || msg.Method == "session/resume" {
+		b.mu.Lock()
+		if s := b.sessions[sessionKey{agentID: agentID, sessionID: sessionID}]; s != nil && !s.activeTurn && !s.loading {
+			b.finishAnswersLocked(s, err != nil)
+		}
+		b.mu.Unlock()
+	}
 	if err != nil {
 		if client.ctx.Err() == nil {
 			b.sendError(client, msg.ID, -32000, err.Error())
@@ -1158,19 +1160,6 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 	}
 	encodedAgentID, _ := json.Marshal(agentID)
 	paramMap["agentId"] = encodedAgentID
-	enrichedParams, err := json.Marshal(paramMap, json.Deterministic(true))
-	if err != nil {
-		return
-	}
-	wireMsg, err := json.Marshal(&rpcMessage{
-		JSONRPC: "2.0",
-		Method:  method,
-		Params:  enrichedParams,
-	})
-	if err != nil {
-		return
-	}
-
 	if method == "session/update" && sessionID != "" {
 		b.mu.Lock()
 		key := sessionKey{agentID: agentID, sessionID: sessionID}
@@ -1180,6 +1169,15 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 			agentCfg = ap.cfg
 		}
 		enrichedUpdate, sideEffect := sess.applyUpdateLocked(paramMap["update"], agentCfg, b.codeModeMCPBaseURL() != "")
+		if sideEffect != nil && sideEffect.discardAnswer {
+			b.mu.Unlock()
+			return
+		}
+		if sideEffect != nil && sideEffect.answer != nil {
+			b.queueAnswerLocked(key, sess, sideEffect)
+			b.mu.Unlock()
+			return
+		}
 		isLoading := sess.loading
 		b.mu.Unlock()
 
@@ -1241,20 +1239,6 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 			}
 		}
 
-		if len(enrichedUpdate) > 0 {
-			paramMap["update"] = enrichedUpdate
-			if reEncodedParams, mErr := json.Marshal(paramMap, json.Deterministic(true)); mErr == nil {
-				enrichedParams = reEncodedParams
-				if reEncodedWire, wErr := json.Marshal(&rpcMessage{
-					JSONRPC: "2.0",
-					Method:  method,
-					Params:  enrichedParams,
-				}); wErr == nil {
-					wireMsg = reEncodedWire
-				}
-			}
-		}
-
 		// During server-side singleflight session/load, updates are folded into
 		// sess.staging in memory and served via bridge/session/snapshot rather
 		// than blasted raw over client WebSockets.
@@ -1262,6 +1246,13 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 			return
 		}
 
+		if len(enrichedUpdate) > 0 {
+			paramMap["update"] = enrichedUpdate
+		}
+		enrichedParams, wireMsg := encodeNotification(method, paramMap)
+		if wireMsg == nil {
+			return
+		}
 		var refreshCwd string
 		wantRefresh := sideEffect != nil && sideEffect.refreshRuntime
 		b.mu.Lock()
@@ -1270,18 +1261,7 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 				b.mu.Unlock()
 				return
 			}
-			if curSess.activeTurn {
-				curSess.lastActivityAt = time.Now()
-				if len(curSess.bufferedUpdates) >= maxBufferedUpdates {
-					copy(curSess.bufferedUpdates, curSess.bufferedUpdates[1:])
-					curSess.bufferedUpdates[len(curSess.bufferedUpdates)-1] = bytes.Clone(enrichedParams)
-				} else {
-					curSess.bufferedUpdates = append(curSess.bufferedUpdates, bytes.Clone(enrichedParams))
-				}
-			}
-			for client := range curSess.subscribers {
-				client.trySend(wireMsg)
-			}
+			curSess.publishUpdateLocked(enrichedParams, wireMsg)
 			if wantRefresh && len(curSess.subscribers) > 0 {
 				refreshCwd = curSess.cwd
 				if refreshCwd == "" {
@@ -1300,6 +1280,10 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		return
 	}
 
+	_, wireMsg := encodeNotification(method, paramMap)
+	if wireMsg == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -1417,6 +1401,22 @@ func (b *Bridge) broadcastPermissionResolved(agentID, sessionID, requestID strin
 	b.mu.Unlock()
 }
 
+func (b *Bridge) cancelTurnLocked(key sessionKey, sess *sessionState, result jsontext.Value, reason string) {
+	// Invalidate returning prompts before answer settlement releases b.mu.
+	wasActive := sess.activeTurn || sess.activePrompts > 0
+	sess.turnGen++
+	sess.turnCancelled = true
+	sess.activePrompts = 0
+	sess.activeTurn = false
+	sess.turnStartedAt = time.Time{}
+	sess.recordedPromptPending = false
+	sess.lastTurnEndedAt = time.Now()
+	b.finishAnswersLocked(sess, true)
+	if wasActive {
+		b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, result, reason, "")
+	}
+}
+
 func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 	type resolvedItem struct {
 		agentID, sessionID, requestID string
@@ -1432,19 +1432,9 @@ func (b *Bridge) onProcessExit(agentID string, proc *runningProc) {
 			toResolve = append(toResolve, resolvedItem{perm.agentID, perm.sessionID, id})
 		}
 	}
-	for key, sess := range b.sessions {
+	for key, sess := range maps.Clone(b.sessions) {
 		if key.agentID == agentID {
-			wasActive := sess.activeTurn || sess.activePrompts > 0
-			sess.turnGen++
-			sess.turnCancelled = true
-			sess.activePrompts = 0
-			sess.activeTurn = false
-			sess.turnStartedAt = time.Time{}
-			sess.recordedPromptPending = false
-			sess.lastTurnEndedAt = time.Now()
-			if wasActive {
-				b.broadcastTurnEnded(sess.subscriberSliceLocked(), key, nil, "agent process exited", "")
-			}
+			b.cancelTurnLocked(key, sess, nil, "agent process exited")
 		}
 	}
 	b.mu.Unlock()
@@ -1464,6 +1454,7 @@ func (b *Bridge) cleanupSession(agentID, sessionID string) {
 			toResolve = append(toResolve, id)
 		}
 		delete(b.sessions, key)
+		b.finishAnswersLocked(sess, true)
 	}
 	_, managedSnap := b.unmarkSessionManagedLocked(key)
 	wakeupChanged, wakeupSnap, nextWakeups := b.clearSessionWakeupsLocked(key)

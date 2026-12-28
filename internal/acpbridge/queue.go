@@ -172,20 +172,24 @@ func buildQueuedPromptForwardParams(sessionID string, prompt []jsontext.Value) (
 	return jsontext.Value(raw), nil
 }
 
+func encodeNotification(method string, params any) (jsontext.Value, jsontext.Value) {
+	raw, err := json.Marshal(params, json.Deterministic(true))
+	if err != nil {
+		return nil, nil
+	}
+	wire, err := json.Marshal(&rpcMessage{JSONRPC: "2.0", Method: method, Params: raw})
+	if err != nil {
+		return nil, nil
+	}
+	return raw, wire
+}
+
 func (b *Bridge) sendNotificationToClients(clients []*wsClient, method string, params any) {
 	if len(clients) == 0 {
 		return
 	}
-	paramsBytes, err := json.Marshal(params)
-	if err != nil {
-		return
-	}
-	wireMsg, err := json.Marshal(&rpcMessage{
-		JSONRPC: "2.0",
-		Method:  method,
-		Params:  paramsBytes,
-	})
-	if err != nil {
+	_, wireMsg := encodeNotification(method, params)
+	if wireMsg == nil {
 		return
 	}
 	for _, c := range clients {
@@ -263,8 +267,18 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 		errText = reply.Error.Message
 	}
 
+	// The agent can acknowledge cancellation before the notification
+	// handler reacquires the session lock.
+	var result struct {
+		StopReason string `json:"stopReason"`
+	}
+	cancelled := json.Unmarshal(reply.Result, &result) == nil && result.StopReason == "cancelled"
+
 	b.mu.Lock()
 	if sess, ok := b.sessions[key]; ok {
+		if sess.turnGen == turnGen && sess.activePrompts == 1 {
+			b.finishAnswersLocked(sess, cancelled || errText != "")
+		}
 		if sess.turnGen != turnGen {
 			stale = true
 		} else {
@@ -274,7 +288,7 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 			cwd = sess.cwd
 			subs := sess.subscriberSliceLocked()
 			if sess.activePrompts == 0 {
-				if !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
+				if !cancelled && !sess.turnCancelled && callErr == nil && reply.Error == nil && len(sess.queued) > 0 {
 					coalesced := coalesceQueuedMessages(sess.queued)
 					if fwd, err := buildQueuedPromptForwardParams(key.sessionID, coalesced.Prompt); err == nil {
 						sess.queued = nil
@@ -298,11 +312,7 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 					sess.turnStartedAt = time.Time{}
 					sess.recordedPromptPending = false
 					sess.lastTurnEndedAt = time.Now()
-					var result struct {
-						StopReason string `json:"stopReason"`
-					}
-					if callErr == nil && reply.Error == nil && lastReply(sess.items) != "" &&
-						json.Unmarshal(reply.Result, &result) == nil && result.StopReason == "end_turn" {
+					if errText == "" && result.StopReason == "end_turn" && lastReply(sess.items) != "" {
 						sess.followUpSource = rand.Text()
 					}
 					b.broadcastTurnEnded(subs, key, reply.Result, errText, sess.followUpSource)
