@@ -63,8 +63,17 @@
       if (wakeAt == null) return;
       return wakeAt * 1000 > now ? `Sleeping until ${wakeTime(wakeAt * 1000)}` : "Wake-up due";
     }
+    const entries = stream.transcriptEntries;
+    // Hooks can finish out of order, so the last row alone isn't decisive.
+    if (stream.activeTurnId) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (entry.turnId !== stream.activeTurnId) break;
+        if (entry.kind === "hook" && entry.running) return "Hook running";
+      }
+    }
     if (agent?.activity) return agent.activity;
-    const latest = stream.transcriptEntries.at(-1);
+    const latest = entries.at(-1);
     if (latest?.turnId === stream.activeTurnId && latest?.running) {
       if (latest.kind === "reasoning") return "Thinking";
       if (latest.kind === "commentary" || latest.kind === "final") return "Writing";

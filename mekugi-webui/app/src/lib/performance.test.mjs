@@ -61,6 +61,46 @@ function fakeMachine(handlers = {}) {
   };
 }
 
+test("live activity tracks overlapping stop hooks after the final reply", async () => {
+  const { default: ThreadActivity } = await load("$lib/ThreadActivity.svelte");
+  const thread = { id: "thread", cwd: "/repo", status: { type: "active", activeFlags: [] } };
+  const turn = {
+    id: "turn",
+    status: "inProgress",
+    items: [{ type: "agentMessage", id: "reply", phase: "final_answer", text: "Done." }],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread, model: "fixture", initialTurnsPage: { data: [turn] } }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const activity = (asking = false) =>
+    text(render(ThreadActivity, { props: { stream, machine, asking, now: Date.now() } }).body);
+  const hook = (id, status, turnId = turn.id) =>
+    machine.emitNotification({
+      method: status === "running" ? "hook/started" : "hook/completed",
+      params: { threadId: thread.id, turnId, run: { id, eventName: "stop", status, entries: [] } },
+    });
+
+  assert.match(activity(), /Working/);
+  hook("first", "running");
+  assert.match(activity(), /Hook running/);
+  assert.match(activity(true), /Waiting for input/);
+  hook("second", "running");
+  hook("second", "completed");
+  assert.match(activity(), /Hook running/);
+  hook("first", "completed");
+  assert.match(activity(), /Working/);
+  hook("old", "running", "previous");
+  assert.match(activity(), /Working/);
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: thread.id, turn: { ...turn, status: "completed" } },
+  });
+  assert.equal(activity().trim(), "");
+});
+
 test("streaming deltas notify only the live row, not settled rows or structural grouping", async () => {
   const settledItems = Array.from({ length: 40 }, (_, i) => ({
     id: `msg-${i}`,

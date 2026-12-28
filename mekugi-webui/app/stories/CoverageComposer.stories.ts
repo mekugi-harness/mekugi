@@ -178,6 +178,13 @@ export const OverwriteDraft: Story = {
   },
 };
 
+export const HookRunning: Story = {
+  args: { mode: "working", hookRunning: true, quiet: true, draft: "" },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Hook running")).toBeVisible();
+  },
+};
+
 export const QuietTurn: Story = {
   args: { mode: "working", quiet: true },
   async play({ canvas }) {

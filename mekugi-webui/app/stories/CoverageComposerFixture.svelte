@@ -18,6 +18,7 @@
     attachedFile = false,
     waiting = false,
     quiet = false,
+    hookRunning = false,
     sleeping = false,
     connecting = false,
   }: {
@@ -29,6 +30,7 @@
     attachedFile?: boolean;
     waiting?: boolean;
     quiet?: boolean;
+    hookRunning?: boolean;
     sleeping?: boolean;
     connecting?: boolean;
   } = $props();
@@ -139,6 +141,16 @@
     machine.wakeups = sleeping ? { preview: Math.floor(Date.now() / 1000) + 300 } : {};
     machine.connection = connecting ? "connecting" : mode === "offline" ? "lost" : "open";
     stream.activeTurnId = mode === "working" ? "turn-1" : undefined;
+    stream.main = {
+      order: hookRunning ? [1, 2] : [],
+      entries: hookRunning
+        ? {
+            1: { seq: 1, position: 1, turnId: "turn-1", kind: "final", text: "Done." },
+            2: { seq: 2, position: 2, turnId: "turn-1", kind: "hook", running: true },
+          }
+        : {},
+      questions: [],
+    };
   });
   onMount(() => {
     const previous = streams.current;

@@ -22,6 +22,9 @@
   Stop allows immediate preview edits and inserts the reconciled final
   text without submission. Only the dedicated
   send action submits the finalized message. Cancel preserves the draft.
+- Show “Hook running” above the composer while a hook is running in the
+  active turn, including after the final reply. Requests for input or
+  approval take priority.
 - Offer follow-up actions on the latest completed reply while idle.
   Mekugi and Antigravity use a trailing `follow_up_actions` frame with
   one to three plain `action` labels. Gemini uses `ElicitationsGroup`.
