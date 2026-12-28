@@ -3,7 +3,8 @@ export const detailLinks = Symbol("detail links");
 export type LineRange = { first: number; last: number };
 export type DetailLink =
   | { kind: "file"; path: string; label: string; range?: LineRange }
-  | { kind: "run"; itemId: string; range?: LineRange };
+  | { kind: "run"; itemId: string; range?: LineRange }
+  | { kind: "capture"; itemId: string; path: string; range?: never };
 
 function suffix(target: string): { path: string; range?: LineRange } {
   const match = /(?:#L([1-9]\d*)(?:-L([1-9]\d*))?|:([1-9]\d*)(?:-([1-9]\d*))?)$/.exec(target);

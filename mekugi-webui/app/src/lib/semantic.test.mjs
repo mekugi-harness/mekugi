@@ -2810,6 +2810,92 @@ test("filesystem receipt markers show completed paths and load their capture on 
   stream.close();
 });
 
+const timedCommand = (id, startedAtMs, completedAtMs) => ({
+  id,
+  type: "commandExecution",
+  command: id,
+  status: "completed",
+  exitCode: 0,
+  startedAtMs,
+  completedAtMs,
+});
+
+test("overlapping command receipts yield to the exact explicit edit across live and restored items", async () => {
+  const fmt = timedCommand("fmt", 1, 18);
+  const check = { ...timedCommand("check", 2, 16), status: "failed", exitCode: 1 };
+  const later = timedCommand("later", 20, 40);
+  const other = timedCommand("other", 3, 19);
+  const edit = {
+    id: "write",
+    type: "fileChange",
+    changes: [],
+    status: "completed",
+    startedAtMs: 8,
+    // The journal published the edit after both observers exited and
+    // during a later command that made the same transition independently.
+    completedAtMs: 25,
+  };
+  const turn = { id: "turn", status: "completed", items: [fmt, later, other] };
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("thread", { data: [turn] }),
+    "thread/subtree/list": () => ({ data: [] }),
+    "thread/changes/read": ({ receiptItemIds: ids = [] }) => ({
+      changes: ids.map((itemId, sequence) => ({
+        changeId: itemId,
+        itemId,
+        sequence,
+        turnId: turn.id,
+        threadId: "thread",
+        workspace: "/repo",
+      })),
+      files: ids.map((id) => ({
+        path: "acp.ts",
+        absolutePath: "/repo/acp.ts",
+        changeIds: [id],
+        status: "M",
+        additions: 1,
+        deletions: 1,
+        catalogState: { before: "a", after: id === "other" ? "c" : "b" },
+      })),
+    }),
+  });
+  const stream = new Stream();
+  stream.connect("thread", machine);
+  await stream.refresh();
+  const complete = async (item) => {
+    machine.emitNotification({
+      method: "item/completed",
+      params: { threadId: "thread", turnId: turn.id, item },
+    });
+    await new Promise(setImmediate);
+  };
+  const files = () =>
+    stream.transcriptEntries.flatMap(({ seq, itemId }) =>
+      stream
+        .entry(seq)
+        .values.filter((v) => v.path)
+        .map((v) => [itemId, v.observers ?? []]),
+    );
+  await complete(check);
+  assert.deepEqual(files(), [
+    ["fmt", ["check"]],
+    ["later", []],
+    ["other", []],
+  ]);
+  await complete(edit);
+  assert.deepEqual(files(), [
+    ["later", []],
+    ["other", []],
+    ["write", []],
+  ]);
+  const owner = stream.transcriptEntries.find((row) => row.itemId === "other");
+  assert.deepEqual(stream.entry(owner.seq).values.at(-1).capture, {
+    itemId: "other",
+    path: "/repo/acp.ts",
+  });
+  await stream.close();
+});
+
 test("edit receipts follow visible transcript pages and publish before the final capture page", async () => {
   const [older, recent, paged, live] = ["older", "recent", "paged", "live"].map((id) => ({
     id,

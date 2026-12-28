@@ -102,12 +102,14 @@
             { thread: id, body: { path: target.path } },
             { signal },
           )
-        : retainedEdit && (entry?.editItemIds?.length || ref?.itemId)
-          ? streams.current.readEditDetails(entry?.editItemIds ?? ref!.itemId!, signal)
-          : streams.current.readContent(
-              target?.kind === "run" ? { itemId: target.itemId } : ref!,
-              signal,
-            );
+        : target?.kind === "capture"
+          ? streams.current.readEditDetails(target.itemId, signal, target.path)
+          : retainedEdit && (entry?.editItemIds?.length || ref?.itemId)
+            ? streams.current.readEditDetails(entry?.editItemIds ?? ref!.itemId!, signal)
+            : streams.current.readContent(
+                target?.kind === "run" ? { itemId: target.itemId } : ref!,
+                signal,
+              );
     void request
       .then((res) => {
         if (signal.aborted) return;
@@ -193,11 +195,13 @@
     >
       {link?.kind === "file"
         ? link.label
-        : link?.kind === "run"
-          ? "Command output"
-          : entry?.kind === "user"
-            ? "Your message"
-            : (entry?.kind ?? "Details")}
+        : link?.kind === "capture"
+          ? "Captured change"
+          : link?.kind === "run"
+            ? "Command output"
+            : entry?.kind === "user"
+              ? "Your message"
+              : (entry?.kind ?? "Details")}
     </h2>
     <div class="flex flex-none items-center gap-1">
       {#if link?.kind === "file" && hasSavedChange?.([link.path]) && onchanges}

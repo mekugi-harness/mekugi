@@ -78,6 +78,14 @@ async (page) => {
             ] } });
           return send({ thread, model: "fixture", initialTurnsPage: { data: [hydrated] } });
         case "thread/changes/read": {
+          if (params.itemId === "shell") {
+            const match = receipts.find(({ change, file }) =>
+              change.itemId === params.itemId && params.paths?.length === 1 &&
+              params.paths[0] === file.absolutePath);
+            if (!match) failures.push("Expected one exact command effect");
+            return send({ threadId: thread.id, workspace: "/repo", changes: [],
+              files: match ? [{ ...match.file, unifiedDiff: "@@ -1 +1 @@\n-old\n+captured " + match.file.path + "\n" }] : [] });
+          }
           const composed = params.threadId === thread.id && !params.receiptItemIds && !params.callerCountsOnly;
           const found = composed ? review :
             receipts.filter(({ change }) => params.receiptItemIds?.includes(change.itemId));
@@ -168,6 +176,19 @@ async (page) => {
   await link("src/race.go").waitFor();
   expectProbes("src/race.go", "src/switch.go", ...batch, "src/race.go");
 
+  const change = page.locator("#activity-details");
+  const shell = tools.filter({ hasText: "build" }).filter({ hasText: "src/race.go" });
+  const effect = shell.locator('[data-captured-edit="/repo/src/race.go"]');
+  await effect.getByText(/race.go/).first().click();
+  await change.getByText(/captured src\/race.go/).waitFor();
+  check(!await page.locator("[data-inline-details]").count(), "Effect opened command output");
+  await shell.getByRole("button", { name: /View captured change for extra\/file-0.go/ }).press("Enter");
+  await change.getByText(/captured extra\/file-0.go/).waitFor();
+  check(!await change.getByText(/captured src\/race.go/).count(), "Stale patch shown");
+  await change.getByRole("button", { name: "Close details" }).click();
+  await shell.getByText("build", { exact: true }).first().click();
+  await page.locator("[data-inline-details]").getByText(/Completed/).waitFor();
+
   // A failed check leaves the original candidate available for a later capture.
   deny = true;
   const denied = page.waitForResponse((r) => r.url().endsWith("/api/resources/file") && r.status() === 403);
@@ -186,6 +207,24 @@ async (page) => {
   for (const node of originals)
     check(await node.evaluate((n) => n.isConnected && n.role === "link" && n.tabIndex === 0 &&
       n.dataset.fileLink === n.dataset.fileCandidate), "Original path was replaced or lost its target");
+
+  // One explicit write while two checks were running. Both observations
+  // hydrate after the edit and must leave just the original file row.
+  const write = receipt("author", "t2", "src/shared.go", 8);
+  write.file.catalogState = { before: "old", after: "new" };
+  receipts.push(write);
+  complete({ ...edit("author"), startedAtMs: 10, completedAtMs: 12 });
+  await tools.getByText("src/shared.go", { exact: false }).first().waitFor();
+  for (const [id, seq] of [["fmt", 9], ["verify", 10]]) {
+    const observation = receipt(id, "t2", "src/shared.go", seq);
+    observation.file.catalogState = write.file.catalogState;
+    receipts.push(observation, receipt(id, "t2", "src/" + id + ".go", seq + 2));
+    complete({ id, type: "commandExecution", command: "just " + id, status: "completed",
+      exitCode: 0, startedAtMs: 5, completedAtMs: seq + 10 });
+    await tools.locator('[data-captured-edit="/repo/src/' + id + '.go"]').waitFor();
+  }
+  check(await tools.getByText("src/shared.go", { exact: false }).count() === 1,
+    "Overlapping observations duplicated the explicit edit");
 
   const expectDetails = (target) => {
     check(reads.length && reads.every(([id, path]) => id === thread.id && path === target),

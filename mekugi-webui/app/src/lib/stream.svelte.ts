@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { EditReceipts, editReceipt, type Receipt } from "./edit-receipts";
 import { commandValues, resolveCommandPath } from "./command";
 import { appendReply, replyContent, streamingProse } from "./follow-ups";
 import { reasoningTitle } from "./kinds";
@@ -6,7 +7,6 @@ import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
 import { contextResetLabel, duration, wakeTime } from "./format";
-import { workspacePath } from "./diff";
 import {
   formatPathReference,
   selectionAppendix,
@@ -1528,28 +1528,7 @@ function retainedFileChange(item: ThreadItem | undefined): boolean {
   return item?.type === "fileChange" && item.status === "completed" && !item.changes.length;
 }
 
-type ReceiptTarget = { turnId: string; itemId: string; command: boolean };
-
-function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, command: boolean): Value {
-  const path = workspacePath(file.absolutePath ?? file.path, workspace);
-  return {
-    kind: "op",
-    verb:
-      file.status === "A"
-        ? "Create"
-        : file.status === "D"
-          ? "Delete"
-          : file.status === "R"
-            ? "Move"
-            : "Edit",
-    path: file.movedFrom ? `${workspacePath(file.movedFrom, workspace)} => ${path}` : path,
-    effect: command || undefined,
-    label:
-      file.additions >= 0 && file.deletions >= 0
-        ? `+${file.additions} −${file.deletions}`
-        : undefined,
-  };
-}
+type ReceiptTarget = { turnId: string; item: ThreadItem };
 
 function changeFileReview(file: ThreadChangeFileDiff): ReviewFile {
   const path = file.absolutePath ?? file.path;
@@ -1925,6 +1904,7 @@ export class Stream {
   #savedFile?: SavedFileListener;
   #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
+  #captures = new EditReceipts();
   readonly #editReceipts = new KeyedState<string, Value[]>();
   #workspaces = new Map<string, string>();
   #processReads = new Map<string, symbol>();
@@ -2833,7 +2813,7 @@ export class Stream {
       const target = this.#deltaTargets.get(turnId)?.get(itemId);
       const item = target?.items[target.index];
       const command = item?.type === "commandExecution";
-      if (command || retainedFileChange(item)) items.push({ turnId, itemId, command });
+      if (item && (command || retainedFileChange(item))) items.push({ turnId, item });
     }
     if (items.length) void this.#loadEditReceipts(id, machine, this.#requests.signal, items);
   }
@@ -2845,11 +2825,11 @@ export class Stream {
     items: readonly ReceiptTarget[],
     replace = false,
   ): Promise<void> {
-    const targetKinds = new Map(
-      items.map(({ turnId, itemId, command }) => [previewId(id, turnId, itemId), command]),
+    const targets = new Map(
+      items.map(({ turnId, item }) => [previewId(id, turnId, item.id), item]),
     );
-    const receipts = new Map<string, { sequence: number; value: Value }[]>();
-    const published = new Map<string, Value[]>();
+    const published = new Map<string, Receipt[]>();
+    const publish = (key: string, values: Value[]) => this.#editReceipts.set(key, values);
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     try {
@@ -2858,7 +2838,7 @@ export class Stream {
           "thread/changes/read",
           {
             threadId: id,
-            receiptItemIds: items.map(({ itemId }) => itemId),
+            receiptItemIds: items.map(({ item }) => item.id),
             ...allChangeScopes,
             limit: receiptPageSize,
             cursor,
@@ -2867,40 +2847,33 @@ export class Stream {
         );
         if (signal.aborted) return;
         const origins = new Map(page.changes.map((origin) => [origin.changeId, origin]));
-        const updated = new Set<string>();
+        const updated = new Map<string, Receipt[]>();
         for (const file of page.files) {
           if (file.changeIds?.length !== 1) continue;
           const origin = origins.get(file.changeIds[0]);
           if (origin?.threadId !== id || !origin.turnId || !origin.itemId) continue;
           const key = previewId(id, origin.turnId, origin.itemId);
-          const command = targetKinds.get(key);
-          if (command === undefined) continue;
+          const item = targets.get(key);
+          if (!item) continue;
           if (replace && file.status !== "D")
             this.#savedFile?.saved(file.absolutePath, origin.sequence);
-          let rows = receipts.get(key);
-          if (!rows) receipts.set(key, (rows = []));
-          rows.push({
-            sequence: origin.sequence,
-            value: capturedEditValue(file, origin.workspace ?? "", command),
-          });
-          updated.add(key);
+          let rows = updated.get(key);
+          if (!rows) updated.set(key, (rows = []));
+          rows.push(editReceipt(key, item, origin.sequence, file, origin.workspace ?? ""));
         }
-        for (const key of updated) {
+        for (const [key, rows] of updated) {
           // A live completion's receipt wins over a concurrent hydration snapshot.
-          if (!replace && this.#editReceipts.peek(key) !== published.get(key)) continue;
-          const rows = receipts.get(key)!;
-          rows.sort((a, b) => a.sequence - b.sequence);
-          const values = rows.map(({ value }) => value);
-          this.#editReceipts.set(key, values);
-          published.set(key, values);
+          const previous = published.get(key);
+          if ((!replace || previous) && this.#captures.items.get(key) !== previous) continue;
+          published.set(key, this.#captures.update(key, rows, publish, previous));
         }
         cursor = page.nextCursor ?? undefined;
         if (cursor && seenCursors.has(cursor)) return;
         if (cursor) seenCursors.add(cursor);
       } while (cursor);
-      for (const key of targetKinds.keys()) {
-        if (!receipts.has(key) && (replace || !this.#editReceipts.has(key)))
-          this.#editReceipts.set(key, []);
+      for (const key of targets.keys()) {
+        if (!published.has(key) && (replace || !this.#editReceipts.has(key)))
+          this.#captures.update(key, [], publish);
       }
     } catch {
       // Unavailable receipt data does not replace the command or the Saved Diff state.
@@ -3442,13 +3415,7 @@ export class Stream {
           ((item.type === "commandExecution" && item.status !== "inProgress") ||
             retainedFileChange(item))
         )
-          void this.#loadEditReceipts(
-            id,
-            machine,
-            this.#requests.signal,
-            [{ turnId, itemId: item.id, command: item.type === "commandExecution" }],
-            true,
-          );
+          void this.#loadEditReceipts(id, machine, this.#requests.signal, [{ turnId, item }], true);
         if (
           notification.params.item.type === "collabAgentToolCall" &&
           (notification.params.item.tool === "spawnAgent" ||
@@ -3798,6 +3765,7 @@ export class Stream {
     this.#deltas.reset();
     this.#visibleRunningReasoning.reset();
     this.#editReceipts.reset();
+    this.#captures = new EditReceipts();
     this.#resolvedEntries.clear();
     this.#stopOpen?.();
     this.#stopOpen = undefined;
@@ -3840,7 +3808,7 @@ export class Stream {
     return this.identities.get(name)?.name ?? name;
   }
 
-  async readEditDetails(itemId: string | readonly string[], signal: AbortSignal) {
+  async readEditDetails(itemId: string | readonly string[], signal: AbortSignal, path?: string) {
     const machine = this.#machine;
     const id = this.#id;
     if (!machine || !id) throw new Error("Open a thread on an execution machine first.");
@@ -3851,13 +3819,14 @@ export class Stream {
     for (const targetItemId of itemIds) {
       let cursor: string | undefined;
       do {
-        // The item selects one fs operation. Use the normal review page's
+        // Select one operation, optionally just one shell effect. Use the review page's
         // display limit so an oversized patch does not need reassembly here.
         const page = await machine.request<ThreadChangesReadResponse>(
           "thread/changes/read",
           {
             threadId: id,
             itemId: targetItemId,
+            paths: path ? [path] : undefined,
             ...allChangeScopes,
             limit: changesPageSize,
             cursor,

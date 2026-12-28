@@ -301,10 +301,48 @@ export const AutoTools = toolStory("auto");
 export const CompactTools = toolStory("compact");
 export const ExpandedTools = toolStory("expanded");
 
+export const ShellChanges: Story = {
+  args: {
+    entries: [
+      prompt,
+      {
+        ...command,
+        values: [
+          ...(command.values ?? []),
+          {
+            kind: "op",
+            verb: "Edit",
+            effect: true,
+            path: "src/reconnect.ts",
+            label: "+1 −1",
+            capture: { itemId: "run", path: "/work/mekugi/src/reconnect.ts" },
+            observers: ["bun run check"],
+          },
+          {
+            kind: "op",
+            verb: "Create",
+            effect: true,
+            path: "src/report.json",
+            label: "+2 −0",
+            capture: { itemId: "run", path: "/work/mekugi/src/report.json" },
+          },
+        ],
+      },
+      reply,
+    ],
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("Observed by 2 commands")).toBeVisible();
+    await expect(canvas.getByText("src/report.json")).toBeVisible();
+  },
+};
+
 export const FailedActivity: Story = {
   args: { entries: [prompt, command, reply] },
   async play({ canvas }) {
-    await expect(canvas.getAllByText(/bun test/)[0]).toBeVisible();
+    const failed = canvas.getByText("Expected visible thread list.").closest("[data-entry]");
+    await expect(failed).toBeVisible();
+    await expect(failed).toHaveTextContent("bun test");
   },
 };
 export const HookFailure: Story = {

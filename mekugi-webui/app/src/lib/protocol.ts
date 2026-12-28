@@ -406,6 +406,8 @@ export type Value = {
   search?: SearchDetail;
   subsumed?: boolean;
   effect?: boolean;
+  capture?: { itemId: string; path: string };
+  observers?: string[];
   pending?: boolean;
   skipped?: boolean;
   hiddenEdits?: number;

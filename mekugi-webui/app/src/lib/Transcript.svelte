@@ -899,7 +899,7 @@
       {#if inspect}
         <button
           type="button"
-          class="inspect pointer-events-none absolute inset-0 rounded-control"
+          class="inspect pointer-events-none absolute inset-0 rounded-control outline-none"
           aria-label={label}
           onclick={inspect}
         ></button>
@@ -1093,8 +1093,12 @@
   .work:has(> .inspect) {
     cursor: pointer;
   }
+  .work:has(> .inspect:focus-visible) {
+    background: var(--active);
+    border-radius: var(--radius-control);
+  }
   @media (hover: hover) and (pointer: fine) {
-    .work:has(> .inspect):hover {
+    .work:has(> .inspect):hover:not(:has(:global([data-captured-edit]:hover))) {
       background: var(--mk-hover);
       border-radius: var(--radius-control);
     }

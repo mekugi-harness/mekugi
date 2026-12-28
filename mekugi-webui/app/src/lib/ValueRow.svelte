@@ -64,6 +64,13 @@
   } = $props();
 
   const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
+  const capture = $derived(openDetails && value.capture);
+  const captureTitle = $derived(
+    capture
+      ? `View captured change for ${value.path}` +
+          (value.observers?.length ? `\nAlso observed during: ${value.observers.join(", ")}` : "")
+      : undefined,
+  );
   const getFiles = getContext<CommandFileLookup | undefined>(commandFileLookup);
   const commandFiles = $derived(getFiles?.());
 
@@ -321,19 +328,24 @@
 
 {#snippet rowBody()}
   <div
-    {@attach fold || outputDisclosure ? inspectRow : undefined}
+    {@attach capture || fold || outputDisclosure ? inspectRow : undefined}
+    data-captured-edit={capture?.path}
     class={[
       "relative col-span-full grid grid-cols-subgrid items-start py-[5px]",
-      (fold || outputDisclosure) &&
+      (capture || fold || outputDisclosure) &&
         "cursor-pointer rounded-control hover:bg-hover has-focus-visible:bg-hover",
     ]}
-    title={fold
-      ? `${fold.name}: ${fold.lines}`
-      : outputDisclosure
-        ? `Output: ${output}`
-        : undefined}
+    title={captureTitle ??
+      (fold ? `${fold.name}: ${fold.lines}` : outputDisclosure ? `Output: ${output}` : undefined)}
   >
-    {#if fold}
+    {#if capture}
+      <button
+        type="button"
+        class="inspect sr-only outline-none"
+        aria-label={captureTitle}
+        onclick={() => capture && openDetails?.({ kind: "capture", ...capture })}
+      ></button>
+    {:else if fold}
       <button
         type="button"
         class="inspect sr-only"
@@ -592,6 +604,11 @@
           {/each}
         </ul>
         {@render answerImages(value.questionImages)}
+      {/if}
+      {#if value.observers?.length}
+        <span class="ml-1 text-small text-muted"
+          >Observed by {value.observers.length + 1} commands</span
+        >
       {/if}
       {#each value.sources ?? [] as source, i (i)}
         <Tag mono class="ml-1.5 align-[1px]">{source}</Tag>
