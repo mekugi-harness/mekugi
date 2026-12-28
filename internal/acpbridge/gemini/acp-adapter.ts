@@ -483,22 +483,22 @@ export function selectBestGeminiAccount<
   T extends { id: string; connected?: boolean; usage?: GeminiUsageLimits | null },
 >(accounts: readonly T[]): T | null {
   let best: T | null = null;
-  let bestCombined = -1;
+  let bestAvailable = false;
   let bestFive = -1;
   let bestWeekly = -1;
   for (const acc of accounts) {
     if (acc.connected === false) continue;
     const five = acc.usage?.fiveHour?.remainingPercent ?? 100;
     const weekly = acc.usage?.weekly?.remainingPercent ?? 100;
-    const combined = five + weekly;
+    const available = five > 0 && weekly > 0;
     if (
       !best ||
-      combined > bestCombined ||
-      (combined === bestCombined && five > bestFive) ||
-      (combined === bestCombined && five === bestFive && weekly > bestWeekly)
+      (available && !bestAvailable) ||
+      (available === bestAvailable && five > bestFive) ||
+      (available === bestAvailable && five === bestFive && weekly > bestWeekly)
     ) {
       best = acc;
-      bestCombined = combined;
+      bestAvailable = available;
       bestFive = five;
       bestWeekly = weekly;
     }
@@ -1858,8 +1858,8 @@ export class GeminiAcpAdapter {
               firstWithContext && session.cwd
                 ? prependWorkspaceContext(input, session.cwd)
                 : input;
-            let currentMentions = session.geminiContext ? mentions : undefined;
-            let currentInstructions = session.geminiContext ? initialInstructions : undefined;
+            let currentMentions = firstWithContext ? mentions : undefined;
+            let currentInstructions = firstWithContext ? initialInstructions : undefined;
             let currentAttachments: GeminiUploadedAttachment[] | undefined =
               attachments.length ? attachments : undefined;
             let confirmSteps = 0;
@@ -1911,6 +1911,7 @@ export class GeminiAcpAdapter {
             };
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
+              knownUsage: account.usage,
               onRetry: (message, usage) => {
                 if (usage) account.usage = usage;
                 this.notifyUpdate(sessionId, {
@@ -2087,7 +2088,7 @@ export class GeminiAcpAdapter {
             ) {
               autoContinues++;
               currentInput = AUTO_CONTINUE_PROMPT;
-              currentMentions = mentions;
+              currentMentions = undefined;
               currentInstructions = autoContinueInstructions;
               currentAttachments = undefined;
               continue;

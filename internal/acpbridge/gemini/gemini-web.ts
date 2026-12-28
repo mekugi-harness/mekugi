@@ -473,6 +473,10 @@ function encodeProcessSessionTurn(params: {
   return { setup: new Uint8Array(setup), prompt: new Uint8Array(prompt) };
 }
 
+export function encodeProcessSessionCancel(): Uint8Array {
+  return new Uint8Array(pbBytesField(5, []));
+}
+
 export function encodeProcessSessionDisconnect(): Uint8Array {
   return new Uint8Array(pbBytesField(4, pbVarintField(1, 1)));
 }
@@ -1868,6 +1872,7 @@ export class GeminiWebClient implements Provider {
       instructions?: string;
       mentions?: ProviderMention[];
       attachments?: GeminiUploadedAttachment[];
+      knownUsage?: GeminiUsageLimits | null;
       signal?: AbortSignal;
     },
   ): AsyncIterable<ProviderEvent> {
@@ -1899,9 +1904,36 @@ export class GeminiWebClient implements Provider {
       ? `${prompt}${SESSION_CONTEXT_START}${options.instructions}${SESSION_CONTEXT_END}`
       : prompt;
     const signal = options?.signal;
+    const isLimitedModel =
+      selectedModel.mode !== bootstrap.defaultModel.mode &&
+      selectedModel.displayName.toLowerCase() !== "auto";
+    let knownUsage = options?.knownUsage ?? null;
     let unconfirmedRetries = 0;
     for (;;) {
       signal?.throwIfAborted();
+      if (isLimitedModel && knownUsage && !knownUsage.useOverageAiCredits) {
+        const knownReset = exhaustedUntil(knownUsage);
+        if (knownReset > Date.now()) {
+          const timeout = AbortSignal.timeout(10_000);
+          const fresh = await this.getUsageLimits(
+            signal ? AbortSignal.any([signal, timeout]) : timeout,
+          ).catch(() => knownUsage);
+          signal?.throwIfAborted();
+          knownUsage = fresh;
+          const now = Date.now();
+          const reset = !fresh?.useOverageAiCredits ? exhaustedUntil(fresh) : 0;
+          if (reset > now && reset - now <= 2_147_483_647) {
+            const when = new Date(reset).toISOString();
+            options?.onRetry?.(
+              `Gemini usage limit reached for ${selectedModel.displayName}. Retrying ${selectedModel.displayName} at ${when}.`,
+              fresh,
+            );
+            await sleep(reset - now, undefined, { signal });
+            knownUsage = null;
+            continue;
+          }
+        }
+      }
       // ACP cannot retract text, permissions, tools or draft mappings. Hold
       // every event until the first model metadata identifies this attempt.
       const pending: ProviderEvent[] = [];
@@ -1916,14 +1948,24 @@ export class GeminiWebClient implements Provider {
           if (event.type === "model") {
             toolStarted ||= event.hasTool;
             const media = /^(Nano Banana|Lyria)/.test(event.name);
-            if (!media && event.hash !== selectedModel.hash) {
+            const hashMismatch = Boolean(event.hash && event.hash !== selectedModel.hash);
+            const nameMismatch = Boolean(
+              event.name &&
+              selectedModel.displayName &&
+              selectedModel.displayName.toLowerCase() !== "auto" &&
+              event.name.toLowerCase() !== selectedModel.displayName.toLowerCase(),
+            );
+            if (!media && (hashMismatch || nameMismatch)) {
               throw new GeminiRetry(
                 `Gemini substituted ${event.name || "another model"} for ${selectedModel.displayName}.` +
                 (event.notice ? " " + event.notice : ""),
                 noticeReset(event.notice),
               );
             }
-            if (verified) continue;
+            const identityConfirmed =
+              Boolean(event.hash && event.hash === selectedModel.hash) ||
+              Boolean(!event.hash && event.name && !nameMismatch);
+            if (!identityConfirmed || verified) continue;
             verified = true;
             if (pending.length) {
               published = true;
@@ -2049,10 +2091,17 @@ export class GeminiWebClient implements Provider {
       await resp.text();
     };
 
-    const disconnect = async () => {
+    const disconnect = async (cancel = false) => {
       if (disconnected) return;
       disconnected = true;
       const timeout = AbortSignal.timeout(3000);
+      if (cancel) {
+        const cq = `VER=8&gsessionid=${channelEscape(gsessionid)}&SID=${channelEscape(sid)}&RID=${rid}&AID=${aid}&zx=${channelZX()}&t=1`;
+        const cbody = `count=1&ofs=${ofs}&req0___data__=${encodeURIComponent(toBase64(encodeProcessSessionCancel()))}`;
+        rid++;
+        ofs++;
+        await this.channelRequest("POST", cq, cbody, false, timeout).catch(() => {});
+      }
       const q = `VER=8&gsessionid=${channelEscape(gsessionid)}&SID=${channelEscape(sid)}&RID=${rid}&AID=${aid}&zx=${channelZX()}&t=1`;
       const body = `count=1&ofs=${ofs}&req0___data__=${encodeURIComponent(toBase64(encodeProcessSessionDisconnect()))}`;
       rid++;
@@ -2208,9 +2257,9 @@ export class GeminiWebClient implements Provider {
                 if (!frame) continue;
 
                 lastProgressAt = Date.now();
-                if (frame.modelHash) {
+                if (frame.modelHash || frame.modelName || frame.limitNotice) {
                   yield {
-                    type: "model", hash: frame.modelHash, name: frame.modelName ?? "",
+                    type: "model", hash: frame.modelHash ?? "", name: frame.modelName ?? "",
                     notice: frame.limitNotice, hasTool: !!frame.tool,
                   };
                 }
@@ -2315,7 +2364,7 @@ export class GeminiWebClient implements Provider {
     } finally {
       pollAbort.abort();
       if (signal) signal.removeEventListener("abort", onParentAbort);
-      await disconnect();
+      await disconnect(!finished && !sawDone);
     }
 
     if (pendingRejectionText && !lastText) {

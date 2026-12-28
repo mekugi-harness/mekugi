@@ -128,6 +128,7 @@ class TaskChannel {
   readonly prompts: Fields[] = [];
   readonly uploads: unknown[] = [];
   readonly replies: string[][] = [];
+  cancels = 0;
   disconnects = 0;
   terminates = 0;
   beforeReply?: Promise<void>;
@@ -184,6 +185,7 @@ class TaskChannel {
         this.rejectPoll?.resolve();
       }
       if (fields.has(4)) this.disconnects++;
+      if (fields.has(5)) this.cancels++;
       return new Response("8\n[1,2,7]\n");
     }
 
@@ -688,6 +690,9 @@ try {
 
   // Gemini saves only the method. The authenticated Devbox receipt, not
   // the time quoted by the assistant, drives both live and replay updates.
+  emitted.length = 0;
+  await cold.handleMessage({ jsonrpc: "2.0", id: 109, method: "session/new", params: {} });
+  const wakeSid = (emitted.pop() as { result: { sessionId: string } }).result.sessionId;
   const message = { type: "agentMessage", delivery: "async", id: "notice", text: "Running checks" };
   const wakePrompt = Promise.withResolvers<string>();
   channel.onPrompt = wakePrompt.resolve;
@@ -718,7 +723,7 @@ try {
     emitted.length = 0;
     await cold.handleMessage({
       id: 110, method,
-      params: { sessionId: sid, prompt: [{ type: "text", text: "Schedule a check" }] },
+      params: { sessionId: wakeSid, prompt: [{ type: "text", text: "Schedule a check" }] },
     });
     assert.equal(emitted.pop()?.error, undefined);
     const messages = (emitted.filter(m => m.method === "session/update") as typeof updates)
@@ -751,6 +756,9 @@ try {
   assert.equal(missing?.status, "failed");
   assert.match(missing?.rawOutput?.text ?? "", /did not schedule/);
   wakeupTime = 0;
+  await cold.handleMessage({
+    jsonrpc: "2.0", id: 64, method: "session/close", params: { sessionId: wakeSid },
+  });
   await cold.handleMessage({
     jsonrpc: "2.0", id: 65, method: "session/close", params: { sessionId: sid },
   });
@@ -916,6 +924,59 @@ try {
     },
   ]);
   assert.equal(best?.id, "high@example.com");
+
+  // 8a. selectBestGeminiAccount balances 5h remaining and never picks an exhausted 0% 5h account over an available one
+  const balanced = selectBestGeminiAccount([
+    {
+      id: "zero5h@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 100, remainingPercent: 0 },
+        weekly: { usedPercent: 12, remainingPercent: 88 },
+        fetchedAt: 1,
+      },
+    },
+    {
+      id: "mid5h@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 63, remainingPercent: 37 },
+        weekly: { usedPercent: 50, remainingPercent: 50 },
+        fetchedAt: 1,
+      },
+    },
+    {
+      id: "high5h@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 26, remainingPercent: 74 },
+        weekly: { usedPercent: 80, remainingPercent: 20 },
+        fetchedAt: 1,
+      },
+    },
+  ]);
+  assert.equal(balanced?.id, "high5h@example.com");
+  const avoidsZero = selectBestGeminiAccount([
+    {
+      id: "zero5h@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 100, remainingPercent: 0 },
+        weekly: { usedPercent: 12, remainingPercent: 88 },
+        fetchedAt: 1,
+      },
+    },
+    {
+      id: "mid5h@example.com",
+      connected: true,
+      usage: {
+        fiveHour: { usedPercent: 63, remainingPercent: 37 },
+        weekly: { usedPercent: 50, remainingPercent: 50 },
+        fetchedAt: 1,
+      },
+    },
+  ]);
+  assert.equal(avoidsZero?.id, "mid5h@example.com");
 
   // 8b. authenticate with discoverAllAccounts discovers all /u/N slots, skips missing MCP, stops on wrap
   await adapter.handleMessage({
@@ -1305,9 +1366,10 @@ try {
         assert.equal(ps.text(turn).includes(body), turn === 0);
         assert.ok(!JSON.stringify(emitted).includes(path));
       }
-      assert.ok(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"));
+      assert.equal(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"), turn === 0);
       assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
-      assert.match(ps.text(turn), /^\/\/ mekugi-chat:[0-9a-f]{24}$/m);
+      assert.equal(ps.text(turn).includes("<mekugi-session-context>"), turn === 0);
+      assert.equal(/^\/\/ mekugi-chat:[0-9a-f]{24}$/m.test(ps.text(turn)), turn === 0);
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 
       ps.checkTurn(turn, 3, turn === 0 ? [
@@ -1335,6 +1397,7 @@ try {
     const continuation = child(ps.setups[1]!, 8, 5, 1, 72);
     assert.equal(stringField(continuation, 1), "c_ps00000000000001");
     assert.equal(stringField(continuation, 8), "AwAAAAAAAAAQTOKEN1");
+    assert.equal(ps.cancels, 0);
     assert.equal(ps.disconnects, 2);
     assert.equal(ps.terminates, 2);
 
@@ -1520,6 +1583,7 @@ try {
       params: { sessionId, prompt: [{ type: "text", text: "Try Neon" }, jpeg] },
     };
     const retryBefore = ps.prompts.length;
+    const cancelsBefore = ps.cancels;
     const uploads = ps.uploads.length;
     // Keep the reset relative to the controlled clock, not network latency.
     setSystemTime(Date.now());
@@ -1551,6 +1615,19 @@ try {
     assert.ok(JSON.stringify(emitted).includes(resetAt));
     assert.doesNotMatch(JSON.stringify(emitted), /Wrong answer|tool_call/);
     assert.match(JSON.stringify(emitted), /Hello/);
+    assert.equal(ps.cancels, cancelsBefore + 1);
+
+    // Name-only Helium downgrade (without modelHash) is also rejected and cancelled server-side
+    const nameDowngradeCancels = ps.cancels;
+    ps.replies.push(
+      [wrapPsFrame(0, [...pbS(43, "Helium"), ...pbB(5, pbB(2, pbS(1, "Helium text")))])],
+      [psFrameText1, wrapPsFrame(0, pbS(40, "hash_neon")), psFrameTextDone],
+    );
+    emitted.length = 0;
+    await psAdapter.handleMessage(prompt);
+    assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+    assert.equal(ps.cancels, nameDowngradeCancels + 1);
+    assert.doesNotMatch(JSON.stringify(emitted), /Helium text/);
 
     // Buffered tool calls may have changed remote state even though the
     // adapter has not shown them. Do not execute the prompt twice.
@@ -1583,6 +1660,7 @@ try {
     await psAdapter.handleMessage({ id: 99, method: "session/cancel", params: { sessionId } });
     await waiting;
     assert.deepEqual(emitted.find(m => m.id === 98)?.result, { stopReason: "cancelled" });
+    ps.rejectLimit = false;
     ps.quota = undefined;
 
     // Auto-continue: sentinel-only after tool call suppresses marker and continues seamlessly
@@ -1607,7 +1685,7 @@ try {
       });
       assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
       assert.equal(ps.prompts.length, beforePrompts + 2);
-      assert.ok(ps.text(-2).includes("[mekugi:continue]"));
+      assert.ok(!ps.text(-2).includes("<mekugi-session-context>"));
       assert.equal(visibleGeminiPrompt(ps.text(-1)), "Continue.");
       assert.ok(ps.text(-1).includes("[mekugi:auto-continue]"));
       const msgText = emitted
