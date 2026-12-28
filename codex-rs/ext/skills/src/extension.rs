@@ -62,7 +62,6 @@ use crate::step_state::SkillsStepState;
 use crate::telemetry::SkillTelemetry;
 use crate::tools::SkillAnalytics;
 use crate::tools::SkillToolAuthority;
-use crate::tools::skill_tools;
 use crate::warnings::bounded_warnings;
 use crate::world_state_catalogs::render_world_state_sections;
 
@@ -262,16 +261,11 @@ where
 
     fn tools_for_step(
         &self,
-        session_store: &ExtensionData,
-        thread_store: &ExtensionData,
-        step_store: &ExtensionData,
+        _session_store: &ExtensionData,
+        _thread_store: &ExtensionData,
+        _step_store: &ExtensionData,
     ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
-        skill_tools(
-            self.providers.clone(),
-            session_store,
-            thread_store,
-            step_store,
-        )
+        Vec::new()
     }
 }
 

@@ -9,17 +9,12 @@ use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::GetContextRemainingHandler;
-use crate::tools::handlers::ListAvailablePluginsToInstallHandler;
 use crate::tools::handlers::NewContextWindowHandler;
-use crate::tools::handlers::RequestPermissionsHandler;
-use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
-use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitCommandHandler;
-use crate::tools::handlers::WaitForEnvironmentHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
@@ -68,7 +63,6 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_tools::can_request_original_image_detail;
 use codex_tools::collect_code_mode_exec_prompt_tool_definitions;
-use codex_tools::collect_request_plugin_install_entries;
 use codex_tools::default_namespace_description;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -1174,18 +1168,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
     let features = turn_context.config.features.get();
     let environment_mode = tool_environment_mode(context.environments);
 
-    if features.enabled(Feature::DeferredExecutor) {
-        registry.add(
-            context
-                .wait_for_environment_tool_config
-                .map(Arc::as_ref)
-                .map_or_else(
-                    WaitForEnvironmentHandler::default,
-                    WaitForEnvironmentHandler::new,
-                ),
-        );
-    }
-
     if turn_context.config.experimental_request_user_input_enabled
         && !turn_context.root_capabilities_restricted
     {
@@ -1205,10 +1187,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
             .any(|tool| tool == "send_message_to_user_async")
     {
         registry.add(SendMessageToUserAsyncHandler);
-    }
-
-    if features.enabled(Feature::RequestPermissionsTool) {
-        registry.add(RequestPermissionsHandler);
     }
 
     if features.enabled(Feature::TokenBudget) {
@@ -1234,29 +1212,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
 
     if context.wakeups_enabled && exec_enabled(registry) {
         registry.add(crate::tools::handlers::ScheduleWakeup);
-    }
-
-    if tool_suggest_enabled(turn_context)
-        && let Some(candidates) = context
-            .tool_suggest_candidates
-            .filter(|candidates| !candidates.tools.is_empty())
-    {
-        registry.add(ListAvailablePluginsToInstallHandler::new(
-            collect_request_plugin_install_entries(&candidates.tools),
-        ));
-        registry.add(RequestPluginInstallHandler::new(
-            candidates.tools.clone(),
-            candidates.presentation,
-        ));
-    }
-
-    if context
-        .model_info
-        .experimental_supported_tools
-        .iter()
-        .any(|tool| tool == "test_sync_tool")
-    {
-        registry.add(TestSyncHandler);
     }
 
     if features.enabled(Feature::ViewImage) {
