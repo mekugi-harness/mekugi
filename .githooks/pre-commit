@@ -9,6 +9,15 @@ for state in rebase-merge rebase-apply; do
     fi
 done
 
+# Opt-in remote execution inside Docker Cloud Sandbox via sbx-wt.
+if [ "${MEKUGI_SBX:-0}" = "1" ] && [ "${MEKUGI_SBX_REMOTE:-0}" != "1" ]; then
+    if ! command -v sbx-wt >/dev/null 2>&1; then
+        printf '%s\n' 'Commit blocked: MEKUGI_SBX=1 requires sbx-wt on PATH.' >&2
+        exit 1
+    fi
+    exec sbx-wt pre-commit
+fi
+
 # Keep linguist-generated outputs in separate commits from handwritten changes.
 if [ "${MEKUGI_ALLOW_MIXED_GENERATED:-0}" != "1" ] \
     && [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] \

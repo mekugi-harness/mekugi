@@ -88,7 +88,10 @@ assets, WebUI visual baselines, or README gallery screenshots are stale on a
 normal commit (and have no unstaged edits), the hook auto-updates them from the
 staged tree in a single Storybook build, stages the updated baseline files into
 the commit, and prints the updated paths and review PNG directory. Set
-`MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead; pathspec commits
+`MEKUGI_SBX=1` (e.g. `MEKUGI_SBX=1 git commit -S ...`) to delegate the
+hook to `sbx-wt pre-commit` inside a Docker Cloud Sandbox while keeping
+Git signing local. Set `MEKUGI_PRECOMMIT_AUTO_UPDATE=0` to block instead;
+pathspec commits
 (`git commit -- <paths>`) always block rather than mutating the temporary index.
 To review and refresh the exported terminal files manually:
 
