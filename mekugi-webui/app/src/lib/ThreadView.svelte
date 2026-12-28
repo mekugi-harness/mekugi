@@ -249,8 +249,11 @@
   });
 
   $effect(() => {
-    if (!acpStream || acpFixture || !acpStream.attached || acpStream.activeTurn) return;
-    untrack(() => acp.focusSession(machine.id, acpStream.agentId, acpStream.threadId));
+    // Opening the thread is a read action. Background turn completion is not.
+    const agent = acpAgent;
+    const main = id;
+    const owner = machine;
+    if (agent && !acpFixture) untrack(() => acp.focusSession(owner.id, agent, main));
   });
 
   $effect(() => {

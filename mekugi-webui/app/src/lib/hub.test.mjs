@@ -1517,6 +1517,63 @@ test("opening a pinned Gemini thread keeps it pinned until Gemini unpins it", as
   checkPin(false);
 });
 
+test("a background Gemini reply stays above pins until reopened", async (t) => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "background");
+  const state = new AcpMachineState(machine);
+  acp.machines.set(machine.id, state);
+  t.after(() => {
+    state.close();
+    acp.machines.delete(machine.id);
+    hub.clearThreadFocus();
+  });
+  let notify;
+  t.mock.method(AcpConnector.prototype, "onNotification", (handler) => {
+    notify = handler;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "connect", () => () => {});
+  const prompt = Promise.withResolvers();
+  let detached = false;
+  t.mock.method(AcpConnector.prototype, "request", async (method) => {
+    if (method === "session/prompt") return prompt.promise;
+    if (method === "bridge/session/detach") detached = true;
+    return { attached: true, items: [] };
+  });
+  state.start();
+  state.connection = "open";
+  state.agents = [{ id: "gemini", kind: "gemini", ready: true, label: "Gemini" }];
+  const target = { agentId: "gemini", sessionId: "chat" };
+  const pin = { owner: machine, thread: { id: "pin", status: {} } };
+  await hub.togglePin(machine.id, "pin");
+  const first = () => hub.orderThreads([pin, ...acp.listedRows([machine])])[0].thread.id;
+  await state.attachSession("gemini", "chat");
+  await state.sendPrompt("gemini", "chat", "Check the build");
+  hub.clearThreadFocus();
+  state.detachSession("gemini", "chat");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(detached, false);
+  notify({
+    method: "session/update",
+    params: {
+      ...target,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } },
+    },
+  });
+  const result = { stopReason: "end_turn" };
+  notify({ method: "bridge/session/turn/ended", params: { ...target, result } });
+  prompt.resolve(result);
+  assert.equal(detached, true);
+  const { thread: chat } = acp.listedRows([machine])[0];
+  assert.equal(chat.status.running, false);
+  assert.equal(hub.isUnread(machine.id, chat), true);
+  assert.equal(first(), chat.id);
+  await state.attachSession("gemini", "chat");
+  assert.equal(hub.isUnread(machine.id, chat), true);
+  acp.focusSession(machine.id, "gemini", "chat");
+  assert.equal(hub.isUnread(machine.id, chat), false);
+  assert.equal(first(), "pin");
+});
+
 for (const kind of ["agy", "gemini"]) {
   test(kind + " live and restored follow-ups carry their reply ID only", async (t) => {
     const machine = new Machine("Alpha", "https://alpha.example", "fixture", "reply-host");

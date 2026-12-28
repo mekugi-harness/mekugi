@@ -1085,12 +1085,7 @@ export class AcpMachineState {
         if (turnUsage) {
           session.turnUsage = turnUsage;
         }
-        session.projection = projection.finalizeAcpStreaming(session.projection);
-        session.activeTurn = false;
-        session.activeTurnId = undefined;
-        session.turnStartedAt = undefined;
-        session.runtimeWorking = false;
-        session.runtimeActivity = undefined;
+        this.#finishTurn(session, projection);
         if (params.error) {
           session.error = params.error;
           if (session.latestDelivery) {
@@ -1218,17 +1213,17 @@ export class AcpMachineState {
         session.activeTurn ||
         session.runtimeWorking ||
         session.subagents.some((s) => s.state === "working");
-      const row = this.upsertListing(agentId, sessionId, {
+      this.upsertListing(agentId, sessionId, {
         running: anyWorking,
         waiting: session.projection.pendingPermissions.length,
       });
-      if (row) void hub.markRead(this.machine.id, row.stateId, row.thread, true);
     } catch (error) {
       if (this.connection === "open") {
         session.error = errorText(error);
       }
     } finally {
       session.loading = false;
+      this.#detachIfIdle(session);
     }
     return session;
   }
@@ -1299,20 +1294,39 @@ export class AcpMachineState {
       this.#attachRefs.set(key, nextRefs);
       return;
     }
-    this.#attachRefs.delete(key);
+    this.#attachRefs.set(key, 0);
     const prev = this.#pendingDetach.get(key);
     if (prev) clearTimeout(prev);
     // Defer detach briefly so Svelte effect re-runs or {#key} remounts for the
     // same session do not send a spurious detach while session/load is in flight.
     const timer = setTimeout(() => {
       this.#pendingDetach.delete(key);
-      if ((this.#attachRefs.get(key) ?? 0) > 0) return;
       const session = this.sessions.get(key);
-      if (session) session.attached = false;
-      if (this.connection !== "open") return;
-      void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
+      if (session) this.#detachIfIdle(session);
     }, 25);
     this.#pendingDetach.set(key, timer);
+  }
+
+  #finishTurn(session: AcpSessionState, projection: AcpProjectionModule): void {
+    session.projection = projection.finalizeAcpStreaming(session.projection);
+    session.activeTurn = false;
+    session.activeTurnId = undefined;
+    session.turnStartedAt = undefined;
+    session.runtimeWorking = false;
+    session.runtimeActivity = undefined;
+    this.#detachIfIdle(session);
+  }
+
+  #detachIfIdle(session: AcpSessionState): void {
+    // Only subscribers receive the reply that marks a background thread unread.
+    const { agentId, sessionId } = session;
+    const key = acpSessionKey(agentId, sessionId);
+    if (this.#attachRefs.get(key) !== 0 || this.#pendingDetach.has(key)) return;
+    if (session.loading || session.activeTurn) return;
+    this.#attachRefs.delete(key);
+    session.attached = false;
+    if (this.connection !== "open") return;
+    void this.#connector.request("bridge/session/detach", { agentId, sessionId }).catch(() => {});
   }
 
   #buildPromptPayload(
@@ -1470,12 +1484,7 @@ export class AcpMachineState {
           session.latestDelivery = { itemId: turnId, state: "read" };
         }
         if (session.activeTurnId !== turnId) return;
-        session.projection = projection.finalizeAcpStreaming(session.projection);
-        session.activeTurn = false;
-        session.activeTurnId = undefined;
-        session.turnStartedAt = undefined;
-        session.runtimeWorking = false;
-        session.runtimeActivity = undefined;
+        this.#finishTurn(session, projection);
         session.stopReason = result?.stopReason;
         this.upsertListing(agentId, sessionId, {
           title: session.title,
@@ -1484,12 +1493,7 @@ export class AcpMachineState {
       },
       (error) => {
         if (session.activeTurnId !== turnId) return;
-        session.projection = projection.finalizeAcpStreaming(session.projection);
-        session.activeTurn = false;
-        session.activeTurnId = undefined;
-        session.turnStartedAt = undefined;
-        session.runtimeWorking = false;
-        session.runtimeActivity = undefined;
+        this.#finishTurn(session, projection);
         session.error = errorText(error, true);
         session.latestDelivery = {
           itemId: turnId,
@@ -1509,12 +1513,7 @@ export class AcpMachineState {
       await this.#connector.request("session/cancel", { agentId, sessionId });
       if (session) {
         const projection = acpProjection ?? (await loadAcpProjection());
-        session.projection = projection.finalizeAcpStreaming(session.projection);
-        session.activeTurn = false;
-        session.activeTurnId = undefined;
-        session.turnStartedAt = undefined;
-        session.runtimeWorking = false;
-        session.runtimeActivity = undefined;
+        this.#finishTurn(session, projection);
         session.stopReason = "cancelled";
         if (
           session.latestDelivery &&
