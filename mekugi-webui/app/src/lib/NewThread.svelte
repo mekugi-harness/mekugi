@@ -86,7 +86,7 @@
   $effect(() => {
     if (view.newAcp && view.acpAgent) {
       selectedBackend = view.acpAgent;
-    } else if (view.newThread) {
+    } else if (view.newThread && untrack(() => selectedBackend) !== "gemini-web") {
       selectedBackend = "mekugi";
     }
   });
@@ -152,6 +152,23 @@
   });
 
   const activeAcpCatalog = $derived(acpCatalogToModels(acpHints));
+  const nativeGeminiModels: Model[] = [
+    {
+      id: "gemini-web",
+      model: "gemini-web",
+      displayName: "Gemini Web (Native)",
+      description: "Native Gemini Web backend via app-server",
+      hidden: false,
+      isDefault: true,
+      supportedReasoningEfforts: [],
+      defaultReasoningEffort: "",
+      upgrade: null,
+      upgradeInfo: null,
+      availabilityNux: null,
+      inputModalities: ["text"],
+      supportsPersonality: false,
+    } as unknown as Model,
+  ];
   const modelProviders = $derived.by<ModelProviderGroup[]>(() => {
     const list: ModelProviderGroup[] = [
       { id: "mekugi", label: "Mekugi", kind: "mekugi", models: models ?? [] },
@@ -160,23 +177,7 @@
         label: "Gemini Web (Native)",
         kind: "gemini",
         ready: true,
-        models: [
-          {
-            id: "gemini-web",
-            model: "gemini-web",
-            displayName: "Gemini Web (Native)",
-            description: "Native Gemini Web backend via app-server",
-            hidden: false,
-            isDefault: true,
-            supportedReasoningEfforts: [],
-            defaultReasoningEffort: "medium",
-            upgrade: null,
-            upgradeInfo: null,
-            availabilityNux: null,
-            inputModalities: ["text"],
-            supportsPersonality: false,
-          } as unknown as Model,
-        ],
+        models: nativeGeminiModels,
       },
     ];
     for (const agent of acpAgents) {
@@ -201,18 +202,24 @@
   );
   let effort = $state(untrack(() => machine.draft.effort) ?? "");
   const activeModelValue = $derived(
-    activeAcpAgent
-      ? activeAcpCatalog.modelConfigId
-        ? (acpConfigs[activeAcpCatalog.modelConfigId] ?? activeAcpCatalog.currentModel)
-        : activeAcpCatalog.currentModel
-      : model,
+    isNativeGeminiWeb
+      ? nativeGeminiModels.some((m) => m.id === model || m.model === model)
+        ? model
+        : nativeGeminiModels[0].model
+      : activeAcpAgent
+        ? activeAcpCatalog.modelConfigId
+          ? (acpConfigs[activeAcpCatalog.modelConfigId] ?? activeAcpCatalog.currentModel)
+          : activeAcpCatalog.currentModel
+        : model,
   );
   const activeEffortValue = $derived(
-    activeAcpAgent
-      ? activeAcpCatalog.effortConfigId
-        ? (acpConfigs[activeAcpCatalog.effortConfigId] ?? activeAcpCatalog.currentEffort)
-        : activeAcpCatalog.currentEffort
-      : effort,
+    isNativeGeminiWeb
+      ? ""
+      : activeAcpAgent
+        ? activeAcpCatalog.effortConfigId
+          ? (acpConfigs[activeAcpCatalog.effortConfigId] ?? activeAcpCatalog.currentEffort)
+          : activeAcpCatalog.currentEffort
+        : effort,
   );
   const activeModeValue = $derived(
     activeAcpAgent
@@ -536,8 +543,22 @@
   function selectBackend(id: string) {
     selectedBackend = id;
     error = undefined;
-    if (id === "mekugi") compose(machine.id);
-    else composeAcp(machine.id, id);
+    if (id === "gemini-web") {
+      if (view.newAcp) compose(machine.id);
+      if (!nativeGeminiModels.some((m) => m.id === model || m.model === model)) {
+        model = nativeGeminiModels[0].model;
+      }
+      effort = "";
+    } else if (id === "mekugi") {
+      compose(machine.id);
+      if (nativeGeminiModels.some((m) => m.id === model || m.model === model)) {
+        const fallback = models?.find((m) => m.isDefault)?.model ?? models?.[0]?.model ?? "";
+        model = fallback;
+        effort = "";
+      }
+    } else {
+      composeAcp(machine.id, id);
+    }
   }
 
   async function startAcp() {
@@ -1004,28 +1025,35 @@
                   }}
                 />
               {/if}
-              {#if models || acpAgents.length}
+              {#if models || acpAgents.length || modelProviders.length}
                 <ModelControl
                   providers={modelProviders}
-                  activeProvider={activeAcpAgent ? activeAcpAgent.id : "mekugi"}
-                  models={activeAcpAgent ? activeAcpCatalog.models : (models ?? [])}
+                  activeProvider={isNativeGeminiWeb ? "gemini-web" : activeAcpAgent ? activeAcpAgent.id : "mekugi"}
+                  models={isNativeGeminiWeb ? nativeGeminiModels : activeAcpAgent ? activeAcpCatalog.models : (models ?? [])}
                   model={activeModelValue}
                   effort={activeEffortValue}
+                  showEffort={!isNativeGeminiWeb}
                   profile={activeAcpAgent ? activeModeLabel : undefined}
-                  automatic={!activeAcpAgent}
-                  disabled={busy || (!activeAcpAgent && loadingCatalog)}
+                  automatic={!activeAcpAgent && !isNativeGeminiWeb}
+                  disabled={busy || (!activeAcpAgent && !isNativeGeminiWeb && loadingCatalog)}
                   onprovider={(nextProvider) => selectBackend(nextProvider)}
                   onmodel={(value, providerId) => {
                     userEditedModel = true;
-                    const target = providerId ?? (activeAcpAgent ? activeAcpAgent.id : "mekugi");
-                    if (target !== "mekugi") {
+                    const target =
+                      providerId ??
+                      (isNativeGeminiWeb ? "gemini-web" : activeAcpAgent ? activeAcpAgent.id : "mekugi");
+                    if (target === "gemini-web") {
+                      if (selectedBackend !== "gemini-web") selectBackend("gemini-web");
+                      model = value;
+                      effort = "";
+                    } else if (target !== "mekugi") {
                       if (activeAcpAgent?.id !== target) selectBackend(target);
                       const cat = acpCatalogToModels(acpState?.agentConfigHints.get(target));
                       if (cat.modelConfigId) {
                         acpConfigs = { ...acpConfigs, [cat.modelConfigId]: value };
                       }
                     } else {
-                      if (activeAcpAgent) selectBackend("mekugi");
+                      if (selectedBackend !== "mekugi") selectBackend("mekugi");
                       model = value;
                       effort = "";
                     }
