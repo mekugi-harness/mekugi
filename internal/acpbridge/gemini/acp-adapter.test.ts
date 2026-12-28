@@ -295,6 +295,7 @@ const records = commands.map((cmd, i) => ({
   output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
 }));
 let liveWait = false;
+let wakeupTime = 0;
 let waitMetadataPending = true;
 let onToolUpdate: ((tool: string, status: string) => void) | undefined;
 let lateReceipt = false;
@@ -396,6 +397,16 @@ const server = Bun.serve({
           if (liveWait && waitMetadataPending) {
             waitMetadataPending = false;
             return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [["Check"]], reply]]]));
+          }
+          if (wakeupTime) {
+            const step = Array(18).fill(null);
+            const entry = Array(10).fill(null);
+            entry[4] = "Mekugi Devbox";
+            entry[7] = [["custom_mcp__devbox-1", "schedule_wakeup"]];
+            step[12] = [[entry]];
+            step[17] = wakeupTime * 1000;
+            reply[4] = [step];
+            return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [[channel.text(-1)]], reply]]]));
           }
           reply[4] = records.map((record, index) => {
             const step = Array(18).fill(null);
@@ -652,11 +663,64 @@ try {
     ]);
   }
   lateReceipt = false;
+
+  // Gemini saves only the method. The authenticated Devbox receipt, not
+  // the time quoted by the assistant, drives both live and replay updates.
+  const wakePrompt = Promise.withResolvers<string>();
+  channel.onPrompt = wakePrompt.resolve;
+  const at = new Date(Date.now() + 900_000).toISOString();
+  channel.beforeReply = wakePrompt.promise.then(async text => {
+    const ticket = text.match(/ticket="([a-f0-9]{24}):([a-f0-9]{32})"/);
+    assert.ok(ticket);
+    wakeupTime = Date.now();
+    const dir = join(tempRoot, "devbox-wakeups");
+    await mkdir(dir);
+    await writeFile(join(dir, ticket[1] + ".jsonl"), [
+      JSON.stringify({ startedMs: wakeupTime - 1000, turn: "old", id: "w0", at, reason: "wrong" }),
+      JSON.stringify({ startedMs: wakeupTime, turn: ticket[2], id: "w2", at, reason: "Check CI" }),
+      "{",
+    ].join("\n"));
+  });
+  channel.replies.push([toolStatus(1), toolStatus(4), psFrameTextDone]);
+  for (const method of ["session/prompt", "session/load"]) {
+    emitted.length = 0;
+    await cold.handleMessage({
+      id: 110, method,
+      params: { sessionId: sid, prompt: [{ type: "text", text: "Schedule a check" }] },
+    });
+    assert.equal(emitted.pop()?.error, undefined);
+    const receipts = (emitted.filter(m => m.method === "session/update") as typeof updates)
+      .map(m => m.params.update)
+      .filter(u => u.rawInput?.ToolName === "schedule_wakeup" && u.rawOutput?.text);
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0]?.status, "completed");
+    assert.deepEqual(receipts[0]?.rawInput?.Arguments, { reason: "Check CI" });
+    assert.deepEqual(JSON.parse(receipts[0]!.rawOutput!.text!), { id: "w2", at });
+  }
+  // A fresh request in the same chat cannot arm a past turn's timer.
+  emitted.length = 0;
+  channel.replies.push([toolStatus(1), toolStatus(4), psFrameTextDone]);
+  await cold.handleMessage({
+    id: 111, method: "session/prompt",
+    params: { sessionId: sid, prompt: [{ type: "text", text: "Another check" }] },
+  });
+  assert.doesNotMatch(JSON.stringify(emitted), /Check CI|wrong/);
+  assert.match(JSON.stringify(emitted), /did not schedule/);
+  emitted.length = 0;
+  await cold.handleMessage({ id: 112, method: "session/load", params: { sessionId: sid } });
+  assert.equal(emitted.pop()?.error, undefined);
+  const missing = (emitted.filter(m => m.method === "session/update") as typeof updates)
+    .map(m => m.params.update)
+    .find(u => u.rawInput?.ToolName === "schedule_wakeup" && u.rawOutput);
+  assert.equal(missing?.status, "failed");
+  assert.match(missing?.rawOutput?.text ?? "", /did not schedule/);
+  wakeupTime = 0;
   await cold.handleMessage({
     jsonrpc: "2.0", id: 65, method: "session/close", params: { sessionId: sid },
   });
   assert.deepEqual(emitted.at(-1)?.result, {});
   assert.deepEqual(await readdir(receiptDir), []);
+  assert.deepEqual(await readdir(join(tempRoot, "devbox-wakeups")), []);
   // A second adapter already has the pre-turn file. Keep WebChannel
   // open, with no assistant text, while checking both IDs and tool names.
   const peer = makeJournalAdapter();

@@ -370,6 +370,14 @@ Deleting the conversation through Mekugi removes its saved records.
 If no matching record exists, the transcript marks the command as
 unavailable. Stop requires a matching live cell reported by Devbox.
 
+For Gemini wake-ups, run the connector and the default gRPC Devbox as
+the same user on the same host. Update both Devbox and Mekugi MCP, then
+reconnect the app in Gemini so it sees the new tool arguments. With
+Mekugi context enabled, each prompt includes a one-turn ticket. Devbox
+records the ticket, reminder label and deadline in the user's Mekugi
+state under `devbox-wakeups/`. Only a matching receipt arms the timer.
+A time quoted in a Gemini reply cannot schedule a wake-up.
+
 ### Feature scope compared to native Codex
 
 ACP support is browser-only and exposes a **subset** of Mekugi's native Codex

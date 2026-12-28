@@ -254,6 +254,7 @@ export type GeminiConversationDetail = {
     images?: GeminiPreview[];
     thoughts?: string[];
     tools?: GeminiConversationTool[];
+    wakeupTurn?: string;
     steps?: GeminiConversationStep[];
   }[];
   continuation: GeminiContinuation;
@@ -1581,6 +1582,9 @@ export class GeminiWebClient implements Provider {
           text: replyText,
           thoughts: thoughts.length > 0 ? thoughts : undefined,
           tools: tools.length > 0 ? tools : undefined,
+          wakeupTurn: userText.match(
+            /\nFor schedule_wakeup, pass ticket="[a-f0-9]{24}:([a-f0-9]{32})" for this turn only\.\n<\/mekugi-session-context>$/,
+          )?.[1],
           steps: steps.length > 0 ? steps : undefined,
         });
       }

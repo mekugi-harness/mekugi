@@ -86,6 +86,54 @@ func TestSessionListOverlayKeepsRunningAndFoldsGeminiAliases(t *testing.T) {
 	}
 }
 
+func TestGeminiWakeupResumesIdleThread(t *testing.T) {
+	b, err := New(Config{StateDir: t.TempDir(), Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	client := connectBridgeWS(t, b)
+	params := map[string]string{"agentId": "gemini", "sessionId": "c_external"}
+	if resp := client.call("bridge/session/attach", params); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	due := time.Now().UTC().Add(time.Minute)
+	b.handleAgentNotification("gemini", "session/update", jsontext.Value(`{
+		"sessionId":"c_external",
+		"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1",
+			"title":"Mekugi Devbox: schedule_wakeup","status":"completed",
+			"rawInput":{"ServerName":"Mekugi Devbox","ToolName":"schedule_wakeup","Arguments":{"reason":"Check CI"}},
+			"rawOutput":{"text":"{\"id\":\"w2\",\"at\":\"`+due.Format(time.RFC3339Nano)+`\"}"}}}`))
+	for {
+		msg := client.nextMsg()
+		if msg.Method != "bridge/wakeups/changed" {
+			continue
+		}
+		var change struct {
+			NextAt map[string]int64 `json:"nextAt"`
+		}
+		if json.Unmarshal(msg.Params, &change) != nil || change.NextAt["gemini:c_external"] != due.Unix() {
+			t.Fatalf("unexpected countdown: %s", msg.Params)
+		}
+		break
+	}
+
+	// Advance the actual alarm instead of sleeping through its countdown.
+	b.mu.Lock()
+	b.wakeups[sessionKey{"gemini", "c_external"}][0].DueAtMs = time.Now().UnixMilli()
+	b.mu.Unlock()
+	b.signalWakeupRunner()
+	for {
+		msg := client.nextMsg()
+		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "echo:Scheduled wake-up w2 is due.") {
+			if !strings.Contains(string(msg.Params), "Check CI") {
+				t.Fatalf("missing reminder label: %s", msg.Params)
+			}
+			break
+		}
+	}
+}
+
 func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	stateDir := t.TempDir()
 	b, err := New(Config{StateDir: stateDir})
