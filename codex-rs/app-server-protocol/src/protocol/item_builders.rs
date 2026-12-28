@@ -333,7 +333,12 @@ fn is_noop_true_step(step: &str) -> bool {
         .as_deref()
         .and_then(unwrap_command_wrappers)
         .is_some_and(|words| {
-            matches!(words, [cmd] if Path::new(cmd).file_name().and_then(|n| n.to_str()) == Some("true"))
+            matches!(
+                words,
+                [cmd]
+                    if cmd == ":"
+                        || Path::new(cmd).file_name().and_then(|n| n.to_str()) == Some("true")
+            )
         })
 }
 

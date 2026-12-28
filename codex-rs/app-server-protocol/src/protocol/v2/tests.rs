@@ -3659,6 +3659,19 @@ fn command_display_strips_decorative_echo_and_printf_separators() {
             vec!["plane view MEKUGI-910 2>&1"],
         ),
         (r#"rg -n needle src/ || true"#, vec!["rg -n needle src/"]),
+        (r#"rg -n needle src/ || :"#, vec!["rg -n needle src/"]),
+        (
+            r#"git status 2>/dev/null || :; ls -la"#,
+            vec!["git status 2>/dev/null", "ls -la"],
+        ),
+        (
+            r#": > out.txt; cat out.txt"#,
+            vec![": > out.txt", "cat out.txt"],
+        ),
+        (
+            r#": "${x:=1}"; echo "$x""#,
+            vec![r#": "${x:=1}""#, r#"echo "$x""#],
+        ),
         (
             r#"echo "CODEX_SESSION_ID=$CODEX_SESSION_ID XDG_STATE_HOME=$XDG_STATE_HOME"; mcat a.rs"#,
             vec![
@@ -3699,6 +3712,14 @@ fn command_display_marks_standalone_true_probes_omitted_from_transcript() {
     for (command, source, status, exit, output, expect_omitted) in [
         (
             vec!["bash", "-lc", "true"],
+            CoreExecCommandSource::Agent,
+            CoreCommandExecutionStatus::Completed,
+            Some(0),
+            "",
+            true,
+        ),
+        (
+            vec!["bash", "-lc", ":"],
             CoreExecCommandSource::Agent,
             CoreCommandExecutionStatus::Completed,
             Some(0),
