@@ -135,13 +135,17 @@ func (b *Bridge) snapshotManagedSessionsLocked() []managedSessionRecord {
 }
 
 func (b *Bridge) persistManagedSessions(snapshot []managedSessionRecord) {
-	if b.stateDir == "" || snapshot == nil {
+	if snapshot == nil {
 		return
 	}
-	encoded, err := json.Marshal(&managedSessionsFile{
-		Version:  1,
-		Sessions: snapshot,
-	}, json.Deterministic(true))
+	b.persistStateFile(managedSessionsFileName, &managedSessionsFile{Version: 1, Sessions: snapshot})
+}
+
+func (b *Bridge) persistStateFile(name string, snapshot any) {
+	if b.stateDir == "" {
+		return
+	}
+	encoded, err := json.Marshal(snapshot, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -150,7 +154,8 @@ func (b *Bridge) persistManagedSessions(snapshot []managedSessionRecord) {
 	if err := persistence.EnsurePrivateDirectory(b.stateDir); err != nil {
 		return
 	}
-	_ = persistence.AtomicFile(filepath.Join(b.stateDir, managedSessionsFileName), ".managed-sessions-*.tmp", encoded)
+	pattern := "." + strings.TrimSuffix(name, ".json") + "-*.tmp"
+	_ = persistence.AtomicFile(filepath.Join(b.stateDir, name), pattern, encoded)
 }
 
 func (b *Bridge) broadcastUsageUpdate(clients []*wsClient, key sessionKey, usage sessionUsage) {

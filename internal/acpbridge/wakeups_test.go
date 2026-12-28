@@ -193,6 +193,22 @@ func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
 	if !strings.HasPrefix(reloadedCwd, "/") {
 		t.Fatalf("expected absolute path")
 	}
+
+	// Clearing the last session must replace both snapshots with empty arrays.
+	b2.cleanupSession(key.agentID, key.sessionID)
+	for name, field := range map[string]string{wakeupsFileName: "wakeups", sessionCwdsFileName: "sessions"} {
+		data, err := os.ReadFile(filepath.Join(stateDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file map[string]jsontext.Value
+		if err := json.Unmarshal(data, &file); err != nil {
+			t.Fatal(err)
+		}
+		if string(file[field]) != "[]" {
+			t.Errorf("%s after cleanup: want empty %s array, got %s", name, field, data)
+		}
+	}
 }
 
 func TestSessionLoadUsesPersistedSwitchedCwd(t *testing.T) {

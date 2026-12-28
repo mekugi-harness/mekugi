@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/mekugi-harness/mekugi/internal/persistence"
 )
 
 const (
@@ -132,25 +130,7 @@ func (b *Bridge) nextWakeupsMapLocked() map[string]int64 {
 }
 
 func (b *Bridge) persistWakeups(snapshot []SessionWakeup) {
-	if b.stateDir == "" {
-		return
-	}
-	if snapshot == nil {
-		snapshot = []SessionWakeup{}
-	}
-	encoded, err := json.Marshal(&wakeupsFile{
-		Version: 1,
-		Wakeups: snapshot,
-	}, json.Deterministic(true))
-	if err != nil {
-		return
-	}
-	b.persistMu.Lock()
-	defer b.persistMu.Unlock()
-	if err := persistence.EnsurePrivateDirectory(b.stateDir); err != nil {
-		return
-	}
-	_ = persistence.AtomicFile(filepath.Join(b.stateDir, wakeupsFileName), ".wakeups-*.tmp", encoded)
+	b.persistStateFile(wakeupsFileName, &wakeupsFile{Version: 1, Wakeups: snapshot})
 }
 
 func (b *Bridge) snapshotSessionCwdsLocked() []sessionCwdRecord {
@@ -175,25 +155,7 @@ func (b *Bridge) snapshotSessionCwdsLocked() []sessionCwdRecord {
 }
 
 func (b *Bridge) persistSessionCwds(snapshot []sessionCwdRecord) {
-	if b.stateDir == "" {
-		return
-	}
-	if snapshot == nil {
-		snapshot = []sessionCwdRecord{}
-	}
-	encoded, err := json.Marshal(&sessionCwdsFile{
-		Version:  1,
-		Sessions: snapshot,
-	}, json.Deterministic(true))
-	if err != nil {
-		return
-	}
-	b.persistMu.Lock()
-	defer b.persistMu.Unlock()
-	if err := persistence.EnsurePrivateDirectory(b.stateDir); err != nil {
-		return
-	}
-	_ = persistence.AtomicFile(filepath.Join(b.stateDir, sessionCwdsFileName), ".session-cwds-*.tmp", encoded)
+	b.persistStateFile(sessionCwdsFileName, &sessionCwdsFile{Version: 1, Sessions: snapshot})
 }
 
 func (b *Bridge) broadcastWakeupsChanged(nextAt map[string]int64) {
