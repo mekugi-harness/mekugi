@@ -1440,6 +1440,50 @@ test("ACP quota fetch on connect and agent ready is not aborted by polling and c
   }
 });
 
+test("Gemini alone subscribes to usage and a late read cannot replace a newer push", async (t) => {
+  storageValues.clear();
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");
+  const agent = { id: "gemini", label: "Gemini", kind: "gemini", ready: true };
+  let onOpen;
+  let notify;
+  t.mock.method(AcpConnector.prototype, "connect", (state, open) => {
+    onOpen = () => {
+      state("open");
+      open({ agents: [agent] });
+    };
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "onNotification", (listener) => {
+    notify = listener;
+    return () => {};
+  });
+  t.mock.method(AcpConnector.prototype, "request", async () => ({ sessions: [] }));
+  const read = Promise.withResolvers();
+  const fetchUsage = t.mock.method(AcpConnector.prototype, "fetchAgentUsage", () => read.promise);
+  const state = new AcpMachineState(machine);
+  try {
+    state.start();
+    onOpen();
+    assert.equal(fetchUsage.mock.callCount(), 1);
+    notify({ method: "bridge/agent/status", params: { agent } });
+    assert.equal(fetchUsage.mock.callCount(), 2);
+    const snap = (updatedAt, usedPercent) => ({
+      agentId: agent.id,
+      kind: agent.kind,
+      label: agent.label,
+      updatedAt,
+      groups: [{ id: "a", name: "a", windows: [{ label: "5h", usedPercent }] }],
+    });
+    notify({ method: "bridge/agent/usage", params: snap(2, 100) });
+    read.resolve({ agents: [snap(1, 1)] });
+    await read.promise;
+    assert.equal(state.agentUsage.get(agent.id).groups[0].windows[0].usedPercent, 100);
+  } finally {
+    state.close();
+    machine.close();
+  }
+});
+
 test("unsupported ACP bridge/agent/usage clears loading instead of leaving skeleton stuck", async (t) => {
   storageValues.clear();
   const machine = new Machine("Alpha", "https://alpha.example", "fixture", "m1");

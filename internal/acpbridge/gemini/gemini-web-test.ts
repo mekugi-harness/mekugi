@@ -414,12 +414,12 @@ try {
                   pools: [
                     {
                       poolType: "GXU_FIVE_HOURLY",
-                      percentageUsed: 25,
+                      percentageUsed: 1,
                       gxu: { windowRefreshesAt: "2026-12-24T22:00:00Z" },
                     },
                     {
                       poolType: "GXU_WEEKLY",
-                      percentageUsed: 40,
+                      percentageUsed: 0.4506693,
                       gxu: { windowRefreshesAt: "2026-12-30T00:00:00Z" },
                     },
                   ],
@@ -434,13 +434,13 @@ try {
   );
   assert.deepEqual(parsedUsage, {
     fiveHour: {
-      usedPercent: 25,
-      remainingPercent: 75,
+      usedPercent: 100,
+      remainingPercent: 0,
       resetsAt: "2026-12-24T22:00:00Z",
     },
     weekly: {
-      usedPercent: 40,
-      remainingPercent: 60,
+      usedPercent: 45,
+      remainingPercent: 55,
       resetsAt: "2026-12-30T00:00:00Z",
     },
     useOverageAiCredits: false,

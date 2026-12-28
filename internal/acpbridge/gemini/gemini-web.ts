@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   StaleContinuation,
   type Provider,
@@ -102,6 +103,37 @@ export class ConversationGoneError extends Error {
     super(message);
     this.name = "ConversationGoneError";
   }
+}
+
+class GeminiRetry extends Error {
+  constructor(message: string, readonly retryAt?: number) {
+    super(message);
+  }
+}
+
+function retryAfter(response: Response): number | undefined {
+  const value = response.headers.get("retry-after")?.trim();
+  if (!value) return;
+  return /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value);
+}
+
+function noticeReset(notice?: string): number | undefined {
+  const match = notice?.match(/\bin\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/i);
+  if (!match) return;
+  const unit = match[2]![0]!.toLowerCase();
+  const seconds = Number(match[1]) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1);
+  if (seconds > 0 && seconds <= 7 * 86400) return Date.now() + seconds * 1000;
+}
+
+function exhaustedUntil(usage: GeminiUsageLimits | null): number {
+  let until = 0;
+  for (const window of [usage?.fiveHour, usage?.weekly]) {
+    if (window?.remainingPercent === 0 && window.resetsAt) {
+      const reset = Date.parse(window.resetsAt);
+      if (reset > until) until = reset;
+    }
+  }
+  return until;
 }
 
 export class GeminiRpcError extends Error {
@@ -500,6 +532,9 @@ export function parseProtoFields(bytes: Uint8Array): Map<number, (number | Uint8
 
 export type ProcessSessionFrame = {
   done: boolean;
+  modelHash?: string;
+  modelName?: string;
+  limitNotice?: string;
   cid?: string;
   rid?: string;
   rcid?: string;
@@ -614,6 +649,17 @@ export function decodeProcessSessionFrame(b64: string): ProcessSessionFrame | nu
 
   const response = nestedMessage(message, 4, 4);
   if (!response) return frame;
+  const hash = pbFirstString(response, 40);
+  if (hash) frame.modelHash = hash;
+  const name = pbFirstString(response, 43);
+  if (name) frame.modelName = name;
+  const notice = nestedMessage(response, 53);
+  if (notice) {
+    frame.limitNotice = [1, 2].map((tag) => {
+      const part = nestedMessage(notice, tag);
+      return part && pbFirstString(part, 1);
+    }).filter(Boolean).join(" ");
+  }
   const ids = nestedMessage(response, 2);
   if (ids) {
     const cid = pbFirstString(ids, 1);
@@ -1138,7 +1184,7 @@ export class GeminiWebClient implements Provider {
     return deduped;
   }
 
-  async getUsageLimits(): Promise<GeminiUsageLimits | null> {
+  async getUsageLimits(signal?: AbortSignal): Promise<GeminiUsageLimits | null> {
     if (!this.bootstrap) {
       await this.init();
     }
@@ -1170,6 +1216,7 @@ export class GeminiWebClient implements Provider {
     const url = `${this.pageUrl("/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery")}?${query}`;
     const resp = await this.fetchWithCookies(url, {
       method: "GET",
+      signal,
       headers: {
         accept: "application/json",
         referer: this.pageUrl("/usage"),
@@ -1808,6 +1855,7 @@ export class GeminiWebClient implements Provider {
     continuation: string | null,
     options?: {
       modelMode?: number;
+      onRetry?: (message: string, usage: GeminiUsageLimits | null) => void;
       instructions?: string;
       mentions?: ProviderMention[];
       attachments?: GeminiUploadedAttachment[];
@@ -1815,10 +1863,10 @@ export class GeminiWebClient implements Provider {
     },
   ): AsyncIterable<ProviderEvent> {
     const bootstrap = this.bootstrap ?? (await this.init());
-    const selectedModel =
-      (options?.modelMode
-        ? bootstrap.models.find((m) => m.mode === options.modelMode)
-        : undefined) ?? bootstrap.defaultModel;
+    const selectedModel = options?.modelMode === undefined
+      ? bootstrap.defaultModel
+      : bootstrap.models.find((m) => m.mode === options.modelMode);
+    if (!selectedModel) throw new Error(`Gemini mode ${options?.modelMode} is unavailable.`);
     let prev: GeminiContinuation | null = null;
     if (continuation) {
       try {
@@ -1841,14 +1889,74 @@ export class GeminiWebClient implements Provider {
     const promptText = options?.instructions
       ? `${prompt}${SESSION_CONTEXT_START}${options.instructions}${SESSION_CONTEXT_END}`
       : prompt;
-    yield* this.streamProcessSession(
-      promptText,
-      prev,
-      bootstrap,
-      selectedModel,
-      options?.attachments,
-      options?.signal,
-    );
+    const signal = options?.signal;
+    let unconfirmedRetries = 0;
+    for (;;) {
+      signal?.throwIfAborted();
+      // ACP cannot retract text, permissions, tools or draft mappings. Hold
+      // every event until the first model metadata identifies this attempt.
+      const pending: ProviderEvent[] = [];
+      let verified = false;
+      let published = false;
+      let toolStarted = false;
+      try {
+        const stream = this.streamProcessSession(
+          promptText, prev, this.bootstrap ?? bootstrap, selectedModel, options?.attachments, signal,
+        );
+        for await (const event of stream) {
+          if (event.type === "model") {
+            toolStarted ||= event.hasTool;
+            const media = /^(Nano Banana|Lyria)/.test(event.name);
+            if (!media && event.hash !== selectedModel.hash) {
+              throw new GeminiRetry(
+                `Gemini substituted ${event.name || "another model"} for ${selectedModel.displayName}.` +
+                (event.notice ? " " + event.notice : ""),
+                noticeReset(event.notice),
+              );
+            }
+            if (verified) continue;
+            verified = true;
+            if (pending.length) {
+              published = true;
+              yield* pending;
+              pending.length = 0;
+            }
+          } else if (verified) {
+            published = true;
+            yield event;
+          } else {
+            toolStarted ||= event.type === "tool";
+            pending.push(event);
+          }
+        }
+        if (!verified) throw new Error("Gemini did not identify the responding model.");
+        return;
+      } catch (err) {
+        if (!(err instanceof GeminiRetry)) throw err;
+        if (toolStarted) {
+          throw new Error(`${err.message} Not retrying because a tool may have run.`);
+        }
+        if (published) throw err;
+        signal?.throwIfAborted();
+        const timeout = AbortSignal.timeout(10_000);
+        const usage = await this.getUsageLimits(
+          signal ? AbortSignal.any([signal, timeout]) : timeout,
+        ).catch(() => null);
+        signal?.throwIfAborted();
+        const now = Date.now();
+        const advised = err.retryAt && err.retryAt > now ? err.retryAt : 0;
+        const reset = Math.max(exhaustedUntil(usage), advised);
+        // A model mismatch without a quota signal can also mean a catalog
+        // change. Do not create an endless series of rejected conversations.
+        if (reset > now) unconfirmedRetries = 0;
+        else if (++unconfirmedRetries > 2) throw err;
+        const retryAt = reset > now ? reset : now + 1000 * 2 ** (unconfirmedRetries - 1);
+        if (retryAt - now > 2_147_483_647) throw err;
+        const when = new Date(retryAt).toISOString();
+        options?.onRetry?.(`${err.message} Retrying ${selectedModel.displayName} at ${when}.`, usage);
+        await sleep(retryAt - now, undefined, { signal });
+      }
+    }
   }
 
   private async *streamProcessSession(
@@ -1858,10 +1966,16 @@ export class GeminiWebClient implements Provider {
     selectedModel: GeminiModel,
     attachments?: GeminiUploadedAttachment[],
     signal?: AbortSignal,
-  ): AsyncIterable<ProviderEvent> {
+  ): AsyncIterable<ProviderEvent | { type: "model"; hash: string; name: string; notice?: string; hasTool: boolean }> {
     if (!this.endpoints.processSessionUrl) {
       throw new Error("Gemini Web processSession endpoint is not configured.");
     }
+    const checkLimit = (response: Response) => {
+      if (response.status === 429) {
+        void response.body?.cancel().catch(() => {});
+        throw new GeminiRetry("Gemini usage limit reached.", retryAfter(response));
+      }
+    };
     const requestID = newProtocolID();
     let rid = Math.floor(Math.random() * 90000) + 10000;
     const open = () => {
@@ -1885,6 +1999,7 @@ export class GeminiWebClient implements Provider {
       openResp = await open();
     }
     if (!openResp.ok) {
+      checkLimit(openResp);
       if (openResp.status === 401 || openResp.status === 403) {
         this.bootstrap = null;
         throw new GeminiAuthError(
@@ -1911,8 +2026,9 @@ export class GeminiWebClient implements Provider {
       const body = `count=1&ofs=${ofs}&req0___data__=${encodeURIComponent(toBase64(payload))}`;
       rid++;
       ofs++;
-      const resp = await this.channelRequest("POST", q, body, false, signal);
+      const resp = await this.channelRequest("POST", q, body, false, pollAbort.signal);
       if (!resp.ok) {
+        checkLimit(resp);
         if (resp.status === 401 || resp.status === 403) {
           this.bootstrap = null;
           throw new GeminiAuthError(
@@ -2024,6 +2140,7 @@ export class GeminiWebClient implements Provider {
           throw err;
         }
         if (!pollResp.ok) {
+          // A rejected poll does not mean the prompt POST was rejected.
           if (pollResp.status === 401 || pollResp.status === 403) {
             this.bootstrap = null;
             throw new GeminiAuthError(
@@ -2072,12 +2189,22 @@ export class GeminiWebClient implements Provider {
                 const seq = entry[0];
                 if (typeof seq === "number" && seq > aid) aid = seq;
                 const payloadArr = entry[1];
+                const status = payloadArr?.__sm__?.status?.[0]?.[0];
+                if (status?.[2]?.[0]?.[1]?.[0] === 1037 || status?.[0] === 8) {
+                  throw new GeminiRetry("Gemini usage limit reached.");
+                }
                 if (!Array.isArray(payloadArr) || typeof payloadArr[0] !== "string") continue;
                 if (payloadArr[0] === "noop") continue;
                 const frame = decodeProcessSessionFrame(payloadArr[0]);
                 if (!frame) continue;
 
                 lastProgressAt = Date.now();
+                if (frame.modelHash) {
+                  yield {
+                    type: "model", hash: frame.modelHash, name: frame.modelName ?? "",
+                    notice: frame.limitNotice, hasTool: !!frame.tool,
+                  };
+                }
                 if (frame.cid) nextState.cid = frame.cid;
                 if (frame.rid) {
                   nextState.rid = frame.rid;
@@ -2173,7 +2300,11 @@ export class GeminiWebClient implements Provider {
       }
       await sendPromise;
       if (sendError) throw sendError;
+    } catch (error) {
+      // A rejected setup/prompt POST also aborts an in-progress poll read.
+      throw sendError ?? error;
     } finally {
+      pollAbort.abort();
       if (signal) signal.removeEventListener("abort", onParentAbort);
       await disconnect();
     }
@@ -2195,10 +2326,11 @@ export class GeminiWebClient implements Provider {
   }
 }
 
-function clampPercent(value: unknown): number | null {
+function usagePercent(value: unknown): number | null {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(100, Math.round(n)));
+  // GraphQL percentageUsed is a fraction. Only a full pool is exhausted.
+  if (!Number.isFinite(n) || n < 0 || n > 1) return null;
+  return n === 1 ? 100 : Math.min(99, Math.round(n * 100));
 }
 
 function findUsageInfoNode(node: unknown, depth = 0): Record<string, unknown> | null {
@@ -2242,7 +2374,7 @@ export function parseUsageLimitsPayload(
       percentageUsed?: unknown;
       gxu?: { windowRefreshesAt?: unknown } | null;
     };
-    const used = clampPercent(pool.percentageUsed);
+    const used = usagePercent(pool.percentageUsed);
     if (used === null) continue;
     const resetsAt =
       typeof pool.gxu?.windowRefreshesAt === "string" && pool.gxu.windowRefreshesAt.trim()

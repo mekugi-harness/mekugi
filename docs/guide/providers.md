@@ -25,6 +25,13 @@ Mekugi uses Gemini’s **Task** (Work) mode for every model, including
 prompts with images. It never switches to Chat. Task has no thinking-level
 selector.
 
+Mekugi checks the responding model before showing Gemini's reply. If
+Gemini substitutes another chat model, Mekugi retries the requested one.
+When usage runs out, the turn waits for the reported reset. Stop the turn
+to cancel the retry. Mekugi won't resubmit after a tool may have run or
+output has appeared. The sidebar shows the percentage **remaining**, not
+the percentage used on Gemini's usage page.
+
 In the new Gemini composer, turn off **Mekugi context** (`</>` icon)
 before sending for a plain conversation. This skips the workspace path,
 instruction files, Devbox request and chat label for the whole thread,

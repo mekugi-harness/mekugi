@@ -1399,8 +1399,8 @@ export class GeminiAcpAdapter {
           }
           if (configId === "model") {
             const mode = Number(rawValue);
-            if (!Number.isFinite(mode)) {
-              this.replyError(msg.id, -32602, "Model value must be a numeric Gemini mode.");
+            if (!this.ensureAccount(session.accountId).bootstrap.models.some((m) => m.mode === mode)) {
+              this.replyError(msg.id, -32602, "Unknown Gemini model mode.");
               return;
             }
             session.modelMode = mode;
@@ -1712,6 +1712,13 @@ export class GeminiAcpAdapter {
             let pendingConfirmation: ProviderConfirmation | null = null;
             const stream = client.stream(currentInput, session.continuation, {
               modelMode: session.modelMode,
+              onRetry: (message, usage) => {
+                if (usage) account.usage = usage;
+                this.notifyUpdate(sessionId, {
+                  sessionUpdate: "agent_thought_chunk",
+                  content: { type: "text", text: message + "\n\n" },
+                });
+              },
               mentions: currentMentions,
               instructions: session.geminiContext && confirmStep === 0 ? instructions : undefined,
               attachments: currentAttachments,

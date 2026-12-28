@@ -134,6 +134,9 @@ class TaskChannel {
   finishReply?: Promise<void>;
   onPrompt?: (text: string) => void;
   rejectOpen = false;
+  omitModel = false;
+  quota?: { pools: unknown[] };
+  rejectLimit = false;
   rejectPoll?: ReturnType<typeof Promise.withResolvers<void>>;
 
   async handle(req: Request): Promise<Response> {
@@ -149,6 +152,9 @@ class TaskChannel {
         slot: req.headers.get("x-goog-authuser"),
       });
       return new Response(`/contrib_service/ttl_1d/${file.name}`);
+    }
+    if (url.pathname.endsWith("/executeQuery") && this.quota) {
+      return Response.json({ getUsageInfo: this.quota });
     }
     if (url.pathname !== "/v1/processSession") return new Response("not found", { status: 404 });
     if (url.searchParams.get("TYPE") === "terminate") {
@@ -186,6 +192,11 @@ class TaskChannel {
       this.rejectPoll = undefined;
       return new Response("expired", { status: 403 });
     }
+    if (this.rejectLimit) {
+      this.rejectLimit = false;
+      const status = [[[8, "", [["BardErrorInfo", [1037]]]]]];
+      return Response.json([[1, { __sm__: { status } }]]);
+    }
     const chunk = (seq: number, data: string) => {
       const s = JSON.stringify([[seq, [data]]]);
       return `${s.length}\n${s}`;
@@ -204,6 +215,9 @@ class TaskChannel {
       psFrameText2,
       psFrameTextDone,
     ];
+    if (!this.omitModel) {
+      frames.unshift(wrapPsFrame(0, pbS(40, stringField(this.headers.at(-1)!, 5))));
+    }
     const finish = this.finishReply;
     if (finish) {
       this.finishReply = undefined;
@@ -1398,6 +1412,77 @@ try {
     } finally {
       reopened.close();
     }
+
+    // A late model identity must gate even the draft mapping.
+    const prompt = {
+      id: 98, method: "session/prompt",
+      params: { sessionId, prompt: [{ type: "text", text: "Try Neon" }, jpeg] },
+    };
+    const retryBefore = ps.prompts.length;
+    const uploads = ps.uploads.length;
+    // Keep the reset relative to the controlled clock, not network latency.
+    setSystemTime(Date.now());
+    const resetAt = new Date(Date.now() + 100).toISOString();
+    ps.quota = { pools: [
+      { poolType: "GXU_FIVE_HOURLY", percentageUsed: 1, gxu: { windowRefreshesAt: resetAt } },
+      { poolType: "GXU_WEEKLY", percentageUsed: 0.45 },
+    ] };
+    ps.omitModel = true;
+    ps.replies.push([
+      wrapPsFrame(0, [
+        ...pbB(2, [...pbS(1, "c_wrong"), ...pbS(2, "r_wrong")]),
+        ...pbB(5, pbB(2, pbS(1, "Wrong answer"))),
+      ]),
+      wrapPsFrame(1, [...pbS(40, "56fdd199312815e2"), ...pbS(43, "Helium")]),
+    ], [psFrameText1, wrapPsFrame(0, pbS(40, "hash_neon")), psFrameTextDone]);
+    emitted.length = 0;
+    await psAdapter.handleMessage(prompt);
+    assert.deepEqual(emitted.pop()?.result, { stopReason: "end_turn" });
+    assert.equal(ps.prompts.length, retryBefore + 2);
+    assert.equal(ps.uploads.length, uploads + 1);
+    assert.equal(ps.text(-1), ps.text(-2));
+    for (const i of [-1, -2]) {
+      const attempt = ps.checkTurn(i, 3, [jpeg.mimeType]);
+      assert.equal(stringField(child(attempt, 72), 1), "c_ps00000000000001");
+      assert.equal(stringField(child(ps.setups.at(i)!, 1), 2), "hash_neon");
+    }
+    assert.match(JSON.stringify(emitted), /Helium.*Retrying Neon/);
+    assert.ok(JSON.stringify(emitted).includes(resetAt));
+    assert.doesNotMatch(JSON.stringify(emitted), /Wrong answer|tool_call/);
+    assert.match(JSON.stringify(emitted), /Hello/);
+
+    // Buffered tool calls may have changed remote state even though the
+    // adapter has not shown them. Do not execute the prompt twice.
+    const attempts = ps.headers.length;
+    ps.replies.push([toolStatus(4), wrapPsFrame(1, pbS(40, "hash_other"))]);
+    emitted.length = 0;
+    await psAdapter.handleMessage(prompt);
+    assert.match(JSON.stringify(emitted.pop()?.error), /tool may have run/);
+    assert.equal(ps.headers.length, attempts + 1);
+    assert.doesNotMatch(JSON.stringify(emitted), /tool_call/);
+
+    ps.replies.push([psFrameTextDone]);
+    emitted.length = 0;
+    await psAdapter.handleMessage(prompt);
+    assert.match(JSON.stringify(emitted.pop()?.error), /did not identify/);
+    assert.doesNotMatch(JSON.stringify(emitted), /Hello/);
+    ps.omitModel = false;
+
+    // A channel limit pauses until the latest exhausted pool; cancellation
+    // must release the prompt without submitting it again.
+    const weekly = new Date(Date.now() + 86400000).toISOString();
+    ps.quota.pools[1] = {
+      poolType: "GXU_WEEKLY", percentageUsed: 1, gxu: { windowRefreshesAt: weekly },
+    };
+    ps.rejectLimit = true;
+    emitted.length = 0;
+    const waiting = psAdapter.handleMessage(prompt);
+    for (let i = 0; i < 100 && !emitted.length; i++) await Bun.sleep(10);
+    assert.ok(JSON.stringify(emitted).includes(weekly));
+    await psAdapter.handleMessage({ id: 99, method: "session/cancel", params: { sessionId } });
+    await waiting;
+    assert.deepEqual(emitted.find(m => m.id === 98)?.result, { stopReason: "cancelled" });
+    ps.quota = undefined;
 
     // Reopen a stale empty handshake, but never resend a submitted image.
     const headersBefore = ps.headers.length;

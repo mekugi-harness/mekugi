@@ -582,7 +582,7 @@ export class AcpMachineState {
   }
 
   #hasQuotaAgents(): boolean {
-    return this.agents.some((agent) => agent.kind === "agy");
+    return this.agents.some((agent) => agent.kind === "agy" || agent.kind === "gemini");
   }
 
   #clearUsagePollTimer(): void {
@@ -628,6 +628,8 @@ export class AcpMachineState {
       let updated = false;
       for (const snap of result?.agents ?? []) {
         if (snap?.agentId && snap.groups?.length) {
+          const current = this.agentUsage.get(snap.agentId);
+          if (current && current.updatedAt > snap.updatedAt) continue;
           this.agentUsage.set(snap.agentId, snap);
           updated = true;
         }
@@ -974,7 +976,7 @@ export class AcpMachineState {
           this.agentCatalogErrors.delete(incoming.id);
           void this.ensureCatalog(incoming.id);
           void this.refreshSessions(true);
-          if (incoming.kind === "agy") {
+          if (incoming.kind === "agy" || incoming.kind === "gemini") {
             void this.refreshUsage(false);
             this.#startUsagePolling();
           }
