@@ -1,0 +1,7 @@
+"  \x1b[38;2;86;212;221m── \x1b[39;1m/btw\x1b[22;2m · Answered\x1b[m \x1b[38;2;86;212;221m───────────────────────────────────────\x1b[m  "
+"  \x1b[38;2;196;167;231m❯\x1b[m \x1b[2mHow many replicas?\x1b[m                                        "
+"  \x1b[38;2;86;212;221m│\x1b[m Estimate                                                  "
+"  \x1b[38;2;86;212;221m│\x1b[m Replicas  ━━━━━●──────────────  2                         "
+"  \x1b[38;2;86;212;221m│\x1b[m Capacity  \x1b[38;2;86;212;221;1m50 req/s\x1b[m                                        "
+"  \x1b[2m/btw follow-up · Esc close\x1b[m                                  "
+"plain after dock                                              "

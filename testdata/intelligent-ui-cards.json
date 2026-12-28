@@ -1,0 +1,114 @@
+{
+  "source": "const runners = [{name:\"Standard\",cpus:2,time:9},{name:\"Parallel\",cpus:8,time:5}];\nconst [build,setBuild] = useState(9);\n<Cards columns={2}>\n  {runners.map(r => (\n    <Card title={r.name}>\n      <Row><Metric label=\"Build time\" value={r.time} unit=\"min\"/><Badge>{r.cpus} CPUs</Badge></Row>\n      <Button onClick={() => setBuild(r.time)}>{build === r.time ? \"Using \" : \"Use \"}{r.name}</Button>\n    </Card>\n  ))}\n</Cards>\n<Timeline title=\"Release schedule\" unit=\"min\" max={12}>\n  <Lane label=\"Build\"><Span start={0} end={build} state=\"running\"/></Lane>\n  <Lane label=\"Tests\"><Span start={build} end={build+2} state=\"pending\"/></Lane>\n  <Marker at={build+2} label=\"Ready\"/>\n</Timeline>\n<Status title=\"Release target\">\n  <Check label=\"Ready within 8 min\" state={build+2 <= 8 ? \"passed\" : \"failed\"}/>\n</Status>",
+  "view": {
+    "bindings": [
+      ["runners",[{"cpus":2,"name":"Standard","time":9},{"cpus":8,"name":"Parallel","time":5}]]
+    ],
+    "nodes": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "kind": "Metric",
+                        "props": {"label":"Build time","unit":"min","value":{"args":[{"ref":"#row"},"time"],"op":"get"}}
+                      },
+                      {
+                        "children": [
+                          {"kind":"Value","props":{"value":{"args":[{"ref":"#row"},"cpus"],"op":"get"}}},
+                          {"kind":"Value","props":{"value":" CPUs"}}
+                        ],
+                        "kind": "Badge",
+                        "props": {}
+                      }
+                    ],
+                    "kind": "Row",
+                    "props": {}
+                  },
+                  {
+                    "children": [
+                      {
+                        "kind": "Value",
+                        "props": {
+                          "value": {
+                            "args": [
+                              {"args":[{"ref":"build"},{"args":[{"ref":"#row"},"time"],"op":"get"}],"op":"==="},
+                              "Using ",
+                              "Use "
+                            ],
+                            "op": "?:"
+                          }
+                        }
+                      },
+                      {"kind":"Value","props":{"value":{"args":[{"ref":"#row"},"name"],"op":"get"}}}
+                    ],
+                    "kind": "Button",
+                    "props": {"next":{"args":[{"ref":"#row"},"time"],"op":"get"},"onClick":"build"}
+                  }
+                ],
+                "kind": "Card",
+                "props": {"title":{"args":[{"ref":"#row"},"name"],"op":"get"}}
+              }
+            ],
+            "kind": "Repeat",
+            "props": {"as":"#row","data":{"ref":"runners"}}
+          }
+        ],
+        "kind": "Cards",
+        "props": {"columns":2}
+      },
+      {
+        "kind": "Display",
+        "props": {
+          "axis": {
+            "kind": "number",
+            "label": "Time",
+            "max": 12,
+            "min": {
+              "args": [0,{"args":[{"ref":"build"},{"args":[{"ref":"build"},2],"op":"+"}],"op":"min"}],
+              "op": "min"
+            },
+            "unit": "min"
+          },
+          "lanes": [
+            {"label":"Build","spans":[{"end":{"ref":"build"},"start":0,"state":"running"}]},
+            {
+              "label": "Tests",
+              "spans": [{"end":{"args":[{"ref":"build"},2],"op":"+"},"start":{"ref":"build"},"state":"pending"}]
+            }
+          ],
+          "markers": [{"at":{"args":[{"ref":"build"},2],"op":"+"},"label":"Ready"}],
+          "title": "Release schedule",
+          "type": "timeline",
+          "version": 1
+        }
+      },
+      {
+        "kind": "Display",
+        "props": {
+          "checkOrder": ["failed","blocked","running","pending","cancelled","unknown","skipped","passed"],
+          "items": [
+            {
+              "label": "Ready within 8 min",
+              "state": {
+                "args": [{"args":[{"args":[{"ref":"build"},2],"op":"+"},8],"op":"<="},"passed","failed"],
+                "op": "?:"
+              }
+            }
+          ],
+          "title": "Release target",
+          "type": "status",
+          "version": 1
+        }
+      }
+    ],
+    "state": {"build":9},
+    "title": "",
+    "type": "ui",
+    "version": 1
+  }
+}
