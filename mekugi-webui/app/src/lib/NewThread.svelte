@@ -387,8 +387,7 @@
       void workspace;
       if (shell || busy || !connected) return;
       if (selectedBackend === "gemini-web") {
-        const openaiProfile = profiles?.find((p) => p.providerId === "openai");
-        return { profile: openaiProfile?.id || undefined };
+        return { provider: "gemini-web" };
       }
       if (selectedBackend !== "mekugi") {
         if (activeAcpAgent?.kind === "gemini" && activeGeminiAccountId)

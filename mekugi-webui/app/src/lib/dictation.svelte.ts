@@ -33,17 +33,30 @@ export class Dictation {
   #retry?: ReturnType<typeof setTimeout>;
   #timer?: ReturnType<typeof setTimeout>;
 
+  #lastOwner?: Machine;
+  #lastTargetKey?: string;
+
   constructor(
     private owner: () => Machine,
     private target: () => DictationTarget | undefined,
     private insert: (text: string, submit: boolean, caret?: number) => void,
   ) {
-    // Retire even when a new session uses the same provider.
+    // Compare structural target identity so reactive object re-creation or
+    // background account usage refreshes never cancel an active recording.
     $effect(() => {
-      owner();
-      target();
-      return () => this.cancel();
+      const nextOwner = owner();
+      const nextTarget = target();
+      const nextKey = dictationTargetKey(nextTarget);
+      if (
+        this.#lastOwner !== undefined &&
+        (this.#lastOwner !== nextOwner || this.#lastTargetKey !== nextKey)
+      ) {
+        this.cancel();
+      }
+      this.#lastOwner = nextOwner;
+      this.#lastTargetKey = nextKey;
     });
+    $effect(() => () => this.cancel());
   }
 
   get available() {
@@ -122,6 +135,7 @@ export class Dictation {
       this.#warm ||
       !target ||
       "agentId" in target ||
+      "provider" in target ||
       !window.isSecureContext ||
       !navigator.mediaDevices?.getUserMedia
     )
@@ -208,8 +222,17 @@ export class Dictation {
           if (this.phase !== "connecting") clearTimeout(this.#startup);
           this.#flush(socket);
         } else if (event.done) {
-          if (!this.#sentStop) return this.cancel(disconnected);
-          this.#final = event.text?.trim();
+          const final = event.text?.trim();
+          if (!this.#sentStop) {
+            if (!final) return this.cancel(disconnected);
+            this.#final = final;
+            clearTimeout(this.#timer);
+            this.#socket = undefined;
+            socket.close();
+            this.finish();
+            return;
+          }
+          this.#final = final;
           if (!this.#final) return this.cancel("No speech detected. Try again.");
           clearTimeout(this.#timer);
           this.#socket = undefined;
@@ -318,6 +341,16 @@ export class Dictation {
       if (this.#audio === audio) this.cancel(unavailable);
     }
   }
+}
+
+function dictationTargetKey(target: DictationTarget | undefined): string {
+  if (!target) return "";
+  if ("thread" in target) return `thread:${target.thread}`;
+  if ("provider" in target) return `provider:${target.provider}`;
+  if ("agentId" in target) {
+    return `agent:${target.agentId}:${target.sessionId ?? ""}`;
+  }
+  return `profile:${target.profile ?? ""}`;
 }
 
 export type VoiceControls = Pick<

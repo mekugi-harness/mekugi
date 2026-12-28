@@ -102,22 +102,22 @@ export function selectBestGeminiAccount(
 ): AcpGeminiAccountInfo | undefined {
   if (!accounts?.length) return undefined;
   let best: AcpGeminiAccountInfo | undefined;
-  let bestCombined = -1;
+  let bestAvailable = false;
   let bestFive = -1;
   let bestWeekly = -1;
   for (const acc of accounts) {
     if (!acc.connected) continue;
     const five = acc.usage?.fiveHour?.remainingPercent ?? 100;
     const weekly = acc.usage?.weekly?.remainingPercent ?? 100;
-    const combined = five + weekly;
+    const available = five > 0 && weekly > 0;
     if (
       !best ||
-      combined > bestCombined ||
-      (combined === bestCombined && five > bestFive) ||
-      (combined === bestCombined && five === bestFive && weekly > bestWeekly)
+      (available && !bestAvailable) ||
+      (available === bestAvailable && five > bestFive) ||
+      (available === bestAvailable && five === bestFive && weekly > bestWeekly)
     ) {
       best = acc;
-      bestCombined = combined;
+      bestAvailable = available;
       bestFive = five;
       bestWeekly = weekly;
     }
