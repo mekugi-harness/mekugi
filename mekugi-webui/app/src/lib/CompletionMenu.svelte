@@ -173,7 +173,7 @@
   });
   $effect(() => {
     const target = completionTarget;
-    if (target?.kind !== "@" || !target.query || !searchThread) {
+    if (target?.kind !== "@" || !searchThread) {
       fileChoices = undefined;
       return;
     }
@@ -441,11 +441,9 @@
       ? "Choose a workspace"
       : !searchThread
         ? "Type a path to attach"
-        : !completionTarget.query
-          ? "Type to search for files"
-          : !fileChoices
-            ? "Searching…"
-            : (fileChoices.error ?? "No matching files")}
+        : !fileChoices
+          ? "Searching…"
+          : (fileChoices.error ?? "No matching files")}
   </div>
 {:else if menuMatches.length}
   <div
