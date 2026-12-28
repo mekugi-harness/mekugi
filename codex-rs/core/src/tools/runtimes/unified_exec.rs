@@ -13,15 +13,12 @@ use crate::tools::sandboxing::ToolRuntime;
 use crate::unified_exec::ExecRequest;
 use crate::unified_exec::ExecServerEnvConfig;
 use crate::unified_exec::ProcessIdReservation;
-use crate::unified_exec::TerminalPermissions;
-use crate::unified_exec::TerminalSandboxSource;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcess;
 use crate::unified_exec::UnifiedExecProcessManager;
 use codex_features::Feature;
 use codex_protocol::models::AdditionalPermissionProfile;
-use codex_protocol::models::PermissionProfile;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_path_uri::PathUri;
 use std::collections::HashMap;
@@ -65,7 +62,6 @@ pub struct UnifiedExecRuntime<'a> {
 
 pub(crate) struct UnifiedExecAttempt {
     pub(crate) process: UnifiedExecProcess,
-    pub(crate) permissions: TerminalPermissions,
 }
 
 impl<'a> UnifiedExecRuntime<'a> {
@@ -113,7 +109,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
     async fn run(
         &mut self,
         req: &UnifiedExecRequest<'_>,
-        launch_permissions: &PermissionProfile,
         ctx: &UnifiedExecContext,
     ) -> Result<UnifiedExecAttempt, UnifiedExecError> {
         let prepared = req.prepared;
@@ -324,33 +319,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         } else {
             command
         };
-        let internal_permissions = skill_read_receipt.as_ref().and_then(
-            crate::unified_exec::skill_read_receipt::SkillReadReceipt::additional_permissions,
-        );
-        let executor_managed = self.uses_executor_managed_process_sandbox(req);
-        let permissions = TerminalPermissions::for_launch(
-            &prepared.turn_environment,
-            if executor_managed {
-                TerminalSandboxSource::Executor
-            } else {
-                TerminalSandboxSource::Native
-            },
-            SandboxPermissions::UseDefault,
-            prepared.permissions.additional_permissions.as_ref(),
-            internal_permissions.as_ref(),
-        );
-        let baseline_file_system = prepared
-            .turn_environment
-            .permission_profile()
-            .file_system_sandbox_policy();
-        let permissions = if baseline_file_system.has_denied_read_restrictions()
-            && launch_permissions.file_system_sandbox_policy() != baseline_file_system
-        {
-            permissions.with_filesystem_escalation()
-        } else {
-            permissions
-        };
-
         if command.is_empty() {
             return Err(UnifiedExecError::Rejected(
                 "missing command line for PTY".to_string(),
@@ -374,10 +342,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = skill_read_receipt;
         process._shell_snapshot = shell_snapshot;
-        Ok(UnifiedExecAttempt {
-            process,
-            permissions,
-        })
+        Ok(UnifiedExecAttempt { process })
     }
 }
 
@@ -393,6 +358,7 @@ mod tests {
     use codex_exec_server::Environment;
     use codex_exec_server::LOCAL_ENVIRONMENT_ID;
     use codex_protocol::config_types::WindowsSandboxLevel;
+    use codex_protocol::models::PermissionProfile;
     use codex_protocol::protocol::EnvironmentConfig;
     use codex_protocol::protocol::EnvironmentConfigState;
     use codex_protocol::protocol::TurnEnvironmentSelection;

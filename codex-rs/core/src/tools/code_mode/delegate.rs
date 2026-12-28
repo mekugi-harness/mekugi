@@ -203,7 +203,7 @@ impl CodeModeDispatchBroker {
                             let shell = invocation.tool_name.is_default_namespace()
                                 && matches!(
                                     invocation.tool_name.name.as_str(),
-                                    "exec_command" | "write_stdin" | "shell" | "shell_command"
+                                    "exec_command" | "shell" | "shell_command"
                                 );
                             if shell {
                                 let journal = host.session.services.code_mode_service.fs_journal(

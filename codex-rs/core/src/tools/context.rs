@@ -131,7 +131,6 @@ pub enum ToolCallSource {
 pub(crate) enum ToolEnvironments {
     #[default]
     All,
-    Terminal(crate::unified_exec::TerminalSession),
     Arguments(Vec<(&'static str, Arc<TurnEnvironment>)>),
     Mcp {
         server: Option<String>,
@@ -150,7 +149,6 @@ impl ToolEnvironments {
                 [(_, env)] => Some(&env.selection.environment_id),
                 _ => None,
             },
-            Self::Terminal(terminal) => Some(&terminal.environment_id),
             Self::Mcp { owner, .. } => owner.as_deref(),
             Self::All => None,
         }

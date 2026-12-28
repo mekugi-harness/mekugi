@@ -253,13 +253,6 @@ pub(super) fn with_updated_function_input(
                 )?;
             }
         }
-        ToolEnvironments::Terminal(terminal) => {
-            preserve_hook_selector(
-                &mut updated_input,
-                "session_id",
-                serde_json::json!(terminal.process_id),
-            )?;
-        }
         ToolEnvironments::All => {}
     }
     let arguments = serde_json::to_string(&updated_input).map_err(|err| {

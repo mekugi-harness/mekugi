@@ -12,7 +12,6 @@ use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErr;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
@@ -292,12 +291,7 @@ pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> {
 
     fn uses_executor_managed_process_sandbox(&self, req: &Req) -> bool;
 
-    async fn run(
-        &mut self,
-        req: &Req,
-        permissions: &PermissionProfile,
-        ctx: &UnifiedExecContext,
-    ) -> Result<Out, UnifiedExecError>;
+    async fn run(&mut self, req: &Req, ctx: &UnifiedExecContext) -> Result<Out, UnifiedExecError>;
 }
 
 pub(crate) fn executor_windows_sandbox_level(

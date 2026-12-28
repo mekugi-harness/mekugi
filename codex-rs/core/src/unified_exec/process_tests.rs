@@ -203,30 +203,6 @@ async fn graceful_cleanup_defers_the_exit_seen_by_shell_evidence() -> anyhow::Re
 }
 
 #[tokio::test(start_paused = true)]
-async fn graceful_cleanup_waits_for_late_executor_output_and_status() {
-    let process = Arc::new(remote_with_retained_output(WriteStatus::StdinClosed).await);
-    // A closed writer reports exit before the retained transcript has replayed.
-    process.output_handles().collection_finished.cancel();
-    assert!(process.write(b"hello").await.is_err());
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(process.exit_code(), None);
-    let mut stop = Box::pin(Arc::clone(&process).terminate_gracefully());
-    assert!(futures::poll!(&mut stop).is_pending());
-    stop.await;
-    assert_eq!(process.exit_code(), Some(7));
-    assert_eq!(
-        process
-            .output_handles()
-            .output_buffer
-            .lock()
-            .await
-            .transcript
-            .to_bytes(),
-        b"cleanup output"
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn graceful_cleanup_bounds_a_silent_executor() {
     let process = Arc::new(remote_process(WriteStatus::Accepted, None).await);
     tokio::time::timeout(
@@ -240,40 +216,10 @@ async fn graceful_cleanup_bounds_a_silent_executor() {
 }
 
 #[tokio::test]
-async fn remote_write_unknown_process_marks_process_exited() {
-    let process = remote_process(WriteStatus::UnknownProcess, /*terminate_error*/ None).await;
-
-    let err = process
-        .write(b"hello")
-        .await
-        .expect_err("expected write failure");
-
-    assert!(matches!(err, UnifiedExecError::WriteToStdin));
-    assert!(process.has_exited());
-}
-
-#[tokio::test]
-async fn remote_write_closed_stdin_marks_process_exited() {
-    let process = remote_process(WriteStatus::StdinClosed, /*terminate_error*/ None).await;
-
-    let err = process
-        .write(b"hello")
-        .await
-        .expect_err("expected write failure");
-
-    assert!(matches!(err, UnifiedExecError::WriteToStdin));
-    assert!(process.has_exited());
-}
-
-#[tokio::test]
 async fn fail_and_terminate_preserves_failure_message() {
     let process = remote_process(WriteStatus::StdinClosed, /*terminate_error*/ None).await;
 
     process.fail_and_terminate("network denied".to_string());
-    assert!(matches!(
-        process.write(b"hello").await,
-        Err(UnifiedExecError::WriteToStdin)
-    ));
     process
         .terminate_confirmed()
         .await
@@ -288,79 +234,6 @@ async fn fail_and_terminate_preserves_failure_message() {
         ),
         (true, None, Some("network denied".to_string()))
     );
-}
-
-async fn remote_with_retained_output(write_status: WriteStatus) -> UnifiedExecProcess {
-    let (wake_tx, _wake_rx) = watch::channel(0);
-    UnifiedExecProcess::from_exec_server_started(
-        StartedExecProcess {
-            process: Arc::new(MockExecProcess {
-                process_id: "test-process".to_string().into(),
-                write_response: WriteResponse {
-                    status: write_status,
-                },
-                read_responses: Mutex::new(VecDeque::from([ReadResponse {
-                    chunks: vec![codex_exec_server::ProcessOutputChunk {
-                        seq: 1,
-                        stream: ExecOutputStream::Stdout,
-                        chunk: b"cleanup output".to_vec().into(),
-                    }],
-                    next_seq: 2,
-                    exited: true,
-                    exit_code: Some(7),
-                    closed: true,
-                    failure: None,
-                    sandbox_denied: true,
-                }])),
-                terminate_error: None,
-                wake_tx,
-                cleanup: None,
-            }),
-            sandbox_type: None,
-        },
-        OutputDrainPolicy::WaitForOutputClosure,
-        Default::default(),
-    )
-    .await
-    .expect("remote process should start")
-}
-
-#[test_case::test_case(WriteStatus::UnknownProcess; "unknown_process")]
-#[test_case::test_case(WriteStatus::StdinClosed; "closed_stdin")]
-#[tokio::test(start_paused = true)]
-async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: WriteStatus) {
-    let process = remote_with_retained_output(write_status).await;
-    // A rejected write first reports exit without a status. The final read then
-    // recovers the executor's actual exit code and sandbox-denial classification.
-    process.output_handles().collection_finished.cancel();
-    assert!(matches!(
-        process.write(b"hello").await,
-        Err(UnifiedExecError::WriteToStdin)
-    ));
-    process.output_handles().output_closed.cancelled().await;
-
-    assert!(matches!(
-        process.write(b"hello").await,
-        Err(UnifiedExecError::WriteToStdin)
-    ));
-    process.fail_and_terminate("network denied".to_string());
-    process
-        .terminate_confirmed()
-        .await
-        .expect("terminate should succeed");
-
-    assert_eq!(
-        (
-            process.has_exited(),
-            process.exit_code(),
-            process.failure_message()
-        ),
-        (true, Some(7), Some("network denied".to_string()))
-    );
-    assert!(matches!(
-        process.check_for_sandbox_denial().await,
-        Err(UnifiedExecError::SandboxDenied { .. })
-    ));
 }
 
 #[tokio::test]

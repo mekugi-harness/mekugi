@@ -4,13 +4,11 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use codex_protocol::models::AdditionalPermissionProfile;
-use codex_protocol::models::FileSystemPermissions;
 use codex_skills_extension::SkillsThreadState;
-use codex_utils_absolute_path::AbsolutePathBuf;
 
 pub(crate) struct SkillReadReceipt {
     file: tempfile::NamedTempFile,
+    #[expect(dead_code, reason = "kept alive to preserve temp dir until drop")]
     dir: tempfile::TempDir,
     skills: Arc<SkillsThreadState>,
 }
@@ -30,17 +28,6 @@ impl SkillReadReceipt {
 
     pub(crate) fn path(&self) -> &Path {
         self.file.path()
-    }
-
-    pub(crate) fn additional_permissions(&self) -> Option<AdditionalPermissionProfile> {
-        let path = AbsolutePathBuf::from_absolute_path(self.dir.path()).ok()?;
-        Some(AdditionalPermissionProfile {
-            file_system: Some(FileSystemPermissions::from_read_write_roots(
-                Some(vec![path.clone()]),
-                Some(vec![path]),
-            )),
-            ..Default::default()
-        })
     }
 
     pub(crate) fn record(&self) {
