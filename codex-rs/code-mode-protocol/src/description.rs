@@ -28,7 +28,9 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - Filter/slice large results in JS before printing (print each shell result once with exit code or session ID to fit the cell budget). Keep short commands inline; write and run substantial reusable scripts in `SESSION_TMP` in one call.
 - Optional first-line pragma: `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}` (defaults: {{ default_exec_yield_time_ms }} ms cell wait, 10000 output tokens; shell waits pause the cell timer).
 - Large shell commands return a tail, `total_lines`, and `log_path` for `rg`/`mcat`. Keep stdout/stderr attached.
-- Cite a run via `ret.event_call_id` as `[output](mekugi:run/<id>)` (optional `#L12` or `#L12-L18` when full-output line numbers are known).
+- Prefer linking command output over reproducing it. Use
+  `[label](mekugi:run/<event_call_id>#L12-L18)` for relevant lines, or omit the
+  range for the full output.
 
 - Global helpers:
 - `exit()`: End the script immediately.

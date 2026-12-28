@@ -238,6 +238,9 @@ git diff rust-v0.173.0 HEAD
   questions; apply outstanding answers before asking dependent questions) to
   both bundled and catalog-supplied descriptions.
 
+- The Code Mode `exec` description tells models to prefer linking command
+  output over reproducing it. Run links and line ranges are unchanged.
+
 - Other tool and code-mode output uses stock upstream middle
   truncation and spills the omitted portion to
   `$SESSION_TMP/truncated_output/{id}` (created on demand), adding only a short
