@@ -355,13 +355,17 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 	if verb == "/permission" {
 		verb = "/permissions"
 	}
+	if verb == "/approvals" {
+		verb = "/approval"
+	}
 	c.mu.Lock()
 	if len(c.hookReviews) != 0 && (verb == "/oneoff" || verb == "/btw" || verb == "/compact") {
 		c.mu.Unlock()
 		return errHookReviewPending
 	}
 	mainID, sideID := c.mainThread, c.sideThread
-	if (verb != "/permissions" || rest != "") && c.isPermissionMenuLocked() {
+	if ((verb != "/permissions" || rest != "") && c.isPermissionMenuLocked()) ||
+		((verb != "/approval" || rest != "") && c.isApprovalMenuLocked()) {
 		c.clearMenuLocked()
 		c.publishLocked()
 	}
@@ -478,6 +482,8 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 		return c.applyServiceTier(ctx, mainID, rest)
 	case "/permissions":
 		return c.handlePermissions(ctx, mainID, rest)
+	case "/approval":
+		return c.handleApprovalMode(ctx, mainID, rest)
 	case "/presets":
 		return c.openPresetMenu(ctx, "")
 	case "/oneoff":

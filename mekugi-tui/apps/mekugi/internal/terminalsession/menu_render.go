@@ -109,7 +109,7 @@ func menuRows(p *sessionpresentation.MenuView) []terminalui.ChoiceRow {
 		row := choiceRow(choice, choice.Label())
 		// Profile descriptions come from the catalog, without selection state.
 		// Wide lists display Description instead of Status.
-		if p.Setting == "/permissions" && row.Status != "" {
+		if (p.Setting == "/permissions" || p.Setting == "/approval") && row.Status != "" {
 			row.Description = strings.TrimSuffix(row.Status+" · "+row.Description, " · ")
 		}
 		rows[i] = row

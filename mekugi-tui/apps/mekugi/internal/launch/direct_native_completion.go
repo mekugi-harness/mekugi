@@ -36,6 +36,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/reasoning", Description: "Choose the reasoning effort"},
 	{Name: "/persistent", Description: "Enable persistent mode"},
 	{Name: "/permission", Description: "Set Main's permissions and remote write guard"},
+	{Name: "/approval", Description: "Set Main's approval mode"},
 	{Name: "/presets", Description: "Recall or edit a numbered prompt preset"},
 	{Name: "/live", Description: "Show or hide Live edits for this session"},
 	{Name: "/tier", Description: "Choose the service tier"},
@@ -748,6 +749,9 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 	}
 	if c.isPermissionMenuLocked() {
 		return c.handlePermissionMenuLocked(ctx, action)
+	}
+	if c.isApprovalMenuLocked() {
+		return c.handleApprovalMenuLocked(ctx, action)
 	}
 	if c.menu.Kind == sessionpresentation.MenuSkills || c.menu.Kind == sessionpresentation.MenuManageSkills {
 		return c.handleSkillsMenuLocked(ctx, action, editor)

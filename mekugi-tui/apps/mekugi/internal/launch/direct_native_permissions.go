@@ -159,6 +159,87 @@ func (c *directNativeConnection) markCurrentPermissionsLocked(choices []completi
 	}
 }
 
+var directApprovalChoices = []completion.Choice{
+	{Name: "untrusted", Display: "Untrusted", Description: "Ask before untrusted commands and tools"},
+	{Name: "on-request", Display: "On request", Description: "Ask when a command or tool needs approval"},
+	{Name: "never", Display: "Never", Description: "Auto-approve without asking", Danger: true},
+}
+
+func (c *directNativeConnection) handleApprovalMode(ctx context.Context, mainID, args string) error {
+	if mainID == "" {
+		return errors.New("no active thread")
+	}
+	if args != "" {
+		var change directPermissionChange
+		for _, field := range strings.Fields(args) {
+			name, value, hasValue := strings.Cut(field, "=")
+			switch {
+			case !strings.HasPrefix(name, "--") && !hasValue && change.policy == "":
+				change.policy = name
+			case name == "--reviewer" && value != "" && change.reviewer == "":
+				change.reviewer = value
+			default:
+				return fmt.Errorf("invalid /approval argument %q", field)
+			}
+		}
+		return c.applyPermissions(ctx, mainID, change)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if mainID != c.mainThread {
+		return sessionpresentation.ErrStaleIntent
+	}
+	choices := slices.Clone(directApprovalChoices)
+	c.markCurrentApprovalLocked(choices)
+	c.openSettingsMenuLocked(mainID, "/approval", choices)
+	return nil
+}
+
+func (c *directNativeConnection) markCurrentApprovalLocked(choices []completion.Choice) {
+	for i, choice := range choices {
+		choices[i].Current = choice.Name == c.approvalPolicy
+	}
+}
+
+func (c *directNativeConnection) isApprovalMenuLocked() bool {
+	return c.menu != nil && c.menu.Kind == sessionpresentation.MenuSettings && c.menu.Setting == "/approval"
+}
+
+// handleApprovalMenuLocked retains the chooser if Codex rejects a selection.
+// handleMenu hands off the lock on entry.
+func (c *directNativeConnection) handleApprovalMenuLocked(ctx context.Context, action sessionpresentation.MenuAction) error {
+	menu, thread := c.menu, c.mainThread
+	switch action.Kind {
+	case sessionpresentation.MenuDismiss:
+		c.clearMenuLocked()
+		c.publishLocked()
+		c.mu.Unlock()
+		return nil
+	case sessionpresentation.MenuAccept:
+		for _, choice := range menu.Choices {
+			if choice.Identity() != action.Choice || choice.Unavailable {
+				continue
+			}
+			c.mu.Unlock()
+			if err := c.applyPermissions(ctx, thread, directPermissionChange{policy: choice.Name}); err != nil {
+				return err
+			}
+			c.mu.Lock()
+			if c.menu == menu {
+				c.clearMenuLocked()
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+			return nil
+		}
+		c.mu.Unlock()
+		return errors.New("that approval mode is unavailable")
+	default:
+		c.mu.Unlock()
+		return sessionpresentation.ErrStaleIntent
+	}
+}
+
 func (c *directNativeConnection) isPermissionMenuLocked() bool {
 	return c.menu != nil && c.menu.Kind == sessionpresentation.MenuSettings && c.menu.Setting == "/permissions"
 }
@@ -233,6 +314,8 @@ func (c *directNativeConnection) applyPermissions(ctx context.Context, mainID st
 				state = "on"
 			}
 			c.setFeedbackLocked("Remote write guard: "+state, false)
+		} else if change.profile == "" && (change.policy != "" || change.reviewer != "") {
+			c.setFeedbackLocked("Main's approval mode applies from the next turn", false)
 		} else {
 			c.setFeedbackLocked("Main's permissions apply from the next turn", false)
 		}

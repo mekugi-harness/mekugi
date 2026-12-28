@@ -246,6 +246,57 @@ func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 	}
 }
 
+func TestDirectNativeApprovalCommandAndMenu(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "approval.sock")
+	server := startMockNativeAppServer(t, socket)
+	server.overrides["thread/start"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/stored"},"cwd":"/effective","approvalPolicy":"on-request"}`)
+	}
+	ctx := t.Context()
+	conn, err := openDirectNativeConnection(ctx, socket, "/launch", nil, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	send := func(op sessionapi.NativeOperation) error {
+		_, err := conn.Send(ctx, sessionapi.NativeTarget{}, op)
+		return err
+	}
+	do := func(op sessionapi.NativeOperation) {
+		t.Helper()
+		if err := send(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(sessionapi.NativeOperation{Command: new("/approval")})
+	menu := awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool {
+		return event.Frame.View.Menu != nil && event.Frame.View.Menu.Setting == "/approval"
+	}).Frame.View.Menu
+	if len(menu.Choices) != 3 || menu.Choices[0].Name != "untrusted" ||
+		menu.Choices[1].Name != "on-request" || !menu.Choices[1].Current ||
+		menu.Choices[2].Name != "never" || !menu.Choices[2].Danger {
+		t.Fatalf("approval choices: %+v", menu.Choices)
+	}
+	do(sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{
+		Menu:   menu.ID,
+		Kind:   sessionpresentation.MenuAccept,
+		Choice: completion.ChoiceID{Name: "never"},
+	}})
+	do(sessionapi.NativeOperation{Command: new("/approvals untrusted --reviewer=user")})
+	if err := send(sessionapi.NativeOperation{Command: new("/approval --unknown=1")}); err == nil {
+		t.Fatal("invalid /approval flag accepted")
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	updates := server.params["thread/settings/update"]
+	if len(updates) != 2 ||
+		!strings.Contains(string(updates[0]), `"approvalPolicy":"never"`) ||
+		!strings.Contains(string(updates[1]), `"approvalPolicy":"untrusted"`) ||
+		!strings.Contains(string(updates[1]), `"approvalsReviewer":"user"`) {
+		t.Fatalf("unexpected approval updates: %s", updates)
+	}
+}
+
 func TestDirectNativeSessionFeaturesScopeToTheDisplayedThread(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "native.sock")
 	server := startMockNativeAppServer(t, socket)

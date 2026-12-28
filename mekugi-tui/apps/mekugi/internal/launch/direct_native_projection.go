@@ -583,6 +583,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			if c.isPermissionMenuLocked() {
 				c.markCurrentPermissionsLocked(c.menu.Choices)
 			}
+			if c.isApprovalMenuLocked() {
+				c.markCurrentApprovalLocked(c.menu.Choices)
+			}
 			if c.panel != nil && c.panelKind == "status" {
 				c.updateOpenStatusPanelLocked(c.panel.ID)
 			} else {
