@@ -45,7 +45,7 @@ func VerbColor(theme diffrender.Theme, verb string) string {
 			return theme.Danger()
 		}
 		return theme.Success()
-	case "Read", "Inspect", "View", "Open", "List", "Check", "Diff", "Status", "Diff/Status":
+	case "Read", "Inspect", "View", "Open", "List", "Check", "Diff", "Status", "Diff/Status", "Project":
 		return theme.Info()
 	case "Commit", "Committed", "Stage":
 		return theme.Hash()

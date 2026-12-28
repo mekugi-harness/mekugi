@@ -15,6 +15,7 @@ const families: Record<string, Family> = {
   mcp: "run",
   read: "read",
   view: "read",
+  project: "read",
   search: "read",
   list: "read",
   status: "read",

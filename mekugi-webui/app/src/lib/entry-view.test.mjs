@@ -879,6 +879,17 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
     "t1",
   );
   assert.equal(isView(img), true);
+
+  const switched = itemToEntry(
+    { id: "sw1", type: "projectSwitch", from: "/src/api", to: "/src/web" },
+    5,
+    1,
+    "t1",
+  );
+  assert.equal(switched?.kind, "tool");
+  assert.deepEqual(switched?.values, [
+    { kind: "op", verb: "Project", label: "`/src/api` → `/src/web`" },
+  ]);
   const receipt = {
     type: "functionCallOutput",
     id: "code-mode-image:call-1:0",

@@ -97,6 +97,8 @@ git diff rust-v0.173.0 HEAD
   experimental `thread/settings/updated` notification, even without a
   transcript subscription. Its nullable `instructionSources` contains
   the loaded paths on workspace changes, or an empty list to clear them.
+  Completed switches also emit and retain a `projectSwitch` (`from`, `to`)
+  transcript item.
 - The managed daemon adds deferred `schedule_wakeup` to persistent root
   threads. SQLite stores one-shot deadlines independently of shell sessions.
   Overdue alarms resume the original thread and request an idle-only turn

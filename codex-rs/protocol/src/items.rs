@@ -73,6 +73,7 @@ pub enum TurnItem {
     /// schema is owned by the web-search extension.
     WebSearch(WebSearchItem),
     ImageView(ImageViewItem),
+    ProjectSwitch(ProjectSwitchItem),
     /// Item whose schema and lifecycle details are owned by an extension.
     ///
     /// Standalone image generation, sleep, and web search use this path.
@@ -512,6 +513,15 @@ pub struct ImageViewItem {
     /// This core protocol type is not exposed directly in the app-server API.
     /// App-server converts the path to `LegacyAppPathString` at its boundary.
     pub path: PathUri,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+pub struct ProjectSwitchItem {
+    pub id: String,
+    /// Working directory before switching.
+    pub from: PathUri,
+    /// Working directory after switching.
+    pub to: PathUri,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
@@ -975,6 +985,7 @@ impl TurnItem {
             TurnItem::SubAgentActivity(item) => item.id.clone(),
             TurnItem::WebSearch(item) => item.id.clone(),
             TurnItem::ImageView(item) => item.id.clone(),
+            TurnItem::ProjectSwitch(item) => item.id.clone(),
             TurnItem::Extension(item) => item.id().to_string(),
             TurnItem::ImageGeneration(item) => item.id.clone(),
             TurnItem::EnteredReviewMode(item) => item.id.clone(),

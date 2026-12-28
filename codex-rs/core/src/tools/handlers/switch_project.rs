@@ -59,7 +59,7 @@ impl ToolExecutor<ToolInvocation> for SwitchProject {
             let args: Args = parse_arguments(arguments)?;
             let cwd = invocation
                 .session
-                .switch_project(&invocation.step_context, args.cwd)
+                .switch_project(&invocation.step_context, invocation.call_id, args.cwd)
                 .await
                 .map_err(FunctionCallError::RespondToModel)?;
             Ok(boxed_tool_output(FunctionToolOutput::from_text(

@@ -762,6 +762,22 @@ export function itemToEntry(
         images: [item.path],
         values: [{ kind: "read", verb: "View", path: item.path }],
       };
+    case "projectSwitch": {
+      const label =
+        item.from && item.to
+          ? `\`${item.from}\` → \`${item.to}\``
+          : item.to
+            ? `\`${item.to}\``
+            : item.from
+              ? `\`${item.from}\``
+              : undefined;
+      return {
+        ...base,
+        kind: "tool",
+        running: live || undefined,
+        values: [{ kind: "op", verb: "Project", label }],
+      };
+    }
     case "imageGeneration": {
       const source = item.savedPath || ("result" in item && item.result ? item.id : undefined);
       const running = item.status === "in_progress" || item.status === "generating";
@@ -3387,6 +3403,7 @@ export class Stream {
                 "webSearch",
                 "fileChange",
                 "imageView",
+                "projectSwitch",
                 "imageGeneration",
                 "mcpToolCall",
                 "collabAgentToolCall",

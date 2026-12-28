@@ -892,6 +892,24 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
         .await?;
     assert_eq!(resumed.cwd.as_path(), new.path());
     assert_eq!(resumed.instruction_sources, sources);
+    let switches: Vec<_> = resumed
+        .thread
+        .turns
+        .iter()
+        .flat_map(|turn| turn.items.iter())
+        .filter_map(|item| match &item.payload {
+            codex_app_server_protocol::ThreadItemPayload::ProjectSwitch { id, from, to } => {
+                Some((id.as_str(), from.as_path(), to.as_path()))
+            }
+            _ => None,
+        })
+        .collect();
+    let old_canonical = std::fs::canonicalize(old.path())?;
+    let new_canonical = std::fs::canonicalize(new.path())?;
+    assert_eq!(
+        switches,
+        vec![("move", old_canonical.as_path(), new_canonical.as_path())]
+    );
     start_text_turn(&mut mcp, thread.id).await?;
     timeout(
         DEFAULT_TIMEOUT,

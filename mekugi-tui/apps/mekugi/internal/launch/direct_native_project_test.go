@@ -69,3 +69,26 @@ func TestDirectNativeOneoffProjectSwitch(t *testing.T) {
 		t.Fatalf("One-off metrics must follow its own project without moving Main:\n%s", screen)
 	}
 }
+
+func TestDirectNativeProjectSwitchTranscript(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{"id":"sw-1","type":"projectSwitch","from":"/tmp/old","to":"/tmp/new"}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{"id":"sw-1","type":"projectSwitch","from":"/tmp/old","to":"/tmp/new"}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.Main == nil {
+			return false
+		}
+		for _, entry := range ev.Frame.Main.Entries {
+			for _, val := range entry.Values {
+				if val.Verb == "Project" && strings.Contains(val.Label, "/tmp/old") && strings.Contains(val.Label, "/tmp/new") {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	screen := renderDirectNativeText(t, f, ev, time.Unix(1700000100, 0), 110, 24)
+	if !strings.Contains(screen, "Project") || !strings.Contains(screen, "/tmp/old") || !strings.Contains(screen, "/tmp/new") {
+		t.Fatalf("transcript did not render project switch:\n%s", screen)
+	}
+}

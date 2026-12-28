@@ -645,6 +645,13 @@ pub enum ThreadItemPayload {
         id: String,
         path: LegacyAppPathString,
     },
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    ProjectSwitch {
+        id: String,
+        from: LegacyAppPathString,
+        to: LegacyAppPathString,
+    },
     AgentSideQuestion(AgentSideQuestionItem),
     Sleep(SleepItem),
     ImageGeneration(ImageGenerationItem),
@@ -728,6 +735,7 @@ impl ThreadItemPayload {
             | Self::SubAgentActivity { id, .. }
             | Self::AgentMail { id, .. }
             | Self::ImageView { id, .. }
+            | Self::ProjectSwitch { id, .. }
             | Self::EnteredReviewMode { id, .. }
             | Self::ExitedReviewMode { id, .. }
             | Self::ContextResetOutcome { id, .. }
@@ -1276,6 +1284,11 @@ impl From<CoreTurnItem> for ThreadItemPayload {
             CoreTurnItem::ImageView(image) => Self::ImageView {
                 id: image.id,
                 path: image.path.into(),
+            },
+            CoreTurnItem::ProjectSwitch(switch) => Self::ProjectSwitch {
+                id: switch.id,
+                from: switch.from.into(),
+                to: switch.to.into(),
             },
             CoreTurnItem::Extension(extension) => match extension {
                 ExtensionItem::ImageGeneration(item) => Self::ImageGeneration(item),

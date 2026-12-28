@@ -1808,6 +1808,28 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.entry.Images = []string{path}
 		}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
+	case "projectSwitch":
+		from := decodeJSONString(fields["from"])
+		to := decodeJSONString(fields["to"])
+		label := ""
+		switch {
+		case from != "" && to != "":
+			label = "`" + from + "` → `" + to + "`"
+		case to != "":
+			label = "`" + to + "`"
+		case from != "":
+			label = "`" + from + "`"
+		}
+		rec.entry.Values = []activity.Value{{
+			Running: !complete,
+			Exited:  complete,
+			Content: activityfeed.Content{
+				Kind:  "op",
+				Verb:  "Project",
+				Label: label,
+			},
+		}}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
 
 	case "fileChange":
 		var changeList []nativeFileChange

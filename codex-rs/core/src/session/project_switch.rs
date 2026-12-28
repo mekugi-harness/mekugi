@@ -6,6 +6,8 @@ use super::thread_settings;
 use crate::environment_selection::validate_environment_ids_and_cwds;
 use crate::unified_exec::shell_evidence::ShellEvidenceRoots;
 use codex_change_history::ChangeHistoryStore;
+use codex_protocol::items::ProjectSwitchItem;
+use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -29,6 +31,7 @@ impl Session {
     pub(crate) async fn switch_project(
         &self,
         step: &StepContext,
+        call_id: String,
         path: String,
     ) -> Result<AbsolutePathBuf, String> {
         let current = step
@@ -87,6 +90,8 @@ impl Session {
             [(next.environment_id.as_str(), &next.cwd)],
         )
         .map_err(|err| err.to_string())?;
+        let from = selected.cwd.clone();
+        let to = next.cwd.clone();
         let selections = vec![next];
         let roots = ShellEvidenceRoots::discover(selections.clone(), self.session_id()).await;
         let update = SessionSettingsUpdate {
@@ -143,6 +148,15 @@ impl Session {
         }
         thread_settings::emit_applied(self, step.turn.sub_id.clone(), snapshot).await;
         self.emit_instruction_warnings(warnings).await;
+        if from != to {
+            let item = TurnItem::ProjectSwitch(ProjectSwitchItem {
+                id: call_id,
+                from,
+                to,
+            });
+            self.emit_turn_item_started(&step.turn, &item).await;
+            self.emit_turn_item_completed(&step.turn, item).await;
+        }
         self.flush_rollout()
             .await
             .map_err(|err| format!("Project changed but failed to flush settings: {err}"))?;

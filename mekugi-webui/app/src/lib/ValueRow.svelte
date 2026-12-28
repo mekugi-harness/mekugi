@@ -6,6 +6,7 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FilePenLineIcon from "@lucide/svelte/icons/file-pen-line";
   import FileTextIcon from "@lucide/svelte/icons/file-text";
+  import FolderSyncIcon from "@lucide/svelte/icons/folder-sync";
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -382,6 +383,8 @@
             <MoonStar />
           {:else if verbLower === "resume"}
             <Sunrise />
+          {:else if verbLower === "project"}
+            <FolderSyncIcon />
           {:else if verbLower === "search"}
             <SearchIcon />
           {:else if verbLower === "delete" || verbLower === "deleted"}
