@@ -3558,6 +3558,34 @@
           "type": "object"
         },
         {
+          "properties": {
+            "from": {
+              "$ref": "#/definitions/LegacyAppPathString"
+            },
+            "id": {
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/definitions/LegacyAppPathString"
+            },
+            "type": {
+              "enum": [
+                "projectSwitch"
+              ],
+              "title": "ProjectSwitchThreadItemType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "id",
+            "to",
+            "type"
+          ],
+          "title": "ProjectSwitchThreadItem",
+          "type": "object"
+        },
+        {
           "description": "Completed tool-free exchange observed by the caller, never recipient input.",
           "properties": {
             "answer": {
