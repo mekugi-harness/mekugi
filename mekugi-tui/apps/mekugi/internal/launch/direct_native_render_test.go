@@ -484,6 +484,12 @@ awaitProcess:
 	if err := closeBTW(followUp.ID); err != nil {
 		t.Fatal(err)
 	}
+	srv.mu.Lock()
+	deleted := srv.params["thread/delete"]
+	srv.mu.Unlock()
+	if len(deleted) != 1 || !strings.Contains(string(deleted[0]), `"threadId":"thr-side"`) {
+		t.Fatalf("expected only the current BTW fork to be deleted: %s", deleted)
+	}
 	ev = drain()
 	if ev.Frame.View.BTW != nil || ev.Frame.View.Main.ID != "thr-main" {
 		t.Fatalf("closing the side answer changed Main: %+v", ev.Frame.View.BTW)

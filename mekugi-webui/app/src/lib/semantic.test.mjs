@@ -2282,6 +2282,10 @@ test("the side-answer dock receives only its own retry notice", async () => {
   });
   assert.equal(answer.retryNotice, undefined);
   await answer.close();
+  assert.deepEqual(machine.requests.at(-1), {
+    method: "thread/delete",
+    params: { threadId: "side" },
+  });
 });
 
 test("live edits follow patch notifications independently of saved changes", async () => {

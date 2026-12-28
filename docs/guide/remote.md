@@ -278,8 +278,8 @@ thread on the selected execution machine.
 `/btw QUESTION` opens a separate answer dock. Repeat `/btw` for a follow-up.
 `/oneoff TASK` opens a work-capable fork with Main's current model and
 reasoning effort and a separate draft. Switch between **Main** and **One-off**
-without submitting either draft. Closing One-off stops only that fork;
-starting another asks before replacing it.
+without submitting either draft. Closing either deletes its temporary
+thread. Starting another One-off asks before deleting the previous fork.
 Both forks use Main's conversation as reference without continuing its work.
 
 The latest finished reply can offer optional next steps. For example,

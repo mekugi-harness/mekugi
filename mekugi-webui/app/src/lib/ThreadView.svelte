@@ -645,7 +645,7 @@
         isAcp
           ? hub.archiveAcpThread(owner.id, stateId)
           : targetSide
-            ? closeOneOff(owner, main, stateId)
+            ? closeOneOff(owner, main, stateId, "thread/archive")
             : hub.archiveThread(owner, stateId),
     });
   }
@@ -716,9 +716,9 @@
       }
       if (previous) {
         try {
-          await owner.request("thread/archive", { threadId: previous.thread });
+          await owner.request("thread/delete", { threadId: previous.thread });
         } catch (error) {
-          await owner.request("thread/archive", { threadId: created.thread.id }).catch(() => {});
+          await owner.request("thread/delete", { threadId: created.thread.id }).catch(() => {});
           throw error;
         }
       }
@@ -745,12 +745,17 @@
     }
   }
 
-  async function closeOneOff(owner: Machine, main: string, threadId: string) {
+  async function closeOneOff(
+    owner: Machine,
+    main: string,
+    threadId: string,
+    method: "thread/delete" | "thread/archive" = "thread/delete",
+  ) {
     if (oneOffs.get(main)?.thread !== threadId || sideChanging) return;
     sideChanging = true;
     sideError = undefined;
     try {
-      await owner.request("thread/archive", { threadId });
+      await owner.request(method, { threadId });
       const remaining = new Map(oneOffs);
       remaining.delete(main);
       if (selectedSide?.main === main) selectedSide = undefined;

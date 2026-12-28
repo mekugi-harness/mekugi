@@ -1426,8 +1426,8 @@ func TestDirectNativeOneoffReplacementAndClear(t *testing.T) {
 	} else if strings.Contains(string(forks[0]), `"model_reasoning_effort"`) {
 		t.Fatalf("One-off should inherit native settings, not the stale client cache: %s", forks[0])
 	}
-	if archived := mock.params["thread/archive"]; len(archived) != 1 || !strings.Contains(string(archived[0]), `"threadId":"thr-side"`) {
-		t.Fatalf("replacement did not archive the old One-off: %s", archived)
+	if deleted := mock.params["thread/delete"]; len(deleted) != 1 || !strings.Contains(string(deleted[0]), `"threadId":"thr-side"`) {
+		t.Fatalf("replacement did not delete the old One-off: %s", deleted)
 	}
 	if compacts := mock.params["thread/compact/start"]; len(compacts) != 2 ||
 		!strings.Contains(string(compacts[0]), `"mode":"continueInterrupted"`) ||

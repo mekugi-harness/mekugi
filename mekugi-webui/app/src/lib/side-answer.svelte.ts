@@ -76,7 +76,7 @@ export class SideAnswer {
     try {
       const threadId = this.#thread ?? (await this.#fork)?.thread.id;
       if (!threadId) return;
-      await this.#machine.request("thread/archive", { threadId });
+      await this.#machine.request("thread/delete", { threadId });
       this.#thread = undefined;
       this.#settle();
       this.exchanges = [];

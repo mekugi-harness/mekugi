@@ -34,9 +34,9 @@
     resolves managed skills.
 - **Questions, approvals, and side threads**: shares one family question channel (sync before async;
   optional answer images/selections, option notes and recommended defaults) and per-thread approval records while keeping secret editors
-  private to the terminal adapter. `/oneoff` opens one ephemeral work-capable fork (archived on
-  close, not restored on resume); `/btw` opens a separate read-only answer dock on Main with tools
-  disabled.
+  private to the terminal adapter. `/oneoff` opens one ephemeral work-capable fork.
+  `/btw` opens a separate read-only answer dock on Main with tools disabled.
+  Closing either deletes its thread. Replacing One-off deletes the old fork.
 
   Async answers commit independently by runtime question ID; unanswered siblings remain pending.
   Blocking responses include every question. Host replies use compact choices, written answers, or

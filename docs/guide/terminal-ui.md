@@ -131,9 +131,8 @@ and set `PULSE_SERVER` on Linux.
   workspace. Only one One-off is open; creating another offers Replace or Cancel.
   Up on its empty composer returns to Main without closing One-off.
   Esc interrupts active work without closing the conversation or clearing its draft.
-  While idle, Esc closes it. One-off and BTW retain native history in
-  internal threads hidden from normal session selection, archived when their
-  operations close. Closed slots are not restored on resume.
+  While idle, Esc closes it. Closing One-off or BTW deletes its temporary
+  thread instead of archiving it. Replacing One-off deletes the old fork.
 - `/btw QUESTION` opens an independent temporary answer dock on Main. It stays
   alive but hidden while viewing One-off. Return to Main for `/oneoff`, `/fork`
   and `/btw`; repeat `/btw` for a follow-up. Esc on Main closes only that dock.

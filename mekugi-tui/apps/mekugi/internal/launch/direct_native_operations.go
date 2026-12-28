@@ -749,7 +749,7 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	if sideID == "" {
 		return nil
 	}
-	if err := c.wire.Call(ctx, "thread/archive", map[string]any{"threadId": sideID}, nil); err != nil {
+	if err := c.wire.Call(ctx, "thread/delete", map[string]any{"threadId": sideID}, nil); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -791,7 +791,7 @@ func (c *directNativeConnection) startBTW(ctx context.Context, prompt composer.D
 		return errors.New("no active thread")
 	}
 	if btwID != "" && btwMain != mainID {
-		if err := c.archiveBTW(ctx, btwID); err != nil {
+		if err := c.deleteBTW(ctx, btwID); err != nil {
 			return err
 		}
 		btwID = ""
@@ -854,11 +854,11 @@ func (c *directNativeConnection) handleCloseBTW(ctx context.Context, intent sess
 	if !current {
 		return sessionpresentation.ErrStaleIntent
 	}
-	return c.archiveBTW(ctx, btwID)
+	return c.deleteBTW(ctx, btwID)
 }
 
-func (c *directNativeConnection) archiveBTW(ctx context.Context, btwID string) error {
-	if err := c.wire.Call(ctx, "thread/archive", map[string]any{"threadId": btwID}, nil); err != nil {
+func (c *directNativeConnection) deleteBTW(ctx context.Context, btwID string) error {
+	if err := c.wire.Call(ctx, "thread/delete", map[string]any{"threadId": btwID}, nil); err != nil {
 		return err
 	}
 	c.mu.Lock()
