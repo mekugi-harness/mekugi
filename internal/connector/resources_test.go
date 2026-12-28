@@ -73,6 +73,9 @@ func TestConnectorResourceAdmissionAndForwarding(t *testing.T) {
 			if tc.origin == "https://ui.test" && tc.status != 400 && response.Header().Get("Access-Control-Allow-Origin") != tc.origin {
 				t.Fatal("missing admitted origin")
 			}
+			if tc.method == http.MethodOptions && tc.status == http.StatusNoContent && response.Header().Get("Access-Control-Max-Age") != "7200" {
+				t.Fatalf("Access-Control-Max-Age = %q, want 7200", response.Header().Get("Access-Control-Max-Age"))
+			}
 		})
 	}
 }
