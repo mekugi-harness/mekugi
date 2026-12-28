@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc as std_mpsc;
 
 use codex_code_mode_protocol::CodeModeToolKind;
 use codex_code_mode_protocol::EnabledToolMetadata;
@@ -44,9 +43,8 @@ content({type: "text", text: "late"});
 image("data:image/png;base64,AAA");
 audio("data:audio/mpeg;base64,YXVkaW8=");
 generatedImage({image_url: "data:image/png;base64,AAA", output_hint: "late"});
-notify("late"); store("phase", "late");
-tools.echo("late"); fs.rm("late"); yield_control();
-clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
+store("phase", "late");
+tools.echo("late"); fs.rm("late");
 "#,
         ),
         (
@@ -60,10 +58,6 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
         (
             "content iterator",
             r#"content((function* () { yield markExit({type: "text", text: "late"}); })());"#,
-        ),
-        (
-            "notify conversion",
-            r#"notify({toJSON() { return markExit("late"); }});"#,
         ),
         (
             "store conversion",
@@ -89,14 +83,6 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
             "generated image hint",
             r#"generatedImage({image_url: "data:image/png;base64,AAA", get output_hint() {return markExit("late"); }});"#,
         ),
-        (
-            "timer delay",
-            r#"setTimeout(() => {}, {valueOf() {return markExit(60000); }});"#,
-        ),
-        (
-            "clear timer id",
-            r#"clearTimeout({valueOf() {return markExit(earlyTimer); }});"#,
-        ),
     ] {
         ensure_v8_initialized().expect("initialize V8");
         let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
@@ -104,13 +90,11 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
         let context = v8::Context::new(scope, Default::default());
         let scope = &mut v8::ContextScope::new(scope, context);
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let (runtime_command_tx, _runtime_command_rx) = std_mpsc::channel();
         let tool_name = ToolName::plain("echo");
         globals::install_globals(scope, &[]).expect("install globals");
         scope.set_slot(RuntimeState {
             event_tx: event_tx.into(),
             pending_tool_calls: HashMap::new(),
-            pending_timeouts: HashMap::new(),
             stored_values: HashMap::new(),
             stored_value_writes: HashMap::new(),
             enabled_tools: Arc::from([Arc::new(EnabledToolMetadata {
@@ -122,9 +106,6 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
                 kind: CodeModeToolKind::Function,
             })]),
             next_tool_call_id: 1,
-            next_timeout_id: 1,
-            tool_call_id: "cell".to_string(),
-            runtime_command_tx,
             exit_requested: false,
             deferred_errors: Vec::new(),
             omitted_deferred_errors: 0,
@@ -137,9 +118,8 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
             scope,
             &format!(
                 r#"
-text("before"); store("phase", "before"); notify("before");
+text("before"); store("phase", "before");
 tools.echo("before");
-const earlyTimer = setTimeout(() => text("early timer"), 60000);
 {source}
 "#
             ),
@@ -162,10 +142,6 @@ const earlyTimer = setTimeout(() => text("early timer"), 60000);
             "{label}: pre-exit output"
         );
         assert!(
-            matches!(event_rx.try_recv(), Ok(RuntimeEvent::Notify { text, .. }) if text == "before"),
-            "{label}: pre-exit notification"
-        );
-        assert!(
             matches!(event_rx.try_recv(), Ok(RuntimeEvent::ToolCall { id, input, .. })
             if id == "tool-1" && input == Some(json!("before"))),
             "{label}: pre-exit tool"
@@ -186,14 +162,9 @@ const earlyTimer = setTimeout(() => text("early timer"), 60000);
             "{label}: cell storage"
         );
         assert_eq!(state.next_tool_call_id, 2, "{label}: allocated tool ID");
-        assert_eq!(state.next_timeout_id, 2, "{label}: allocated timeout ID");
         assert!(
             state.pending_tool_calls.contains_key("tool-1"),
             "{label}: lost prior tool"
-        );
-        assert!(
-            state.pending_timeouts.contains_key(&1),
-            "{label}: lost prior timer"
         );
     }
 }

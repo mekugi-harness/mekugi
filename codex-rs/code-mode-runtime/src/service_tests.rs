@@ -156,141 +156,6 @@ async fn interrupt_yields_execute_and_wait_without_stopping_the_cell() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn initial_observer_stays_paused_during_unrelated_timer_callback() {
-    assert_observer_deadline_stays_paused(/*reobserve*/ false).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn subsequent_observer_stays_paused_during_unrelated_timer_callback() {
-    assert_observer_deadline_stays_paused(/*reobserve*/ true).await;
-}
-
-async fn assert_observer_deadline_stays_paused(reobserve: bool) {
-    let _time_guard = hold_virtual_time();
-    let delegate = Arc::new(ReleasableToolDelegate::default());
-    let service = Arc::new(InProcessCodeModeSession::new());
-    let preempt = CancellationToken::new();
-    let started = service
-        .execute(
-            ExecuteRequest {
-                enabled_tools: vec![ToolDefinition {
-                    pauses_cell_deadline: true,
-                    ..echo_tool()
-                }],
-                source: r#"
-const wait = tools.echo({});
-setTimeout(() => {
-    void notify("unrelated timer woke");
-    while (true) {}
-}, 1);
-await wait;
-"#
-                .to_string(),
-                yield_time_ms: Some(60_000),
-                ..execute_request("")
-            },
-            delegate.clone(),
-            Some(preempt.clone()),
-        )
-        .await
-        .unwrap();
-    let initial = tokio::spawn(started.initial_response());
-    wait_until_tool_started(&delegate).await.unwrap();
-    let mut observing = if reobserve {
-        preempt.cancel();
-        assert!(matches!(
-            initial.await.unwrap().unwrap(),
-            RuntimeResponse::Yielded { .. }
-        ));
-        let service = service.clone();
-        tokio::spawn(async move {
-            service
-                .wait(
-                    WaitRequest {
-                        cell_id: cell_id("1"),
-                        yield_time_ms: 60_000,
-                        max_output_tokens: None,
-                    },
-                    /*preempt*/ None,
-                )
-                .await
-                .unwrap()
-        })
-    } else {
-        tokio::spawn(async move { WaitOutcome::LiveCell(initial.await.unwrap().unwrap()) })
-    };
-
-    tokio::time::advance(Duration::from_millis(10)).await;
-    delegate.notified.notified().await;
-    tokio::select! {
-        biased;
-        response = &mut observing => panic!("observer returned before the native wait: {response:?}"),
-        _ = async {
-            tokio::time::advance(Duration::from_secs(121)).await;
-            tokio::task::yield_now().await;
-        } => {}
-    }
-    let _ = service.terminate(cell_id("1").into()).await.unwrap();
-    assert!(matches!(
-        observing.await.unwrap(),
-        WaitOutcome::LiveCell(RuntimeResponse::Terminated { .. })
-    ));
-}
-
-#[tokio::test(start_paused = true)]
-async fn shell_observation_yields_even_across_sequential_calls_and_a_busy_isolate() {
-    let guard = hold_virtual_time();
-    let delegate = Arc::new(ReleasableToolDelegate::default());
-    let service = InProcessCodeModeSession::new();
-    let enabled_tools = ["exec_command", "wait_command"].map(|name| ToolDefinition {
-        name: name.to_owned(),
-        tool_name: ToolName::plain(name).with_default_namespace(),
-        pauses_cell_deadline: true,
-        ..echo_tool()
-    });
-    let started = service
-        .execute(
-            ExecuteRequest {
-                enabled_tools: enabled_tools.into(),
-                yield_time_ms: Some(30_000),
-                ..execute_request(
-                    r#"
-                await tools.exec_command({});
-                const wait = tools.wait_command({});
-                void tools.wait_command({});
-                void notify("loop");
-                while (true) {}
-            "#,
-                )
-            },
-            delegate.clone(),
-            None,
-        )
-        .await
-        .unwrap();
-    let response = tokio::spawn(started.initial_response());
-    wait_until_tool_started(&delegate).await.unwrap();
-    tokio::time::advance(Duration::from_secs(240)).await;
-    delegate.release_tool();
-    delegate.notified.notified().await;
-    tokio::time::advance(Duration::from_secs(89)).await;
-    tokio::task::yield_now().await;
-    assert!(!response.is_finished());
-    tokio::time::advance(Duration::from_secs(1)).await;
-    drop(guard);
-    let yielded = tokio::time::timeout(Duration::from_secs(1), response).await;
-    let terminated = service.terminate(cell_id("1").into()).await.unwrap();
-    assert!(matches!(
-        yielded.unwrap().unwrap().unwrap(),
-        RuntimeResponse::Yielded { .. }
-    ));
-    assert!(matches!(
-        terminated,
-        WaitOutcome::LiveCell(RuntimeResponse::Terminated { .. })
-    ));
-}
-
-#[tokio::test(start_paused = true)]
 async fn execute_waits_for_nested_tool_during_yield_grace() {
     let _time_guard = hold_virtual_time();
     let delegate = Arc::new(ReleasableToolDelegate::default());
@@ -639,7 +504,6 @@ async fn wait_until_tool_started(delegate: &ReleasableToolDelegate) -> Result<()
 struct ReleasableToolDelegate {
     tool_release: Notify,
     tool_started: Notify,
-    notified: Notify,
     cell_closed: CancellationToken,
 }
 
@@ -671,7 +535,6 @@ impl CodeModeSessionDelegate for ReleasableToolDelegate {
         _text: String,
         _cancellation_token: CancellationToken,
     ) -> NotificationFuture<'a> {
-        self.notified.notify_one();
         Box::pin(async { Ok(()) })
     }
 
@@ -836,18 +699,6 @@ async fn exit_stops_the_whole_cell_and_preserves_only_prior_writes() {
         (
             "parallel promises",
             r#"await Promise.all([Promise.resolve().then(() => exit()), Promise.resolve().then(() => { store("phase", "sibling"); text("sibling"); })]);"#,
-        ),
-        (
-            "timer callback",
-            r#"setTimeout(() => { try { exit(); } catch { text("caught"); } finally { text("finally"); } }, 0); await new Promise(() => {});"#,
-        ),
-        (
-            "timer microtask",
-            r#"setTimeout(() => { Promise.resolve().then(() => exit()); }, 0); await new Promise(() => {});"#,
-        ),
-        (
-            "after awaited timer",
-            r#"await new Promise((resolve) => setTimeout(resolve, 0)); try { exit(); } catch { text("caught"); }"#,
         ),
         (
             "text toJSON",
@@ -1437,75 +1288,6 @@ await Promise.all([
 }
 
 #[tokio::test]
-async fn execute_to_pending_excludes_delayed_timeout_tool_calls_until_wait() {
-    let service = InProcessCodeModeSession::new();
-
-    let initial_response = service
-        .execute_to_pending(
-            ExecuteRequest {
-                enabled_tools: vec![echo_tool()],
-                source: r#"
-setTimeout(() => {
-  tools.echo({ value: "delayed" });
-}, 1000);
-await Promise.all([
-  tools.echo({ value: "second" }),
-  tools.echo({ value: "third" }),
-]);
-"#
-                .to_string(),
-                yield_time_ms: Some(60_000),
-                ..execute_request("")
-            },
-            Arc::new(NoopCodeModeSessionDelegate),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        initial_response,
-        ExecuteToPendingOutcome::Pending {
-            cell_id: cell_id("1"),
-            content_items: Vec::new(),
-            pending_tool_call_ids: vec!["tool-1".to_string(), "tool-2".to_string()],
-        }
-    );
-
-    tokio::time::sleep(Duration::from_secs(2)).await;
-
-    let resumed_response = tokio::time::timeout(
-        Duration::from_secs(1),
-        service.wait_to_pending(WaitToPendingRequest {
-            cell_id: cell_id("1"),
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-
-    assert_eq!(
-        resumed_response,
-        WaitToPendingOutcome::LiveCell(ExecuteToPendingOutcome::Pending {
-            cell_id: cell_id("1"),
-            content_items: Vec::new(),
-            pending_tool_call_ids: vec!["tool-3".to_string()],
-        })
-    );
-
-    let termination = service.terminate(cell_id("1").into()).await.unwrap();
-
-    assert_eq!(
-        termination,
-        WaitOutcome::LiveCell(RuntimeResponse::Terminated {
-            figure_usage: Default::default(),
-            code_mode_host_duration: None,
-            cell_id: cell_id("1"),
-            content_items: Vec::new(),
-        })
-    );
-}
-
-#[tokio::test]
 async fn wait_to_pending_returns_after_resumed_runtime_becomes_quiescent_again() {
     let delegate = Arc::new(ReleasableToolDelegate::default());
     let service = InProcessCodeModeSession::new();
@@ -1762,7 +1544,6 @@ async fn global_scope_contains_only_allowed_items() {
         "BigInt64Array",
         "BigUint64Array",
         "Boolean",
-        "clearTimeout",
         "DataView",
         "Date",
         "DisposableStack",
@@ -1826,10 +1607,8 @@ async fn global_scope_contains_only_allowed_items() {
         "isFinite",
         "isNaN",
         "load",
-        "notify",
         "parseFloat",
         "parseInt",
-        "setTimeout",
         "store",
         "stream_settled",
         "text",
@@ -1837,7 +1616,6 @@ async fn global_scope_contains_only_allowed_items() {
         "undefined",
         "unescape",
         "utils",
-        "yield_control",
     ];
     for global in &globals {
         assert!(
@@ -2631,7 +2409,6 @@ const returnsUndefined = [
   text("first"),
   image("data:image/png;base64,AAA"),
   audio("data:audio/wav;base64,YXVkaW8="),
-  notify("ping"),
 ].map((value) => value === undefined);
 text(JSON.stringify(returnsUndefined));
 "#
@@ -2660,7 +2437,7 @@ text(JSON.stringify(returnsUndefined));
                     audio_url: "data:audio/wav;base64,YXVkaW8=".to_string(),
                 },
                 FunctionCallOutputContentItem::InputText {
-                    text: "[true,true,true,true]".to_string(),
+                    text: "[true,true,true]".to_string(),
                 },
             ],
             result_buffered_for: Duration::ZERO,

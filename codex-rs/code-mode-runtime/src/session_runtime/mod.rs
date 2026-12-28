@@ -295,17 +295,6 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
             .await
     }
 
-    async fn notify(
-        &self,
-        call_id: String,
-        text: String,
-        cancellation_token: CancellationToken,
-    ) -> Result<(), String> {
-        self.delegate
-            .notify(call_id, self.cell_id.clone(), text, cancellation_token)
-            .await
-    }
-
     async fn commit_completion(
         &self,
         stored_value_writes: HashMap<String, Arc<JsonValue>>,

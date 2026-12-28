@@ -7,8 +7,6 @@ use crate::ExecuteRequest;
 use crate::FunctionCallOutputContentItem;
 use crate::InProcessCodeModeSession;
 use crate::RuntimeResponse;
-use crate::WaitOutcome;
-use crate::WaitRequest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
@@ -124,7 +122,7 @@ async fn audio_helper_bounds_wav_data_and_preserves_outputs_after_yield() {
         &service,
         ExecuteRequest {
             source: format!(
-                "text('before'); await yield_control(); \
+                "text('before'); \
                  for (const audio_url of {audio_urls}) audio({{audio_url}}); text('after');"
             ),
             yield_time_ms: None,
@@ -132,50 +130,31 @@ async fn audio_helper_bounds_wav_data_and_preserves_outputs_after_yield() {
         },
     )
     .await;
-    assert_eq!(
-        response,
-        RuntimeResponse::Yielded {
-            figure_usage: Default::default(),
-            code_mode_host_duration: None,
-            cell_id: cell_id("1"),
-            content_items: vec![FunctionCallOutputContentItem::InputText {
-                text: "before".to_string(),
-            }],
-        }
-    );
-    let mut expected = vec![
+    let mut expected = vec![FunctionCallOutputContentItem::InputText {
+        text: "before".to_string(),
+    }];
+    expected.extend(vec![
         FunctionCallOutputContentItem::InputText {
             text: SHORT_AUDIO_OMISSION_TEXT.to_string(),
         };
         4
-    ];
+    ]);
     expected.push(FunctionCallOutputContentItem::InputAudio {
         audio_url: urls[4].clone(),
     });
     expected.push(FunctionCallOutputContentItem::InputText {
         text: "after".to_string(),
     });
-    let actual = service
-        .wait(
-            WaitRequest {
-                max_output_tokens: None,
-                cell_id: cell_id("1"),
-                yield_time_ms: 60_000,
-            },
-            /*preempt*/ None,
-        )
-        .await
-        .unwrap();
     assert_eq!(
-        actual,
-        WaitOutcome::LiveCell(RuntimeResponse::Result {
+        response,
+        RuntimeResponse::Result {
             figure_usage: Default::default(),
             code_mode_host_duration: None,
             cell_id: cell_id("1"),
             content_items: expected,
-            result_buffered_for: actual.result_buffered_for().unwrap(),
+            result_buffered_for: std::time::Duration::ZERO,
             error_text: None,
-        })
+        }
     );
 }
 

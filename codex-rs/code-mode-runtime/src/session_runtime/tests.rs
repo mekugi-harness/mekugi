@@ -28,16 +28,6 @@ impl SessionRuntimeDelegate for RecordingDelegate {
         Ok(CodeModeToolResult::from(JsonValue::Null))
     }
 
-    async fn notify(
-        &self,
-        _call_id: String,
-        _cell_id: CellId,
-        _text: String,
-        _cancellation_token: CancellationToken,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
     fn cell_closed(&self, _cell_id: &CellId) {}
 }
 
@@ -48,16 +38,6 @@ impl SessionRuntimeDelegate for PanickingClosedDelegate {
         _cancellation_token: CancellationToken,
     ) -> Result<CodeModeToolResult, String> {
         Ok(CodeModeToolResult::from(JsonValue::Null))
-    }
-
-    async fn notify(
-        &self,
-        _call_id: String,
-        _cell_id: CellId,
-        _text: String,
-        _cancellation_token: CancellationToken,
-    ) -> Result<(), String> {
-        Ok(())
     }
 
     fn cell_closed(&self, _cell_id: &CellId) {
@@ -144,7 +124,6 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
         .execute(
             CreateCellRequest {
                 output_truncation: CodeModeOutputTruncation::Client,
-                tool_call_id: "reader".to_string(),
                 enabled_tools: Default::default(),
                 tool_preloads: &[],
                 source: r#"text(String(load("candidate")));"#.to_string(),
@@ -170,7 +149,6 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
 fn execute_request(source: &str) -> CreateCellRequest {
     CreateCellRequest {
         output_truncation: CodeModeOutputTruncation::Client,
-        tool_call_id: "call-1".to_string(),
         enabled_tools: Default::default(),
         tool_preloads: &[],
         source: source.to_string(),

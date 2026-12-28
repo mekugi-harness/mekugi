@@ -98,7 +98,6 @@ pub(crate) type ToolCatalog = Arc<[Arc<codex_code_mode_protocol::EnabledToolMeta
 /// The owning session assigns the cell ID when it admits the request.
 pub(crate) struct CreateCellRequest {
     pub(crate) output_truncation: codex_code_mode_protocol::CodeModeOutputTruncation,
-    pub(crate) tool_call_id: String,
     pub(crate) enabled_tools: ToolCatalog,
     pub(crate) tool_preloads: &'static [crate::ToolPreload],
     pub(crate) source: String,
@@ -137,14 +136,6 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
         invocation: NestedToolCall,
         cancellation_token: CancellationToken,
     ) -> impl Future<Output = Result<CodeModeToolResult, String>> + Send;
-
-    fn notify(
-        &self,
-        call_id: String,
-        cell_id: CellId,
-        text: String,
-        cancellation_token: CancellationToken,
-    ) -> impl Future<Output = Result<(), String>> + Send;
 
     fn fs_completed(
         &self,
