@@ -950,6 +950,7 @@ export class GeminiWebClient implements Provider {
     payload: string,
     language = "en",
     allowAuthRefresh = true,
+    signal?: AbortSignal,
   ): Promise<unknown[]> {
     const reqId = this.nextReqID();
     const query =
@@ -983,6 +984,7 @@ export class GeminiWebClient implements Provider {
     const resp = await this.fetchWithCookies(
       `${this.pageUrl("/_/BardChatUi/data/batchexecute")}?${query}`,
       {
+        signal,
         method: "POST",
         headers: {
           accept: "*/*",
@@ -1373,6 +1375,24 @@ export class GeminiWebClient implements Provider {
       return size ? { mimeType, data: Buffer.concat(chunks).toString("base64") } : null;
     }
     return null;
+  }
+
+  // WebChannel sometimes identifies only the app. Read the completed
+  // turn's tool metadata without downloading previews or earlier pages.
+  async getTurnTools(cid: string, rid: string, signal: AbortSignal): Promise<GeminiConversationTool[]> {
+    const bootstrap = this.bootstrap;
+    if (!bootstrap || !rid) return [];
+    const payload = await this.batchExecute(
+      bootstrap,
+      "hNvQHb",
+      JSON.stringify([cid, 1, null, 1, [0], [4], null, 1]),
+      bootstrap.language,
+      false,
+      signal,
+    );
+    const turn = valueAt(payload, 0, 0);
+    if (!Array.isArray(turn) || valueAt(turn, 0, 0) !== cid || valueAt(turn, 0, 1) !== rid) return [];
+    return extractTurnSteps(turn, undefined, rid).tools;
   }
 
   async getConversation(cid: string): Promise<GeminiConversationDetail> {

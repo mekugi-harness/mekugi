@@ -363,9 +363,12 @@ review [what Google receives](providers.md#gemini-web-session-context)
 before starting a chat.
 
 Mekugi asks Gemini to include a chat label in each Devbox script.
-Commands and outputs from the local journal appear only when the label
-matches. Older or unmarked calls can show just the tool name. Stop is
-available only for a matching live cell after Devbox reports its ID.
+The connector saves matching command and output records in a private
+`devbox-receipts/` directory beside the Gemini cookie file. Reopening
+the chat restores those details even after the shared journal rotates.
+Deleting the conversation through Mekugi removes its saved records.
+If no matching record exists, the transcript marks the command as
+unavailable. Stop requires a matching live cell reported by Devbox.
 
 ### Feature scope compared to native Codex
 

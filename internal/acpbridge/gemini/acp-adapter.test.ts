@@ -1,6 +1,6 @@
 import { setSystemTime } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GeminiAcpAdapter, selectBestGeminiAccount } from "./acp-adapter";
@@ -264,6 +264,9 @@ const records = commands.map((cmd, i) => ({
   ].join("\n"),
   output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
 }));
+let lateReceipt = false;
+let useCompletionTimes = false;
+let cancelOnReceipt: (() => void) | undefined;
 const emitted: Record<string, unknown>[] = [];
 const renames: { slot: number; payload: unknown }[] = [];
 let hasDevboxMcp = false;
@@ -350,17 +353,20 @@ const server = Bun.serve({
         if (body.includes("c_ps00000000000001") || body.includes("c_other")) {
           const cid = body.includes("c_ps00000000000001") ? "c_ps00000000000001" : "c_other";
           const reply = Array(5).fill(null);
+          // The terminal live frame outran the write. Gemini identifies
+          // the first call as list_boxes only in its saved turn.
+          if (lateReceipt) await writeFile(journal, JSON.stringify(records[1]));
           reply[4] = records.map((record, index) => {
             const step = Array(18).fill(null);
             const entry = Array(10).fill(null);
             entry[4] = "Mekugi Devbox";
-            entry[7] = [["custom_mcp__devbox-1", "exec"]];
+            entry[7] = [["custom_mcp__devbox-1", lateReceipt && !index ? "list_boxes" : "exec"]];
             entry[9] = cid + "-step-" + index;
             step[12] = [[entry]];
-            step[17] = record.startedMs * 1000;
+            step[17] = (useCompletionTimes ? record.finishedMs : record.startedMs) * 1000;
             return step;
           });
-          return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_steps"], null, [["Check"]], reply]]]));
+          return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [["Check"]], reply]]]));
         }
         if (body.includes("c_missing_code5")) {
           const envelope = JSON.stringify([["wrb.fr", "hNvQHb", null, null, null, [5]]]);
@@ -378,7 +384,7 @@ const server = Bun.serve({
 
 try {
   const origin = `http://127.0.0.1:${server.port}`;
-  const adapter = new GeminiAcpAdapter({
+  const makeJournalAdapter = () => new GeminiAcpAdapter({
     instructionHome: tempRoot,
     devboxJournalPath: journal,
     cookieFile,
@@ -393,9 +399,13 @@ try {
     emit: (msg) => {
       emitted.push(msg);
       if (msg.method === "session/request_permission") permission.resolve();
+      if (msg.method === "session/update" && (msg.params?.update as { rawOutput?: unknown })?.rawOutput) {
+        cancelOnReceipt?.();
+      }
     },
   });
 
+  const adapter = makeJournalAdapter();
   // 2. initialize
   await adapter.handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize" });
   const initResp = emitted.pop() as { result: { agentInfo: { name: string } } };
@@ -532,6 +542,11 @@ try {
   assert.deepEqual(projected(updates), expected);
   const cells = (events: typeof updates) => events.flatMap(({ params }) => params.update.devboxCell ?? []);
   assert.deepEqual(cells(updates), [{ cellId: "local-1", startedMs }]);
+  // Rotate before even the first reload: only live capture can save these.
+  await writeFile(journal, "");
+  const receiptDir = join(tempRoot, "devbox-receipts");
+  const [file] = await readdir(receiptDir);
+  assert.equal((await stat(join(receiptDir, file!))).mode & 0o777, 0o600);
   for (const sessionId of ["c_other", sid, "c_other"]) {
     emitted.length = 0;
     await adapter.handleMessage({
@@ -542,6 +557,89 @@ try {
     assert.deepEqual(projected(replay), sessionId === sid ? expected : [[undefined, undefined], [undefined, undefined]]);
     assert.deepEqual(cells(replay), sessionId === sid ? cells(updates) : []);
   }
+
+  // No warm session or shared journal survives the connector restart.
+  const cold = makeJournalAdapter();
+  await cold.handleMessage({ jsonrpc: "2.0", id: 62, method: "authenticate" });
+  for (const sessionId of [sid, "c_ps00000000000001", "c_other"]) {
+    emitted.length = 0;
+    await cold.handleMessage({ jsonrpc: "2.0", id: 63, method: "session/load", params: { sessionId } });
+    assert.equal(emitted.pop()?.error, undefined);
+    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
+    const other = sessionId === "c_other";
+    assert.deepEqual(projected(replay), other ? [[undefined, undefined], [undefined, undefined]] : expected);
+    assert.deepEqual(cells(replay), other ? [] : cells(updates));
+  }
+
+  // When Gemini timestamps steps at completion, the second start
+  // can be closer to the first completion than the first start is.
+  useCompletionTimes = true;
+  const later = startedMs + 60_000;
+  Object.assign(records[0]!, { startedMs: later, finishedMs: later + 10_000 });
+  Object.assign(records[1]!, { startedMs: later + 10_001, finishedMs: later + 13_000 });
+  await writeFile(journal, records.map((r) => JSON.stringify(r)).join("\n"));
+  for (const id of [66, 67]) {
+    emitted.length = 0;
+    await cold.handleMessage({ jsonrpc: "2.0", id, method: "session/load", params: { sessionId: sid } });
+    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
+    assert.deepEqual(projected(replay), expected);
+    await writeFile(journal, "");
+  }
+  useCompletionTimes = false;
+  lateReceipt = true;
+  for (const buffered of [false, true]) {
+    records[1]!.startedMs = Date.now();
+    records[1]!.finishedMs = records[1]!.startedMs + 2;
+    if (buffered) await writeFile(journal, JSON.stringify(records[1]));
+    channel.replies.push([toolStatus(1), toolStatus(4), toolStatus(1), toolStatus(4), psFrameTextDone]);
+    emitted.length = 0;
+    await cold.handleMessage({
+      jsonrpc: "2.0", id: 64, method: "session/prompt",
+      params: { sessionId: sid, prompt: [{ type: "text", text: "List and check" }] },
+    });
+    assert.deepEqual(emitted.at(-1)?.result, { stopReason: "end_turn" });
+    const settled = new Map((emitted.filter((m) => m.method === "session/update") as typeof updates)
+      .map(({ params }) => params.update)
+      .filter((u) => u.sessionUpdate === "tool_call_update")
+      .map((u) => [u.toolCallId, u.rawInput]));
+    assert.deepEqual([...settled.values()].map((v) => [v?.ToolName, v?.Arguments?.code]), [
+      ["list_boxes", undefined], ["exec", records[1]!.code],
+    ]);
+  }
+  lateReceipt = false;
+  await cold.handleMessage({
+    jsonrpc: "2.0", id: 65, method: "session/close", params: { sessionId: sid },
+  });
+  assert.deepEqual(emitted.at(-1)?.result, {});
+  assert.deepEqual(await readdir(receiptDir), []);
+  // A cancelled first prompt can leave a local receipt but no remote CID.
+  await cold.handleMessage({ jsonrpc: "2.0", id: 68, method: "session/new" });
+  const draft = emitted.pop()!.result as { sessionId: string };
+  const firstPrompt = Promise.withResolvers<string>();
+  channel.onPrompt = firstPrompt.resolve;
+  channel.beforeReply = firstPrompt.promise.then(async (text) => {
+    const marker = text.split("\n").find((line) => line.startsWith("// mekugi-chat:"));
+    await writeFile(journal, JSON.stringify({
+      startedMs: Date.now(), code: marker + "\ntext(1)", output: "private",
+    }));
+  });
+  cancelOnReceipt = () => {
+    void cold.handleMessage({ jsonrpc: "2.0", method: "session/cancel", params: draft });
+  };
+  channel.replies.push([toolStatus(1), toolStatus(4), psFrameTextDone]);
+  await cold.handleMessage({
+    jsonrpc: "2.0", id: 69, method: "session/prompt",
+    params: { ...draft, prompt: [{ type: "text", text: "Start" }] },
+  });
+  cancelOnReceipt = undefined;
+  assert.deepEqual(emitted.at(-1)?.result, { stopReason: "cancelled" });
+  assert.equal((await readdir(receiptDir)).length, 1);
+  cold.close();
+  const afterCancel = makeJournalAdapter();
+  await afterCancel.handleMessage({ jsonrpc: "2.0", id: 70, method: "session/close", params: draft });
+  assert.deepEqual(emitted.at(-1)?.result, {});
+  assert.deepEqual(await readdir(receiptDir), []);
+  afterCancel.close();
 
   // 7. authenticate statusOnly & clear
   await adapter.handleMessage({
