@@ -659,10 +659,45 @@ async fn realtime_items_preserve_older_thread_history_writers() {
         .await
         .expect("insert an existing projection checkpoint");
 
-    THREAD_HISTORY_MIGRATOR
+    let pre_reproject_migrator = Migrator {
+        migrations: Cow::Owned(
+            THREAD_HISTORY_MIGRATOR
+                .migrations
+                .iter()
+                .filter(|migration| migration.version < 10)
+                .cloned()
+                .collect(),
+        ),
+        ignore_missing: true,
+        locking: THREAD_HISTORY_MIGRATOR.locking,
+        table_name: THREAD_HISTORY_MIGRATOR.table_name.clone(),
+        create_schemas: THREAD_HISTORY_MIGRATOR.create_schemas.clone(),
+        no_tx: THREAD_HISTORY_MIGRATOR.no_tx,
+    };
+    pre_reproject_migrator
         .run(&pool)
         .await
         .expect("realtime item migration should apply");
+    let checkpoint = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = 'thread-1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("existing projection checkpoint survives additive migrations before 0010");
+    assert_eq!(checkpoint, (42, 3));
+
+    THREAD_HISTORY_MIGRATOR
+        .run(&pool)
+        .await
+        .expect("remaining thread history migrations should apply");
+    let reprojected_checkpoint = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = 'thread-1'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .expect("query projection checkpoint after reprojection migration");
+    assert_eq!(reprojected_checkpoint, None);
+
     let turn_id_not_null = sqlx::query_scalar::<_, i64>(
         "SELECT \"notnull\" FROM pragma_table_info('thread_items') WHERE name = 'turn_id'",
     )
@@ -677,18 +712,15 @@ async fn realtime_items_preserve_older_thread_history_writers() {
     .execute(&pool)
     .await
     .expect("thread-scoped realtime item should be inserted separately");
-    let checkpoint = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = 'thread-1'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("existing projection checkpoint survives migration");
-    assert_eq!(checkpoint, (42, 3));
 
     let older_pool = sqlite
         .open_thread_history_db(&older_migrator, /*telemetry_override*/ None)
         .await
         .expect("older binaries should tolerate the additive realtime migration");
+    sqlx::query("INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES ('thread-1', 42, 3)")
+        .execute(&older_pool)
+        .await
+        .expect("older binaries should continue writing projection checkpoints");
     sqlx::query(
         "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES ('thread-1', 'turn-1', 'older-writer-item', 3, 300, '{}')",
     )
