@@ -60,14 +60,18 @@ test("incomplete build graphs fail before stale images can be reused", () => {
   expect(() => storyInputs(files, broken, entries, ids, {})).toThrow("Incomplete Storybook graph");
 });
 
-test("paired stories depend on the terminal catalog", async () => {
+test.each([
+  ["PromptComparison", "stories/terminal/catalog.json"],
+  ["IntelligentUI", "../../testdata/intelligent-ui-cards.json"],
+  ["IntelligentUI", "../../testdata/intelligent-ui-filter.json"],
+])("%s stories depend on %s", async (story, input) => {
   const { files: sources } = await visualSources();
-  const catalog = file("stories/terminal/catalog.json");
-  const path = file("stories/PromptComparison.stories.ts");
-  const imports = { [preview]: [theme], [theme]: [], [path]: [catalog], [catalog]: [] };
-  const stories = { paired: { importPath: path } };
-  const read = () => storyInputs(sources, imports, stories, ["paired"], {}).paired;
+  const fixture = file(input);
+  const path = file(`stories/${story}.stories.ts`);
+  const imports = { [preview]: [theme], [theme]: [], [path]: [fixture], [fixture]: [] };
+  const stories = { test: { importPath: path } };
+  const read = () => storyInputs(sources, imports, stories, ["test"], {}).test;
   const before = read();
-  sources.delete(catalog);
+  sources.delete(fixture);
   expect(read()).not.toBe(before);
 });

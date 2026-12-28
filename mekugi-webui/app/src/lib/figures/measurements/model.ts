@@ -148,7 +148,17 @@ export function parse(data: RecordData): Model | null {
       (layout !== "strip" && rows.some((r) => r.meter !== undefined || r.detail));
     return { family, kind: type, cards, items: rows };
   }
+  return bars(rows);
+}
+
+export function bars(rows: Reading[]): Model {
   const values = rows.map((r) => r.value);
   const origin = Math.min(...values) < 0 ? (Math.max(...values) > 0 ? 50 : 100) : 0;
-  return { family, kind: "bar", origin, peak: Math.max(...values.map(Math.abs)), items: rows };
+  return {
+    family: "measurements",
+    kind: "bar",
+    origin,
+    peak: Math.max(...values.map(Math.abs)),
+    items: rows,
+  };
 }

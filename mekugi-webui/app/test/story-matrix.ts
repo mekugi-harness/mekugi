@@ -1,5 +1,9 @@
 import { composeStories } from "@storybook/svelte-vite";
 import { within } from "storybook/test";
+import { mount, tick, unmount } from "svelte";
+import { fromStore, writable } from "svelte/store";
+import Transcript from "../src/lib/Transcript.svelte";
+import { StreamingAnswer } from "../stories/IntelligentUI.stories";
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import * as approvals from "../stories/Approval.stories";
@@ -141,4 +145,49 @@ test.each([Table, StatusTable, TrendEightSeries])("pan wide data in $id", async 
     targetPosition: { x: 90, y: 50 },
   });
   expect(frame.scrollLeft).toBeLessThan(before);
+});
+
+test("a local view stays live and focused while the rest of the answer streams", async () => {
+  await page.viewport(390, 844);
+  const [prompt, answer] = StreamingAnswer.args!.entries!;
+  const entries = writable([prompt, answer]);
+  const stream = fromStore(entries);
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  const transcript = mount(Transcript, {
+    target,
+    props: {
+      get entries() {
+        return stream.current;
+      },
+    },
+  });
+  try {
+    const canvas = within(target);
+    const slider = await canvas.findByRole("slider", { name: "Regression threshold" });
+    await userEvent.click(canvas.getByRole("button", { name: "After" }));
+    slider.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(canvas.getByRole("heading", { name: "2 checks slowed down" })).toBeVisible();
+    expect(canvas.queryByText("Unit tests")).not.toBeInTheDocument();
+    expect(canvas.getByRole("cell", { name: "Production build" })).toBeVisible();
+    expect(canvas.getByRole("columnheader", { name: "After" })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    for (const running of [true, false]) {
+      const note = running ? "See the" : "See the per-check times.";
+      entries.set([prompt, { ...answer, running, text: answer.text + "\n\n" + note }]);
+      await tick();
+      expect(canvas.getByText(note)).toBeVisible();
+      expect(canvas.getByRole("slider")).toBe(slider);
+      expect(slider).toHaveFocus();
+      expect(slider).toHaveAttribute("aria-valuetext", "15%");
+    }
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(canvas.getByRole("cell", { name: "Unit tests" })).toBeVisible();
+  } finally {
+    await unmount(transcript);
+    target.remove();
+  }
 });

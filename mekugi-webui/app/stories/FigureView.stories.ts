@@ -208,6 +208,13 @@ export const DiagramLongLabels: Story = {
       ],
     }),
   },
+  async play({ canvas }) {
+    await document.fonts.ready;
+    const node = canvas.getByRole("button", { name: /リリース成果物/ });
+    await expect(node).toBeVisible();
+    await expect(node.scrollWidth).toBeLessThanOrEqual(node.clientWidth);
+    await expect(node.scrollHeight).toBeLessThanOrEqual(node.clientHeight);
+  },
 };
 export const DiagramKeyboardSelected: Story = {
   args: { raw: diagramPayload, selectedNode: "unit" },

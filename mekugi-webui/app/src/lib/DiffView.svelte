@@ -61,9 +61,7 @@
 <div class="mt-1.5">
   {#each notes as note, i (i)}<p class="mb-1 text-small text-muted">{note}</p>{/each}
   {#if rows.length}
-    <div
-      class={["rounded-card border border-rule bg-composer font-mono text-code", !wrap && "px-1.5"]}
-    >
+    <div class={["rounded-card bg-composer font-mono text-code", !wrap && "px-1.5"]}>
       <div class={[!wrap && "overflow-x-auto overscroll-x-contain"]}>
         <div class={["py-1", !wrap && "min-w-max"]}>
           {#each rows as row, i (i)}

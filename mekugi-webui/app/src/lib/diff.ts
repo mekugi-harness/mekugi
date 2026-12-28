@@ -1,5 +1,46 @@
 import type { SyntaxToken } from "./highlight";
 
+// ACP edits and inline comparisons supply old and new text rather than a patch.
+export function unifiedDiff(oldText: string | null | undefined, newText: string): string {
+  const before = oldText ?? "";
+  const isCreate = oldText === null || oldText === undefined;
+  const oldLines = isCreate ? [] : before.length ? before.split("\n") : [];
+  const newLines = newText.length ? newText.split("\n") : [];
+
+  let prefix = 0;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const ctx = 3;
+  const hunkOldStart = Math.max(0, prefix - ctx);
+  const hunkNewStart = Math.max(0, prefix - ctx);
+  const oldChangedEnd = oldLines.length - suffix;
+  const newChangedEnd = newLines.length - suffix;
+  const hunkOldEnd = Math.min(oldLines.length, oldChangedEnd + ctx);
+  const hunkNewEnd = Math.min(newLines.length, newChangedEnd + ctx);
+
+  const lines: string[] = [];
+  if (hunkOldStart < hunkOldEnd || hunkNewStart < hunkNewEnd) {
+    const oldCount = hunkOldEnd - hunkOldStart;
+    const newCount = hunkNewEnd - hunkNewStart;
+    lines.push(`@@ -${hunkOldStart + 1},${oldCount} +${hunkNewStart + 1},${newCount} @@`);
+    for (let i = hunkOldStart; i < prefix; i++) lines.push(` ${oldLines[i]}`);
+    for (let i = prefix; i < oldChangedEnd; i++) lines.push(`-${oldLines[i]}`);
+    for (let i = prefix; i < newChangedEnd; i++) lines.push(`+${newLines[i]}`);
+    for (let i = oldChangedEnd; i < hunkOldEnd; i++) lines.push(` ${oldLines[i]}`);
+  }
+
+  return lines.join("\n");
+}
+
 // A unified diff as rows to paint. Hunk rows restart the line numbers and
 // mark the gaps between hunks; file headers before the first hunk are left
 // out, since the pane names the file.

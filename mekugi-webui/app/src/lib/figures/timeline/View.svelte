@@ -1,6 +1,6 @@
 <script lang="ts">
   import { interval, stamp, type Model, type Span } from "./model";
-  let { model }: { model: Model } = $props();
+  let { model, preview }: { model: Model; preview: boolean } = $props();
   let inspected = $state.raw<Span>();
   let expanded = $state(false);
   function percent(n: number, lo: number, hi: number) {
@@ -24,7 +24,7 @@
     items.find((item) => item.span.state === "blocked") ??
     items[0]}
   <div class="timeline text-xs tabular-nums">
-    {#if dense}
+    {#if dense && !preview}
       <button
         type="button"
         class="min-h-11 text-accent underline sm:min-h-8"
@@ -34,7 +34,7 @@
         {lanes.length} lanes · {items.length} intervals · {markers.length} milestones</button
       >
     {/if}
-    <div class="chart" class:compact={dense && !expanded} inert={dense && !expanded}>
+    <div class="chart" class:compact={dense && !expanded} inert={preview || (dense && !expanded)}>
       {#each lanes as lane, i (i)}
         <div class="name">{lane.label}</div>
         <div class="track">
@@ -69,41 +69,52 @@
       <span>{axis.label} →</span>
       <div><span>{stamp(axis, min)}</span><span>{stamp(axis, max)}</span></div>
     </div>
-    {#if !dense || expanded}
-      <div class="flex flex-wrap gap-x-4 gap-y-1 my-2">
-        {#each markers as marker, i (i)}
-          <span data-tone={marker.tone}
-            ><b>{i + 1}</b> {marker.label} · {stamp(axis, marker.at)}</span
-          >
-        {/each}
-      </div>
-      {#if current}
-        <p class="border-t border-border pt-2" aria-live="polite">{current.text}</p>
-      {/if}
-    {/if}
-    <details>
-      <summary class="cursor-pointer py-3 text-accent sm:py-2"
-        >Exact intervals ({items.length})</summary
-      >
-      <ul>
+    {#if preview}
+      <ul class="mt-2">
         {#each items as item, i (i)}
-          <li class="border-t border-border">
-            <button
-              type="button"
-              class="min-h-11 w-full py-2 text-left aria-pressed:text-accent"
-              aria-pressed={item.span === current?.span}
-              onclick={() => {
-                inspected = item.span;
-                if (dense) expanded = true;
-              }}>{item.text}</button
-            >
-          </li>
+          <li>{item.text}</li>
         {/each}
         {#each markers as marker, i (i)}
-          <li class="border-t border-border py-2">{marker.label} · {stamp(axis, marker.at)}</li>
+          <li>{i + 1} {marker.label} · {stamp(axis, marker.at)}</li>
         {/each}
       </ul>
-    </details>
+    {:else}
+      {#if !dense || expanded}
+        <div class="flex flex-wrap gap-x-4 gap-y-1 my-2">
+          {#each markers as marker, i (i)}
+            <span data-tone={marker.tone}
+              ><b>{i + 1}</b> {marker.label} · {stamp(axis, marker.at)}</span
+            >
+          {/each}
+        </div>
+        {#if current}
+          <p aria-live="polite">{current.text}</p>
+        {/if}
+      {/if}
+      <details>
+        <summary class="cursor-pointer py-3 text-accent sm:py-2"
+          >Exact intervals ({items.length})</summary
+        >
+        <ul class="divide-y divide-border">
+          {#each items as item, i (i)}
+            <li>
+              <button
+                type="button"
+                class="min-h-11 w-full py-2 text-left aria-pressed:text-accent"
+                aria-pressed={item.span === current?.span}
+                onclick={() => {
+                  inspected = item.span;
+                  if (dense) expanded = true;
+                }}>{item.text}</button
+              >
+            </li>
+          {/each}
+          {#each markers as marker, i (i)}
+            <li class="py-2">{marker.label} · {stamp(axis, marker.at)}</li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
   </div>
 {/if}
 
@@ -161,8 +172,7 @@
   }
   .span[aria-pressed="true"] span {
     background: color-mix(in srgb, currentColor 26%, transparent);
-    outline: 1px solid currentColor;
-    outline-offset: 1px;
+    font-weight: 600;
   }
   [data-tone="running"],
   [data-tone="passed"],

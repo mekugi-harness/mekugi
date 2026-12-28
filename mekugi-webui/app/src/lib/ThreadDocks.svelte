@@ -3,6 +3,7 @@
   import type { AcpQueuedMessage } from "./acp-transport";
   import AgentName from "./AgentName.svelte";
   import { followBottom } from "./follow-bottom";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import ProcessCommand from "./ProcessCommand.svelte";
   import Alert from "./ui/Alert.svelte";
@@ -87,7 +88,7 @@
 </script>
 
 {#if processes.length || processError || queuedCount || recoveries.length || error || answer?.exchanges.length}
-  <div class="mx-auto w-full max-w-column px-6 pt-2 max-sm:px-4">
+  <div class="thread-column pt-2">
     {#if error}
       <Alert class="mb-2">{error}</Alert>
     {/if}
@@ -141,7 +142,9 @@
             <div>
               {#each answer.exchanges as exchange, i (exchange.id)}
                 {@const latest = i === answer.exchanges.length - 1}
-                {@const messages = [...exchange.messages].filter(([, text]) => text.trim())}
+                {@const messages = [...exchange.messages].filter(
+                  ([id, text]) => text.trim() || exchange.ui?.has(id),
+                )}
                 <article
                   class="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 not-first:mt-3 not-first:border-t not-first:border-rule not-first:pt-3"
                 >
@@ -168,8 +171,8 @@
                         <div
                           class="side-message relative min-w-0 pr-9 max-sm:pr-13 pointer-coarse:pr-13"
                         >
-                          <Markdown {text} />
-                          <ResponseCopy {text} variant="inline" />
+                          <AssistantMarkdown {text} itemId={id} ui={exchange.ui?.get(id)} />
+                          {#if text}<ResponseCopy {text} variant="inline" />{/if}
                         </div>
                       {/each}
                       {#if latest}

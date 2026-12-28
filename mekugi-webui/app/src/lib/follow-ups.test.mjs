@@ -118,6 +118,7 @@ test("ACP projection excludes tools, unfinished output and unrelated agents", ()
     sessionUpdate: "tool_call",
     toolCallId: "notice",
     title: "MCP Tool send_message_to_user_async",
+    rawOutput: { accepted: true },
     status: "completed",
     rawInput: {
       server: "mekugi-code-mode",

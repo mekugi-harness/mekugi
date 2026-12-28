@@ -12,6 +12,7 @@
   import { pathLanguage } from "./highlight";
   import { contextResetLabel, duration } from "./format";
   import type { Machine } from "./hub.svelte";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
   import ReferenceSelection from "./ReferenceSelection.svelte";
@@ -299,7 +300,7 @@
         <h4 class="mt-3 mb-1 font-medium">Attachments</h4>
         <SourceDetails sources={item.sourceReceipts} />
       {:else if item.type === "agentMessage"}
-        <Markdown text={item.text} codeHeaders />
+        <AssistantMarkdown text={item.text} ui={item.ui} itemId={item.id} codeHeaders />
       {:else if item.type === "mcpToolCall"}
         <p class="mb-2 font-mono text-ink">{item.server}:{item.tool}</p>
         {@render source(mcpToolEnvelope(item), "json")}

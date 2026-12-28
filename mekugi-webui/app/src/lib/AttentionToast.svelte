@@ -11,7 +11,7 @@
 
   // Leave the sidebar indicator alone: dismissing a toast is not an answer.
   $effect(() => {
-    if (!card || paused) return;
+    if (!card) return;
     const node = card;
     let timer: ReturnType<typeof setTimeout>;
     function expire() {
@@ -32,11 +32,11 @@
   });
 </script>
 
-{#if !dismissed}
+{#if !paused && !dismissed}
   {@const Icon = item.kind === "question" ? CircleHelp : ShieldCheck}
   <article bind:this={card} class="pointer-events-auto relative mt-2 {floating}">
     <a
-      class="flex gap-2.5 rounded-[inherit] py-3.5 pr-12 pl-3 wrap-anywhere hover:bg-hover focus-visible:bg-hover max-sm:pr-14"
+      class="flex gap-2.5 rounded-[inherit] py-3.5 pr-12 pl-3 wrap-anywhere outline-none hover:bg-hover focus-visible:bg-hover max-sm:pr-14"
       href={item.href}
       onclick={() => (dismissed = true)}
     >

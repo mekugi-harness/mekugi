@@ -1,7 +1,10 @@
+import type { AgentUiSnapshot } from "@codex-protocol/v2/AgentUiSnapshot";
+import { patchUi } from "./figures/ui/patch";
 import type { Machine } from "./hub.svelte";
 import type {
   ServerNotification,
   ThreadForkResponse,
+  ThreadResumeResponse,
   TurnStartResponse,
   UserInput,
 } from "./protocol";
@@ -11,6 +14,7 @@ type Exchange = {
   id: number;
   question: string;
   messages: Map<string, string>;
+  ui?: Map<string, AgentUiSnapshot>;
 };
 
 // One private answer-only fork of Main, shared by follow-up questions in the dock.
@@ -24,6 +28,7 @@ export class SideAnswer {
   #thread?: string;
   #turn?: string;
   #listen?: () => void;
+  #resume?: AbortController;
   #main: string;
   #machine: Machine;
   #nextExchangeId = 0;
@@ -53,7 +58,15 @@ export class SideAnswer {
         this.#thread = thread.id;
         if (this.closing) return undefined;
       }
-      this.#listen = this.#machine.onNotification((event) => this.#observe(event));
+      const off = this.#machine.onNotification((event) => this.#observe(event));
+      const offOpen = this.#machine.onOpen(() => {
+        this.#resume?.abort();
+        void this.#restore();
+      });
+      this.#listen = () => {
+        off();
+        offOpen();
+      };
       const { turn } = await this.#machine.request<TurnStartResponse>("turn/start", {
         threadId: this.#thread,
         input,
@@ -89,7 +102,52 @@ export class SideAnswer {
     }
   }
 
+  async #restore() {
+    const turnId = this.#turn;
+    if (!turnId || !this.#thread || (this.#resume && !this.#resume.signal.aborted)) return;
+    const current = this.exchanges.at(-1);
+    if (!current) return;
+    const request = (this.#resume = new AbortController());
+    try {
+      const response = await this.#machine.request<ThreadResumeResponse>(
+        "thread/resume",
+        {
+          threadId: this.#thread,
+          excludeTurns: true,
+          initialTurnsPage: { sortDirection: "desc", limit: 1, itemsView: "full" },
+        },
+        { signal: request.signal },
+      );
+      if (request.signal.aborted || current !== this.exchanges.at(-1)) return;
+      const turns = response.initialTurnsPage?.data ?? response.thread.turns;
+      const turn = turns.find((candidate) => candidate.id === turnId);
+      if (!turn) return;
+      const messages = new Map<string, string>();
+      const ui = new Map<string, AgentUiSnapshot>();
+      for (const item of turn.items) {
+        if (item.type !== "agentMessage") continue;
+        messages.set(item.id, item.text);
+        if (item.ui) ui.set(item.id, item.ui);
+      }
+      this.exchanges = [...this.exchanges.slice(0, -1), { ...current, messages, ui }];
+      if (turn.status !== "inProgress") {
+        this.error = turn.error?.message;
+        this.#settle();
+      }
+    } catch (error) {
+      if (!request.signal.aborted && current === this.exchanges.at(-1))
+        this.error = errorText(error);
+    } finally {
+      if (this.#resume === request) this.#resume = undefined;
+    }
+  }
+
   #settle() {
+    this.#resume?.abort();
+    this.#resume = undefined;
+    const current = this.exchanges.at(-1);
+    if (current?.ui?.size)
+      this.exchanges = [...this.exchanges.slice(0, -1), { ...current, ui: undefined }];
     this.#listen?.();
     this.#listen = undefined;
     this.#turn = undefined;
@@ -109,34 +167,36 @@ export class SideAnswer {
         }
         break;
       }
-      case "item/started": {
-        const { threadId, turnId, item } = event.params;
-        if (
-          threadId === this.#thread &&
-          turnId === this.#turn &&
-          (item.type === "agentMessage" || item.type === "reasoning")
-        ) {
-          this.retryNotice = undefined;
-        }
-        break;
-      }
+      case "item/started":
       case "item/agentMessage/delta":
       case "item/completed": {
         const { params } = event;
         if (params.threadId !== this.#thread || params.turnId !== this.#turn) return;
         const current = this.exchanges.at(-1);
         if (!current) return;
+        const item = event.method === "item/agentMessage/delta" ? undefined : event.params.item;
+        if (item && item.type !== "agentMessage") {
+          if (event.method === "item/started" && item.type === "reasoning")
+            this.retryNotice = undefined;
+          return;
+        }
         const messages = new Map(current.messages);
+        const ui = new Map(current.ui);
         if (event.method === "item/agentMessage/delta") {
           const { itemId, delta } = event.params;
+          const previous = ui.get(itemId);
+          const tail = patchUi(previous, event.params, () => void this.#restore());
+          if (!delta && tail === previous) return;
           messages.set(itemId, (messages.get(itemId) ?? "") + delta);
-        } else {
-          const { item } = event.params;
-          if (item.type !== "agentMessage") return;
+          if (tail) ui.set(itemId, tail);
+          else ui.delete(itemId);
+        } else if (item) {
           messages.set(item.id, item.text);
+          if (event.method === "item/started" && item.ui) ui.set(item.id, item.ui);
+          else ui.delete(item.id);
         }
         this.retryNotice = undefined;
-        this.exchanges = [...this.exchanges.slice(0, -1), { ...current, messages }];
+        this.exchanges = [...this.exchanges.slice(0, -1), { ...current, messages, ui }];
         break;
       }
       case "turn/completed": {

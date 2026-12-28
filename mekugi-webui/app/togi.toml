@@ -2,3 +2,18 @@
 rule = "border-stack"
 element = ".voice"
 reason = "Dictation replaces the composer and retains its edge and shadow."
+
+[[allow]]
+rule = "text-spill"
+element = "span.min-w-0.font-mono.text-code"
+reason = "ValueRow’s Path uses left ellipsis and preserves the full filename for selection and copy."
+
+[[allow]]
+rule = "text-spill"
+element = "button.node.svelte-"
+reason = "Diagram wraps CJK labels using canvas measurements. DiagramLongLabels checks both axes in Chromium."
+
+[[allow]]
+rule = "inset-mismatch"
+element = "div.thread-column."
+reason = "The full-width phone header and timeline markers are outside the text column. RunnerQuestion and the browser matrix check its actual edges."

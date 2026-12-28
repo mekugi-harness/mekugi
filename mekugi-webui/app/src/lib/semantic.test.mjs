@@ -1774,6 +1774,169 @@ test("unrecognized server requests return JSON-RPC -32601 while thread-mismatche
   control.release();
 });
 
+const labelView = (text) =>
+  JSON.stringify({
+    type: "ui",
+    version: 1,
+    nodes: [{ kind: "Value", props: { value: text } }],
+  });
+
+test("assistant UI patches splice UTF-8, recover from resume, then yield to committed text", async () => {
+  const threadId = "interactive";
+  const turnId = "turn";
+  const item = { id: "answer", type: "agentMessage", text: "" };
+  const snapshot = (revision, text) => ({ revision, view: labelView(text) });
+  let live = item;
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread(threadId, {
+        data: [{ id: turnId, status: "inProgress", items: [live] }],
+      }),
+  });
+  const stream = new Stream();
+  stream.connect(threadId, machine);
+  await stream.refresh();
+  const emit = (method, params) =>
+    machine.emitNotification({ method, params: { threadId, turnId, ...params } });
+  const patch = (revision, insert, start = 0, remove = 0, delta = "") =>
+    emit("item/agentMessage/delta", {
+      itemId: item.id,
+      delta,
+      ui: { revision, start, remove, insert },
+    });
+  const feed = stream.main;
+  patch(1, labelView("漢🙂"));
+  const first = stream.entry(1);
+  assert.deepEqual(first.ui, snapshot(1, "漢🙂"));
+  assert.equal(first.text, "");
+  const offset = new TextEncoder().encode(first.ui.view.split("🙂")[0]).length;
+  patch(1, "duplicate");
+  patch(2, "bad", offset + 1);
+  patch(2, "bad", offset, 2);
+  patch(2, "bad", offset, 999);
+  patch(2, "x".repeat(65536), offset);
+  assert.equal(stream.entry(1), first);
+  patch(2, "é", offset, 4);
+  patch(1, "older");
+  assert.deepEqual(stream.entry(1).ui, snapshot(2, "漢é"));
+  assert.equal(stream.main, feed);
+
+  live = { ...item, ui: snapshot(4, "recovered") };
+  patch(4, "wrong base");
+  patch(4, "still recovering");
+  await new Promise(setImmediate);
+  assert.equal(machine.requests.filter((r) => r.method === "thread/resume").length, 2);
+  assert.deepEqual(stream.entry(1).ui, live.ui);
+  live = { ...item, ui: snapshot(8, "reconnected") };
+  machine.emitOpen();
+  await stream.refresh();
+  assert.deepEqual(stream.entry(1).ui, live.ui);
+  patch(9, "!", live.ui.view.indexOf("reconnected") + "reconnected".length);
+  assert.deepEqual(stream.entry(1).ui, snapshot(9, "reconnected!"));
+
+  const committed = "```mekugi-view\n" + labelView("reconnected!") + "\n```\n";
+  patch(1, labelView("next"), 0, 0, committed);
+  assert.equal(stream.entry(1).text, committed);
+  assert.deepEqual(stream.entry(1).ui, snapshot(1, "next"));
+  const fallback = "```jsx\n<Bad>\n```";
+  emit("item/agentMessage/delta", { itemId: item.id, delta: fallback });
+  assert.equal(stream.entry(1).ui, undefined);
+  assert.equal(stream.entry(1).text, committed + fallback);
+  patch(1, labelView("superseded"));
+  emit("item/completed", { item: { ...item, text: committed } });
+  patch(1, labelView("late"));
+  assert.equal(stream.entry(1).text, committed);
+  assert.equal(stream.entry(1).ui, undefined);
+  await stream.close();
+});
+
+test("the async answer jump uses question prose, not the interactive view payload", async () => {
+  const call = {
+    id: "ask",
+    type: "agentMessage",
+    delivery: "async",
+    text: '```mekugi-view\n{"version":1,"type":"ui","nodes":[{"kind":"Divider"}]}\n```\n\nHow long?',
+  };
+  const items = [
+    { ...call, questions: [{ id: "q1", question: "How long?" }] },
+    { id: "next", type: "agentMessage", text: "An update." },
+    {
+      id: "reply",
+      type: "userMessage",
+      content: [
+        {
+          type: "text",
+          text: '<question_answers>[{"id":"q1","other":"Ten"}]</question_answers>',
+        },
+      ],
+    },
+  ];
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread("loan", { data: [{ id: "turn", items }] }),
+  });
+  const stream = new Stream();
+  stream.connect("loan", machine);
+  await stream.refresh();
+  assert.equal(stream.entry(1).values[0].questions[0].text, call.text);
+  assert.equal(stream.entry(3).questionReply.items[0].label, "How long?");
+  await stream.close();
+});
+
+test("interruption without a final item keeps prose but drops the unfinished UI", async () => {
+  const threadId = "interrupted";
+  const turn = { id: "turn", status: "inProgress", items: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => resumedThread(threadId, { data: [turn] }),
+  });
+  const stream = new Stream();
+  stream.connect(threadId, machine);
+  await stream.refresh();
+  const ui = { revision: 5, view: '{"type":"ui","version":1,"nodes":[{"kind":"Divider"}]}' };
+  const item = { type: "agentMessage", id: "answer", text: "Started", ui };
+  machine.emitNotification({ method: "item/started", params: { threadId, turnId: turn.id, item } });
+  assert.deepEqual(stream.entry(1).ui, ui);
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId, turn: { ...turn, status: "interrupted" } },
+  });
+  assert.equal(stream.entry(1).text, item.text);
+  assert.equal(stream.entry(1).ui, undefined);
+  await stream.close();
+});
+
+test("side answers recover live UI on reconnect and seal without duplicating the view", async () => {
+  const threadId = "side";
+  const turnId = "s1";
+  const view = '{"type":"ui","version":1,"nodes":[{"kind":"Divider"}]}';
+  const item = { id: "a", type: "agentMessage", text: "Answer\n", ui: { revision: 3, view } };
+  const machine = fakeMachine({
+    "thread/fork": () => ({ thread: { id: threadId } }),
+    "turn/start": () => ({ turn: { id: turnId } }),
+    "thread/resume": () =>
+      resumedThread(threadId, {
+        data: [{ id: turnId, status: "inProgress", items: [item] }],
+      }),
+  });
+  const answer = new SideAnswer(machine, "main");
+  await answer.ask("Compare", []);
+  const emit = (method, params) =>
+    machine.emitNotification({ method, params: { threadId, turnId, ...params } });
+  emit("item/agentMessage/delta", {
+    itemId: item.id,
+    delta: "",
+    ui: { revision: 1, start: 0, remove: 0, insert: view },
+  });
+  assert.equal(answer.exchanges[0].ui.get(item.id).revision, 1);
+  machine.emitOpen();
+  await new Promise(setImmediate);
+  assert.deepEqual(answer.exchanges[0].ui.get(item.id), item.ui);
+  const text = item.text + "```mekugi-view\n" + view + "\n```";
+  emit("item/completed", { item: { ...item, text, ui: undefined } });
+  assert.equal(answer.exchanges[0].messages.get(item.id), text);
+  assert.equal(answer.exchanges[0].ui.size, 0);
+  await answer.close();
+});
+
 test("Stream hydrates via thread/resume and applies live ServerNotification deltas", async () => {
   const machine = fakeMachine({
     "thread/resume": () => ({

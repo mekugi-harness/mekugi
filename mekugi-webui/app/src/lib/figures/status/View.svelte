@@ -1,55 +1,61 @@
 <script lang="ts">
   import { panFigure } from "../pan";
-  import {
-    extractStatusCellSortValue,
-    nextSortState,
-    sortTableRows,
-    type TableSort,
-  } from "../../figure-actions";
-  import { glyphs, type Model, type State } from "./model";
+  import type { TableSort } from "../../figure-actions";
+  import type { Cell, Model, State } from "./model";
+  import TableHeader from "../shared/TableHeader.svelte";
+  import Icon, { type IconName } from "../../ui/Icon.svelte";
   import type { Source } from "../shared/model";
   let {
     model,
+    rows,
     sort,
     onsort,
+    preview,
   }: {
     model: Model;
+    preview: boolean;
+    rows?: Cell[][];
     sort?: TableSort;
     onsort?: (column: number) => void;
   } = $props();
+  const icons: Record<State, IconName> = {
+    failed: "close",
+    blocked: "alertCircle",
+    running: "activity",
+    pending: "clock",
+    cancelled: "stop",
+    unknown: "info",
+    skipped: "forward",
+    passed: "check",
+  };
   let available = $state(0);
   let tableWidth = $state(0);
-  let localSort = $state<TableSort>(null);
-  const activeSort = $derived(onsort ? (sort ?? null) : localSort);
-  const displayRows = $derived(
-    model.type === "table" ? sortTableRows(model.rows, activeSort, extractStatusCellSortValue) : [],
-  );
-  function handleSort(column: number) {
-    if (onsort) onsort(column);
-    else localSort = nextSortState(localSort, column);
-  }
 </script>
 
 {#snippet result(state: State)}
   <span
-    class="inline-flex items-baseline gap-1.5 whitespace-nowrap font-medium"
+    class="inline-flex items-center gap-1 whitespace-nowrap font-medium"
     class:text-positive={state === "passed"}
     class:text-negative={state === "failed"}
     class:text-warning-ink={state === "blocked"}
     class:text-accent-ink={state === "running"}
   >
-    <span aria-hidden="true">{glyphs[state]}</span>{state}
+    <Icon name={icons[state]} size={14} />{state}
   </span>
 {/snippet}
 
 {#snippet link(source: Source)}
-  <a
-    href={source.url}
-    target="_blank"
-    rel="noopener noreferrer"
-    class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 sm:min-h-8"
-    >{source.label}</a
-  >
+  {#if preview}
+    <span>{source.label}</span>
+  {:else}
+    <a
+      href={source.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex min-h-11 min-w-11 items-center text-accent-ink underline underline-offset-4 sm:min-h-8"
+      >{source.label}</a
+    >
+  {/if}
 {/snippet}
 
 {#if model.type === "table"}
@@ -66,40 +72,16 @@
       aria-label={model.title}
       class="w-full border-collapse text-left tabular-nums"
     >
-      <thead
-        ><tr
-          >{#each model.columns as col, i (i)}<th
-              scope="col"
-              aria-sort={activeSort?.column === i
-                ? activeSort.direction === "asc"
-                  ? "ascending"
-                  : "descending"
-                : "none"}
-              class="min-w-24 py-1 pr-3 font-semibold"
-              ><button
-                type="button"
-                class="group/sort inline-flex items-center gap-1 text-left font-semibold text-ink transition-colors hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                onclick={() => handleSort(i)}
-                ><span>{col}</span><span
-                  aria-hidden="true"
-                  class={[
-                    "text-tiny leading-none transition-opacity",
-                    activeSort?.column === i
-                      ? "text-accent-ink opacity-100"
-                      : "text-muted opacity-0 group-hover/sort:opacity-70 group-focus-visible/sort:opacity-70",
-                  ]}
-                  >{activeSort?.column === i
-                    ? activeSort.direction === "asc"
-                      ? "↑"
-                      : "↓"
-                    : "↕"}</span
-                ></button
-              ></th
-            >{/each}</tr
-        ></thead
-      >
+      <thead>
+        <TableHeader
+          columns={model.columns}
+          {sort}
+          {onsort}
+          class="min-w-24 py-1 pr-3 font-semibold"
+        />
+      </thead>
       <tbody>
-        {#each displayRows as row, i (i)}
+        {#each rows ?? model.rows as row, i (i)}
           <tr class="border-t border-border">
             {#each row as cell, j (j)}
               <td class="py-1 pr-3">
@@ -144,9 +126,9 @@
         <div class="ml-auto flex flex-wrap items-center gap-x-3 tabular-nums">
           {#if model.aggregate !== "passed"}{@render result(model.aggregate)}{/if}
           <span
-            class="rounded-full bg-ui-muted px-2 py-0.5"
+            class="inline-flex items-center gap-1 rounded-full bg-ui-muted px-2 py-0.5"
             class:text-positive={model.aggregate === "passed"}
-            >{#if model.aggregate === "passed"}<span aria-hidden="true">✓ </span>{/if}{model.counts
+            >{#if model.aggregate === "passed"}<Icon name="check" size={14} />{/if}{model.counts
               .passed}/{model.counts.total} passed</span
           >
         </div>
@@ -158,7 +140,7 @@
       {#each model.items as item, i (i)}
         <li
           class="flex items-baseline gap-3 py-1.5"
-          class:border-t={summary}
+          class:border-t={summary && i > 0}
           class:border-border={summary}
         >
           {#if !summary}{@render result(item.state)}{/if}

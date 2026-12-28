@@ -1140,7 +1140,7 @@
       <summary
         {@attach trackActivity}
         data-activity-id={row.id}
-        class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted hover:text-ink focus-visible:bg-active focus-visible:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+        class="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-control text-small text-muted outline-none hover:text-ink focus-visible:bg-active focus-visible:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
       >
         <Icon name={preferences.tools === "compact" ? "terminal" : "search"} size={14} />
         <span>{activitySummary(row.activity)}</span>
@@ -1245,7 +1245,7 @@
         ></button>
       {/if}
     {/if}
-    <!-- Resuming an active turn restores its ID but not its live item IDs. -->
+    <!-- A resumed active turn may not identify every unfinished item. -->
     <EntryView
       {entry}
       {delivery}
@@ -1334,7 +1334,7 @@
   </div>
 {/snippet}
 
-<div class="relative min-h-0 flex-1">
+<div class="thread-content relative min-h-0 flex-1">
   {#key transcript}
     <div
       bind:this={scroller}
@@ -1343,10 +1343,7 @@
     >
       <div
         bind:this={contentEl}
-        class={[
-          "mx-auto w-full max-w-column px-6 pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-4",
-          landmarks.length >= 2 && "pl-20 @min-[62rem]:pl-6 max-sm:pl-4",
-        ]}
+        class="thread-column pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:pt-5 max-sm:pb-4"
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>
@@ -1523,8 +1520,6 @@
   }
   :is(.work, .activity) + .answer {
     margin-top: 16px;
-    border-top: 1px solid var(--rule);
-    padding-top: 12px;
   }
 
   /* Hover clocks never allocate a grid track. On touch keep them visible with

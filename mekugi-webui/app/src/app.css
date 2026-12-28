@@ -401,6 +401,16 @@
   background-color: color-mix(in oklab, var(--role) var(--role-depth), #000);
 }
 
+/* The navigator lives in the transcript. Docks, prompts and the composer
+   share its gutter when the centered column has no room beside it. */
+@utility thread-column {
+  @apply mx-auto w-full max-w-column px-6 max-sm:px-4;
+
+  .thread-content:has(.scrubber-host) & {
+    @apply sm:@max-[62rem]:pl-20;
+  }
+}
+
 /* Without hover, actions that hover reveals stay visible. */
 @custom-variant touch (@media (hover: none));
 

@@ -28,6 +28,7 @@
   import { duration } from "./format";
   import { breakable, highlightWithin } from "./highlight";
   import { annotates, failed, family } from "./kinds";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { hasBlockMarkdown, referenceContext, toolLabel } from "./markdown";
   import Path from "./Path.svelte";
@@ -349,13 +350,16 @@
     {:else if fold}
       <button
         type="button"
-        class="inspect sr-only"
+        class="inspect sr-only outline-none"
         aria-expanded={scriptOpen}
         aria-label={`${fold.name}: ${fold.lines}`}
         onclick={() => (scriptOpen = !scriptOpen)}
       ></button>
     {:else if outputDisclosure}
-      <Trace.CollapsibleTrigger class="inspect sr-only" aria-label={`Output: ${output}`} />
+      <Trace.CollapsibleTrigger
+        class="inspect sr-only outline-none"
+        aria-label={`Output: ${output}`}
+      />
     {/if}
     <Trace.Line
       status={exited || actionFailed
@@ -587,10 +591,10 @@
             {@const answer = q.skipped ? "Skipped" : q.answer}
             {@const blockAnswer = answer ? hasBlockMarkdown(answer, questionContext) : false}
             <li>
-              {#if blockQuestion}
-                <Markdown text={questionText} breaks />
+              {#if q.text}
+                <AssistantMarkdown text={q.text} breaks />
               {:else}
-                <Markdown text={questionText} inline />
+                <Markdown text={questionText} inline={!blockQuestion} breaks={blockQuestion} />
               {/if}
               {#if answer}
                 <div class="text-muted">

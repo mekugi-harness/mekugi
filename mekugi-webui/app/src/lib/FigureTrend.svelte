@@ -2,7 +2,7 @@
   import { panFigure } from "./figures/pan";
   import { trendScale, type TrendFigure } from "./figure";
 
-  let { figure }: { figure: TrendFigure } = $props();
+  let { figure, preview }: { figure: TrendFigure; preview: boolean } = $props();
 
   const PALETTE = [
     "var(--accent)",
@@ -106,116 +106,120 @@
 </script>
 
 <div class="space-y-2" bind:clientWidth={containerWidth}>
-  <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Series legend">
-    {#each figure.series as s, si (si)}
-      {@const hidden = hiddenIndices.has(si)}
-      {@const color = PALETTE[si % PALETTE.length]}
-      <button
-        type="button"
-        onclick={() => toggleSeries(si)}
-        aria-pressed={!hidden}
-        class="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs transition-opacity {hidden
-          ? 'text-muted line-through'
-          : 'bg-raised/60 text-ink'}"
-      >
-        <span
-          class="inline-block h-2 w-2 rounded-full"
-          style:background-color={color}
-          aria-hidden="true"
-        ></span>
-        <span>{s.name}</span>
-      </button>
-    {/each}
+  {#if !preview}
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Series legend">
+      {#each figure.series as s, si (si)}
+        {@const hidden = hiddenIndices.has(si)}
+        {@const color = PALETTE[si % PALETTE.length]}
+        <button
+          type="button"
+          onclick={() => toggleSeries(si)}
+          aria-pressed={!hidden}
+          class="inline-flex min-h-11 min-w-11 max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs transition-opacity {hidden
+            ? 'text-muted line-through'
+            : 'bg-raised/60 text-ink'}"
+        >
+          <span
+            class="inline-block h-2 w-2 rounded-full"
+            style:background-color={color}
+            aria-hidden="true"
+          ></span>
+          <span>{s.name}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="contents" inert={preview}>
+    <svg
+      class="h-[200px] w-full touch-pan-y select-none rounded bg-ground/40"
+      viewBox="0 0 {W} {H}"
+      role="slider"
+      aria-valuemin="1"
+      aria-valuemax={figure.labels.length}
+      aria-valuenow={activeIndex + 1}
+      aria-valuetext={[
+        figure.labels[activeIndex],
+        ...visibleSeries.map((s) => s.name + " " + formatVal(s.values[activeIndex])),
+      ].join(", ")}
+      tabindex="0"
+      aria-label={figure.title + " trend chart. Use left and right arrow keys to inspect points."}
+      onpointermove={handlePointer}
+      onpointerdown={handlePointer}
+      onkeydown={handleKeydown}
+    >
+      {#each scale.ticks as t, ti (ti)}
+        {@const ty = yAt(t.value)}
+        <line
+          x1={PAD.left}
+          y1={ty}
+          x2={W - PAD.right}
+          y2={ty}
+          stroke="var(--border)"
+          stroke-dasharray="3 3"
+        />
+        <text x={PAD.left - 6} y={ty + 3} text-anchor="end" fill="var(--muted)" font-size="10">
+          {t.label}
+        </text>
+      {/each}
+
+      <line
+        x1={xAt(activeIndex)}
+        y1={PAD.top}
+        x2={xAt(activeIndex)}
+        y2={H - PAD.bottom}
+        stroke="var(--control)"
+        stroke-width="1"
+      />
+
+      {#each figure.series as s, si (si)}
+        {#if !hiddenIndices.has(si)}
+          {@const color = PALETTE[si % PALETTE.length]}
+          {@const points = s.values.map((v, i) => xAt(i) + "," + yAt(v)).join(" ")}
+          <polyline
+            fill="none"
+            stroke={color}
+            stroke-width="2"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            {points}
+          />
+          <circle
+            cx={xAt(activeIndex)}
+            cy={yAt(s.values[activeIndex])}
+            r="4"
+            fill={color}
+            stroke="var(--surface)"
+            stroke-width="1.5"
+          />
+        {/if}
+      {/each}
+
+      {#each figure.labels as lbl, i (i)}
+        {#if i === figure.labels.length - 1 || (i % stride === 0 && figure.labels.length - 1 - i >= stride)}
+          <text
+            x={xAt(i)}
+            y={H - 8}
+            text-anchor={figure.labels.length === 1
+              ? "middle"
+              : i === 0
+                ? "start"
+                : i === figure.labels.length - 1
+                  ? "end"
+                  : "middle"}
+            fill={i === activeIndex ? "var(--text)" : "var(--muted)"}
+            font-weight={i === activeIndex ? "600" : "400"}
+            font-size="10"
+          >
+            {axisLabel(lbl)}
+          </text>
+        {/if}
+      {/each}
+    </svg>
   </div>
 
-  <svg
-    class="h-[200px] w-full touch-pan-y select-none rounded border border-border/60 bg-ground/40"
-    viewBox="0 0 {W} {H}"
-    role="slider"
-    aria-valuemin="1"
-    aria-valuemax={figure.labels.length}
-    aria-valuenow={activeIndex + 1}
-    aria-valuetext={[
-      figure.labels[activeIndex],
-      ...visibleSeries.map((s) => s.name + " " + formatVal(s.values[activeIndex])),
-    ].join(", ")}
-    tabindex="0"
-    aria-label={figure.title + " trend chart. Use left and right arrow keys to inspect points."}
-    onpointermove={handlePointer}
-    onpointerdown={handlePointer}
-    onkeydown={handleKeydown}
-  >
-    {#each scale.ticks as t, ti (ti)}
-      {@const ty = yAt(t.value)}
-      <line
-        x1={PAD.left}
-        y1={ty}
-        x2={W - PAD.right}
-        y2={ty}
-        stroke="var(--border)"
-        stroke-dasharray="3 3"
-      />
-      <text x={PAD.left - 6} y={ty + 3} text-anchor="end" fill="var(--muted)" font-size="10">
-        {t.label}
-      </text>
-    {/each}
-
-    <line
-      x1={xAt(activeIndex)}
-      y1={PAD.top}
-      x2={xAt(activeIndex)}
-      y2={H - PAD.bottom}
-      stroke="var(--control)"
-      stroke-width="1"
-    />
-
-    {#each figure.series as s, si (si)}
-      {#if !hiddenIndices.has(si)}
-        {@const color = PALETTE[si % PALETTE.length]}
-        {@const points = s.values.map((v, i) => xAt(i) + "," + yAt(v)).join(" ")}
-        <polyline
-          fill="none"
-          stroke={color}
-          stroke-width="2"
-          stroke-linejoin="round"
-          stroke-linecap="round"
-          {points}
-        />
-        <circle
-          cx={xAt(activeIndex)}
-          cy={yAt(s.values[activeIndex])}
-          r="4"
-          fill={color}
-          stroke="var(--surface)"
-          stroke-width="1.5"
-        />
-      {/if}
-    {/each}
-
-    {#each figure.labels as lbl, i (i)}
-      {#if i === figure.labels.length - 1 || (i % stride === 0 && figure.labels.length - 1 - i >= stride)}
-        <text
-          x={xAt(i)}
-          y={H - 8}
-          text-anchor={figure.labels.length === 1
-            ? "middle"
-            : i === 0
-              ? "start"
-              : i === figure.labels.length - 1
-                ? "end"
-                : "middle"}
-          fill={i === activeIndex ? "var(--text)" : "var(--muted)"}
-          font-weight={i === activeIndex ? "600" : "400"}
-          font-size="10"
-        >
-          {axisLabel(lbl)}
-        </text>
-      {/if}
-    {/each}
-  </svg>
-
   <div
-    class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border/60 bg-raised/40 px-2.5 py-1.5 text-xs"
+    class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-raised/40 px-2.5 py-1.5 text-xs"
     data-trend-readout
   >
     <span class="font-medium text-ink">{figure.labels[activeIndex]}</span>
@@ -234,10 +238,7 @@
     {/each}
   </div>
 
-  <details class="text-xs">
-    <summary class="min-h-11 cursor-pointer leading-[44px] text-muted hover:text-ink"
-      >Show underlying data</summary
-    >
+  {#snippet values()}
     <div use:panFigure class="mt-1.5 overflow-x-auto">
       <table aria-label={figure.title} class="w-full border-collapse text-left">
         <thead>
@@ -267,5 +268,15 @@
         </tbody>
       </table>
     </div>
-  </details>
+  {/snippet}
+  {#if preview}
+    <div class="text-xs">{@render values()}</div>
+  {:else}
+    <details class="text-xs">
+      <summary class="min-h-11 cursor-pointer leading-[44px] text-muted hover:text-ink"
+        >Show underlying data</summary
+      >
+      {@render values()}
+    </details>
+  {/if}
 </div>

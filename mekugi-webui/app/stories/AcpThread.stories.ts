@@ -8,6 +8,7 @@ import {
   finalizeAcpStreaming,
   snapshotItemsToProjectedItems,
 } from "../src/lib/acp-projection";
+import schedule from "../../../testdata/intelligent-ui-cards.json";
 import AcpThreadFixture from "./AcpThreadFixture.svelte";
 
 const sampleFigureJson = JSON.stringify({
@@ -224,6 +225,80 @@ export const GeminiFollowUpPreview: Story = {
   args: { ...GeminiFollowUps.args!, preview: true },
   async play({ canvas }) {
     await expect(canvas.getByText(/Memtest86/)).toBeVisible();
+  },
+};
+
+export const RunnerQuestion: Story = {
+  args: {
+    fixture: {
+      agentLabel: "Antigravity",
+      agentKind: "agy",
+      title: "Pick the release runner",
+      projection: {
+        ...createAcpProjectionState(),
+        items: snapshotItemsToProjectedItems([
+          { kind: "user", id: "user", text: "Can we ship within eight minutes?" },
+          {
+            kind: "tool",
+            id: "comparison",
+            title: "MCP Tool exec",
+            status: "completed",
+            rawOutput: { text: '{"ids":["q42"]}' },
+            mekugiItems: [
+              {
+                type: "agentMessage",
+                delivery: "async",
+                id: "ask",
+                text: "```mekugi-view\n" + JSON.stringify(schedule.view) + "\n```",
+                moderation: null,
+                phase: null,
+                memoryCitation: null,
+                questions: [
+                  {
+                    id: "q42",
+                    header: "Release",
+                    question: "Which runner should I start?",
+                    options: [
+                      { label: "Standard", description: "2 CPUs" },
+                      {
+                        label: "Parallel",
+                        description: "8 CPUs",
+                        recommended: true,
+                        preview: {
+                          kind: "figure",
+                          figure: JSON.stringify({
+                            version: 1,
+                            type: "ui",
+                            nodes: [{ kind: "Metric", props: { label: "Total", value: "7 min" } }],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ]),
+      },
+    },
+  },
+  async play({ canvas, canvasElement, userEvent }) {
+    const group = canvas.getByRole("group", { name: "Release" });
+    const prompt = within(group);
+    const composer = canvasElement.querySelector('[data-slot="prompt-input"]')!;
+    const bounds = composer.getBoundingClientRect();
+    const field = group.getBoundingClientRect();
+    await expect(field.left).toBeCloseTo(bounds.left, 0);
+    await expect(field.right).toBeCloseTo(bounds.right, 0);
+    await expect(prompt.getByText("Which runner should I start?")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Use Parallel" }));
+    await expect(canvas.getByText(/Ready · 7 min/, { selector: "span" })).toBeVisible();
+    await expect(prompt.getByRole("radio", { name: /Parallel/ })).toBeChecked();
+    await expect(
+      within(prompt.getByRole("region", { name: "Option preview" })).getByText("7 min"),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/mekugi-view|q42/)).not.toBeInTheDocument();
   },
 };
 

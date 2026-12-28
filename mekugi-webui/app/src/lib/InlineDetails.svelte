@@ -3,6 +3,7 @@
   import { commandResult } from "./command";
   import Code from "./Code.svelte";
   import { contextResetLabel, duration } from "./format";
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ThreadItem } from "./protocol";
   import ResponseCopy from "./ResponseCopy.svelte";
@@ -92,7 +93,7 @@
       <h4 class="mt-2 mb-1 font-medium">Attachments</h4>
       <SourceDetails sources={item.sourceReceipts} />
     {:else if item.type === "agentMessage"}
-      <Markdown text={item.text} quiet />
+      <AssistantMarkdown text={item.text} ui={item.ui} itemId={item.id} quiet />
     {:else if item.type === "mcpToolCall"}
       <p class="mb-1 font-mono text-tiny text-muted">{item.server}:{item.tool}</p>
       {@render codeWell(mcpToolEnvelope(item), "json")}

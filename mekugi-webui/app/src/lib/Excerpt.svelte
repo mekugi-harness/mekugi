@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AssistantMarkdown from "./AssistantMarkdown.svelte";
   import Markdown from "./Markdown.svelte";
   import { caretButton } from "./ui/styles";
 
@@ -31,7 +32,7 @@
   onfocusin={() => (open = true)}
   {@attach measure}
 >
-  <Markdown {text} />
+  {#if noun === "reply"}<AssistantMarkdown {text} />{:else}<Markdown {text} />{/if}
 </div>
 {#if long}
   <!-- The same marker as other disclosures, pointing down while closed. -->

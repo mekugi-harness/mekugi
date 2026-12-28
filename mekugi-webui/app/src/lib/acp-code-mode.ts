@@ -485,13 +485,21 @@ export function analyzeCodeModeScript(
         this.skip();
         return;
       }
+      if (
+        n.type === "TaggedTemplateExpression" &&
+        n.tag?.type === "Identifier" &&
+        n.tag.name === "ui"
+      ) {
+        hasFigureCall = true;
+        return;
+      }
       if (n.type !== "CallExpression") return;
 
       const callee = unwrapChain(n.callee);
       if (!callee) return;
       const index = n.start;
 
-      if (isMemberCall(callee, "figure", "help")) {
+      if (isMemberCall(callee, "ui", "help") || isMemberCall(callee, "figure", "help")) {
         hasFigureHelp = true;
         return;
       }
@@ -1384,7 +1392,7 @@ function computeCodeModeValues(
     hasTextSummary = false,
   } = cell.analysis ?? {};
 
-  // Pure figure.help() capability check matches Codex's "Checked visualization capabilities".
+  // Pure ui.help() (or a historical figure.help()) capability check matches Codex's "Checked visualization capabilities".
   if (hasFigureHelp && !actions.length && !hasDynamicExec && !hasFigureCall && !diffs.length) {
     return {
       entryKind: "tool",
@@ -1566,7 +1574,7 @@ function computeCodeModeValues(
     };
   }
 
-  // Fallback for pure JavaScript cells (e.g. figure(), dynamic scripts).
+  // Fallback for pure JavaScript cells (e.g. UI templates, dynamic scripts).
   // Omit label (or use a "· " annotation) so ValueRow renders the syntax-highlighted
   // JS headline with a foldable "Script N lines" toggle, matching Codex's Run JavaScript.
   const jsTailFields = shouldShowInlineTail(formattedTail, hasTextSummary) ? formattedTail : {};

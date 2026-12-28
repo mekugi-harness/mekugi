@@ -1,3 +1,16 @@
+import type { FigureCell } from "../../figure";
+
+export const maxFigureBytes = 65536;
+
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+export const isCell = (v: unknown): v is FigureCell =>
+  v === null ||
+  typeof v === "string" ||
+  typeof v === "boolean" ||
+  (typeof v === "number" && Number.isFinite(v));
+
 export type Source = { label: string; url: string };
 
 export function parseSources(value: unknown): Source[] | null {

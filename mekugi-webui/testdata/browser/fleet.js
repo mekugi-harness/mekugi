@@ -197,8 +197,8 @@ async (page) => {
   const notices = page.getByRole("region", { name: "Notifications" });
   await notices.getByRole("link", { name: /Approval needed for deployment.*Studio.*Approval needed/ }).waitFor();
   await capture("Incoming approval", notices.getByRole("article").filter({ hasText: "Approval needed for deployment" }));
-  await notices.getByRole("article").filter({ hasText: "Check migration order" })
-    .getByRole("button", { name: "Dismiss notification" }).click();
+  const migrationNotice = notices.getByRole("article").filter({ hasText: "Check migration order" });
+  await migrationNotice.getByRole("button", { name: "Dismiss notification" }).click();
   const filters = workbench.getByRole("group", { name: "Filter by activity" });
   const rows = workbench.getByRole("list", { name: "Threads on Studio" });
   await thread("Review draft").waitFor();
@@ -300,6 +300,7 @@ async (page) => {
   await railSearch.press("Enter");
   await switcher.press("Escape");
   check(await focused(railSearch), "Sidebar search did not restore its keyboard trigger");
+  check(!await migrationNotice.isVisible(), "Switcher restored a dismissed notification");
   await page.keyboard.press("Tab");
   check(await focused(railHide), "Search and collapse are not adjacent in the tab order");
   await page.keyboard.press("Enter");

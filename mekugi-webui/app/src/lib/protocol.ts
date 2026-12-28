@@ -453,6 +453,7 @@ export type FollowUpActions = {
 };
 
 export type Entry = {
+  ui?: Extract<ThreadItem, { type: "agentMessage" }>["ui"];
   followUps?: FollowUpActions;
   sourceReceipts?: Value[];
   rowKey?: string;
@@ -645,6 +646,8 @@ export type Question = {
   id: string;
   header?: string;
   question: string;
+  /** Admitted display Markdown. Keep question identity and reply labels plain. */
+  text?: string;
   isSecret?: boolean;
   options?: Array<QuestionOption>;
 };

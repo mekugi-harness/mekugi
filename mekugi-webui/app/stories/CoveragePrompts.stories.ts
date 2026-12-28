@@ -261,3 +261,59 @@ export const QuestionFigurePreview: Story = {
     await expect(canvas.getByText("42 ms")).toBeVisible();
   },
 };
+
+export const QuestionViewPreview: Story = {
+  args: {
+    item: {
+      ...question,
+      blocking: false,
+      questions: [
+        {
+          id: "capacity",
+          header: "Workers",
+          question: "Which capacity should we reserve?",
+          options: [
+            {
+              label: "Standard",
+              recommended: true,
+              preview: {
+                kind: "figure",
+                figure: JSON.stringify({
+                  type: "ui",
+                  version: 1,
+                  state: { workers: 4 },
+                  nodes: [
+                    {
+                      kind: "Slider",
+                      props: {
+                        label: "Workers",
+                        min: 1,
+                        max: 8,
+                        value: { ref: "workers" },
+                        onChange: "workers",
+                      },
+                    },
+                    {
+                      kind: "Metric",
+                      props: {
+                        label: "Estimated time",
+                        value: { op: "/", args: [120, { ref: "workers" }] },
+                        unit: "s",
+                      },
+                    },
+                  ],
+                }),
+              },
+            },
+            { label: "Maximum", description: "Reserve all eight workers." },
+          ],
+        },
+      ],
+    },
+    total: 1,
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("30 s")).toBeVisible();
+    await expect(canvas.queryByRole("slider")).not.toBeInTheDocument();
+  },
+};
