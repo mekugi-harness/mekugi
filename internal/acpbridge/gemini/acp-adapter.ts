@@ -74,6 +74,7 @@ type DevboxExecJournalEntry = {
   output?: string;
   errorText?: string;
   box?: string;
+  items?: unknown[];
 };
 
 type WakeupReceipt = {
@@ -197,6 +198,7 @@ async function readDevboxExecJournal(path: string, marker: string): Promise<Devb
           output: typeof parsed.output === "string" ? parsed.output : undefined,
           errorText: typeof parsed.errorText === "string" ? parsed.errorText : undefined,
           box: typeof parsed.box === "string" && parsed.box.trim() ? parsed.box.trim() : undefined,
+          items: Array.isArray(parsed.items) && parsed.items.length ? parsed.items : undefined,
         });
       }
     } catch {
@@ -1429,6 +1431,7 @@ export class GeminiAcpAdapter {
               devboxCell,
               rawInput,
               rawOutput: outputText ? { text: outputText } : undefined,
+              ...(matched?.items?.length ? { mekugiItems: matched.items } : {}),
             });
           };
           for (const item of detail.messages) {
@@ -1710,6 +1713,7 @@ export class GeminiAcpAdapter {
               devboxCell,
               rawInput,
               rawOutput: outputText ? { text: outputText } : undefined,
+              ...(call.tool.toolName === "exec" && best.items?.length ? { mekugiItems: best.items } : {}),
             });
           };
 
@@ -1733,7 +1737,16 @@ export class GeminiAcpAdapter {
                 const method = resolveDevboxToolName(saved.toolName, saved.serverName, devboxMcp.name);
                 if (method.toolName === "tool") continue;
                 Object.assign(call.tool, method, { timestampMs: saved.timestampMs });
-                if (call.receipt && method.isExec) continue;
+                if (call.receipt && method.isExec) {
+                  if (call.receipt.items?.length) {
+                    this.notifyUpdate(sessionId, {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: call.tool.callId,
+                      mekugiItems: call.receipt.items,
+                    });
+                  }
+                  continue;
+                }
                 if (call.receipt) {
                   // A buffered wait/list frame can precede the actual exec.
                   claimedJournalKeys.delete(receiptKey(call.receipt));

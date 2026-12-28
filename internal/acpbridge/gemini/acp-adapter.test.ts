@@ -293,6 +293,7 @@ const records = commands.map((cmd, i) => ({
     `text(await tools.exec_command({cmd: "${cmd}"}))`,
   ].join("\n"),
   output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
+  items: [{ type: "commandExecution", id: "cm-cmd-" + i, command: cmd, status: "completed" }],
 }));
 let liveWait = false;
 let wakeupTime = 0;
@@ -591,11 +592,23 @@ try {
   assert.equal(msgChunks, resultText + "\n\n" + videoRef);
 
   setSystemTime();
-  const projected = (events: typeof updates) => events
-    .map(({ params }) => params.update)
-    .filter((update) => update.sessionUpdate === "tool_call_update" && update.status === "completed")
-    .map((update) => [update.rawInput?.Arguments?.code, update.rawOutput?.text]);
-  const expected = records.map((record) => [record.code, record.output]);
+  const projected = (events: typeof updates) => {
+    const byId = new Map<string, { code?: unknown; output?: unknown; items?: unknown; completed: boolean }>();
+    for (const { params } of events) {
+      const update = params.update;
+      if (update.sessionUpdate !== "tool_call_update" || !update.toolCallId) continue;
+      const cur = byId.get(update.toolCallId) ?? { completed: false };
+      if (update.status === "completed") cur.completed = true;
+      if (update.rawInput?.Arguments?.code !== undefined) cur.code = update.rawInput.Arguments.code;
+      if (update.rawOutput?.text !== undefined) cur.output = update.rawOutput.text;
+      if (update.mekugiItems !== undefined) cur.items = update.mekugiItems;
+      byId.set(update.toolCallId, cur);
+    }
+    return [...byId.values()]
+      .filter((c) => c.completed)
+      .map((c) => [c.code, c.output, c.items]);
+  };
+  const expected = records.map((record) => [record.code, record.output, record.items]);
   assert.deepEqual(projected(updates), expected);
   const cells = (events: typeof updates) => events.flatMap(({ params }) => params.update.devboxCell ?? []);
   assert.deepEqual(cells(updates), [{ cellId: "local-1", startedMs }]);
@@ -611,7 +624,7 @@ try {
     });
     assert.equal(emitted.pop()?.error, undefined, sessionId);
     const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
-    assert.deepEqual(projected(replay), sessionId === sid ? expected : [[undefined, undefined], [undefined, undefined]]);
+    assert.deepEqual(projected(replay), sessionId === sid ? expected : [[undefined, undefined, undefined], [undefined, undefined, undefined]]);
     assert.deepEqual(cells(replay), sessionId === sid ? cells(updates) : []);
   }
 
@@ -624,7 +637,7 @@ try {
     assert.equal(emitted.pop()?.error, undefined);
     const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
     const other = sessionId === "c_other";
-    assert.deepEqual(projected(replay), other ? [[undefined, undefined], [undefined, undefined]] : expected);
+    assert.deepEqual(projected(replay), other ? [[undefined, undefined, undefined], [undefined, undefined, undefined]] : expected);
     assert.deepEqual(cells(replay), other ? [] : cells(updates));
   }
 
@@ -655,12 +668,20 @@ try {
       params: { sessionId: sid, prompt: [{ type: "text", text: "List and check" }] },
     });
     assert.deepEqual(emitted.at(-1)?.result, { stopReason: "end_turn" });
-    const settled = new Map((emitted.filter((m) => m.method === "session/update") as typeof updates)
-      .map(({ params }) => params.update)
-      .filter((u) => u.sessionUpdate === "tool_call_update")
-      .map((u) => [u.toolCallId, u.rawInput]));
-    assert.deepEqual([...settled.values()].map((v) => [v?.ToolName, v?.Arguments?.code]), [
-      ["list_boxes", undefined], ["exec", records[1]!.code],
+    const settled = new Map<string, { toolName?: unknown; code?: unknown; items?: unknown }>();
+    for (const { params } of emitted.filter((m) => m.method === "session/update") as typeof updates) {
+      const u = params.update;
+      if (u.sessionUpdate !== "tool_call_update" || !u.toolCallId) continue;
+      const cur = settled.get(u.toolCallId) ?? {};
+      if (u.rawInput) {
+        cur.toolName = u.rawInput.ToolName;
+        cur.code = u.rawInput.Arguments?.code;
+      }
+      if (u.mekugiItems !== undefined) cur.items = u.mekugiItems;
+      settled.set(u.toolCallId, cur);
+    }
+    assert.deepEqual([...settled.values()].map((u) => [u.toolName, u.code, u.items]), [
+      ["list_boxes", undefined, undefined], ["exec", records[1]!.code, records[1]!.items],
     ]);
   }
   lateReceipt = false;
@@ -701,7 +722,8 @@ try {
     });
     assert.equal(emitted.pop()?.error, undefined);
     const messages = (emitted.filter(m => m.method === "session/update") as typeof updates)
-      .flatMap(m => m.params.update.mekugiItems ?? []);
+      .flatMap(m => m.params.update.mekugiItems ?? [])
+      .filter((item: any) => item?.type === "agentMessage");
     assert.deepEqual(messages, [message]);
     const receipts = (emitted.filter(m => m.method === "session/update") as typeof updates)
       .map(m => m.params.update)
@@ -804,7 +826,7 @@ try {
     startedMs: Date.now() - 40_000, finishedMs: Date.now(), code, output: "done",
   }));
   await longPrompt;
-  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [code, "done"]);
+  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [code, "done", undefined]);
   // A token-only ending carries the previous RID in the continuation,
   // but the previous turn's saved wait must not replace a fresh exec.
   liveWait = true;
@@ -817,7 +839,7 @@ try {
     params: { ...long, prompt: [{ type: "text", text: "Next" }] },
   });
   liveWait = false;
-  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [nextCode, "new turn"]);
+  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [nextCode, "new turn", undefined]);
   await cold.handleMessage({ id: 97, method: "session/close", params: long });
 
   // A cancelled first prompt can leave a local receipt but no remote CID.
