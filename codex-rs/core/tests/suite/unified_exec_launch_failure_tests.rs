@@ -89,12 +89,15 @@ async fn check_interrupted_failure(shutdown_while_paused: bool) -> Result<()> {
             ),
         )
         .with_config(|config| {
-            config.features.disable(Feature::ShellSnapshot).unwrap();
+            config
+                .features
+                .disable(Feature::ShellSnapshot)
+                .expect("disable ShellSnapshot");
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
             config
                 .permissions
                 .set_permission_profile(PermissionProfile::Disabled)
-                .unwrap();
+                .expect("disable permission profile");
         })
         .build_with_auto_env(&server)
         .await?;

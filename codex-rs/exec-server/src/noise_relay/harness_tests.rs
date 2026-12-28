@@ -11,7 +11,6 @@ use anyhow::Result;
 use codex_exec_server_protocol::JSONRPCMessage;
 use codex_exec_server_protocol::JSONRPCRequest;
 use codex_exec_server_protocol::RequestId;
-use codex_protocol::protocol::W3cTraceContext;
 use futures::Sink;
 use futures::SinkExt;
 use futures::StreamExt;
@@ -519,7 +518,7 @@ where
     fn on_event(
         &self,
         event: &tracing::Event<'_>,
-        context: tracing_subscriber::layer::Context<'_, S>,
+        _context: tracing_subscriber::layer::Context<'_, S>,
     ) {
         if event.metadata().target() != "codex_otel.trace_safe" {
             return;

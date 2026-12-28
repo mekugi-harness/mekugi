@@ -305,6 +305,13 @@ impl Request {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: http::StatusCode,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,11 +479,4 @@ mod tests {
             assert_eq!(bytes, wire.as_bytes());
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct Response {
-    pub status: http::StatusCode,
-    pub headers: HeaderMap,
-    pub body: Bytes,
 }

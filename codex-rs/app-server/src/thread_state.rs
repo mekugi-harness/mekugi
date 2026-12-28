@@ -421,146 +421,6 @@ pub(crate) async fn resolve_server_request_on_thread_listener(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use codex_app_server_protocol::ApprovalsReviewer;
-    use codex_app_server_protocol::AskForApproval;
-    use codex_app_server_protocol::SandboxPolicy;
-    use codex_file_watcher::FileWatcher;
-    use codex_file_watcher::WatchPath;
-    use codex_utils_absolute_path::AbsolutePathBuf;
-    use pretty_assertions::assert_eq;
-
-    #[tokio::test]
-    async fn shutdown_cancels_listeners_before_releasing_watches() {
-        let manager = ThreadStateManager::new();
-        let state = manager.thread_state(ThreadId::new()).await;
-        let dir = tempfile::tempdir().unwrap();
-        let watcher = Arc::new(FileWatcher::new().unwrap());
-        let (subscriber, _events) = watcher.add_subscriber();
-        let (cancel_tx, mut cancel_rx) = oneshot::channel();
-        {
-            let mut state = state.lock().await;
-            state.cancel_tx = Some(cancel_tx);
-            state.watch_registration = subscriber.register_paths(vec![WatchPath {
-                path: dir.path().to_path_buf(),
-                recursive: true,
-            }]);
-        }
-
-        let registrations = manager.clear_all_listeners().await;
-        assert_eq!(cancel_rx.try_recv(), Ok(()));
-        assert!(registrations[0].registration_succeeded());
-    }
-
-    #[tokio::test]
-    async fn withdrawn_prompt_leaves_replay_before_listener_acknowledges() {
-        use crate::outgoing_message::OutgoingMessageSender;
-        use crate::thread_status::ThreadWatchManager;
-        use codex_app_server_protocol::ServerRequestPayload;
-        use codex_app_server_protocol::ToolRequestUserInputParams;
-
-        let thread_id = ThreadId::new();
-        let (tx, mut wire) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
-        let connection = ConnectionId(1);
-        outgoing.enable_human_approval_connection(connection).await;
-        let scoped =
-            ThreadScopedOutgoingMessageSender::new(outgoing.clone(), vec![connection], thread_id);
-        let (id, receiver) = scoped
-            .send_request(ServerRequestPayload::ToolRequestUserInput(
-                ToolRequestUserInputParams {
-                    thread_id: thread_id.to_string(),
-                    turn_id: "t".into(),
-                    item_id: "q".into(),
-                    questions: vec![],
-                    is_blocking: true,
-                    auto_resolution_ms: None,
-                },
-            ))
-            .await;
-        wire.try_recv().unwrap();
-        let (commands, mut listener) = mpsc::unbounded_channel();
-        let state = Arc::new(Mutex::new(ThreadState {
-            listener_command_tx: Some(commands),
-            ..Default::default()
-        }));
-        let watch = ThreadWatchManager::new();
-        let guard = watch
-            .note_user_input_requested(&thread_id.to_string())
-            .await;
-        // Simulate Core announcing withdrawal. Drive the listener one command
-        // at a time so no client response or scheduler timing is required.
-        let mut finish = Box::pin(finish_prompt(
-            &scoped,
-            std::future::ready(()),
-            id.clone(),
-            receiver,
-            &state,
-            guard,
-        ));
-        assert!(futures::poll!(&mut finish).is_pending());
-        let ThreadListenerCommand::ResolveServerRequest {
-            request_id,
-            completion_tx,
-        } = listener.try_recv().unwrap()
-        else {
-            panic!("expected resolution")
-        };
-        assert_eq!(request_id, id);
-        assert!(
-            outgoing
-                .pending_requests_for_thread(thread_id)
-                .await
-                .is_empty()
-        );
-        completion_tx.send(()).unwrap();
-        assert!(finish.await.is_none());
-    }
-
-    #[test]
-    fn note_thread_settings_reports_only_effective_changes() {
-        let mut state = ThreadState::default();
-        let initial = thread_settings("mock-model");
-        let updated = thread_settings("mock-model-2");
-
-        let results = vec![
-            state.note_thread_settings(initial.clone()),
-            state.note_thread_settings(initial),
-            state.note_thread_settings(updated.clone()),
-            state.note_thread_settings(updated),
-        ];
-
-        use SettingsChange::*;
-        assert_eq!(results, vec![Workspace, Unchanged, Settings, Unchanged]);
-    }
-
-    fn thread_settings(model: &str) -> ThreadSettings {
-        ThreadSettings {
-            disabled_plugin_ids: Vec::new(),
-            environments: Some(Vec::new()),
-            cwd: AbsolutePathBuf::from_absolute_path("/tmp")
-                .expect("absolute path")
-                .into(),
-            approval_policy: AskForApproval::OnRequest,
-            approvals_reviewer: ApprovalsReviewer::User,
-            sandbox_policy: SandboxPolicy::ReadOnly {
-                network_access: false,
-            },
-            active_permission_profile: None,
-            remote_write_guard: Some(true),
-            model: model.to_string(),
-            model_provider: "mock_provider".to_string(),
-            service_tier: None,
-            effort: None,
-            summary: None,
-            multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
-            personality: None,
-        }
-    }
-}
-
 async fn stop_replay(stop: Option<watch::Sender<()>>) {
     if let Some(stop) = stop {
         let _ = stop.send(());
@@ -1130,6 +990,146 @@ impl ThreadStateManager {
                         .is_some_and(|thread_entry| thread_entry.subscriptions.is_empty())
                 })
                 .collect::<Vec<_>>()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_app_server_protocol::ApprovalsReviewer;
+    use codex_app_server_protocol::AskForApproval;
+    use codex_app_server_protocol::SandboxPolicy;
+    use codex_file_watcher::FileWatcher;
+    use codex_file_watcher::WatchPath;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn shutdown_cancels_listeners_before_releasing_watches() {
+        let manager = ThreadStateManager::new();
+        let state = manager.thread_state(ThreadId::new()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let watcher = Arc::new(FileWatcher::new().unwrap());
+        let (subscriber, _events) = watcher.add_subscriber();
+        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        {
+            let mut state = state.lock().await;
+            state.cancel_tx = Some(cancel_tx);
+            state.watch_registration = subscriber.register_paths(vec![WatchPath {
+                path: dir.path().to_path_buf(),
+                recursive: true,
+            }]);
+        }
+
+        let registrations = manager.clear_all_listeners().await;
+        assert_eq!(cancel_rx.try_recv(), Ok(()));
+        assert!(registrations[0].registration_succeeded());
+    }
+
+    #[tokio::test]
+    async fn withdrawn_prompt_leaves_replay_before_listener_acknowledges() {
+        use crate::outgoing_message::OutgoingMessageSender;
+        use crate::thread_status::ThreadWatchManager;
+        use codex_app_server_protocol::ServerRequestPayload;
+        use codex_app_server_protocol::ToolRequestUserInputParams;
+
+        let thread_id = ThreadId::new();
+        let (tx, mut wire) = mpsc::channel(4);
+        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
+        let connection = ConnectionId(1);
+        outgoing.enable_human_approval_connection(connection).await;
+        let scoped =
+            ThreadScopedOutgoingMessageSender::new(outgoing.clone(), vec![connection], thread_id);
+        let (id, receiver) = scoped
+            .send_request(ServerRequestPayload::ToolRequestUserInput(
+                ToolRequestUserInputParams {
+                    thread_id: thread_id.to_string(),
+                    turn_id: "t".into(),
+                    item_id: "q".into(),
+                    questions: vec![],
+                    is_blocking: true,
+                    auto_resolution_ms: None,
+                },
+            ))
+            .await;
+        wire.try_recv().unwrap();
+        let (commands, mut listener) = mpsc::unbounded_channel();
+        let state = Arc::new(Mutex::new(ThreadState {
+            listener_command_tx: Some(commands),
+            ..Default::default()
+        }));
+        let watch = ThreadWatchManager::new();
+        let guard = watch
+            .note_user_input_requested(&thread_id.to_string())
+            .await;
+        // Simulate Core announcing withdrawal. Drive the listener one command
+        // at a time so no client response or scheduler timing is required.
+        let mut finish = Box::pin(finish_prompt(
+            &scoped,
+            std::future::ready(()),
+            id.clone(),
+            receiver,
+            &state,
+            guard,
+        ));
+        assert!(futures::poll!(&mut finish).is_pending());
+        let ThreadListenerCommand::ResolveServerRequest {
+            request_id,
+            completion_tx,
+        } = listener.try_recv().unwrap()
+        else {
+            panic!("expected resolution")
+        };
+        assert_eq!(request_id, id);
+        assert!(
+            outgoing
+                .pending_requests_for_thread(thread_id)
+                .await
+                .is_empty()
+        );
+        completion_tx.send(()).unwrap();
+        assert!(finish.await.is_none());
+    }
+
+    #[test]
+    fn note_thread_settings_reports_only_effective_changes() {
+        let mut state = ThreadState::default();
+        let initial = thread_settings("mock-model");
+        let updated = thread_settings("mock-model-2");
+
+        let results = vec![
+            state.note_thread_settings(initial.clone()),
+            state.note_thread_settings(initial),
+            state.note_thread_settings(updated.clone()),
+            state.note_thread_settings(updated),
+        ];
+
+        use SettingsChange::*;
+        assert_eq!(results, vec![Workspace, Unchanged, Settings, Unchanged]);
+    }
+
+    fn thread_settings(model: &str) -> ThreadSettings {
+        ThreadSettings {
+            disabled_plugin_ids: Vec::new(),
+            environments: Some(Vec::new()),
+            cwd: AbsolutePathBuf::from_absolute_path("/tmp")
+                .expect("absolute path")
+                .into(),
+            approval_policy: AskForApproval::OnRequest,
+            approvals_reviewer: ApprovalsReviewer::User,
+            sandbox_policy: SandboxPolicy::ReadOnly {
+                network_access: false,
+            },
+            active_permission_profile: None,
+            remote_write_guard: Some(true),
+            model: model.to_string(),
+            model_provider: "mock_provider".to_string(),
+            service_tier: None,
+            effort: None,
+            summary: None,
+            multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
+            personality: None,
         }
     }
 }

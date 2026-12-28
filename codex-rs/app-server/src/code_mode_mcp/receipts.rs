@@ -599,6 +599,7 @@ fn normalize_rel_path(path: &str) -> String {
     path.strip_prefix("./").unwrap_or(path).to_string()
 }
 
+#[allow(clippy::expect_used)]
 fn path_uri_from_dir(dir: &Path) -> PathUri {
     if let Ok(uri) = PathUri::from_host_native_path(dir) {
         return uri;

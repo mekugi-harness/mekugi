@@ -122,7 +122,9 @@ impl RetainedImages {
         }
         let brands = data.get(8..size)?;
         if brands
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .any(|(index, brand)| index != 1 && brand.starts_with(b"mp4"))
         {

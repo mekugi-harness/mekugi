@@ -706,10 +706,13 @@ async fn pty_manager_lists_and_stops_background_processes() {
 #[test]
 fn mcp_max_yield_time_stays_below_three_minute_client_timeout() {
     assert_eq!(super::MAX_YIELD_TIME_MS, 120_000);
-    assert!(super::MAX_YIELD_TIME_MS < 180_000);
+    const {
+        assert!(super::MAX_YIELD_TIME_MS < 180_000);
+    }
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_invalid_type)]
 async fn schedule_wakeup_and_switch_project_work_over_mcp() {
     let tmp = TempDir::new().unwrap();
     let figure_dir = tmp.path().join("figures");

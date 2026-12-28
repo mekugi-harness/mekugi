@@ -2478,7 +2478,6 @@ impl ThreadRequestProcessor {
                     responsesapi_client_metadata: Some(responsesapi_client_metadata),
                     disable_mcp: true,
                     interrupt_on_cancel: Some(true),
-                    ..Default::default()
                 },
                 /*automatic_prediction*/ false,
                 /*composer_prediction_budget_exempt*/ true,

@@ -44,7 +44,7 @@ fn memory_tool_namespace_matches_responses_api_identifier() {
 
 #[test]
 fn tools_are_not_contributed_without_thread_config() {
-    let extension = MemoriesExtension::default();
+    let extension = MemoriesExtension;
 
     assert!(
         extension
@@ -58,7 +58,7 @@ fn tools_are_not_contributed_without_thread_config() {
 
 #[test]
 fn tools_are_not_contributed_when_disabled() {
-    let extension = MemoriesExtension::default();
+    let extension = MemoriesExtension;
     let thread_store = ExtensionData::new("thread");
     thread_store.insert(MemoriesExtensionConfig {
         version: codex_protocol::MemoryVersion::V1,
@@ -76,7 +76,7 @@ fn tools_are_not_contributed_when_disabled() {
 
 #[test]
 fn tools_are_not_contributed_when_dedicated_tools_disabled() {
-    let extension = MemoriesExtension::default();
+    let extension = MemoriesExtension;
     let thread_store = ExtensionData::new("thread");
     thread_store.insert(MemoriesExtensionConfig {
         version: codex_protocol::MemoryVersion::V1,
@@ -94,7 +94,7 @@ fn tools_are_not_contributed_when_dedicated_tools_disabled() {
 
 #[test]
 fn tools_are_contributed_when_enabled_with_dedicated_tools() {
-    let extension = MemoriesExtension::default();
+    let extension = MemoriesExtension;
     let thread_store = ExtensionData::new("thread");
     thread_store.insert(MemoriesExtensionConfig {
         version: codex_protocol::MemoryVersion::V1,
@@ -185,7 +185,7 @@ async fn prompt_contribution_uses_memory_summary_when_enabled() {
     .await
     .expect("write memory summary");
 
-    let extension = MemoriesExtension::default();
+    let extension = MemoriesExtension;
     let thread_store = ExtensionData::new("thread");
     thread_store.insert(MemoriesExtensionConfig {
         version: codex_protocol::MemoryVersion::V1,

@@ -514,7 +514,7 @@ async fn workspace_image_can_be_edited_at_the_reported_path(sandbox: SandboxMode
     assert_eq!(
         edit.input_images,
         vec![ImageGenerationInputImage {
-            path: path.into(),
+            path,
             sha256: format!("{:x}", Sha256::digest(TINY_PNG_BYTES)),
         }]
     );

@@ -572,11 +572,14 @@ text(JSON.stringify(await tools.request_user_input_async({})))"#, json!({ "quest
     for request in &requests {
         let body = request.body_json();
         let tools = body["tools"].as_array().expect("request tools");
-        let exec = tools.iter().find(|t| t["name"] == "exec").unwrap();
+        let exec = tools
+            .iter()
+            .find(|t| t["name"] == "exec")
+            .expect("exec tool");
         assert!(
             exec["description"]
                 .as_str()
-                .unwrap()
+                .expect("exec description")
                 .contains(&expected_description)
         );
         assert!(

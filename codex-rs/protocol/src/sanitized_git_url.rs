@@ -27,6 +27,14 @@ impl TryFrom<&str> for SanitizedGitUrl {
     type Error = &'static str;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for SanitizedGitUrl {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         // Remote helpers wrap another remote, so peel off their prefixes
         // without recursion before passing the address to the Git URL parser.
         let mut address = value;

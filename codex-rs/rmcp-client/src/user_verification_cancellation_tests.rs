@@ -799,7 +799,7 @@ async fn blocked_oauth_persistence_does_not_retain_the_installed_service() -> an
         anyhow::bail!("installed session did not return its OAuth runtime");
     };
     let _manager_guard = manager.lock().await;
-    let mut persistence = Box::pin(persistor.persist_if_needed());
+    let mut persistence = std::pin::pin!(persistor.persist_if_needed());
     assert!(futures::poll!(persistence.as_mut()).is_pending());
     timeout(LIFECYCLE_TIMEOUT, client.shutdown()).await?;
     assert!(

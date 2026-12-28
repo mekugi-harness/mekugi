@@ -45,6 +45,14 @@ impl TryFrom<&str> for ThreadGoalStatus {
     type Error = anyhow::Error;
 
     fn try_from(value: &str) -> Result<Self> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for ThreadGoalStatus {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
         match value {
             "active" => Ok(Self::Active),
             "paused" => Ok(Self::Paused),

@@ -877,12 +877,10 @@ async fn host_accounting_reports_raw_usage_and_preserves_error_semantics(
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_config(move |config| {
-            for feature in [Feature::InstantInterrupt] {
-                config
-                    .features
-                    .enable(feature)
-                    .expect("enable test feature");
-            }
+            config
+                .features
+                .enable(Feature::InstantInterrupt)
+                .expect("enable test feature");
             config.model_provider.stream_max_retries = Some(2);
             config.model_provider.request_max_retries = Some(0);
             // This allowance would admit the response. The selected host can still stop it.

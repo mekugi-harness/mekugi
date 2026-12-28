@@ -238,7 +238,6 @@ mod tests {
     use tokio::io::DuplexStream;
     use tokio::io::Lines;
     use tokio::io::duplex;
-    use tokio::sync::mpsc;
     use tokio::task::JoinHandle;
     use tokio::time::timeout;
 
@@ -246,7 +245,6 @@ mod tests {
     use crate::ExecServerRuntimeOptions;
     use crate::ProcessId;
     use crate::connection::JsonRpcConnection;
-    use crate::connection::JsonRpcConnectionEvent;
     use crate::protocol::ENVIRONMENT_INFO_METHOD;
     use crate::protocol::ENVIRONMENT_STATUS_METHOD;
     use crate::protocol::EXEC_METHOD;

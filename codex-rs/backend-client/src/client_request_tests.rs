@@ -1,5 +1,4 @@
 use std::io::BufRead;
-use std::io::Read;
 use std::io::Write;
 use std::net::TcpListener;
 use std::process::Command;
@@ -162,12 +161,10 @@ async fn bootstrap_gets_keep_default_responses_without_proxy_retry() {
     for status in [200, 401, 403, 407, 429, 503] {
         let issuer = MockServer::start().await;
         let proxy = MockServer::start().await;
-        for endpoint in ["accounts/check"] {
-            cache_system_proxy_route_for_test(
-                &format!("{}/api/codex/{endpoint}", issuer.uri()),
-                proxy.uri(),
-            );
-        }
+        cache_system_proxy_route_for_test(
+            &format!("{}/api/codex/accounts/check", issuer.uri()),
+            proxy.uri(),
+        );
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(status).set_body_json(serde_json::json!({})))
             .expect(1)
@@ -197,9 +194,7 @@ async fn bootstrap_gets_honor_disabled_fallback() {
     }
     let proxy = MockServer::start().await;
     let base_url = BLOCKED_ORIGIN;
-    for endpoint in ["accounts/check"] {
-        cache_system_proxy_route_for_test(&format!("{base_url}/api/codex/{endpoint}"), proxy.uri());
-    }
+    cache_system_proxy_route_for_test(&format!("{base_url}/api/codex/accounts/check"), proxy.uri());
     let client = Client::new(
         base_url,
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -212,12 +207,10 @@ async fn bootstrap_gets_honor_disabled_fallback() {
 async fn bootstrap_gets_preserve_network_policy_with_fallback_enabled() {
     let issuer = MockServer::start().await;
     let proxy = MockServer::start().await;
-    for endpoint in ["accounts/check"] {
-        cache_system_proxy_route_for_test(
-            &format!("{}/api/codex/{endpoint}", issuer.uri()),
-            proxy.uri(),
-        );
-    }
+    cache_system_proxy_route_for_test(
+        &format!("{}/api/codex/accounts/check", issuer.uri()),
+        proxy.uri(),
+    );
     let controller = codex_http_client::NetworkPolicyController::default();
     let client = Client::new(
         issuer.uri(),

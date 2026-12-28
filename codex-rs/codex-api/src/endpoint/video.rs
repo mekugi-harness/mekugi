@@ -50,8 +50,11 @@ pub async fn upload_video(
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
-        HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}"))
-            .expect("UUID is a valid boundary"),
+        HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")).map_err(
+            |err| ApiError::InvalidRequest {
+                message: err.to_string(),
+            },
+        )?,
     );
     let response = EndpointSession::new(transport, provider, auth)
         .execute_with(Method::POST, "files", headers, None, |request| {

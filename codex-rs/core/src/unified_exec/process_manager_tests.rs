@@ -458,6 +458,7 @@ async fn one_shot_runtime_resumes_before_result_delivery(exited: bool) {
 #[test_case::test_case(false; "in_flight")]
 #[test_case::test_case(true; "stalled")]
 #[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_invalid_type)]
 async fn one_shot_timeout_waits_for_in_flight_capture(stalled: bool) {
     let process = crate::unified_exec::process_tests::remote_process(
         codex_exec_server::WriteStatus::Accepted,
@@ -671,6 +672,7 @@ async fn cancelled_stdin_wait_preserves_remote_output() {
 #[test_case::test_case(true, true; "cancelled_before_acceptance")]
 #[test_case::test_case(true, false; "accepted")]
 #[tokio::test]
+#[allow(clippy::await_holding_invalid_type)]
 async fn foreground_handoff_requires_a_live_caller(received: bool, cancelled: bool) {
     let process = Arc::new(
         crate::unified_exec::process_tests::remote_process(

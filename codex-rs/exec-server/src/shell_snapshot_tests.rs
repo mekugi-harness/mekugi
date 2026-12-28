@@ -1,25 +1,14 @@
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
-use super::CapturePurpose;
 use super::MAX_FILE_SNAPSHOT_BYTES;
-use super::MAX_SNAPSHOT_ATTEMPTS;
 use super::MAX_SNAPSHOT_BYTES;
-use super::SNAPSHOT_RETRY_BACKOFF;
-use super::ShellSnapshotCache;
 use super::SnapshotReplay;
 use super::parse_snapshot;
-use crate::process_sandbox::prepare_exec_request_with_telemetry;
-use crate::process_telemetry::ProcessTelemetry;
 use crate::protocol::ExecEnvPolicy;
-use crate::protocol::ExecParams;
-use crate::protocol::ProcessId;
-use crate::protocol::ShellInfo;
-use crate::protocol::ShellSnapshotRequest;
 
 #[test]
 fn snapshot_size_limit_counts_state_and_environment_before_filtering() {

@@ -845,7 +845,7 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
     for (call, expected) in [
         ("file", "Expected a project directory"),
         ("early", "shell commands"),
-        ("move", new.path().to_str().unwrap()),
+        ("move", new.path().to_str().expect("utf-8 temp path")),
         ("back", "recorded workspace change"),
     ] {
         let output = mock.function_call_output_text(call);
@@ -918,7 +918,7 @@ async fn switch_project_retargets_active_step_listing_and_resume(edit: &str) -> 
     .await??;
     assert!(
         mock.function_call_output_text("retry")
-            .unwrap()
+            .expect("retry output")
             .contains("recorded workspace change")
     );
     Ok(())

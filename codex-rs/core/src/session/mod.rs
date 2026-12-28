@@ -1918,27 +1918,27 @@ impl Session {
     #[instrument(level = "trace", skip_all)]
     async fn record_exec_store_reset(&self, turn: &TurnContext) {
         const NOTICE: &str = "Fresh exec runtime: reinitialize stored helpers before using load().";
-        static STORE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-            regex_lite::Regex::new(r"\bstore\s*\(").expect("valid store pattern")
-        });
-        let state = self.state.lock().await;
-        let needs_notice = state.history.raw_items().rev().find_map(|item| match item {
-            ResponseItem::CustomToolCall {
-                name,
-                namespace,
-                input,
-                ..
-            } if STORE.is_match(input) => {
-                let tool = codex_tools::ToolName::new(namespace.clone(), name.as_str());
-                crate::tools::code_mode::is_exec_tool_name(&tool).then_some(true)
-            }
-            ResponseItem::Message { role, content, .. } if role == "developer" => content
-                .iter()
-                .any(|part| matches!(part, ContentItem::InputText { text, .. } if text == NOTICE))
-                .then_some(false),
-            _ => None,
-        });
-        drop(state);
+        static STORE: std::sync::LazyLock<Option<regex_lite::Regex>> =
+            std::sync::LazyLock::new(|| regex_lite::Regex::new(r"\bstore\s*\(").ok());
+        let needs_notice = {
+            let state = self.state.lock().await;
+            state.history.raw_items().rev().find_map(|item| match item {
+                ResponseItem::CustomToolCall {
+                    name,
+                    namespace,
+                    input,
+                    ..
+                } if STORE.as_ref().is_some_and(|re| re.is_match(input)) => {
+                    let tool = codex_tools::ToolName::new(namespace.clone(), name.as_str());
+                    crate::tools::code_mode::is_exec_tool_name(&tool).then_some(true)
+                }
+                ResponseItem::Message { role, content, .. } if role == "developer" => content
+                    .iter()
+                    .any(|part| matches!(part, ContentItem::InputText { text, .. } if text == NOTICE))
+                    .then_some(false),
+                _ => None,
+            })
+        };
         if needs_notice == Some(true) {
             let notice = DeveloperInstructions::new(NOTICE)
                 .with_metadata(ContentItemMetadata::tool(/*namespace*/ None));

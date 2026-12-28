@@ -30,11 +30,19 @@ impl SessionId {
     }
 }
 
+impl std::str::FromStr for SessionId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::from_string(value)
+    }
+}
+
 impl TryFrom<&str> for SessionId {
     type Error = uuid::Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::from_string(value)
+        value.parse()
     }
 }
 

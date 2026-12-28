@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::sync::Weak;
 
 use crate::CellId;
@@ -43,7 +44,7 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
     pub fn active_count(&self) -> usize {
         self.delegates
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .values()
             .filter(|d| d.strong_count() != 0)
             .count()
@@ -61,13 +62,19 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
             .await?;
         let id = cell.cell_id.clone();
         {
-            let mut delegates = self.delegates.lock().unwrap();
+            let mut delegates = self
+                .delegates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             delegates.retain(|_, d| d.strong_count() != 0);
             delegates.insert(id.clone(), Arc::downgrade(&delegate));
         }
         let response = cell.initial_response().await;
         if !matches!(response, Ok(RuntimeResponse::Yielded { .. })) {
-            self.delegates.lock().unwrap().remove(&id);
+            self.delegates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
         }
         response
     }
@@ -84,7 +91,7 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
         let delegate = self
             .delegates
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&id)
             .and_then(Weak::upgrade);
         let outcome = if terminate {
@@ -101,7 +108,10 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
             outcome,
             WaitOutcome::LiveCell(RuntimeResponse::Yielded { .. })
         ) {
-            self.delegates.lock().unwrap().remove(&id);
+            self.delegates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
         }
         let delegate = match outcome {
             WaitOutcome::LiveCell(_) => delegate,

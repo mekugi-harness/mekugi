@@ -8499,7 +8499,7 @@ async fn cancelled_mcp_refresh_remains_pending() {
     {
         let _state = session.state.lock().await;
         {
-            let mut refresh = Box::pin(session.refresh_mcp_if_dirty());
+            let mut refresh = std::pin::pin!(session.refresh_mcp_if_dirty());
             let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
             assert!(std::future::Future::poll(refresh.as_mut(), &mut context).is_pending());
             assert!(

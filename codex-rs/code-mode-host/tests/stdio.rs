@@ -811,7 +811,10 @@ impl CodeModeSessionDelegate for FsRoundTripDelegate {
             );
             let mut input = invocation.input.expect("fs input");
             assert_eq!(input["path"], "large");
-            let mut file = self.0.lock().unwrap();
+            let mut file = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match input["op"].as_str() {
                 Some("writeFile") => {
                     assert_eq!(input["flag"], "wx");

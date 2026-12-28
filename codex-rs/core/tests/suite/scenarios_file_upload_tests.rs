@@ -84,7 +84,7 @@ async fn file_upload_routes_each_modality(audio: bool, video: bool) -> Result<()
         assert_eq!(
             body["tools"]
                 .as_array()
-                .unwrap()
+                .expect("request tools")
                 .contains(&json!({"type":"video_read","execution":"server"})),
             video
         );
@@ -96,7 +96,7 @@ async fn file_upload_routes_each_modality(audio: bool, video: bool) -> Result<()
                     .strip_suffix(']')
                     .filter(|p| p.ends_with(".bin"))
             })
-            .unwrap();
+            .expect("attached bin path");
         assert_eq!(fs::read(path)?, vec![0, 255, 1]);
         assert!(!body.to_string().contains("dGVzdC1tb3ZpZQ=="));
     }

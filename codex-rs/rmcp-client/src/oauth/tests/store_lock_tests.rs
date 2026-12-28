@@ -1,6 +1,5 @@
 #![cfg(test)]
 
-use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;

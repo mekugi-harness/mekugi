@@ -45,11 +45,19 @@ impl ThreadId {
     }
 }
 
+impl std::str::FromStr for ThreadId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::from_string(value)
+    }
+}
+
 impl TryFrom<&str> for ThreadId {
     type Error = uuid::Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::from_string(value)
+        value.parse()
     }
 }
 

@@ -241,8 +241,12 @@ async fn exercise_worker_lifetime(
     );
     impl CodeModePreviewFs for Paused {
         fn apply<'a>(&'a mut self, _: Value) -> CodeModeSessionResultFuture<'a, Option<Value>> {
-            self.0.take().expect("single callback").send(()).unwrap();
-            let release = self.1.take().unwrap();
+            let (Some(signal), Some(release)) = (self.0.take(), self.1.take()) else {
+                return Box::pin(async { Err("single callback".to_string()) });
+            };
+            if signal.send(()).is_err() {
+                return Box::pin(async { Err("signal receiver dropped".to_string()) });
+            }
             Box::pin(async move {
                 release.await.map_err(|err| err.to_string())?;
                 Ok(Some(json!({})))
@@ -283,7 +287,9 @@ async fn exercise_worker_lifetime(
                 .args(["-KILL", &worker.to_string()])
                 .status()?;
             anyhow::ensure!(status.success(), "could not terminate worker");
-            release.send(()).unwrap();
+            release
+                .send(())
+                .map_err(|()| anyhow::anyhow!("release receiver dropped"))?;
             assert!(revision.await.is_err());
         } else {
             drop(revision);

@@ -21,10 +21,10 @@ use crate::regular_file;
 #[tokio::test]
 async fn stalled_open_does_not_block_other_handles() -> Result<()> {
     let manager = FileHandleManager::default();
-    let mut stalled = Box::pin(manager.reserve("stalled".to_string())?.open(pending()));
+    let mut stalled = std::pin::pin!(manager.reserve("stalled".to_string())?.open(pending()));
     assert!(futures::poll!(stalled.as_mut()).is_pending());
 
-    let mut other = Box::pin(
+    let mut other = std::pin::pin!(
         manager
             .reserve("other".to_string())?
             .open(ready(Ok(File::from_std(tempfile::tempfile()?)))),

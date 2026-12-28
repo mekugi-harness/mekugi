@@ -96,6 +96,7 @@ impl ThreadWatchManager {
 
     // Serialize snapshot delivery with changes, including connection replay.
     // Async prompts can outlive a turn and must not keep a thread running.
+    #[allow(clippy::await_holding_invalid_type)]
     pub(crate) async fn set_pending_questions(&self, thread_id: &str, pending: bool) {
         let mut ids = self.pending_questions.lock().await;
         let changed = if pending {
@@ -108,6 +109,7 @@ impl ThreadWatchManager {
         }
     }
 
+    #[allow(clippy::await_holding_invalid_type)]
     pub(crate) async fn replay_questions(&self, connection: ConnectionId) {
         let ids = self.pending_questions.lock().await;
         if !ids.is_empty() {

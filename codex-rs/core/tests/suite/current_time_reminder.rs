@@ -843,10 +843,10 @@ fn persistent_clock_fixture(
             let budget = model
                 .model_messages
                 .as_mut()
-                .unwrap()
+                .expect("model_messages")
                 .persistent_turn_budget
                 .as_mut()
-                .unwrap();
+                .expect("persistent_turn_budget");
             assert_eq!(
                 (budget.budget_seconds, budget.refresh_interval_seconds),
                 (86_400, Some(43_200))
@@ -860,7 +860,10 @@ fn persistent_clock_fixture(
                 CurrentTimeSource::External,
             );
             config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
-            config.features.enable(Feature::TokenBudget).unwrap();
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("enable TokenBudget");
         })
         .with_external_time_provider(clock)
 }
