@@ -18,6 +18,7 @@
   import MachineTarget from "./MachineTarget.svelte";
   import { prewarmHighlighter } from "./highlight";
   import { hub, type Machine } from "./hub.svelte";
+  import { threadUndoKey, undo } from "./undo.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
   import * as DialogPrimitive from "./ui/dialog";
@@ -623,9 +624,35 @@
     acpStream?.machineState?.rows.find((row) => row.stateId === pinId)?.pinned,
   );
   const canAct = $derived(currentSession && activeStream.connection === "open");
-  const canArchive = $derived(
-    canAct && !!composer && (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
+  const archiveStateId = $derived(
+    acpStream ? acpStream.stateId : showingSide && oneOff ? oneOff.thread : id,
   );
+  const canArchive = $derived(
+    canAct &&
+      !!composer &&
+      !undo.isHidden(threadUndoKey(machine.id, archiveStateId)) &&
+      (!acpStream || !hub.isArchived(machine.id, acpStream.stateId)),
+  );
+  function scheduleArchive() {
+    const owner = machine;
+    const stateId = archiveStateId;
+    const targetTitle = title;
+    const targetAcp = acpStream;
+    const targetSide = showingSide;
+    undo.schedule({
+      targetKey: threadUndoKey(owner.id, stateId),
+      label: targetSide ? "One-off archived" : "Thread archived",
+      title: targetTitle,
+      machine: owner.label,
+      icon: "archive",
+      commit: () =>
+        targetAcp
+          ? hub.archiveAcpThread(owner.id, targetAcp.stateId)
+          : targetSide
+            ? closeOneOff()
+            : semantic.archive(),
+    });
+  }
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     const action = shortcuts.match(event);
@@ -639,7 +666,7 @@
       )
         return;
       event.preventDefault();
-      if (!event.repeat) composer?.openArchive();
+      if (!event.repeat) scheduleArchive();
       return;
     }
     if (action === "Hooks" || action === "Debug") {
@@ -897,7 +924,7 @@
             onerror={(error) => (forkError = error)}
             disabled={!canAct}
             archiveDisabled={!canArchive}
-            onarchive={() => composer?.openArchive()}
+            onarchive={scheduleArchive}
           />
         {/key}
       {:else}
@@ -1156,12 +1183,7 @@
             oneOffOpen={acpStream ? false : !!oneOff}
             inOneOff={acpStream ? false : showingSide}
             ononeoff={openOneOff}
-            onarchive={() =>
-              acpStream
-                ? hub.archiveAcpThread(machine.id, acpStream.stateId)
-                : showingSide
-                  ? closeOneOff()
-                  : semantic.archive()}
+            onarchive={scheduleArchive}
             oncontext={acpStream ? undefined : () => (contextOpen = true)}
             asking={acpStream
               ? acpPermissions.length > 0 || questionChannel.length > 0

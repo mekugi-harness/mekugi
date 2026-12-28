@@ -383,7 +383,11 @@ export const AgyActions: Story = {
         "true",
       );
     await userEvent.click(body.getByRole("menuitem", { name: "Close" }));
-    await expect(await body.findByRole("dialog", { name: "Close this thread?" })).toBeVisible();
+    const notifications = within(body.getByRole("region", { name: "Notifications" }));
+    const toast = await notifications.findByRole("status");
+    await expect(toast).toHaveTextContent("Thread closed");
+    await userEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await expect(notifications.queryByRole("status")).toBeNull();
   },
 };
 

@@ -82,7 +82,7 @@
     oneOffOpen: boolean;
     inOneOff: boolean;
     ononeoff: (draft: Omit<InitialInput, "started" | "onstarted">) => Promise<string | undefined>;
-    onarchive: () => Promise<string | undefined>;
+    onarchive: () => void;
     oncontext?: () => void;
     asking?: boolean;
     unavailable?: string;
@@ -121,7 +121,6 @@
   let field = $state<ReturnType<typeof DraftField>>();
   let controller = $state<AbortController>();
   let fileRequest = $state<AbortController>();
-  let archiveTarget = $state<{ thread: string; pending: boolean; error?: string }>();
   let rewindThread = $state<string>();
   let replacing = $state(false);
   let threadModels = $state.raw<Model[]>([]);
@@ -156,7 +155,6 @@
       items = current.items;
       skills = current.skills;
       overwrite = undefined;
-      archiveTarget = undefined;
       replacing = false;
       persistentPicker = undefined;
       presetDialog = undefined;
@@ -500,7 +498,7 @@
           slashActions: {
             archive() {
               finishInDialog();
-              openArchive();
+              onarchive();
               text = "";
             },
             rewind() {
@@ -658,24 +656,6 @@
 
   export function focus() {
     field?.focus();
-  }
-
-  export function openArchive() {
-    archiveTarget = { thread, pending: false };
-    error = undefined;
-  }
-
-  async function confirmArchive() {
-    const target = archiveTarget;
-    if (!target || target.pending || target.thread !== thread) return;
-    target.pending = true;
-    target.error = undefined;
-    const failure = await onarchive();
-    if (archiveTarget !== target) return;
-    if (failure) {
-      target.error = failure;
-      target.pending = false;
-    } else archiveTarget = undefined;
   }
 
   async function rewrite(next: string) {
@@ -1054,28 +1034,6 @@
       void rewrite(draft);
     }}
   />
-{/if}
-
-{#if archiveTarget?.thread === thread}
-  <Dialog title="Archive thread?" onclose={() => (archiveTarget = undefined)}>
-    <p class="mb-2 font-medium wrap-anywhere">{machine.label}</p>
-    <p>
-      {acpStream
-        ? "This hides the thread from the list without stopping active work."
-        : stoppable
-          ? "This will stop the current turn and archive the thread."
-          : "This will archive the current thread."}
-    </p>
-    {#if archiveTarget.error}<Alert class="mt-2">{archiveTarget.error}</Alert>{/if}
-    <div class="mt-4 flex justify-end gap-2">
-      <Button variant="quiet" data-initial-focus onclick={() => (archiveTarget = undefined)}>
-        {archiveTarget.pending ? "Dismiss" : "Cancel"}
-      </Button>
-      <Button variant="danger" disabled={archiveTarget.pending} onclick={confirmArchive}>
-        {archiveTarget.pending ? "Archiving…" : "Archive"}
-      </Button>
-    </div>
-  </Dialog>
 {/if}
 
 {#if replacing}

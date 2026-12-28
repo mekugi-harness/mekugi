@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { AcpStreamAdapter, type AcpStreamFixture } from "../src/lib/acp-stream.svelte";
   import { provideSettings } from "../src/lib/settings-context";
+  import Notifications from "../src/lib/Notifications.svelte";
   import ThreadView from "../src/lib/ThreadView.svelte";
+  import { undo } from "../src/lib/undo.svelte";
   import { Machine } from "../src/lib/hub.svelte";
   import * as Tooltip from "../src/lib/ui/tooltip";
 
@@ -34,6 +36,7 @@
     return m;
   });
   let container: HTMLDivElement;
+  onDestroy(() => undo.reset());
   onMount(() => {
     if (preview)
       container
@@ -64,4 +67,13 @@
       oninitial={() => {}}
     />
   </div>
+  <Notifications
+    items={[]}
+    undos={undo.items}
+    error={undo.error}
+    onclear={() => undo.clearError()}
+    onundo={(id) => undo.cancel(id)}
+    onundopause={(id) => undo.pause(id)}
+    onundoresume={(id) => undo.resume(id)}
+  />
 </Tooltip.Provider>

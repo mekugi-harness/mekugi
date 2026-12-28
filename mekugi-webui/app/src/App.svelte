@@ -13,6 +13,7 @@
   import { provideSettings, type SettingsPage } from "./lib/settings-context";
   import NewThread from "./lib/NewThread.svelte";
   import Notifications from "./lib/Notifications.svelte";
+  import { undo } from "./lib/undo.svelte";
   import { acpAttention, BrowserNotifications, nativeAttention } from "./lib/notifications.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import ThreadView from "./lib/ThreadView.svelte";
@@ -231,12 +232,6 @@
 
     <!-- Seamless edge-to-edge main canvas beside the sidebar. -->
     <div class="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-surface" inert={modal}>
-      <Notifications
-        {items}
-        paused={hidden || !!settings || switcher || modal}
-        error={browser.error}
-        onclear={() => (browser.error = undefined)}
-      />
       {#if hub.storageError && !settings}<Notice role="alert" class="m-3 flex-none"
           >{hub.storageError}</Notice
         >{/if}
@@ -374,6 +369,20 @@
       {/if}
     </div>
   </div>
+  <Notifications
+    {items}
+    undos={undo.items}
+    paused={hidden || !!settings || switcher || modal}
+    undoPaused={hidden}
+    error={undo.error ?? browser.error}
+    onclear={() => {
+      if (undo.error) undo.clearError();
+      else browser.error = undefined;
+    }}
+    onundo={(id) => undo.cancel(id)}
+    onundopause={(id) => undo.pause(id)}
+    onundoresume={(id) => undo.resume(id)}
+  />
 </Tooltip.Provider>
 
 {#if switcher && QuickSwitcherModal}

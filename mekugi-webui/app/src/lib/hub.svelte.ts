@@ -1,4 +1,5 @@
 import { promptNeed, type Need } from "./attention";
+import { threadUndoKey, undo } from "./undo.svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type {
   GetAccountRateLimitsResponse,
@@ -1475,7 +1476,10 @@ class Hub {
 
   threads = $derived(
     this.orderThreads(
-      this.allMachines ? this.machines.flatMap((owner) => owner.rows) : (this.selected?.rows ?? []),
+      (this.allMachines
+        ? this.machines.flatMap((owner) => owner.rows)
+        : (this.selected?.rows ?? [])
+      ).filter((row) => !undo.isHidden(threadUndoKey(row.owner.id, row.thread.id))),
     ),
   );
 

@@ -28,6 +28,7 @@ import {
 import { createAcpProjectionState } from "./acp-catalog";
 import type { AcpProjectionState, AcpUserImage } from "./acp-projection";
 import { hub, type Machine } from "./hub.svelte";
+import { threadUndoKey, undo } from "./undo.svelte";
 import type { DeliveryState, Listed } from "./protocol";
 import { errorText, selectionHash, TransportError } from "./transport";
 import {
@@ -1903,7 +1904,7 @@ class AcpStore {
       if (!state?.rows.length) continue;
       for (const row of state.rows) {
         const card = hub.threadState(machine.id, row.stateId);
-        if (card?.archived) continue;
+        if (card?.archived || undo.isHidden(threadUndoKey(machine.id, row.stateId))) continue;
         const title = state.localTitle(row.agentId, card?.alias);
         out.push(title ? { ...row, thread: { ...row.thread, title } } : row);
       }

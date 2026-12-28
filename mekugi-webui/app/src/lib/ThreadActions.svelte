@@ -9,12 +9,12 @@
   import GitFork from "@lucide/svelte/icons/git-fork";
   import Pencil from "@lucide/svelte/icons/pencil";
   import { onDestroy } from "svelte";
-  import type { AcpThreadActions } from "./acp.svelte";
-  import DeleteThread from "./DeleteThread.svelte";
+  import { acp, type AcpThreadActions } from "./acp.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import { keycaps, shortcuts } from "./shortcuts.svelte";
   import { semantic } from "./semantic.svelte";
-  import { select, selectAcp } from "./view.svelte";
+  import { threadUndoKey, undo } from "./undo.svelte";
+  import { compose, select, selectAcp, view } from "./view.svelte";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -56,7 +56,6 @@
   const kind = $derived(agent?.agentKind);
   const stateId = $derived(agent?.stateId ?? id);
   const pinned = $derived(hub.isPinned(machine.id, stateId, remotePinned));
-  let deleting = $state(false);
   function pin() {
     onerror();
     void hub.togglePin(machine.id, stateId, remotePinned);
@@ -68,17 +67,61 @@
     event.preventDefault();
     if (!event.repeat && !archiveDisabled) archiveItem?.click();
   }
-  async function archive() {
+  function archive() {
     onerror();
     if (onarchive) return onarchive();
-    const error = agent
-      ? await hub.archiveAcpThread(machine.id, stateId)
-      : await hub.archiveThread(machine, id);
-    if (error) onerror(error);
+    const owner = machine;
+    const targetId = id;
+    const targetStateId = stateId;
+    const isAcp = !!agent;
+    undo.schedule({
+      targetKey: threadUndoKey(owner.id, targetStateId),
+      label: "Thread archived",
+      title,
+      machine: owner.label,
+      icon: "archive",
+      commit: () =>
+        isAcp ? hub.archiveAcpThread(owner.id, targetStateId) : hub.archiveThread(owner, targetId),
+    });
   }
   function remove() {
     onerror();
-    deleting = true;
+    const owner = machine;
+    const targetId = agent?.threadId ?? id;
+    const targetAgentId = agent?.agentId;
+    const targetStateId = stateId;
+    const targetTitle = title;
+    const closeOnly = kind === "agy" || kind === "acp";
+    const isActive =
+      view.machine === owner.id &&
+      (targetAgentId
+        ? view.acpAgent === targetAgentId && view.acpSession === targetId
+        : view.session === targetId);
+    const previousHash = isActive ? location.hash : undefined;
+    let navigatedHash: string | undefined;
+    undo.schedule({
+      targetKey: threadUndoKey(owner.id, targetStateId),
+      label: closeOnly ? "Thread closed" : "Thread deleted",
+      title: targetTitle,
+      machine: owner.label,
+      icon: closeOnly ? "close" : "delete",
+      commit: async () => {
+        if (targetAgentId) {
+          const state = acp.forMachine(owner.id);
+          return state ? state.closeSession(targetAgentId, targetId) : "Machine disconnected.";
+        }
+        return hub.deleteThread(owner, targetId);
+      },
+      onundo: () => {
+        if (previousHash !== undefined && location.hash === navigatedHash) {
+          location.hash = previousHash;
+        }
+      },
+    });
+    if (isActive) {
+      compose(owner.id, hub.allMachines || undefined, undefined, false);
+      navigatedHash = location.hash;
+    }
   }
   let renameOpen = $state(false);
   let renameValue = $state("");
@@ -227,19 +270,6 @@
     {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>
-
-{#if deleting}
-  <DeleteThread
-    target={{
-      owner: machine,
-      threadId: agent?.threadId ?? id,
-      agentId: agent?.agentId,
-      agentKind: kind,
-      title,
-    }}
-    onclose={() => (deleting = false)}
-  />
-{/if}
 
 {#if renameOpen}
   <Dialog title="Rename thread on {machine.label}" onclose={() => (renameOpen = false)}>

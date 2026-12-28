@@ -262,16 +262,25 @@ async (page) => {
     if (width < 900) await page.getByRole("button", { name: "Hide sidebar" }).click();
   }
   await page.setViewportSize({ width: 1280, height: 800 });
+  const notifications = page.getByRole("region", { name: "Notifications" });
+  const undoToast = (label) => notifications.getByRole("status").filter({ hasText: label });
   await action("Third", "Delete");
-  const dialog = page.getByRole("dialog", { name: "Delete this thread?" });
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await card(page, "Third").waitFor({ state: "detached" });
+  const deleteToast = undoToast("Thread deleted");
+  await deleteToast.waitFor();
+  await deleteToast.getByRole("button", { name: "Undo" }).click();
+  await card(page, "Third").waitFor();
   if (actions.length) throw Error("Cancelled deletion sent a request");
   await action("Third", "Delete");
-  const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
-  await confirm.click();
-  await dialog.getByRole("alert").waitFor();
-  await confirm.click();
   await card(page, "Third").waitFor({ state: "detached" });
+  await notifications.getByRole("alert").waitFor({ timeout: 10000 });
+  await card(page, "Third").waitFor();
+  await notifications.getByRole("button", { name: "Dismiss notification" }).click();
+  await action("Third", "Delete");
+  await card(page, "Third").waitFor({ state: "detached" });
+  await deleteToast.waitFor({ state: "detached", timeout: 10000 });
+  await page.waitForFunction(() => true);
+  if (await card(page, "Third").count()) throw Error("Deleted thread reappeared");
   await second.getByRole("link").click();
   await page.locator("#composer-text").waitFor();
   const current = page.url();
@@ -300,15 +309,19 @@ async (page) => {
   await page.keyboard.press("Escape");
   await name.waitFor({state:"hidden"});
   await page.waitForFunction(() => document.activeElement?.ariaLabel === "Thread actions");
+  const archiveToast = undoToast("Thread archived");
   await trigger.click();
   await menu.getByRole("menuitem", {name:"Delete"}).click();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  const archive = page.getByRole("dialog", { name: "Archive thread?" });
+  await deleteToast.waitFor();
+  await deleteToast.getByRole("button", { name: "Undo" }).click();
+  await page.locator("#composer-text").waitFor();
   await trigger.click();
   await menu.getByRole("menuitem", {name:"Archive"}).click();
-  await archive.getByRole("button", { name: "Cancel" }).click();
+  await archiveToast.waitFor();
+  await archiveToast.getByRole("button", { name: "Undo" }).click();
   await page.keyboard.press("Control+Shift+e");
-  await archive.getByRole("button", { name: "Cancel" }).click();
+  await archiveToast.waitFor();
+  await archiveToast.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Shortcuts", exact: true }).click();
   const change = page.getByRole("button", { name: "Change shortcut for Archive thread" });
@@ -323,9 +336,10 @@ async (page) => {
   await page.reload();
   await page.locator("#composer-text").waitFor();
   await page.keyboard.press("Control+Shift+e");
-  if (await archive.count()) throw Error("Old shortcut still active");
+  if (await archiveToast.count()) throw Error("Old shortcut still active");
   await page.keyboard.press("Control+Shift+j");
-  await archive.getByRole("button", { name: "Cancel" }).click();
+  await archiveToast.waitFor();
+  await archiveToast.getByRole("button", { name: "Undo" }).click();
   const archiveItem = menu.getByRole("menuitem", { name: "Archive", exact: true });
   await trigger.click();
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
@@ -334,6 +348,7 @@ async (page) => {
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Control+Shift+j");
   await second.waitFor({ state: "detached" });
+  await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await page.locator("#composer-text").waitFor();
   await card(page, "First").waitFor();
   if (page.url() !== current) throw Error("Archive changed the active transcript");
@@ -345,8 +360,8 @@ async (page) => {
   await shortcut.getByRole("link").click();
   await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
   await page.keyboard.press("Control+Shift+j");
-  await archive.getByRole("button", { name:"Archive", exact:true }).click();
   await shortcut.waitFor({state:"detached"});
+  await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await page.getByRole("heading", {name:"Shortcut", exact:true}).waitFor();
   await card(page, "First").waitFor();
 
@@ -365,10 +380,10 @@ async (page) => {
   await archiveItem.getByText("Ctrl+⇧+J").waitFor();
   await page.keyboard.press("Control+Shift+j");
   await page.getByRole("button", { name: "Thread actions for Fourth", exact: true }).waitFor({ state: "detached" });
+  await archiveToast.waitFor({ state: "detached", timeout: 10000 });
   await workbenchAction("First", "Delete");
-  const wbDialog = page.getByRole("dialog", { name: "Delete this thread?" });
-  await wbDialog.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Thread actions for First", exact: true }).waitFor({ state: "detached" });
+  await deleteToast.waitFor({ state: "detached", timeout: 10000 });
   if (JSON.stringify(actions) !== JSON.stringify([
     ["thread/delete", "Third"], ["thread/delete", "Third"], ["thread/archive", "Second"],
     ["thread/archive", "Shortcut"], ["thread/archive", "Fourth"], ["thread/delete", "First"],
