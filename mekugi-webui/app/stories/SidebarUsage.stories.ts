@@ -225,6 +225,28 @@ export const UnsupportedProvider: Story = {
   },
 };
 
+export const GeminiCooldown: Story = {
+  args: {
+    usage: {
+      providers: [
+        {
+          id: "gemini",
+          label: "Gemini",
+          kind: "gemini",
+          windows: [
+            { label: "5h", usedPercent: 100, resetsAt: nowSec + 24 * 60 },
+            { label: "Weekly", usedPercent: 45, resetsAt: nowSec + 2 * 86400 + 18 * 3600 },
+          ],
+        },
+      ],
+    },
+  },
+  async play({ canvas }) {
+    await expect(canvas.getByText("0%")).toBeVisible();
+    await expect(canvas.getByText("55%")).toBeVisible();
+  },
+};
+
 export const GeminiMultiAccount: Story = {
   args: {
     usage: {
