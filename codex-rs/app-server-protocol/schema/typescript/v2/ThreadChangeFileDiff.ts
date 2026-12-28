@@ -5,7 +5,8 @@ import type { ThreadChangeCatalogState } from "./ThreadChangeCatalogState";
 
 export type ThreadChangeFileDiff = {
 /**
- * Present only on catalog reads; no snapshot content was read to produce this row.
+ * Catalog endpoints, or Git-comparable endpoints on complete single-file
+ * receipt rows. Compare identities only within the same read mode.
  */
 catalogState?: ThreadChangeCatalogState, path: string, absolutePath: string, changeIds: Array<string>, movedFrom: string | null, status: string, unifiedDiff: string, additions: number, deletions: number, isBinary: boolean, coverageNotes: Array<string>,
 /**
