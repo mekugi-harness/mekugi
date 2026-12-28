@@ -32,6 +32,8 @@ git diff rust-v0.173.0 HEAD
   connector sessions without changing the stock app-server JSON-RPC protocol,
   and persists content-keyed structured execution receipts (`<figure_dir>/receipts/`)
   for client transcript projection without adding tokens to model output.
+  `codex-code-mode` exposes the MCP session, async tool validation and
+  host file operations to other MCP servers without requiring `codex-core`.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS
   sandbox, managed network proxy, or proxy-based credential masking.
   Use external isolation when required. Shell approval rules, Guardian,

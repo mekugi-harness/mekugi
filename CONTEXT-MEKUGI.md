@@ -24,6 +24,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   media (`utils/image/src/retained.rs`),
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
+  shared MCP sessions, async validation and host file operations
+  (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
+  ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),
   executor filesystem observations and effects (`exec-server`),
   project switching (`core/src/session/project_switch.rs` and
   `core/src/tools/handlers/switch_project.rs`),

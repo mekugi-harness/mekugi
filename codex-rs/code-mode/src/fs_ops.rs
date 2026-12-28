@@ -1,4 +1,4 @@
-//! Host filesystem handler for `__mekugi_fs::call` inside the built-in Code Mode MCP server.
+//! Host filesystem handler for `__mekugi_fs::call` in Code Mode MCP delegates.
 
 use std::fs;
 use std::fs::File;
@@ -16,7 +16,7 @@ use serde_json::json;
 const MAX_READ_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Executes one `__mekugi_fs::call` JSON payload relative to `workdir`.
-pub(crate) fn execute_fs_op(args: &Value, workdir: &Path) -> Result<Value, String> {
+pub fn execute_fs_op(args: &Value, workdir: &Path) -> Result<Value, String> {
     let op = req_str(args, "op")?;
     match op {
         "readFile" => op_read_file(args, workdir),

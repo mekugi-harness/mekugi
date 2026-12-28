@@ -1,14 +1,14 @@
 use super::multi_agents_common::agent_tool_output;
-use super::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::parse_arguments;
-use crate::tools::handlers::request_user_input_spec::RequestUserInputToolArgs;
-use crate::tools::handlers::request_user_input_spec::normalize_request_user_input_tool_args_detailed;
 use crate::tools::handlers::request_user_input_spec::question_parameters;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
+use codex_code_mode::RequestUserInputToolArgs;
+use codex_code_mode::normalize_request_user_input_tool_args_detailed;
 use codex_protocol::feature_use::FeatureUseEvent;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;

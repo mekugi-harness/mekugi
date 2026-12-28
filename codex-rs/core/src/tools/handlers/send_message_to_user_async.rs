@@ -1,11 +1,12 @@
 use super::multi_agents_common::agent_tool_output;
-use super::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_code_mode::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME as TOOL_NAME;
+use codex_code_mode::SendMessageToUserAsyncArgs;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
@@ -15,16 +16,9 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 
 pub struct SendMessageToUserAsyncHandler;
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendMessageToUserAsyncArgs {
-    message: String,
-}
 
 impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
     fn tool_name(&self) -> ToolName {
@@ -72,19 +66,14 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
                 )));
             };
             let args: SendMessageToUserAsyncArgs = parse_arguments(&arguments)?;
-            let message = args.message.trim();
-            if message.is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "message must not be empty".to_string(),
-                ));
-            }
+            let message = args
+                .into_message()
+                .map_err(FunctionCallError::RespondToModel)?;
 
             let item = TurnItem::AgentMessage(AgentMessageItem {
                 moderation: None,
                 id: call_id,
-                content: vec![AgentMessageContent::Text {
-                    text: message.to_string(),
-                }],
+                content: vec![AgentMessageContent::Text { text: message }],
                 phase: Some(MessagePhase::FinalAnswer),
                 memory_citation: None,
                 delivery: Some(AgentMessageDelivery::Async),

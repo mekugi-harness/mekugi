@@ -7,7 +7,6 @@
 
 mod async_user;
 mod figures;
-mod fs_ops;
 mod pty;
 mod receipts;
 
@@ -54,6 +53,7 @@ use codex_code_mode::ToolDefinition;
 use codex_code_mode::ToolInvocationFuture;
 use codex_code_mode::WaitOutcome;
 use codex_code_mode::WaitRequest;
+use codex_code_mode::execute_fs_op;
 use codex_code_mode::parse_exec_source;
 use codex_core::code_mode_mcp_contract;
 use codex_tools::ToolSpec;
@@ -74,7 +74,6 @@ use crate::code_mode_mcp::async_user::handle_send_message_to_user_async;
 use crate::code_mode_mcp::async_user::handle_switch_project;
 use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
-use crate::code_mode_mcp::fs_ops::execute_fs_op;
 use crate::code_mode_mcp::pty::PtyManager;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
