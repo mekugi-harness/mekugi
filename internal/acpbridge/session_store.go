@@ -738,6 +738,28 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 	b.mu.Unlock()
 }
 
+// waitForSessionLoadLocked waits for any in-flight server-side session/load
+// on key to finish before starting a live prompt turn, preventing the load's
+// staging commit from overwriting the recorded user prompt or swallowing live
+// updates. Caller holds b.mu; b.mu is held on return.
+func (b *Bridge) waitForSessionLoadLocked(ctx context.Context, key sessionKey) error {
+	for {
+		sess := b.sessions[key]
+		if sess == nil || !sess.loading || sess.loadWaitCh == nil {
+			return nil
+		}
+		waitCh := sess.loadWaitCh
+		b.mu.Unlock()
+		select {
+		case <-waitCh:
+			b.mu.Lock()
+		case <-ctx.Done():
+			b.mu.Lock()
+			return ctx.Err()
+		}
+	}
+}
+
 // ensureSessionLoaded performs a singleflight server-side session/load against
 // the agent's local stdio pipe, folding replay updates in memory rather than
 // flooding any client WebSocket.
@@ -944,17 +966,21 @@ func (b *Bridge) runServerSideSessionLoad(
 	)
 
 	b.mu.Lock()
-	// Gemini replays on every idle attach. Keep other clients' source valid
-	// across a replay of the same reply, but not a different transcript tail.
-	if len(staging.items) != len(sess.items) || lastReply(staging.items) != lastReply(sess.items) {
-		sess.followUpSource = ""
-		if lastReply(staging.items) != "" {
-			sess.followUpSource = rand.Text()
+	// Never clobber an active turn's live transcript items if a turn started
+	// while this load was in flight.
+	if !sess.activeTurn {
+		// Gemini replays on every idle attach. Keep other clients' source valid
+		// across a replay of the same reply, but not a different transcript tail.
+		if len(staging.items) != len(sess.items) || lastReply(staging.items) != lastReply(sess.items) {
+			sess.followUpSource = ""
+			if lastReply(staging.items) != "" {
+				sess.followUpSource = rand.Text()
+			}
 		}
+		sess.items = staging.items
+		sess.toolIndex = staging.toolIndex
+		sess.ownedDevboxCells = staging.ownedDevboxCells
 	}
-	sess.items = staging.items
-	sess.toolIndex = staging.toolIndex
-	sess.ownedDevboxCells = staging.ownedDevboxCells
 	sess.usage = finalUsage
 	sess.usageRawSize = stagedRawSize
 	if finalUsage != nil {

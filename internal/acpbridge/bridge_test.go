@@ -295,6 +295,25 @@ func runFakeACPServer() {
 						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 						continue
 					}
+					if p.SessionID == "gemini-draft:hold-load" {
+						req := msg
+						ch := make(chan string, 1)
+						mu.Lock()
+						holdReleaseCh[p.SessionID] = ch
+						mu.Unlock()
+						go func() {
+							<-ch
+							res, _ := json.Marshal(&struct {
+								Loaded     bool           `json:"loaded"`
+								EchoParams jsontext.Value `json:"echoParams"`
+							}{
+								Loaded:     true,
+								EchoParams: req.Params,
+							})
+							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: res})
+						}()
+						continue
+					}
 					if p.SessionID == "gemini-reply" {
 						writeJSON(&rpcMessage{
 							JSONRPC: "2.0", Method: "session/update",
@@ -1848,6 +1867,117 @@ func TestCancelBroadcastsTurnEndedAndGuardsNextTurn(t *testing.T) {
 	_ = client2.call("session/set_mode", map[string]any{
 		"agentId":   "agy",
 		"sessionId": newOut.SessionID,
+		"modeId":    "release",
+	})
+}
+
+func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T) {
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	const sid = "gemini-draft:hold-load"
+	client := connectBridgeWS(t, b)
+	promptClient := connectBridgeWS(t, b)
+	releaseClient := connectBridgeWS(t, b)
+
+	// Start a snapshot load that stays in flight (simulating AlwaysReloadWhenIdle
+	// racing ahead of handleSessionPrompt on a brand-new gemini-draft session).
+	snapDone := make(chan rpcMessage, 1)
+	go func() {
+		snapDone <- client.call("bridge/session/snapshot", map[string]any{
+			"agentId":   "gemini",
+			"sessionId": sid,
+		})
+	}()
+
+	key := sessionKey{agentID: "gemini", sessionID: sid}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		b.mu.Lock()
+		loading := b.sessions[key] != nil && b.sessions[key].loading
+		b.mu.Unlock()
+		if loading {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for session/load to enter loading state")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Send the first prompt while session/load is still in flight.
+	promptClient.send("session/prompt", map[string]any{
+		"agentId":   "gemini",
+		"sessionId": sid,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
+	})
+
+	// Give handleSessionPrompt time to reach waitForSessionLoadLocked, then
+	// verify it has not prematurely recorded the prompt or activated the turn
+	// while session/load is still in flight.
+	time.Sleep(50 * time.Millisecond)
+	b.mu.Lock()
+	sess := b.sessions[key]
+	stillLoading := sess.loading
+	prematureActive := sess.activeTurn
+	prematureItems := len(sess.items)
+	b.mu.Unlock()
+	if !stillLoading || prematureActive || prematureItems != 0 {
+		t.Fatalf("prompt raced with in-flight load: loading=%v activeTurn=%v items=%d", stillLoading, prematureActive, prematureItems)
+	}
+
+	// Release the held session/load (empty replay for an unpersisted draft).
+	_ = releaseClient.call("session/set_mode", map[string]any{
+		"agentId":   "gemini",
+		"sessionId": sid,
+		"modeId":    "release-load",
+	})
+
+	snapResp := <-snapDone
+	if snapResp.Error != nil {
+		t.Fatalf("initial snapshot error: %+v", snapResp.Error)
+	}
+
+	// Wait until the held prompt has started streaming its live update.
+	var sawLiveUpdate bool
+	for range 5 {
+		msg := promptClient.nextMsg()
+		if msg.Method == "session/update" && strings.Contains(string(msg.Params), "before-disconnect") {
+			sawLiveUpdate = true
+			break
+		}
+	}
+	if !sawLiveUpdate {
+		t.Fatal("expected live session/update after load completed")
+	}
+
+	// A mid-turn snapshot must contain the first user message followed by the
+	// streamed assistant update (never wiped by the empty draft load).
+	midSnapResp := client.call("bridge/session/snapshot", map[string]any{
+		"agentId":   "gemini",
+		"sessionId": sid,
+	})
+	if midSnapResp.Error != nil {
+		t.Fatalf("mid-turn snapshot error: %+v", midSnapResp.Error)
+	}
+	var midSnap sessionSnapshotResult
+	if err := json.Unmarshal(midSnapResp.Result, &midSnap); err != nil {
+		t.Fatalf("unmarshal mid-turn snapshot: %v", err)
+	}
+	if !midSnap.ActiveTurn {
+		t.Fatalf("expected activeTurn=true mid-turn, got %+v", midSnap)
+	}
+	if len(midSnap.Items) < 2 || midSnap.Items[0].Kind != "user" || midSnap.Items[0].Text != "hold" {
+		t.Fatalf("first user message missing from mid-turn snapshot: %+v", midSnap.Items)
+	}
+
+	// Release the held prompt so the test exits cleanly.
+	_ = releaseClient.call("session/set_mode", map[string]any{
+		"agentId":   "gemini",
+		"sessionId": sid,
 		"modeId":    "release",
 	})
 }

@@ -385,6 +385,13 @@ func (b *Bridge) handleSessionQueueAdd(client *wsClient, msg rpcMessage) {
 	)
 
 	b.mu.Lock()
+	if err := b.waitForSessionLoadLocked(client.ctx, key); err != nil {
+		b.mu.Unlock()
+		if client.ctx.Err() == nil {
+			b.sendError(client, msg.ID, -32000, err.Error())
+		}
+		return
+	}
 	sess := b.getOrCreateSessionLocked(key)
 	sess.subscribers[client] = struct{}{}
 	if !sess.activeTurn && len(sess.queued) == 0 {

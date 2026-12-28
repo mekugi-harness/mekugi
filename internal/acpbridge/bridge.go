@@ -1074,6 +1074,12 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 				b.sendError(client, reqID, -32000, "This follow-up is no longer available.")
 				return
 			}
+		} else if err := b.waitForSessionLoadLocked(client.ctx, key); err != nil {
+			b.mu.Unlock()
+			if len(reqID) > 0 && client.ctx.Err() == nil {
+				b.sendError(client, reqID, -32000, err.Error())
+			}
+			return
 		}
 		sess := b.getOrCreateSessionLocked(key)
 		sess.subscribers[client] = struct{}{}
