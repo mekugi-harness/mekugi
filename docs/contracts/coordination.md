@@ -56,6 +56,9 @@ Inherited from [product requirements](../product.md#user-requirements):
   respectively and the optional `reason`. These are not model inputs.
   The daemon restores overdue alarms after startup recovery, resumes the
   original thread if unloaded and starts an automatic turn only when idle.
+  It may prepare the next unloaded thread up to 30 seconds before its
+  deadline. Preparation neither claims the alarm nor starts its turn.
+  A deadline is the earliest start, not a guarantee under host load.
   Delivery uses a tagged internal event, not a new user request or permission.
   A changed execution scope defers delivery. Archiving cancels pending alarms.
   At task registration, only the current unexpired claim can consume the

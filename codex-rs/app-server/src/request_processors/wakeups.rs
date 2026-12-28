@@ -9,11 +9,13 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadWakeupsChangedNotification;
 use codex_core::StartIfIdleSubmission;
+use codex_protocol::ThreadId;
 use codex_state::StateRuntime;
 use codex_state::ThreadWakeup;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 impl ThreadRequestProcessor {
@@ -43,33 +45,70 @@ impl ThreadRequestProcessor {
                     }
                 }
             };
+            // One speculative resume at a time. Never hold up the deadline loop
+            // if another thread schedules an earlier alarm during cold startup.
+            // Stay within half the idle lifetime. Never pin a thread to prepare it.
+            let lead = (processor.config.thread_unload_delay / 2).min(Duration::from_secs(30));
+            let lead_ms = lead.as_millis() as i64;
+            let (upcoming, mut hints) = watch::channel(None);
+            let prepare = async {
+                while hints.changed().await.is_ok() {
+                    let Some(at) = *hints.borrow_and_update() else {
+                        continue;
+                    };
+                    let Ok(Some(id)) = db.wakeup_thread_to_prepare(at).await else {
+                        continue;
+                    };
+                    let Ok(_permit) = admission.admit() else {
+                        continue;
+                    };
+                    if let Err(err) = processor.restore_wakeup_thread(id).await {
+                        tracing::debug!(%err, %id, "will retry cold resume at wake-up");
+                    }
+                }
+            };
             let deliver = async {
                 // An interrupted turn takes precedence over a due alarm.
                 let _ = after_restore.await;
                 loop {
                     changes.borrow_and_update();
-                    let delay = match db.next_wakeup_ms().await {
+                    let at = match db.next_wakeup_ms().await {
                         Ok(None) => {
                             if changes.changed().await.is_err() {
                                 return;
                             }
                             continue;
                         }
-                        Ok(Some(at)) => at
-                            .saturating_sub(Utc::now().timestamp_millis())
-                            .clamp(0, 60_000),
+                        Ok(Some(at)) => at,
                         Err(err) => {
                             tracing::warn!(%err, "cannot read scheduled wake-ups");
-                            30_000
+                            tokio::select! {
+                                _ = changes.changed() => {}
+                                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                            }
+                            continue;
                         }
                     };
-                    if delay > 0 {
-                        // Recheck wall time after suspend or clock adjustments.
+                    let remaining = at.saturating_sub(Utc::now().timestamp_millis());
+                    if remaining > 0 {
+                        let delay = if remaining > lead_ms {
+                            // Recheck wall time after suspend or clock adjustments.
+                            (remaining - lead_ms).min(60_000)
+                        } else {
+                            if *upcoming.borrow() != Some(at) {
+                                upcoming.send_replace(Some(at));
+                            }
+                            remaining
+                        };
                         tokio::select! {
-                            _ = changes.changed() => {}
+                            _ = changes.changed() => continue,
                             _ = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
                         }
-                        continue;
+                        // The claim itself checks readiness. Don't queue another
+                        // database read on the deadline's critical path.
+                        if Utc::now().timestamp_millis() < at {
+                            continue;
+                        }
                     }
                     let Ok(_permit) = admission.admit() else {
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -86,6 +125,7 @@ impl ThreadRequestProcessor {
             };
             tokio::select! {
                 _ = publish => {}
+                _ = prepare => {}
                 _ = deliver => {}
             }
         }))
@@ -107,9 +147,8 @@ impl ThreadRequestProcessor {
         db.defer_wakeup(&alarm, retry).await
     }
 
-    #[tracing::instrument(skip_all, fields(thread_id = %alarm.thread_id))]
-    async fn wake_thread(&self, alarm: &ThreadWakeup) -> anyhow::Result<StartIfIdleSubmission> {
-        let id = alarm.thread_id;
+    #[tracing::instrument(skip(self))]
+    async fn restore_wakeup_thread(&self, id: ThreadId) -> anyhow::Result<()> {
         if self.thread_manager.get_thread(id).await.is_err() {
             self.thread_resume(
                 ThreadResumeTarget::DaemonRecovery(None),
@@ -125,7 +164,13 @@ impl ThreadRequestProcessor {
             .await
             .map_err(|err| anyhow::anyhow!(err.message))?;
         }
-        let thread = self.thread_manager.get_thread(id).await?;
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all, fields(thread_id = %alarm.thread_id))]
+    async fn wake_thread(&self, alarm: &ThreadWakeup) -> anyhow::Result<StartIfIdleSubmission> {
+        self.restore_wakeup_thread(alarm.thread_id).await?;
+        let thread = self.thread_manager.get_thread(alarm.thread_id).await?;
         Ok(thread.start_scheduled_wakeup(alarm.clone()).await?)
     }
 }

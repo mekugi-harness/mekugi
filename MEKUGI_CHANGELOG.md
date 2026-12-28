@@ -108,8 +108,9 @@ git diff rust-v0.173.0 HEAD
 - The managed daemon adds `schedule_wakeup` to persistent root threads.
   Only its description appears in `exec`; the signature is in `ALL_TOOLS`.
   SQLite stores one-shot deadlines independently of shell sessions.
-  Overdue alarms resume the original thread and request an idle-only turn
-  with internal context, without adding a user message. The additive v2
+  The daemon can restore the next thread up to 30 seconds ahead of time.
+  Only a due alarm can request an idle-only turn with internal context,
+  without adding a user message. The additive v2
   `thread/wakeups/changed` notification reports the next pending deadline
   per thread on connection and changes. Older clients can ignore it.
   Task admission consumes the alarm once, not on turn completion.

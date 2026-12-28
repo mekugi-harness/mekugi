@@ -251,8 +251,10 @@ async fn ownership_changes_during_wakeup_admission(archive: bool) -> anyhow::Res
     Ok(())
 }
 
+#[test_case::test_case(false; "overdue after restart")]
+#[test_case::test_case(true; "prepare before deadline without claiming")]
 #[tokio::test]
-async fn overdue_wakeup_restores_unloaded_thread_without_a_client() -> anyhow::Result<()> {
+async fn wakeup_restores_unloaded_thread_without_a_client(upcoming: bool) -> anyhow::Result<()> {
     let server = wiremock::MockServer::start().await;
     let test = test_codex().build_with_auto_env(&server).await?;
     let id = test.session_configured.thread_id;
@@ -277,13 +279,19 @@ async fn overdue_wakeup_restores_unloaded_thread_without_a_client() -> anyhow::R
     .await?;
     responses::mount_sse_once(&server, responses::sse_completed("woke")).await;
     let subscription = db.subscribe_wakeups();
-    db.schedule_wakeup(id, 1, None, &scope).await?;
+    let deadline = if upcoming {
+        Utc::now().timestamp_millis() + 25_000
+    } else {
+        1
+    };
+    db.schedule_wakeup(id, deadline, None, &scope).await?;
     drop(subscription);
     test.codex.shutdown_and_wait().await?;
     test.thread_manager.remove_thread(&id).await;
     let (mut processor, mut outgoing) = test_processor(&test).await?;
     processor.state_db = Some(Arc::clone(&db));
     let processor = Arc::new(processor);
+    let mut status = processor.thread_watch_manager.subscribe(id).await;
     let (ready, restored) = oneshot::channel();
     let task = processor
         .start_wakeup_runner(TurnAdmission::default(), restored)
@@ -291,6 +299,8 @@ async fn overdue_wakeup_restores_unloaded_thread_without_a_client() -> anyhow::R
     // A reconnect before restoration completes sees the persisted deadline.
     db.refresh_wakeups();
     let mut ready = Some(ready);
+    let mut earlier = None;
+    let pending = std::collections::HashMap::from([(id.to_string(), (deadline + 999) / 1000)]);
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(envelope) = outgoing.recv().await {
             if let crate::outgoing_message::OutgoingEnvelope::Broadcast {
@@ -299,11 +309,30 @@ async fn overdue_wakeup_restores_unloaded_thread_without_a_client() -> anyhow::R
                 && let ServerNotification::ThreadWakeupsChanged(snapshot) = event.notification
             {
                 if let Some(signal) = ready.take() {
-                    assert_eq!(
-                        snapshot.next_at,
-                        std::collections::HashMap::from([(id.to_string(), 1)])
-                    );
+                    assert_eq!(snapshot.next_at, pending);
+                    assert!(test.thread_manager.get_thread(id).await.is_err());
                     signal.send(()).unwrap();
+                    if upcoming {
+                        status
+                            .wait_for(|s| {
+                                matches!(s, codex_app_server_protocol::ThreadStatus::Idle)
+                            })
+                            .await
+                            .unwrap();
+                        let thread = test.thread_manager.get_thread(id).await.unwrap();
+                        assert!(!thread.has_active_turn().await);
+                        assert_eq!(db.next_wakeup_ms().await.unwrap(), Some(deadline));
+                        // An earlier alarm must interrupt the wait and use the ready runtime.
+                        let at = Utc::now().timestamp_millis() + 1_000;
+                        earlier = Some(at);
+                        db.schedule_wakeup(id, at, None, &scope).await.unwrap();
+                    }
+                } else if let Some(at) = earlier {
+                    if snapshot.next_at == pending {
+                        assert!(Utc::now().timestamp_millis() >= at);
+                        assert_eq!(db.next_wakeup_ms().await.unwrap(), Some(deadline));
+                        return;
+                    }
                 } else {
                     assert!(snapshot.next_at.is_empty());
                     return;

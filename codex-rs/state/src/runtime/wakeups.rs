@@ -79,6 +79,21 @@ impl StateRuntime {
         )
     }
 
+    /// Preparation is only for a future first attempt, never a lease or retry.
+    /// Recheck the hint because the original alarm may have been cancelled.
+    #[tracing::instrument(skip(self))]
+    pub async fn wakeup_thread_to_prepare(&self, at_ms: i64) -> anyhow::Result<Option<ThreadId>> {
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT thread_id FROM thread_wakeups
+             WHERE ready_ms=? AND due_ms=ready_ms
+             AND ready_ms > round(unixepoch('subsec') * 1000) LIMIT 1",
+        )
+        .bind(at_ms)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        Ok(id.as_deref().map(ThreadId::from_string).transpose()?)
+    }
+
     /// A lease prevents competing daemons from delivering the same alarm.
     /// Interrupted preparation becomes eligible again without a shutdown hook.
     #[tracing::instrument(skip(self))]

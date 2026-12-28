@@ -23,6 +23,7 @@ async fn wakeups_survive_restart_and_only_the_current_claim_can_retire_them() ->
     let db = StateRuntime::init(config, "test".into()).await?;
     let now = chrono::Utc::now().timestamp_millis();
     let first = db.claim_wakeup(now).await?.unwrap();
+    assert_eq!(db.wakeup_thread_to_prepare(first.ready_ms).await?, None);
     assert_eq!(
         (&first.id, first.thread_id, first.reason.as_deref()),
         (&key, id, Some("SSD"))
@@ -58,9 +59,13 @@ async fn archive_cancels_only_its_own_wakeups() -> anyhow::Result<()> {
     }
     db.schedule_wakeup(sibling, 2200, None, "").await?;
     assert_eq!(db.next_wakeups().await?[&sibling.to_string()], 1);
+    let future = chrono::Utc::now().timestamp_millis() + 30_000;
+    db.schedule_wakeup(target, future, None, "").await?;
+    assert_eq!(db.wakeup_thread_to_prepare(future).await?, Some(target));
     let mut metadata = db.get_thread(target).await?.unwrap();
     metadata.archived_at = Some(chrono::Utc::now());
     db.upsert_thread(&metadata).await?;
+    assert_eq!(db.wakeup_thread_to_prepare(future).await?, None);
     assert_eq!(
         db.next_wakeups().await?,
         std::collections::HashMap::from([(sibling.to_string(), 1)])
