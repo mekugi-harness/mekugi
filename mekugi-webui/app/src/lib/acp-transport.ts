@@ -55,6 +55,7 @@ export interface AcpAgentInfo {
 export interface AcpInitializeResult {
   protocolVersion: string;
   agents: AcpAgentInfo[];
+  wakeups?: Record<string, number>;
 }
 
 export interface AcpSessionSummary {
@@ -205,6 +206,7 @@ export interface AcpSessionSnapshotResult {
   hasEarlier: boolean;
   items: AcpSnapshotItem[];
   title?: string;
+  cwd?: string;
   modes?: AcpModeState;
   models?: AcpModelState;
   configOptions?: AcpConfigOption[];
@@ -440,6 +442,14 @@ export type AcpNotification =
         result?: AcpPromptResult;
         error?: string;
       };
+    }
+  | {
+      method: "bridge/wakeups/changed";
+      params: { nextAt: Record<string, number> };
+    }
+  | {
+      method: "bridge/session/cwd/changed";
+      params: { agentId: string; sessionId: string; cwd: string };
     };
 
 export interface AcpRequestOptions {

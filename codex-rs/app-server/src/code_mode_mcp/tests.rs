@@ -123,6 +123,8 @@ async fn code_mode_mcp_executes_fs_shell_and_figures_end_to_end() {
             "wait",
             "request_user_input_async",
             "send_message_to_user_async",
+            "schedule_wakeup",
+            "switch_project",
         ]
     );
     let exec_desc = tools[0]["description"].as_str().unwrap();
@@ -379,6 +381,100 @@ text("CONTENT=" + content.trim() + " SHELL=" + sh.output.trim() + " BG=" + waite
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(empty_msg_body["result"]["isError"], true);
+
+    // schedule_wakeup validates after/at and returns id + at.
+    let (status, _, wake_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "schedule_wakeup",
+                "arguments": { "after": "15m", "reason": "Check deploy" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(wake_body["result"]["isError"], false);
+    let wake_payload: Value =
+        serde_json::from_str(wake_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(wake_payload["id"], "w1");
+    assert!(wake_payload["at"].as_str().is_some());
+
+    let (status, _, bad_wake_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "schedule_wakeup",
+                "arguments": { "after": "0s" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bad_wake_body["result"]["isError"], true);
+
+    // switch_project canonicalizes an existing absolute directory and updates session workdir.
+    let other_dir = TempDir::new().unwrap();
+    let other_canon = std::fs::canonicalize(other_dir.path()).unwrap();
+    let (status, _, switch_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "switch_project",
+                "arguments": { "cwd": other_dir.path().to_string_lossy() }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(switch_body["result"]["isError"], false);
+    assert_eq!(
+        switch_body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+        format!("Project: {}", other_canon.display())
+    );
+
+    let (status, _, bad_switch_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "switch_project",
+                "arguments": { "cwd": "relative/path" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bad_switch_body["result"]["isError"], true);
 
     shutdown_all_sessions(&state).await;
     shutdown.cancel();
@@ -640,4 +736,190 @@ async fn pty_manager_lists_and_stops_background_processes() {
 fn mcp_max_yield_time_stays_below_three_minute_client_timeout() {
     assert_eq!(super::MAX_YIELD_TIME_MS, 120_000);
     assert!(super::MAX_YIELD_TIME_MS < 180_000);
+}
+
+#[tokio::test]
+async fn schedule_wakeup_and_switch_project_work_over_mcp() {
+    let tmp = TempDir::new().unwrap();
+    let figure_dir = tmp.path().join("figures");
+    let workspace = tmp.path().join("ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let provider = Arc::new(ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+        std::path::PathBuf::from("/bin/true"),
+    ));
+    let state = create_server_state(
+        provider,
+        figure_dir,
+        workspace.clone(),
+        Some("secret-tok".to_string()),
+    );
+    let app = build_router(Arc::clone(&state));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let server_task = tokio::spawn(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+            .into_future(),
+    );
+
+    let client = reqwest::Client::new();
+    let mcp_url = format!("http://{addr}/mcp");
+
+    let (status, sid, _) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        None,
+        Some(workspace.to_str().unwrap()),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let sid = sid.expect("mcp-session-id header");
+
+    let (status, _, list_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let tool_names: Vec<&str> = list_body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        tool_names,
+        vec![
+            "exec",
+            "wait",
+            "request_user_input_async",
+            "send_message_to_user_async",
+            "schedule_wakeup",
+            "switch_project",
+        ]
+    );
+
+    let (status, _, wake_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "schedule_wakeup",
+                "arguments": { "after": "15m", "reason": "Check deploy" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(wake_body["result"]["isError"], false);
+    let wake_payload: Value =
+        serde_json::from_str(wake_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(wake_payload["id"], "w1");
+    assert!(wake_payload["at"].as_str().is_some());
+
+    let (status, _, bad_wake_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "schedule_wakeup",
+                "arguments": { "after": "0s" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bad_wake_body["result"]["isError"], true);
+
+    let other_dir = TempDir::new().unwrap();
+    let other_canon = std::fs::canonicalize(other_dir.path()).unwrap();
+    let (status, _, switch_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "switch_project",
+                "arguments": { "cwd": other_dir.path().to_string_lossy() }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(switch_body["result"]["isError"], false);
+    assert_eq!(
+        switch_body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+        format!("Project: {}", other_canon.display())
+    );
+    let current_wd = state
+        .sessions
+        .lock()
+        .await
+        .get(&sid)
+        .unwrap()
+        .workdir
+        .lock()
+        .await
+        .clone();
+    assert_eq!(current_wd, other_canon);
+
+    let (status, _, bad_switch_body) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "switch_project",
+                "arguments": { "cwd": "relative/path" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bad_switch_body["result"]["isError"], true);
+
+    shutdown_all_sessions(&state).await;
+    shutdown.cancel();
+    let _ = server_task.await;
 }

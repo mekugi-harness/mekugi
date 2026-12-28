@@ -151,7 +151,9 @@ function resolveDevboxToolName(
     lowName === "wait" ||
     lowName === "list_boxes" ||
     lowName === "request_user_input_async" ||
-    lowName === "send_message_to_user_async";
+    lowName === "send_message_to_user_async" ||
+    lowName === "schedule_wakeup" ||
+    lowName === "switch_project";
   const isExec =
     isDevboxServer &&
     !isKnownNonExec &&

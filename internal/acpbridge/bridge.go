@@ -87,6 +87,8 @@ type sessionState struct {
 	queued                []QueuedMessage
 	nextQueueSeq          uint64
 	ownedDevboxCells      map[string]int64
+	handledWakeupTools    map[string]struct{}
+	handledSwitchTools    map[string]struct{}
 }
 
 func (s *sessionState) isEmptyLocked() bool {
@@ -208,6 +210,9 @@ type Bridge struct {
 	clients         map[*wsClient]struct{}
 	sessions        map[sessionKey]*sessionState
 	managedSessions map[sessionKey]int64
+	wakeups         map[sessionKey][]SessionWakeup
+	sessionCwds     map[sessionKey]string
+	wakeupNotify    chan struct{}
 	pendingPerms    map[string]*pendingPermission
 	permSeq         atomic.Int64
 
@@ -235,9 +240,13 @@ func New(cfg Config) (*Bridge, error) {
 		clients:             make(map[*wsClient]struct{}),
 		sessions:            make(map[sessionKey]*sessionState),
 		managedSessions:     make(map[sessionKey]int64),
+		wakeups:             make(map[sessionKey][]SessionWakeup),
+		sessionCwds:         make(map[sessionKey]string),
+		wakeupNotify:        make(chan struct{}, 1),
 		pendingPerms:        make(map[string]*pendingPermission),
 	}
 	b.loadManagedSessions()
+	b.loadWakeupsAndCwds()
 
 	for _, raw := range cfg.Agents {
 		ac := raw
@@ -279,6 +288,7 @@ func New(cfg Config) (*Bridge, error) {
 		ap.refreshQuotaAsync()
 	}
 	go b.runRuntimePoller()
+	go b.runWakeupRunner()
 
 	return b, nil
 }
@@ -345,7 +355,15 @@ func (b *Bridge) ServeWS(ctx context.Context, conn *websocket.Conn) {
 		return
 	}
 	b.clients[client] = struct{}{}
+	initialWakeups := b.nextWakeupsMapLocked()
 	b.mu.Unlock()
+	if len(initialWakeups) > 0 {
+		b.sendNotificationToClients([]*wsClient{client}, "bridge/wakeups/changed", &struct {
+			NextAt map[string]int64 `json:"nextAt"`
+		}{
+			NextAt: initialWakeups,
+		})
+	}
 
 	defer func() {
 		b.removeClient(client)
@@ -477,10 +495,17 @@ func (b *Bridge) handleAgentsList(client *wsClient, msg rpcMessage) {
 	if len(msg.ID) == 0 {
 		return
 	}
+	b.mu.Lock()
+	wakeups := b.nextWakeupsMapLocked()
+	b.mu.Unlock()
 	type agentsListResult struct {
-		Agents []AgentInfo `json:"agents"`
+		Agents  []AgentInfo      `json:"agents"`
+		Wakeups map[string]int64 `json:"wakeups,omitempty"`
 	}
-	b.sendResult(client, msg.ID, &agentsListResult{Agents: b.snapshotAgents()})
+	b.sendResult(client, msg.ID, &agentsListResult{
+		Agents:  b.snapshotAgents(),
+		Wakeups: wakeups,
+	})
 }
 
 func (b *Bridge) handleAgentCatalog(client *wsClient, msg rpcMessage) {
@@ -975,6 +1000,8 @@ func (b *Bridge) handleProxiedMethod(client *wsClient, msg rpcMessage) {
 				b.mu.Unlock()
 			}
 		}
+	case "session/list":
+		reply.Result = b.overlaySessionListCwds(agentID, reply.Result)
 	case "session/close":
 		if sessionID != "" {
 			b.cleanupSession(agentID, sessionID)
@@ -1109,6 +1136,12 @@ func (b *Bridge) handleAgentNotification(agentID, method string, rawParams jsont
 		// Run external enrichment (Code Mode receipts via HTTP or agy settings.json)
 		// outside b.mu so slow I/O never stalls other sessions or clients.
 		if sideEffect != nil {
+			if sideEffect.scheduleWakeup != nil {
+				b.recordSessionWakeup(key, *sideEffect.scheduleWakeup)
+			}
+			if sideEffect.switchProjectCwd != "" {
+				b.recordSessionCwd(key, sideEffect.switchProjectCwd)
+			}
 			var receipt codeModeReceipt
 			var reconciledOpts jsontext.Value
 			var reconciledFlags []string
@@ -1383,8 +1416,18 @@ func (b *Bridge) cleanupSession(agentID, sessionID string) {
 		delete(b.sessions, key)
 	}
 	_, managedSnap := b.unmarkSessionManagedLocked(key)
+	wakeupChanged, wakeupSnap, nextWakeups := b.clearSessionWakeupsLocked(key)
+	cwdChanged, cwdSnap := b.clearSessionCwdLocked(key)
 	b.mu.Unlock()
 	b.persistManagedSessions(managedSnap)
+	if wakeupChanged {
+		b.persistWakeups(wakeupSnap)
+		b.signalWakeupRunner()
+		b.broadcastWakeupsChanged(nextWakeups)
+	}
+	if cwdChanged {
+		b.persistSessionCwds(cwdSnap)
+	}
 
 	for _, id := range toResolve {
 		b.broadcastPermissionResolved(agentID, sessionID, id)

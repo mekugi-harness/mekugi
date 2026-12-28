@@ -130,6 +130,8 @@ func TestAgyEmbeddedAgentPromptAndRefresh(t *testing.T) {
 		"mekugi:figure/",
 		"request_user_input_async",
 		"send_message_to_user_async",
+		"schedule_wakeup",
+		"switch_project",
 		"<follow_up_actions>",
 		"<action>",
 	} {

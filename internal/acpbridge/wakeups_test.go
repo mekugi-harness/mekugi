@@ -1,0 +1,112 @@
+package acpbridge
+
+import (
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestExtractScheduleWakeupAndSwitchProjectEffects(t *testing.T) {
+	future := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Millisecond)
+	wakeItem := &sessionItem{
+		ToolCallID: "tc-1",
+		Title:      "MCP Tool schedule_wakeup",
+		Status:     "completed",
+		RawInput: jsontext.Value(`{"toolName":"schedule_wakeup","arguments":{"after":"10m","reason":"Check build"}}`),
+		RawOutput: jsontext.Value(`{"text":"{\"id\":\"w1\",\"at\":\"` + future.Format(time.RFC3339Nano) + `\"}"}`),
+	}
+	w := extractScheduledWakeupEffect(wakeItem)
+	if w == nil {
+		t.Fatalf("expected scheduled wakeup effect")
+	}
+	if w.ID != "w1" || w.Reason != "Check build" || w.DueAtMs != future.UnixMilli() {
+		t.Fatalf("unexpected wakeup: %+v", w)
+	}
+
+	pastItem := &sessionItem{
+		ToolCallID: "tc-past",
+		Title:      "MCP Tool schedule_wakeup",
+		Status:     "completed",
+		RawInput:   jsontext.Value(`{"after":"10m"}`),
+		RawOutput:  jsontext.Value(`{"text":"{\"id\":\"w0\",\"at\":\"2020-01-01T00:00:00Z\"}"}`),
+	}
+	if extractScheduledWakeupEffect(pastItem) != nil {
+		t.Fatalf("past wakeup should be ignored")
+	}
+
+	swItem := &sessionItem{
+		ToolCallID: "tc-2",
+		Title:      "MCP Tool switch_project",
+		Status:     "completed",
+		RawInput:   jsontext.Value(`{"cwd":"/tmp/other-proj"}`),
+		RawOutput:  jsontext.Value(`{"text":"Project: /tmp/other-proj"}`),
+	}
+	if got := extractSwitchProjectCwdEffect(swItem); got != "/tmp/other-proj" {
+		t.Fatalf("got cwd %q, want /tmp/other-proj", got)
+	}
+}
+
+func TestWakeupAndCwdPersistenceAndOverlay(t *testing.T) {
+	stateDir := t.TempDir()
+	b, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	key := sessionKey{agentID: "gemini", sessionID: "sess-1"}
+	dueMs := time.Now().Add(30 * time.Minute).UnixMilli()
+	b.recordSessionWakeup(key, SessionWakeup{
+		ID:      "w1",
+		DueAtMs: dueMs,
+		Reason:  "Follow up",
+	})
+	b.recordSessionCwd(key, "/tmp/switched-repo")
+
+	// Overlay session/list response with persisted CWD.
+	rawList := jsontext.Value(`{"sessions":[{"sessionId":"sess-1","cwd":"/tmp/old"},{"sessionId":"sess-2","cwd":"/tmp/keep"}]}`)
+	patched := b.overlaySessionListCwds("gemini", rawList)
+	var decoded struct {
+		Sessions []struct {
+			SessionID string `json:"sessionId"`
+			Cwd       string `json:"cwd"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(patched, &decoded); err != nil {
+		t.Fatalf("unmarshal patched list: %v", err)
+	}
+	if decoded.Sessions[0].Cwd != "/tmp/switched-repo" || decoded.Sessions[1].Cwd != "/tmp/keep" {
+		t.Fatalf("unexpected overlaid sessions: %+v", decoded.Sessions)
+	}
+
+	// Reload in a fresh Bridge to verify persistence across restarts.
+	if _, err := os.Stat(filepath.Join(stateDir, wakeupsFileName)); err != nil {
+		t.Fatalf("expected wakeups.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, sessionCwdsFileName)); err != nil {
+		t.Fatalf("expected session-cwds.json: %v", err)
+	}
+	b2, err := New(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New reload: %v", err)
+	}
+	defer func() { _ = b2.Close() }()
+
+	b2.mu.Lock()
+	nextMap := b2.nextWakeupsMapLocked()
+	reloadedCwd := b2.sessionCwds[key]
+	b2.mu.Unlock()
+	if nextMap["gemini:sess-1"] != dueMs/1000 {
+		t.Fatalf("reloaded wakeup = %d, want %d", nextMap["gemini:sess-1"], dueMs/1000)
+	}
+	if reloadedCwd != "/tmp/switched-repo" {
+		t.Fatalf("reloaded cwd = %q, want /tmp/switched-repo", reloadedCwd)
+	}
+	if !strings.HasPrefix(reloadedCwd, "/") {
+		t.Fatalf("expected absolute path")
+	}
+}

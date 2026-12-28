@@ -1802,3 +1802,55 @@ test("projects String.raw template variables inside Promise.allSettled exec_comm
     "must project the resolved String.raw shell commands: " + json,
   );
 });
+
+test("projectAcpTranscript projects schedule_wakeup, scheduled_wakeup, and switch_project", () => {
+  const futureIso = "2026-12-28T12:00:00.000Z";
+  const events = [
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tc-wake",
+      title: "MCP Tool schedule_wakeup",
+      status: "completed",
+      rawInput: {
+        ServerName: "Mekugi Devbox",
+        ToolName: "schedule_wakeup",
+        Arguments: { after: "30m", reason: "Check CI run" },
+      },
+      rawOutput: { text: JSON.stringify({ id: "w1", at: futureIso }) },
+    },
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "wakeup:scheduled_wakeup:w1",
+      name: "scheduled_wakeup",
+      title: "MCP Tool scheduled_wakeup",
+      status: "completed",
+      rawOutput: { at: futureIso, reason: "Check CI run" },
+    },
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tc-switch",
+      title: "MCP Tool switch_project",
+      status: "completed",
+      rawInput: {
+        ServerName: "Mekugi Devbox",
+        ToolName: "switch_project",
+        Arguments: { cwd: "/home/yusing/projects/mekugi" },
+      },
+      rawOutput: { text: "Project: /home/yusing/projects/mekugi" },
+    },
+  ];
+  let state = createAcpProjectionState();
+  state = appendAcpUserMessage(state, "Schedule a check and switch repos");
+  for (const ev of events) state = applyAcpSessionUpdate(state, ev);
+  const entries = projectAcpToEntries(state);
+  const values = entries.flatMap((e) => e.values ?? []);
+  const sched = values.find((v) => v.verb === "Schedule");
+  const resume = values.find((v) => v.verb === "Resume");
+  const sw = values.find((v) => v.verb === "Switch");
+  assert.ok(sched, "expected Schedule row");
+  assert.ok(sched.label.includes("Wake-up scheduled for") && sched.label.includes("Check CI run"));
+  assert.ok(resume, "expected Resume row");
+  assert.ok(resume.label.includes("Woke up at") && resume.label.includes("Check CI run"));
+  assert.ok(sw, "expected Switch row");
+  assert.equal(sw.label, "/home/yusing/projects/mekugi");
+});

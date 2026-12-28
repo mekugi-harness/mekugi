@@ -69,7 +69,9 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::code_mode_mcp::async_user::handle_request_user_input_async;
+use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
 use crate::code_mode_mcp::async_user::handle_send_message_to_user_async;
+use crate::code_mode_mcp::async_user::handle_switch_project;
 use crate::code_mode_mcp::figures::load_figure;
 use crate::code_mode_mcp::figures::save_figure;
 use crate::code_mode_mcp::fs_ops::execute_fs_op;
@@ -104,22 +106,24 @@ pub struct CodeModeMcpConfig {
 }
 
 struct McpSessionState {
-    workdir: PathBuf,
+    workdir: Mutex<PathBuf>,
     acp_session_id: Mutex<Option<String>>,
     code_mode: Mutex<Option<Arc<dyn CodeModeSession>>>,
     pty: Arc<PtyManager>,
     next_question_id: AtomicU64,
+    next_wakeup_id: AtomicU64,
     last_used: Mutex<Instant>,
 }
 
 impl McpSessionState {
     fn new(workdir: PathBuf, acp_session_id: Option<String>) -> Self {
         Self {
-            workdir,
+            workdir: Mutex::new(workdir),
             acp_session_id: Mutex::new(acp_session_id),
             code_mode: Mutex::new(None),
             pty: Arc::new(PtyManager::new()),
             next_question_id: AtomicU64::new(1),
+            next_wakeup_id: AtomicU64::new(1),
             last_used: Mutex::new(Instant::now()),
         }
     }
@@ -347,6 +351,8 @@ fn create_server_state(
             tool_spec_to_mcp_json(&code_mode_mcp_contract::wait_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::request_user_input_async_tool_spec()),
             tool_spec_to_mcp_json(&code_mode_mcp_contract::send_message_to_user_async_tool_spec()),
+            tool_spec_to_mcp_json(&code_mode_mcp_contract::schedule_wakeup_tool_spec()),
+            tool_spec_to_mcp_json(&code_mode_mcp_contract::switch_project_tool_spec()),
         ]
     });
     Arc::new(ServerState {
@@ -723,6 +729,17 @@ async fn handle_mcp_post(
                         (vec![json!({ "type": "text", "text": text })], is_error)
                     })
                 }
+                "schedule_wakeup" => handle_schedule_wakeup(&arguments, &session.next_wakeup_id)
+                    .map(|(text, is_error)| {
+                        (vec![json!({ "type": "text", "text": text })], is_error)
+                    }),
+                "switch_project" => match handle_switch_project(&arguments) {
+                    Ok((cwd, text, is_error)) => {
+                        *session.workdir.lock().await = cwd;
+                        Ok((vec![json!({ "type": "text", "text": text })], is_error))
+                    }
+                    Err(err) => Err(err),
+                },
                 other => Err(format!("unknown tool: {other}")),
             };
 
@@ -881,16 +898,17 @@ async fn handle_exec_tool(
         .or(arg_max_tokens)
         .unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL);
 
+    let session_workdir = session.workdir.lock().await.clone();
     let cell_workdir = match args.get("workdir").and_then(Value::as_str) {
         Some(raw) if !raw.trim().is_empty() => {
             let p = PathBuf::from(raw.trim());
             if p.is_absolute() {
                 p
             } else {
-                session.workdir.join(p)
+                session_workdir.join(p)
             }
         }
-        _ => session.workdir.clone(),
+        _ => session_workdir,
     };
 
     let cm_session = ensure_code_mode_session(state, session).await?;

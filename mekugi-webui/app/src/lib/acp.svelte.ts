@@ -344,6 +344,7 @@ export class AcpMachineState {
   connection = $state<AcpConnection>("idle");
   agents = $state.raw<AcpAgentInfo[]>([]);
   rows = $state.raw<AcpListedRow[]>([]);
+  wakeups = $state.raw<Record<string, number>>({});
   sessions = new SvelteMap<string, AcpSessionState>();
   figures = new SvelteMap<string, AcpFigureState>();
   agentUsage = new SvelteMap<string, AcpAgentQuotaSnapshot>();
@@ -506,11 +507,13 @@ export class AcpMachineState {
       (state) => {
         this.connection = state;
         if (state !== "open") {
+          this.wakeups = {};
           this.#stopUsagePolling();
         }
       },
       (info) => {
         this.agents = info.agents ?? [];
+        if (info.wakeups) this.wakeups = info.wakeups;
         if (this.agents.length) void loadAcpProjection();
         for (const agent of this.agents) {
           if (agent.catalog) {
@@ -1027,6 +1030,20 @@ export class AcpMachineState {
         break;
       }
 
+      case "bridge/wakeups/changed": {
+        this.wakeups = notification.params?.nextAt ?? {};
+        break;
+      }
+
+      case "bridge/session/cwd/changed": {
+        const { agentId, sessionId, cwd } = notification.params;
+        if (!agentId || !sessionId || !cwd) return;
+        const session = this.sessions.get(acpSessionKey(agentId, sessionId));
+        if (session) session.cwd = cwd;
+        this.upsertListing(agentId, sessionId, { cwd });
+        break;
+      }
+
       case "bridge/session/queue/changed": {
         const params = notification.params;
         if (!params?.agentId || !params.sessionId) return;
@@ -1209,6 +1226,10 @@ export class AcpMachineState {
       if (proj.title && proj.title !== session.title) {
         session.title = proj.title;
         this.upsertListing(agentId, sessionId, { title: proj.title });
+      }
+      if (snap?.cwd && snap.cwd !== session.cwd) {
+        session.cwd = snap.cwd;
+        this.upsertListing(agentId, sessionId, { cwd: snap.cwd });
       }
       this.#recordConfigHints(agentId, {
         configOptions: proj.configOptions.length ? proj.configOptions : undefined,
@@ -1880,6 +1901,10 @@ class AcpStore {
 
   readyAgents(machineId: string): AcpAgentInfo[] {
     return this.machines.get(machineId)?.readyAgents ?? [];
+  }
+
+  wakeupFor(machineId: string, agentId: string, sessionId: string): number | undefined {
+    return this.machines.get(machineId)?.wakeups[`${agentId}:${sessionId}`];
   }
 
   usageSources(machines: readonly Machine[]): AcpMachineUsageSource[] {

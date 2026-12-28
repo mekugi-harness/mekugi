@@ -2,6 +2,7 @@
   import Keycaps from "./ui/Keycaps.svelte";
   import { shortcuts } from "./shortcuts.svelte";
   import { acpQueuedFiles, prepareAcpDraft } from "./acp-attachments";
+  import { acp } from "./acp.svelte";
   import type { AcpStreamAdapter } from "./acp-stream.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
@@ -752,7 +753,7 @@
     {machine}
     {now}
     {asking}
-    wakeAt={acpStream ? undefined : machine.wakeups[thread]}
+    wakeAt={acpStream ? acp.wakeupFor(machine.id, acpStream.agentId, acpStream.threadId) : machine.wakeups[thread]}
   />
   <ComposerCard
     {speech}

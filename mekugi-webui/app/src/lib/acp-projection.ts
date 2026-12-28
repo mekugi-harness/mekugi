@@ -1,4 +1,5 @@
 import { appendReply, replyContent, streamingProse } from "./follow-ups";
+import { wakeTime } from "./format";
 import {
   FIGURE_ID_RE,
   type AcpAvailableCommand,
@@ -1743,6 +1744,105 @@ export function projectAcpTranscript(
               }
             }
           }
+          continue;
+        }
+      }
+
+      if (
+        !failed &&
+        (item.mcp?.tool === "schedule_wakeup" ||
+          item.mcp?.tool === "scheduled_wakeup" ||
+          item.title === "MCP Tool schedule_wakeup" ||
+          item.title === "MCP Tool scheduled_wakeup")
+      ) {
+        const scheduled =
+          item.mcp?.tool === "schedule_wakeup" || item.title === "MCP Tool schedule_wakeup";
+        let receipt: Record<string, unknown> | undefined;
+        if (item.outputText) {
+          try {
+            let parsed: unknown = JSON.parse(item.outputText);
+            if (
+              parsed &&
+              typeof parsed === "object" &&
+              !Array.isArray(parsed) &&
+              typeof (parsed as Record<string, unknown>).text === "string"
+            ) {
+              parsed = JSON.parse((parsed as Record<string, unknown>).text as string);
+            }
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              receipt = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Fall back to rawInput below if output isn't JSON yet.
+          }
+        }
+        const rawAt =
+          typeof receipt?.at === "string"
+            ? receipt.at
+            : typeof item.mcp?.args?.at === "string"
+              ? item.mcp.args.at
+              : undefined;
+        const at = rawAt ? Date.parse(rawAt) : Number.NaN;
+        const reason =
+          typeof receipt?.reason === "string"
+            ? receipt.reason.trim()
+            : typeof item.mcp?.args?.reason === "string"
+              ? item.mcp.args.reason.trim()
+              : "";
+        if (Number.isFinite(at)) {
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turnId,
+            itemId: item.toolCallId,
+            kind: "tool",
+            running: running || undefined,
+            values: [
+              {
+                kind: "op",
+                verb: scheduled ? "Schedule" : "Resume",
+                label: `${scheduled ? "Wake-up scheduled for" : "Woke up at"} ${wakeTime(at)}${reason ? " · " + reason : ""}`,
+              },
+            ],
+          });
+          continue;
+        }
+      }
+
+      if (
+        !failed &&
+        (item.mcp?.tool === "switch_project" || item.title === "MCP Tool switch_project")
+      ) {
+        let out = item.outputText?.trim() ?? "";
+        if (out.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(out) as Record<string, unknown>;
+            if (typeof parsed?.text === "string") out = parsed.text.trim();
+          } catch {
+            // Use raw text as-is.
+          }
+        }
+        const switchedCwd = out.startsWith("Project:")
+          ? out.slice("Project:".length).trim()
+          : typeof item.mcp?.args?.cwd === "string"
+            ? item.mcp.args.cwd.trim()
+            : "";
+        if (switchedCwd) {
+          entries.push({
+            seq: seq++,
+            position: seq - 1,
+            turnId,
+            itemId: item.toolCallId,
+            kind: "tool",
+            running: running || undefined,
+            values: [
+              {
+                kind: "op",
+                verb: "Switch",
+                label: switchedCwd,
+              },
+            ],
+          });
           continue;
         }
       }

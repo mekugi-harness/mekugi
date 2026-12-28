@@ -47,6 +47,8 @@ type updateSideEffect struct {
 	startedByBridge     bool
 	effectiveWindow     int64
 	refreshRuntime      bool
+	scheduleWakeup      *SessionWakeup
+	switchProjectCwd    string
 }
 
 // sessionItem is a normalized, chunk-collapsed ACP transcript entry cached
@@ -84,6 +86,7 @@ type sessionSnapshotResult struct {
 	HasEarlier         bool                       `json:"hasEarlier"`
 	Items              []sessionItem              `json:"items"`
 	Title              string                     `json:"title,omitempty"`
+	Cwd                string                     `json:"cwd,omitempty"`
 	Modes              jsontext.Value             `json:"modes,omitzero"`
 	Models             jsontext.Value             `json:"models,omitzero"`
 	ConfigOptions      jsontext.Value             `json:"configOptions,omitzero"`
@@ -346,6 +349,28 @@ func (s *sessionState) applyUpdateLocked(
 		if len(u.Meta) > 0 && u.Meta.Kind() != 'n' {
 			it.Meta = bytes.Clone(u.Meta)
 		}
+		var scheduleWakeup *SessionWakeup
+		var switchProjectCwd string
+		if !s.loading && it.Status == "completed" {
+			if _, seen := s.handledWakeupTools[u.ToolCallID]; !seen {
+				if w := extractScheduledWakeupEffect(it); w != nil {
+					if s.handledWakeupTools == nil {
+						s.handledWakeupTools = make(map[string]struct{})
+					}
+					s.handledWakeupTools[u.ToolCallID] = struct{}{}
+					scheduleWakeup = w
+				}
+			}
+			if _, seen := s.handledSwitchTools[u.ToolCallID]; !seen {
+				if nextCwd := extractSwitchProjectCwdEffect(it); nextCwd != "" {
+					if s.handledSwitchTools == nil {
+						s.handledSwitchTools = make(map[string]struct{})
+					}
+					s.handledSwitchTools[u.ToolCallID] = struct{}{}
+					switchProjectCwd = nextCwd
+				}
+			}
+		}
 		shouldRefreshRuntime := isRuntimeRelevantTool(it.Name, it.Title)
 		if len(it.MekugiItems) == 0 && len(it.MekugiOps) == 0 && canFetchReceipts {
 			if code, ok := extractCodeModeExecCode(it.Name, it.RawInput); ok {
@@ -355,12 +380,18 @@ func (s *sessionState) applyUpdateLocked(
 						receiptCode:       code,
 						receiptOutput:     outText,
 						refreshRuntime:    shouldRefreshRuntime,
+						scheduleWakeup:    scheduleWakeup,
+						switchProjectCwd:  switchProjectCwd,
 					}
 				}
 			}
 		}
-		if shouldRefreshRuntime {
-			return nil, &updateSideEffect{refreshRuntime: true}
+		if shouldRefreshRuntime || scheduleWakeup != nil || switchProjectCwd != "" {
+			return nil, &updateSideEffect{
+				refreshRuntime:   shouldRefreshRuntime,
+				scheduleWakeup:   scheduleWakeup,
+				switchProjectCwd: switchProjectCwd,
+			}
 		}
 
 	case "available_commands_update":
@@ -619,7 +650,9 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 
 	b.mu.Lock()
 	sess := b.getOrCreateSessionLocked(key)
-	if cwd != "" {
+	if override, ok := b.sessionCwds[key]; ok && override != "" {
+		sess.cwd = override
+	} else if cwd != "" && sess.cwd == "" {
 		sess.cwd = cwd
 	}
 	if params.Before == nil {
@@ -678,6 +711,7 @@ func (b *Bridge) handleSessionSnapshot(client *wsClient, msg rpcMessage) {
 		HasEarlier:         start > 0,
 		Items:              page,
 		Title:              sess.title,
+		Cwd:                sess.cwd,
 		Modes:              bytes.Clone(sess.modes),
 		Models:             bytes.Clone(sess.models),
 		ConfigOptions:      bytes.Clone(sess.configOptions),
