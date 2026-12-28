@@ -3511,7 +3511,6 @@ dependencies = [
  "codex-attachment-store",
  "codex-code-mode",
  "codex-extension-items",
- "codex-features",
  "codex-file-system",
  "codex-prompts",
  "codex-protocol",

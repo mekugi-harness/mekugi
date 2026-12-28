@@ -12,7 +12,6 @@ bitflags = { workspace = true }
 chrono = { workspace = true }
 codex-attachment-store = { workspace = true }
 codex-code-mode = { workspace = true }
-codex-features = { workspace = true }
 codex-file-system = { workspace = true }
 codex-extension-items = { workspace = true }
 codex-prompts = { workspace = true }

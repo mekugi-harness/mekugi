@@ -88,7 +88,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for WebSearchTool {
     }
 
     fn exposure(&self) -> ToolExposure {
-        ToolExposure::Direct
+        ToolExposure::Deferred
     }
 
     fn supports_parallel_tool_calls(&self) -> bool {

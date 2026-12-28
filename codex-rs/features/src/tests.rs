@@ -58,10 +58,7 @@ fn under_development_features_are_disabled_by_default() {
         if matches!(spec.stage, Stage::UnderDevelopment)
             && !matches!(
                 spec.id,
-                Feature::CodeMode
-                    | Feature::CodeModeOnly
-                    | Feature::InstantInterrupt
-                    | Feature::TokenBudget
+                Feature::CodeMode | Feature::InstantInterrupt | Feature::TokenBudget
             )
         {
             assert_eq!(
@@ -136,10 +133,7 @@ fn default_enabled_features_have_shipped() {
         if spec.default_enabled
             && !matches!(
                 spec.id,
-                Feature::CodeMode
-                    | Feature::CodeModeOnly
-                    | Feature::InstantInterrupt
-                    | Feature::TokenBudget
+                Feature::CodeMode | Feature::InstantInterrupt | Feature::TokenBudget
             )
         {
             assert!(
@@ -177,14 +171,12 @@ path = "/custom/mcp"
 }
 
 #[test]
-fn code_mode_only_requires_code_mode() {
+fn normalize_dependencies_enables_native_capabilities() {
     let mut features = Features::with_defaults();
-    features.enable(Feature::CodeModeOnly);
     features.disable(Feature::StepModelSwitching);
     features.disable(Feature::ReasoningEffortOverride);
     features.normalize_dependencies();
 
-    assert_eq!(features.enabled(Feature::CodeModeOnly), true);
     assert_eq!(features.enabled(Feature::CodeMode), true);
     assert_eq!(features.enabled(Feature::StepModelSwitching), true);
     assert_eq!(features.enabled(Feature::ReasoningEffortOverride), true);
@@ -622,7 +614,6 @@ fn from_sources_applies_base_profile_and_overrides() {
     );
 
     assert_eq!(features.enabled(Feature::Plugins), true);
-    assert_eq!(features.enabled(Feature::CodeModeOnly), true);
     assert_eq!(features.enabled(Feature::CodeMode), true);
     assert_eq!(features.enabled(Feature::StepModelSwitching), true);
     assert_eq!(features.enabled(Feature::ReasoningEffortOverride), true);
@@ -1067,5 +1058,4 @@ fn mekugi_excludes_codex_services_even_when_configured() {
         assert!(!features.enabled(feature), "{feature:?}");
     }
     assert!(features.enabled(Feature::MultiAgentV2));
-    assert!(features.enabled(Feature::CodeModeOnly));
 }

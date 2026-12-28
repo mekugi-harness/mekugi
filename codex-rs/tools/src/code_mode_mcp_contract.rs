@@ -585,7 +585,6 @@ pub fn build_mcp_exec_tool_description(
         &[],
         &BTreeMap::new(),
         default_exec_yield_time_ms,
-        /*code_mode_only*/ true,
         ImageDetailVisibility::Hidden,
         DeferredToolDiscovery::Catalog,
         /*incremental_exec_enabled*/ false,

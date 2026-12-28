@@ -1356,7 +1356,7 @@ async fn mcp_and_tool_search_follow_direct_and_deferred_tool_exposure() {
     )
     .await;
     missing_model_capability.assert_visible_lacks(&["tool_search"]);
-    missing_model_capability.assert_registered_lacks(&["tool_search"]);
+    missing_model_capability.assert_registered_contains(&["tool_search"]);
 
     let missing_deferred_tools = probe(|turn| {
         set_feature(turn, Feature::Collab, /*enabled*/ false);
@@ -1459,7 +1459,6 @@ async fn code_mode_tool_search_requires_experiment_and_model_capability() {
             )
             .await;
 
-            let nested_search_enabled = experiment_enabled && supports_search_tool;
             assert_eq!(
                 (
                     plan.registered_names
@@ -1468,21 +1467,14 @@ async fn code_mode_tool_search_requires_experiment_and_model_capability() {
                     plan.visible_names.iter().any(|name| name == "tool_search"),
                     plan.code_mode_tool_names.get("tool_search").cloned(),
                 ),
-                (
-                    supports_search_tool,
-                    false,
-                    nested_search_enabled.then(|| ToolName::plain("tool_search")),
-                ),
+                (true, false, Some(ToolName::plain("tool_search"))),
                 "experiment {experiment_enabled}, model capability {supports_search_tool}",
             );
             let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME)
             else {
                 panic!("expected code mode exec tool");
             };
-            assert_eq!(
-                exec.description.contains("await tools.tool_search("),
-                nested_search_enabled,
-            );
+            assert!(exec.description.contains("await tools.tool_search("));
         }
     }
 }
@@ -1514,18 +1506,8 @@ async fn code_mode_tool_search_respects_direct_only_functions() {
         )
         .await;
 
-        assert_eq!(
-            plan.visible_names.iter().any(|name| name == "tool_search"),
-            nested_search_enabled,
-        );
-        assert_eq!(
-            plan.exposure("tool_search"),
-            if nested_search_enabled {
-                ToolExposure::DirectModelOnly
-            } else {
-                ToolExposure::Direct
-            },
-        );
+        assert!(plan.visible_names.iter().any(|name| name == "tool_search"));
+        assert_eq!(plan.exposure("tool_search"), ToolExposure::DirectModelOnly);
         assert_eq!(plan.code_mode_tool_names.get("tool_search"), None);
         let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
             panic!("expected code mode exec tool");
@@ -1537,8 +1519,8 @@ async fn code_mode_tool_search_respects_direct_only_functions() {
 #[tokio::test]
 async fn dynamic_tool_search_does_not_enable_ranked_search_guidance() {
     for (experiment_enabled, supports_search_tool, has_deferred_tools) in [
-        (false, false, true),
-        (true, false, true),
+        (false, false, false),
+        (true, false, false),
         (true, true, false),
     ] {
         let plan = probe_with(
@@ -2279,9 +2261,11 @@ async fn code_mode_uses_the_first_normalized_tool_identity() {
             panic!("expected code mode exec tool");
         };
         assert!(!exec.description.contains("lookup dynamic tool"));
+        assert!(exec.description.contains("lookup test tool"));
         assert_eq!(
-            exec.description.contains("lookup test tool"),
-            winner_exposure == ToolExposure::Direct,
+            exec.description
+                .contains("- `tools.normalized_alias__lookup`: lookup test tool"),
+            winner_exposure == ToolExposure::Deferred,
         );
     }
 }
@@ -2521,7 +2505,7 @@ async fn code_mode_config_updates_exec_description() {
         };
         assert!(
             exec.description
-                .contains(&format!("(default {expected_yield_time_ms} ms)"))
+                .contains(&format!("defaults: {expected_yield_time_ms} ms cell wait"))
         );
     }
 }
