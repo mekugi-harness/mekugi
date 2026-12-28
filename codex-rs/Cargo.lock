@@ -3503,11 +3503,13 @@ name = "codex-tools"
 version = "0.180.0"
 dependencies = [
  "bitflags 2.13.1",
+ "chrono",
  "codex-attachment-store",
  "codex-code-mode",
  "codex-extension-items",
  "codex-features",
  "codex-file-system",
+ "codex-prompts",
  "codex-protocol",
  "codex-utils-cargo-bin",
  "codex-utils-output-truncation",

@@ -3,7 +3,6 @@ use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::parse_arguments;
-use crate::tools::handlers::request_user_input_spec::question_parameters;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use codex_code_mode::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
@@ -17,7 +16,6 @@ use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::request_user_input::QuestionOptionPreview;
-use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
@@ -30,20 +28,9 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
         ToolName::plain(TOOL_NAME)
     }
     fn spec(&self) -> ToolSpec {
-        ToolSpec::Function(ResponsesApiTool {
-            name: TOOL_NAME.into(),
-            description: self.description.clone(),
-            strict: false,
-            defer_loading: None,
-            parameters: question_parameters(),
-            output_schema: Some(
-                serde_json::json!({
-                    "type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},
-                    "required":["ids"],"additionalProperties":false
-                })
-                .into(),
-            ),
-        })
+        codex_tools::code_mode_mcp_contract::request_user_input_async_tool_spec(
+            self.description.clone(),
+        )
     }
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
     where

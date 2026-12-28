@@ -3,6 +3,7 @@
 
 mod catalog_tool_message;
 mod code_mode;
+pub mod code_mode_mcp_contract;
 mod dynamic_tool;
 mod function_call_error;
 mod functions_namespace_function_prefixes;

@@ -12,11 +12,8 @@ use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
-use codex_tools::JsonSchema;
-use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use std::collections::BTreeMap;
 
 pub struct SendMessageToUserAsyncHandler;
 
@@ -26,26 +23,7 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([("message".to_string(), JsonSchema::string(None))]);
-
-        ToolSpec::Function(ResponsesApiTool {
-            name: TOOL_NAME.to_string(),
-            description: "Message the user mid-turn.".to_string(),
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::object(
-                properties,
-                Some(vec!["message".to_string()]),
-                /*additional_properties*/ Some(false.into()),
-            ),
-            output_schema: Some(
-                serde_json::json!({
-                    "type":"object","properties":{"accepted":{"type":"boolean"}},
-                    "required":["accepted"],"additionalProperties":false
-                })
-                .into(),
-            ),
-        })
+        codex_tools::code_mode_mcp_contract::send_message_to_user_async_tool_spec()
     }
 
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>

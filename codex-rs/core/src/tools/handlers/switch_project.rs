@@ -6,11 +6,8 @@ use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
-use codex_tools::JsonSchema;
-use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use std::collections::BTreeMap;
 
 const NAME: &str = "switch_project";
 
@@ -32,18 +29,7 @@ impl ToolExecutor<ToolInvocation> for SwitchProject {
     }
 
     fn spec(&self) -> ToolSpec {
-        ToolSpec::Function(ResponsesApiTool {
-            name: NAME.into(),
-            description: "Move this thread to another project from the next step, including resume. Call alone before any recorded workspace edit, after shells and cells finish. For one command use workdir.".into(),
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::object(
-                BTreeMap::from([("cwd".into(), JsonSchema::string(Some("Absolute directory.".into())))]),
-                Some(vec!["cwd".into()]),
-                Some(false.into()),
-            ),
-            output_schema: None,
-        })
+        codex_tools::code_mode_mcp_contract::switch_project_tool_spec()
     }
 
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>

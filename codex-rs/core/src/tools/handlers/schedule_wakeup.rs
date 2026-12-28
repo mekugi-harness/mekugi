@@ -16,13 +16,10 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_tools::JsonSchema;
-use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::BTreeMap;
 
 const NAME: &str = "schedule_wakeup";
 
@@ -135,21 +132,7 @@ impl ToolExecutor<ToolInvocation> for ScheduleWakeup {
     }
 
     fn spec(&self) -> ToolSpec {
-        ToolSpec::Function(ResponsesApiTool {
-            name: NAME.to_string(),
-            description: r#"For a user-requested future check, schedule one wake-up instead of sleeping or polling. Use after: "5m" or at: an RFC 3339 timestamp with offset. Resumes this thread when idle, even after restart."#.to_string(),
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::object(BTreeMap::from([
-                ("after".into(), JsonSchema::string(Some("Delay: e.g. 30s, 5m, 24h, 2d.".into()))),
-                ("at".into(), JsonSchema::string(Some("RFC 3339 timestamp with offset.".into()))),
-                ("reason".into(), JsonSchema::string(Some("Reminder label, 1–512 bytes.".into()))),
-            ]), None, Some(false.into())),
-            output_schema: Some(json!({
-                "type":"object", "properties":{"id":{"type":"string"}, "at":{"type":"string"}},
-                "required":["id","at"],"additionalProperties":false
-            }).into()),
-        })
+        codex_tools::code_mode_mcp_contract::schedule_wakeup_tool_spec()
     }
 
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>

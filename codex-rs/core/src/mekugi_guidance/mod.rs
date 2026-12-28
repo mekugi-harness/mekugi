@@ -4,28 +4,7 @@ use std::ffi::OsStr;
 use std::fmt::Write;
 use std::path::Path;
 
-const HELPERS: &[(&str, &str)] = &[
-    (
-        "mfinspect",
-        "`mfinspect [--json] PATH ...`: outline source as `START-END KIND NAME` before reading ranges (per-file output/errors).",
-    ),
-    (
-        "mcat",
-        "`mcat [--number] [-n N] [--tail] PATH [START:END ...] ...`: read UTF-8 files or inclusive line ranges (e.g. `mcat src/main.rs 100:150`; batch up to 16; `-n N` caps rows; `--tail` reads last N, default 10).",
-    ),
-    (
-        "msymbol",
-        "`msymbol [--workspace ROOT] (def|refs) PATH [LINE] SYMBOL [N] ...`: resolve defs/refs (`LINE` for locals/ambiguous, `N` for occurrence; batchable; Rust analysis is offline and may be incomplete).",
-    ),
-    (
-        "mrun",
-        "`mrun (-n N|--max-tokens N) [--head|--tail] [--] CMD [ARG...]`: keep a bounded foreground window (default tail; discarded output is unrecoverable; use native waits for background/interactive).",
-    ),
-    (
-        "mchanges",
-        "`mchanges` (retained edits, not Git; tracked shell edits get IDs on exit): `--list`, `ID[..ID] ... [PATH ...]` (composed diff; `--summary` statuses, `--history` attempts; handoffs need explicit IDs/same-agent ranges), `revert|apply ID ...` (preserves unrelated edits, reports conflicts).",
-    ),
-];
+use codex_tools::code_mode_mcp_contract::SHELL_HELPERS as HELPERS;
 
 pub(crate) const FOLLOW_UP_ACTIONS: &str =
     "Only for optional next steps after finished or blocked work, end the final
@@ -44,37 +23,6 @@ pub(crate) const SOURCE_REFERENCE_SYNTAX: &str = "Source references (used in `ne
      and messages) accept `@path`, `@path#Lstart-Lend,Lstart2-Lend2` (inclusive line ranges; quote \
      paths with spaces as `@\"path with spaces\"#L1-L20`), `$skill` or `$skill/references/file.md`, \
      and `mchanges:ID` or `mchanges:ID..ID`. Bare paths without `@` are invalid.";
-
-pub(crate) fn mcp_shell_guidance(path: &OsStr) -> String {
-    let directories: Vec<_> = std::env::split_paths(path)
-        .filter(|directory| directory.is_absolute())
-        .collect();
-    let available: Vec<_> = HELPERS
-        .iter()
-        .filter(|(name, _)| *name != "mchanges")
-        .filter(|(name, _)| {
-            directories
-                .iter()
-                .any(|directory| executable(&directory.join(name)))
-        })
-        .collect();
-    if available.is_empty() {
-        return String::new();
-    }
-
-    let mut description = String::from(
-        "\n\n### Session shell helpers\n\nShell commands on `PATH` (ordinary pipes work; options are per-command; run `<cmd> --help` for usage).",
-    );
-    for (_, summary) in available {
-        let _ = write!(description, "\n- {summary}");
-    }
-    if cfg!(target_os = "macos") {
-        description.push_str(
-            "\n- On macOS, set `shell` to `bash` unless the task requires another shell.",
-        );
-    }
-    description
-}
 
 pub(crate) fn shell_guidance(path: &OsStr) -> String {
     let directories: Vec<_> = std::env::split_paths(path)
