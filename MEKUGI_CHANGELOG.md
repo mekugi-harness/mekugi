@@ -15,6 +15,15 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
+- Code mode is streamlined into a minimal harness: `code_mode_only` and
+  `code_mode_tool_search` toggles are removed (code mode and nested
+  `tool_search` are always enabled), `web__run` is deferred with schemas
+  stripped to one-line summaries in `exec`, and unused upstream tools and
+  globals are removed (`write_stdin`, MCP resource tools, `setTimeout` /
+  `clearTimeout`, `notify`, `yield_control`, `wait_for_environment`,
+  `request_permissions`, plugin-install tools, `skills__*` tools,
+  `test_sync_tool`, and the memories feature/crates).
+
 - The native workspace targets the 0.180.0 model client contract for GPT-6.3
   Astra. This version drives catalog discovery, cache compatibility and request
   metadata; it is distinct from the full source import baseline above.

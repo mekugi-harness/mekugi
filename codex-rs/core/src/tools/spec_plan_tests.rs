@@ -583,14 +583,9 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
         let plan = ToolPlanProbe::from_router(router);
         match allowed {
             None => {
-                plan.assert_registered_contains(&[
-                    "request_permissions",
-                    "extension_echo",
-                    "dynamic_echo",
-                    "tool_search",
-                ]);
+                plan.assert_registered_contains(&["extension_echo", "dynamic_echo", "tool_search"]);
                 plan.assert_visible_contains(&["web_search", "exec", "wait"]);
-                plan.assert_code_mode_contains(&["request_permissions", "dynamic_echo"]);
+                plan.assert_code_mode_contains(&["dynamic_echo"]);
             }
             Some(allowed) if allowed.is_empty() => {
                 assert_eq!(plan.registered_names, Vec::<String>::new());
@@ -609,7 +604,6 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
                 plan.assert_visible_lacks(&[
                     "web_search",
                     "tool_search",
-                    "request_permissions",
                     "dynamic_echo",
                     "extension_echo",
                 ]);
@@ -840,134 +834,6 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
             expected_code_mode_tools
-        );
-    }
-}
-
-#[tokio::test]
-async fn wait_for_environment_requires_feature_and_uses_host_config_when_present() {
-    const TOOL_DESCRIPTION: &str = "Host-provided wait tool description";
-    const ENVIRONMENT_ID_DESCRIPTION: &str = "Host-provided environment ID description";
-
-    for deferred_executor_enabled in [false, true] {
-        for config_present in [false, true] {
-            let wait_for_environment_tool_config = config_present.then(|| {
-                Arc::new(WaitForEnvironmentToolConfig {
-                    tool_description: TOOL_DESCRIPTION.to_string(),
-                    environment_id_description: ENVIRONMENT_ID_DESCRIPTION.to_string(),
-                })
-            });
-            let plan = probe_with(
-                |turn| {
-                    set_feature(turn, Feature::DeferredExecutor, deferred_executor_enabled);
-                },
-                ToolPlanInputs {
-                    wait_for_environment_tool_config,
-                    ..ToolPlanInputs::default()
-                },
-            )
-            .await;
-
-            if deferred_executor_enabled {
-                plan.assert_visible_contains(&[
-                    codex_code_mode::PUBLIC_TOOL_NAME,
-                    codex_code_mode::WAIT_TOOL_NAME,
-                ]);
-                plan.assert_code_mode_contains(&["wait_for_environment"]);
-                plan.assert_registered_contains(&["wait_for_environment"]);
-                if !config_present {
-                    assert_eq!(
-                        plan.registered_spec("wait_for_environment"),
-                        &WaitForEnvironmentHandler::default().spec()
-                    );
-                    continue;
-                }
-                let ToolSpec::Function(ResponsesApiTool {
-                    description,
-                    parameters,
-                    ..
-                }) = plan.registered_spec("wait_for_environment")
-                else {
-                    panic!("expected wait_for_environment function spec");
-                };
-                assert_eq!(description, TOOL_DESCRIPTION);
-                assert_eq!(
-                    parameters
-                        .properties
-                        .as_ref()
-                        .and_then(|properties| properties.get("environment_id"))
-                        .and_then(|schema| schema.description.as_deref()),
-                    Some(ENVIRONMENT_ID_DESCRIPTION)
-                );
-            } else {
-                plan.assert_visible_lacks(&["wait_for_environment"]);
-                plan.assert_code_mode_lacks(&["wait_for_environment"]);
-                plan.assert_registered_lacks(&["wait_for_environment"]);
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn wait_for_environment_falls_back_for_oversized_host_configuration() {
-    const MAX_COMBINED_DESCRIPTION_BYTES: usize = 1_024;
-
-    for (tool_description, environment_id_description) in [
-        (
-            "x".repeat(MAX_COMBINED_DESCRIPTION_BYTES + 1),
-            String::new(),
-        ),
-        (
-            String::new(),
-            "x".repeat(MAX_COMBINED_DESCRIPTION_BYTES + 1),
-        ),
-        ("x".repeat(512), "x".repeat(513)),
-        // The descriptions fit the aggregate input cap, but the complete serialized schema does
-        // not fit its model-context cap once the surrounding tool definition is included.
-        ("x".repeat(500), "x".repeat(500)),
-    ] {
-        let configured_tool_description = tool_description.clone();
-        let configured_environment_id_description = environment_id_description.clone();
-        let plan = probe_with(
-            |turn| {
-                set_feature(turn, Feature::DeferredExecutor, /*enabled*/ true);
-            },
-            ToolPlanInputs {
-                wait_for_environment_tool_config: Some(Arc::new(WaitForEnvironmentToolConfig {
-                    tool_description,
-                    environment_id_description,
-                })),
-                ..ToolPlanInputs::default()
-            },
-        )
-        .await;
-
-        plan.assert_code_mode_contains(&["wait_for_environment"]);
-        plan.assert_registered_contains(&["wait_for_environment"]);
-        let ToolSpec::Function(ResponsesApiTool {
-            description,
-            parameters,
-            ..
-        }) = plan.registered_spec("wait_for_environment")
-        else {
-            panic!("expected wait_for_environment function spec");
-        };
-        let environment_id_description = parameters
-            .properties
-            .as_ref()
-            .and_then(|properties| properties.get("environment_id"))
-            .and_then(|schema| schema.description.as_deref())
-            .expect("environment_id description should be present");
-        assert_ne!(description, &configured_tool_description);
-        assert_ne!(
-            environment_id_description,
-            configured_environment_id_description
-        );
-        assert!(
-            serde_json::to_vec(plan.registered_spec("wait_for_environment"))
-                .expect("tool spec should serialize")
-                .len()
-                <= 1_000
         );
     }
 }
@@ -1269,11 +1135,7 @@ async fn multiple_environments_expose_environment_selectors() {
         set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
     })
     .await;
-    multiple_environments.assert_code_mode_contains(&[
-        "exec_command",
-        "view_image",
-        "request_permissions",
-    ]);
+    multiple_environments.assert_code_mode_contains(&["exec_command", "view_image"]);
     assert!(multiple_environments.has_terminal_controls);
     assert!(has_parameter(
         multiple_environments.registered_spec("exec_command"),
@@ -1918,19 +1780,6 @@ async fn strict_tool_collisions_reject_external_and_synthetic_duplicates() {
             false,
         ),
         (
-            "functions.request_permissions",
-            ToolPlanInputs {
-                dynamic_tools: vec![dynamic_tool(
-                    /*namespace*/ None,
-                    "request_permissions",
-                    /*defer_loading*/ false,
-                )],
-                ..ToolPlanInputs::default()
-            },
-            false,
-            false,
-        ),
-        (
             "functions.exec",
             ToolPlanInputs {
                 dynamic_tools: vec![dynamic_tool(
@@ -2559,30 +2408,20 @@ async fn code_mode_only_exposes_configured_dynamic_namespace_directly() {
 #[tokio::test]
 async fn code_mode_only_exposes_default_namespace_tools_directly() {
     let plan = probe(|turn| {
-        set_features(
-            turn,
-            &[
-                Feature::CodeMode,
-                Feature::CodeModeOnly,
-                Feature::RequestPermissionsTool,
-            ],
-        );
+        set_features(turn, &[Feature::CodeMode, Feature::ViewImage]);
         update_config(turn, |config| {
             config.code_mode.direct_only_tool_namespaces = vec!["functions".to_string()];
         });
     })
     .await;
 
-    plan.assert_visible_contains(&["request_permissions"]);
-    assert_eq!(
-        plan.exposure("request_permissions"),
-        ToolExposure::DirectModelOnly
-    );
+    plan.assert_visible_contains(&["view_image"]);
+    assert_eq!(plan.exposure("view_image"), ToolExposure::DirectModelOnly);
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("request_permissions(args:"));
+    assert!(!exec.description.contains("view_image(args:"));
 }
 
 #[tokio::test]
@@ -2626,22 +2465,22 @@ async fn excluded_deferred_namespaces_do_not_enable_nested_tool_guidance() {
 #[tokio::test]
 async fn code_mode_excludes_default_namespace_tools() {
     let plan = probe(|turn| {
-        set_features(turn, &[Feature::CodeMode, Feature::RequestPermissionsTool]);
+        set_features(turn, &[Feature::CodeMode, Feature::ViewImage]);
         update_config(turn, |config| {
             config.code_mode.excluded_tool_namespaces = vec!["functions".to_string()];
         });
     })
     .await;
 
-    plan.assert_visible_lacks(&["request_permissions"]);
-    plan.assert_code_mode_lacks(&["request_permissions"]);
-    plan.assert_registered_contains(&["request_permissions"]);
-    assert_eq!(plan.exposure("request_permissions"), ToolExposure::Direct);
+    plan.assert_visible_lacks(&["view_image"]);
+    plan.assert_code_mode_lacks(&["view_image"]);
+    plan.assert_registered_contains(&["view_image"]);
+    assert_eq!(plan.exposure("view_image"), ToolExposure::Direct);
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("request_permissions(args:"));
+    assert!(!exec.description.contains("view_image(args:"));
 }
 
 #[tokio::test]
