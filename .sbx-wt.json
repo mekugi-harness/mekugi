@@ -1,0 +1,16 @@
+{
+  "recipes": {
+    "install": {
+      "runner": "just",
+      "target": "_build-install",
+      "native": true,
+      "artifacts": [
+        "bin/native/mekugi",
+        "bin/native/mekugi-app-server",
+        "bin/native/codex-code-mode-host",
+        "bin/native/mekugi-models.json"
+      ],
+      "local": "_install-built"
+    }
+  }
+}

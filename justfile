@@ -29,15 +29,18 @@ build-binaries: webui build
     python3 runtime/build.py build --output bin
 
 [private]
+_build-install: workspace-check webui build-native
+    go build -trimpath -ldflags='-s -w' -o bin/native/ {{ go_commands }}
+
+[private]
 [script('bash')]
-_install-files: workspace-check webui build-native
+_install-files:
     set -eu
     {{ install_bin }}
     mkdir -p "$dir"
     stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
-    go build -trimpath -ldflags='-s -w' -o "$stage/" {{ go_commands }}
-    for file in {{ native_files }}; do
+    for file in mekugi {{ native_files }}; do
         install -m 755 "bin/native/$file" "$stage/$file"
     done
     install -m 644 bin/native/mekugi-models.json "$stage/"
@@ -45,12 +48,15 @@ _install-files: workspace-check webui build-native
         mv -f "$stage/$file" "$dir/$file"
     done
 
-# Install mekugi and native runtime into ~/.local/bin and restart if idle.
-install: _install-files
+[private]
+_install-built: _install-files
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
 
+# Install mekugi and native runtime into ~/.local/bin and restart if idle.
+install: _build-install _install-built
+
 # Install mekugi and native runtime into ~/.local/bin and restart immediately.
-install-restart: _install-files
+install-restart: _build-install _install-files
     {{ install_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
 # Rebuild the embedded UI and Go binary, then restart only the WebUI user service.
