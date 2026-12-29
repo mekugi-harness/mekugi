@@ -15,12 +15,11 @@ Settings:
   store: false
   stream: true
   tool_choice: "auto"
-  tools (6; hash=183ab11a510933cc):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=768452fe97bc53a7
+  tools (5; hash=8bd0e0f5e2da0429):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript (no JSON, quoted so...; hash=1bf6feab5fe59783
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
-    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=a2146c98fe1e7567
-    - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
-    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=f67313cbecc0192b
+    - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
+    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=b24567c220fd75ba
   type: "response.create"
 -- request 1 (request; initial warm-up) --

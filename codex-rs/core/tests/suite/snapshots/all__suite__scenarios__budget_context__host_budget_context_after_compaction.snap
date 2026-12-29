@@ -6,12 +6,12 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -29,10 +29,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -43,31 +41,31 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/release" />
       </subagents>
     </environment_context>
-07:message/user:
+06:message/user:
     Start planning the release.
-08:message/developer:
+07:message/developer:
     <rollout_budget>
     You have 1000 weighted tokens left in the shared session token budget.
     </rollout_budget>
 -- request 2 (turn) --
-09:message/user:
+08:message/user:
     Continue planning.
 -- request 3 (turn) --
-10:message/developer:
+09:message/developer:
     <rollout_budget>
     You have 400 weighted tokens left in the shared session token budget.
     </rollout_budget>
-11:message/user:
+10:message/user:
     Check the release plan.
 
 ## Window 2 (after request 3: input diverged at item 03)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=d87ffb851eecc973):
-        - namespace/functions; hash=061689dfad302061
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -86,10 +84,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
     [03] </context_window>
 04:message/developer:
-    <MULTI_AGENT_ROLE>
-05:message/developer:
     <MULTI_AGENT_MODE>
-06:message/user:
+05:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -101,7 +97,7 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
         <agent name="/root/testing" />
       </subagents>
     </environment_context>
-07:message/user:
+06:message/user:
     <prior_user_turns>
     Earlier user messages (verbatim):
 
@@ -114,17 +110,17 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
     Prior user message:
     Check the release plan.
     </prior_user_turns>
-08:message/developer:
+07:message/developer:
     <rollout_budget>
     You have 350 weighted tokens left in the shared session token budget.
     </rollout_budget>
-09:message/user:
+08:message/user:
     Continue from the compacted plan.
 -- request 5 (turn) --
-10:message/user:
+09:message/user:
     Finish the release plan.
 -- request 6 (turn) --
-11:message/user:
+10:message/user:
     <environment_context>
       <cwd><CWD>/roster-check</cwd>
       <shell><HOST_SHELL></shell>
@@ -132,5 +128,5 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-12:message/user:
+11:message/user:
     Check the unavailable roster.

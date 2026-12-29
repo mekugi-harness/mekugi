@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e96966bbbcf3802c):
-        - namespace/functions; hash=f6881e3066144d6e
+00:additional_tools/developer (1; hash=3ee829175a055222):
+        - namespace/functions; hash=f628275e38c33140
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -29,6 +29,7 @@ Settings:
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__echo_service: Use these tools to exercise the rmcp test server.
         </tools>
 03:message/developer[3]:
     [01] <context_window>
@@ -57,12 +58,12 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 07)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=e96966bbbcf3802c):
-        - namespace/functions; hash=f6881e3066144d6e
+00:additional_tools/developer (1; hash=3ee829175a055222):
+        - namespace/functions; hash=f628275e38c33140
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -70,6 +71,7 @@ Settings: same as window 1
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__echo_service: Use these tools to exercise the rmcp test server.
         </tools>
 03:message/developer[3]:
     [01] <context_window>

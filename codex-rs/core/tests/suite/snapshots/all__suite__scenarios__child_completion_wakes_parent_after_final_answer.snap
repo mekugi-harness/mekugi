@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=98c840581f87f717):
-        - namespace/functions; hash=b18518bb89ab35e7
+00:additional_tools/developer (1; hash=37463cbeeb1a2afa):
+        - namespace/functions; hash=065274f2dddde86c
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -55,11 +55,12 @@ Settings: same as window 1
 -- request 4 (turn) --
 00:message/developer:
     For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
-01:additional_tools/developer (1; hash=73ec83fbe6117d7a):
-        - namespace/functions; hash=520f1c54853e57d4
+01:additional_tools/developer (1; hash=5198f6fb9329b55f):
+        - namespace/functions; hash=2440a7fd5d4df19b
           - custom/exec
           - function/wait
           - function/new_context
+          - function/switch_project
 02:message/developer:
     <MODEL_INSTRUCTIONS>
 03:message/developer[2]:

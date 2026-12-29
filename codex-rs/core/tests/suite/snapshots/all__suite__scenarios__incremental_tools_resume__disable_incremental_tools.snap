@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=4436a07c66539189):
-        - namespace/functions; hash=b5c46db1aa08f31b
+00:additional_tools/developer (1; hash=91f4652cbe26fa9d):
+        - namespace/functions; hash=7d28cc21480bc131
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -47,8 +47,8 @@ Settings:
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=7efe6c28e16c9abd):
-        - namespace/functions; hash=80a2b00432fda4f3
+08:additional_tools/developer (1; hash=2dbfba0aa81617eb):
+        - namespace/functions; hash=9eba0c13f2156cf5
           - custom/exec
 09:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -58,12 +58,12 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=bc78b6989d7cbcf7):
-        - namespace/functions; hash=907209ebcb239c75
+00:additional_tools/developer (1; hash=7ee051d17d710d8e):
+        - namespace/functions; hash=98bc6bcae69e634c
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

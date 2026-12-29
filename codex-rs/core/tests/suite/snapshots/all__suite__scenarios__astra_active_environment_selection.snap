@@ -6,12 +6,12 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=1d608e5f98486f3c):
-        - namespace/functions; hash=5ed7628845ef8726
+00:additional_tools/developer (1; hash=11df0ffe4b6a080d):
+        - namespace/functions; hash=d29e800dbf11bf19
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -21,14 +21,14 @@ Scenario: Astra sees two environments with different permissions. Only the secon
     - Files from the workspace root to CWD are preloaded. Check subdirectories outside that chain or externa...s for an applicable `AGENTS.md` before editing there. [hash=ae6e4dca3cc66f43]
 
     # Session interaction
-    <OMITTED 9 LINES; ~239 TOKENS; hash=332be90ae450928a>
-    - If blocked by policy, `AGENTS.md`, `SKILL.md`, or auto-review, cite the exact source and stated reason.
-
-    # Output
-
-    - Format responses as GitHub-flavored Markdown (no ANSI escapes or `【F:...】` citations; blank line after headings and before lists).
-    - Link local files with clickable absolute Markdown links such as `[app.py](/abs/path/app.py#L12)` (wrap......>`; no backticks around links, no `file://` URIs). [hash=45a5b769ab991ea3]
-    - Use Code Mode `figure(spec)` for inline visuals when clearer than prose; deliver standalone files when exports are requested.
+    <OMITTED 20 LINES; ~474 TOKENS; hash=129e9e6c71a94ecc>
+    Deliver exports as files. For inline visuals or local controls, write
+    a fence directly in your reply:
+    ```mekugi-ui
+    const [n,setN]=useState(2);
+    <Slider label="Users" min={1} max={10} value={n} onChange={setN}/>
+    <Text>Total: {n*5}</Text>
+    ```
 
 02:message/developer[3]:
     [01] <permissions instructions><environment id="environment-a">

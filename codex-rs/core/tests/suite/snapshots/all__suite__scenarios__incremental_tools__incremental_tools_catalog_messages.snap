@@ -16,12 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=68c8fa5ff37e45b7):
-        - namespace/functions; hash=0b623f3d9c15ab8f
+00:additional_tools/developer (1; hash=a9805e0284a45a52):
+        - namespace/functions; hash=398ac4ce7cf9911e
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -29,6 +29,7 @@ Settings:
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__echo_service: Echo service instructions.
         </tools>
 03:message/developer[3]:
     [01] <context_window>
@@ -46,61 +47,99 @@ Settings:
     Begin with the echo service.
 -- request 2 (turn) --
 07:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-08:additional_tools/developer (1; hash=a08a73810ac2395b):
-        - namespace/functions; hash=0885ab32fb2e35cd
-          - custom/exec
-09:message/user:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
+08:message/user:
     Continue after disabling the cwd tool.
 -- request 3 (turn) --
-10:message/user:
+09:message/user:
     Continue with the remaining echo tool.
 -- request 4 (turn) --
+10:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
 11:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-12:additional_tools/developer (1; hash=d46099141adec9b0):
-        - namespace/functions; hash=b9518312cf6dfc1c
-          - custom/exec
-13:message/user:
+    <tools>
+    Removed deferred tool namespaces:
+    - mcp__echo_service: Echo service instructions.
+    </tools>
+12:message/user:
     Continue after removing the echo service.
 -- request 5 (turn) --
-14:message/user:
+13:message/user:
     Continue without the echo service.
 -- request 6 (turn) --
+14:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.mcp__echo_service__cwd`: Return the current working directory of this test server process.
+    - `tools.mcp__echo_service__echo`: Echo back the provided message and include environment data.
 15:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-16:additional_tools/developer (1; hash=4bd289a4b3f97f7d):
-        - namespace/functions; hash=637badc0658cea4d
-          - custom/exec
-17:message/user:
+    <tools>
+    Added deferred tool namespaces:
+    - mcp__echo_service: Echo service instructions.
+    </tools>
+16:message/user:
     Continue with the restored echo service.
 -- request 7 (turn) --
-18:message/user:
+17:message/user:
     Continue with the same restored tools.
 -- request 8 (turn) --
+18:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### Deferred tools
+    - `tools.collaboration__followup_task`: Send a follow-up task to an existing non-root target agent and t...is already running, deliver the task promptly at m... [hash=a7707c34971bcabf]
+    - `tools.collaboration__inspect_agent`: Inspect an agent's model, reasoning effort, service tier, contex...oading it or starting work. Unavailable values are... [hash=3388624fcee60779]
+    - `tools.collaboration__interrupt_agent`: Interrupt an agent's current turn, if any, and return its prev...t remains available for messages and follow-up tasks. [hash=27ad9734ac80a3c0]
+    - `tools.collaboration__list_agents`: List live agents in the current root thread tree. Optionally filter by task-path prefix.
+    - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
+    - `tools.collaboration__spawn_agent`: Available model overrides (optional; inherited parent model is preferred):
+    - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant ...r input also end the wait. Omit yield_time_ms to w... [hash=4111052b06416e0f]
+    - `tools.cwd`: Return the current working directory of this test server process.
+    - `tools.echo`: Echo back the provided message and include environment data.
 19:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-20:additional_tools/developer (1; hash=6a5c2c6dd7bf0096):
-        - namespace/functions; hash=4f5b8c81a34e2baa
-          - custom/exec
-21:message/user:
+    <tools>
+    Removed deferred tool namespaces:
+    - mcp__echo_service: Echo service instructions.
+    </tools>
+20:message/user:
     Continue with the echo tools in the functions namespace.
 -- request 9 (turn) --
-22:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-23:additional_tools/developer (1; hash=e1c5b5d17806ef63):
-        - namespace/functions; hash=105e0df17e52af49
-          - custom/exec
-24:message/user:
+21:message/user:
     Continue with updated echo instructions.
 -- request 10 (turn) --
-25:message/developer:
-    Catalog update: retain earlier tools unless explicitly removed.
-26:additional_tools/developer (1; hash=4bbbd8aead50c9df):
-        - namespace/functions; hash=85a420e56cc650a3
-          - custom/exec
-27:message/user:
+22:message/user:
     Continue after clearing echo instructions.
 -- request 11 (turn) --
-28:message/user:
+23:message/user:
     Continue with the same cleared instructions.

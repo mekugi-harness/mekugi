@@ -6,12 +6,12 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c5fb23eda901f53c):
-        - namespace/functions; hash=2267fac074a6269c
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[3]:
@@ -49,12 +49,12 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=c5fb23eda901f53c):
-        - namespace/functions; hash=2267fac074a6269c
+00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
+        - namespace/functions; hash=934de3cfc5b0506a
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[3]:
@@ -96,18 +96,31 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 17:message/developer:
     <MULTI_AGENT_ROLE>
 18:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-19:additional_tools/developer (1; hash=d4694f546ba10337):
-        - namespace/functions; hash=bddffc8cb04557e7
-          - custom/exec
-20:message/developer:
-    The following tools are no longer available. Do not call them:
-    - functions.request_user_input_async
-21:message/assistant[2]:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### `exec_command`
+    Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
+
+    ### Session shell helpers
+
+    <OMITTED 45 LINES; ~701 TOKENS; hash=6c1ea2c7dd43c418>
+      session_id?: number;
+      status: "completed" | "backgrounded" | "interactive";
+      termination_reason?: "timeout" | "cancelled" | "failed";
+      total_lines?: number;
+      truncated: boolean;
+      wall_time_seconds: number;
+    }>; };
+    ```
+19:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Tool: tools.request_user_input_async
+20:message/assistant[2]:
     [01] Tool context: agent.thread_hint
     [02] Agent name: /root/worker
         First context window id: <UUID 2>
         Current context window id: <UUID 2>
-22:message/developer:
+21:message/developer:
     <MULTI_AGENT_MODE>
-23:agent_message
+22:agent_message

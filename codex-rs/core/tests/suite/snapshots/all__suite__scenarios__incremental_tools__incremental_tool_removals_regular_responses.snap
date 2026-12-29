@@ -18,12 +18,12 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=68c8fa5ff37e45b7):
-        - namespace/functions; hash=0b623f3d9c15ab8f
+00:additional_tools/developer (1; hash=a9805e0284a45a52):
+        - namespace/functions; hash=398ac4ce7cf9911e
           - custom/exec
           - function/wait
-          - function/request_user_input_async
           - function/new_context
+          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -31,6 +31,7 @@ Settings:
     [02] <tools>
         Deferred tool namespaces:
         - collaboration: Tools for spawning and managing sub-agents.
+        - mcp__echo_service: Echo service instructions.
         </tools>
 03:message/developer[3]:
     [01] <context_window>
@@ -49,8 +50,8 @@ Settings:
 -- request 2 (turn) --
 07:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-08:additional_tools/developer (1; hash=a08a73810ac2395b):
-        - namespace/functions; hash=0885ab32fb2e35cd
+08:additional_tools/developer (1; hash=cf3a2175e5fdc74f):
+        - namespace/functions; hash=95cb9aa2c97aa6b9
           - custom/exec
 09:message/user:
     Continue after disabling the cwd tool.
@@ -60,22 +61,32 @@ Settings:
 -- request 4 (turn) --
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=d46099141adec9b0):
-        - namespace/functions; hash=b9518312cf6dfc1c
+12:additional_tools/developer (1; hash=b87f6d5be1d50fcb):
+        - namespace/functions; hash=39d64091dbd1a639
           - custom/exec
-13:message/user:
+13:message/developer:
+    <tools>
+    Removed deferred tool namespaces:
+    - mcp__echo_service: Echo service instructions.
+    </tools>
+14:message/user:
     Continue after removing the echo service.
 -- request 5 (turn) --
-14:message/user:
+15:message/user:
     Continue without the echo service.
 -- request 6 (turn) --
-15:message/developer:
+16:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-16:additional_tools/developer (1; hash=4bd289a4b3f97f7d):
-        - namespace/functions; hash=637badc0658cea4d
+17:additional_tools/developer (1; hash=32774f1e5b48d37f):
+        - namespace/functions; hash=201ecc33e4edbf8f
           - custom/exec
-17:message/user:
+18:message/developer:
+    <tools>
+    Added deferred tool namespaces:
+    - mcp__echo_service: Echo service instructions.
+    </tools>
+19:message/user:
     Continue with the restored echo service.
 -- request 7 (turn) --
-18:message/user:
+20:message/user:
     Continue with the same restored tools.
