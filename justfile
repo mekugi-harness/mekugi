@@ -167,7 +167,7 @@ package-native *args:
 # Plain Go builds and tests can run without the browser bundle.
 [working-directory('mekugi-webui/app')]
 webui: _webui-deps
-    {{ tool_output }} bun run --silent build
+    {{ tool_output }} bun run --silent build --config vite.embed.ts
 
 # Run WebUI unit tests, svelte-check, lint, and format checks in parallel.
 [script('bash')]
