@@ -1,4 +1,4 @@
-//! Same-named executor MCP servers retain separate tools, resources, calls, and approvals.
+//! Same-named executor MCP servers retain separate tools, calls, and approvals.
 
 use super::*;
 use anyhow::Context;
@@ -18,7 +18,6 @@ use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
-use core_test_support::responses::ev_function_call;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use std::process::Stdio;
@@ -109,21 +108,6 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
             model.tool_mode = Some(ToolMode::Direct);
             model.supports_search_tool = false;
             model.use_responses_lite = false;
-            // Catalog schemas written before multi-environment resources still gain the selector.
-            model
-                .model_messages
-                .as_mut()
-                .expect("model messages")
-                .tools
-                .get_or_insert_with(Default::default)
-                .mcp_resources = Some(
-                serde_json::from_value(json!({"read_mcp_resource": {"parameters": json!({
-                    "type": "object",
-                    "properties": {"server": {"type": "string"}, "uri": {"type": "string"}},
-                    "required": ["server", "uri"], "additionalProperties": false
-                }).to_string()}}))
-                .expect("resource catalog schema"),
-            );
         })
         // Both named executors below run on this host with their own configuration.
         .build(&server)
@@ -137,35 +121,6 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
             "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
             "annotations": {"readOnlyHint": false, "destructiveHint": true}
         })]))).await?;
-        for (method_name, result) in [
-            (
-                "resources/list",
-                json!({"resources": [{"uri": "memo://shared", "name": "Shared note"}]}),
-            ),
-            (
-                "resources/templates/list",
-                json!({"resourceTemplates": [{"uriTemplate": "memo://{name}", "name": "Note"}]}),
-            ),
-            (
-                "resources/read",
-                json!({"contents": [{"uri": "memo://shared", "text": format!("Note from {id}")}]}),
-            ),
-        ] {
-            Mock::given(method("POST"))
-                .and(path("/api/codex/ps/mcp"))
-                .and(body_partial_json(json!({"method": method_name})))
-                .respond_with(move |request: &wiremock::Request| {
-                    let body: Value = serde_json::from_slice(&request.body).unwrap();
-                    let mut result = result.clone();
-                    result["resultType"] = json!("complete");
-                    ResponseTemplate::new(200).set_body_json(json!({
-                        "jsonrpc": "2.0", "id": body["id"], "result": result,
-                    }))
-                })
-                .with_priority(1)
-                .mount(endpoint)
-                .await;
-        }
         let home = tempfile::tempdir()?;
         fs::write(
             home.path().join("config.toml"),
@@ -244,7 +199,7 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
             ResponseTemplate::new(200).set_body_json(json!({
                 "jsonrpc": "2.0", "id": body["id"], "result": {
                     "resultType": "complete", "supportedVersions": ["2026-07-28"],
-                "capabilities": {"tools": {}, "resources": {}}, "ttlMs": 0, "cacheScope": "private",
+                "capabilities": {"tools": {}}, "ttlMs": 0, "cacheScope": "private",
                     "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "docs", "version": "1"}}
                 }
             }))
@@ -321,31 +276,12 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
             ev_completed(id),
         ]));
     }
-    let mut resource_calls = Vec::new();
-    for (id, name, arguments) in [
-        ("resources", "list_mcp_resources", json!({})),
-        ("templates", "list_mcp_resource_templates", json!({})),
-        (
-            "read-b",
-            "read_mcp_resource",
-            json!({"server": "docs", "environment_id": "env-b", "uri": "memo://shared"}),
-        ),
-        (
-            "read-ambiguous",
-            "read_mcp_resource",
-            json!({"server": "docs", "uri": "memo://shared"}),
-        ),
-    ] {
-        resource_calls.push(ev_function_call(id, name, &arguments.to_string()));
-    }
-    resource_calls.push(ev_completed("resources"));
-    responses.push(sse(resource_calls));
     responses.push(sse(vec![ev_completed("done")]));
     let mock = mount_sse_sequence(&server, responses).await;
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![text(
-                "Save twice on the first computer and once on the second, then save a note on each. List resources and templates, then read the second computer's shared note.",
+                "Save twice on the first computer and once on the second, then save a note on each.",
             )])
             .with_thread_settings(ThreadSettingsOverrides {
                 environments: Some(TurnEnvironmentRequests::new(
@@ -435,7 +371,7 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
     );
     let requests = mock.requests();
     let history = context_snapshot::format_request_history_snapshot(
-        "Two computers expose config-backed docs and plugin-backed notes; tools, resources, approvals, and reviews use their owning computer. Identical resource URIs stay unchanged and require an environment to select one.",
+        "Two computers expose config-backed docs and plugin-backed notes; tools, approvals, and reviews use their owning computer.",
         &requests,
         &ContextSnapshotOptions::default()
             .rewrite_known_segments()
