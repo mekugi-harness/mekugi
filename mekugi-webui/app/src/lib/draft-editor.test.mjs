@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { redo, undo } from "prosemirror-history";
 import { TextSelection } from "prosemirror-state";
 import {
   createEditorState,
@@ -231,6 +232,39 @@ function pressKey(state, key, keyCode) {
   return { state: nextState, handled };
 }
 
+test("a multi-file paste replaces the selection as one reversible edit", () => {
+  const files = ["a", "b"].map((data) => new File([data], "img.png", { type: "image/png" }));
+  let state = createEditorState("left replace right", [], false);
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 6, 13)));
+  const view = {
+    get state() {
+      return state;
+    },
+    dispatch(tr) {
+      state = state.apply(tr);
+    },
+  };
+  const event = { clipboardData: { files, getData: () => "" }, preventDefault() {} };
+  assert.equal(handleSmartPaste(view, event), true);
+  const pasted = serializeDoc(state.doc);
+  assert.equal(pasted.text, "left [Image img.png] [Image img.png 2] right");
+  assert.equal(pasted.posToOffset(state.selection.from), pasted.text.indexOf(" right"));
+  assert.equal(undo(state, view.dispatch), true);
+  assert.equal(serializeDoc(state.doc).text, "left replace right");
+  assert.equal(redo(state, view.dispatch), true);
+  const restored = serializeDoc(state.doc);
+  assert.equal(restored.attachments.get("[Image img.png]").file, files[0]);
+  assert.equal(restored.attachments.get("[Image img.png 2]").file, files[1]);
+
+  state = createEditorState("```\ncode\n```", [], false);
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+  assert.equal(handleSmartPaste(view, event), true);
+  assert.equal(
+    serializeDoc(state.doc).text,
+    "```\ncode\n```\n\n[Image img.png] [Image img.png 2] ",
+  );
+});
+
 test("pasting backtick inline code leaves caret outside the code mark", () => {
   let state = createEditorState("", [], false);
   const view = {
@@ -254,7 +288,7 @@ test("pasting backtick inline code leaves caret outside the code mark", () => {
       },
     },
   };
-  const handled = handleSmartPaste(view, event, () => {});
+  const handled = handleSmartPaste(view, event);
   assert.equal(handled, true);
   assert.equal(prevented, true);
   assert.deepEqual(state.storedMarks, []);

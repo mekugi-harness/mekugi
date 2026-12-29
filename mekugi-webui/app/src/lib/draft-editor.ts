@@ -9,7 +9,7 @@ import {
   toggleMark,
   wrapIn,
 } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { closeHistory, history, redo, undo } from "prosemirror-history";
 import {
   InputRule,
   inputRules,
@@ -31,7 +31,13 @@ import {
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { EditorState, Plugin, TextSelection, type Command } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
-import { attachmentPlaceholder, imageAttachment, type PendingAttachment } from "./attachments";
+import {
+  attachmentPlaceholder,
+  imageAttachment,
+  labelAttachment,
+  type PendingAttachment,
+} from "./attachments";
+import { newIdentity } from "./transport";
 
 function isImage(item: PendingAttachment) {
   return "path" in item
@@ -149,6 +155,9 @@ const nodes: Record<string, NodeSpec> = {
       label: { default: "" },
       colorClass: { default: "text-positive" },
       kind: { default: "attachment" },
+      // Only local editor history carries the file. DOM/clipboard attributes
+      // are presentation, never a source of attachment data.
+      item: { default: null },
     },
     parseDOM: [
       {
@@ -304,6 +313,7 @@ export interface DraftSkill {
 }
 
 interface AtomicTokenMatch {
+  item?: PendingAttachment;
   start: number;
   end: number;
   id: string;
@@ -330,6 +340,7 @@ function collectAtomicTokens(
         start: idx,
         end: idx + label.length,
         id: item.id,
+        item,
         label,
         colorClass,
         kind: "attachment",
@@ -433,6 +444,7 @@ function splitTextWithSentinels(
             draftSchema.nodes.attachment.create(
               {
                 id: token.id,
+                item: token.item,
                 label: token.label,
                 colorClass: token.colorClass,
                 kind: token.kind,
@@ -549,6 +561,7 @@ interface OffsetAnchor {
 }
 
 export interface SerializedDraft {
+  attachments: Map<string, PendingAttachment>;
   text: string;
   posToOffset: (pos: number) => number;
   offsetToPos: (offset: number) => number;
@@ -605,7 +618,7 @@ function serializeInline(
   contentStart: number,
   out: string[],
   anchors: OffsetAnchor[],
-  state: { offset: number },
+  state: { offset: number; attachments: Map<string, PendingAttachment> },
   linePrefix = "",
 ) {
   const push = (s: string) => {
@@ -658,6 +671,7 @@ function serializeInline(
       push(child.text);
     } else if (child.type.name === "attachment") {
       const label = String(child.attrs.label ?? "");
+      if (child.attrs.item) state.attachments.set(label, child.attrs.item);
       anchors.push({
         pos: childPos,
         offset: state.offset,
@@ -679,7 +693,7 @@ function serializeInline(
 export function serializeDoc(doc: PMNode): SerializedDraft {
   const out: string[] = [];
   const anchors: OffsetAnchor[] = [];
-  const state = { offset: 0 };
+  const state = { offset: 0, attachments: new Map<string, PendingAttachment>() };
 
   const push = (s: string) => {
     if (!s) return;
@@ -851,7 +865,7 @@ export function serializeDoc(doc: PMNode): SerializedDraft {
     return Math.min(doc.content.size, Math.max(0, best));
   }
 
-  return { text, posToOffset, offsetToPos };
+  return { text, attachments: state.attachments, posToOffset, offsetToPos };
 }
 
 function inlineMarkInputRule(regex: RegExp, markType: MarkType): InputRule {
@@ -1113,19 +1127,66 @@ export function looksLikeMarkdown(text: string): boolean {
   return markdownPasteSignal.test(text);
 }
 
-export function handleSmartPaste(
-  view: EditorView,
-  event: ClipboardEvent,
-  onpaste: (event: ClipboardEvent) => void,
-): boolean {
-  onpaste(event);
-  if (event.defaultPrevented) return true;
-
+export function handleSmartPaste(view: EditorView, event: ClipboardEvent): boolean {
   const data = event.clipboardData;
   if (!data) return false;
 
   const plain = data.getData("text/plain");
   const html = data.getData("text/html");
+
+  const files = data.files?.length
+    ? Array.from(data.files)
+    : Array.from(data.items ?? []).flatMap((item) => item.getAsFile() ?? []);
+  if (files.length) {
+    event.preventDefault();
+    const { $from, $to } = view.state.selection;
+    // Fenced code accepts only text. Keep its suffix inside the fence
+    // and put file tokens in a paragraph immediately after it.
+    const inCode = isInsideCodeBlock(view.state);
+    const before = inCode ? null : $from.nodeBefore;
+    const after = inCode ? null : $to.nodeAfter;
+    const content: PMNode[] = [];
+    if (plain && !inCode) content.push(draftSchema.text(plain));
+    if (!inCode && (plain ? !/\s$/.test(plain) : before && !/\s$/.test(before.text ?? ""))) {
+      content.push(draftSchema.text(" "));
+    }
+    let used =
+      view.state.doc.textBetween(
+        0,
+        view.state.doc.content.size,
+        "\n",
+        (node) => node.attrs.label ?? "",
+      ) + plain;
+    for (const file of files) {
+      const item: PendingAttachment = { id: newIdentity(), file };
+      const label = labelAttachment(item, used);
+      item.placeholder = label;
+      used += label;
+      content.push(
+        draftSchema.nodes.attachment.create({
+          id: item.id,
+          label,
+          item,
+          colorClass: placeholderColour(item, label),
+        }),
+      );
+      content.push(draftSchema.text(" "));
+    }
+    if (/^\s/.test(after?.text ?? "")) content.pop();
+    const tr = view.state.tr;
+    if (inCode) {
+      if (plain) tr.insertText(plain);
+      const at = tr.selection.$from.after();
+      const paragraph = draftSchema.nodes.paragraph.create(null, content);
+      tr.insert(at, paragraph);
+      tr.setSelection(TextSelection.create(tr.doc, at + 1 + paragraph.content.size));
+    } else {
+      tr.replaceSelection(new Slice(Fragment.from(content), 0, 0));
+    }
+    view.dispatch(closeHistory(tr).scrollIntoView());
+    view.dispatch(closeHistory(view.state.tr));
+    return true;
+  }
 
   // Inside a code block, always paste verbatim plain text.
   if (isInsideCodeBlock(view.state)) {

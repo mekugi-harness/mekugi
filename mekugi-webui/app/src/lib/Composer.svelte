@@ -27,13 +27,7 @@
   import DraftField from "./DraftField.svelte";
   import { hub, type Machine } from "./hub.svelte";
   import CompletionMenu from "./CompletionMenu.svelte";
-  import type {
-    Attachment,
-    ComposerPreset,
-    Input,
-    Model,
-    ThreadPresetsListResponse,
-  } from "./protocol";
+  import type { ComposerPreset, Input, Model, ThreadPresetsListResponse } from "./protocol";
 
   import Rewind from "./Rewind.svelte";
   import { semantic, skillsAfterEdit, type SelectedSkill } from "./semantic.svelte";
@@ -107,7 +101,7 @@
   let skills = $state<SelectedSkill[]>([]);
   let pathing = $state(false);
   let sending = $state(false);
-  let submitted = $state<ReturnType<typeof semantic.editor>>();
+  let submitted = $state.raw<ReturnType<typeof semantic.editor>>();
   let overwrite = $state<{ source: "queue" | "recovery"; id: string }>();
   let progress = $state("");
   // Keep a reported error only until this draft changes.
@@ -149,8 +143,12 @@
     acpStream ? acpStream.agentLabel : inOneOff ? "One-off" : stream.label(agent),
   );
 
+  // Reset ProseMirror history together with the loaded draft, not before
+  // its text and attachments have switched to the new thread.
+  let loadedEditor = $state.raw<ReturnType<typeof semantic.editor>>();
   $effect(() => {
     const current = editor;
+    loadedEditor = current;
     untrack(() => {
       text = current.text;
       items = current.items;
@@ -211,17 +209,23 @@
     )
       return;
     untrack(() => {
-      oninitial();
       text = first.text;
       items = [...first.items];
       editor.text = first.text;
       skills = first.skills ?? [];
       editor.skills = skills;
       if (first.draftError) {
+        oninitial();
         error = first.draftError;
         return;
       }
-      void send(false, first.attachments, false, first.onstarted);
+      // Keep the pending row in ThreadView until the stream echoes it.
+      // Don't display the same input in the editor while preparing it.
+      // Commands have no pending row. Consume them before dispatch so
+      // navigating away mid-command cannot resubmit them on return.
+      if (/^[!/]/.test(first.text)) oninitial();
+      else submitted = editor;
+      void send(false, first);
     });
   });
 
@@ -366,15 +370,11 @@
     return true;
   }
 
-  async function send(
-    queue = false,
-    prepared?: Attachment[],
-    replace = false,
-    onStarted?: InitialInput["onstarted"],
-  ) {
+  async function send(queue = false, first?: InitialInput, replace = false) {
     if (controller || fileRequest || tray?.checkingPath() || !bound) return;
     if (speech.phase) return;
     let bodyText = text;
+    const prepared = first?.attachments;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
     if (acpStream) {
@@ -518,12 +518,12 @@
                 return;
               }
               finishInDialog();
-              const first = models[0];
+              const defaultModel = models[0];
               persistentPicker = {
                 thread: originThread,
                 machine: originMachine,
                 models,
-                selected: first?.id || first?.model || "",
+                selected: defaultModel?.id || defaultModel?.model || "",
                 pending: false,
               };
               text = "";
@@ -542,9 +542,10 @@
               });
             },
           },
-          onStarted,
+          onStarted: first?.onstarted,
           onSubmit: () => {
             submitted = origin;
+            if (first && initial === first) oninitial();
             if (originThread) {
               const listing = originMachine.sessions?.find((s) => s.id === originThread);
               hub.focusThread(originMachine.id, originThread, listing);
@@ -571,6 +572,7 @@
       }
     } finally {
       sending = false;
+      if (first && initial === first) oninitial();
       submitted = undefined;
       controller = undefined;
       progress = "";
@@ -778,7 +780,7 @@
   >
     <Attachments
       bind:this={tray}
-      bind:items
+      bind:items={() => (submitted === editor ? [] : items), (next) => (items = next)}
       bind:text
       bind:pathing
       machine={machine.label}
@@ -800,44 +802,34 @@
                 {prediction}
               </span>
             {/if}
-            <DraftField
-              id="composer-text"
-              label={shell ? "Shell command" : `Message ${addressee}`}
-              bind:this={field}
-              class={[composerText, "min-h-11 py-3 text-base"]}
-              {shell}
-              style="caret-color: var(--text)"
-              describedby={prediction ? "composer-prediction" : undefined}
-              keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
-              bind:value={() => (submitted === editor ? "" : text), (value) => (text = value)}
-              bind:composing
-              {items}
-              {skills}
-              onselection={recordSelection}
-              {onkeydown}
-              onpaste={(event) => {
-                if (disabled || shell) return;
-                const files = event.clipboardData?.files?.length
-                  ? Array.from(event.clipboardData.files)
-                  : Array.from(event.clipboardData?.items ?? [])
-                      .filter((item) => item.kind === "file")
-                      .map((item) => item.getAsFile())
-                      .filter((file): file is File => file !== null);
-                if (!files.length) return;
-                if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-                tray?.add(files);
-              }}
-              {disabled}
-              placeholder={shell
-                ? `Shell command on ${machine.label}`
-                : prediction
-                  ? ""
-                  : asking
-                    ? "Answer above or follow up…"
-                    : stoppable
-                      ? "Steer the active turn…"
-                      : `Message ${addressee}`}
-            />
+            {#key loadedEditor}
+              <DraftField
+                id="composer-text"
+                label={shell ? "Shell command" : `Message ${addressee}`}
+                bind:this={field}
+                class={[composerText, "min-h-11 py-3 text-base"]}
+                {shell}
+                style="caret-color: var(--text)"
+                describedby={prediction ? "composer-prediction" : undefined}
+                keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
+                bind:value={() => (submitted === editor ? "" : text), (value) => (text = value)}
+                bind:composing
+                bind:items
+                {skills}
+                onselection={recordSelection}
+                {onkeydown}
+                {disabled}
+                placeholder={shell
+                  ? `Shell command on ${machine.label}`
+                  : prediction
+                    ? ""
+                    : asking
+                      ? "Answer above or follow up…"
+                      : stoppable
+                        ? "Steer the active turn…"
+                        : `Message ${addressee}`}
+              />
+            {/key}
           </div>
           {#if prediction}
             <Button

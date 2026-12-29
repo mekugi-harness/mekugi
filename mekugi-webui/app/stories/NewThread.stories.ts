@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import NewThreadFixture from "./NewThreadFixture.svelte";
 
 const meta = {
@@ -37,6 +37,116 @@ export const RejectedAttachment: Story = {
     );
   },
 };
+const bytes =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const png = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+const shot = new File([png], "shot.png", { type: "image/png" });
+
+export const StartingThread: Story = {
+  args: { draft: "Check the release notes.", onstart: fn() },
+  async play({ canvas, canvasElement, args, userEvent }) {
+    await canvas.findByRole("button", { name: /Model settings: Atlas/ });
+    const observed = new Set<string>();
+    const observer = new MutationObserver(() => {
+      const field = canvasElement.querySelector("#composer-text");
+      if (!field) return;
+      const prompts = [...canvasElement.querySelectorAll("[data-entry]")].filter((row) =>
+        row.textContent?.includes(args.draft),
+      );
+      observed.add(JSON.stringify([prompts.length, field.textContent]));
+    });
+    observer.observe(canvasElement, { subtree: true, childList: true, characterData: true });
+    try {
+      await userEvent.click(canvas.getByRole("button", { name: "Start thread" }));
+      await canvas.findByText(args.draft, { exact: false, selector: "[data-entry] *" });
+      await expect(args.onstart).toHaveBeenCalledTimes(1);
+      await expect([...observed]).toEqual([JSON.stringify([1, ""])]);
+    } finally {
+      observer.disconnect();
+    }
+  },
+};
+
+export const PasteImage: Story = {
+  args: { draft: "Before [Image shot.png] after", image: shot, onstart: fn() },
+  async play({ canvas, userEvent, args }) {
+    const field = await canvas.findByRole("textbox", { name: "First message" });
+    await userEvent.click(canvas.getByRole("button", { name: "Remove shot.png" }));
+    field.focus();
+    const data = new DataTransfer();
+    data.items.add(shot);
+    const paste = () =>
+      field.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    const history = (shiftKey: boolean) =>
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          code: "KeyZ",
+          ctrlKey: !/Mac/.test(navigator.platform),
+          metaKey: /Mac/.test(navigator.platform),
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const remove = { name: "Remove shot.png" };
+    window.getSelection()!.collapse(field.querySelector("p")!.firstChild!, 7);
+    document.dispatchEvent(new Event("selectionchange"));
+    for (let i = 0; i < 3; i++) {
+      paste();
+      await expect(await canvas.findByRole("button", remove)).toBeVisible();
+      await expect(field).toHaveTextContent("Before [Image shot.png] after");
+      history(false);
+      await expect(field).toHaveTextContent("Before after");
+      await expect(canvas.queryByRole("button", remove)).toBeNull();
+    }
+    history(true);
+    await expect(await canvas.findByRole("button", remove)).toBeVisible();
+    await expect(field).toHaveTextContent("Before [Image shot.png] after");
+    const clipboardData = new DataTransfer();
+    const selectFirst = () => {
+      const selection = document.getSelection()!;
+      const range = document.createRange();
+      range.selectNode(field.querySelector("[data-draft-attachment]")!);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    };
+    const transfer = (type: string) =>
+      field.dispatchEvent(
+        new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }),
+      );
+    selectFirst();
+    transfer("copy");
+    document.getSelection()!.collapseToEnd();
+    document.dispatchEvent(new Event("selectionchange"));
+    transfer("paste");
+    await expect(field).toHaveTextContent("Before [Image shot.png][Image shot.png] after");
+    selectFirst();
+    await userEvent.keyboard("{Backspace}");
+    await expect(field).toHaveTextContent("Before [Image shot.png] after");
+    await expect(canvas.getByRole("button", remove)).toBeVisible();
+    selectFirst();
+    transfer("cut");
+    await waitFor(() => expect(canvas.queryByRole("button", remove)).toBeNull());
+    transfer("paste");
+    await expect(await canvas.findByRole("button", remove)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Start thread" }));
+    await waitFor(() =>
+      expect(args.onstart).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          input: [
+            expect.objectContaining({ type: "text", text: "Before [Image shot.png] after" }),
+            { type: "image", url: "data:image/png;base64," + bytes },
+          ],
+        }),
+      ),
+    );
+  },
+};
+
 export const ProfileDraft: Story = {
   args: { profile: "juniper-quick", draft: "Continue reviewing the staged changes." },
   async play({ canvas }) {
@@ -69,10 +179,18 @@ export const ProfileSwitch: Story = {
   },
 };
 export const Draft: Story = { args: { draft: "Review the last commit for keyboard navigation." } };
+const shellStart = fn();
 export const Shell: Story = {
-  args: { draft: "!git status" },
-  async play({ canvas }) {
+  args: { draft: "!git status", onstart: shellStart, onconsume: fn() },
+  async play({ canvas, userEvent, args }) {
     await expect(canvas.getByRole("textbox", { name: "Shell command" })).toHaveValue("git status");
+    await userEvent.click(
+      canvas.getByRole("button", {
+        name: "Start thread and run shell command",
+      }),
+    );
+    await waitFor(() => expect(args.onstart).toHaveBeenCalledTimes(1));
+    await expect(args.onconsume).toHaveBeenCalledBefore(shellStart);
   },
 };
 export const EmptyShell: Story = { args: { draft: "!" } };

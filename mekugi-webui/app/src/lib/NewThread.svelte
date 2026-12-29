@@ -857,7 +857,7 @@
       >
         <Attachments
           bind:this={tray}
-          bind:items
+          bind:items={() => (sendingMessage ? [] : items), (next) => (items = next)}
           bind:text
           bind:pathing
           machine={machine.label}
@@ -875,21 +875,9 @@
             label={shell ? "Shell command" : "First message"}
             class={[composerText, "min-h-[3.65rem] pt-3.5 pb-1.5 text-base"]}
             bind:value={() => (sendingMessage ? "" : text), (value) => (text = value)}
-            {items}
+            bind:items
             skills={activeAcpAgent ? [] : skills}
             {onkeydown}
-            onpaste={(event) => {
-              if (busy || shell) return;
-              const rawFiles = event.clipboardData?.files?.length
-                ? Array.from(event.clipboardData.files)
-                : Array.from(event.clipboardData?.items ?? [])
-                    .filter((item) => item.kind === "file")
-                    .map((item) => item.getAsFile())
-                    .filter((file): file is File => file !== null);
-              if (!rawFiles.length) return;
-              if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-              tray?.add(rawFiles);
-            }}
             disabled={busy}
             placeholder={shell
               ? `Shell command on ${machine.label}`

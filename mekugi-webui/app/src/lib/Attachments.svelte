@@ -23,7 +23,7 @@
 
   // The attachments a composer will send, in order: browser files and paths
   // on the execution machine. The composer opens the file picker and the path
-  // field, and hands over dropped or pasted files.
+  // field, and hands over dropped files. DraftField handles editor pastes.
   let {
     items = $bindable([]),
     text = $bindable(""),

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { view } from "../src/lib/view.svelte";
+  import type { InitialInput } from "../src/lib/attachments";
+  import ThreadView from "../src/lib/ThreadView.svelte";
+  import { provideSettings } from "../src/lib/settings-context";
   import NewThread from "../src/lib/NewThread.svelte";
   import { AcpMachineState, acp } from "../src/lib/acp.svelte";
   import { Machine, hub } from "../src/lib/hub.svelte";
@@ -8,6 +11,9 @@
   import { TransportError } from "../src/lib/transport";
   import { models } from "./models";
 
+  provideSettings(() => {});
+  let opened = $state(false);
+  let initial = $state.raw<InitialInput>();
   const fixtureProfiles: ProfileSummary[] = [
     { id: null, providerId: "openai", baseUrl: null, isDefault: true },
     {
@@ -42,12 +48,15 @@
   };
 
   let {
-    state,
+    state: mode,
     draft,
     profile,
     workspace,
     geminiProvider = false,
     startGemini = false,
+    onstart,
+    onconsume,
+    image,
     height = "100dvh",
   }: {
     state: "ready" | "loading" | "failed" | "offline";
@@ -56,6 +65,9 @@
     workspace: string;
     geminiProvider?: boolean;
     startGemini?: boolean;
+    image?: File;
+    onconsume?: () => void;
+    onstart?: (params: unknown) => void;
     height?: string;
   } = $props();
 
@@ -67,16 +79,20 @@
           { id: "recent", workspace, status: {} },
         ]
       : [];
-    machine.draft = { text: draft, items: [], profile };
-    machine.connection = state === "offline" ? "lost" : "open";
+    machine.draft = {
+      text: draft,
+      items: image ? [{ id: "shot", file: image, placeholder: "[Image shot.png]" }] : [],
+      profile,
+    };
+    machine.connection = mode === "offline" ? "lost" : "open";
     machine.request = async <T>(
       method: Parameters<typeof machine.request>[0],
       params?: unknown,
     ) => {
       if (method === "profile/list") return { data: fixtureProfiles } as T;
       if (method === "model/list") {
-        if (state === "loading") return new Promise<T>(() => {});
-        if (state === "failed")
+        if (mode === "loading") return new Promise<T>(() => {});
+        if (mode === "failed")
           throw new TransportError("Could not read the model catalog.", "refused");
         const { profile: selected } = params as { profile?: string };
         return { data: (selected && profileModels[selected]) || models } as T;
@@ -111,6 +127,22 @@
         (params as { threadId: string }).threadId === "recent"
       )
         return { paths: ["src/index.ts"] } as T;
+      if (onstart) {
+        if (method === "thread/start")
+          return {
+            thread: { id: "main", cwd: workspace, status: { type: "idle" }, turns: [] },
+            model: models[0].id,
+          } as T;
+        if (method === "thread/shellCommand") {
+          onstart(params);
+          return {} as T;
+        }
+        if (method === "turn/start") {
+          onstart(params);
+          return { turn: { id: "first" } } as T;
+        }
+        return { data: [], nextCursor: null } as T;
+      }
       throw new Error("Unexpected request");
     };
     machine.resource = async <T>() => ({ mime: null }) as T;
@@ -148,6 +180,28 @@
 
 <div class="flex" style:height>
   {#key target}
-    <NewThread machine={target} onopened={() => {}} />
+    {#if opened}
+      <div class="flex min-w-0 flex-1 flex-col">
+        <ThreadView
+          machine={target}
+          id="main"
+          sidebar
+          onsidebar={() => {}}
+          {initial}
+          oninitial={() => {
+            initial = undefined;
+            onconsume?.();
+          }}
+        />
+      </div>
+    {:else}
+      <NewThread
+        machine={target}
+        onopened={(_, input) => {
+          initial = input;
+          opened = true;
+        }}
+      />
+    {/if}
   {/key}
 </div>

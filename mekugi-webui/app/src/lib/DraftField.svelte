@@ -4,7 +4,11 @@
   import { TextSelection } from "prosemirror-state";
   import { EditorView } from "prosemirror-view";
   import Code from "./Code.svelte";
-  import { atomicAttachmentInput, type PendingAttachment } from "./attachments";
+  import {
+    attachmentPlaceholder,
+    atomicAttachmentInput,
+    type PendingAttachment,
+  } from "./attachments";
   import {
     createEditorState,
     docMatchesAtomicTokens,
@@ -23,7 +27,7 @@
     label,
     value = $bindable(""),
     composing = $bindable(false),
-    items,
+    items = $bindable(),
     skills = [],
     class: className,
     style,
@@ -33,7 +37,6 @@
     describedby,
     keyshortcuts,
     onkeydown,
-    onpaste,
     onselection,
   }: {
     id: string;
@@ -50,7 +53,6 @@
     describedby?: string;
     keyshortcuts?: string;
     onkeydown: (event: KeyboardEvent) => void;
-    onpaste: (event: ClipboardEvent) => void;
     onselection?: (start: number, end: number) => void;
   } = $props();
 
@@ -157,12 +159,34 @@
           return event.defaultPrevented;
         },
       },
-      handlePaste: (currentView, event) => handleSmartPaste(currentView, event, onpaste),
+      handlePaste: handleSmartPaste,
       dispatchTransaction: (tr) => {
         const nextState = editorView.state.apply(tr);
         editorView.updateState(nextState);
         if (tr.docChanged) {
           const serialized = serializeDoc(nextState.doc);
+          if (items.length || serialized.attachments.size) {
+            // History restores the actual files. Clipboard markers only
+            // carry labels, so preserve the local binding across cuts and
+            // when a copy remains after deleting its original.
+            const cut = tr.getMeta("uiEvent") === "cut";
+            const next = [...serialized.attachments.values()];
+            for (const item of items) {
+              const token = attachmentPlaceholder(item);
+              if (token && serialized.attachments.has(token)) continue;
+              if (
+                !token ||
+                cut ||
+                !lastSerialized?.attachments.has(token) ||
+                serialized.text.includes(token)
+              ) {
+                next.push(item);
+              }
+            }
+            if (next.length !== items.length || next.some((item, i) => item.id !== items[i].id)) {
+              items = next;
+            }
+          }
           lastSerialized = serialized;
           lastSyncedText = serialized.text;
           value = serialized.text;
@@ -380,7 +404,6 @@
     onselect={reportTextareaSelection}
     onselectionchange={reportTextareaSelection}
     {onkeydown}
-    {onpaste}
     onscroll={({ currentTarget }) => {
       if (syntax) {
         syntax.scrollTop = currentTarget.scrollTop;

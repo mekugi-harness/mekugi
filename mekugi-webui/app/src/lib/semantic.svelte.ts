@@ -1045,8 +1045,14 @@ export class ThreadControl {
     this.pending++;
     this.error = undefined;
     try {
-      if (!draft.queued && !shell) options.onSubmit?.();
-      const turn = await this.#submitDraft(machine, id, draft, activeTurn, options.signal);
+      const turn = await this.#submitDraft(
+        machine,
+        id,
+        draft,
+        activeTurn,
+        options.signal,
+        options.onSubmit,
+      );
       if (this.#machine === machine && this.#id === id) this.#clearPrediction();
       if (turn) options.onStarted?.(turn.id);
       return undefined;
@@ -1068,6 +1074,7 @@ export class ThreadControl {
     draft: RecoveryDraft,
     activeTurn?: string,
     signal?: AbortSignal,
+    onSubmit?: () => void,
   ) {
     const stream =
       streams.current.machine === machine && streams.current.threadId === threadId
@@ -1100,6 +1107,7 @@ export class ThreadControl {
           draft.input,
         );
         try {
+          onSubmit?.();
           // Retrying a follow-up must not steer work started on another client.
           if (activeTurn && !draft.expectedPreviousTurnId) {
             const params: TurnSteerParams = { ...common, expectedTurnId: activeTurn };
