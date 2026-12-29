@@ -126,7 +126,6 @@
   let renameOpen = $state(false);
   let renameValue = $state("");
   let savingName = $state(false);
-  let suggestingTitle = $state(false);
   let renameError = $state<string>();
   let forking = $state(false);
   let disposed = false;
@@ -162,21 +161,6 @@
       return;
     }
     renameOpen = false;
-  }
-
-  async function requestSuggestedTitle() {
-    if (suggestingTitle || savingName) return;
-    suggestingTitle = true;
-    renameError = undefined;
-    const result = await semantic.suggestTitle({ machine, id });
-    suggestingTitle = false;
-    if (result.error) {
-      renameError = result.error;
-      return;
-    }
-    if (result.title) {
-      renameValue = result.title;
-    }
   }
 </script>
 
@@ -284,15 +268,7 @@
       </Field>
       {#if renameError}<Alert class="mt-2">{renameError}</Alert>{/if}
       <div class="mt-4 flex items-center justify-between gap-2">
-        {#if !agent}<Button
-            variant="quiet"
-            icon="thought"
-            disabled={savingName || suggestingTitle}
-            onclick={() => void requestSuggestedTitle()}
-          >
-            {suggestingTitle ? "Suggesting…" : "Suggest title"}
-          </Button>
-        {:else if agent.localRename}
+        {#if agent?.localRename}
           <Popover.Root>
             <Popover.Trigger openOnHover openDelay={150}>
               {#snippet child({ props })}
@@ -306,11 +282,7 @@
         {/if}
         <div class="ml-auto flex justify-end gap-2">
           <Button variant="quiet" onclick={() => (renameOpen = false)}>Cancel</Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={savingName || suggestingTitle || !renameValue.trim()}
-          >
+          <Button type="submit" variant="primary" disabled={savingName || !renameValue.trim()}>
             {savingName ? "Saving…" : "Save"}
           </Button>
         </div>

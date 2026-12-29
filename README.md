@@ -319,7 +319,7 @@ blade.
 - **Full session lifecycle, `/persistent` mode & provider profiles:**
   - [Resume, fork, or rewind](docs/guide/sessions.md) sessions, inspect
     per-agent usage and cost (`/session`), toggle `/persistent` reasoning on
-    eligible models, and use composer predictions, auto-naming (`/title`), and
+    eligible models, and use composer predictions, manual titles (`/title`), and
     [prompt presets](docs/guide/terminal-ui.md#composer).
   - Pick [custom OpenAI-compatible Responses providers](docs/guide/providers.md)
     via `-p` or the browser's profile picker.

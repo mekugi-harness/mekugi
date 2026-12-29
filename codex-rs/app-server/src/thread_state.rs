@@ -534,6 +534,7 @@ pub(crate) struct ConnectionCapabilities {
 
 #[derive(Clone, Default)]
 pub(crate) struct ThreadStateManager {
+    pub(crate) list: Arc<crate::request_processors::thread_list_state::ThreadListState>,
     pub(crate) image_captures: Arc<crate::http_resources::transcript_images::Captures>,
     pub(crate) feature_use: Arc<StdMutex<crate::feature_use::FeatureUse>>,
     state: Arc<Mutex<ThreadStateManagerInner>>,

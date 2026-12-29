@@ -63,7 +63,6 @@ pub(in crate::request_processors) async fn test_processor(
         Default::default(),
         thread_state_manager,
         thread_watch_manager,
-        Arc::new(ThreadListState::default()),
         /*state_db*/ None,
         /*log_db*/ None,
         skills_watcher,
@@ -214,7 +213,8 @@ async fn only_canonical_id_resumes_share_list_state() -> Result<()> {
         .connection_initialized(connection_id, ConnectionCapabilities::default())
         .await;
     let held = processor
-        .thread_list_state_permit
+        .thread_state_manager
+        .list
         .acquire_resume(/*shared*/ true)
         .await
         .map_err(|error| anyhow::anyhow!(error.message))?;

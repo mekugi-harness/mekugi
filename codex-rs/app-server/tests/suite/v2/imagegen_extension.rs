@@ -1213,7 +1213,6 @@ generatedImage(result);
         .with_env_overrides(&[("OPENAI_API_KEY", None)])
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
-    // This fixture handles tool responses, not the independent title request.
     start_image_generation_turn(
         &mut mcp,
         ThreadStartParams {

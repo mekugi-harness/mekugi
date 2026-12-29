@@ -49,7 +49,6 @@ use crate::request_processors::TurnRequestProcessor;
 use crate::request_processors::WindowsSandboxRequestProcessor;
 use crate::request_processors::account_processor::handle_gcp_setup;
 use crate::request_processors::read_server_diagnostics;
-use crate::request_processors::thread_list_state::ThreadListState;
 use crate::request_serialization::QueuedInitializedRequest;
 use crate::request_serialization::RequestSerializationQueueKey;
 use crate::request_serialization::RequestSerializationQueues;
@@ -412,7 +411,6 @@ impl MessageProcessor {
         let pending_thread_unloads = Arc::new(Mutex::new(HashMap::new()));
         let thread_watch_manager =
             crate::thread_status::ThreadWatchManager::new_with_outgoing(outgoing.clone());
-        let thread_list_state_permit = Arc::new(ThreadListState::default());
         let request_serialization_queues = RequestSerializationQueues::default();
         let config_processor = ConfigRequestProcessor::new(
             config_manager.clone(),
@@ -483,7 +481,7 @@ impl MessageProcessor {
         let project_processor = ProjectRequestProcessor::new(
             Arc::clone(&thread_store),
             outgoing.clone(),
-            Arc::clone(&thread_list_state_permit),
+            Arc::clone(&thread_state_manager.list),
         );
         let thread_processor = Arc::new(ThreadRequestProcessor::new(
             auth_manager,
@@ -495,7 +493,6 @@ impl MessageProcessor {
             Arc::clone(&pending_thread_unloads),
             thread_state_manager.clone(),
             thread_watch_manager.clone(),
-            Arc::clone(&thread_list_state_permit),
             state_db.clone(),
             log_db,
             Arc::clone(&skills_watcher),
@@ -1403,11 +1400,6 @@ impl MessageProcessor {
                     .thread_set_name(request_id.clone(), params)
                     .await
             }
-            ClientRequest::ThreadTitleSuggest { params, .. } => {
-                self.thread_processor
-                    .thread_title_suggest(params, Arc::clone(&session.rpc_gate), request_context)
-                    .await
-            }
             ClientRequest::ThreadGoalSet { .. }
             | ClientRequest::ThreadGoalGet { .. }
             | ClientRequest::ThreadGoalClear { .. } => {
@@ -2258,7 +2250,6 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/delete"
             | "thread/unsubscribe"
             | "thread/name/set"
-            | "thread/title/suggest"
             | "thread/prediction/request"
             | "thread/sample/cancel"
             | "thread/queue/add"
@@ -2406,7 +2397,6 @@ mod remote_human_authority_tests {
             "thread/read",
             "thread/list",
             "thread/items/read",
-            "thread/title/suggest",
             "featureUse/read",
             "server/diagnostics",
             "thread/files/search",

@@ -585,7 +585,6 @@ pub(crate) struct ThreadRequestProcessor {
     pub(crate) pending_thread_unloads: PendingThreadUnloads,
     pub(crate) thread_state_manager: ThreadStateManager,
     pub(super) thread_watch_manager: ThreadWatchManager,
-    pub(super) thread_list_state_permit: Arc<ThreadListState>,
     pub(super) state_db: Option<StateDbHandle>,
     pub(super) log_db: Option<LogDbLayer>,
     pub(crate) background_tasks: TaskTracker,
@@ -625,7 +624,6 @@ impl ThreadRequestProcessor {
         pending_thread_unloads: PendingThreadUnloads,
         thread_state_manager: ThreadStateManager,
         thread_watch_manager: ThreadWatchManager,
-        thread_list_state_permit: Arc<ThreadListState>,
         state_db: Option<StateDbHandle>,
         log_db: Option<LogDbLayer>,
         skills_watcher: Arc<SkillsWatcher>,
@@ -643,7 +641,6 @@ impl ThreadRequestProcessor {
             pending_thread_unloads,
             thread_state_manager,
             thread_watch_manager,
-            thread_list_state_permit,
             state_db,
             log_db,
             background_tasks: TaskTracker::new(),
@@ -873,33 +870,20 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadSetNameParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        match self.thread_set_name_response_inner(params).await {
-            Ok((response, notification)) => {
-                self.outgoing
-                    .send_response(request_id.clone(), response)
-                    .await;
-                if let Some(notification) = notification {
-                    self.outgoing
-                        .send_server_notification(ServerNotification::ThreadNameUpdated(
-                            notification,
-                        ))
-                        .await;
-                }
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    pub(crate) async fn thread_title_suggest(
-        &self,
-        params: ThreadTitleSuggestParams,
-        rpc_gate: Arc<ConnectionRpcGate>,
-        request_context: RequestContext,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_title_suggest_response_inner(params, rpc_gate, request_context)
-            .await
-            .map(|response| Some(response.into()))
+        let thread_id = ThreadId::from_string(&params.thread_id)
+            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+        let name = codex_core::util::normalize_thread_name(&params.name)
+            .ok_or_else(|| invalid_request("thread name must not be empty"))?;
+        set_thread_name(
+            &self.thread_manager,
+            &self.thread_state_manager.list,
+            &self.outgoing,
+            thread_id,
+            name,
+            Some(request_id),
+        )
+        .await?;
+        Ok(None)
     }
 
     pub(crate) async fn thread_metadata_update(
@@ -1442,7 +1426,7 @@ impl ThreadRequestProcessor {
     pub(super) async fn acquire_thread_list_state_permit(
         &self,
     ) -> Result<SemaphorePermit<'_>, JSONRPCErrorError> {
-        self.thread_list_state_permit.acquire_exclusive().await
+        self.thread_state_manager.list.acquire_exclusive().await
     }
 
     async fn set_app_server_client_info(
@@ -1703,11 +1687,9 @@ impl ThreadRequestProcessor {
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
         let outgoing = Arc::clone(&listener_task_context.outgoing);
         let error_request_id = request_id.clone();
-        let title_permit = Arc::clone(&self.thread_list_state_permit);
         let thread_start_task = async move {
             if let Err(error) = Self::thread_start_task(
                 listener_task_context,
-                title_permit,
                 thread_store,
                 config_manager,
                 request_id,
@@ -1780,7 +1762,6 @@ impl ThreadRequestProcessor {
     #[allow(clippy::too_many_arguments)]
     async fn thread_start_task(
         listener_task_context: ListenerTaskContext,
-        title_permit: Arc<ThreadListState>,
         thread_store: Arc<dyn ThreadStore>,
         config_manager: ConfigManager,
         request_id: ConnectionRequestId,
@@ -1962,21 +1943,6 @@ impl ThreadRequestProcessor {
         let thread_id = reserved_thread_id
             .unwrap_or_else(|| listener_task_context.thread_manager.reserve_thread_id());
         start_options.reserved_thread_id = Some(thread_id);
-        if !start_options.config.ephemeral
-            && start_options
-                .config
-                .features
-                .enabled(codex_features::Feature::AutoTitle)
-            && matches!(
-                thread_source,
-                None | Some(codex_protocol::protocol::ThreadSource::User)
-            )
-        {
-            thread_extension_init.insert(super::thread_lifecycle::AutoTitle {
-                thread_id,
-                permit: title_permit,
-            });
-        }
         // Startup can prewarm the Responses socket before start_thread returns.
         // Register the creating client first so that handshake can request attestation.
         listener_task_context
@@ -2305,282 +2271,6 @@ impl ThreadRequestProcessor {
             count,
             paused: count > 0,
         })
-    }
-
-    async fn thread_set_name_response_inner(
-        &self,
-        params: ThreadSetNameParams,
-    ) -> Result<(ThreadSetNameResponse, Option<ThreadNameUpdatedNotification>), JSONRPCErrorError>
-    {
-        let ThreadSetNameParams { thread_id, name } = params;
-        let thread_id = ThreadId::from_string(&thread_id)
-            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
-        let Some(name) = codex_core::util::normalize_thread_name(&name) else {
-            return Err(invalid_request("thread name must not be empty"));
-        };
-
-        let _thread_list_state_permit = self.acquire_thread_list_state_permit().await?;
-        self.thread_manager
-            .update_thread_metadata(
-                thread_id,
-                StoreThreadMetadataPatch {
-                    name: Some(Some(name.clone())),
-                    ..Default::default()
-                },
-                /*include_archived*/ false,
-            )
-            .await
-            .map_err(|err| core_thread_write_error("set thread name", err))?;
-
-        Ok((
-            ThreadSetNameResponse {},
-            Some(ThreadNameUpdatedNotification {
-                thread_id: thread_id.to_string(),
-                thread_name: Some(name),
-                thread_description: None,
-            }),
-        ))
-    }
-
-    async fn thread_title_suggest_response_inner(
-        &self,
-        params: ThreadTitleSuggestParams,
-        rpc_gate: Arc<ConnectionRpcGate>,
-        request_context: RequestContext,
-    ) -> Result<ThreadTitleSuggestResponse, JSONRPCErrorError> {
-        let thread_id = ThreadId::from_string(&params.thread_id)
-            .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
-        let thread = self
-            .thread_manager
-            .get_thread(thread_id)
-            .await
-            .map_err(|err| invalid_request(format!("thread not loaded: {err}")))?;
-        let stored = self
-            .thread_store
-            .read_thread(StoreReadThreadParams {
-                thread_id,
-                include_archived: false,
-                include_history: false,
-            })
-            .await
-            .ok();
-        let previous_title = stored.as_ref().and_then(|s| s.name.clone());
-        let user_turns = self
-            .collect_recent_user_turns(thread_id, stored.as_ref())
-            .await;
-        if user_turns.is_empty() {
-            return Err(invalid_request(
-                "thread has no user messages to suggest a title from",
-            ));
-        }
-        let sampled = self
-            .suggest_title_via_sample(
-                &thread,
-                &params.thread_id,
-                previous_title.as_deref(),
-                rpc_gate,
-                request_context,
-            )
-            .await;
-        let generated = match sampled {
-            Some(title) => Some(title),
-            None => {
-                thread
-                    .suggest_title(previous_title.as_deref(), &user_turns)
-                    .await
-            }
-        }
-        .or_else(|| {
-            let latest = user_turns.last().map(String::as_str).unwrap_or_default();
-            codex_core::title::GeneratedTitle::provisional(latest)
-        })
-        .ok_or_else(|| internal_error("failed to generate thread title suggestion"))?;
-        Ok(ThreadTitleSuggestResponse {
-            title: generated.title,
-            description: generated.description,
-        })
-    }
-
-    /// Sample a context-aware title suggestion on an ephemeral fork of the
-    /// parent thread (reusing full conversation history and prompt cache),
-    /// returning `None` when ineligible or when sampling produces no usable
-    /// title so callers can fall back to the stateless `suggest_title` path.
-    async fn suggest_title_via_sample(
-        &self,
-        thread: &Arc<CodexThread>,
-        thread_id_str: &str,
-        previous_title: Option<&str>,
-        rpc_gate: Arc<ConnectionRpcGate>,
-        request_context: RequestContext,
-    ) -> Option<codex_core::title::GeneratedTitle> {
-        let snapshot = thread.config_snapshot().await;
-        if snapshot.ephemeral || snapshot.session_source.is_non_root_agent() {
-            return None;
-        }
-        let thread_id = thread.startup_metadata().thread_id;
-        if let Err(err) = thread.flush_rollout().await {
-            tracing::debug!(
-                thread_id = %thread_id,
-                error = %err,
-                "failed to flush rollout before sampled title suggestion; falling back"
-            );
-            return None;
-        }
-        let latest_turn_id = match snapshot.history_mode {
-            codex_protocol::protocol::ThreadHistoryMode::Legacy => {
-                let history = self
-                    .thread_store
-                    .load_latest_model_context(StoreLoadThreadHistoryParams {
-                        thread_id,
-                        include_archived: false,
-                    })
-                    .await
-                    .ok()?;
-                build_legacy_api_turns_from_rollout_items(&history.items)
-                    .last()
-                    .map(|turn| turn.id.clone())
-            }
-            codex_protocol::protocol::ThreadHistoryMode::Paginated => self
-                .thread_store
-                .list_turns(StoreListTurnsParams {
-                    thread_id,
-                    include_archived: false,
-                    cursor: None,
-                    page_size: 1,
-                    sort_direction: codex_thread_store::SortDirection::Desc,
-                    items_view: codex_thread_store::StoredTurnItemsView::NotLoaded,
-                })
-                .await
-                .ok()
-                .and_then(|page| page.turns.into_iter().next().map(|turn| turn.turn_id)),
-        }?;
-        if latest_turn_id.trim().is_empty() {
-            return None;
-        }
-        let responsesapi_client_metadata = HashMap::from([
-            (
-                "title_source_thread_id".to_string(),
-                thread_id_str.to_string(),
-            ),
-            ("title_source_turn_id".to_string(), latest_turn_id.clone()),
-        ]);
-        let sample = match self
-            .thread_sample(
-                ThreadSampleParams {
-                    thread_id: thread_id_str.to_string(),
-                    expected_turn_id: latest_turn_id,
-                    allow_in_progress_turn: true,
-                    prompt: codex_core::title::build_sample_suggest_title_prompt(previous_title),
-                    model: None,
-                    effort: Some(ReasoningEffort::Low),
-                    thread_source: Some(ApiThreadSource::Feature("thread_title".to_string())),
-                    turn_trigger: Some("thread_title".to_string()),
-                    responsesapi_client_metadata: Some(responsesapi_client_metadata),
-                    disable_mcp: true,
-                    interrupt_on_cancel: Some(true),
-                },
-                /*automatic_prediction*/ false,
-                /*composer_prediction_budget_exempt*/ true,
-                rpc_gate,
-                request_context,
-            )
-            .await
-        {
-            Ok(sample) => sample,
-            Err(err) => {
-                tracing::debug!(
-                    thread_id = %thread_id,
-                    error = %err.message,
-                    "sampled title suggestion failed; falling back to stateless suggest_title"
-                );
-                return None;
-            }
-        };
-        sample
-            .text
-            .as_deref()
-            .and_then(codex_core::title::parse_generated_title)
-    }
-
-    async fn collect_recent_user_turns(
-        &self,
-        thread_id: ThreadId,
-        stored: Option<&codex_thread_store::StoredThread>,
-    ) -> Vec<String> {
-        let mut turns = Vec::new();
-        if let Ok(with_history) = self
-            .thread_store
-            .read_thread(StoreReadThreadParams {
-                thread_id,
-                include_archived: false,
-                include_history: true,
-            })
-            .await
-            && let Some(history) = with_history.history
-        {
-            for item in &history.items {
-                if let RolloutItem::ResponseItem(item) = item
-                    && let Some(codex_protocol::items::TurnItem::UserMessage(user)) =
-                        codex_core::parse_turn_item(&item.item)
-                {
-                    let cleaned = codex_core::title::clean_title_prompt(
-                        &user.as_legacy_user_message_event().message,
-                    );
-                    if !cleaned.is_empty() {
-                        turns.push(cleaned);
-                    }
-                }
-            }
-        }
-        if turns.is_empty()
-            && let Ok(page) = self
-                .thread_store
-                .list_turns(StoreListTurnsParams {
-                    thread_id,
-                    include_archived: false,
-                    cursor: None,
-                    page_size: 20,
-                    sort_direction: codex_thread_store::SortDirection::Desc,
-                    items_view: codex_thread_store::StoredTurnItemsView::Summary,
-                })
-                .await
-        {
-            for turn in page.turns.into_iter().rev() {
-                for stored_item in turn.items {
-                    if let ThreadItemPayload::UserMessage { content, .. } = stored_item.payload {
-                        let text = content
-                            .into_iter()
-                            .filter_map(|part| match part {
-                                V2UserInput::Text { text, .. } => Some(text),
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let cleaned = codex_core::title::clean_title_prompt(&text);
-                        if !cleaned.is_empty() {
-                            turns.push(cleaned);
-                        }
-                    }
-                }
-            }
-        }
-        if turns.is_empty()
-            && let Some(stored) = stored
-        {
-            let fallback = stored
-                .first_user_message
-                .as_deref()
-                .filter(|msg| !msg.trim().is_empty())
-                .unwrap_or(stored.preview.as_str());
-            let cleaned = codex_core::title::clean_title_prompt(fallback);
-            if !cleaned.is_empty() {
-                turns.push(cleaned);
-            }
-        }
-        if turns.len() > codex_core::title::SUGGEST_TITLE_MAX_TURNS {
-            turns.drain(0..(turns.len() - codex_core::title::SUGGEST_TITLE_MAX_TURNS));
-        }
-        turns
     }
 
     async fn thread_memory_mode_set_response_inner(
@@ -7800,6 +7490,44 @@ fn thread_store_mutation_error(operation: &str, err: ThreadStoreError) -> JSONRP
         } => unsupported_thread_store_operation(unsupported_operation),
         err => internal_error(format!("failed to {operation} session: {err}")),
     }
+}
+
+/// Serialize model and manual renames through persistence and sidebar publication.
+pub(super) async fn set_thread_name(
+    manager: &ThreadManager,
+    list: &ThreadListState,
+    outgoing: &OutgoingMessageSender,
+    thread_id: ThreadId,
+    name: String,
+    request: Option<ConnectionRequestId>,
+) -> Result<(), JSONRPCErrorError> {
+    let _permit = list.acquire_exclusive().await?;
+    manager
+        .update_thread_metadata(
+            thread_id,
+            StoreThreadMetadataPatch {
+                name: Some(Some(name.clone())),
+                ..Default::default()
+            },
+            /*include_archived*/ false,
+        )
+        .await
+        .map_err(|err| core_thread_write_error("set thread name", err))?;
+    if let Some(request) = request {
+        outgoing
+            .send_response(request, ThreadSetNameResponse {})
+            .await;
+    }
+    outgoing
+        .send_server_notification(ServerNotification::ThreadNameUpdated(
+            ThreadNameUpdatedNotification {
+                thread_id: thread_id.to_string(),
+                thread_name: Some(name),
+                thread_description: None,
+            },
+        ))
+        .await;
+    Ok(())
 }
 
 /// Legacy threads can use their preview as a fallback title; don't promote it to an explicit name.

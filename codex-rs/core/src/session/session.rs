@@ -1591,15 +1591,8 @@ impl Session {
                 crate::state::ExecutedToolCalls::new(&config.features, &initial_history);
             let codex_responses_headers =
                 thread_extension_data.get::<crate::CodexResponsesHeaders>();
-            // Ephemeral title requests use request-level effort even when managed settings
-            // enable overrides. The client-supplied tag selects cache behavior, not permissions.
-            let title_request = config.ephemeral
-                && matches!(
-                    session_configuration.thread_source.as_ref(),
-                    Some(ThreadSource::Feature(feature)) if feature == "thread_title"
-                );
             let reasoning_effort_override_enabled =
-                config.features.enabled(Feature::ReasoningEffortOverride) && !title_request;
+                config.features.enabled(Feature::ReasoningEffortOverride);
             let model_client = ModelClient::new(
                 Arc::clone(&session_configuration.provider),
                 thread_id,

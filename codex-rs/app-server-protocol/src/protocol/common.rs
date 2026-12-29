@@ -654,11 +654,6 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadSetNameResponse,
     },
-    ThreadTitleSuggest => "thread/title/suggest" {
-        params: v2::ThreadTitleSuggestParams,
-        serialization: None,
-        response: v2::ThreadTitleSuggestResponse,
-    },
     #[experimental("thread/prediction/request")]
     ThreadPredictionRequest => "thread/prediction/request" {
         params: v2::ThreadPredictionRequestParams,

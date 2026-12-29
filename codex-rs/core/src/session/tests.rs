@@ -11468,23 +11468,6 @@ async fn rejected_mcp_refresh_then_corrected_user_config_blocks_ordinary_replace
     );
 }
 
-#[test]
-fn title_request_metadata_emits_thread_title_turn_metadata() {
-    let metadata = Session::title_request_metadata("install-1".to_string(), "req-1".to_string());
-    assert!(metadata.has_turn_metadata());
-    let payload = metadata
-        .turn_metadata_value()
-        .expect("title request must serialize turn metadata");
-    assert_eq!(payload["request_kind"], "turn");
-    assert_eq!(payload["thread_source"], "thread_title");
-    assert_eq!(payload["turn_trigger"], "thread_title");
-    assert_eq!(payload["turn_id"], "req-1");
-    let client_meta = metadata.client_metadata(false);
-    assert!(client_meta.contains_key("x-codex-turn-metadata"));
-    let headers = metadata.compatibility_headers();
-    assert!(headers.contains_key("x-codex-turn-metadata"));
-}
-
 #[tokio::test]
 async fn composer_predictions_are_budget_exempt_on_chatgpt_auth_only() {
     for (auth, expected) in [
@@ -11511,36 +11494,5 @@ async fn composer_predictions_are_budget_exempt_on_chatgpt_auth_only() {
             session.is_chatgpt_exempt_composer_prediction().await,
             expected
         );
-    }
-}
-
-#[tokio::test]
-async fn thread_title_samples_are_budget_exempt_on_chatgpt_auth_only() {
-    for (auth, expected) in [
-        (CodexAuth::create_dummy_chatgpt_auth_for_testing(), true),
-        (CodexAuth::from_api_key("test-api-key"), false),
-    ] {
-        let (session, _, _) =
-            make_session_and_context_with_auth_and_config_and_rx(auth, Vec::new(), |config| {
-                config.ephemeral = true;
-            })
-            .await;
-        session
-            .state
-            .lock()
-            .await
-            .session_configuration
-            .thread_source = Some(ThreadSource::Feature("thread_title".to_string()));
-        assert!(!session.is_chatgpt_exempt_thread_title_sample().await);
-        assert!(!session.is_chatgpt_exempt_sample().await);
-        session
-            .services
-            .thread_extension_data
-            .insert(ThreadTitleBudgetExempt);
-        assert_eq!(
-            session.is_chatgpt_exempt_thread_title_sample().await,
-            expected
-        );
-        assert_eq!(session.is_chatgpt_exempt_sample().await, expected);
     }
 }

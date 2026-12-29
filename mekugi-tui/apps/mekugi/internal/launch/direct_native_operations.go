@@ -499,31 +499,7 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, originM
 			return &sessionapi.NativeFailure{Status: http.StatusConflict, Reason: "The session changed before the title command ran"}
 		}
 		if rest == "" {
-			params := struct {
-				ThreadID string `json:"threadId"`
-			}{mainID}
-			var reply struct {
-				Title string `json:"title"`
-			}
-			if err := c.wire.Call(ctx, "thread/title/suggest", params, &reply); err != nil {
-				return fmt.Errorf("Could not suggest a title: %w", err)
-			}
-			title := strings.TrimSpace(reply.Title)
-			if title == "" {
-				return errors.New("No title was suggested")
-			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.mainThread != mainID || editor != mainID && editor != c.sideThread {
-				return sessionpresentation.ErrStaleIntent
-			}
-			c.effectSeq++
-			c.effects = append(c.effects, sessionapi.NativeEffect{
-				ID: c.effectSeq, Thread: editor, Target: &intent.Target,
-				Action: &composer.Action{Kind: composer.InsertAction, Text: "/title " + title},
-			})
-			c.publishLocked()
-			return nil
+			return errors.New("Usage: /title TITLE")
 		}
 		params := struct {
 			ThreadID string `json:"threadId"`

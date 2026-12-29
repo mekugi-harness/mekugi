@@ -365,11 +365,9 @@ async fn disconnected_v2_child_lifecycle(
             &processor,
             owner_id,
             &owner,
-            // The gated mock serves parent and child turns, not background title requests.
             json!({"id": 2, "method": "thread/start", "params": {
                 "ephemeral": ephemeral,
                 "cwd": home.path(),
-                "config": {"features.auto_title": false},
                 "family": {"environment": {"CODEX_HOME": home.path()}}
             }}),
         )
@@ -812,10 +810,8 @@ decision = "prompt-user"
             &processor,
             incompatible_id,
             &incompatible,
-            // The gated mock serves parent and child turns, not background title requests.
             json!({"id": 2, "method": "thread/start", "params": {
                 "cwd": home.path(),
-                "config": {"features.auto_title": false},
                 "family": {"environment": {"CODEX_HOME": home.path()}}
             }}),
         )

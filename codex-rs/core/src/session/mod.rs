@@ -578,11 +578,6 @@ pub(crate) fn assign_missing_item_id(
 /// rollout-budget exemption via `thread_source`.
 pub struct ComposerPredictionBudgetExempt;
 
-/// Internal thread extension marker attached only to server-owned
-/// thread title suggestion sample forks so remote callers cannot spoof
-/// rollout-budget exemption via `thread_source`.
-pub struct ThreadTitleBudgetExempt;
-
 impl Session {
     /// Builds the `x-codex-beta-features` header value for this session.
     ///
@@ -5657,118 +5652,6 @@ impl Session {
             .await;
     }
 
-    const OPENAI_TITLE_GENERATION_MODEL: &'static str = "gpt-6-luna";
-
-    pub(crate) fn title_request_metadata(
-        installation_id: String,
-        request_id: String,
-    ) -> crate::responses_metadata::CodexResponsesMetadata {
-        let mut metadata = crate::responses_metadata::CodexResponsesMetadata::new(
-            installation_id,
-            request_id.clone(),
-            request_id.clone(),
-            request_id.clone(),
-        );
-        metadata.turn_id = Some(request_id);
-        metadata.request_kind = Some(crate::responses_metadata::CodexResponsesRequestKind::Turn);
-        metadata.thread_source = Some(codex_protocol::protocol::ThreadSource::Feature(
-            "thread_title".to_string(),
-        ));
-        metadata.turn_trigger = Some("thread_title".to_string());
-        metadata
-    }
-
-    #[tracing::instrument(level = "debug", skip_all)]
-    pub(crate) async fn generate_title(
-        &self,
-        turn_id: &str,
-        prompt: &str,
-    ) -> Option<crate::title::GeneratedTitle> {
-        let input = crate::title::build_initial_title_input(prompt);
-        self.sample_thread_title(Some(turn_id), &input).await
-    }
-
-    #[tracing::instrument(level = "debug", skip_all)]
-    pub(crate) async fn suggest_title(
-        &self,
-        previous_title: Option<&str>,
-        user_turns: &[String],
-    ) -> Option<crate::title::GeneratedTitle> {
-        let input = crate::title::build_suggest_title_input(previous_title, user_turns);
-        self.sample_thread_title(None, &input).await
-    }
-
-    async fn sample_thread_title(
-        &self,
-        turn_id: Option<&str>,
-        input: &str,
-    ) -> Option<crate::title::GeneratedTitle> {
-        self.check_rollout_budget().ok()?;
-        let config = self.get_config().await;
-        let builtin_openai = Self::on_builtin_openai(&config);
-        let model = if builtin_openai {
-            self.services
-                .models_manager
-                .get_model_info(
-                    Self::OPENAI_TITLE_GENERATION_MODEL,
-                    &config.to_models_manager_config(),
-                )
-                .await
-                .model
-        } else {
-            self.selected_model_info().await
-        };
-        // The title is not a continuation of the execution thread or its cache.
-        let request_id = Uuid::new_v4().to_string();
-        let metadata =
-            Self::title_request_metadata(self.installation_id.clone(), request_id.clone());
-        let (raw, response_id, token_usage, usage_metadata) = tokio::time::timeout(
-            crate::title::TITLE_GENERATION_TIMEOUT,
-            self.services
-                .model_client
-                .sample_title(input, &model, &metadata),
-        )
-        .await
-        .ok()??;
-        let chatgpt_exempt =
-            builtin_openai && self.services.auth_manager.current_auth_uses_codex_backend();
-        if !chatgpt_exempt {
-            let usage_turn_id = turn_id.unwrap_or(&request_id);
-            self.record_rollout_budget_usage(
-                usage_turn_id,
-                &crate::client_common::SamplingUsage {
-                    provider: token_usage.clone(),
-                    charge: Default::default(),
-                },
-            )
-            .await
-            .ok()?;
-            let service_tier = usage_metadata
-                .as_ref()
-                .and_then(|metadata| metadata.service_tier.clone());
-            self.send_event_raw_with_persistence(
-                Event {
-                    id: usage_turn_id.to_owned(),
-                    msg: EventMsg::RawResponseCompleted(RawResponseCompletedEvent {
-                        thread_id: Some(self.thread_id),
-                        completed_at: Some(crate::turn_timing::now_unix_timestamp_ms() / 1000),
-                        response_id,
-                        token_usage,
-                        usage_metadata,
-                        model: Some(model.slug.clone()),
-                        service_tier,
-                        openai_endpoint: builtin_openai,
-                        request_duration_ms: None,
-                    }),
-                },
-                /*persist*/ true,
-                /*status*/ None,
-            )
-            .await;
-        }
-        crate::title::parse_generated_title(&raw)
-    }
-
     fn on_builtin_openai(config: &Config) -> bool {
         config.model_provider_id == "openai"
             && config
@@ -5780,27 +5663,11 @@ impl Session {
     }
 
     pub(crate) async fn is_chatgpt_exempt_composer_prediction(&self) -> bool {
-        self.is_chatgpt_exempt_sample_feature::<ComposerPredictionBudgetExempt>(
-            "composer_predictions",
-        )
-        .await
-    }
-
-    pub(crate) async fn is_chatgpt_exempt_thread_title_sample(&self) -> bool {
-        self.is_chatgpt_exempt_sample_feature::<ThreadTitleBudgetExempt>("thread_title")
-            .await
-    }
-
-    pub(crate) async fn is_chatgpt_exempt_sample(&self) -> bool {
-        self.is_chatgpt_exempt_composer_prediction().await
-            || self.is_chatgpt_exempt_thread_title_sample().await
-    }
-
-    async fn is_chatgpt_exempt_sample_feature<T: Send + Sync + 'static>(
-        &self,
-        expected_feature: &str,
-    ) -> bool {
-        if self.services.thread_extension_data.get::<T>().is_none()
+        if self
+            .services
+            .thread_extension_data
+            .get::<ComposerPredictionBudgetExempt>()
+            .is_none()
             || !self.services.auth_manager.current_auth_uses_codex_backend()
         {
             return false;
@@ -5810,7 +5677,7 @@ impl Session {
         cfg.original_config_do_not_use.ephemeral
             && matches!(
                 cfg.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if feature == expected_feature
+                Some(ThreadSource::Feature(feature)) if feature == "composer_predictions"
             )
             && Self::on_builtin_openai(&cfg.original_config_do_not_use)
     }
@@ -5824,7 +5691,7 @@ impl Session {
         usage_metadata: Option<&ResponseUsageMetadata>,
         request_duration_ms: Option<i64>,
     ) {
-        if self.is_chatgpt_exempt_sample().await {
+        if self.is_chatgpt_exempt_composer_prediction().await {
             return;
         }
         self.send_event(

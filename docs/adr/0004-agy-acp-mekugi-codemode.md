@@ -28,7 +28,7 @@ external service dependencies:
   bound to `127.0.0.1:0` with a random per-process bearer token and stdin-EOF
   parent-death cleanup. That helper runs Mekugi's own sibling
   `codex-code-mode-host`, serves Streamable HTTP MCP (`exec`, `wait`,
-  `schedule_wakeup`) with `cd(path)` inside `exec` and nested
+  `title`, `schedule_wakeup`) with `cd(path)` inside `exec` and nested
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
   native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
   `ui`, and writes frozen views directly into `acpbridge`'s figure

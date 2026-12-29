@@ -568,8 +568,7 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 		command := strings.TrimSpace(value.Text)
 		shell := strings.HasPrefix(command, "!")
 		after = func(err error) {
-			// A failed title lookup has no submission to recover or retry.
-			if err == nil || command == "/title" && !draftHasAttachments(value) {
+			if err == nil {
 				return
 			}
 			if nativeAdmissionRefused(err) {

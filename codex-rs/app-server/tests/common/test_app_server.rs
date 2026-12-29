@@ -111,7 +111,6 @@ use codex_app_server_protocol::ThreadShellCommandParams;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadTimelineListParams;
-use codex_app_server_protocol::ThreadTitleSuggestParams;
 use codex_app_server_protocol::ThreadTurnsListParams;
 use codex_app_server_protocol::ThreadUnarchiveParams;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
@@ -165,15 +164,12 @@ pub struct TestAppServer {
 
 pub const DEFAULT_CLIENT_NAME: &str = "codex-app-server-tests";
 const DISABLE_PLUGIN_STARTUP_TASKS_ARG: &str = "--disable-plugin-startup-tasks-for-tests";
-const DISABLE_AUTO_TITLE_ARG: &str = "features.auto_title=false";
-pub const DEFAULT_APP_SERVER_TEST_ARGS: [&str; 7] = [
+pub const DEFAULT_APP_SERVER_TEST_ARGS: [&str; 5] = [
     DISABLE_PLUGIN_STARTUP_TASKS_ARG,
     "-c",
     "features.tool_suggest=false",
     "-c",
     "features.recommended_plugins=false",
-    "-c",
-    DISABLE_AUTO_TITLE_ARG,
 ];
 const DISABLE_MANAGED_CONFIG_ENV_VAR: &str = "CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG";
 #[cfg(windows)]
@@ -637,15 +633,6 @@ impl TestAppServer {
     ) -> anyhow::Result<i64> {
         let params = Some(serde_json::to_value(params)?);
         self.send_request("thread/name/set", params).await
-    }
-
-    /// Send a `thread/title/suggest` JSON-RPC request.
-    pub async fn send_thread_title_suggest_request(
-        &mut self,
-        params: ThreadTitleSuggestParams,
-    ) -> anyhow::Result<i64> {
-        let params = Some(serde_json::to_value(params)?);
-        self.send_request("thread/title/suggest", params).await
     }
 
     /// Send a `thread/metadata/update` JSON-RPC request.
@@ -1936,18 +1923,6 @@ impl TestAppServerBuilder {
     pub fn with_plugin_startup_tasks(mut self) -> Self {
         self.args
             .retain(|argument| argument != DISABLE_PLUGIN_STARTUP_TASKS_ARG);
-        self
-    }
-
-    /// Removes the default test opt-out so `features.auto_title` uses its built-in default.
-    pub fn with_default_auto_title(mut self) -> Self {
-        if let Some(pos) = self
-            .args
-            .windows(2)
-            .position(|pair| pair[0] == "-c" && pair[1] == DISABLE_AUTO_TITLE_ARG)
-        {
-            self.args.drain(pos..pos + 2);
-        }
         self
     }
 

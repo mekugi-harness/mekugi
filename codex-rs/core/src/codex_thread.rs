@@ -371,26 +371,6 @@ impl CodexThread {
             .install_feature_use_recorder(record, drain)
     }
 
-    pub async fn generate_title(
-        &self,
-        turn: &str,
-        prompt: &str,
-    ) -> Option<crate::title::GeneratedTitle> {
-        self.session.generate_title(turn, prompt).await
-    }
-
-    pub async fn suggest_title(
-        &self,
-        previous_title: Option<&str>,
-        user_turns: &[String],
-    ) -> Option<crate::title::GeneratedTitle> {
-        self.session.suggest_title(previous_title, user_turns).await
-    }
-
-    pub fn has_rollout_budget(&self) -> bool {
-        self.session.has_rollout_budget()
-    }
-
     pub async fn submit(&self, op: Op) -> CodexResult<String> {
         // Use the same admission guard as MAv2 sends, retaining it through dispatch.
         let residency_guard = if matches!(op, Op::InterAgentCommunication { .. }) {

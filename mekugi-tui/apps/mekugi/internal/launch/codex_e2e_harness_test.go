@@ -237,13 +237,12 @@ func runAppServerPreviewWith(t *testing.T, provider fixtureResponsesProvider, _ 
 			"-c", `cli_auth_credentials_store="file"`,
 			"-c", `model="gpt-6-astra"`,
 			"-c", "features.plugins=false",
-			"-c", "features.auto_title=false",
 			"-c", "features.enable_request_compression=false",
 			"-c", "features.responses_websockets=false",
 			"-c", "features.responses_websockets_v2=false",
 		}
 	} else {
-		args = []string{"app-server", "-c", `model_providers.preview={name="preview",base_url=` + strconv.Quote(server.URL+"/v1") + `,wire_api="responses",requires_openai_auth=false}`, "-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false", "-c", "features.auto_title=false"}
+		args = []string{"app-server", "-c", `model_providers.preview={name="preview",base_url=` + strconv.Quote(server.URL+"/v1") + `,wire_api="responses",requires_openai_auth=false}`, "-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false"}
 	}
 	if options.managedRuntime {
 		args = args[1:]

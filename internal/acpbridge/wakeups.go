@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	wakeupsFileName     = "wakeups.json"
-	sessionCwdsFileName = "session-cwds.json"
-	maxPersistedWakeups = 1024
-	maxPersistedCwds    = 2048
+	wakeupsFileName          = "wakeups.json"
+	sessionOverridesFileName = "session-cwds.json"
+	maxPersistedWakeups      = 1024
+	maxPersistedOverrides    = 2048
 )
 
 // SessionWakeup is a durable one-shot alarm scheduled by an ACP session via
@@ -34,18 +34,24 @@ type wakeupsFile struct {
 	Wakeups []SessionWakeup `json:"wakeups"`
 }
 
-type sessionCwdRecord struct {
+// Keep the existing session-cwds.json format readable across upgrades.
+type sessionOverride struct {
+	Cwd   string `json:"cwd,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+type sessionOverrideRecord struct {
 	AgentID   string `json:"agentId"`
 	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd"`
+	sessionOverride
 }
 
-type sessionCwdsFile struct {
-	Version  int                `json:"version"`
-	Sessions []sessionCwdRecord `json:"sessions"`
+type sessionOverridesFile struct {
+	Version  int                     `json:"version"`
+	Sessions []sessionOverrideRecord `json:"sessions"`
 }
 
-func (b *Bridge) loadWakeupsAndCwds() {
+func (b *Bridge) loadWakeupsAndOverrides() {
 	if b.stateDir == "" {
 		return
 	}
@@ -64,17 +70,24 @@ func (b *Bridge) loadWakeupsAndCwds() {
 			}
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(b.stateDir, sessionCwdsFileName)); err == nil {
-		var parsed sessionCwdsFile
+	if data, err := os.ReadFile(filepath.Join(b.stateDir, sessionOverridesFileName)); err == nil {
+		var parsed sessionOverridesFile
 		if json.Unmarshal(data, &parsed) == nil {
 			for _, rec := range parsed.Sessions {
 				aid := strings.TrimSpace(rec.AgentID)
 				sid := strings.TrimSpace(rec.SessionID)
-				cwd := filepath.Clean(rec.Cwd)
-				if aid == "" || sid == "" || !filepath.IsAbs(cwd) {
+				if aid == "" || sid == "" {
 					continue
 				}
-				b.sessionCwds[sessionKey{agentID: aid, sessionID: sid}] = cwd
+				if filepath.IsAbs(rec.Cwd) {
+					rec.Cwd = filepath.Clean(rec.Cwd)
+				} else {
+					rec.Cwd = ""
+				}
+				rec.Title = strings.TrimSpace(rec.Title)
+				if rec.Cwd != "" || rec.Title != "" {
+					b.sessionOverrides[sessionKey{agentID: aid, sessionID: sid}] = rec.sessionOverride
+				}
 			}
 		}
 	}
@@ -133,29 +146,33 @@ func (b *Bridge) persistWakeups(snapshot []SessionWakeup) {
 	b.persistStateFile(wakeupsFileName, &wakeupsFile{Version: 1, Wakeups: snapshot})
 }
 
-func (b *Bridge) snapshotSessionCwdsLocked() []sessionCwdRecord {
-	records := make([]sessionCwdRecord, 0, len(b.sessionCwds))
-	for key, cwd := range b.sessionCwds {
-		records = append(records, sessionCwdRecord{
-			AgentID:   key.agentID,
-			SessionID: key.sessionID,
-			Cwd:       cwd,
+func (b *Bridge) snapshotSessionOverridesLocked() []sessionOverrideRecord {
+	records := make([]sessionOverrideRecord, 0, len(b.sessionOverrides))
+	for key, saved := range b.sessionOverrides {
+		records = append(records, sessionOverrideRecord{
+			AgentID:         key.agentID,
+			SessionID:       key.sessionID,
+			sessionOverride: saved,
 		})
 	}
 	sort.Slice(records, func(i, j int) bool {
+		// Title-only entries must not evict a wake-up's working directory.
+		if (records[i].Cwd == "") != (records[j].Cwd == "") {
+			return records[i].Cwd != ""
+		}
 		if records[i].AgentID != records[j].AgentID {
 			return records[i].AgentID < records[j].AgentID
 		}
 		return records[i].SessionID < records[j].SessionID
 	})
-	if len(records) > maxPersistedCwds {
-		records = records[:maxPersistedCwds]
+	if len(records) > maxPersistedOverrides {
+		records = records[:maxPersistedOverrides]
 	}
 	return records
 }
 
-func (b *Bridge) persistSessionCwds(snapshot []sessionCwdRecord) {
-	b.persistStateFile(sessionCwdsFileName, &sessionCwdsFile{Version: 1, Sessions: snapshot})
+func (b *Bridge) persistSessionOverrides(snapshot []sessionOverrideRecord) {
+	b.persistStateFile(sessionOverridesFileName, &sessionOverridesFile{Version: 1, Sessions: snapshot})
 }
 
 func (b *Bridge) broadcastWakeupsChanged(nextAt map[string]int64) {
@@ -219,11 +236,13 @@ func (b *Bridge) recordSessionCwd(key sessionKey, cwd string) {
 	if sess, ok := b.sessions[key]; ok {
 		sess.cwd = cleaned
 	}
-	b.sessionCwds[key] = cleaned
-	snap := b.snapshotSessionCwdsLocked()
+	saved := b.sessionOverrides[key]
+	saved.Cwd = cleaned
+	b.sessionOverrides[key] = saved
+	snap := b.snapshotSessionOverridesLocked()
 	b.mu.Unlock()
 
-	b.persistSessionCwds(snap)
+	b.persistSessionOverrides(snap)
 	b.broadcastSessionCwdChanged(key, cleaned)
 }
 
@@ -235,23 +254,29 @@ func (b *Bridge) clearSessionWakeupsLocked(key sessionKey) (changed bool, snap [
 	return true, b.snapshotWakeupsLocked(), b.nextWakeupsMapLocked()
 }
 
-func (b *Bridge) clearSessionCwdLocked(key sessionKey) (changed bool, snap []sessionCwdRecord) {
-	if _, ok := b.sessionCwds[key]; !ok {
+func (b *Bridge) clearSessionCwdLocked(key sessionKey) (changed bool, snap []sessionOverrideRecord) {
+	saved := b.sessionOverrides[key]
+	if saved.Cwd == "" {
 		return false, nil
 	}
-	delete(b.sessionCwds, key)
-	return true, b.snapshotSessionCwdsLocked()
+	if saved.Title == "" {
+		delete(b.sessionOverrides, key)
+	} else {
+		saved.Cwd = ""
+		b.sessionOverrides[key] = saved
+	}
+	return true, b.snapshotSessionOverridesLocked()
 }
 
 func (b *Bridge) runWakeupRunner() {
 	for {
 		b.mu.Lock()
 		var (
-			hasNext   bool
-			earliest  int64
-			dueAlarm  *SessionWakeup
-			dueKey    sessionKey
-			dueIdx    int
+			hasNext  bool
+			earliest int64
+			dueAlarm *SessionWakeup
+			dueKey   sessionKey
+			dueIdx   int
 		)
 		nowMs := time.Now().UnixMilli()
 		for key, list := range b.wakeups {
@@ -365,7 +390,7 @@ func (b *Bridge) fireSessionWakeup(alarm SessionWakeup) {
 			return
 		}
 		b.mu.Lock()
-		cwd := b.sessionCwds[key]
+		cwd := b.sessionOverrides[key].Cwd
 		if sess, ok := b.sessions[key]; ok && sess.cwd != "" {
 			cwd = sess.cwd
 		}
@@ -496,7 +521,13 @@ func (b *Bridge) overlaySessionList(agentID string, raw jsontext.Value) jsontext
 				changed = true
 			}
 		}
-		if cwd := b.sessionCwds[key]; cwd != "" {
+		if title := b.sessionOverrides[key].Title; title != "" {
+			if encoded, err := json.Marshal(title); err == nil {
+				sessions[i]["title"] = encoded
+				changed = true
+			}
+		}
+		if cwd := b.sessionOverrides[key].Cwd; cwd != "" {
 			if encoded, err := json.Marshal(cwd); err == nil {
 				sessions[i]["cwd"] = encoded
 				changed = true
@@ -567,11 +598,7 @@ func extractMcpToolCall(item *sessionItem) (string, jsontext.Value) {
 	return fromTitle, item.RawInput
 }
 
-func extractScheduledWakeupEffect(item *sessionItem) *SessionWakeup {
-	name, args := extractMcpToolCall(item)
-	if name != "schedule_wakeup" {
-		return nil
-	}
+func extractScheduledWakeupEffect(item *sessionItem, args jsontext.Value) *SessionWakeup {
 	outText := strings.TrimSpace(extractToolOutputText(item.RawOutput, item.Content))
 	if outText == "" {
 		return nil

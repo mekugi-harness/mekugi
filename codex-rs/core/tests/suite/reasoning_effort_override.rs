@@ -189,7 +189,40 @@ pub(super) async fn prediction_fork_requests() -> anyhow::Result<Vec<ResponsesRe
         }
         responses::strip_response_item_ids_from_json(responses::strip_metadata_from_json(body))
     };
-    assert_eq!(comparable(2), comparable(3));
+    // The ephemeral fork inherits the root declaration, then replaces its
+    // deferred list without the persistent thread's title tool.
+    let mut prediction = comparable(2);
+    let input = prediction["input"]
+        .as_array_mut()
+        .expect("prediction input");
+    let exec = input
+        .iter()
+        .find_map(|item| responses::namespace_child_tool(item, "functions", "exec"))
+        .expect("inherited exec");
+    let deferred = exec["description"]
+        .as_str()
+        .expect("exec description")
+        .split_once("### Deferred tools\n")
+        .expect("root deferred tools")
+        .1;
+    let (title, shared): (Vec<_>, Vec<_>) = deferred
+        .lines()
+        .partition(|line| line.starts_with("- `tools.title`"));
+    assert_eq!(title.len(), 1);
+    let expected = shared.join("\n");
+    let pos = input
+        .iter()
+        .rposition(|item| item["role"] == "developer")
+        .expect("fork tool update");
+    let update = input.remove(pos);
+    let replacement = update["content"][0]["text"]
+        .as_str()
+        .expect("catalog update")
+        .split_once("### Deferred tools\n")
+        .expect("replacement deferred tools")
+        .1;
+    assert_eq!(replacement, expected);
+    assert_eq!(prediction, comparable(3));
     Ok(requests)
 }
 
@@ -324,8 +357,6 @@ enum WorkerHistory {
 #[test_case(SessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())), ThreadSource::GuardianReview, WorkerHistory::Persisted, WorkerOverrides::Disabled; "legacy guardian")]
 #[test_case(SessionSource::Internal(InternalSessionSource::MemoryConsolidation), ThreadSource::MemoryConsolidation, WorkerHistory::Persisted, WorkerOverrides::Disabled; "memory consolidation")]
 #[test_case(SessionSource::SubAgent(SubAgentSource::MemoryConsolidation), ThreadSource::MemoryConsolidation, WorkerHistory::Persisted, WorkerOverrides::Disabled; "legacy memory consolidation")]
-#[test_case(SessionSource::Cli, ThreadSource::Feature("thread_title".to_string()), WorkerHistory::Ephemeral, WorkerOverrides::Disabled; "ephemeral thread title")]
-#[test_case(SessionSource::Cli, ThreadSource::Feature("thread_title".to_string()), WorkerHistory::Persisted, WorkerOverrides::Enabled; "persisted thread title")]
 #[test_case(SessionSource::Cli, ThreadSource::Feature("system".to_string()), WorkerHistory::Ephemeral, WorkerOverrides::Enabled; "other ephemeral thread")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worker_reasoning_overrides_follow_effective_client_policy(

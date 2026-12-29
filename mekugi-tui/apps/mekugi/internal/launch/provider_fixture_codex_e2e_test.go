@@ -213,9 +213,6 @@ func fixtureTextResponse(id, answer string) *http.Response {
 func routerFaultCodexEnvironment(t *testing.T) []string {
 	t.Helper()
 	configRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(configRoot, "config.toml"), []byte("[features]\nauto_title = false\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	environment := make([]string, 0, len(os.Environ())+4)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
