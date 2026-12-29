@@ -208,8 +208,7 @@ pub struct ThreadExtra {
     #[serde(default)]
     pub background_terminal_count: Option<u32>,
     /// Explicit thread capability flags when restricted by an external backend.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
+    #[serde(default)]
     pub capabilities: Option<ThreadCapabilities>,
 }
 

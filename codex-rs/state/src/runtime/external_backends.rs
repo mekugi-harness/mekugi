@@ -15,6 +15,7 @@ pub struct ThreadExternalBackend {
     pub remote_session_id: Option<String>,
     pub remote_response_id: Option<String>,
     pub remote_choice_id: Option<String>,
+    pub continuation_token: Option<String>,
     pub account_id: Option<String>,
     pub pending_preload_json: Option<String>,
     pub backend_metadata_json: Option<String>,
@@ -29,7 +30,7 @@ impl StateRuntime {
     ) -> anyhow::Result<Option<ThreadExternalBackend>> {
         let row = sqlx::query(
             "SELECT thread_id, backend_kind, remote_session_id, remote_response_id,
-                    remote_choice_id, account_id, pending_preload_json,
+                    remote_choice_id, continuation_token, account_id, pending_preload_json,
                     backend_metadata_json, updated_at
              FROM thread_external_backends
              WHERE thread_id = ?",
@@ -46,6 +47,7 @@ impl StateRuntime {
                 remote_session_id: row.try_get("remote_session_id")?,
                 remote_response_id: row.try_get("remote_response_id")?,
                 remote_choice_id: row.try_get("remote_choice_id")?,
+                continuation_token: row.try_get("continuation_token")?,
                 account_id: row.try_get("account_id")?,
                 pending_preload_json: row.try_get("pending_preload_json")?,
                 backend_metadata_json: row.try_get("backend_metadata_json")?,
@@ -63,15 +65,16 @@ impl StateRuntime {
         sqlx::query(
             "INSERT INTO thread_external_backends (
                 thread_id, backend_kind, remote_session_id, remote_response_id,
-                remote_choice_id, account_id, pending_preload_json,
+                remote_choice_id, continuation_token, account_id, pending_preload_json,
                 backend_metadata_json, updated_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(thread_id) DO UPDATE SET
                 backend_kind = excluded.backend_kind,
                 remote_session_id = excluded.remote_session_id,
                 remote_response_id = excluded.remote_response_id,
                 remote_choice_id = excluded.remote_choice_id,
+                continuation_token = excluded.continuation_token,
                 account_id = excluded.account_id,
                 pending_preload_json = excluded.pending_preload_json,
                 backend_metadata_json = excluded.backend_metadata_json,
@@ -82,6 +85,7 @@ impl StateRuntime {
         .bind(&record.remote_session_id)
         .bind(&record.remote_response_id)
         .bind(&record.remote_choice_id)
+        .bind(&record.continuation_token)
         .bind(&record.account_id)
         .bind(&record.pending_preload_json)
         .bind(&record.backend_metadata_json)
@@ -91,13 +95,14 @@ impl StateRuntime {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, continuation_token))]
     pub async fn update_thread_external_remote_cursor(
         &self,
         thread_id: ThreadId,
         remote_session_id: Option<&str>,
         remote_response_id: Option<&str>,
         remote_choice_id: Option<&str>,
+        continuation_token: Option<&str>,
         account_id: Option<&str>,
     ) -> anyhow::Result<bool> {
         let now = Utc::now().timestamp();
@@ -106,6 +111,7 @@ impl StateRuntime {
              SET remote_session_id = ?,
                  remote_response_id = ?,
                  remote_choice_id = ?,
+                 continuation_token = ?,
                  account_id = COALESCE(?, account_id),
                  pending_preload_json = NULL,
                  updated_at = ?
@@ -114,6 +120,7 @@ impl StateRuntime {
         .bind(remote_session_id)
         .bind(remote_response_id)
         .bind(remote_choice_id)
+        .bind(continuation_token)
         .bind(account_id)
         .bind(now)
         .bind(thread_id.to_string())
@@ -145,6 +152,7 @@ impl StateRuntime {
              SET remote_session_id = NULL,
                  remote_response_id = NULL,
                  remote_choice_id = NULL,
+                 continuation_token = NULL,
                  pending_preload_json = ?,
                  updated_at = ?
              WHERE thread_id = ?",

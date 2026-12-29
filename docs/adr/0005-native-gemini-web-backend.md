@@ -25,7 +25,8 @@ We introduce a native **external thread backend** architecture inside `mekugi-ap
 - External backend binding metadata is stored in a dedicated `codex-state` table (`thread_external_backends`, migration `0068_thread_external_backends.sql`) keyed by `thread_id REFERENCES threads(id) ON DELETE CASCADE`:
   - `backend_kind` (e.g. `"gemini-web"`)
   - `remote_session_id` (Gemini Web `cid`, nullable until first remote turn binds)
-  - `remote_response_id` / `remote_choice_id` (continuation cursor for `streamProcessSession`)
+  - `remote_response_id`, `remote_choice_id` and `continuation_token`
+    (the complete cursor for `streamProcessSession`)
   - `account_id` (Gemini account identifier)
   - `backend_metadata_json` (extensible JSON payload, e.g. last preload source / instructions digest)
   - `updated_at`
@@ -33,10 +34,20 @@ We introduce a native **external thread backend** architecture inside `mekugi-ap
 
 ### 2. Thin External Turn-Runner Subprocess (Reusing `gemini-web.ts`)
 
-- Rather than reimplementing Gemini Web's cookie rotation, JSPB/protobuf encoding, and `streamProcessSession` transport in Rust, `mekugi-app-server` manages an external turn-runner subprocess (a thin Bun/TS NDJSON stdio worker wrapping `internal/acpbridge/gemini/gemini-web.ts` + `gemini-cookies.ts` + Devbox receipt emission).
-- Protocol over stdio NDJSON:
-  - Requests (`app-server` -> runner): `turn/start`, `turn/interrupt`, `session/delete`, `session/reset`, `models/list`, `shutdown`.
-  - Events (runner -> `app-server`): `session/bound` (`remote_session_id`, `remote_response_id`, `remote_choice_id`, `account_id`), `item/delta` (agent text / reasoning), `item/completed` (native Codex `ThreadItem` JSON, including Devbox `codex-code-mode::receipts` items), `turn/completed`, `turn/failed`.
+- A Bun worker wraps `gemini-web.ts` for account and provider transport.
+  Its NDJSON turn events carry text deltas, the remote cursor and the
+  terminal result. It neither parses commands nor constructs thread items.
+- The app-server admits one turn per thread before preparing its inputs.
+  Each turn owns a local Unix socket. A random ticket in the Devbox
+  `@exec` pragma routes receipts to that socket. App-server and Devbox
+  must share the same user state directory. An exec without a ticket
+  cannot be attributed to a turn. There is no machine-wide execution log.
+- Devbox uses the shared Rust parser and Code Mode recorder. On cell
+  completion it sends native `TurnItem` values, not scripts or rendered
+  JSON. The app-server acknowledges after persistence and publication.
+  The standard Core event mapper produces live notifications, including
+  reasoning summary deltas. The history builder replays the same completed
+  items on resume and when paging, including in older Gemini threads.
 - `mekugi-app-server` owns:
   - Persisting user messages, assistant messages, reasoning, and native tool `ThreadItem`s to the thread's `rollout-*.jsonl`.
   - Broadcasting standard `ServerNotification`s (`thread/started`, `thread/status/changed`, `turn/started`, `item/started`, `item/agentMessage/delta`, `item/completed`, `turn/completed`, `thread/changes/updated`).
@@ -60,7 +71,8 @@ Gemini Web holds opaque server-side conversation state that cannot be truncated 
 - **Side threads / Attached threads** (`thread/fork` with `attach_to_source: true`)
 
 Enforcement happens at two layers:
-1. **Protocol**: `codex-app-server-protocol` exposes `ThreadCapabilities` (optional field on `Thread` / `ExternalBackendCapabilities`) indicating `rollback: false`, `fork: false`, `side_threads: false`, `context_reset: true` so WebUI and TUI can hide or disable unsupported actions cleanly.
+1. **Protocol**: `Thread.extra.capabilities` is a nullable response field.
+   Gemini disables `rollback`, `fork` and `sideThreads`, not `contextReset`.
 2. **Server**: `ThreadRequestProcessor` rejects `thread/revert`, `thread/revert/preview`, and `thread/fork` (including `attach_to_source: true`) on `gemini-web` threads with a clear `invalid_request` error before mutating state.
 
 ### 5. First-Turn & Rollover Context Injection
@@ -74,7 +86,7 @@ Enforcement happens at two layers:
 
 ### 6. Explicit `$skill`, File, and Media Attachments on `turn/start`
 
-- `prepare_external_turn_input` resolves all `UserInput` variants without dropping structured inputs while keeping the persisted `rollout-*.jsonl` `UserMessageEvent` intact:
+- `prepare_external_turn_input` resolves all `UserInput` variants without dropping structured inputs while keeping the persisted `rollout-*.jsonl` `TurnItem::UserMessage` intact:
   - **`UserInput::Skill`**: Resolves the selected skill's `SKILL.md` (matching Codex's selection behavior), deduplicates by canonical path, and appends `<skill><name>...</name><path>...</path>...</skill>` to the prompt sent to `native-runner.ts`.
   - **`UserInput::Mention` & `UserInput::LocalFile`**: Text files (up to 512 KiB) are inlined as `<file path="...">...</file>` matching Codex's treatment; binary/media files (images, PDFs, audio, video) are base64-encoded as `ExternalTurnAttachment` entries.
   - **`UserInput::LocalImage`, `UserInput::Image`, & `UserInput::File`**: Decoded or read into `ExternalTurnAttachment` entries (or inlined for text data URLs) and forwarded in the `turn/start` NDJSON payload.
@@ -93,7 +105,6 @@ Enforcement happens at two layers:
   - `codex-app-server` capability gating (`thread/revert`, `thread/revert/preview`, `thread/fork`), `ExternalBackendManager` NDJSON runner client, `thread/start` / `turn/start` / `turn/interrupt` / `thread/compact/start` / `thread/delete` integration for `gemini-web` threads.
   - Thin Bun/TS runner `internal/acpbridge/gemini/native-runner.ts` wrapping `GeminiWebClient` over NDJSON stdio with full unit tests.
 - **Phase 2 (follow-up after experimentation)**:
-  - Wire WebUI thread creation and model picker to create native `model_provider: "gemini-web"` threads directly on `app-server`.
   - Retire `acp:gemini:*` routing from `internal/acpbridge` and `acp-projection.ts` once verified.
 
 ## Consequences

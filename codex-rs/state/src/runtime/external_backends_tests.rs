@@ -22,6 +22,7 @@ async fn external_backend_roundtrip_cursor_reset_and_cascade_delete() -> anyhow:
         remote_session_id: None,
         remote_response_id: None,
         remote_choice_id: None,
+        continuation_token: None,
         account_id: Some("acct-1".to_string()),
         pending_preload_json: Some(r#"{"instructions":"be concise"}"#.to_string()),
         backend_metadata_json: None,
@@ -37,6 +38,7 @@ async fn external_backend_roundtrip_cursor_reset_and_cascade_delete() -> anyhow:
             Some("c_remote_1"),
             Some("r_resp_1"),
             Some("rc_choice_1"),
+            Some("cursor"),
             Some("acct-1"),
         )
         .await?;
@@ -45,6 +47,7 @@ async fn external_backend_roundtrip_cursor_reset_and_cascade_delete() -> anyhow:
     assert_eq!(bound.remote_session_id.as_deref(), Some("c_remote_1"));
     assert_eq!(bound.remote_response_id.as_deref(), Some("r_resp_1"));
     assert_eq!(bound.remote_choice_id.as_deref(), Some("rc_choice_1"));
+    assert_eq!(bound.continuation_token.as_deref(), Some("cursor"));
     assert_eq!(bound.pending_preload_json, None);
 
     // Context reset returns old remote_session_id, clears cursor, and stages rollover preload.
@@ -56,6 +59,7 @@ async fn external_backend_roundtrip_cursor_reset_and_cascade_delete() -> anyhow:
     assert_eq!(after_reset.remote_session_id, None);
     assert_eq!(after_reset.remote_response_id, None);
     assert_eq!(after_reset.remote_choice_id, None);
+    assert_eq!(after_reset.continuation_token, None);
     assert_eq!(after_reset.pending_preload_json.as_deref(), Some(rollover));
 
     // Deleting the parent thread cascades to thread_external_backends.

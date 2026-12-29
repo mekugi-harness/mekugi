@@ -1,6 +1,7 @@
 import { setSystemTime } from "bun:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GeminiAcpAdapter, selectBestGeminiAccount } from "./acp-adapter";
@@ -284,26 +285,11 @@ class TaskChannel {
 
 const tempRoot = await mkdtemp(join(await realpath(tmpdir()), "mekugi-gemini-acp-test-"));
 const cookieFile = join(tempRoot, "cookies.json");
-const journal = join(tempRoot, "devbox-exec-history.jsonl");
 const startedMs = Date.parse("2026-01-01T00:00:00.000Z");
-const commands = ["git status", "rg -n TODO src"];
-const records = commands.map((cmd, i) => ({
-  startedMs,
-  finishedMs: startedMs + (i + 1) * 10,
-  code: [
-    'const sbx = Object.freeze({ list: () => tools.sbx_call({ op: "list" }) });',
-    `text(await tools.exec_command({cmd: "${cmd}"}))`,
-  ].join("\n"),
-  output: i === 0 ? "Wall time: 0.0100 seconds\nScript running with cell ID local-1" : "output " + i,
-  items: [{ type: "commandExecution", id: "cm-cmd-" + i, command: cmd, status: "completed" }],
-}));
 let liveWait = false;
 let wakeupTime = 0;
 let waitMetadataPending = true;
 let onToolUpdate: ((tool: string, status: string) => void) | undefined;
-let lateReceipt = false;
-let useCompletionTimes = false;
-let cancelOnReceipt: (() => void) | undefined;
 const emitted: Record<string, unknown>[] = [];
 const renames: { slot: number; payload: unknown }[] = [];
 let hasDevboxMcp = false;
@@ -393,9 +379,6 @@ const server = Bun.serve({
         if (body.includes("c_ps00000000000001") || body.includes("c_other")) {
           const cid = body.includes("c_ps00000000000001") ? "c_ps00000000000001" : "c_other";
           const reply = Array(5).fill(null);
-          // The terminal live frame outran the write. Gemini identifies
-          // the first call as list_boxes only in its saved turn.
-          if (lateReceipt) await writeFile(journal, JSON.stringify(records[1]));
           // The current request can be visible before its first step.
           if (liveWait && waitMetadataPending) {
             waitMetadataPending = false;
@@ -411,14 +394,14 @@ const server = Bun.serve({
             reply[4] = [step];
             return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [[channel.text(-1)]], reply]]]));
           }
-          reply[4] = records.map((record, index) => {
+          reply[4] = [0, 1].map((index) => {
             const step = Array(18).fill(null);
             const entry = Array(10).fill(null);
             entry[4] = "Mekugi Devbox";
-            entry[7] = [["custom_mcp__devbox-1", liveWait && !index ? "wait" : lateReceipt && !index ? "list_boxes" : "exec"]];
+            entry[7] = [["custom_mcp__devbox-1", liveWait && !index ? "wait" : "exec"]];
             entry[9] = cid + "-step-" + index;
             step[12] = [[entry]];
-            step[17] = (useCompletionTimes ? record.finishedMs : record.startedMs) * 1000;
+            step[17] = startedMs * 1000;
             return step;
           });
           return new Response(batchRpcBody("hNvQHb", [[[[cid, "r_ps00000000000001"], null, [["Check"]], reply]]]));
@@ -439,9 +422,9 @@ const server = Bun.serve({
 
 try {
   const origin = `http://127.0.0.1:${server.port}`;
-  const makeJournalAdapter = () => new GeminiAcpAdapter({
+  const makeChannelAdapter = () => new GeminiAcpAdapter({
     instructionHome: tempRoot,
-    devboxJournalPath: journal,
+    devboxStateDir: tempRoot,
     cookieFile,
     endpoints: {
       geminiOrigin: origin,
@@ -456,13 +439,10 @@ try {
       if (msg.method === "session/request_permission") permission.resolve();
       const update = msg.params?.update as { rawInput?: { ToolName: string }; status: string };
       if (update?.rawInput) onToolUpdate?.(update.rawInput.ToolName, update.status);
-      if (msg.method === "session/update" && (msg.params?.update as { rawOutput?: unknown })?.rawOutput) {
-        cancelOnReceipt?.();
-      }
     },
   });
 
-  const adapter = makeJournalAdapter();
+  const adapter = makeChannelAdapter();
   // 2. initialize
   await adapter.handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize" });
   const initResp = emitted.pop() as { result: { agentInfo: { name: string } } };
@@ -507,18 +487,6 @@ try {
     ...pbV(3, status),
   ])));
   setSystemTime(startedMs + 200);
-  // Use the actual prompt's marker, just as a Devbox client would. An
-  // unmarked record and another chat both have equally close timestamps.
-  const prompt = Promise.withResolvers<string>();
-  channel.onPrompt = prompt.resolve;
-  channel.beforeReply = prompt.promise.then(async (text) => {
-    const marker = text.split("\n").find((line) => line.startsWith("// mekugi-chat:"));
-    assert.ok(marker);
-    const unmarked = { ...records[0], code: "legacy()" };
-    const other = { ...records[0], code: "// mekugi-chat:other\nother()" };
-    for (const record of records) record.code = record.code.replace("\n", "\n" + marker + "\n");
-    await writeFile(journal, [unmarked, other, ...records].map((v) => JSON.stringify(v)).join("\n"));
-  });
   const resultText = "Done.\n\n[Figure: Status](mekugi:figure/fig_1234567890abcdef)";
   const videoMarker = "http://googleusercontent.com/generated_video_content/123";
   const videoRef = "![Generated video](gemini-video/123.mp4)";
@@ -559,8 +527,6 @@ try {
         status?: string;
         rawInput?: { ServerName?: string; ToolName?: string; Arguments?: { code?: string } };
         rawOutput?: { text?: string };
-        mekugiItems?: unknown[];
-        devboxCell?: { cellId: string; startedMs: number };
       };
     };
   }[];
@@ -594,99 +560,11 @@ try {
   assert.equal(msgChunks, resultText + "\n\n" + videoRef);
 
   setSystemTime();
-  const projected = (events: typeof updates) => {
-    const byId = new Map<string, { code?: unknown; output?: unknown; items?: unknown; completed: boolean }>();
-    for (const { params } of events) {
-      const update = params.update;
-      if (update.sessionUpdate !== "tool_call_update" || !update.toolCallId) continue;
-      const cur = byId.get(update.toolCallId) ?? { completed: false };
-      if (update.status === "completed") cur.completed = true;
-      if (update.rawInput?.Arguments?.code !== undefined) cur.code = update.rawInput.Arguments.code;
-      if (update.rawOutput?.text !== undefined) cur.output = update.rawOutput.text;
-      if (update.mekugiItems !== undefined) cur.items = update.mekugiItems;
-      byId.set(update.toolCallId, cur);
-    }
-    return [...byId.values()]
-      .filter((c) => c.completed)
-      .map((c) => [c.code, c.output, c.items]);
-  };
-  const expected = records.map((record) => [record.code, record.output, record.items]);
-  assert.deepEqual(projected(updates), expected);
-  const cells = (events: typeof updates) => events.flatMap(({ params }) => params.update.devboxCell ?? []);
-  assert.deepEqual(cells(updates), [{ cellId: "local-1", startedMs }]);
-  // Rotate before even the first reload: only live capture can save these.
-  await writeFile(journal, "");
-  const receiptDir = join(tempRoot, "devbox-receipts");
-  const [file] = await readdir(receiptDir);
-  assert.equal((await stat(join(receiptDir, file!))).mode & 0o777, 0o600);
-  for (const sessionId of ["c_other", sid, "c_other"]) {
-    emitted.length = 0;
-    await adapter.handleMessage({
-      jsonrpc: "2.0", id: 61, method: "session/load", params: { sessionId },
-    });
-    assert.equal(emitted.pop()?.error, undefined, sessionId);
-    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
-    assert.deepEqual(projected(replay), sessionId === sid ? expected : [[undefined, undefined, undefined], [undefined, undefined, undefined]]);
-    assert.deepEqual(cells(replay), sessionId === sid ? cells(updates) : []);
-  }
-
-  // No warm session or shared journal survives the connector restart.
-  const cold = makeJournalAdapter();
+  const cold = makeChannelAdapter();
   await cold.handleMessage({ jsonrpc: "2.0", id: 62, method: "authenticate" });
-  for (const sessionId of [sid, "c_ps00000000000001", "c_other"]) {
-    emitted.length = 0;
-    await cold.handleMessage({ jsonrpc: "2.0", id: 63, method: "session/load", params: { sessionId } });
-    assert.equal(emitted.pop()?.error, undefined);
-    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
-    const other = sessionId === "c_other";
-    assert.deepEqual(projected(replay), other ? [[undefined, undefined, undefined], [undefined, undefined, undefined]] : expected);
-    assert.deepEqual(cells(replay), other ? [] : cells(updates));
-  }
 
-  // When Gemini timestamps steps at completion, the second start
-  // can be closer to the first completion than the first start is.
-  useCompletionTimes = true;
-  const later = startedMs + 60_000;
-  Object.assign(records[0]!, { startedMs: later, finishedMs: later + 10_000 });
-  Object.assign(records[1]!, { startedMs: later + 10_001, finishedMs: later + 13_000 });
-  await writeFile(journal, records.map((r) => JSON.stringify(r)).join("\n"));
-  for (const id of [66, 67]) {
-    emitted.length = 0;
-    await cold.handleMessage({ jsonrpc: "2.0", id, method: "session/load", params: { sessionId: sid } });
-    const replay = emitted.filter((m) => m.method === "session/update") as typeof updates;
-    assert.deepEqual(projected(replay), expected);
-    await writeFile(journal, "");
-  }
-  useCompletionTimes = false;
-  lateReceipt = true;
-  for (const buffered of [false, true]) {
-    records[1]!.startedMs = Date.now();
-    records[1]!.finishedMs = records[1]!.startedMs + 2;
-    if (buffered) await writeFile(journal, JSON.stringify(records[1]));
-    channel.replies.push([toolStatus(1), toolStatus(4), toolStatus(1), toolStatus(4), psFrameTextDone]);
-    emitted.length = 0;
-    await cold.handleMessage({
-      jsonrpc: "2.0", id: 64, method: "session/prompt",
-      params: { sessionId: sid, prompt: [{ type: "text", text: "List and check" }] },
-    });
-    assert.deepEqual(emitted.at(-1)?.result, { stopReason: "end_turn" });
-    const settled = new Map<string, { toolName?: unknown; code?: unknown; items?: unknown }>();
-    for (const { params } of emitted.filter((m) => m.method === "session/update") as typeof updates) {
-      const u = params.update;
-      if (u.sessionUpdate !== "tool_call_update" || !u.toolCallId) continue;
-      const cur = settled.get(u.toolCallId) ?? {};
-      if (u.rawInput) {
-        cur.toolName = u.rawInput.ToolName;
-        cur.code = u.rawInput.Arguments?.code;
-      }
-      if (u.mekugiItems !== undefined) cur.items = u.mekugiItems;
-      settled.set(u.toolCallId, cur);
-    }
-    assert.deepEqual([...settled.values()].map((u) => [u.toolName, u.code, u.items]), [
-      ["list_boxes", undefined, undefined], ["exec", records[1]!.code, records[1]!.items],
-    ]);
-  }
-  lateReceipt = false;
+  await cold.handleMessage({ id: 63, method: "session/load", params: { sessionId: sid } });
+  assert.equal(emitted.pop()?.error, undefined);
 
   // Gemini saves only the method. The authenticated Devbox receipt, not
   // the time quoted by the assistant, drives both live and replay updates.
@@ -763,12 +641,11 @@ try {
     jsonrpc: "2.0", id: 65, method: "session/close", params: { sessionId: sid },
   });
   assert.deepEqual(emitted.at(-1)?.result, {});
-  assert.deepEqual(await readdir(receiptDir), []);
   assert.deepEqual(await readdir(join(tempRoot, "devbox-wakeups")), []);
   assert.deepEqual(await readdir(join(tempRoot, "devbox-messages")), []);
   // A second adapter already has the pre-turn file. Keep WebChannel
   // open, with no assistant text, while checking both IDs and tool names.
-  const peer = makeJournalAdapter();
+  const peer = makeChannelAdapter();
   await peer.handleMessage({ id: 90, method: "authenticate" });
   const listing = async (client: GeminiAcpAdapter) => {
     await client.handleMessage({ id: 91, method: "session/list" });
@@ -806,78 +683,16 @@ try {
     liveWait = false;
     onToolUpdate = undefined;
   }
+  const legacy = join(tempRoot, "devbox-receipts");
+  await mkdir(legacy, { recursive: true });
+  const key = createHash("sha256").update(liveDraft.sessionId).digest("hex");
+  await writeFile(join(legacy, key + ".jsonl"), "private output");
   await cold.handleMessage({ id: 94, method: "session/close", params: liveDraft });
+  assert.deepEqual(await readdir(legacy), []);
   assert.deepEqual(await listing(peer), [["c_ps00000000000001", undefined]]);
   peer.close();
 
-  // Completion-only frame, with a 40s execution and a late journal flush.
-  await cold.handleMessage({ id: 95, method: "session/new" });
-  const long = emitted.pop()!.result as { sessionId: string };
-  const sent = Promise.withResolvers<string>();
-  channel.onPrompt = sent.resolve;
-  channel.beforeReply = undefined;
-  channel.replies.push([toolStatus(4), psFrameTextDone]);
-  const unhydrated = Promise.withResolvers<void>();
-  onToolUpdate = (tool, status) => {
-    if (tool === "tool" && status === "completed") unhydrated.resolve();
-  };
-  const longPrompt = cold.handleMessage({
-    id: 96, method: "session/prompt",
-    params: { ...long, prompt: [{ type: "text", text: "Watch" }] },
-  });
-  const label = (await sent.promise).split("\n").find(line => line.startsWith("// mekugi-chat:"));
-  const timeout = setTimeout(() => unhydrated.reject(new Error("no terminal tool update")), 2000);
-  await unhydrated.promise.finally(() => clearTimeout(timeout));
-  onToolUpdate = undefined;
-  const code = label + "\nawait tools.wait_command({ session_ids: [10] })";
-  await writeFile(journal, JSON.stringify({
-    startedMs: Date.now() - 40_000, finishedMs: Date.now(), code, output: "done",
-  }));
-  await longPrompt;
-  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [code, "done", undefined]);
-  // A token-only ending carries the previous RID in the continuation,
-  // but the previous turn's saved wait must not replace a fresh exec.
-  liveWait = true;
-  emitted.length = 0;
-  const nextCode = label + "\ntext('new turn')";
-  await writeFile(journal, JSON.stringify({ startedMs: Date.now(), code: nextCode, output: "new turn" }));
-  channel.replies.push([toolStatus(4), wrapPsFrame(1, pbS(26, "AwAAAAAAAAAQTOKEN2"))]);
-  await cold.handleMessage({
-    id: 98, method: "session/prompt",
-    params: { ...long, prompt: [{ type: "text", text: "Next" }] },
-  });
-  liveWait = false;
-  assert.deepEqual(projected(emitted.filter(m => m.method === "session/update") as typeof updates).at(-1), [nextCode, "new turn", undefined]);
-  await cold.handleMessage({ id: 97, method: "session/close", params: long });
-
-  // A cancelled first prompt can leave a local receipt but no remote CID.
-  await cold.handleMessage({ jsonrpc: "2.0", id: 68, method: "session/new" });
-  const draft = emitted.pop()!.result as { sessionId: string };
-  const firstPrompt = Promise.withResolvers<string>();
-  channel.onPrompt = firstPrompt.resolve;
-  channel.beforeReply = firstPrompt.promise.then(async (text) => {
-    const marker = text.split("\n").find((line) => line.startsWith("// mekugi-chat:"));
-    await writeFile(journal, JSON.stringify({
-      startedMs: Date.now(), code: marker + "\ntext(1)", output: "private",
-    }));
-  });
-  cancelOnReceipt = () => {
-    void cold.handleMessage({ jsonrpc: "2.0", method: "session/cancel", params: draft });
-  };
-  channel.replies.push([toolStatus(1), toolStatus(4), psFrameTextDone]);
-  await cold.handleMessage({
-    jsonrpc: "2.0", id: 69, method: "session/prompt",
-    params: { ...draft, prompt: [{ type: "text", text: "Start" }] },
-  });
-  cancelOnReceipt = undefined;
-  assert.deepEqual(emitted.at(-1)?.result, { stopReason: "cancelled" });
-  assert.equal((await readdir(receiptDir)).length, 1);
   cold.close();
-  const afterCancel = makeJournalAdapter();
-  await afterCancel.handleMessage({ jsonrpc: "2.0", id: 70, method: "session/close", params: draft });
-  assert.deepEqual(emitted.at(-1)?.result, {});
-  assert.deepEqual(await readdir(receiptDir), []);
-  afterCancel.close();
 
   // 7. authenticate statusOnly & clear
   await adapter.handleMessage({
@@ -1306,7 +1121,7 @@ try {
   const makeAdapter = () => new GeminiAcpAdapter({
     draftSessionsFile: join(tempRoot, "ps-drafts.json"),
     instructionHome: tempRoot,
-    devboxJournalPath: journal,
+    devboxStateDir: tempRoot,
     cookieFile: "",
     endpoints: {
       geminiOrigin: psOrigin,
@@ -1369,7 +1184,6 @@ try {
       assert.equal(ps.text(turn).includes("[Use Mekugi Devbox for shell, files, and figures]"), turn === 0);
       assert.equal(ps.text(turn).includes(`[Workspace: ${workspace}]`), turn === 0);
       assert.equal(ps.text(turn).includes("<mekugi-session-context>"), turn === 0);
-      assert.equal(/^\/\/ mekugi-chat:[0-9a-f]{24}$/m.test(ps.text(turn)), turn === 0);
       assert.equal(ps.text(turn).includes("Never dump base64 or binary blobs via text()"), turn === 0);
       assert.equal(visibleGeminiPrompt(ps.text(turn)), text);
 

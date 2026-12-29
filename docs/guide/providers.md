@@ -32,21 +32,27 @@ to cancel the retry. Mekugi won't resubmit after a tool may have run or
 output has appeared. The sidebar shows the percentage **remaining**, not
 the percentage used on Gemini's usage page.
 
-In the new Gemini composer, turn off **Mekugi context** (`</>` icon)
+In the Gemini ACP composer, turn off **Mekugi context** (`</>` icon)
 before sending for a plain conversation. This skips the workspace path,
-instruction files, Devbox request and chat label for the whole thread,
+instruction files, Devbox request and turn ticket for the whole thread,
 including when reopened. It does not change Google's Task mode.
 
-With context on (the default), each prompt asks Gemini to use Mekugi
-Devbox and include a chat label in scripts. Only the first prompt adds
-the workspace path and sends the full contents of these files to Google,
+Native Gemini threads do not have this opt-out. They send a turn ticket
+for Devbox execution receipts. ACP with context enabled uses tickets for
+wake-ups and messages. In both cases, the first prompt includes the
+workspace path and sends the full contents of these files to Google,
 including any private sections:
 
 - `~/.agents/memories/CORE.md` and `~/.agents/memories/INDEX.md`
 - `~/.codex/AGENTS.md`
 - `AGENTS.md` in the selected workspace
 
-The paths refer to the connector host. Mekugi skips missing files and paths
-that contain a symlink. Review the files before using Gemini Web. Google can
-store them with the message and show them in Gemini history. Mekugi shows
-only your prompt in the live and reopened transcript.
+ACP reads these files on the connector host and skips paths containing a
+symlink. Native threads read them on the app-server host and skip symlinked
+files, but follow symlinks in parent directories. Native threads also send
+configured base instructions, the enabled skill catalog and `AGENTS.md` from
+a custom Codex home, if present.
+
+Review this context before using Gemini Web. Google can store it with the
+message and show it in Gemini history. Mekugi shows only your prompt in the
+live and reopened transcript.

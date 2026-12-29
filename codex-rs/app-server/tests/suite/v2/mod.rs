@@ -48,6 +48,8 @@ mod fs;
 mod gateway_oauth;
 #[path = "gcp_setup_tests.rs"]
 mod gcp_setup;
+#[cfg(unix)]
+mod gemini_web;
 mod git_attribution;
 mod guardian_v2;
 mod hooks_list;

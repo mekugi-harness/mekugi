@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -70,16 +70,6 @@ export type SerializedGeminiAccount = {
   devboxMcp?: { id: string; name: string };
   usage?: GeminiUsageLimits | null;
   error?: string;
-};
-
-type DevboxExecJournalEntry = {
-  startedMs: number;
-  finishedMs?: number;
-  code: string;
-  output?: string;
-  errorText?: string;
-  box?: string;
-  items?: unknown[];
 };
 
 type WakeupReceipt = {
@@ -155,69 +145,16 @@ function applyWakeup(tool: GeminiConversationTool, receipt?: WakeupReceipt) {
   tool.output = JSON.stringify({ id: receipt.id, at: receipt.at });
 }
 
-function defaultDevboxJournalPath(): string {
-  if (process.env.MEKUGI_DEVBOX_HISTORY_PATH?.trim()) {
-    return process.env.MEKUGI_DEVBOX_HISTORY_PATH.trim();
-  }
+function defaultDevboxStateDir(): string {
   const stateHome = process.env.XDG_STATE_HOME?.trim() || join(homedir(), ".local", "state");
-  return join(stateHome, "mekugi", "devbox-exec-history.jsonl");
-}
-
-// Gemini reports only the tool name. Carry an opaque chat label in the
-// JavaScript that Devbox journals, without putting account IDs in scripts.
-function devboxMarker(session: Pick<SessionState, "accountId" | "sessionId">): string {
-  const key = JSON.stringify([session.accountId, session.sessionId]);
-  return "// mekugi-chat:" + createHash("sha256").update(key).digest("hex").slice(0, 24);
-}
-
-function yieldedCell(entry?: DevboxExecJournalEntry) {
-  // Only the Devbox result header identifies a cell, never command stdout.
-  const header = entry?.output?.split("\n", 2);
-  const prefix = "Script running with cell ID ";
-  if (entry && header?.[0]?.startsWith("Wall time: ") && header[1]?.startsWith(prefix)) {
-    return { cellId: header[1].slice(prefix.length).trim(), startedMs: entry.startedMs };
-  }
-}
-
-async function readDevboxExecJournal(path: string, marker: string): Promise<DevboxExecJournalEntry[]> {
-  if (!path) return [];
-  let raw = "";
-  try {
-    raw = await readFile(path, "utf8");
-  } catch {
-    return [];
-  }
-  const entries: DevboxExecJournalEntry[] = [];
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as Partial<DevboxExecJournalEntry>;
-      if (typeof parsed.startedMs === "number" && typeof parsed.code === "string" && parsed.code.trim()) {
-        const labels = parsed.code.split("\n").filter((line) => line.startsWith("// mekugi-chat:"));
-        if (labels.length !== 1 || labels[0]!.trimEnd() !== marker) continue;
-        entries.push({
-          startedMs: parsed.startedMs,
-          finishedMs: typeof parsed.finishedMs === "number" ? parsed.finishedMs : undefined,
-          code: parsed.code,
-          output: typeof parsed.output === "string" ? parsed.output : undefined,
-          errorText: typeof parsed.errorText === "string" ? parsed.errorText : undefined,
-          box: typeof parsed.box === "string" && parsed.box.trim() ? parsed.box.trim() : undefined,
-          items: Array.isArray(parsed.items) && parsed.items.length ? parsed.items : undefined,
-        });
-      }
-    } catch {
-      // Ignore malformed lines.
-    }
-  }
-  return entries;
+  return join(stateHome, "mekugi");
 }
 
 function resolveDevboxToolName(
   rawToolName: string,
   serverName: string | undefined,
   devboxName?: string,
-): { serverName: string; toolName: string; isExec: boolean } {
+): { serverName: string; toolName: string } {
   const normalized = normalizeMcpServerToolName(rawToolName);
   const lowName = normalized.toLowerCase();
   const lowServer = (serverName ?? "").trim().toLowerCase();
@@ -236,53 +173,7 @@ function resolveDevboxToolName(
   return {
     serverName: isDevboxServer ? "Mekugi Devbox" : serverName || "mekugi-mcp",
     toolName: connectorOnly ? "tool" : isExec ? "exec" : normalized,
-    isExec,
   };
-}
-
-function receiptKey(entry: DevboxExecJournalEntry): string {
-  return `${entry.startedMs}:${entry.finishedMs ?? 0}:${createHash("sha256").update(entry.code).digest("hex")}`;
-}
-
-// The shared journal rotates. Retain only this chat's receipts, not a copy of
-// Gemini's transcript. A torn final line must not swallow the next append.
-async function retainReceipts(path: string, entries: DevboxExecJournalEntry[]) {
-  if (!path || !entries.length) return;
-  try {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await appendFile(path, "\n" + entries.map((e) => JSON.stringify(e)).join("\n"), { mode: 0o600 });
-  } catch {
-    console.error("Could not retain Gemini Devbox receipts for replay.");
-  }
-}
-
-// Gemini may date a step at either end of execution. Reserve the closest
-// endpoints across all calls before assigning less certain matches.
-function matchReceipts(tools: GeminiConversationTool[], entries: DevboxExecJournalEntry[]) {
-  const matches = new Map<GeminiConversationTool, DevboxExecJournalEntry>();
-  const used = new Set<DevboxExecJournalEntry>();
-  const candidates: { tool: GeminiConversationTool; entry: DevboxExecJournalEntry; delta: number }[] = [];
-  const endpoints = entries.flatMap((entry) => {
-    const times = [{ time: entry.startedMs, entry }];
-    if (entry.finishedMs) times.push({ time: entry.finishedMs, entry });
-    return times;
-  }).sort((a, b) => a.time - b.time);
-  let first = 0;
-  for (const tool of tools.toSorted((a, b) => (a.timestampMs ?? 0) - (b.timestampMs ?? 0))) {
-    const time = tool.timestampMs;
-    if (!time) continue;
-    while (first < endpoints.length && endpoints[first]!.time < time - 15_000) first++;
-    for (let i = first; i < endpoints.length && endpoints[i]!.time <= time + 15_000; i++) {
-      const point = endpoints[i]!;
-      candidates.push({ tool, entry: point.entry, delta: Math.abs(point.time - time) });
-    }
-  }
-  for (const { tool, entry } of candidates.sort((a, b) => a.delta - b.delta)) {
-    if (matches.has(tool) || used.has(entry)) continue;
-    matches.set(tool, entry);
-    used.add(entry);
-  }
-  return matches;
 }
 
 type DraftSessionEntry = {
@@ -433,7 +324,7 @@ async function firstTurnInstructions(home: string, cwd?: string): Promise<string
 
 export type GeminiAcpAdapterOptions = {
   instructionHome: string;
-  devboxJournalPath: string;
+  devboxStateDir: string;
   cookieFile: string;
   draftSessionsFile?: string;
   devboxMcpId?: string;
@@ -538,9 +429,8 @@ function normalizeMcpServerToolName(rawName: string): string {
 
 export class GeminiAcpAdapter {
   private readonly instructionHome: string;
-  private readonly devboxJournalPath: string;
-  private readonly receiptDir: string;
-  private readonly receiptWrites = new SerialQueue();
+  private readonly devboxStateDir: string;
+  private readonly legacyReceipts?: string;
   private readonly cookieStore: MultiAccountCookieStore;
   private readonly draftMapStore: DraftSessionMapStore;
   private readonly devboxMcpId?: string;
@@ -561,13 +451,13 @@ export class GeminiAcpAdapter {
 
   constructor(options: GeminiAcpAdapterOptions) {
     this.instructionHome = options.instructionHome;
-    this.devboxJournalPath = options.devboxJournalPath;
+    this.devboxStateDir = options.devboxStateDir;
     this.cookieStore = new MultiAccountCookieStore(options.cookieFile);
     const draftPath =
       options.draftSessionsFile ??
       (options.cookieFile ? join(dirname(options.cookieFile), "draft-sessions.json") : "");
     this.draftMapStore = new DraftSessionMapStore(draftPath);
-    this.receiptDir = draftPath ? join(dirname(draftPath), "devbox-receipts") : "";
+    if (draftPath) this.legacyReceipts = join(dirname(draftPath), "devbox-receipts");
     this.devboxMcpId = options.devboxMcpId;
     this.devboxMcpName = options.devboxMcpName;
     this.endpoints = options.endpoints;
@@ -656,20 +546,13 @@ export class GeminiAcpAdapter {
   }
 
   private receiptLocation(accountId: string, id: string) {
-    const marker = devboxMarker({ accountId, sessionId: id });
-    // A draft UUID survives a cancelled first turn even when its owner
-    // mapping hasn't been saved yet. Reads still require the account marker.
-    const key = id.startsWith("gemini-draft:")
-      ? createHash("sha256").update(id).digest("hex")
-      : marker.slice("// mekugi-chat:".length);
-    const chat = marker.slice("// mekugi-chat:".length);
-    const wakeupPath = this.devboxJournalPath
-      ? join(dirname(this.devboxJournalPath), "devbox-wakeups", chat + ".jsonl")
-      : "";
-    const messagePath = this.devboxJournalPath
-      ? join(dirname(this.devboxJournalPath), "devbox-messages", chat + ".jsonl")
-      : "";
-    return { marker, chat, wakeupPath, messagePath, path: this.receiptDir ? join(this.receiptDir, key + ".jsonl") : "" };
+    const key = JSON.stringify([accountId, id]);
+    const chat = createHash("sha256").update(key).digest("hex").slice(0, 24);
+    return {
+      chat,
+      wakeupPath: join(this.devboxStateDir, "devbox-wakeups", chat + ".jsonl"),
+      messagePath: join(this.devboxStateDir, "devbox-messages", chat + ".jsonl"),
+    };
   }
 
   private publishMessages(sessionId: string, items?: UserMessage[]) {
@@ -1367,17 +1250,9 @@ export class GeminiAcpAdapter {
             abortController: null,
           };
           this.sessions.set(sessionId, state);
-          const { marker, path, wakeupPath, messagePath } = this.receiptLocation(state.accountId, sessionId);
-          const [saved, recent, messages] = await Promise.all([
-            readDevboxExecJournal(path, marker),
-            readDevboxExecJournal(this.devboxJournalPath, marker),
-            readMessages(messagePath),
-          ]);
-          const receipts = new Map(saved.map((e) => [receiptKey(e), e]));
-          const savedKeys = new Set(receipts.keys());
-          for (const entry of recent) receipts.set(receiptKey(entry), entry);
+          const { wakeupPath, messagePath } = this.receiptLocation(state.accountId, sessionId);
+          const messages = await readMessages(messagePath);
           const devboxName = loadedAcc.devboxMcp.name;
-          const tools = detail.messages.flatMap((item) => item.tools ?? []);
           // Use the saved prompt's ticket even when adjacent turns have
           // identical step timestamps. Never borrow a different turn's alarm.
           let wakeups: Map<string, WakeupReceipt[]> | undefined;
@@ -1389,32 +1264,14 @@ export class GeminiAcpAdapter {
               applyWakeup(tool, wakeups.get(item.wakeupTurn ?? "")?.shift());
             }
           }
-          const execs = tools.filter((tool) =>
-            typeof tool.args.code !== "string" &&
-            resolveDevboxToolName(tool.toolName, tool.serverName, devboxName).isExec
-          );
-          const matches = matchReceipts(execs, [...receipts.values()]);
-          const recovered = [...matches.values()].filter((e) => !savedKeys.has(receiptKey(e)));
-          if (recovered.length && this.sessions.get(sessionId) === state) {
-            await this.receiptWrites.run(() => retainReceipts(path, recovered));
-          }
           const emitToolReplay = (tool: GeminiConversationTool) => {
             const resolved = resolveDevboxToolName(tool.toolName, tool.serverName, devboxName);
             const toolName = resolved.toolName;
             const serverName = resolved.serverName;
             const title = `${serverName}: ${toolName}`;
             const args: Record<string, unknown> = { ...(tool.args ?? {}) };
-            let outputText = tool.output;
-            let status = tool.status === "failed" ? "failed" : "completed";
-            let devboxCell;
-            const matched = matches.get(tool);
-            if (matched) {
-              devboxCell = yieldedCell(matched);
-              args.code = matched.code;
-              if (matched.box) args.box = matched.box;
-              if (!outputText) outputText = matched.output || matched.errorText;
-              if (matched.errorText && !matched.output) status = "failed";
-            }
+            const outputText = tool.output;
+            const status = tool.status === "failed" ? "failed" : "completed";
             const rawInput = {
               ServerName: serverName,
               ToolName: toolName,
@@ -1433,10 +1290,8 @@ export class GeminiAcpAdapter {
               toolCallId: tool.callId,
               title,
               status,
-              devboxCell,
               rawInput,
               rawOutput: outputText ? { text: outputText } : undefined,
-              ...(matched?.items?.length ? { mekugiItems: matched.items } : {}),
             });
           };
           for (const item of detail.messages) {
@@ -1594,11 +1449,19 @@ export class GeminiAcpAdapter {
           // A cancelled draft may already have receipts but no remote CID.
           this.sessions.delete(sessionId);
           if (owner || sessionId.startsWith("gemini-draft:")) {
-            const { path, wakeupPath, messagePath } = this.receiptLocation(owner ?? "", sessionId);
-            for (const file of [path, wakeupPath, messagePath]) {
-              if (file) await this.receiptWrites.run(() => unlink(file).catch((err) => {
+            const { chat, wakeupPath, messagePath } = this.receiptLocation(owner ?? "", sessionId);
+            const files = [wakeupPath, messagePath];
+            // Delete previously saved private records, but never read or create them.
+            if (this.legacyReceipts) {
+              const key = sessionId.startsWith("gemini-draft:")
+                ? createHash("sha256").update(sessionId).digest("hex")
+                : chat;
+              files.push(join(this.legacyReceipts, key + ".jsonl"));
+            }
+            for (const file of files) {
+              await unlink(file).catch((err) => {
                 if (err.code !== "ENOENT") console.error("Could not delete Gemini Devbox receipts.");
-              }));
+              });
             }
           }
           await this.draftMapStore.removeMapping(sessionId);
@@ -1663,16 +1526,13 @@ export class GeminiAcpAdapter {
             tool: GeminiConversationTool;
             start: number;
             end?: number;
-            receipt?: DevboxExecJournalEntry;
           };
           const calls = new Map<string, LiveCall>();
           let rid = "";
-          const { marker, path, chat, wakeupPath, messagePath } = this.receiptLocation(session.accountId, sessionId);
+          const { chat, wakeupPath, messagePath } = this.receiptLocation(session.accountId, sessionId);
           const turn = crypto.randomUUID().replaceAll("-", "");
           let messageOffset = messagePath ? await stat(messagePath).then(s => s.size, () => 0) : 0;
           const claimedWakeups = new Set<string>();
-          const claimedJournalKeys = new Set<string>();
-          const promptStart = Date.now();
           let stopReason = "end_turn";
 
           const publishCall = (call: LiveCall, initial = false) => {
@@ -1688,48 +1548,11 @@ export class GeminiAcpAdapter {
               rawOutput: output ? { text: output } : output,
             });
           };
-          const publishReceipt = async (call: LiveCall, best: DevboxExecJournalEntry) => {
-            const callId = call.tool.callId;
-            const key = receiptKey(best);
-            if (!claimedJournalKeys.has(key)) {
-              claimedJournalKeys.add(key);
-              await this.receiptWrites.run(() => retainReceipts(path, [best]));
-            }
-            if (!current()) return;
-            const devboxCell = yieldedCell(best);
-            call.receipt = best;
-            const rawInput = {
-              ServerName: "Mekugi Devbox",
-              ToolName: "exec",
-              Arguments: {
-                code: best.code,
-                ...(best.box ? { box: best.box } : {}),
-              },
-            };
-            const outputText = best.output || best.errorText;
-            const status = best.errorText && !best.output ? "failed" : "completed";
-
-            this.notifyUpdate(sessionId, {
-              sessionUpdate: "tool_call_update",
-              toolCallId: callId,
-              title: "Mekugi Devbox: exec",
-              kind: "execute",
-              status,
-              devboxCell,
-              rawInput,
-              rawOutput: outputText ? { text: outputText } : undefined,
-              ...(call.tool.toolName === "exec" && best.items?.length ? { mekugiItems: best.items } : {}),
-            });
-          };
-
           // WebChannel identifies the connector, not the method. The saved
           // steps grow in call order, with different IDs. Only consume the
           // common prefix of this exact request, never a previous turn.
           const current = () => !abortController.signal.aborted &&
             session.abortController === abortController && this.sessions.get(sessionId) === session;
-          const needsReceipt = (call: LiveCall) => call.end !== undefined && !call.receipt &&
-            (call.tool.toolName === "exec" || call.tool.toolName === "tool") &&
-            typeof call.tool.args.code !== "string";
           const reconcile = async (ordered: LiveCall[], signal?: AbortSignal) => {
             if (signal && !signal.aborted && rid && session.remoteCid &&
                 ordered.some(c => c.tool.toolName === "tool")) {
@@ -1742,23 +1565,7 @@ export class GeminiAcpAdapter {
                 const method = resolveDevboxToolName(saved.toolName, saved.serverName, devboxMcp.name);
                 if (method.toolName === "tool") continue;
                 Object.assign(call.tool, method, { timestampMs: saved.timestampMs });
-                if (call.receipt && method.isExec) {
-                  if (call.receipt.items?.length) {
-                    this.notifyUpdate(sessionId, {
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: call.tool.callId,
-                      mekugiItems: call.receipt.items,
-                    });
-                  }
-                  continue;
-                }
-                if (call.receipt) {
-                  // A buffered wait/list frame can precede the actual exec.
-                  claimedJournalKeys.delete(receiptKey(call.receipt));
-                  call.receipt = undefined;
-                  call.tool.output = "";
-                }
-                if (!needsReceipt(call)) publishCall(call);
+                publishCall(call);
               }
             }
             const messages = await readMessages(messagePath, messageOffset);
@@ -1780,38 +1587,8 @@ export class GeminiAcpAdapter {
                 publishCall(call);
               }
             }
-            const pending = ordered.filter(needsReceipt);
-            if (!pending.length) return;
-            const entries = await readDevboxExecJournal(this.devboxJournalPath, marker);
-            const available = entries.filter(e =>
-              (e.finishedMs ?? e.startedMs) >= promptStart - 1500 && !claimedJournalKeys.has(receiptKey(e))
-            );
-            const matches = matchReceipts(pending.filter(c => c.tool.toolName === "exec")
-              .map(c => c.tool), available);
-            const reserved = new Set(matches.values());
-            for (const call of pending) {
-              if (!current()) return;
-              let best = matches.get(call.tool);
-              if (!best) {
-                let distance = Infinity;
-                for (const entry of available) {
-                  if (reserved.has(entry) || claimedJournalKeys.has(receiptKey(entry))) continue;
-                  for (const time of [entry.startedMs, entry.finishedMs]) {
-                    if (!time || time < call.start - 1500 || time > call.end! + 1500) continue;
-                    const delta = Math.abs(time - call.start);
-                    if (delta < distance) {
-                      best = entry;
-                      distance = delta;
-                    }
-                    break;
-                  }
-                }
-              }
-              if (best) await publishReceipt(call, best);
-            }
           };
-          // Coalesce overlapping frames. A live step and its journal
-          // write can each lag the stream. Retry both off the stream path.
+          // Coalesce live frames while Gemini resolves the connector method.
           let hydration: Promise<void> | undefined;
           let dirty = false;
           const schedule = () => {
@@ -1825,7 +1602,7 @@ export class GeminiAcpAdapter {
                 await reconcile(ordered, signal);
                 if (dirty) continue;
                 const pending = ordered.some(call =>
-                  needsReceipt(call) || (rid && !signal.aborted && call.tool.toolName === "tool")
+                  rid && !signal.aborted && call.tool.toolName === "tool"
                 );
                 if (!pending || retries === 2) break;
                 await Bun.sleep(retries++ ? 225 : 75);
@@ -1846,8 +1623,6 @@ export class GeminiAcpAdapter {
               ? ""
               : await firstTurnInstructions(this.instructionHome, session.cwd);
             const baseInstructions = [
-              "Include this exact comment line in every Mekugi Devbox exec script for this chat:",
-              marker,
               "Pass the same ticket below to tools.request_user_input_async and tools.send_message_to_user_async.",
               `If a step limit stops you mid-task, end with a final line containing only ${AUTO_CONTINUE_MARKER} to auto-continue (skip prose unless a brief update helps).`,
               "Never dump base64 or binary blobs via text() in Devbox exec scripts; reference local file paths instead.",
@@ -1965,11 +1740,8 @@ export class GeminiAcpAdapter {
                   calls.set(callId, call);
                   publishCall(call, true);
                 }
-                if (!active) {
-                  if (!rid && needsReceipt(call) && !hydration) await reconcile([...calls.values()]);
-                  if (!call.receipt) publishCall(call);
-                }
-                if ((rid && call.tool.toolName === "tool") || needsReceipt(call) ||
+                if (!active) publishCall(call);
+                if ((rid && call.tool.toolName === "tool") ||
                     (!active && call.tool.serverName === "Mekugi Devbox")) void schedule();
               } else if (ev.type === "append") {
                 segmentText += ev.text;
@@ -2033,12 +1805,11 @@ export class GeminiAcpAdapter {
                 if (call.end !== undefined) continue;
                 call.end = call.start;
                 call.tool.status = abortController.signal.aborted ? "failed" : "completed";
-                if (!sawDone || !current() || !needsReceipt(call)) publishCall(call);
+                publishCall(call);
               }
               if (sawDone && current()) {
                 await schedule();
                 for (const call of calls.values()) {
-                  if (needsReceipt(call)) publishCall(call);
                   if (call.tool.serverName === "Mekugi Devbox" &&
                       call.tool.toolName === "schedule_wakeup" && !call.tool.output) {
                     applyWakeup(call.tool);
@@ -2136,7 +1907,7 @@ export class GeminiAcpAdapter {
 if (import.meta.main) {
   const adapter = new GeminiAcpAdapter({
     instructionHome: homedir(),
-    devboxJournalPath: defaultDevboxJournalPath(),
+    devboxStateDir: defaultDevboxStateDir(),
     cookieFile: process.env.GEMINI_COOKIE_FILE?.trim() || defaultCookieFile(),
     devboxMcpId: process.env.GEMINI_DEVBOX_MCP_ID?.trim() || undefined,
     devboxMcpName: process.env.GEMINI_DEVBOX_MCP_NAME?.trim() || undefined,

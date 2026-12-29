@@ -20,7 +20,6 @@ use codex_protocol::ThreadId;
 use codex_state::StateRuntime;
 use serde::Deserialize;
 use serde::Serialize;
-use serde_json::Value;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
@@ -156,6 +155,12 @@ pub(crate) enum ExternalRunnerRequest {
             rename = "remoteChoiceId"
         )]
         remote_choice_id: Option<String>,
+        #[serde(
+            default,
+            rename = "continuationToken",
+            skip_serializing_if = "Option::is_none"
+        )]
+        continuation_token: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preload: Option<RolloverPreloadPayload>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -217,6 +222,8 @@ pub(crate) enum ExternalRunnerRequest {
 pub(crate) enum ExternalRunnerEvent {
     #[serde(rename = "session/bound")]
     SessionBound {
+        #[serde(rename = "turnId")]
+        turn_id: String,
         #[serde(rename = "threadId")]
         thread_id: String,
         #[serde(rename = "remoteSessionId")]
@@ -225,6 +232,12 @@ pub(crate) enum ExternalRunnerEvent {
         remote_response_id: Option<String>,
         #[serde(default, rename = "remoteChoiceId")]
         remote_choice_id: Option<String>,
+        #[serde(
+            default,
+            rename = "continuationToken",
+            skip_serializing_if = "Option::is_none"
+        )]
+        continuation_token: Option<String>,
         #[serde(default, rename = "accountId")]
         account_id: Option<String>,
     },
@@ -234,26 +247,8 @@ pub(crate) enum ExternalRunnerEvent {
         thread_id: String,
         #[serde(rename = "turnId")]
         turn_id: String,
-        #[serde(rename = "itemId")]
-        item_id: String,
-        kind: String,
+        kind: DeltaKind,
         delta: String,
-    },
-    #[serde(rename = "item/started")]
-    ItemStarted {
-        #[serde(rename = "threadId")]
-        thread_id: String,
-        #[serde(rename = "turnId")]
-        turn_id: String,
-        item: Value,
-    },
-    #[serde(rename = "item/completed")]
-    ItemCompleted {
-        #[serde(rename = "threadId")]
-        thread_id: String,
-        #[serde(rename = "turnId")]
-        turn_id: String,
-        item: Value,
     },
     #[serde(rename = "turn/completed")]
     TurnCompleted {
@@ -342,17 +337,47 @@ impl ExternalRunnerCommand {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DeltaKind {
+    Reasoning,
+    AgentMessage,
+}
+
+type TurnStreams =
+    Arc<std::sync::Mutex<HashMap<String, (String, mpsc::Sender<ExternalRunnerEvent>)>>>;
+
+/// Hold admission across preparation, runner I/O and the final rollout write.
+/// A failed start or cancelled task releases its slot on drop.
+pub(crate) struct ActiveTurn {
+    streams: TurnStreams,
+    thread_id: ThreadId,
+    pub(crate) turn_id: String,
+    events: mpsc::Receiver<ExternalRunnerEvent>,
+}
+
+impl Drop for ActiveTurn {
+    fn drop(&mut self) {
+        self.streams
+            .lock()
+            .unwrap()
+            .remove(&self.thread_id.to_string());
+    }
+}
+
 struct RunningRunner {
     _child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
     exited: Arc<AtomicBool>,
     pending_rpcs: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<ExternalRunnerEvent, String>>>>>,
-    turn_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalRunnerEvent>>>>,
     dictation_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>>,
 }
 
 impl RunningRunner {
-    async fn spawn(cmd: &ExternalRunnerCommand) -> anyhow::Result<Self> {
+    async fn spawn(
+        cmd: &ExternalRunnerCommand,
+        streams_reader: TurnStreams,
+    ) -> anyhow::Result<Self> {
         let mut child = Command::new(&cmd.program)
             .args(&cmd.args)
             .stdin(Stdio::piped())
@@ -374,8 +399,6 @@ impl RunningRunner {
         let pending_rpcs: Arc<
             Mutex<HashMap<u64, oneshot::Sender<Result<ExternalRunnerEvent, String>>>>,
         > = Arc::new(Mutex::new(HashMap::new()));
-        let turn_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalRunnerEvent>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
         let dictation_streams: Arc<
             Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>,
         > = Arc::new(Mutex::new(HashMap::new()));
@@ -383,7 +406,6 @@ impl RunningRunner {
         let exited = Arc::new(AtomicBool::new(false));
         let exited_reader = Arc::clone(&exited);
         let pending_reader = Arc::clone(&pending_rpcs);
-        let streams_reader = Arc::clone(&turn_streams);
         let dictation_reader = Arc::clone(&dictation_streams);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -393,31 +415,29 @@ impl RunningRunner {
                     continue;
                 }
                 let Ok(event) = serde_json::from_str::<ExternalRunnerEvent>(trimmed) else {
-                    warn!("ignoring malformed external runner event: {trimmed}");
+                    warn!("ignoring malformed external runner event");
                     continue;
                 };
                 match &event {
-                    ExternalRunnerEvent::SessionBound { thread_id, .. }
-                    | ExternalRunnerEvent::ItemDelta { thread_id, .. }
-                    | ExternalRunnerEvent::ItemStarted { thread_id, .. }
-                    | ExternalRunnerEvent::ItemCompleted { thread_id, .. } => {
-                        let streams = streams_reader.lock().await;
-                        if let Some(tx) = streams.get(thread_id) {
-                            let _ = tx.send(event);
+                    ExternalRunnerEvent::SessionBound {
+                        thread_id, turn_id, ..
+                    }
+                    | ExternalRunnerEvent::ItemDelta {
+                        thread_id, turn_id, ..
+                    } => {
+                        let tx = streams_reader
+                            .lock()
+                            .unwrap()
+                            .get(thread_id)
+                            .filter(|(active, _)| active == turn_id)
+                            .map(|(_, tx)| tx.clone());
+                        if let Some(tx) = tx {
+                            let _ = tx.send(event).await;
                         }
                     }
-                    ExternalRunnerEvent::TurnCompleted { id, thread_id, .. }
-                    | ExternalRunnerEvent::TurnFailed { id, thread_id, .. } => {
-                        let streams = streams_reader.lock().await;
-                        if let Some(tx) = streams.get(thread_id) {
-                            let _ = tx.send(event.clone());
-                        }
-                        drop(streams);
-                        if let Some(tx) = pending_reader.lock().await.remove(id) {
-                            let _ = tx.send(Ok(event));
-                        }
-                    }
-                    ExternalRunnerEvent::RpcOk { id }
+                    ExternalRunnerEvent::TurnCompleted { id, .. }
+                    | ExternalRunnerEvent::TurnFailed { id, .. }
+                    | ExternalRunnerEvent::RpcOk { id }
                     | ExternalRunnerEvent::ModelsListResult { id, .. } => {
                         if let Some(tx) = pending_reader.lock().await.remove(id) {
                             let _ = tx.send(Ok(event));
@@ -462,7 +482,6 @@ impl RunningRunner {
             stdin: Arc::new(Mutex::new(stdin)),
             exited,
             pending_rpcs,
-            turn_streams,
             dictation_streams,
         })
     }
@@ -482,6 +501,7 @@ impl RunningRunner {
 pub(crate) struct ExternalBackendManager {
     command: Option<ExternalRunnerCommand>,
     next_id: AtomicU64,
+    turn_streams: TurnStreams,
     runner: Mutex<Option<Arc<RunningRunner>>>,
 }
 
@@ -490,6 +510,7 @@ impl ExternalBackendManager {
         Self {
             command: ExternalRunnerCommand::from_env(),
             next_id: AtomicU64::new(1),
+            turn_streams: TurnStreams::default(),
             runner: Mutex::new(None),
         }
     }
@@ -499,6 +520,7 @@ impl ExternalBackendManager {
         Self {
             command: Some(command),
             next_id: AtomicU64::new(1),
+            turn_streams: TurnStreams::default(),
             runner: Mutex::new(None),
         }
     }
@@ -514,7 +536,7 @@ impl ExternalBackendManager {
         let cmd = self.command.as_ref().context(
             "external gemini-web runner is not configured (set MEKUGI_GEMINI_RUNNER_CMD)",
         )?;
-        let spawned = Arc::new(RunningRunner::spawn(cmd).await?);
+        let spawned = Arc::new(RunningRunner::spawn(cmd, self.turn_streams.clone()).await?);
         *guard = Some(Arc::clone(&spawned));
         Ok(spawned)
     }
@@ -523,26 +545,45 @@ impl ExternalBackendManager {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
+    pub(crate) fn admit_turn(
+        &self,
+        thread_id: ThreadId,
+        turn_id: String,
+    ) -> anyhow::Result<ActiveTurn> {
+        let mut streams = self.turn_streams.lock().unwrap();
+        let slot = match streams.entry(thread_id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                anyhow::bail!("thread {thread_id} already has an active turn")
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => slot,
+        };
+        let (tx, events) = mpsc::channel(64);
+        slot.insert((turn_id.clone(), tx));
+        Ok(ActiveTurn {
+            streams: self.turn_streams.clone(),
+            thread_id,
+            turn_id,
+            events,
+        })
+    }
+
     /// Starts a turn on the external runner, streaming events to `event_tx`
     /// and updating `thread_external_backends` whenever `session/bound` arrives.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run_turn(
         &self,
-        state_db: Option<&StateRuntime>,
-        thread_id: ThreadId,
-        turn_id: String,
+        state_db: &StateRuntime,
+        active: &mut ActiveTurn,
         prompt: String,
         cwd: String,
         model: Option<String>,
         attachments: Vec<ExternalTurnAttachment>,
         first_turn_preload: Option<RolloverPreloadPayload>,
-        event_tx: mpsc::UnboundedSender<ExternalRunnerEvent>,
+        event_tx: mpsc::Sender<ExternalRunnerEvent>,
     ) -> anyhow::Result<ExternalRunnerEvent> {
         let runner = self.ensure_runner().await?;
-        let existing = match state_db {
-            Some(db) => db.get_thread_external_backend(thread_id).await?,
-            None => None,
-        };
+        let thread_id = active.thread_id;
+        let existing = state_db.get_thread_external_backend(thread_id).await?;
         let has_remote_session = existing
             .as_ref()
             .and_then(|row| row.remote_session_id.as_deref())
@@ -557,22 +598,15 @@ impl ExternalBackendManager {
                 .or(first_turn_preload)
         };
 
-        let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
         let thread_key = thread_id.to_string();
-        runner
-            .turn_streams
-            .lock()
-            .await
-            .insert(thread_key.clone(), internal_tx);
-
         let id = self.next_request_id();
         let (rpc_tx, rpc_rx) = oneshot::channel();
         runner.pending_rpcs.lock().await.insert(id, rpc_tx);
 
         let req = ExternalRunnerRequest::TurnStart {
             id,
-            thread_id: thread_key.clone(),
-            turn_id,
+            thread_id: thread_key,
+            turn_id: active.turn_id.clone(),
             prompt,
             cwd,
             model,
@@ -580,76 +614,59 @@ impl ExternalBackendManager {
             remote_session_id: existing.as_ref().and_then(|r| r.remote_session_id.clone()),
             remote_response_id: existing.as_ref().and_then(|r| r.remote_response_id.clone()),
             remote_choice_id: existing.as_ref().and_then(|r| r.remote_choice_id.clone()),
+            continuation_token: existing.as_ref().and_then(|r| r.continuation_token.clone()),
             preload,
             attachments,
         };
         if let Err(err) = runner.send_request(&req).await {
             runner.pending_rpcs.lock().await.remove(&id);
-            runner.turn_streams.lock().await.remove(&thread_key);
             return Err(err);
         }
 
+        // The stdout reader forwards all deltas and cursor updates before
+        // resolving the terminal RPC. Drain them in order even on EOF.
         let mut rpc_rx = rpc_rx;
-        let final_result = loop {
-            tokio::select! {
-                maybe_ev = internal_rx.recv() => {
-                    let Some(ev) = maybe_ev else { continue; };
-                    if let ExternalRunnerEvent::SessionBound {
-                        remote_session_id,
-                        remote_response_id,
-                        remote_choice_id,
-                        account_id,
-                        ..
-                    } = &ev
-                        && let Some(db) = state_db
-                    {
-                        if let Err(err) = db
-                            .update_thread_external_remote_cursor(
-                                thread_id,
-                                Some(remote_session_id.as_str()),
-                                remote_response_id.as_deref(),
-                                remote_choice_id.as_deref(),
-                                account_id.as_deref(),
-                            )
-                            .await
-                        {
-                            warn!("failed to persist external remote cursor for {thread_id}: {err}");
-                        }
-                    }
-                    let _ = event_tx.send(ev);
+        let mut cursor_error = None;
+        let mut final_result = None;
+        loop {
+            let event = tokio::select! {
+                res = &mut rpc_rx, if final_result.is_none() => {
+                    // Both can become ready between polls. Close admission to
+                    // this queue, then read every already accepted event.
+                    active.events.close();
+                    final_result = Some(res);
+                    continue;
                 }
-                res = &mut rpc_rx => {
-                    break res;
-                }
-            }
-        };
-
-        runner.turn_streams.lock().await.remove(&thread_key);
-        // Drain any remaining buffered stream events before returning.
-        while let Ok(ev) = internal_rx.try_recv() {
+                event = active.events.recv() => event,
+            };
+            let Some(ev) = event else { break };
             if let ExternalRunnerEvent::SessionBound {
                 remote_session_id,
                 remote_response_id,
                 remote_choice_id,
+                continuation_token,
                 account_id,
                 ..
             } = &ev
-                && let Some(db) = state_db
             {
-                let _ = db
+                cursor_error = state_db
                     .update_thread_external_remote_cursor(
                         thread_id,
-                        Some(remote_session_id.as_str()),
+                        Some(remote_session_id),
                         remote_response_id.as_deref(),
                         remote_choice_id.as_deref(),
+                        continuation_token.as_deref(),
                         account_id.as_deref(),
                     )
-                    .await;
+                    .await
+                    .err();
             }
-            let _ = event_tx.send(ev);
+            let _ = event_tx.send(ev).await;
         }
-
-        match final_result {
+        if let Some(err) = cursor_error {
+            return Err(err.context("persist external turn cursor"));
+        }
+        match final_result.context("external turn stream closed before the final response")? {
             Ok(Ok(event)) => Ok(event),
             Ok(Err(err)) => Err(anyhow::anyhow!("{err}")),
             Err(_) => Err(anyhow::anyhow!(

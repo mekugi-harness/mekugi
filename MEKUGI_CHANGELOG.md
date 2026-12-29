@@ -39,6 +39,16 @@ git diff rust-v0.173.0 HEAD
   Its receipt recorder exposes native turn items before display conversion.
   Devbox can return them over a turn-scoped Unix socket using an opaque
   `receipt` pragma field. Stock `exec` does not accept this field.
+- Experimental `gemini-web` threads use the app-server thread and turn
+  RPCs. A provider runner supplies text and the remote cursor. State keeps
+  the cursor, including its continuation token, until a session reset.
+  Only one turn can be active per thread. Reasoning summaries and local
+  Devbox actions use native item notifications and rollout history.
+  Older servers may omit these canonical completions when replaying
+  Gemini threads, even when the rollout contains them.
+  The nullable `ThreadExtra.capabilities` response field identifies
+  restrictions on rollback, forks and side threads. Context reset starts
+  a new remote session without replacing the local thread.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS
   sandbox, managed network proxy, or proxy-based credential masking.
   Use external isolation when required. Shell approval rules, Guardian,

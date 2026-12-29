@@ -706,7 +706,18 @@ pub(crate) use self::thread_summary::thread_settings_from_config_snapshot;
 
 pub(crate) fn build_legacy_api_turns_from_rollout_items(items: &[RolloutItem]) -> Vec<Turn> {
     let mut builder = ThreadHistoryBuilder::new();
+    // External threads started with legacy rollouts. New turns contain
+    // canonical item completions, not a second set of legacy copies.
+    let canonical_items = matches!(items.first(), Some(RolloutItem::SessionMeta(line))
+        if line.meta.model_provider.as_deref() == Some(codex_model_provider_info::GEMINI_WEB_PROVIDER_ID));
     for item in items {
+        if canonical_items && let RolloutItem::EventMsg(event @ EventMsg::ItemCompleted(_)) = item {
+            builder.handle_event_for_history_mode(
+                event,
+                codex_protocol::protocol::ThreadHistoryMode::Paginated,
+            );
+            continue;
+        }
         if let Some(item) =
             persisted_rollout_item(item, codex_protocol::protocol::ThreadHistoryMode::Legacy)
         {

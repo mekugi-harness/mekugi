@@ -67,9 +67,8 @@ for line in sys.stdin:
         tid = req["threadId"]
         turn_id = req["turnId"]
         cid = req.get("remoteSessionId") or "c_new_1"
-        print(json.dumps({{"event":"session/bound","threadId":tid,"remoteSessionId":cid,"remoteResponseId":"r_1","remoteChoiceId":"rc_1","accountId":"acct-1"}}), flush=True)
+        print(json.dumps({{"event":"session/bound","threadId":tid,"turnId":turn_id,"continuationToken":"next-cursor","remoteSessionId":cid,"remoteResponseId":"r_1","remoteChoiceId":"rc_1","accountId":"acct-1"}}), flush=True)
         print(json.dumps({{"event":"item/delta","threadId":tid,"turnId":turn_id,"itemId":"msg-1","kind":"agentMessage","delta":"hello"}}), flush=True)
-        print(json.dumps({{"event":"item/completed","threadId":tid,"turnId":turn_id,"item":{{"type":"agentMessage","id":"msg-1","text":"hello"}}}}), flush=True)
         print(json.dumps({{"event":"turn/completed","id":req["id"],"threadId":tid,"turnId":turn_id,"stopReason":"end_turn"}}), flush=True)
     elif m in ("session/delete", "turn/interrupt", "shutdown"):
         print(json.dumps({{"event":"rpc/ok","id":req["id"]}}), flush=True)
@@ -100,6 +99,7 @@ for line in sys.stdin:
         remote_session_id: None,
         remote_response_id: None,
         remote_choice_id: None,
+        continuation_token: None,
         account_id: Some("acct-1".to_string()),
         pending_preload_json: None,
         backend_metadata_json: None,
@@ -112,7 +112,7 @@ for line in sys.stdin:
         args: vec![script_path.display().to_string()],
     });
 
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(16);
     let first_preload = RolloverPreloadPayload {
         instructions: Some("first turn standing instructions".to_string()),
         sources: Vec::new(),
@@ -123,11 +123,13 @@ for line in sys.stdin:
         mime_type: "image/png".to_string(),
         data_base64: "iVBORw0KGgo=".to_string(),
     }];
+    let mut first = manager.admit_turn(thread_id, "turn-1".into())?;
+    assert!(manager.admit_turn(thread_id, "collision".into()).is_err());
+    let other = manager.admit_turn(ThreadId::new(), "parallel".into())?;
     let final_event = manager
         .run_turn(
-            Some(db.as_ref()),
-            thread_id,
-            "turn-1".to_string(),
+            db.as_ref(),
+            &mut first,
             "hi".to_string(),
             tmp.path().display().to_string(),
             Some("gemini-2.5-pro".to_string()),
@@ -157,12 +159,14 @@ for line in sys.stdin:
     assert_eq!(bound.remote_session_id.as_deref(), Some("c_new_1"));
 
     // Follow-up turn in the bound session must NOT duplicate first-turn preload.
-    let (tx2, _rx2) = mpsc::unbounded_channel();
+    let (tx2, _rx2) = mpsc::channel(16);
+    drop(other);
+    drop(first);
+    let mut second = manager.admit_turn(thread_id, "turn-2".into())?;
     let second_event = manager
         .run_turn(
-            Some(db.as_ref()),
-            thread_id,
-            "turn-2".to_string(),
+            db.as_ref(),
+            &mut second,
             "follow up".to_string(),
             tmp.path().display().to_string(),
             Some("gemini-2.5-pro".to_string()),
@@ -223,6 +227,8 @@ for line in sys.stdin:
         .find(|v| v.get("turnId").and_then(|t| t.as_str()) == Some("turn-2"))
         .expect("turn-2 logged");
     assert!(turn2.get("preload").is_none());
+    assert_eq!(turn2["continuationToken"], "next-cursor");
+    assert_eq!(after_reset.continuation_token, None);
     assert!(log_contents.contains(r#""method":"session/delete""#));
     assert!(log_contents.contains(r#""remoteSessionId":"c_new_1""#));
     assert!(log_contents.contains(r#""method":"turn/interrupt""#));
@@ -427,11 +433,6 @@ async fn prepare_external_turn_input_handles_skills_mentions_and_media() -> anyh
 
     let prepared =
         crate::external_backend_lifecycle::prepare_external_turn_input(&inputs, cwd).await;
-    // Rollout message stays clean plain user text.
-    assert_eq!(
-        prepared.rollout_message,
-        "Please review $demo and @notes.txt"
-    );
     // Runner prompt includes attached SKILL.md and mentioned text file.
     assert!(prepared.prompt_for_runner.contains("<skill>"));
     assert!(prepared.prompt_for_runner.contains("<name>demo</name>"));

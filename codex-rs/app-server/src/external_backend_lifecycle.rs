@@ -9,6 +9,7 @@
 
 use crate::error_code::INTERNAL_ERROR_CODE;
 use crate::error_code::INVALID_REQUEST_ERROR_CODE;
+use crate::external_backend::DeltaKind;
 use crate::external_backend::ExternalBackendManager;
 use crate::external_backend::ExternalRunnerEvent;
 use crate::external_backend::ExternalTurnAttachment;
@@ -18,14 +19,11 @@ use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
 use base64::Engine as _;
 use chrono::Utc;
-use codex_app_server_protocol::AgentMessageDeltaNotification;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::ItemCompletedNotification;
-use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCErrorError;
-use codex_app_server_protocol::ReasoningTextDeltaNotification;
 use codex_app_server_protocol::SandboxPolicy;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::Thread;
@@ -45,24 +43,35 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStartedNotification;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
+use codex_app_server_protocol::item_event_to_server_notification;
+#[cfg(unix)]
+use codex_code_mode::receipt_delivery::ReceiptInbox;
 use codex_core::ThreadManager;
 use codex_core::config::Config;
 use codex_model_provider_info::GEMINI_WEB_PROVIDER_ID;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::MultiAgentMode;
-use codex_protocol::protocol::AgentMessageEvent;
-use codex_protocol::protocol::AgentReasoningEvent;
+use codex_protocol::items::AgentMessageContent;
+use codex_protocol::items::AgentMessageItem;
+use codex_protocol::items::ReasoningItem;
+use codex_protocol::items::TurnItem;
+use codex_protocol::items::UserMessageItem;
+use codex_protocol::protocol::AgentMessageContentDeltaEvent;
 use codex_protocol::protocol::ContextCompactedEvent;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ItemCompletedEvent;
+use codex_protocol::protocol::ItemStartedEvent;
+use codex_protocol::protocol::ReasoningContentDeltaEvent;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
-use codex_protocol::protocol::UserMessageEvent;
 use codex_rollout::RolloutItem;
 use codex_rollout::append_rollout_item_to_path;
+use codex_rollout::persisted_rollout_item;
 use codex_skills::SkillMetadata;
 use codex_state::StateRuntime;
 use codex_state::ThreadExternalBackend;
@@ -76,6 +85,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(unix)]
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -189,6 +200,7 @@ pub(crate) async fn start_gemini_web_thread(
             remote_session_id: None,
             remote_response_id: None,
             remote_choice_id: None,
+            continuation_token: None,
             account_id: None,
             pending_preload_json: None,
             backend_metadata_json: Some(serde_json::json!({ "model": model }).to_string()),
@@ -304,11 +316,19 @@ async fn read_external_thread(
         })
         .await
         .map_err(|err| internal_error(format!("failed to read gemini-web thread: {err}")))?;
-    let (mut thread, _) = crate::request_processors::thread_processor::thread_from_stored_thread(
-        stored,
-        GEMINI_WEB_PROVIDER_ID,
-        fallback_cwd,
-    )?;
+    let (mut thread, history) =
+        crate::request_processors::thread_processor::thread_from_stored_thread(
+            stored,
+            GEMINI_WEB_PROVIDER_ID,
+            fallback_cwd,
+        )?;
+    if let Some(history) = history {
+        crate::request_processors::populate_thread_turns_from_history(
+            &mut thread,
+            &history.items,
+            None,
+        );
+    }
     if thread.model_provider.is_empty() {
         thread.model_provider = GEMINI_WEB_PROVIDER_ID.to_string();
     }
@@ -328,8 +348,6 @@ const MAX_INLINED_TEXT_FILE_BYTES: usize = 512 * 1024;
 /// keeping the rollout representation intact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedExternalTurnInput {
-    /// Plain user text persisted to rollout UserMessageEvent.
-    pub(crate) rollout_message: String,
     /// Effective prompt sent to the runner (user text + attached skills & text files).
     pub(crate) prompt_for_runner: String,
     /// Binary/media attachments forwarded to the runner for upload.
@@ -694,7 +712,6 @@ pub(crate) async fn prepare_external_turn_input(
     };
 
     PreparedExternalTurnInput {
-        rollout_message,
         prompt_for_runner,
         attachments,
     }
@@ -802,7 +819,193 @@ pub(crate) async fn record_gemini_web_context_reset(
 }
 
 /// Handles turn/start for a gemini-web thread.
-#[allow(clippy::too_many_arguments)]
+struct TextSegment {
+    id: String,
+    kind: DeltaKind,
+    started_at_ms: i64,
+    text: String,
+}
+
+impl TextSegment {
+    fn item(&self) -> TurnItem {
+        match self.kind {
+            DeltaKind::Reasoning => TurnItem::Reasoning(ReasoningItem {
+                id: self.id.clone(),
+                summary_text: if self.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![self.text.clone()]
+                },
+                raw_content: Vec::new(),
+            }),
+            DeltaKind::AgentMessage => TurnItem::AgentMessage(AgentMessageItem {
+                id: self.id.clone(),
+                content: vec![AgentMessageContent::Text {
+                    text: self.text.clone(),
+                }],
+                moderation: None,
+                phase: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+            }),
+        }
+    }
+}
+
+/// Gemini supplies text fragments; Devbox supplies complete native items.
+/// Both go through the same Core event mapper and rollout writer.
+struct TurnTranscript<'a> {
+    meta: &'a codex_state::ThreadMetadata,
+    db: &'a StateRuntime,
+    outgoing: &'a OutgoingMessageSender,
+    thread_id: &'a str,
+    turn_id: &'a str,
+    segment: Option<TextSegment>,
+    last_agent_message: Option<String>,
+}
+
+impl TurnTranscript<'_> {
+    #[tracing::instrument(skip_all)]
+    async fn publish(&self, event: EventMsg) {
+        let notification = item_event_to_server_notification(event, self.thread_id, self.turn_id);
+        self.outgoing.send_server_notification(notification).await;
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn start(&self, item: TurnItem, started_at_ms: i64) {
+        self.publish(EventMsg::ItemStarted(ItemStartedEvent {
+            thread_id: self.meta.id,
+            turn_id: self.turn_id.to_owned(),
+            item,
+            started_at_ms,
+        }))
+        .await;
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn complete(
+        &self,
+        item: TurnItem,
+        started_at_ms: i64,
+        completed_at_ms: i64,
+    ) -> anyhow::Result<()> {
+        let event = EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id: self.meta.id,
+            turn_id: self.turn_id.to_owned(),
+            item,
+            started_at_ms: Some(started_at_ms),
+            completed_at_ms,
+            content_token_count: None,
+        });
+        let completed = RolloutItem::EventMsg(event);
+        if let Some(item) = persisted_rollout_item(&completed, ThreadHistoryMode::Paginated) {
+            append_and_index(self.db, self.meta, std::slice::from_ref(item.as_ref())).await?;
+        }
+        if let RolloutItem::EventMsg(event) = completed {
+            self.publish(event).await;
+        }
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn flush(&mut self) -> anyhow::Result<()> {
+        if let Some(segment) = self.segment.take() {
+            self.complete(
+                segment.item(),
+                segment.started_at_ms,
+                Utc::now().timestamp_millis(),
+            )
+            .await?;
+            if segment.kind == DeltaKind::AgentMessage {
+                self.last_agent_message = Some(segment.text);
+            }
+        }
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn delta(&mut self, kind: DeltaKind, delta: String) -> anyhow::Result<()> {
+        if self.segment.as_ref().is_none_or(|s| s.kind != kind) {
+            self.flush().await?;
+            let segment = TextSegment {
+                id: uuid::Uuid::now_v7().to_string(),
+                kind,
+                started_at_ms: Utc::now().timestamp_millis(),
+                text: String::new(),
+            };
+            self.start(segment.item(), segment.started_at_ms).await;
+            self.segment = Some(segment);
+        }
+        let segment = self.segment.as_mut().expect("segment initialized above");
+        segment.text.push_str(&delta);
+        let item_id = segment.id.clone();
+        let thread_id = self.thread_id.to_owned();
+        let turn_id = self.turn_id.to_owned();
+        self.publish(match kind {
+            DeltaKind::Reasoning => EventMsg::ReasoningContentDelta(ReasoningContentDeltaEvent {
+                thread_id,
+                turn_id,
+                item_id,
+                delta,
+                summary_index: 0,
+            }),
+            DeltaKind::AgentMessage => {
+                EventMsg::AgentMessageContentDelta(AgentMessageContentDeltaEvent {
+                    thread_id,
+                    turn_id,
+                    item_id,
+                    delta,
+                })
+            }
+        })
+        .await;
+        Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn consume(
+        &mut self,
+        mut events: mpsc::Receiver<ExternalRunnerEvent>,
+        #[cfg(unix)] inbox: ReceiptInbox,
+    ) -> anyhow::Result<()> {
+        #[cfg(unix)]
+        let mut delivery = std::pin::pin!(inbox.receive());
+        loop {
+            #[cfg(unix)]
+            let event = tokio::select! {
+                event = events.recv() => event,
+                result = &mut delivery => {
+                    match result {
+                        Ok((receipt, mut ack)) => {
+                            self.flush().await?;
+                            for item in receipt.items {
+                                self.complete(item, receipt.started_at_ms, receipt.completed_at_ms).await?;
+                            }
+                            if let Err(err) = ack.write_u8(1).await {
+                                warn!("could not acknowledge Devbox receipt: {err}");
+                            }
+                        }
+                        Err(err) => warn!("invalid Devbox receipt: {err}"),
+                    }
+                    delivery.set(inbox.receive());
+                    continue;
+                }
+            };
+            #[cfg(not(unix))]
+            let event = events.recv().await;
+            match event {
+                Some(ExternalRunnerEvent::ItemDelta { kind, delta, .. }) => {
+                    self.delta(kind, delta).await?
+                }
+                Some(_) => {}
+                None => return self.flush().await,
+            }
+        }
+    }
+}
+
+#[tracing::instrument(skip_all)]
 pub(crate) async fn start_gemini_web_turn(
     config: Arc<Config>,
     thread_manager: Arc<ThreadManager>,
@@ -812,6 +1015,14 @@ pub(crate) async fn start_gemini_web_turn(
     thread_id: ThreadId,
     params: TurnStartParams,
 ) -> Result<TurnStartResponse, JSONRPCErrorError> {
+    let turn_id = uuid::Uuid::now_v7().to_string();
+    let mut active = external_backend
+        .admit_turn(thread_id, turn_id.clone())
+        .map_err(|err| invalid_request(err.to_string()))?;
+    #[cfg(unix)]
+    let inbox = ReceiptInbox::bind()
+        .await
+        .map_err(|err| internal_error(format!("open Devbox receipt socket: {err}")))?;
     let ext = state_db
         .get_thread_external_backend(thread_id)
         .await
@@ -838,10 +1049,15 @@ pub(crate) async fn start_gemini_web_turn(
         } else {
             None
         };
-    let rollout_message = prepared.rollout_message;
+    #[cfg(not(unix))]
     let prompt_for_runner = prepared.prompt_for_runner;
+    #[cfg(unix)]
+    let prompt_for_runner = format!(
+        "{}\n\nFor every Devbox exec this turn, include this receipt in the first-line pragma:\n// @exec: {{\"receipt\":\"{}\"}}",
+        prepared.prompt_for_runner,
+        inbox.ticket(),
+    );
     let attachments = prepared.attachments;
-    let turn_id = uuid::Uuid::now_v7().to_string();
     let started_at_utc = Utc::now();
     let started_at_sec = started_at_utc.timestamp();
     let started_at_ms = started_at_utc.timestamp_millis();
@@ -860,7 +1076,6 @@ pub(crate) async fn start_gemini_web_turn(
 
     let model = params.model.clone().or_else(|| extract_remote_model(&ext));
     let cwd = meta.cwd.to_string_lossy().to_string();
-    let rollout_path = meta.rollout_path.clone();
     let client_user_message_id = params.client_user_message_id.clone();
     let user_input = params.input;
     let turn_for_task = initial_turn.clone();
@@ -894,268 +1109,50 @@ pub(crate) async fn start_gemini_web_turn(
             started_at: Some(started_at_sec),
             model_context_window: None,
         }));
-        let user_msg_rollout = RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-            client_id: client_user_message_id.clone(),
-            message: rollout_message,
-            ..UserMessageEvent::default()
-        }));
-        append_and_index(
-            &rollout_path,
-            &state_db,
-            &meta_for_task,
-            &[turn_started_rollout, user_msg_rollout],
-        )
-        .await;
-
-        let user_item_id = format!("user-{}", uuid::Uuid::now_v7());
-        let user_payload = ThreadItemPayload::UserMessage {
-            id: user_item_id,
-            client_id: client_user_message_id,
-            spilled_path: None,
-            content: user_input,
+        let mut transcript = TurnTranscript {
+            meta: &meta_for_task,
+            thread_id: &thread_id_str,
+            turn_id: &turn_id,
+            db: &state_db,
+            outgoing: &outgoing,
+            segment: None,
+            last_agent_message: None,
         };
-        outgoing
-            .send_server_notification(ServerNotification::ItemStarted(
-                ItemStartedNotification::new(
-                    thread_id_str.clone(),
-                    turn_id.clone(),
-                    user_payload.clone(),
-                    started_at_ms,
+        let run_result = async {
+            append_and_index(&state_db, &meta_for_task, &[turn_started_rollout]).await?;
+            let user = TurnItem::UserMessage(UserMessageItem {
+                id: uuid::Uuid::now_v7().to_string(),
+                client_id: client_user_message_id,
+                spilled_path: None,
+                content: user_input.into_iter().map(UserInput::into_core).collect(),
+            });
+            transcript.start(user.clone(), started_at_ms).await;
+            transcript
+                .complete(user, started_at_ms, started_at_ms)
+                .await?;
+            let (event_tx, event_rx) = mpsc::channel(32);
+            let (result, captured) = tokio::join!(
+                external_backend.run_turn(
+                    &state_db,
+                    &mut active,
+                    prompt_for_runner,
+                    cwd,
+                    model,
+                    attachments,
+                    first_turn_preload,
+                    event_tx,
                 ),
-            ))
-            .await;
-        outgoing
-            .send_server_notification(ServerNotification::ItemCompleted(
-                ItemCompletedNotification::new(
-                    thread_id_str.clone(),
-                    turn_id.clone(),
-                    user_payload,
-                    Some(started_at_ms),
-                    started_at_ms,
+                transcript.consume(
+                    event_rx,
+                    #[cfg(unix)]
+                    inbox
                 ),
-            ))
-            .await;
-
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ExternalRunnerEvent>();
-        let outgoing_stream = Arc::clone(&outgoing);
-        let state_db_stream = Arc::clone(&state_db);
-        let rollout_path_stream = rollout_path.clone();
-        let meta_stream = meta_for_task.clone();
-        let thread_id_stream = thread_id_str.clone();
-        let turn_id_stream = turn_id.clone();
-
-        let stream_task = tokio::spawn(async move {
-            let mut started_items: HashSet<String> = HashSet::new();
-            let mut last_agent_message: Option<String> = None;
-
-            while let Some(ev) = event_rx.recv().await {
-                match ev {
-                    ExternalRunnerEvent::ItemDelta {
-                        item_id,
-                        kind,
-                        delta,
-                        ..
-                    } => {
-                        let now_ms = Utc::now().timestamp_millis();
-                        if started_items.insert(item_id.clone()) {
-                            let payload = if kind == "reasoning" {
-                                ThreadItemPayload::Reasoning {
-                                    id: item_id.clone(),
-                                    summary: Vec::new(),
-                                    content: Vec::new(),
-                                }
-                            } else {
-                                ThreadItemPayload::AgentMessage {
-                                    moderation: None,
-                                    id: item_id.clone(),
-                                    text: String::new(),
-                                    phase: None,
-                                    memory_citation: None,
-                                    delivery: None,
-                                    questions: None,
-                                }
-                            };
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ItemStarted(
-                                    ItemStartedNotification::new(
-                                        thread_id_stream.clone(),
-                                        turn_id_stream.clone(),
-                                        payload,
-                                        now_ms,
-                                    ),
-                                ))
-                                .await;
-                        }
-                        if kind == "reasoning" {
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ReasoningTextDelta(
-                                    ReasoningTextDeltaNotification {
-                                        thread_id: thread_id_stream.clone(),
-                                        turn_id: turn_id_stream.clone(),
-                                        item_id,
-                                        delta,
-                                        content_index: 0,
-                                    },
-                                ))
-                                .await;
-                        } else {
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::AgentMessageDelta(
-                                    AgentMessageDeltaNotification {
-                                        thread_id: thread_id_stream.clone(),
-                                        turn_id: turn_id_stream.clone(),
-                                        item_id,
-                                        delta,
-                                    },
-                                ))
-                                .await;
-                        }
-                    }
-                    ExternalRunnerEvent::ItemStarted { item, .. } => {
-                        let now_ms = Utc::now().timestamp_millis();
-                        if let Ok(payload) = serde_json::from_value::<ThreadItemPayload>(item)
-                            && started_items.insert(payload.id().to_string())
-                        {
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ItemStarted(
-                                    ItemStartedNotification::new(
-                                        thread_id_stream.clone(),
-                                        turn_id_stream.clone(),
-                                        payload,
-                                        now_ms,
-                                    ),
-                                ))
-                                .await;
-                        }
-                    }
-                    ExternalRunnerEvent::ItemCompleted { item, .. } => {
-                        let now_ms = Utc::now().timestamp_millis();
-                        let item_type = item
-                            .get("type")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("agentMessage");
-                        let item_id = item
-                            .get("id")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| format!("item-{}", uuid::Uuid::now_v7()));
-                        let text = item
-                            .get("text")
-                            .and_then(|v| v.as_str())
-                            .or_else(|| {
-                                item.get("summary")
-                                    .and_then(|v| v.as_array())
-                                    .and_then(|arr| arr.first())
-                                    .and_then(|v| v.as_str())
-                            })
-                            .unwrap_or_default()
-                            .to_string();
-
-                        if item_type != "reasoning"
-                            && item_type != "agentMessage"
-                            && item_type != "agent_message"
-                        {
-                            if let Ok(payload) = serde_json::from_value::<ThreadItemPayload>(item) {
-                                outgoing_stream
-                                    .send_server_notification(ServerNotification::ItemCompleted(
-                                        ItemCompletedNotification::new(
-                                            thread_id_stream.clone(),
-                                            turn_id_stream.clone(),
-                                            payload,
-                                            Some(started_at_ms),
-                                            now_ms,
-                                        ),
-                                    ))
-                                    .await;
-                            }
-                        } else if item_type == "reasoning" {
-                            let payload = ThreadItemPayload::Reasoning {
-                                id: item_id,
-                                summary: Vec::new(),
-                                content: vec![text.clone()],
-                            };
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ItemCompleted(
-                                    ItemCompletedNotification::new(
-                                        thread_id_stream.clone(),
-                                        turn_id_stream.clone(),
-                                        payload,
-                                        Some(started_at_ms),
-                                        now_ms,
-                                    ),
-                                ))
-                                .await;
-                            let rollout_item = RolloutItem::EventMsg(EventMsg::AgentReasoning(
-                                AgentReasoningEvent { text },
-                            ));
-                            append_and_index(
-                                &rollout_path_stream,
-                                &state_db_stream,
-                                &meta_stream,
-                                &[rollout_item],
-                            )
-                            .await;
-                        } else {
-                            last_agent_message = Some(text.clone());
-                            let payload = ThreadItemPayload::AgentMessage {
-                                moderation: None,
-                                id: item_id,
-                                text: text.clone(),
-                                phase: None,
-                                memory_citation: None,
-                                delivery: None,
-                                questions: None,
-                            };
-                            outgoing_stream
-                                .send_server_notification(ServerNotification::ItemCompleted(
-                                    ItemCompletedNotification::new(
-                                        thread_id_stream.clone(),
-                                        turn_id_stream.clone(),
-                                        payload,
-                                        Some(started_at_ms),
-                                        now_ms,
-                                    ),
-                                ))
-                                .await;
-                            let rollout_item =
-                                RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
-                                    moderation: None,
-                                    message: text,
-                                    phase: None,
-                                    memory_citation: None,
-                                    delivery: None,
-                                    questions: None,
-                                }));
-                            append_and_index(
-                                &rollout_path_stream,
-                                &state_db_stream,
-                                &meta_stream,
-                                &[rollout_item],
-                            )
-                            .await;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            last_agent_message
-        });
-
-        let run_result = external_backend
-            .run_turn(
-                Some(state_db.as_ref()),
-                thread_id,
-                turn_id.clone(),
-                prompt_for_runner,
-                cwd,
-                model,
-                attachments,
-                first_turn_preload,
-                event_tx,
-            )
-            .await;
-
-        let last_agent_message = stream_task.await.ok().flatten();
+            );
+            captured?;
+            result
+        }
+        .await;
+        let last_agent_message = transcript.last_agent_message;
         let completed_at_utc = Utc::now();
         let completed_at_sec = completed_at_utc.timestamp();
         let duration_ms = (completed_at_utc.timestamp_millis() - started_at_ms).max(0);
@@ -1235,13 +1232,11 @@ pub(crate) async fn start_gemini_web_turn(
                 duration_ms: Some(duration_ms),
                 time_to_first_token_ms: None,
             }));
-        append_and_index(
-            &rollout_path,
-            &state_db,
-            &meta_for_task,
-            &[turn_complete_rollout],
-        )
-        .await;
+        if let Err(err) =
+            append_and_index(&state_db, &meta_for_task, &[turn_complete_rollout]).await
+        {
+            warn!(%thread_id, "failed to record turn completion: {err}");
+        }
 
         let completed_turn = Turn {
             id: turn_id,
@@ -1270,26 +1265,23 @@ pub(crate) async fn start_gemini_web_turn(
                 },
             ))
             .await;
+        drop(active);
     });
 
     Ok(TurnStartResponse { turn: initial_turn })
 }
 
+#[tracing::instrument(skip_all)]
 async fn append_and_index(
-    rollout_path: &Path,
     state_db: &StateRuntime,
     meta: &codex_state::ThreadMetadata,
     items: &[RolloutItem],
-) {
+) -> anyhow::Result<()> {
     for item in items {
-        if let Err(err) = append_rollout_item_to_path(rollout_path, item).await {
-            warn!(path = %rollout_path.display(), error = %err, "failed to append gemini-web rollout item");
-        }
+        append_rollout_item_to_path(&meta.rollout_path, item).await?;
     }
-    if let Err(err) = state_db
+    state_db
         .apply_rollout_items(Box::new(meta.clone()), items, None, Some(Utc::now()))
-        .await
-    {
-        warn!(thread_id = %meta.id, error = %err, "failed to index gemini-web rollout items");
-    }
+        .await?;
+    Ok(())
 }

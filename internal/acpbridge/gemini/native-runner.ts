@@ -17,8 +17,7 @@ import {
 import { MultiAccountCookieStore } from "./gemini-cookies";
 import { GeminiSpeech } from "./gemini-speech";
 import { selectBestGeminiAccount } from "./acp-adapter";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { resolveDevboxMcp } from "./devbox-mcp";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -47,6 +46,7 @@ export type ExternalRunnerRequest =
       remoteSessionId?: string;
       remoteResponseId?: string;
       remoteChoiceId?: string;
+      continuationToken?: string;
       preload?: RolloverPreloadPayload;
       attachments?: ExternalTurnAttachment[];
     }
@@ -94,31 +94,20 @@ export type ExternalRunnerRequest =
 export type ExternalRunnerEvent =
   | {
       event: "session/bound";
+      turnId: string;
       threadId: string;
       remoteSessionId: string;
       remoteResponseId?: string;
       remoteChoiceId?: string;
+      continuationToken?: string;
       accountId?: string;
     }
   | {
       event: "item/delta";
       threadId: string;
       turnId: string;
-      itemId: string;
       kind: "agentMessage" | "reasoning";
       delta: string;
-    }
-  | {
-      event: "item/started";
-      threadId: string;
-      turnId: string;
-      item: Record<string, unknown>;
-    }
-  | {
-      event: "item/completed";
-      threadId: string;
-      turnId: string;
-      item: Record<string, unknown>;
     }
   | {
       event: "turn/completed";
@@ -168,13 +157,12 @@ export type ExternalRunnerModel = {
 export type StreamChunk =
   | { kind: "thought"; text: string }
   | { kind: "text"; text: string }
-  | { kind: "item_started"; item: Record<string, unknown> }
-  | { kind: "item"; item: Record<string, unknown> }
   | {
       kind: "bound";
       cid: string;
       rid?: string;
       rcid?: string;
+      token?: string;
       accountId?: string;
     };
 
@@ -187,12 +175,11 @@ export interface DictationSession {
 
 export interface GeminiRunnerTransport {
   streamTurn(params: {
-    threadId?: string;
     cwd?: string;
     prompt: string;
     model?: string;
     accountId?: string;
-    continuation?: GeminiContinuation;
+    continuation?: Partial<GeminiContinuation>;
     attachments?: ExternalTurnAttachment[];
     signal: AbortSignal;
     onChunk: (chunk: StreamChunk) => void;
@@ -407,12 +394,13 @@ export class NativeGeminiRunner {
         const controller = new AbortController();
         this.activeTurns.set(key, controller);
 
-        const continuation: GeminiContinuation | undefined =
-          req.remoteSessionId && req.remoteResponseId && req.remoteChoiceId
+        const continuation =
+          req.remoteSessionId && req.remoteResponseId
             ? {
                 cid: req.remoteSessionId,
                 rid: req.remoteResponseId,
-                rcid: req.remoteChoiceId,
+                rcid: req.remoteChoiceId ?? "",
+                token: req.continuationToken ?? "",
               }
             : undefined;
 
@@ -420,14 +408,8 @@ export class NativeGeminiRunner {
           ? req.prompt
           : buildRolloverPrompt(req.prompt, req.preload);
 
-        const msgItemId = `${req.turnId}:agent`;
-        const reasoningItemId = `${req.turnId}:reasoning`;
-        let agentText = "";
-        let reasoningText = "";
-
         try {
           const result = await this.transport.streamTurn({
-            threadId: req.threadId,
             cwd: req.cwd,
             prompt: effectivePrompt,
             model: req.model,
@@ -439,77 +421,25 @@ export class NativeGeminiRunner {
               if (chunk.kind === "bound") {
                 this.emit({
                   event: "session/bound",
+                  turnId: req.turnId,
                   threadId: req.threadId,
                   remoteSessionId: chunk.cid,
                   remoteResponseId: chunk.rid,
                   remoteChoiceId: chunk.rcid,
+                  continuationToken: chunk.token,
                   accountId: chunk.accountId ?? req.accountId,
                 });
-              } else if (chunk.kind === "thought") {
-                reasoningText += chunk.text;
+              } else {
                 this.emit({
                   event: "item/delta",
                   threadId: req.threadId,
                   turnId: req.turnId,
-                  itemId: reasoningItemId,
-                  kind: "reasoning",
+                  kind: chunk.kind === "thought" ? "reasoning" : "agentMessage",
                   delta: chunk.text,
-                });
-              } else if (chunk.kind === "text") {
-                agentText += chunk.text;
-                this.emit({
-                  event: "item/delta",
-                  threadId: req.threadId,
-                  turnId: req.turnId,
-                  itemId: msgItemId,
-                  kind: "agentMessage",
-                  delta: chunk.text,
-                });
-              } else if (chunk.kind === "item_started") {
-                this.emit({
-                  event: "item/started",
-                  threadId: req.threadId,
-                  turnId: req.turnId,
-                  item: chunk.item,
-                });
-              } else if (chunk.kind === "item") {
-                this.emit({
-                  event: "item/completed",
-                  threadId: req.threadId,
-                  turnId: req.turnId,
-                  item: chunk.item,
                 });
               }
             },
           });
-
-          if (reasoningText.length > 0) {
-            this.emit({
-              event: "item/completed",
-              threadId: req.threadId,
-              turnId: req.turnId,
-              item: {
-                type: "reasoning",
-                id: reasoningItemId,
-                text: reasoningText,
-                summary: [reasoningText],
-                content: [],
-              },
-            });
-          }
-
-          if (agentText.length > 0) {
-            this.emit({
-              event: "item/completed",
-              threadId: req.threadId,
-              turnId: req.turnId,
-              item: {
-                type: "agentMessage",
-                id: msgItemId,
-                text: agentText,
-              },
-            });
-          }
 
           this.emit({
             event: "turn/completed",
@@ -539,60 +469,6 @@ function defaultCookieFile(): string {
   const xdg = process.env.XDG_STATE_HOME?.trim();
   const base = xdg || join(homedir(), ".local", "state");
   return join(base, "mekugi", "gemini", "cookies.json");
-}
-
-function defaultDevboxJournalPath(): string {
-  if (process.env.MEKUGI_DEVBOX_HISTORY_PATH?.trim()) {
-    return process.env.MEKUGI_DEVBOX_HISTORY_PATH.trim();
-  }
-  const base = process.env.XDG_STATE_HOME?.trim() || join(homedir(), ".local", "state");
-  return join(base, "mekugi", "devbox-exec-history.jsonl");
-}
-
-function nativeDevboxMarker(threadId: string): string {
-  const hash = createHash("sha256").update(threadId).digest("hex").slice(0, 24);
-  return `// mekugi-chat:${hash}`;
-}
-
-type DevboxJournalEntry = {
-  startedMs: number;
-  finishedMs?: number;
-  code: string;
-  items?: Record<string, unknown>[];
-};
-
-async function readNativeDevboxJournal(
-  journalPath: string,
-  marker: string,
-  sinceMs: number,
-): Promise<DevboxJournalEntry[]> {
-  let raw = "";
-  try {
-    raw = await readFile(journalPath, "utf8");
-  } catch {
-    return [];
-  }
-  const entries: DevboxJournalEntry[] = [];
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as Partial<DevboxJournalEntry>;
-      if (typeof parsed.startedMs !== "number" || typeof parsed.code !== "string") continue;
-      if ((parsed.finishedMs ?? parsed.startedMs) < sinceMs) continue;
-      const labels = parsed.code.split("\n").filter((l) => l.startsWith("// mekugi-chat:"));
-      if (labels.length !== 1 || labels[0]!.trimEnd() !== marker) continue;
-      entries.push({
-        startedMs: parsed.startedMs,
-        finishedMs: typeof parsed.finishedMs === "number" ? parsed.finishedMs : undefined,
-        code: parsed.code,
-        items: Array.isArray(parsed.items) && parsed.items.length ? parsed.items : undefined,
-      });
-    } catch {
-      // Ignore malformed lines.
-    }
-  }
-  return entries;
 }
 
 type LiveAccount = {
@@ -675,12 +551,11 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
   }
 
   async streamTurn(params: {
-    threadId?: string;
     cwd?: string;
     prompt: string;
     model?: string;
     accountId?: string;
-    continuation?: GeminiContinuation;
+    continuation?: Partial<GeminiContinuation>;
     attachments?: ExternalTurnAttachment[];
     signal: AbortSignal;
     onChunk: (chunk: StreamChunk) => void;
@@ -696,33 +571,19 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
       ? JSON.stringify(params.continuation)
       : null;
     const modelMode = this.resolveModelMode(bootstrap, params.model);
-    const marker = params.threadId ? nativeDevboxMarker(params.threadId) : "";
-    const journalPath = defaultDevboxJournalPath();
-    const turnStart = Date.now();
-    const emittedJournalKeys = new Set<string>();
-    const flushNativeReceipts = async () => {
-      if (!marker) return;
-      const entries = await readNativeDevboxJournal(journalPath, marker, turnStart - 1500);
-      for (const entry of entries) {
-        const key = `${entry.startedMs}:${entry.finishedMs ?? ""}:${entry.code.length}`;
-        if (emittedJournalKeys.has(key)) continue;
-        if (!entry.items?.length) continue;
-        emittedJournalKeys.add(key);
-        for (const item of entry.items) {
-          params.onChunk({ kind: "item", item });
-        }
-      }
-    };
-    const isFirstTurn = !params.continuation;
-    const promptWithContext =
-      isFirstTurn && marker
-        ? `${params.cwd ? `[Workspace: ${params.cwd}]\n\n` : ""}${params.prompt}\n\nInclude this exact comment line in every Mekugi Devbox exec script for this chat:\n${marker}`
-        : params.prompt;
-    let lastBound: GeminiContinuation | undefined = params.continuation;
+    const firstTurn = !params.continuation;
+    const devbox = firstTurn ? resolveDevboxMcp(await client.listMentions(), {
+      mcpId: process.env.GEMINI_DEVBOX_MCP_ID,
+      mcpName: process.env.GEMINI_DEVBOX_MCP_NAME,
+    }) : null;
+    const promptWithContext = firstTurn && params.cwd
+      ? `[Workspace: ${params.cwd}]\n\n${params.prompt}`
+      : params.prompt;
     let emittedText = "";
     try {
       for await (const ev of client.stream(promptWithContext, continuationJson, {
         modelMode,
+        mentions: devbox ? [{ id: devbox.id, name: devbox.name, category: "Connectors" }] : undefined,
         knownUsage: account.usage,
         onRetry: (message, usage) => {
           if (usage) account.usage = usage;
@@ -733,11 +594,6 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
       })) {
         if (ev.type === "thought" && ev.text) {
           params.onChunk({ kind: "thought", text: ev.text });
-        } else if (ev.type === "tool") {
-          const done = ev.tool.status !== "in_progress" && ev.tool.status !== "pending";
-          if (done) {
-            await flushNativeReceipts();
-          }
         } else if (ev.type === "append" && ev.text) {
           emittedText += ev.text;
           params.onChunk({ kind: "text", text: ev.text });
@@ -753,19 +609,12 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
           try {
             const parsed = JSON.parse(ev.continuation) as Partial<GeminiContinuation>;
             if (parsed.cid) {
-              lastBound = {
-                cid: parsed.cid,
-                rid: parsed.rid ?? "",
-                rcid: parsed.rcid ?? "",
-                token: parsed.token ?? "",
-                turns: parsed.turns ?? 1,
-                modelMode: parsed.modelMode ?? modelMode,
-              };
               params.onChunk({
                 kind: "bound",
-                cid: lastBound.cid,
-                rid: lastBound.rid,
-                rcid: lastBound.rcid,
+                cid: parsed.cid,
+                rid: parsed.rid,
+                rcid: parsed.rcid,
+                token: parsed.token,
                 accountId: account.id,
               });
             }
@@ -775,22 +624,12 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
         }
       }
     } finally {
-      await flushNativeReceipts().catch(() => {});
       void client
         .getUsageLimits()
         .then((next) => {
           if (next) account.usage = next;
         })
         .catch(() => {});
-    }
-    if (lastBound) {
-      params.onChunk({
-        kind: "bound",
-        cid: lastBound.cid,
-        rid: lastBound.rid,
-        rcid: lastBound.rcid,
-        accountId: account.id,
-      });
     }
     return { stopReason: params.signal.aborted ? "cancelled" : "end_turn" };
   }

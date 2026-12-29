@@ -19,25 +19,16 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
     expect(prompt.endsWith("Implement feature X")).toBe(true);
   });
 
-  test("turn/start binds remote session, streams deltas, and emits native ThreadItems", async () => {
+  test("turn/start forwards the remote cursor and provider deltas", async () => {
     const events: ExternalRunnerEvent[] = [];
     let capturedPrompt = "";
     const transport: GeminiRunnerTransport = {
       async streamTurn({ prompt, onChunk }) {
         capturedPrompt = prompt;
-        onChunk({ kind: "bound", cid: "c_123", rid: "r_1", rcid: "rc_1", accountId: "acct-1" });
+        onChunk({ kind: "bound", cid: "c_123", rid: "r_1", rcid: "rc_1", token: "cursor", accountId: "acct-1" });
         onChunk({ kind: "thought", text: "planning..." });
         onChunk({ kind: "text", text: "Hello " });
         onChunk({ kind: "text", text: "world" });
-        onChunk({
-          kind: "item",
-          item: {
-            type: "commandExecution",
-            id: "cmd-1",
-            command: "git status",
-            status: "completed",
-          },
-        });
         return { stopReason: "end_turn" };
       },
       async deleteConversation() {},
@@ -59,10 +50,11 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
 
     expect(capturedPrompt).toContain("Stay concise");
     expect(capturedPrompt).toContain("prev-handoff");
-    expect(events.some((e) => e.event === "session/bound" && e.remoteSessionId === "c_123")).toBe(true);
-    expect(events.some((e) => e.event === "item/delta" && e.kind === "reasoning" && e.delta === "planning...")).toBe(true);
-    expect(events.some((e) => e.event === "item/completed" && e.item.type === "commandExecution")).toBe(true);
-    expect(events.some((e) => e.event === "item/completed" && e.item.type === "agentMessage" && e.item.text === "Hello world")).toBe(true);
+    expect(events[0]).toMatchObject({ event: "session/bound", turnId: "turn-1", remoteSessionId: "c_123", continuationToken: "cursor" });
+    expect(events.slice(1, 4)).toEqual(["planning...", "Hello ", "world"].map((delta, i) => ({
+      event: "item/delta", threadId: "t-1", turnId: "turn-1",
+      kind: i === 0 ? "reasoning" : "agentMessage", delta,
+    })));
     expect(events.at(-1)).toEqual({
       event: "turn/completed",
       id: 1,
@@ -114,7 +106,8 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
     const events: ExternalRunnerEvent[] = [];
 
     const transport: GeminiRunnerTransport = {
-      async streamTurn({ prompt, attachments, onChunk }) {
+      async streamTurn({ prompt, attachments, continuation, onChunk }) {
+        if (seenPrompts.length) expect(continuation?.token).toBe("continue-1");
         seenPrompts.push(prompt);
         seenAttachments.push(attachments ?? []);
         onChunk({ kind: "bound", cid: "c_att_1", rid: "r_att_1", rcid: "rc_att_1" });
@@ -153,6 +146,7 @@ describe("NativeGeminiRunner (ADR-0005)", () => {
       remoteSessionId: "c_att_1",
       remoteResponseId: "r_att_1",
       remoteChoiceId: "rc_att_1",
+      continuationToken: "continue-1",
       preload: {
         instructions: "### /tmp/AGENTS.md\n\nStanding rule",
       },

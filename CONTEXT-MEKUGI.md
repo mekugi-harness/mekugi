@@ -26,7 +26,10 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   shared MCP sessions, async validation and host file operations
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),
-  ACP Code Mode tools and receipts (`app-server/src/code_mode_mcp`),
+  ACP Code Mode tools (`app-server/src/code_mode_mcp`), shared native
+  receipts (`code-mode/src/{receipts,receipt_delivery}.rs`), Gemini Web
+  turns (`app-server/src/{external_backend,external_backend_lifecycle}.rs`),
+  remote cursors (`state/src/runtime/external_backends.rs`),
   executor filesystem observations and effects (`exec-server`),
   project switching (`core/src/session/project_switch.rs` and
   `core/src/tools/handlers/switch_project.rs`),
@@ -77,7 +80,7 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, Markdown media, Gemini videos, AGY and Gemini dictation |
+| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, Markdown media, Gemini videos, AGY and Gemini dictation, [native Gemini transport](docs/adr/0005-native-gemini-web-backend.md) |
 | `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
 | `internal/headless` | Noninteractive automation client and JSONL host evidence |

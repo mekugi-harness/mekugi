@@ -377,13 +377,15 @@ to the adapter in your Mekugi checkout:
 review [what Google receives](providers.md#gemini-web-session-context)
 before starting a chat.
 
-Mekugi asks Gemini to include a chat label in each Devbox script.
-The connector saves matching command and output records in a private
-`devbox-receipts/` directory beside the Gemini cookie file. Reopening
-the chat restores those details even after the shared journal rotates.
-Deleting the conversation through Mekugi removes its saved records.
-If no matching record exists, the transcript marks the command as
-unavailable. Stop requires a matching live cell reported by Devbox.
+Native Gemini threads show reasoning and local Devbox actions in the
+same transcript as Codex. Run Devbox and app-server as the same user on
+the same host. Gemini receives a fresh ticket to include in each Devbox
+exec for that turn. Actions without the ticket cannot reach the transcript.
+Completed items are saved with the thread, not in a shared command log.
+
+The ACP connector does not replay local command logs. Deleting an ACP
+conversation still removes any older saved records for that conversation
+from `devbox-receipts/` beside the draft session file.
 
 For Gemini wake-ups, run the connector and the default gRPC Devbox as
 the same user on the same host. Update both Devbox and Mekugi MCP, then
