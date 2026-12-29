@@ -22,8 +22,8 @@ git diff rust-v0.173.0 HEAD
   summaries in `exec`, and unused upstream tools and globals are removed
   (`tool_search`, `write_stdin`, MCP resource tools, `setTimeout` /
   `clearTimeout`, `notify`, `yield_control`, `wait_for_environment`,
-  `request_permissions`, plugin-install tools, `skills__*` tools,
-  `test_sync_tool`, and the memories feature/crates).
+  `request_permissions`, plugin-install tools and their suggestion fetches,
+  `skills__*` tools, `test_sync_tool`, and the memories feature/crates).
 
 - The native workspace targets the 0.180.0 model client contract for GPT-6.3
   Astra. This version drives catalog discovery, cache compatibility and request

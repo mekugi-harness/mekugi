@@ -20,7 +20,6 @@ use crate::context::ContextualUserFragment;
 use crate::context::UserVerificationNotice;
 use crate::context_manager::rejected_audio;
 use crate::cyber_access_program;
-use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::feedback_tags;
 use crate::hook_runtime::drain_async_hook_results;
 use crate::hook_runtime::inspect_pending_input;
@@ -63,24 +62,17 @@ use crate::stream_events_utils::handle_output_item_done;
 use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::stream_events_utils::raw_assistant_output_text_from_item;
-use crate::tools::ToolRouter;
 use crate::tools::code_mode::LiveFsPreview;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
-use crate::tools::router::ToolSuggestCandidates;
-use crate::tools::router::ToolSuggestPresentation;
-use crate::tools::spec_plan::build_tool_router;
 use crate::util::error_or_panic;
 use codex_async_utils::OrCancelExt;
-use codex_core_plugins::RecommendedPluginCandidatesInput;
-use codex_extension_api::ExtensionData;
 use codex_extension_api::TurnInputContext;
 use codex_extension_api::TurnInputEnvironment;
 use codex_features::Feature;
 use codex_file_system::EnvironmentAccess;
 use codex_history::ResponseItemEnvelope;
 use codex_hooks::SamplingKind;
-use codex_login::CodexAuth;
 use codex_protocol::ResponseItemId;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::error::CodexErr;
@@ -115,10 +107,8 @@ use codex_skills_extension::SelectedSkillContext;
 use codex_skills_extension::selected_skill_identity;
 use codex_skills_extension::validate_required_skills;
 use codex_thread_store::PersistContext;
-use codex_tools::DiscoverableTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_stream_parser::AssistantTextChunk;
 use futures::prelude::*;
@@ -1910,106 +1900,6 @@ async fn run_sampling_request(
     }
 }
 
-pub(super) enum PreparedToolRecommendations {
-    Endpoint(Vec<DiscoverableTool>),
-    Legacy(Option<CodexAuth>),
-}
-
-impl PreparedToolRecommendations {
-    #[instrument(name = "plugins.recommendations.load", level = "info", skip_all)]
-    pub(super) async fn load(sess: &Session, turn_context: &TurnContext) -> Self {
-        let auth = sess.services.auth_manager.auth().await;
-        let endpoint_candidates = sess
-            .services
-            .plugins_manager
-            .recommended_plugin_candidates_for_config(RecommendedPluginCandidatesInput {
-                plugins_config: &turn_context.config.plugins_config_input(),
-                auth: auth.as_ref(),
-                disabled_tools: &turn_context.config.tool_suggest.disabled_tools,
-                app_server_client_name: turn_context.app_server_client_name.as_deref(),
-            })
-            .await;
-        match endpoint_candidates {
-            Some(tools) => Self::Endpoint(tools),
-            None => Self::Legacy(auth),
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-#[instrument(level = "trace",
-    skip_all,
-    fields(
-        turn_id = %turn_context.sub_id,
-        model = %model_info.slug,
-        apps_enabled = turn_context.apps_enabled()
-    )
-)]
-pub(super) async fn built_tools(
-    sess: &Session,
-    turn_context: &TurnContext,
-    model_info: &codex_protocol::openai_models::ModelInfo,
-    environments: &TurnEnvironmentSnapshot,
-    mcp: &Arc<codex_mcp::McpBinding>,
-    step_store: &ExtensionData,
-    prepared_recommendations: Option<PreparedToolRecommendations>,
-    dynamic_tools: &[codex_protocol::dynamic_tools::DynamicToolSpec],
-) -> CodexResult<Arc<ToolRouter>> {
-    let apps_enabled = turn_context.apps_enabled();
-    let tool_suggest_candidates = match prepared_recommendations {
-        Some(PreparedToolRecommendations::Endpoint(tools)) => Some(ToolSuggestCandidates {
-            tools,
-            presentation: ToolSuggestPresentation::RecommendationContext,
-        }),
-        Some(PreparedToolRecommendations::Legacy(auth)) if apps_enabled => {
-            match crate::plugins::list_tool_suggest_discoverable_plugins(
-                &turn_context.config,
-                sess.services.plugins_manager.as_ref(),
-                auth.as_ref(),
-                &[],
-            )
-            .instrument(trace_span!("built_tools.load_discoverable_tools"))
-            .await
-            {
-                Ok(plugins) => {
-                    let tools = plugins
-                        .into_iter()
-                        .map(codex_tools::DiscoverableTool::from)
-                        .collect();
-                    let tools = filter_request_plugin_install_discoverable_tools_for_client(
-                        tools,
-                        turn_context.app_server_client_name.as_deref(),
-                    );
-                    (!tools.is_empty()).then_some(ToolSuggestCandidates {
-                        tools,
-                        presentation: ToolSuggestPresentation::ListTool,
-                    })
-                }
-                Err(err) => {
-                    warn!("failed to load discoverable tool suggestions: {err:#}");
-                    None
-                }
-            }
-        }
-        Some(PreparedToolRecommendations::Legacy(_)) | None => None,
-    };
-    let router = build_tool_router(
-        sess,
-        turn_context,
-        model_info,
-        environments,
-        mcp,
-        step_store,
-        dynamic_tools,
-    )?;
-    if let Some(candidates) = tool_suggest_candidates
-        && candidates.presentation == ToolSuggestPresentation::RecommendationContext
-    {
-        step_store.insert(candidates);
-    }
-    Ok(Arc::new(router))
-}
-
 /// Keep the ordinary last message and the last accepted final distinguishable:
 /// commentary after a final must not replace the answer to a stopped root turn.
 #[derive(Debug, Default)]
@@ -2046,20 +1936,6 @@ pub(super) struct AssistantMessageStreamParsers {
 type ParsedAssistantTextDelta = AssistantTextChunk;
 
 impl AssistantMessageStreamParsers {
-    pub(super) fn new() -> Self {
-        Self {
-            parsers_by_item: HashMap::new(),
-            resolver: None,
-        }
-    }
-
-    pub(super) fn with_resolver(resolver: Arc<CoreRefResolver>) -> Self {
-        Self {
-            parsers_by_item: HashMap::new(),
-            resolver: Some(resolver),
-        }
-    }
-
     fn parser_mut(&mut self, item_id: &str) -> &mut AnswerStream {
         let resolver = self.resolver.clone();
         self.parsers_by_item
@@ -2527,14 +2403,21 @@ async fn try_run_sampling_request(
         .map(std::string::ToString::to_string)
         .unwrap_or_else(|| "default".to_string());
     let session_tmp = std::env::temp_dir().join(format!("mekugi-session-{}", sess.thread_id));
-    let resolver = Arc::new(CoreRefResolver::new(
-        turn_context.cwd.to_path_buf(),
-        turn_context.config.codex_home.to_path_buf(),
-        Some(sess.thread_id),
-        Some(session_tmp),
-    ));
-    let mut assistant_message_stream_parsers =
-        AssistantMessageStreamParsers::with_resolver(resolver);
+    let resolver = step_context
+        .environments
+        .local_environment_cwd()
+        .map(|cwd| {
+            Arc::new(CoreRefResolver::new(
+                cwd.to_path_buf(),
+                turn_context.config.codex_home.to_path_buf(),
+                Some(sess.thread_id),
+                Some(session_tmp),
+            ))
+        });
+    let mut assistant_message_stream_parsers = AssistantMessageStreamParsers {
+        resolver,
+        ..Default::default()
+    };
     let defer_streamed_turn_items_for_contributors =
         !sess.services.extensions.turn_item_contributors().is_empty();
     let mut active_item_is_streaming_to_client = false;

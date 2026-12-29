@@ -296,7 +296,6 @@ use self::session::SessionSettingsCommit;
 pub(crate) use self::session::SessionSettingsUpdate;
 #[cfg(test)]
 use self::turn::AssistantMessageStreamParsers;
-use self::turn::PreparedToolRecommendations;
 use self::turn::RealtimeEventText;
 use self::turn::agent_message_text;
 use self::turn::realtime_text_for_event;
@@ -329,7 +328,7 @@ use crate::tasks::ReviewTask;
 #[cfg(test)]
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::sandboxing::ApprovalStore;
-use crate::tools::spec_plan::tool_suggest_enabled;
+use crate::tools::spec_plan::build_tool_router;
 use crate::turn_timing::TurnTimingState;
 use crate::turn_timing::record_turn_ttfm_metric;
 use crate::unified_exec::UnifiedExecProcessManager;
@@ -4378,24 +4377,15 @@ impl Session {
             }
             let captured_executor_discovery_v2 = executor_capability_discovery_v2.as_deref();
             let catalogs = self.lock_cloud_catalogs().await;
-            let (mcp, prepared_recommendations) = tokio::join!(
-                // MCP refresh can be large; keep it off the sampling request's stack.
-                Box::pin(self.mcp_runtime_for_step(
-                    turn_context.as_ref(),
-                    &selected_capability_roots,
-                    captured_executor_discovery_v2,
-                    required_servers,
-                    required_plugins,
-                )),
-                async {
-                    if tool_suggest_enabled(&turn_context) {
-                        Some(PreparedToolRecommendations::load(self, &turn_context).await)
-                    } else {
-                        None
-                    }
-                },
-            );
-            let mcp = mcp?;
+            // MCP refresh can be large; keep it off the sampling request's stack.
+            let mcp = Box::pin(self.mcp_runtime_for_step(
+                turn_context.as_ref(),
+                &selected_capability_roots,
+                captured_executor_discovery_v2,
+                required_servers,
+                required_plugins,
+            ))
+            .await?;
             // Skill and hook admission must use the policy published with this binding.
             let mut plugin_config = turn_context.config.as_ref().clone();
             plugin_config.plugins = mcp.config().plugins.clone();
@@ -4485,17 +4475,15 @@ impl Session {
             }
             drop(catalogs);
             extension_data.insert(selected_plugins);
-            let tool_router = turn::built_tools(
+            let tool_router = Arc::new(build_tool_router(
                 self.as_ref(),
                 turn_context.as_ref(),
                 &settings.model_info,
                 &environments,
                 &mcp,
                 &extension_data,
-                prepared_recommendations,
                 &dynamic_tools,
-            )
-            .await?;
+            )?);
             Ok::<_, CodexErr>((executor_hook_sources, mcp, tool_router, extension_data))
         });
         // Tool discovery can stall behind the same instruction read. Only instruction errors
