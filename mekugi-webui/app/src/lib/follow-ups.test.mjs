@@ -178,7 +178,7 @@ test("a tool after an ACP reply retires the offer without exposing its frame", (
 });
 
 test("AGY validates the whole reply before splitting out figures and reuses settled actions", () => {
-  const prose = "Latency increased.\n[Figure: Latency](mekugi:figure/fig_abc-1234)\n";
+  const prose = "Latency increased.\n<MekugiFigure id='fig_abc-1234' label='Figure: Latency' />\n";
   const live = assistant(createAcpProjectionState(), prose + frame);
   assert.ok(projectActions(live).every((entry) => !entry.text?.includes("<follow_up_actions>")));
   const settled = finalizeAcpStreaming(live);

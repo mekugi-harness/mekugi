@@ -5,6 +5,7 @@
 //! one source of truth.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 
 use codex_app_server_protocol::ThreadItemPayload;
@@ -19,7 +20,26 @@ pub(crate) use codex_code_mode::receipts::record_fs_op;
 pub(crate) use codex_code_mode::receipts::record_view_image;
 pub(crate) use codex_code_mode::receipts::snapshot_before_fs_op;
 
-use crate::code_mode_mcp::figures::write_atomic_if_absent;
+/// Atomically writes `bytes` to `dir/filename` if the target does not already exist.
+fn write_atomic_if_absent(dir: &Path, filename: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let dest = dir.join(filename);
+    if dest.exists() {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".{filename}.{}.tmp", uuid::Uuid::now_v7()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &dest)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
+}
 
 pub(crate) fn save_receipt(
     figure_dir: &Path,

@@ -31,8 +31,8 @@ external service dependencies:
   `title`, `schedule_wakeup`) with `cd(path)` inside `exec` and nested
   `tools.request_user_input_async`, `tools.send_message_to_user_async`,
   native `fs`, `utils`, `tools.exec_command`, `tools.write_stdin`, and
-  `ui`, and writes frozen views directly into `acpbridge`'s figure
-  directory. `acpbridge` attaches the server via ACP `mcpServers` (passing
+  `ui`, and stores frozen views inside execution receipts.
+  `acpbridge` attaches the server via ACP `mcpServers` (passing
   `X-Mekugi-Workdir` or `X-Mekugi-Workdir-Base64` for the session cwd)
   so `agy` works out of
   the box without deploying or running an external `mekugi-mcp` service.
@@ -47,9 +47,7 @@ external service dependencies:
 - **Lean system prompt append**: pass a concise, token-lean guidance block via
   `_meta.antigravity.systemPrompt.append` instructing `agy` to batch
   workspace inspection and edits inside `mekugi-mcp` `exec` cells, use
-  the `ui` tag for composed views and emit
-  the returned `mekugi:figure/` link on its own line, and avoid verbose
-  tool narration.
+  the `ui` tag for composed views, and avoid verbose tool narration.
 - **Auto-review and human approvals**: enable `_meta.antigravity.autoReview`
   by default (configurable per agent) instead of blanket
   `--dangerously-skip-permissions`, and surface `session/request_permission`
@@ -80,9 +78,8 @@ external service dependencies:
   them directly into native `Read` / `Edit` / `Run` / `Image` / `Figure` rows
   (falling back to lightweight JS AST parsing only for legacy sessions without
   receipts).
-- **Figures rendering**: parse `[Figure: <title>](mekugi:figure/<id>)` lines
-  in ACP assistant messages and render them inline using `FigureView.svelte`
-  backed by `GET /api/acp/figures/{id}` on the machine's connector.
+- **Figure rendering**: render frozen views from structured receipts.
+  The connector still resolves file-backed figures in older histories.
 
 ## Consequences and non-goals
 

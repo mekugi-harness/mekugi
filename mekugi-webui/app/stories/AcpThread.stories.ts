@@ -75,13 +75,26 @@ function buildIdleProjection() {
     ],
   });
   state = applyAcpSessionUpdate(state, {
+    sessionUpdate: "tool_call",
+    toolCallId: "latency",
+    title: "MCP Tool exec",
+    status: "completed",
+    mekugiItems: [
+      {
+        type: "functionCallOutput",
+        namespace: "functions",
+        name: "figure",
+        id: "code-mode-figure:latency",
+        output: sampleFigureJson,
+      },
+    ],
+  });
+  state = applyAcpSessionUpdate(state, {
     sessionUpdate: "agent_message_chunk",
     content: {
       type: "text",
       text: [
-        "All `acpbridge` tests pass on `arch-dev`. Here is the measured latency breakdown:",
-        "",
-        "[Figure: ACP Bridge Latency](mekugi:figure/acp_lat_01)",
+        "All `acpbridge` tests pass on `arch-dev`. The chart shows the measured latency breakdown.",
         "",
         "Increasing `maxBufferedUpdates` to `512` gives reconnecting browsers headroom during long turns.",
       ].join("\n"),
@@ -275,9 +288,6 @@ export const IdleWithCodeModeAndFigure: Story = {
       cwd: "/home/yusing/projects/mekugi",
       activeTurn: false,
       projection: buildIdleProjection(),
-      figures: {
-        acp_lat_01: { status: "ready", raw: sampleFigureJson },
-      },
     },
   },
   async play({ canvas, userEvent }) {

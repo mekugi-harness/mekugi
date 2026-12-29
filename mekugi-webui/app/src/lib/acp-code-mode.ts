@@ -26,7 +26,6 @@ export interface AcpCodeModeOutputParsed {
   scriptFailed: boolean;
   errorText?: string;
   outputText?: string;
-  figures: AcpEmittedFigure[];
 }
 
 export interface AcpCodeModeCell {
@@ -42,7 +41,6 @@ export interface AcpCodeModeCell {
   durationMs?: number;
   scriptFailed?: boolean;
   errorText?: string;
-  figures?: AcpEmittedFigure[];
   summary: string;
 }
 
@@ -52,8 +50,6 @@ export interface AcpDiffLike {
 }
 
 const WALL_TIME_RE = /^Wall time:\s*([0-9]+(?:\.[0-9]+)?)\s*seconds\s*$/;
-const FIGURE_SAVED_RE =
-  /^Figure saved\.\s+Embed it in your reply on its own line as\s+\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)\.?\s*$/;
 const FIGURE_PLACEHOLDER_RE = /^\[figure:\s*[a-z0-9_-]+\]\s*$/i;
 
 export function asJsonRecord(value: unknown): Record<string, unknown> | undefined {
@@ -109,15 +105,7 @@ export function extractMcpEnvelope(rawInput: unknown): {
 }
 
 export function parseCodeModeOutput(raw: string | undefined): AcpCodeModeOutputParsed {
-  if (!raw) return { scriptFailed: false, figures: [] };
-
-  const figures: AcpEmittedFigure[] = [];
-  const seenFigs = new Set<string>();
-  const addFigure = (id: string, label?: string) => {
-    if (seenFigs.has(id)) return;
-    seenFigs.add(id);
-    figures.push({ id, label: label?.trim() || undefined });
-  };
+  if (!raw) return { scriptFailed: false };
 
   const rawLines = raw.replace(/\r\n/g, "\n").split("\n");
   let idx = 0;
@@ -169,11 +157,6 @@ export function parseCodeModeOutput(raw: string | undefined): AcpCodeModeOutputP
 
   const remaining = sawHeader || inOutput ? rawLines.slice(idx) : rawLines;
   for (const line of remaining) {
-    const figSaved = FIGURE_SAVED_RE.exec(line.trim());
-    if (figSaved) {
-      addFigure(figSaved[2], figSaved[1]);
-      continue;
-    }
     if (FIGURE_PLACEHOLDER_RE.test(line.trim())) {
       continue;
     }
@@ -186,7 +169,7 @@ export function parseCodeModeOutput(raw: string | undefined): AcpCodeModeOutputP
 
   const errorText = errorLines.join("\n").trim() || undefined;
   const outputText = outputLines.join("\n").trim() || undefined;
-  return { durationMs, scriptFailed, errorText, outputText, figures };
+  return { durationMs, scriptFailed, errorText, outputText };
 }
 
 function cleanLines(text: string | undefined): string[] | undefined {

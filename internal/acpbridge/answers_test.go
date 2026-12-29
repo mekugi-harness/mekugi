@@ -234,3 +234,22 @@ func TestNativeAnswerWorkerBridge(t *testing.T) {
 		t.Fatalf("bad replay: %+v", replay)
 	}
 }
+
+func TestHistoryImportsSavedFigureAcrossChunks(t *testing.T) {
+	b, key, s, _ := answerTestBridge(t, "")
+	b.mu.Lock()
+	s.activeTurn = false
+	s.loading = true
+	s.staging = &sessionTranscript{}
+	b.mu.Unlock()
+
+	const example = "~~~\n[Example](mekugi:figure/example)\n~~~\n"
+	sendAnswer(t, b, key, "append", example+"Report\n[Figure: Data](mekugi:fig")
+	sendAnswer(t, b, key, "append", "ure/fig_0123456789abcdef)\nDone")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.finishHistoryLocked(s.staging)
+	if got := s.staging.items[0].Text; got != example+"Report\n<MekugiFigure id=\"fig_0123456789abcdef\" label=\"Figure: Data\" />\nDone" {
+		t.Fatalf("unexpected history: %q", got)
+	}
+}

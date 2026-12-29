@@ -551,11 +551,6 @@ export class AcpStreamAdapter extends AcpThreadActions {
             }
           }
         }
-        if (item.codeMode?.figures?.length) {
-          for (const fig of item.codeMode.figures) {
-            untrack(() => state.loadFigure(fig.id));
-          }
-        }
         for (const message of asyncMessages(item)) {
           for (const seg of parseAcpFigureSegments(message)) {
             if (seg.kind === "figure" && seg.id) {

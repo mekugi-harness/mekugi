@@ -334,7 +334,15 @@ func (b *Bridge) finishHistoryLocked(staging *sessionTranscript) {
 			}
 			staging.items[src.index].applyAnswer(delta)
 		}
-		staging.items[src.index].answer = nil
+		item := &staging.items[src.index]
+		item.answer = nil
+		if strings.Contains(item.Text, "mekugi:figure/") {
+			text := item.Text
+			b.mu.Unlock()
+			imported := importFigureLinks(text)
+			b.mu.Lock()
+			staging.items[src.index].Text = imported
+		}
 	}
 	staging.answers = nil
 }

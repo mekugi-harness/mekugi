@@ -6,7 +6,6 @@
 //! Mode runtime and figure support without any external `mekugi-mcp` service.
 
 mod async_user;
-mod figures;
 mod pty;
 mod receipts;
 
@@ -65,8 +64,6 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::code_mode_mcp::async_user::handle_schedule_wakeup;
-use crate::code_mode_mcp::figures::load_figure;
-use crate::code_mode_mcp::figures::save_figure;
 use crate::code_mode_mcp::pty::PtyManager;
 use crate::code_mode_mcp::receipts::ReceiptRecorder;
 use crate::code_mode_mcp::receipts::load_receipt;
@@ -301,7 +298,6 @@ fn build_router(state: Arc<ServerState>) -> Router {
     Router::new()
         .route("/mcp", post(handle_mcp_post).delete(handle_mcp_delete))
         .route("/health", get(handle_health))
-        .route("/figures/{id}", get(handle_figure_get))
         .route("/receipts/lookup", post(handle_receipt_lookup))
         .route("/processes", get(handle_processes_list))
         .route(
@@ -489,33 +485,6 @@ fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn handle_health() -> impl IntoResponse {
     (StatusCode::OK, axum::Json(json!({ "status": "ok" })))
-}
-
-async fn handle_figure_get(
-    State(state): State<Arc<ServerState>>,
-    headers: HeaderMap,
-    AxumPath(id): AxumPath<String>,
-) -> Response {
-    if !check_auth(&headers, state.token.as_deref()) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let figure_dir = state.figure_dir.clone();
-    let loaded = tokio::task::spawn_blocking(move || load_figure(&figure_dir, &id))
-        .await
-        .ok()
-        .flatten();
-    match loaded {
-        Some(raw) => (
-            StatusCode::OK,
-            [(
-                axum::http::header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json; charset=utf-8"),
-            )],
-            raw,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
 }
 
 #[derive(Deserialize)]
@@ -1079,7 +1048,7 @@ async fn format_runtime_response(
     };
 
     let mut text_parts: Vec<String> = Vec::new();
-    let mut figure_jsons: Vec<String> = Vec::new();
+    let mut has_figures = false;
     let mut image_blocks: Vec<Value> = Vec::new();
 
     for item in items {
@@ -1090,7 +1059,14 @@ async fn format_runtime_response(
                 }
             }
             FunctionCallOutputContentItem::InputFigure { json } => {
-                figure_jsons.push(json);
+                // The host already emitted the model-facing text marker.
+                if let Some((_, _, recorder)) = receipt_ctx {
+                    recorder.record_figure(uuid::Uuid::now_v7().to_string(), json);
+                    has_figures = true;
+                } else {
+                    text_parts.push("Missing figure receipt context.".to_string());
+                    failed = true;
+                }
             }
             FunctionCallOutputContentItem::InputImage { image_url, .. } => {
                 if let Some((mime, data)) = parse_data_url_image(&image_url) {
@@ -1109,44 +1085,10 @@ async fn format_runtime_response(
         }
     }
 
-    let mut figure_lines: Vec<String> = Vec::new();
-    if !figure_jsons.is_empty() {
-        let dir = figure_dir.to_path_buf();
-        let saved = tokio::task::spawn_blocking(move || {
-            figure_jsons
-                .into_iter()
-                .map(|raw| save_figure(&dir, &raw).map(|fig| (fig, raw)))
-                .collect::<Vec<_>>()
-        })
-        .await
-        .unwrap_or_default();
-
-        for result in saved {
-            match result {
-                Ok((fig, raw_json)) => {
-                    if let Some((_, _, recorder)) = receipt_ctx {
-                        recorder.record_figure(fig.id.clone(), raw_json);
-                    }
-                    figure_lines.push(fig.receipt_line());
-                }
-                Err(err) => tracing::warn!("failed to persist code-mode figure: {err}"),
-            }
-        }
-    }
-
     let mut out = header;
-    let body = text_parts.join("\n");
-    if !body.is_empty() || !figure_lines.is_empty() {
+    if !text_parts.is_empty() {
         out.push_str("\nOutput:\n");
-        if !body.is_empty() {
-            out.push_str(&body);
-            if !figure_lines.is_empty() {
-                out.push('\n');
-            }
-        }
-        if !figure_lines.is_empty() {
-            out.push_str(&figure_lines.join("\n"));
-        }
+        out.push_str(&text_parts.join("\n"));
     }
     let mut change = pending.unwrap_or_else(|error| {
         out.push_str(&format!("\ncd: {error}"));
@@ -1191,7 +1133,7 @@ async fn format_runtime_response(
                     out.truncate(before_cd);
                     out.push_str(&format!("\ncd receipt delivery failed: {err}"));
                     failed = true;
-                } else if messaging {
+                } else if messaging || has_figures {
                     out.push_str(&format!("\nReceipt delivery failed: {err}"));
                     failed = true;
                 }
