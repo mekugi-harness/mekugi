@@ -277,6 +277,12 @@ class CargoEnvironmentTests(unittest.TestCase):
 
 
 class NativeRunnerTests(unittest.TestCase):
+    def setUp(self):
+        # No real build takes place. Low-space cases supply their own usage.
+        usage = patch.object(build.shutil, "disk_usage", return_value=SimpleNamespace(free=8 * 1024**3))
+        usage.start()
+        self.addCleanup(usage.stop)
+
     def test_replace_read_only_binaries_after_both_copies_succeed(self):
         binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
         with tempfile.TemporaryDirectory() as directory:
@@ -568,21 +574,42 @@ class NativeRunnerTests(unittest.TestCase):
             nextest=True,
         )
         self.assertEqual(copies, 3)
-        # 1 build + 2 groups * (binaries-only list compile + metadata-reusing nextest run)
-        self.assertEqual(len(calls), 5)
-        stage = calls[0].args[0]
+        stage, = [call.args[0] for call in calls if call.args[0][1] == "build"]
         self.assertEqual(stage[stage.index("--features") + 1], "tokio/test-util")
-        self.assertEqual(calls[1].args[0][:7], [
-            "cargo", "nextest", "list", "--list-type", "binaries-only", "--message-format", "json",
+
+        lists = [call for call in calls if call.args[0][1:3] == ["nextest", "list"]]
+        self.assertCountEqual(
+            [("--lib" in call.args[0], "--test" in call.args[0]) for call in lists],
+            [(True, False), (False, True)],
+        )
+        metadata = {str(call.kwargs["stdout_path"]) for call in lists}
+        for call in lists:
+            self.assertIn("binaries-only", call.args[0])
+            self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", call.args[1])
+
+        expressions = []
+        for call in calls:
+            cmd, env = call.args
+            if cmd[1:3] != ["nextest", "run"]:
+                continue
+            self.assertIn("CARGO_BIN_EXE_mekugi-app-server", env)
+            self.assertIn("--cargo-metadata", cmd)
+            self.assertIn(cmd[cmd.index("--binaries-metadata") + 1], metadata)
+            self.assertIn("--no-tests=fail", cmd)
+            expressions.append(cmd[cmd.index("-E") + 1])
+        self.assertCountEqual(expressions, [
+            f"(package(=runner-test) & test(~{name}))" for name in ("one", "two", "integration")
         ])
-        self.assertIsNotNone(calls[1].kwargs.get("stdout_path"))
-        self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", calls[1].args[1])
-        self.assertIn("--cargo-metadata", calls[2].args[0])
-        self.assertIn("--binaries-metadata", calls[2].args[0])
-        self.assertIn("CARGO_BIN_EXE_mekugi-app-server", calls[2].args[1])
-        self.assertEqual(calls[2].args[0][-2:], ["-E", "(package(runner-test) & (test(~one) | test(~two)))"])
-        self.assertIn("--binaries-metadata", calls[4].args[0])
-        self.assertEqual(calls[4].args[0][-2:], ["-E", "(package(runner-test) & (test(~integration)))"])
+
+    def test_cargo_fallback_rejects_a_filter_matching_only_ignored_tests(self):
+        with (
+            patch.dict(os.environ, {"CARGO_PKG_NAME": "runner-test"}),
+            patch.object(build.subprocess, "check_output", side_effect=[
+                "live: test\nstale: test\n", "stale: test\n",
+            ]),
+            self.assertRaisesRegex(SystemExit, "no runnable tests matching 'stale'"),
+        ):
+            build.run_test_harness("scenario", '{"runner-test":["live","stale"]}', '{}')
 
     def test_explicit_profile_and_stack_override_defaults(self):
         calls, _, _ = self.run_action("test", "--profile", "release", "--", "-p", "codex-core", "--lib", stack="16777216")

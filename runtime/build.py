@@ -426,7 +426,7 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
 def _run_nextest_with_runtime_env(
     metadata_raw: str,
     compile_args,
-    run_args,
+    run_batches,
     compile_env,
     runtime_env,
     *,
@@ -448,17 +448,18 @@ def _run_nextest_with_runtime_env(
             extra_configs=extra_configs,
             stdout_path=bins_path,
         )
-        run(
-            [
-                "cargo", "nextest", "run",
-                "--no-fail-fast", "--retries", "0",
-                "--cargo-metadata", str(meta_path),
-                "--binaries-metadata", str(bins_path),
-                *run_args,
-            ],
-            compile_env | runtime_env,
-            extra_configs=extra_configs,
-        )
+        for run_args in run_batches:
+            run(
+                [
+                    "cargo", "nextest", "run",
+                    "--no-fail-fast", "--retries", "0",
+                    "--cargo-metadata", str(meta_path),
+                    "--binaries-metadata", str(bins_path),
+                    *run_args,
+                ],
+                compile_env | runtime_env,
+                extra_configs=extra_configs,
+            )
 
 
 def _stage_binaries(source: Path, output: Path, binaries: list[tuple[str, str]]) -> None:
@@ -750,19 +751,20 @@ def main():
             runtime_env["CARGO_HOME"] = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
             runtime_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup"))
         if use_nextest:
-            # Build and execute each selector group in parallel with cargo-nextest.
+            # Compile once per target even when checking several selectors.
             for (kind, name), filters in batches.items():
                 batch_packages = [arg for package in filters for arg in ("-p", package)]
                 selector = [f"--{kind}", name] if name else ["--lib"]
-                pkg_clauses = []
+                # A live sibling must not mask a renamed suite.
+                expressions = []
                 for package, patterns in filters.items():
                     dedup = list(dict.fromkeys(patterns))
                     if "" in dedup:
-                        pkg_clauses.append(f"package({package})")
+                        expressions.append(f"package(={package})")
                     else:
-                        pat_expr = " | ".join(_nextest_substring(pat) for pat in dedup)
-                        pkg_clauses.append(f"(package({package}) & ({pat_expr}))")
-                filter_expr = " | ".join(pkg_clauses)
+                        expressions.extend(
+                            f"(package(={package}) & {_nextest_substring(pat)})" for pat in dedup
+                        )
                 # Compile once without runtime CARGO_BIN_EXE_* env vars, then run
                 # directly from the captured binary metadata without invoking Cargo again.
                 _run_nextest_with_runtime_env(
@@ -771,7 +773,7 @@ def main():
                         "--locked", "--cargo-profile", profile, "--target-dir", str(target_dir),
                         *batch_packages, *selector,
                     ],
-                    ["-E", filter_expr],
+                    [["--no-tests=fail", "-E", expr] for expr in expressions],
                     env,
                     runtime_env,
                     extra_configs=release_configs,
@@ -851,7 +853,7 @@ def main():
                 _run_nextest_with_runtime_env(
                     metadata_raw,
                     [*test_selection, "--bin", "mekugi-app-server", *suite_targets],
-                    [],
+                    [[]],
                     env,
                     suite_runtime_env,
                     extra_configs=release_configs,
@@ -897,7 +899,7 @@ def main():
             _run_nextest_with_runtime_env(
                 metadata_raw,
                 [*test_selection, *suite_targets],
-                filters,
+                [filters],
                 env,
                 suite_runtime_env,
                 extra_configs=release_configs,
@@ -933,6 +935,15 @@ def run_test_harness(harness: str, filters: str, runtime_env: str):
     patterns = json.loads(filters)[os.environ["CARGO_PKG_NAME"]]
     os.environ.update(json.loads(runtime_env))
     selected = [] if "" in patterns else list(dict.fromkeys(patterns))
+    # libtest succeeds even when a filter selects no runnable tests.
+    def listed(*args):
+        output = subprocess.check_output([harness, "--list", *args], text=True)
+        return {line.removesuffix(": test") for line in output.splitlines() if line.endswith(": test")}
+
+    runnable = listed() - listed("--ignored")
+    for pattern in selected or [""]:
+        if not any(pattern in name for name in runnable):
+            raise SystemExit(f"no runnable tests matching {pattern!r} in {harness}")
     os.execv(harness, [harness, "--", *selected] if selected else [harness])
 
 
