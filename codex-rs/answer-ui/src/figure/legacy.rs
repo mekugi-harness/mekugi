@@ -1,7 +1,6 @@
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::collections::VecDeque;
 
 use super::common::MAX_DETAIL_CHARS;
 use super::common::MAX_ID_CHARS;
@@ -153,7 +152,7 @@ pub(super) fn normalize(value: serde_json::Value) -> Result<FigureSpec, String> 
     Ok(spec)
 }
 
-fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
+fn validate_diagram(diagram: &DiagramFigure) -> Result<(), String> {
     if diagram.nodes.is_empty() || diagram.nodes.len() > MAX_DIAGRAM_NODES {
         return Err(format!(
             "figure.nodes must contain 1..={MAX_DIAGRAM_NODES} nodes"
@@ -185,8 +184,6 @@ fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
             return Err(format!("figure.nodes[{idx}].id must be unique"));
         }
     }
-    let mut indegree = vec![0usize; diagram.nodes.len()];
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); diagram.nodes.len()];
     for (idx, edge) in diagram.edges.iter().enumerate() {
         let Some(&from) = index_by_id.get(edge.from.as_str()) else {
             return Err(format!(
@@ -204,26 +201,6 @@ fn validate_diagram_dag(diagram: &DiagramFigure) -> Result<(), String> {
         if let Some(label) = edge.label.as_deref() {
             check_text(&format!("edges[{idx}].label"), label, MAX_ID_CHARS, false)?;
         }
-        adj[from].push(to);
-        indegree[to] += 1;
-    }
-    let mut queue: VecDeque<usize> = indegree
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, &deg)| (deg == 0).then_some(idx))
-        .collect();
-    let mut visited = 0usize;
-    while let Some(u) = queue.pop_front() {
-        visited += 1;
-        for &v in &adj[u] {
-            indegree[v] -= 1;
-            if indegree[v] == 0 {
-                queue.push_back(v);
-            }
-        }
-    }
-    if visited != diagram.nodes.len() {
-        return Err("figure.edges must form an acyclic directed graph".to_string());
     }
     Ok(())
 }
@@ -341,7 +318,7 @@ pub fn validate_figure_spec(spec: &FigureSpec) -> Result<(), String> {
                 diagram.unit.as_deref(),
                 diagram.note.as_deref(),
             )?;
-            validate_diagram_dag(diagram)?;
+            validate_diagram(diagram)?;
         }
     }
     Ok(())

@@ -93,6 +93,7 @@ type sessionState struct {
 	handledSessionTools   map[string]struct{}
 	handledSwitchTools    map[string]struct{}
 	lastHookStep          int
+	pendingUIErrors       []string
 }
 
 func (s *sessionState) isEmptyLocked() bool {
@@ -1077,6 +1078,16 @@ func (b *Bridge) handleSessionPrompt(client *wsClient, agent *agentProcess, proc
 		}
 		turnGen = sess.turnGen
 		sess.recordUserPromptLocked(forwardParams)
+		if len(sess.pendingUIErrors) > 0 {
+			notice := fmt.Sprintf(
+				"[mekugi-ui render error in your previous message: %s. The UI showed an error card instead of rendering the block; fix the mekugi-ui syntax/schema if you resend or update it.]",
+				strings.Join(sess.pendingUIErrors, "; "),
+			)
+			sess.pendingUIErrors = nil
+			if updated, ok := prependPromptNotice(forwardParams, notice); ok {
+				forwardParams = updated
+			}
+		}
 		b.mu.Unlock()
 		b.persistManagedSessions(managedSnap)
 		if usageUpdate != nil {

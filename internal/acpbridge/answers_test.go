@@ -2,6 +2,7 @@ package acpbridge
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"os"
 	"strings"
@@ -251,5 +252,19 @@ func TestHistoryImportsSavedFigureAcrossChunks(t *testing.T) {
 	b.finishHistoryLocked(s.staging)
 	if got := s.staging.items[0].Text; got != example+"Report\n<MekugiFigure id=\"fig_0123456789abcdef\" label=\"Figure: Data\" />\nDone" {
 		t.Fatalf("unexpected history: %q", got)
+	}
+}
+
+func TestPrependPromptNotice(t *testing.T) {
+	orig := jsontext.Value(`{"sessionId":"s1","prompt":[{"type":"text","text":"hello"}]}`)
+	updated, ok := prependPromptNotice(orig, "[mekugi-ui error]")
+	if !ok {
+		t.Fatal("expected prependPromptNotice to succeed")
+	}
+	if !strings.Contains(string(updated), "[mekugi-ui error]") || !strings.Contains(string(updated), "hello") {
+		t.Fatalf("unexpected updated payload: %s", string(updated))
+	}
+	if strings.Contains(string(orig), "[mekugi-ui error]") {
+		t.Fatal("original payload must not be mutated")
 	}
 }

@@ -209,8 +209,11 @@ impl SendMessageToUserAsyncArgs {
         if message.is_empty() {
             return Err("message must not be empty".to_string());
         }
-        let counts = crate::compile_answer(&mut message);
-        Ok((message, counts))
+        let compiled = crate::compile_answer_with_errors(&mut message);
+        if !compiled.errors.is_empty() {
+            return Err(format!("mekugi-ui error: {}", compiled.errors.join("; ")));
+        }
+        Ok((message, compiled.invocations))
     }
 }
 

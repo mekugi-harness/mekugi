@@ -283,9 +283,13 @@ func (b *Bridge) finishPromptAndMaybeDrain(
 		b.mu.Unlock()
 		b.syncLiveAgyHooks(agent.cfg, key, lastHookStep, 0)
 	}
+	extMod, hasExtMod := adapterForKind(agent.cfg.Kind).ExternalModTime(agent.cfg, key.sessionID)
 
 	b.mu.Lock()
 	if sess, ok := b.sessions[key]; ok {
+		if hasExtMod {
+			sess.externalModTime = extMod
+		}
 		if sess.turnGen == turnGen && sess.activePrompts == 1 {
 			b.finishAnswersLocked(sess, cancelled || errText != "")
 		}

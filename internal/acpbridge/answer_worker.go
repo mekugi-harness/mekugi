@@ -40,6 +40,7 @@ type answerDelta struct {
 	UI        *answerPatch `json:"ui,omitempty"`
 	Reset     bool         `json:"reset,omitzero"`
 	Clear     bool         `json:"clear,omitzero"`
+	Errors    []string     `json:"errors,omitempty"`
 }
 
 func (w *answerWorker) stopLocked() {

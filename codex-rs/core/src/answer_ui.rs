@@ -2,7 +2,9 @@ use codex_answer_ui::LocalRefResolver;
 #[cfg(test)]
 use codex_answer_ui::MAX_FIGURE_JSON_BYTES;
 use codex_answer_ui::ViewStream;
+#[cfg(test)]
 pub(crate) use codex_answer_ui::compile_answer;
+pub(crate) use codex_answer_ui::compile_answer_with_errors;
 use codex_answer_ui::parse_line_range;
 use codex_answer_ui::resolve_answer_refs;
 use codex_change_history::ChangeHistoryStore;

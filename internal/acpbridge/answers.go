@@ -275,6 +275,9 @@ func (b *Bridge) runAnswer(key sessionKey, s *sessionState, src *answerSource) {
 				committed = end
 			}
 			fallback = newEpoch == 0
+			if len(delta.Errors) > 0 {
+				s.pendingUIErrors = append(s.pendingUIErrors, delta.Errors...)
+			}
 			it.Streaming = !finish
 			if finish || delta.Reset || delta.Clear || delta.UI != nil || delta.TextDelta != "" {
 				s.sendAnswerLocked(key, it.applyAnswer(delta))
@@ -345,4 +348,40 @@ func (b *Bridge) finishHistoryLocked(staging *sessionTranscript) {
 		}
 	}
 	staging.answers = nil
+}
+
+// prependPromptNotice prepends a text block to a session/prompt payload without
+// mutating any caller-visible transcript copy.
+func prependPromptNotice(forwardParams jsontext.Value, notice string) (jsontext.Value, bool) {
+	if len(forwardParams) == 0 || forwardParams.Kind() != '{' || notice == "" {
+		return nil, false
+	}
+	var payload map[string]jsontext.Value
+	if json.Unmarshal(forwardParams, &payload) != nil {
+		return nil, false
+	}
+	var prompt []jsontext.Value
+	if rawPrompt, ok := payload["prompt"]; !ok || json.Unmarshal(rawPrompt, &prompt) != nil {
+		return nil, false
+	}
+	block, err := json.Marshal(map[string]string{
+		"type": "text",
+		"text": notice,
+	})
+	if err != nil {
+		return nil, false
+	}
+	updated := make([]jsontext.Value, 0, len(prompt)+1)
+	updated = append(updated, jsontext.Value(block))
+	updated = append(updated, prompt...)
+	encodedPrompt, err := json.Marshal(updated)
+	if err != nil {
+		return nil, false
+	}
+	payload["prompt"] = jsontext.Value(encodedPrompt)
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false
+	}
+	return jsontext.Value(out), true
 }

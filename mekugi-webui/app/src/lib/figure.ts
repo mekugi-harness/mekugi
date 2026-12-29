@@ -122,6 +122,7 @@ export type FallbackFigure = {
   kind: "fallback";
   title?: string;
   message: string;
+  source?: string;
 };
 
 export type ParsedFigure =
@@ -135,34 +136,6 @@ const cleanText = (v: unknown): string | undefined =>
 
 const nonBlankId = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim().length > 0 ? v : undefined;
-
-function isAcyclic(nodes: DiagramNode[], edges: DiagramEdge[]): boolean {
-  const indegree = new Map<string, number>();
-  const adj = new Map<string, string[]>();
-  for (const n of nodes) {
-    indegree.set(n.id, 0);
-    adj.set(n.id, []);
-  }
-  for (const e of edges) {
-    adj.get(e.from)!.push(e.to);
-    indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
-  }
-  const queue: string[] = [];
-  for (const [id, deg] of indegree) {
-    if (deg === 0) queue.push(id);
-  }
-  let visited = 0;
-  while (queue.length > 0) {
-    const u = queue.shift()!;
-    visited += 1;
-    for (const v of adj.get(u) ?? []) {
-      const next = (indegree.get(v) ?? 0) - 1;
-      indegree.set(v, next);
-      if (next === 0) queue.push(v);
-    }
-  }
-  return visited === nodes.length;
-}
 
 export function parseFigure(raw: string): ParsedFigure {
   if (raw.length > maxFigureBytes || new TextEncoder().encode(raw).length > maxFigureBytes)
@@ -178,6 +151,11 @@ export function parseFigure(raw: string): ParsedFigure {
   }
   // Only a top-level payload may create local state. Reports and composed
   // figures both use parseRecord for their non-interactive leaf schema.
+  if (data.type === "ui_error") {
+    const message = cleanText(data.error) ?? "Invalid mekugi-ui block";
+    const source = typeof data.source === "string" && data.source.trim() ? data.source : undefined;
+    return { kind: "fallback", title: "UI render error", message, source };
+  }
   if (data.type === "ui") {
     const model = ui.parse(data, parseRecord);
     return model
@@ -332,9 +310,6 @@ function parseOriginal(
       }
       const label = isRecord(e) ? cleanText(e.label) : undefined;
       edges.push(label ? { from, to, label } : { from, to });
-    }
-    if (!isAcyclic(nodes, edges)) {
-      return { kind: "fallback", title, message: "Diagram edges must form a DAG" };
     }
     return {
       kind: "diagram",

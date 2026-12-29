@@ -10,10 +10,10 @@ pub(super) const FAMILY: Family = Family {
     types: &["diagram"],
     pages: &[(
         "diagram",
-        r#"Diagram: directed acyclic workflow
+        r#"Diagram: directed workflow or architecture graph
 Node(id,label,detail?,role?,tone?) and Edge(from,to,label?,style?). Bind arrays with nodes and edges.
 direction: auto/down/right. Roles: normal/decision/outcome. Tones: neutral/accent/positive/warning/negative. Styles: solid/dashed.
-Up to 24 unique nodes and 48 edges. Show a retry as a separate node.
+Up to 24 unique nodes and 48 edges. Cycles and feedback edges are supported; self-loops are not.
 <Diagram title="Release"><Node id="test" label="Passed?" role="decision"/><Node id="go" label="Ship" tone="positive"/><Edge from="test" to="go" label="Yes"/></Diagram>"#,
     )],
     normalize: Some(normalize),

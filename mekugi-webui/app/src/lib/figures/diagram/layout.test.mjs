@@ -56,16 +56,42 @@ test("routed extents contain labels, nodes and independent shortcut rails", () =
   }
 });
 
-test("invalid retained diagram options and cycles surface errors", () => {
-  for (const patch of [
-    { direction: "up" },
-    { edges: [{ from: "a", to: "a" }] },
-    { edges: [...graph.edges, { from: "d", to: "a" }] },
-  ]) {
+test("invalid retained diagram options and self-loops surface errors", () => {
+  for (const patch of [{ direction: "up" }, { edges: [{ from: "a", to: "a" }] }]) {
     assert.equal(
       parseFigure(JSON.stringify({ ...graph, ...patch })).model.error,
       "Invalid diagram data",
     );
+  }
+});
+
+test("cyclic diagrams lay out back-edges along outer rails in both directions", () => {
+  const cyclic = {
+    title: "Hub-Level Always-On Bot Architecture",
+    nodes: [
+      { id: "clients", label: "Clients" },
+      { id: "hub", label: "Hub" },
+      { id: "bot", label: "Bot" },
+    ],
+    edges: [
+      { from: "clients", to: "hub", label: "Stream" },
+      { from: "hub", to: "bot", label: "Inbox" },
+      { from: "bot", to: "hub", label: "Tools" },
+      { from: "bot", to: "clients", label: "Notify" },
+    ],
+  };
+  for (const direction of ["down", "right"]) {
+    const drawing = layout({ ...cyclic, direction }, 640, (line) => line.length * 8);
+    assert.equal(drawing.nodes.length, 3);
+    assert.equal(drawing.edges.length, 4);
+    assert.ok(Number.isFinite(drawing.width) && drawing.width > 0);
+    assert.ok(Number.isFinite(drawing.height) && drawing.height > 0);
+    for (const { points } of drawing.edges) {
+      assert.ok(points.length >= 2);
+      for (const p of points) {
+        assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
+      }
+    }
   }
 });
 

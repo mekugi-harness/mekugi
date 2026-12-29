@@ -17,12 +17,25 @@ pub struct ViewPatch {
     pub insert: String,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CompiledAnswer {
+    pub invocations: std::collections::BTreeMap<String, u64>,
+    pub errors: Vec<String>,
+}
+
 pub fn compile_answer(text: &mut String) -> std::collections::BTreeMap<String, u64> {
+    compile_answer_with_errors(text).invocations
+}
+
+pub fn compile_answer_with_errors(text: &mut String) -> CompiledAnswer {
     let mut stream = ViewStream::default();
     if text.contains("mekugi-ui") || text.contains("mekugi-view") {
         stream.process(text, true);
     }
-    stream.invocations
+    CompiledAnswer {
+        invocations: stream.invocations,
+        errors: stream.errors,
+    }
 }
 
 // Keep the parser out of the common prose-only path. The final result is
@@ -62,20 +75,28 @@ impl Draft {
     }
 }
 
+const MAX_UI_ERROR_SOURCE_BYTES: usize = 8192;
+
 #[derive(Debug, Default)]
 pub struct ViewStream {
     invocations: std::collections::BTreeMap<String, u64>,
+    errors: Vec<String>,
     // Only possible fence delimiters and one uncommitted UI block are held.
     candidate: String,
     opening_bytes: usize,
     in_line: bool,
     fence: Option<(u8, usize)>,
     source: Option<String>,
+    discarding_oversized: bool,
     blocks: usize,
     draft: Option<Box<Draft>>,
 }
 
 impl ViewStream {
+    pub fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.errors)
+    }
+
     pub(crate) fn pending_bytes(&self) -> usize {
         self.candidate.len()
             + self
@@ -128,6 +149,7 @@ impl ViewStream {
     pub fn process(&mut self, text: &mut String, finish: bool) {
         if self.source.is_none()
             && self.candidate.is_empty()
+            && !self.discarding_oversized
             && !text.contains(['\n', '`', '~'])
             && (self.in_line || !text.starts_with(' '))
         {
@@ -137,7 +159,9 @@ impl ViewStream {
         let input = std::mem::take(text);
         for part in input.split_inclusive('\n') {
             if self.in_line {
-                text.push_str(part);
+                if !self.discarding_oversized {
+                    text.push_str(part);
+                }
                 self.in_line = !part.ends_with('\n');
                 continue;
             }
@@ -148,7 +172,14 @@ impl ViewStream {
                 // Wait only for a potential Markdown delimiter, not an entire
                 // paragraph. Four leading spaces make an indented code block.
                 let trimmed = self.candidate.trim_start_matches(' ');
-                if self.candidate.len() - trimmed.len() > 3
+                if self.discarding_oversized {
+                    if self.candidate.len() - trimmed.len() > 3
+                        || (!trimmed.is_empty() && !trimmed.starts_with(['`', '~']))
+                    {
+                        self.candidate.clear();
+                        self.in_line = true;
+                    }
+                } else if self.candidate.len() - trimmed.len() > 3
                     || (!trimmed.is_empty() && !trimmed.starts_with(['`', '~']))
                     || self.candidate.len() > MAX_FIGURE_JSON_BYTES
                 {
@@ -162,8 +193,7 @@ impl ViewStream {
                 && (self.available() > MAX_FIGURE_JSON_BYTES
                     || self.candidate.len() > MAX_FIGURE_JSON_BYTES)
             {
-                self.fallback(text);
-                text.push_str(&self.candidate);
+                self.fail_oversized(text);
                 self.candidate.clear();
                 self.in_line = !part.ends_with('\n');
             }
@@ -172,12 +202,20 @@ impl ViewStream {
             if !self.candidate.is_empty() {
                 self.line(text);
             }
+            self.discarding_oversized = false;
             if let Some(source) = self.source.take() {
+                self.draft = None;
                 if source.len() > MAX_FIGURE_JSON_BYTES {
-                    text.push_str("```jsx\n");
-                    text.push_str(&source);
+                    let err = "mekugi-ui block exceeds 64 KiB".to_string();
+                    self.errors.push(err.clone());
+                    Self::emit_ui_error(text, &err, &source, "");
                 } else {
-                    Self::recover(text, &source, "");
+                    let err = match compile_ui_counted(&source, &mut self.invocations) {
+                        Ok(_) => "Unclosed mekugi-ui fence".to_string(),
+                        Err(err) => format!("Unclosed mekugi-ui fence: {err}"),
+                    };
+                    self.errors.push(err.clone());
+                    Self::recover(text, &source, &err, "");
                 }
             }
         } else if self.source.is_some() && self.draft.is_none() {
@@ -190,7 +228,25 @@ impl ViewStream {
         }
     }
 
-    fn recover(output: &mut String, source: &str, closing: &str) {
+    fn emit_ui_error(output: &mut String, error: &str, source: &str, newline: &str) {
+        let mut snippet = source.trim();
+        if snippet.len() > MAX_UI_ERROR_SOURCE_BYTES {
+            let cut = snippet.floor_char_boundary(MAX_UI_ERROR_SOURCE_BYTES);
+            snippet = &snippet[..cut];
+        }
+        let payload = serde_json::json!({
+            "version": 1,
+            "type": "ui_error",
+            "error": error,
+            "source": snippet,
+        });
+        output.push_str("```mekugi-view\n");
+        output.push_str(&payload.to_string());
+        output.push_str("\n```");
+        output.push_str(newline);
+    }
+
+    fn recover(output: &mut String, source: &str, error: &str, newline: &str) {
         let mut rest = source;
         if let Some((view, offset)) = recover_ui(source) {
             output.push_str("```mekugi-view\n");
@@ -198,23 +254,21 @@ impl ViewStream {
             output.push_str("\n```");
             rest = &source[offset..];
             if rest.trim().is_empty() {
-                if closing.ends_with('\n') {
-                    output.push('\n');
-                }
+                output.push_str(newline);
                 return;
             }
             output.push('\n');
         }
-        output.push_str("```jsx\n");
-        output.push_str(rest);
-        output.push_str(closing);
+        Self::emit_ui_error(output, error, rest, newline);
     }
 
-    fn fallback(&mut self, output: &mut String) {
+    fn fail_oversized(&mut self, output: &mut String) {
         self.draft = None;
+        self.discarding_oversized = true;
         if let Some(source) = self.source.take() {
-            output.push_str("```jsx\n");
-            output.push_str(&source);
+            let err = "mekugi-ui block exceeds 64 KiB".to_string();
+            self.errors.push(err.clone());
+            Self::emit_ui_error(output, &err, &source, "\n");
         }
     }
 
@@ -230,6 +284,10 @@ impl ViewStream {
             match self.fence {
                 Some((m, n)) if m == marker && width >= n && info.is_empty() => {
                     self.fence = None;
+                    if self.discarding_oversized {
+                        self.discarding_oversized = false;
+                        return;
+                    }
                     if let Some(source) = self.source.take() {
                         self.draft = None;
                         match compile_ui_counted(&source, &mut self.invocations) {
@@ -239,7 +297,10 @@ impl ViewStream {
                                 output.push_str("\n```");
                                 output.push_str(newline);
                             }
-                            Err(_) => Self::recover(output, &source, &line),
+                            Err(err) => {
+                                self.errors.push(err.clone());
+                                Self::recover(output, &source, &err, newline);
+                            }
                         }
                         return;
                     }
@@ -262,6 +323,9 @@ impl ViewStream {
                 }
                 _ => {}
             }
+        }
+        if self.discarding_oversized {
+            return;
         }
         if let Some(source) = self.source.as_mut() {
             source.push_str(&line);

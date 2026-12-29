@@ -49,7 +49,7 @@ fn rejects_bad_version_unknown_fields_and_shape_mismatches() {
     );
     assert!(validate_figure_json(r#"{"type":"trend","title":"T","labels":["a","b"],"series":[{"name":"s","values":[1]}]}"#).is_err());
     assert!(validate_figure_json(r#"{"type":"diagram","title":"T","nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"missing"}]}"#).is_err());
-    assert!(validate_figure_json(r#"{"type":"diagram","title":"T","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"a"}]}"#).is_err());
+    assert!(validate_figure_json(r#"{"type":"diagram","title":"T","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"a"}]}"#).is_ok());
     assert!(validate_figure_json(r#"{"type":"diagram","title":"T","nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"a"}]}"#).is_err());
     assert!(validate_figure_json(r#"{"type":"diagram","title":"T","nodes":[{"id":"a","label":"A"},{"id":"a","label":"Dup"}],"edges":[]}"#).is_err());
     assert!(validate_figure_json(r#"{"type":"pie","title":"T","items":[]}"#).is_err());
