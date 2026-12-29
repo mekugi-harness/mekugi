@@ -55,6 +55,7 @@ class NativeCacheTest(unittest.TestCase):
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "NATIVE_BUILD_IMAGE": "ci-image",
+            "NATIVE_CONTRACTS": "",
             "NATIVE_TEST_IMAGE": "sha256:image-one",
             "NATIVE_PACKAGE_PROFILE": "dev-small",
             "PATH": os.pathsep.join((str(self.root), os.environ["PATH"])),
@@ -101,6 +102,8 @@ class NativeCacheTest(unittest.TestCase):
             "codex-rs/app-server/src/bin/exec_server.rs",
             "codex-rs/core/src/lib_tests.rs",
             "codex-rs/app-server-subprocess-tests/src/lib.rs",
+            "scripts/affected.py",
+            "scripts/native-coverage.json",
             ".github/workflows/release.yml",
         ):
             with self.subTest(path=path):
@@ -139,6 +142,10 @@ class NativeCacheTest(unittest.TestCase):
         self.assertEqual(
             dev, self.keys(ImageVersion="new-image", GITHUB_RUN_ATTEMPT="2")
         )
+
+        expanded = self.keys(NATIVE_CONTRACTS="--integration-test codex-core:all=suite::token_budget::")
+        self.assertEqual(dev["archive"], expanded["archive"])
+        self.assertNotEqual(dev["tests"], expanded["tests"])
 
         changed_image = self.keys(NATIVE_TEST_IMAGE="sha256:image-two")
         self.assertEqual(dev["archive"], changed_image["archive"])

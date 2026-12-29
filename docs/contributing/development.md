@@ -19,7 +19,39 @@ For a fast path-scoped verification loop in feature branches or worktrees, run
 changes; pass a base ref or `--dry-run` to inspect planned commands). It runs
 `just webui-check`, scoped `just test`, and scoped `just test-rust` (or
 `just test-native` on workspace-level Rust changes) only for touched areas, and
-skips Cargo completely when `codex-rs/` is untouched.
+skips Rust builds when `codex-rs/` is untouched. Recipe and test-runner
+changes also select their own tests.
+
+After staging snapshot companions, run `just affected <base>` again against
+the base **before** the production change. It checks without updating Insta
+snapshots. Linux CI uses the same
+[contract map](../../scripts/affected.py) on the final event diff. Prompt,
+tool and world-state edits select first-request guidance, ordered annotations
+and context resets. Protocol and request processor changes select RPC tests.
+Files inherit every matching owner. For example, a new file inside
+`core/src/session/` gets the request tests without a list edit.
+
+Before selection, CI and native `just affected` runs compare Cargo workspace
+members and test targets, Git paths and registered runtime suites against
+the contract map and [remaining inventory](../../scripts/native-coverage.json).
+Run `python3 scripts/affected.py --check-coverage` to check without building.
+
+- For a new crate, add a key to `other_modules`. List its top-level `src`
+  modules there unless they have their own contract. Use the module name
+  for both `foo.rs` and `foo/`. Add ordinary crate targets to `package_tests`.
+- For a new producer, add its owner to the matching contract and cover
+  a producer-only edit in [the selector tests](../../scripts/test_affected.py).
+- Classify runtime targets and registered modules as supported contract
+  tests or explicitly leave them outside the weekly selection in `retained`.
+  The latter still get their normal local checks. Remove obsolete entries.
+
+For imports or to reproduce the weekly offline check, run from the root:
+
+```bash
+contracts=$(python3 scripts/affected.py --native-contracts all)
+read -ra selectors <<< "${contracts:?no native contracts selected}"
+INSTA_UPDATE=no just test-native "${selectors[@]}"
+```
 
 Run `just formal-check` with Bash 4+ and Z3 on your path, or set `Z3_BIN`
 to the solver executable. Both `just affected` and the pre-commit hook
@@ -313,7 +345,9 @@ each target selector group in the same profile and target directory using
 integration tests in the `local` profile outside CI) or
 `cargo test` otherwise. Filters are literal test-name substrings. Repeat a
 target to match any of its filters; omit its filter to run the whole harness.
-Cargo starts each native harness with its package's test environment.
+Integration filters must each select runnable tests. Allow local mock
+servers for these checks. Cargo starts each native harness with its
+package's test environment.
 For raw Cargo selectors, use the separate `--` form.
 
 To run matching app-server integration cases with the freshly staged server and

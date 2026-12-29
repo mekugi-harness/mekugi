@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
@@ -29,9 +31,83 @@ NATIVE_RUNTIME_PACKAGES = {
 }
 
 
+COVERAGE_FILE = "scripts/native-coverage.json"
+
+
+@dataclass(frozen=True)
+class Contract:
+    tests: tuple[str, ...]
+    # Relative to codex-rs. A Rust module owns both foo.rs and foo/**.
+    owners: tuple[str, ...] = ()
+
+
+CONTRACTS = (
+    Contract(
+        tests=(
+            "codex-core:first_request_guidance",
+            "codex-core:all=suite::context_annotations::",
+            "codex-core:all=suite::token_budget::",
+        ),
+        owners=(
+            "answer-ui/src/figure",
+            "code-mode/src/tool_catalog",
+            "code-mode-protocol/src/description",
+            "core/src/client",
+            "core/src/mcp_tool_exposure",
+            "core/src/context",
+            "core/src/context_manager",
+            "core/src/mekugi_guidance",
+            "core/src/session",
+            "core/src/compact_token_budget",
+            "core/src/tools",
+            "features/src/lib",
+            "models-manager",
+            "prompts",
+            "protocol/src/prompts",
+            "tools/src",
+        ),
+    ),
+    Contract(
+        tests=(
+            "codex-app-server:all=suite::v2::initialize::",
+            "codex-app-server:all=suite::v2::profile_list::",
+        ),
+        owners=(
+            "app-server-protocol/src",
+            "app-server-protocol/schema",
+            "app-server/src/request_processors",
+        ),
+    ),
+    # Additional supported offline suites for weekly checks and imports.
+    Contract(
+        tests=(
+            "codex-app-server:all=suite::v2::thread_name_persistence::",
+            "codex-app-server:all=suite::v2::thread_name_websocket::",
+            "codex-core:all=suite::scenarios::code_mode_all_tools::",
+            "codex-core:all=suite::scenarios::command_sessions::",
+            "codex-core:all=suite::scenarios::injected_agent_mail::",
+            "codex-core:all=suite::scenarios::mailbox_preemption::",
+            "codex-core:all=suite::scenarios::managed_human_approval::",
+            "codex-core:all=suite::scenarios::turn_input_agent_message::",
+            "codex-core:all=suite::model_visible_layout::",
+        ),
+    ),
+)
+
+
+def contract_tests() -> set[str]:
+    return {test for contract in CONTRACTS for test in contract.tests}
+
+
+def _owners(path: str) -> set[str]:
+    file = Path(path.removesuffix(".rs"))
+    return {str(file), *(str(parent) for parent in file.parents if parent != Path("."))}
+
+
 @dataclass(frozen=True)
 class VerificationPlan:
     changed_files: tuple[str, ...]
+    runner_tests: bool = False
     formal: bool = False
     webui: bool = False
     go_packages: tuple[str, ...] = ()
@@ -39,8 +115,29 @@ class VerificationPlan:
     rust_fallback: bool = False
     native_tests: tuple[tuple[str, str], ...] = ()
 
+    def contracts(self) -> list[str]:
+        supported = contract_tests()
+        return [
+            spec
+            for flag, spec in self.native_tests
+            if flag == "--integration-test" and spec in supported
+        ]
+
     def commands(self, just_bin: str = "just") -> list[list[str]]:
         commands: list[list[str]] = []
+        if self.runner_tests:
+            commands.extend(
+                [
+                    [
+                        "python3",
+                        "-m",
+                        "unittest",
+                        "scripts/test_affected.py",
+                        "runtime/test_build.py",
+                    ],
+                    ["python3", ".github/scripts/test_native_cache.py"],
+                ]
+            )
         if self.formal:
             commands.append([just_bin, "formal-check"])
         if self.webui:
@@ -92,7 +189,7 @@ def collect_changed_files(repo_root: Path, base: str) -> list[str]:
 
 
 def _normalize_rel_path(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
+    return path.replace("\\", "/").removeprefix("./")
 
 
 def _parse_toml_section(text: str, section: str) -> str:
@@ -263,6 +360,96 @@ def _native_modules(directory: Path, library: bool) -> dict[Path, tuple[str, ...
     return owners
 
 
+def _native_inventory(root: Path) -> tuple[set[str], set[str], set[str], set[str]]:
+    """Discover owners and test registrations independently of selection policy."""
+    workspace = root / "codex-rs"
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--format-version=1", "--no-deps", "--frozen"],
+        cwd=workspace,
+    )
+    crates: set[str] = set()
+    package_tests: set[str] = set()
+    suites: set[str] = set()
+    for package in json.loads(metadata)["packages"]:
+        directory = Path(package["manifest_path"]).parent
+        crates.add(str(directory.relative_to(workspace)))
+        for target in package["targets"]:
+            if "test" not in target["kind"]:
+                continue
+            spec = f"{package['name']}:{target['name']}"
+            if package["name"] not in NATIVE_RUNTIME_PACKAGES:
+                package_tests.add(spec)
+                continue
+            suites.add(spec)
+            tests = directory / "tests"
+            modules = _native_modules(tests, False)
+            if modules.get(Path(target["src_path"])) != (target["name"],):
+                raise RuntimeError(f"unsupported native test layout: {spec}")
+            for name, *parts in modules.values():
+                if name == target["name"] and parts:
+                    suites.add(f"{spec}={'::'.join(parts)}::")
+
+    paths = _git_nul_paths(
+        [
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "codex-rs",
+        ],
+        root,
+    )
+    owners: set[str] = set()
+    for path in paths:
+        if (
+            not path.endswith(("_tests.rs", "/tests.rs", ".snap"))
+            and (root / path).is_file()
+        ):
+            owners.update(_owners(path.removeprefix("codex-rs/")))
+    return crates, owners, package_tests, suites
+
+
+def check_coverage(root: Path) -> None:
+    inventory = json.loads((root / COVERAGE_FILE).read_text())
+    crates, owners, package_tests, suites = _native_inventory(root)
+    # Require an explicit decision at each src boundary, even inside a
+    # crate with a broad contract. Children inherit without inventory churn.
+    modules = {
+        owner
+        for owner in owners
+        if owner.rpartition("/")[0].endswith("/src")
+        and owner.rsplit("/", 2)[0] in crates
+    }
+    defaults = {
+        f"{crate}/src/{module}"
+        for crate, names in inventory["other_modules"].items()
+        for module in names
+    }
+    producers = {owner for contract in CONTRACTS for owner in contract.owners}
+    supported = contract_tests()
+    retained = set(inventory["retained"])
+    errors = []
+    for label, actual, declared in (
+        ("crate", crates, set(inventory["other_modules"])),
+        ("module", modules - producers, defaults),
+        ("producer", producers & owners, producers),
+        ("package test", package_tests, set(inventory["package_tests"])),
+        ("suite", suites - supported, retained),
+        ("contract test", suites & supported, supported),
+    ):
+        for name in sorted(actual - declared):
+            errors.append(f"unclassified {label}: {name}")
+        for name in sorted(declared - actual):
+            errors.append(f"stale {label}: {name}")
+    if errors:
+        raise RuntimeError(
+            f"update CONTRACTS in scripts/affected.py or {COVERAGE_FILE}:\n"
+            + "\n".join(errors)
+        )
+
+
 def _native_test(rel_path: str, root: Path, package: str) -> tuple[str, str] | None:
     path = root / rel_path
     crate = root.joinpath(*Path(rel_path).parts[:2])
@@ -347,6 +534,9 @@ def plan_affected(
         }:
             formal = True
 
+        if rel_path == "justfile":
+            go_packages.add("./mekugi-tui/apps/mekugi/cmd/workspace")
+
         if rel_path in {"go.mod", "go.sum"}:
             go_workspace = True
             continue
@@ -369,6 +559,13 @@ def plan_affected(
             continue
 
         if rel_path.startswith("codex-rs/"):
+            if not rel_path.endswith(("_tests.rs", "/tests.rs", ".snap")):
+                owners = _owners(rel_path.removeprefix("codex-rs/"))
+                for contract in CONTRACTS:
+                    if not owners.isdisjoint(contract.owners):
+                        native_tests.update(
+                            ("--integration-test", spec) for spec in contract.tests
+                        )
             if excluded_rust_dirs is None:
                 excluded_rust_dirs = _load_rust_excluded_dirs(repo_root)
             pkg = resolve_rust_package(rel_path, repo_root, excluded_rust_dirs)
@@ -396,6 +593,19 @@ def plan_affected(
     resolved_rust = tuple(sorted(rust_packages))
     return VerificationPlan(
         changed_files=normalized,
+        runner_tests=not set(normalized).isdisjoint(
+            {
+                COVERAGE_FILE,
+                "scripts/affected.py",
+                "scripts/test_affected.py",
+                "runtime/build.py",
+                "runtime/test_build.py",
+                ".github/scripts/native-keys.py",
+                ".github/scripts/plan-native.sh",
+                ".github/scripts/test_native_cache.py",
+                ".github/workflows/release.yml",
+            }
+        ),
         formal=formal,
         webui=webui,
         go_packages=resolved_go,
@@ -430,20 +640,71 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="print affected verification commands without executing them",
     )
+    parser.add_argument(
+        "--native-contracts",
+        metavar="BASE",
+        help="print native test selectors for BASE to HEAD, or 'all' for periodic checks",
+    )
+    parser.add_argument(
+        "--check-coverage",
+        action="store_true",
+        help="check native owners and test registrations without running tests",
+    )
     args = parser.parse_args(argv)
     args.base = args.base_flag or args.base_pos or "origin/main"
     return args
 
 
+def ci_contracts(base: str) -> list[str]:
+    if base == "all":
+        return sorted(contract_tests())
+    # CI may have a shallow checkout. Compare the final tree (including any
+    # snapshot commits) directly to the event base, not just the last commit.
+    paths = _git_nul_paths(
+        ["diff", "-z", "--name-only", "--no-renames", base, "HEAD", "--"], REPO_ROOT
+    )
+    return plan_affected(paths, REPO_ROOT).contracts()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
+        if args.check_coverage or args.native_contracts is not None:
+            check_coverage(REPO_ROOT)
+        if args.check_coverage:
+            return 0
+        if args.native_contracts is not None:
+            specs = ci_contracts(args.native_contracts)
+            print(" ".join(f"--integration-test {spec}" for spec in specs))
+            return 0
         changed = collect_changed_files(REPO_ROOT, args.base)
-    except RuntimeError as error:
+        if any(
+            path.startswith("codex-rs/")
+            or path
+            in {
+                COVERAGE_FILE,
+                "scripts/affected.py",
+                "scripts/test_affected.py",
+                ".github/workflows/release.yml",
+            }
+            for path in changed
+        ):
+            check_coverage(REPO_ROOT)
+    except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError) as error:
         print(f"affected: {error}", file=sys.stderr)
         return 1
 
     plan = plan_affected(changed, REPO_ROOT)
+    if (
+        not args.dry_run
+        and plan.contracts()
+        and "CODEX_SANDBOX_NETWORK_DISABLED" in os.environ
+    ):
+        print(
+            "affected: native contracts require local mock servers; network disabled",
+            file=sys.stderr,
+        )
+        return 1
     commands = plan.commands(just_bin=args.just_bin)
     if not commands:
         print(
@@ -458,7 +719,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[dry-run] {rendered}")
             continue
         print(f"==> {rendered}", flush=True)
-        process = subprocess.run(command, cwd=REPO_ROOT, check=False)
+        process = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            check=False,
+            env={**os.environ, "INSTA_UPDATE": "no"},
+        )
         if process.returncode != 0:
             return process.returncode
     return 0

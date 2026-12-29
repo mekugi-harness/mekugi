@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -66,6 +67,129 @@ def make_fixture_repo(root: Path) -> None:
         '[package]\nname = "codex-excluded-crate"\n'
     )
     (root / "codex-rs/excluded-crate/src/lib.rs").write_text("")
+
+
+class CoverageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        make_fixture_repo(self.repo)
+        self.workspace = self.repo / "codex-rs"
+        self.core = self.workspace / "core"
+        (self.core / "src/tools").mkdir()
+        (self.core / "src/tools/new.rs").touch()
+        (self.core / "tests/suite").mkdir(parents=True)
+        (self.core / "tests/all.rs").write_text("mod suite;")
+        (self.core / "tests/suite/mod.rs").write_text(
+            '#[path = "old.rs"]\nmod guidance;\nmod upstream;'
+        )
+        (self.core / "tests/suite/old.rs").touch()
+        (self.core / "tests/suite/upstream.rs").touch()
+        (self.repo / "scripts").mkdir()
+        (self.repo / AFFECTED.COVERAGE_FILE).write_text(
+            json.dumps(
+                {
+                    "other_modules": {"core": ["lib"], "protocol": ["lib"]},
+                    "package_tests": [],
+                    "retained": [
+                        "codex-core:all",
+                        "codex-core:all=suite::",
+                        "codex-core:all=suite::upstream::",
+                    ],
+                }
+            )
+        )
+        for context in (
+            patch.dict(
+                os.environ,
+                {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+            ),
+            patch.object(AFFECTED, "REPO_ROOT", self.repo),
+            patch.object(
+                AFFECTED,
+                "CONTRACTS",
+                (
+                    AFFECTED.Contract(
+                        ("codex-core:all=suite::guidance::",), ("core/src/tools",)
+                    ),
+                ),
+            ),
+        ):
+            context.start()
+            self.addCleanup(context.stop)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.repo, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
+
+    def test_matches_accumulate_at_module_boundaries(self):
+        contracts = (
+            *AFFECTED.CONTRACTS,
+            AFFECTED.Contract(("other:offline",), ("core/src",)),
+        )
+        with patch.object(AFFECTED, "CONTRACTS", contracts):
+            for path in ("tools.rs", "tools/new.rs"):
+                plan = AFFECTED.plan_affected([f"codex-rs/core/src/{path}"], self.repo)
+                self.assertEqual(
+                    plan.contracts(),
+                    ["codex-core:all=suite::guidance::", "other:offline"],
+                )
+            sibling = AFFECTED.plan_affected(
+                ["codex-rs/core/src/toolset.rs"], self.repo
+            )
+            self.assertEqual(sibling.contracts(), ["other:offline"])
+
+    def test_new_boundary_blocks_local_and_ci_selection(self):
+        self.assertEqual(AFFECTED.main(["--check-coverage"]), 0)
+        (self.core / "src/extra.rs").touch()
+        for args in (
+            ["--dry-run"],
+            ["--native-contracts", "all"],
+            ["--native-contracts", "base"],
+        ):
+            with (
+                patch.object(
+                    AFFECTED,
+                    "collect_changed_files",
+                    return_value=["codex-rs/core/src/extra.rs"],
+                ),
+                patch("sys.stdout", io.StringIO()) as out,
+                patch("sys.stderr", io.StringIO()) as errors,
+            ):
+                self.assertEqual(AFFECTED.main(args), 1)
+                self.assertIn("unclassified module: core/src/extra", errors.getvalue())
+                self.assertEqual(out.getvalue(), "")
+
+    def test_new_workspace_member_target_and_suite(self):
+        (self.workspace / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["core", "protocol", "excluded-crate"]\n'
+        )
+        (self.workspace / "protocol/tests").mkdir()
+        (self.workspace / "protocol/tests/wire.rs").touch()
+        (self.core / "tests/extra.rs").touch()
+        with (self.core / "tests/suite/mod.rs").open("a") as source:
+            source.write("\nmod added;")
+        (self.core / "tests/suite/added.rs").touch()
+        with self.assertRaises(RuntimeError) as error:
+            AFFECTED.check_coverage(self.repo)
+        for name in (
+            "crate: excluded-crate",
+            "package test: codex-protocol:wire",
+            "suite: codex-core:extra",
+            "suite: codex-core:all=suite::added::",
+        ):
+            self.assertIn("unclassified " + name, str(error.exception))
+
+    def test_deleted_owner_selector_and_exclusion(self):
+        (self.core / "src/tools/new.rs").unlink()
+        (self.core / "tests/suite/mod.rs").write_text("")
+        with self.assertRaises(RuntimeError) as error:
+            AFFECTED.check_coverage(self.repo)
+        for name in (
+            "producer: core/src/tools",
+            "contract test: codex-core:all=suite::guidance::",
+            "suite: codex-core:all=suite::upstream::",
+        ):
+            self.assertIn("stale " + name, str(error.exception))
 
 
 class AffectedPlanTests(unittest.TestCase):
@@ -151,6 +275,102 @@ class AffectedPlanTests(unittest.TestCase):
                 self.assertEqual(
                     AFFECTED.plan_affected(paths, self.repo).commands(), expected
                 )
+
+    def test_producers_select_unchanged_requests_locally_and_in_ci(self):
+        expected = [
+            "codex-core:all=suite::context_annotations::",
+            "codex-core:all=suite::token_budget::",
+            "codex-core:first_request_guidance",
+        ]
+        for producer in (
+            "core/src/tools/spec_plan.rs",
+            "core/src/session/world_state.rs",
+            "core/src/session/new_feature/child.rs",
+            "core/src/context/world_state/tools.rs",
+            "tools/src/code_mode.rs",
+            "code-mode-protocol/src/description.rs",
+            "core/src/session/mod.rs",
+            "answer-ui/src/figure/discovery.rs",
+            "models-manager/models.json",
+            "models-manager/prompt.md",
+            "models-manager/prompt_stripped.md",
+        ):
+            with self.subTest(producer=producer):
+                paths = [f"codex-rs/{producer}"]
+                plan = AFFECTED.plan_affected(paths, ROOT)
+                self.assertEqual(
+                    [
+                        spec
+                        for flag, spec in plan.native_tests
+                        if flag == "--integration-test"
+                    ],
+                    expected,
+                )
+                stdout = io.StringIO()
+                with (
+                    patch.object(AFFECTED, "check_coverage"),
+                    patch.object(AFFECTED, "_git_nul_paths", return_value=paths),
+                    patch("sys.stdout", stdout),
+                ):
+                    self.assertEqual(AFFECTED.main(["--native-contracts", "base"]), 0)
+                self.assertEqual(
+                    stdout.getvalue().split(),
+                    [arg for spec in expected for arg in ("--integration-test", spec)],
+                )
+
+    def test_network_skip_is_not_verification(self):
+        with (
+            patch.object(AFFECTED, "check_coverage"),
+            patch.dict(os.environ, {"CODEX_SANDBOX_NETWORK_DISABLED": "1"}),
+            patch.object(
+                AFFECTED,
+                "collect_changed_files",
+                return_value=["codex-rs/models-manager/prompt.md"],
+            ),
+            patch("sys.stderr", io.StringIO()) as errors,
+            patch.object(subprocess, "run") as run,
+        ):
+            self.assertEqual(AFFECTED.main([]), 1)
+            run.assert_not_called()
+            self.assertIn("mock servers", errors.getvalue())
+
+    def test_ci_checks_changed_consumers_without_a_producer_edit(self):
+        with patch.object(
+            AFFECTED,
+            "_git_nul_paths",
+            return_value=[
+                "codex-rs/core/tests/suite/context_annotations.rs",
+                "codex-rs/core/tests/snapshots/first_request_guidance__first_request_guidance.snap",
+            ],
+        ):
+            self.assertEqual(
+                AFFECTED.ci_contracts("base"),
+                [
+                    "codex-core:all=suite::context_annotations::",
+                    "codex-core:first_request_guidance",
+                ],
+            )
+        periodic = AFFECTED.ci_contracts("all")
+        self.assertIn("codex-core:all=suite::scenarios::command_sessions::", periodic)
+        self.assertIn("codex-app-server:all=suite::v2::initialize::", periodic)
+
+    def test_combined_prompt_and_snapshot_check_the_whole_target_once(self):
+        plan = AFFECTED.plan_affected(
+            [
+                "codex-rs/models-manager/prompt.md",
+                "codex-rs/models-manager/prompt_stripped.md",
+                "codex-rs/core/tests/snapshots/first_request_guidance__first_request_guidance.snap",
+            ],
+            ROOT,
+        )
+        self.assertEqual(
+            sum(
+                command.count("codex-core:first_request_guidance")
+                for command in plan.commands()
+            ),
+            1,
+        )
+        self.assertIn("codex-models-manager", plan.rust_packages)
 
     def test_changed_runtime_targets_use_native_staging_and_real_module_names(self):
         paths = [
@@ -337,10 +557,17 @@ class AffectedPlanTests(unittest.TestCase):
         self.assertIn("valid\n", verbose.stderr)
 
     def test_unrelated_files_produce_no_commands(self):
-        plan = AFFECTED.plan_affected(
-            ["README.md", "docs/index.md", "justfile"], self.repo
-        )
+        plan = AFFECTED.plan_affected(["README.md", "docs/index.md"], self.repo)
         self.assertEqual(plan.commands(), [])
+
+    def test_recipe_and_native_harness_changes_run_their_consumers(self):
+        plan = AFFECTED.plan_affected(
+            ["justfile", "./.github/scripts/native-keys.py"], ROOT
+        )
+        self.assertIn("./mekugi-tui/apps/mekugi/cmd/workspace", plan.go_packages)
+        self.assertIn(
+            ["python3", ".github/scripts/test_native_cache.py"], plan.commands()
+        )
 
     def test_main_no_targets_prints_message_and_exits_zero(self):
         stdout = io.StringIO()
@@ -528,6 +755,10 @@ class AffectedPlanTests(unittest.TestCase):
                 "codex-rs/app-server-protocol/schema/precomputed/app-server-exports-experimental.json.zst",
             ],
             self.repo,
+        )
+        self.assertIn(
+            ("--integration-test", "codex-app-server:all=suite::v2::initialize::"),
+            exp_plan.native_tests,
         )
         self.assertFalse(exp_plan.webui)
         self.assertIn("./mekugi-tui/apps/mekugi/internal/launch", exp_plan.go_packages)
