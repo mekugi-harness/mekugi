@@ -15,12 +15,11 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (1; hash=6d18854af1686a6b):
-        - namespace/functions; hash=3992548585f0c1e1
+00:additional_tools/developer (1; hash=9d850649e719a9d9):
+        - namespace/functions; hash=f9d2262bccc3a447
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:
@@ -60,12 +59,11 @@ Settings:
 Settings: relative to window 1
   model: "catalog-writable-roots-b"
 -- request 2 (request) --
-00:additional_tools/developer (1; hash=6d18854af1686a6b):
-        - namespace/functions; hash=3992548585f0c1e1
+00:additional_tools/developer (1; hash=9d850649e719a9d9):
+        - namespace/functions; hash=f9d2262bccc3a447
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:

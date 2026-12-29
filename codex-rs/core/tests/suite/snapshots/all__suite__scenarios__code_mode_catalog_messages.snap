@@ -15,11 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=ce552dda30d76cf4):
+  tools (4; hash=ab9e917f308af686):
     - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=eb3cdeca56473081
     - function/wait: Catalog wait instructions: resume the yielded cell.; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=67bc0f04da3505b3
     - function/new_context: Start a summary-free context window to continue unfinished work or switch to a new task cleanly. ...; args=[reload]; hash=de87a3ded5300a52
-    - function/switch_project: Move this thread to another project from the next step, including resume. Call alone before any r...; args=[cwd]; hash=e2ca60134a679591
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:

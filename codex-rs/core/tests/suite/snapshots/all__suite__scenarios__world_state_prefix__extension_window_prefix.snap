@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn; Initial policy A) --
-00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
-        - namespace/functions; hash=934de3cfc5b0506a
+00:additional_tools/developer (1; hash=a4256c9b1fe41936):
+        - namespace/functions; hash=13511393927190c8
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -87,12 +86,11 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: unavailable (items only)
 -- request 4 (items; Stored replacement before next turn) --
-00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
-        - namespace/functions; hash=934de3cfc5b0506a
+00:additional_tools/developer (1; hash=a4256c9b1fe41936):
+        - namespace/functions; hash=13511393927190c8
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 
@@ -158,12 +156,11 @@ Settings: unavailable (items only)
 ## Window 3 (after request 4)
 Settings: same as window 1
 -- request 5 (turn; Unchanged policy C after compaction) --
-00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
-        - namespace/functions; hash=934de3cfc5b0506a
+00:additional_tools/developer (1; hash=a4256c9b1fe41936):
+        - namespace/functions; hash=13511393927190c8
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 

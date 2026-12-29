@@ -40,6 +40,7 @@ Run JavaScript code to orchestrate/compose tool calls
 - `audio(audioUrlOrItem: string | { audio_url: string } | AudioContent)`: Append a base64 `data:` audio URL or MCP `AudioContent` block.
 - `generatedImage(result: { image_url: string; output_hint?: string })`: Append an image-generation result (no HTTP(S) URLs).
 - `ui` tagged template for computed data: `` ui`const rows=${data}; <Table data={rows}/>` ``. Components: `text(ui.help())`.
+- `cd(path)`: Once per cell. Sets thread cwd for later steps and resume only after the cell succeeds (relative or absolute; finish shells and other cells first). Use `workdir` for one command.
 - `store(key: string, value: any)` / `load(key: string)`: Persist serializable values across `exec` calls in this session.
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
 
@@ -266,29 +267,7 @@ Start a summary-free context window to continue unfinished work or switch to a n
   "type": "function"
 }
 
-## tools[3]: function/switch_project
-Move this thread to another project from the next step, including resume. Call alone before any recorded workspace edit, after shells and cells finish. For one command use workdir.
-
-{
-  "name": "switch_project",
-  "parameters": {
-    "additionalProperties": false,
-    "properties": {
-      "cwd": {
-        "description": "Absolute directory.",
-        "type": "string"
-      }
-    },
-    "required": [
-      "cwd"
-    ],
-    "type": "object"
-  },
-  "strict": false,
-  "type": "function"
-}
-
-## tools[4]: web_search
+## tools[3]: web_search
 
 {
   "external_web_access": true,

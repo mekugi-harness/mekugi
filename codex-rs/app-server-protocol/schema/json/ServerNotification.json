@@ -3065,6 +3065,7 @@
         "preCompact",
         "postCompact",
         "sessionStart",
+        "cwdChanged",
         "sessionEnd",
         "userPromptSubmit",
         "subagentStart",

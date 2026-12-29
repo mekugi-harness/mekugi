@@ -15,12 +15,11 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=f48eb31771a0dd9c):
-        - namespace/functions; hash=a71a868773b6df90
+00:additional_tools/developer (1; hash=f2815ad1c5fe825e):
+        - namespace/functions; hash=5dea6fe94e363e8a
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:
@@ -70,12 +69,11 @@ Settings:
 Settings: relative to window 1
   model: "catalog-approval-headings-b"
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=f48eb31771a0dd9c):
-        - namespace/functions; hash=a71a868773b6df90
+00:additional_tools/developer (1; hash=f2815ad1c5fe825e):
+        - namespace/functions; hash=5dea6fe94e363e8a
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     Help with the workspace.
 02:message/developer[2]:

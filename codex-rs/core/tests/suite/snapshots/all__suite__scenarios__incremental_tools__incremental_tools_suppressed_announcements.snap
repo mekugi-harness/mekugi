@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
-        - namespace/functions; hash=934de3cfc5b0506a
+00:additional_tools/developer (1; hash=a4256c9b1fe41936):
+        - namespace/functions; hash=13511393927190c8
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -52,12 +51,11 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=e0d3ae23ab02ff54):
-        - namespace/functions; hash=934de3cfc5b0506a
+00:additional_tools/developer (1; hash=a4256c9b1fe41936):
+        - namespace/functions; hash=13511393927190c8
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -97,12 +95,11 @@ Settings: relative to window 1
 ## Window 3 (after request 4: input diverged at item 00)
 Settings: same as window 2
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=63edf242081bd5bc):
-        - namespace/functions; hash=60bb3a931b047e0a
+00:additional_tools/developer (1; hash=c8ec7d9409359f3e):
+        - namespace/functions; hash=8d930e8a8fe5c270
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

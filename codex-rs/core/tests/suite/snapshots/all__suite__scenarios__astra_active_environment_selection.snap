@@ -6,12 +6,11 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=11df0ffe4b6a080d):
-        - namespace/functions; hash=d29e800dbf11bf19
+00:additional_tools/developer (1; hash=f663cd1b2e171f8f):
+        - namespace/functions; hash=c2d850dddb3258df
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     You are a coding agent running in Mekugi, sharing a workspace with the user.
 

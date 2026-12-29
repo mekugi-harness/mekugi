@@ -16,12 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a9805e0284a45a52):
-        - namespace/functions; hash=398ac4ce7cf9911e
+00:additional_tools/developer (1; hash=13c71278a3d76f78):
+        - namespace/functions; hash=343a3311a06b8844
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:

@@ -6,12 +6,11 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=88f143f6e8dec511):
-        - namespace/functions; hash=49ed93908c0b2fb9
+00:additional_tools/developer (1; hash=d34dde966b66c1eb):
+        - namespace/functions; hash=60914654893503ef
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -66,12 +65,11 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=88f143f6e8dec511):
-        - namespace/functions; hash=49ed93908c0b2fb9
+00:additional_tools/developer (1; hash=d34dde966b66c1eb):
+        - namespace/functions; hash=60914654893503ef
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -213,12 +211,11 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=88f143f6e8dec511):
-        - namespace/functions; hash=49ed93908c0b2fb9
+00:additional_tools/developer (1; hash=d34dde966b66c1eb):
+        - namespace/functions; hash=60914654893503ef
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -361,12 +358,11 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=88f143f6e8dec511):
-        - namespace/functions; hash=49ed93908c0b2fb9
+00:additional_tools/developer (1; hash=d34dde966b66c1eb):
+        - namespace/functions; hash=60914654893503ef
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
@@ -515,12 +511,11 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 5 (after request 12: input diverged at item 00)
 -- request 13 (turn) --
-00:additional_tools/developer (1; hash=e7fa8f8c539798f1):
-        - namespace/functions; hash=220b61e8849f5cfd
+00:additional_tools/developer (1; hash=70b4e6bbd6551f0b):
+        - namespace/functions; hash=e3b68f18a9f91bd3
           - custom/exec
           - function/wait
           - function/new_context
-          - function/switch_project
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
