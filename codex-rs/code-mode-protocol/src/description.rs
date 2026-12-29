@@ -194,6 +194,21 @@ pub struct ParsedExecSource {
 }
 
 pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
+    parse_source(input, None)
+}
+
+/// Devbox can route a receipt without sending its ticket into the isolate.
+/// Other exec hosts retain the stock set of allowed pragma keys.
+pub fn parse_devbox_exec_source(input: &str) -> Result<(ParsedExecSource, Option<String>), String> {
+    let mut ticket = None;
+    let source = parse_source(input, Some(&mut ticket))?;
+    Ok((source, ticket))
+}
+
+fn parse_source(
+    input: &str,
+    receipt: Option<&mut Option<String>>,
+) -> Result<ParsedExecSource, String> {
     if input.trim().is_empty() {
         return Err("exec expects raw JavaScript source text (non-empty).".to_string());
     }
@@ -226,15 +241,20 @@ pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
         );
     }
 
-    let value: serde_json::Value = serde_json::from_str(directive).map_err(|err| {
+    let mut value: serde_json::Value = serde_json::from_str(directive).map_err(|err| {
         format!(
             "exec pragma must be valid JSON with supported fields `yield_time_ms` and `max_output_tokens`: {err}"
         )
     })?;
-    let object = value.as_object().ok_or_else(|| {
+    let object = value.as_object_mut().ok_or_else(|| {
         "exec pragma must be a JSON object with supported fields `yield_time_ms` and `max_output_tokens`"
             .to_string()
     })?;
+    if let Some(ticket) = receipt
+        && let Some(value) = object.remove("receipt")
+    {
+        *ticket = Some(serde_json::from_value(value).map_err(|_| "exec receipt must be a string")?);
+    }
     for key in object.keys() {
         match key.as_str() {
             "yield_time_ms" | "max_output_tokens" => {}

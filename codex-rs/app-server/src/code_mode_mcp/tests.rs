@@ -643,7 +643,7 @@ fn receipts_emit_native_thread_items_suppress_mutated_reads_and_save_by_key() {
     // 4: ImageView
     assert!(matches!(
         &saved.items[4],
-        ThreadItemPayload::ImageView { path, .. } if path.as_str() == "shot.png"
+        ThreadItemPayload::ImageView { path, .. } if std::path::Path::new(path.as_str()) == ws.join("shot.png")
     ));
 
     // 5: Figure FunctionCallOutput

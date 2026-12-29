@@ -5,6 +5,8 @@ mod grpc_session;
 mod mcp_session;
 #[cfg(feature = "host-process")]
 mod process_provider;
+#[cfg(all(feature = "receipts", unix))]
+pub mod receipt_delivery;
 #[cfg(feature = "receipts")]
 pub mod receipts;
 mod tool_catalog;

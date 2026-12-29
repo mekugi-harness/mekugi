@@ -36,6 +36,9 @@ git diff rust-v0.173.0 HEAD
   instead of repeating user-facing text and previews in model output.
   `codex-code-mode` exposes the MCP session, async tool validation and
   host file operations to other MCP servers without requiring `codex-core`.
+  Its receipt recorder exposes native turn items before display conversion.
+  Devbox can return them over a turn-scoped Unix socket using an opaque
+  `receipt` pragma field. Stock `exec` does not accept this field.
 - Shell commands run on the host. There is no Linux, macOS, or Windows OS
   sandbox, managed network proxy, or proxy-based credential masking.
   Use external isolation when required. Shell approval rules, Guardian,

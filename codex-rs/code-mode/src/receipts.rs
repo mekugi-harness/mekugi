@@ -2,7 +2,7 @@
 //!
 //! Records actual nested `fs.*`, `exec_command`, `view_image`, and `figure`
 //! operations executed inside a Code Mode cell and projects them into native
-//! Codex `ThreadItemPayload` values using `codex-shell-command` and
+//! Codex `TurnItem` values using `codex-shell-command` and
 //! `codex-app-server-protocol`. Shared by `mekugi-app-server --code-mode-mcp`
 //! and `mekugi-devbox` so all Code Mode hosts emit identical native items.
 
@@ -12,21 +12,25 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use codex_app_server_protocol::FileUpdateChange;
-use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::PatchChangeKind;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageDelivery;
+use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::CommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus;
+use codex_protocol::items::FileChangeItem;
+use codex_protocol::items::FunctionCallOutputItem;
+use codex_protocol::items::ImageViewItem;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::parse_command::ParsedCommand;
 use codex_protocol::protocol::ExecCommandSource;
+use codex_protocol::protocol::FileChange;
+use codex_protocol::protocol::PatchApplyStatus;
 use codex_shell_command::bash::search_exit_one_is_no_match;
 use codex_shell_command::parse_command::parse_command;
-use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
 use serde::Serialize;
@@ -156,21 +160,33 @@ impl ReceiptRecorder {
         });
     }
 
-    /// Drains and projects all currently buffered events into native Codex
-    /// `ThreadItemPayload` values:
-    /// - Suppresses standalone `fs.readFile` calls for paths mutated in the same cell.
-    /// - Deduplicates consecutive standalone reads into a single `CommandExecution` item.
-    /// - Classifies `exec_command` calls through `codex_shell_command::parse_command`
-    ///   and `CommandExecutionPresentation::from_raw`.
-    /// - Emits native `FileChange`, `ImageView`, and `FunctionCallOutput` items.
-    ///
-    /// Each call consumes all buffered events via `std::mem::take`; subsequent calls
-    /// return only newly recorded events.
+    /// ACP consumes the same projected payloads as the app-server.
     pub fn build_items(
         &self,
         cell_workdir: &Path,
         script_error: Option<&str>,
     ) -> Vec<ThreadItemPayload> {
+        self.build_turn_items(cell_workdir, script_error)
+            .into_iter()
+            .map(ThreadItemPayload::from)
+            .collect()
+    }
+
+    /// Drain native items before the lossy conversion to display payloads.
+    /// A turn can contain many cells, so item IDs must be unique across drains.
+    /// - Suppresses standalone `fs.readFile` calls for paths mutated in the same cell.
+    /// - Deduplicates consecutive standalone reads into a single `CommandExecution` item.
+    /// - Classifies `exec_command` calls through `codex_shell_command::parse_command`
+    ///   before the app-server constructs the command presentation.
+    /// - Emits native `FileChange`, `ImageView`, and `FunctionCallOutput` items.
+    ///
+    /// Each call consumes all buffered events via `std::mem::take`; subsequent calls
+    /// return only newly recorded events.
+    pub fn build_turn_items(
+        &self,
+        cell_workdir: &Path,
+        script_error: Option<&str>,
+    ) -> Vec<CoreTurnItem> {
         let events = self
             .events
             .lock()
@@ -190,7 +206,7 @@ impl ReceiptRecorder {
             }
         }
 
-        let mut items: Vec<ThreadItemPayload> = Vec::with_capacity(events.len() + 1);
+        let mut items: Vec<CoreTurnItem> = Vec::with_capacity(events.len() + 1);
         let mut pending_reads: Vec<String> = Vec::new();
         let mut pending_read_norms: HashSet<String> = HashSet::new();
 
@@ -203,15 +219,15 @@ impl ReceiptRecorder {
                         cell_workdir,
                         &mut items,
                     );
-                    items.push(ThreadItemPayload::AgentMessage {
-                        id: format!("cm-message-{}", items.len()),
-                        text,
+                    items.push(CoreTurnItem::AgentMessage(AgentMessageItem {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        content: vec![AgentMessageContent::Text { text }],
                         questions,
                         delivery: Some(AgentMessageDelivery::Async),
                         phase: None,
                         moderation: None,
                         memory_citation: None,
-                    });
+                    }));
                 }
                 RecordedEvent::Read { path } => {
                     let norm = normalize_rel_path(&path);
@@ -229,12 +245,22 @@ impl ReceiptRecorder {
                         cell_workdir,
                         &mut items,
                     );
-                    let idx = items.len();
-                    items.push(ThreadItemPayload::FileChange {
-                        id: format!("cm-edit-{idx}"),
-                        changes: vec![FileUpdateChange { path, kind, diff }],
-                        status: PatchApplyStatus::Completed,
-                    });
+                    let change = match kind {
+                        PatchChangeKind::Add => FileChange::Add { content: diff },
+                        PatchChangeKind::Delete => FileChange::Delete { content: diff },
+                        PatchChangeKind::Update { move_path } => FileChange::Update {
+                            unified_diff: diff,
+                            move_path,
+                        },
+                    };
+                    items.push(CoreTurnItem::FileChange(FileChangeItem {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        changes: [(path.into(), change)].into(),
+                        status: Some(PatchApplyStatus::Completed),
+                        auto_approved: None,
+                        stdout: None,
+                        stderr: None,
+                    }));
                 }
                 RecordedEvent::Run {
                     command,
@@ -248,7 +274,6 @@ impl ReceiptRecorder {
                         cell_workdir,
                         &mut items,
                     );
-                    let idx = items.len();
                     let argv = vec!["bash".to_string(), "-lc".to_string(), command.clone()];
                     let parsed_cmd = parse_command(&argv);
                     let resolved_cwd = workdir
@@ -264,7 +289,7 @@ impl ReceiptRecorder {
                     let item = CoreTurnItem::CommandExecution(CommandExecutionItem {
                         sandbox_type: None,
                         model_context: None,
-                        id: format!("cm-cmd-{idx}"),
+                        id: uuid::Uuid::new_v4().to_string(),
                         plugin_id: None,
                         script_path: None,
                         process_id: None,
@@ -278,7 +303,7 @@ impl ReceiptRecorder {
                         exit_code,
                         duration: None,
                     });
-                    items.push(ThreadItemPayload::from(item));
+                    items.push(item);
                 }
                 RecordedEvent::Image { path } => {
                     flush_reads(
@@ -287,11 +312,14 @@ impl ReceiptRecorder {
                         cell_workdir,
                         &mut items,
                     );
-                    let idx = items.len();
-                    items.push(ThreadItemPayload::ImageView {
-                        id: format!("cm-img-{idx}"),
-                        path: LegacyAppPathString::from_string(path),
-                    });
+                    if let Ok(path) =
+                        PathUri::from_host_native_path(resolve_op_path(&path, cell_workdir))
+                    {
+                        items.push(CoreTurnItem::ImageView(ImageViewItem {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            path,
+                        }));
+                    }
                 }
                 RecordedEvent::Figure { id, raw_json } => {
                     flush_reads(
@@ -300,13 +328,12 @@ impl ReceiptRecorder {
                         cell_workdir,
                         &mut items,
                     );
-                    items.push(ThreadItemPayload::FunctionCallOutput {
+                    items.push(CoreTurnItem::FunctionCallOutput(FunctionCallOutputItem {
                         id: format!("code-mode-figure:{id}"),
                         name: "figure".to_string(),
                         namespace: Some("functions".to_string()),
                         output: FunctionCallOutputBody::Text(raw_json),
-                        source_receipts: Vec::new(),
-                    });
+                    }));
                 }
             }
         }
@@ -319,14 +346,12 @@ impl ReceiptRecorder {
         );
 
         if let Some(err) = script_error.map(str::trim).filter(|s| !s.is_empty()) {
-            let idx = items.len();
-            items.push(ThreadItemPayload::FunctionCallOutput {
-                id: format!("code-mode-error:{idx}"),
-                name: "exec".to_string(),
-                namespace: Some("functions".to_string()),
-                output: FunctionCallOutputBody::Text(truncate_utf8(err, MAX_COMMAND_OUTPUT_BYTES)),
-                source_receipts: Vec::new(),
-            });
+            items.push(CoreTurnItem::FunctionCallOutput(
+                FunctionCallOutputItem::code_mode_failure(
+                    &uuid::Uuid::new_v4().to_string(),
+                    truncate_utf8(err, MAX_COMMAND_OUTPUT_BYTES),
+                ),
+            ));
         }
 
         items
@@ -337,7 +362,7 @@ fn flush_reads(
     pending_reads: &mut Vec<String>,
     pending_read_norms: &mut HashSet<String>,
     cell_workdir: &Path,
-    items: &mut Vec<ThreadItemPayload>,
+    items: &mut Vec<CoreTurnItem>,
 ) {
     if pending_reads.is_empty() {
         return;
@@ -362,11 +387,10 @@ fn flush_reads(
             }
         })
         .collect();
-    let idx = items.len();
     let item = CoreTurnItem::CommandExecution(CommandExecutionItem {
         sandbox_type: None,
         model_context: None,
-        id: format!("cm-read-{idx}"),
+        id: uuid::Uuid::new_v4().to_string(),
         plugin_id: None,
         script_path: None,
         process_id: None,
@@ -380,7 +404,7 @@ fn flush_reads(
         exit_code: Some(0),
         duration: None,
     });
-    items.push(ThreadItemPayload::from(item));
+    items.push(item);
 }
 
 /// Snapshot of pre-edit UTF-8 content taken immediately before `fs.writeFile` or `fs.copyFile`.

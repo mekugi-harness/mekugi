@@ -19,6 +19,9 @@ receipts = [
     "dep:codex-shell-command",
     "dep:codex-utils-path-uri",
     "dep:sha2",
+    "tokio/net",
+    "tokio/io-util",
+    "tokio/fs",
 ]
 
 [dependencies]
