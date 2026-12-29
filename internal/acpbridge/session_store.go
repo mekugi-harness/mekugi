@@ -1005,13 +1005,16 @@ func (b *Bridge) runServerSideSessionLoad(
 	}
 
 	var agyHooks []agyTranscriptHook
+	var agyMedia []agyUserMedia
 	if agent.cfg.Kind == "agy" {
 		agyHooks = readAgyTranscriptHooks(agent.cfg, sessionID)
+		agyMedia = readAgyUserMedia(agent.cfg, sessionID)
 	}
 
 	b.mu.Lock()
 	b.finishHistoryLocked(staging)
 	maxAgyHookStep := mergeAgyHooksIntoTranscript(staging, agyHooks)
+	mergeAgyUserMediaIntoTranscript(staging, agyMedia)
 	var stagedUsage *sessionUsage
 	var stagedRawSize int64
 	if staging.usageSeq > 0 && staging.usage != nil {
