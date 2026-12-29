@@ -26,7 +26,10 @@ just test ./mekugi-tui/backends/codex/appserver \
   tests serial.
 - Use `just affected` (optionally `just affected <base>` or `just affected --dry-run`)
   for fast path-scoped local verification against `origin/main` plus working-tree
-  edits: it skips Cargo when `codex-rs/` is untouched, runs `just webui-check`
+  edits. Run it after staging generated companions, using the base before
+  the production change. [Native contract selection](scripts/affected.py)
+  also routes unchanged request and RPC consumers in Linux CI.
+  It skips Rust builds when `codex-rs/` is untouched, runs `just webui-check`
   only when `mekugi-webui/` changes, scopes `just test` to touched Go packages,
   and runs fail-fast package tests for ordinary Rust crates. Core, app-server and its subprocess
   suite use the fork's maintained `just test-native` lane for production, shared or workspace

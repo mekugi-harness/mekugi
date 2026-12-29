@@ -85,9 +85,12 @@ def main():
         else [*runner, test_image]
     )
 
+    test_runner = [*test_runner, os.environ.get("NATIVE_CONTRACTS", "")]
     tree = tree_entries(*roots)
     package_tree = [entry for entry in tree if package_input(entry.split(b"\t", 1)[1])]
     test_policy = tree_entries(
+        "scripts/affected.py",
+        "scripts/native-coverage.json",
         ".github/workflows/release.yml",
         ".github/scripts/native-keys.py",
         ".github/scripts/plan-native.sh",

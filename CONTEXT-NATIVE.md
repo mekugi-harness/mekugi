@@ -151,10 +151,12 @@ flags.
 - For fast path-scoped verification across worktree diffs (web UI, Go, and
   touched Rust crates), run `just affected` (or `just affected --dry-run` to
   inspect the planned commands; accepts an optional base ref defaulting to
-  `origin/main`). It skips Cargo when `codex-rs/` is untouched and falls back to
+  `origin/main`). It skips Rust builds when `codex-rs/` is untouched and uses
   `just test-native` on workspace-level Rust manifest/lockfile edits. For core
   and app-server changes it uses the maintained native regression lane and
-  explicitly changed integration suites, not all retained upstream tests.
+  changed suites plus [mapped request and RPC tests](scripts/affected.py).
+  For imports, also run the [weekly offline selection](docs/contributing/development.md#build-and-test).
+  These checks do not cover every retained upstream test.
 - `just fmt-check` checks without edits. Scope Clippy with
   `just clippy -p <crate>`; `just fix -p <crate>` also modifies source.
 - After changing `ConfigToml` or nested config types, run
