@@ -663,6 +663,10 @@
     void rewrite(next);
   }
 
+  export function editFollowUp(query: string) {
+    void rewrite(text ? `${text}\n${query}` : query);
+  }
+
   async function rewrite(next: string) {
     text = next;
     caret = next.length;

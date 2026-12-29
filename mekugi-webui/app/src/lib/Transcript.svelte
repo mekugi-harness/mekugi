@@ -62,7 +62,11 @@
     onhiddenhooks,
   }: {
     entries: readonly Entry[];
-    followUp?: { seq: number; send: (query: string) => Promise<string | undefined> };
+    followUp?: {
+      seq: number;
+      edit: (query: string) => void;
+      send: (query: string) => Promise<string | undefined>;
+    };
     transcript?: Stream | AcpStreamAdapter;
     owner?: string;
     workspace?: string;
@@ -1263,7 +1267,7 @@
     />
     {#if entry.followUps && followUp?.seq === entry.seq}
       {#key entry.followUps}
-        <FollowUps group={entry.followUps} onsend={followUp.send} />
+        <FollowUps group={entry.followUps} onsend={followUp.send} onedit={followUp.edit} />
       {/key}
     {/if}
     {#if (!row.work && inspect) || response || userText || stamp}

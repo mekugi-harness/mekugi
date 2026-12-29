@@ -11,8 +11,10 @@
   let {
     group,
     onsend,
+    onedit,
   }: {
     group: FollowUpActions;
+    onedit: (query: string) => void;
     onsend?: (query: string) => Promise<string | undefined>;
   } = $props();
 
@@ -25,6 +27,13 @@
   const previewAction = $derived(
     preview ? group.actions.find((action) => action.query === preview) : undefined,
   );
+
+  function edit(query: string) {
+    preview = undefined;
+    error = undefined;
+    failedLabel = undefined;
+    onedit(query);
+  }
 
   async function send(label: string, query: string) {
     if (!onsend || sending) return;
@@ -63,12 +72,13 @@
         aria-busy={activeSending || undefined}
         title={onsend
           ? direct
-            ? "Send reply"
+            ? "Send reply (Shift-click to edit)"
             : expanded
               ? "Hide reply preview"
-              : "Preview reply before sending"
+              : "Preview reply before sending (Shift-click to edit)"
           : undefined}
-        onclick={() => {
+        onclick={(event) => {
+          if (event.shiftKey) return edit(query);
           error = undefined;
           failedLabel = undefined;
           if (direct) void send(label, query);
@@ -96,9 +106,12 @@
     {@const label = previewAction?.label ?? query}
     <div class="flex items-center gap-3 rounded-xl bg-raised p-3 max-sm:flex-col max-sm:items-end">
       <p class="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap max-sm:w-full">{query}</p>
-      <Button variant="primary" icon="send" disabled={sending} onclick={() => send(label, query)}
-        >{sendingAction?.query === query ? "Sending…" : "Send"}</Button
-      >
+      <div class="flex shrink-0 items-center gap-2">
+        <Button variant="quiet" disabled={sending} onclick={() => edit(query)}>Edit</Button>
+        <Button variant="primary" icon="send" disabled={sending} onclick={() => send(label, query)}
+          >{sendingAction?.query === query ? "Sending…" : "Send"}</Button
+        >
+      </div>
     </div>
   {/if}
   {#if error}

@@ -42,7 +42,7 @@ const send = fn<(query: string) => Promise<undefined>>().mockResolvedValue(undef
 export const FollowUpActions: Story = {
   args: {
     entries: [{ ...prompt, text: "Fix the failing build." }, offered],
-    followUp: { seq: 2, send },
+    followUp: { seq: 2, send, edit: fn() },
   },
   async play({ canvas, userEvent, args }) {
     await userEvent.click(canvas.getByRole("button", { name: deploy }));

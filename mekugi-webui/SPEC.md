@@ -31,7 +31,9 @@
   Mekugi and Antigravity use a trailing `follow_up_actions` frame with
   one to three plain `action` labels. Gemini uses `ElicitationsGroup`.
   Send a matching label as literal user input. If the query differs,
-  show it first and require Send. Leave drafts, attachments and approval
+  show it first and require Send. Shift-click any action or choose Edit
+  beside Send to append the query to the draft and focus the composer
+  without sending. Leave attachments and approval
   checks intact. Hide choices after the turn. Skip automatic
   composer predictions for turns with actions.
 - Edit composer attachment placeholders as indivisible units.

@@ -359,6 +359,7 @@
     if (!entry) return;
     return {
       seq: entry.seq,
+      edit: (query: string) => composer?.editFollowUp(query),
       async send(query: string) {
         if (source !== (acpStream ?? semantic) || source.followUp !== entry)
           return "This follow-up is no longer available.";
