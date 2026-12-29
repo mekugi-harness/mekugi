@@ -188,7 +188,7 @@ completionActivityId: string | null, sender: string, recipient: string,
 /**
  * The retained plaintext, excluding the envelope and attached model context.
  */
-text: string, summary: string | null, details: string | null, } | { "type": "webSearch" } & WebSearchItem | { "type": "imageView", id: string, path: LegacyAppPathString, } | { "type": "projectSwitch", id: string, from: LegacyAppPathString, to: LegacyAppPathString, } | { "type": "agentSideQuestion" } & AgentSideQuestionItem | { "type": "sleep" } & SleepItem | { "type": "imageGeneration" } & ImageGenerationItem | { "type": "enteredReviewMode", id: string, review: string, } | { "type": "exitedReviewMode", id: string, review: string, } | { "type": "contextCompaction", id: string,
+text: string, summary: string | null, details: string | null, } | { "type": "webSearch" } & WebSearchItem | { "type": "imageView", id: string, path: LegacyAppPathString, } | { "type": "titleChange", id: string, from: string | null, to: string, } | { "type": "projectSwitch", id: string, from: LegacyAppPathString, to: LegacyAppPathString, } | { "type": "agentSideQuestion" } & AgentSideQuestionItem | { "type": "sleep" } & SleepItem | { "type": "imageGeneration" } & ImageGenerationItem | { "type": "enteredReviewMode", id: string, review: string, } | { "type": "exitedReviewMode", id: string, review: string, } | { "type": "contextCompaction", id: string,
 /**
  * Present and true for a Mekugi summary-free context reset.
  */

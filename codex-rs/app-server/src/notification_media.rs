@@ -230,6 +230,7 @@ fn without_thread_item_media(mut item: ThreadItemPayload) -> ThreadItemPayload {
         | ThreadItemPayload::AgentMail { .. }
         | ThreadItemPayload::WebSearch(_)
         | ThreadItemPayload::ImageView { .. }
+        | ThreadItemPayload::TitleChange { .. }
         | ThreadItemPayload::ProjectSwitch { .. }
         | ThreadItemPayload::AgentSideQuestion(_)
         | ThreadItemPayload::Sleep(_)

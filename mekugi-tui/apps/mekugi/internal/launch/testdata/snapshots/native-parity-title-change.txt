@@ -1,0 +1,12 @@
+└ Title None → Restore drafts
+        Restore drafts → Verify recovery
+
+
+
+
+1 running agent
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

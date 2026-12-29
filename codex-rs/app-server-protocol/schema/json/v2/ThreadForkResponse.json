@@ -3631,6 +3631,36 @@
         {
           "properties": {
             "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "titleChange"
+              ],
+              "title": "TitleChangeThreadItemType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "to",
+            "type"
+          ],
+          "title": "TitleChangeThreadItem",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
               "$ref": "#/definitions/LegacyAppPathString"
             },
             "id": {

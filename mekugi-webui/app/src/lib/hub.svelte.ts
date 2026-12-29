@@ -194,7 +194,7 @@ const stripTrailingTitlePunct = (s: string) =>
     .replace(/[.!?:;,。！？]+$/, "")
     .trim();
 
-function provisionalTitle(preview: string | null | undefined): string | undefined {
+export function provisionalTitle(preview: string | null | undefined): string | undefined {
   if (!preview) return undefined;
   const collapsed = stripTrailingTitlePunct(
     preview

@@ -652,6 +652,13 @@ pub enum ThreadItemPayload {
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
+    TitleChange {
+        id: String,
+        from: Option<String>,
+        to: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
     ProjectSwitch {
         id: String,
         from: LegacyAppPathString,
@@ -740,6 +747,7 @@ impl ThreadItemPayload {
             | Self::SubAgentActivity { id, .. }
             | Self::AgentMail { id, .. }
             | Self::ImageView { id, .. }
+            | Self::TitleChange { id, .. }
             | Self::ProjectSwitch { id, .. }
             | Self::EnteredReviewMode { id, .. }
             | Self::ExitedReviewMode { id, .. }
@@ -1290,6 +1298,11 @@ impl From<CoreTurnItem> for ThreadItemPayload {
             CoreTurnItem::ImageView(image) => Self::ImageView {
                 id: image.id,
                 path: image.path.into(),
+            },
+            CoreTurnItem::TitleChange(change) => Self::TitleChange {
+                id: change.id,
+                from: change.from,
+                to: change.to,
             },
             CoreTurnItem::ProjectSwitch(switch) => Self::ProjectSwitch {
                 id: switch.id,

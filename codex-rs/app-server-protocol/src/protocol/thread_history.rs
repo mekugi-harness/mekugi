@@ -915,6 +915,7 @@ impl ThreadHistoryBuilder {
             | codex_protocol::items::TurnItem::CollabAgentToolCall(_)
             | codex_protocol::items::TurnItem::SubAgentActivity(_)
             | codex_protocol::items::TurnItem::Extension(_)
+            | codex_protocol::items::TurnItem::TitleChange(_)
             | codex_protocol::items::TurnItem::ProjectSwitch(_)
             | codex_protocol::items::TurnItem::EnteredReviewMode(_)
             | codex_protocol::items::TurnItem::ExitedReviewMode(_) => true,

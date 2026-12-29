@@ -6,13 +6,15 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_protocol::items::TitleChangeItem;
+use codex_protocol::items::TurnItem;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use futures::future::BoxFuture;
 
 /// Thread-scoped host operation that persists and broadcasts a rename.
 pub struct ThreadTitleWriter(
-    pub Box<dyn Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>,
+    pub Box<dyn Fn(String) -> BoxFuture<'static, Result<Option<String>, String>> + Send + Sync>,
 );
 
 pub(crate) struct Title;
@@ -55,9 +57,22 @@ impl ToolExecutor<ToolInvocation> for Title {
                 .ok_or_else(|| {
                     FunctionCallError::RespondToModel("Thread rename unavailable".into())
                 })?;
-            (writer.0)(name)
+            let from = (writer.0)(name.clone())
                 .await
                 .map_err(FunctionCallError::RespondToModel)?;
+            let item = TurnItem::TitleChange(TitleChangeItem {
+                id: invocation.call_id,
+                from,
+                to: name,
+            });
+            invocation
+                .session
+                .emit_turn_item_started(&invocation.turn, &item)
+                .await;
+            invocation
+                .session
+                .emit_turn_item_completed(&invocation.turn, item)
+                .await;
             Ok(agent_tool_output("title", "ok"))
         })
     }

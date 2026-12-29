@@ -134,6 +134,32 @@ async (page) => {
     throw Error("Browser notifications continued after opt-out");
   await alerts.close();
 
+  // The list can materialize the first message before the open stream has a preview.
+  const fresh = { id: "fresh", name: null, preview: "# Review notes.", cwd: "/projects/demo",
+    status: { type: "idle" }, updatedAt: 400 };
+  threads.push(fresh);
+  const tab = await page.context().newPage();
+  const publish = await open(tab);
+  await card(tab, "Review notes").waitFor();
+  fresh.preview = "";
+  await card(tab, "Review notes").getByRole("link").click();
+  const heading = tab.locator("h1");
+  await heading.filter({ hasText: "Review notes" }).waitFor();
+  fresh.cwd = "/projects/other";
+  publish("thread/settings/updated", { threadId: fresh.id, threadSettings: { cwd: fresh.cwd } });
+  await tab.waitForFunction(() => document.title === "Review notes · Mekugi");
+  fresh.name = "Verify release";
+  fresh.preview = "# Review notes.";
+  publish("thread/name/updated", { threadId: fresh.id, threadName: fresh.name });
+  for (const refresh of [false, true]) {
+    if (refresh) await tab.reload();
+    await card(tab, fresh.name).waitFor();
+    await heading.filter({ hasText: fresh.name }).waitFor();
+    await tab.waitForFunction(() => document.title === "Verify release · Mekugi");
+  }
+  await tab.close();
+  threads.pop();
+
   const notify = await open(page);
   const showOrder = async (...names) => {
     await page.waitForFunction((names) => {

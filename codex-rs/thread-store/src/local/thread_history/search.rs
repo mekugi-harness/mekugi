@@ -354,6 +354,7 @@ fn searchable_text(item: &ThreadItemPayload) -> Option<Cow<'_, str>> {
         | ThreadItemPayload::AgentMail { .. }
         | ThreadItemPayload::WebSearch(_)
         | ThreadItemPayload::ImageView { .. }
+        | ThreadItemPayload::TitleChange { .. }
         | ThreadItemPayload::ProjectSwitch { .. }
         | ThreadItemPayload::AgentSideQuestion(_)
         | ThreadItemPayload::Sleep(_)
