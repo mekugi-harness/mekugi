@@ -43,7 +43,7 @@ fn answer_ui_keeps_ordinary_text_live_and_examples_literal() {
 }
 
 #[test]
-fn answer_ui_bad_or_incomplete_blocks_remain_code() {
+fn answer_ui_bad_or_incomplete_blocks_emit_ui_error() {
     for source in [
         "```mekugi-ui\n<Text>".to_string(),
         "```mekugi-ui\n<Unknown />\n```\nAfter".to_string(),
@@ -53,8 +53,11 @@ fn answer_ui_bad_or_incomplete_blocks_remain_code() {
         ),
     ] {
         let mut actual = source.clone();
-        compile_answer(&mut actual);
-        assert_eq!(actual, source.replacen("mekugi-ui", "jsx", 1));
+        let compiled = compile_answer_with_errors(&mut actual);
+        assert!(!compiled.errors.is_empty(), "expected error for {source}");
+        assert!(actual.contains("```mekugi-view\n"), "{actual}");
+        assert!(actual.contains("\"type\":\"ui_error\""), "{actual}");
+        assert!(!actual.contains("```jsx\n"), "{actual}");
     }
     let mut raw = "```mekugi-view\n{}\n```".to_string();
     compile_answer(&mut raw);
@@ -112,8 +115,9 @@ fn answer_ui_recovery_keeps_usable_widgets_and_unparsed_source() {
         assert_eq!(visible, replay);
         assert!(visible.starts_with("```mekugi-view\n"));
         assert!(visible.contains("Earlier"));
-        assert!(visible.contains("```jsx\n"));
+        assert!(visible.contains("\"type\":\"ui_error\""));
         assert!(visible.contains("<Metric value={123"));
+        assert!(!visible.contains("```jsx\n"));
         assert!(!visible.contains("Pending"));
     }
 }

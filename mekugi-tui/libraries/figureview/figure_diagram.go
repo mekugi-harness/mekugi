@@ -25,7 +25,7 @@ type diagramEdge struct {
 }
 
 func diagramRows(f *Figure, width int) []string {
-	// The shared figure parser has already checked node identities, references and acyclicity.
+	// The shared figure parser has already checked node identities and edge references.
 	if f.Fallback != "" {
 		return nil
 	}
@@ -79,6 +79,29 @@ func diagramRows(f *Figure, width int) []string {
 		children[e.From] = append(children[e.From], e)
 		incoming[e.To]++
 		if incoming[e.To] > 1 {
+			tree = false
+		}
+	}
+	if tree {
+		// Pure cycles have indegree == 1 on every node; detect cycles so they
+		// render via the edge-list branch instead of being skipped or looping.
+		inCopy := make(map[string]int, len(graph.Nodes))
+		var queue []string
+		for _, n := range graph.Nodes {
+			inCopy[n.ID] = incoming[n.ID]
+			if incoming[n.ID] == 0 {
+				queue = append(queue, n.ID)
+			}
+		}
+		for i := 0; i < len(queue); i++ {
+			for _, e := range children[queue[i]] {
+				inCopy[e.To]--
+				if inCopy[e.To] == 0 {
+					queue = append(queue, e.To)
+				}
+			}
+		}
+		if len(queue) != len(graph.Nodes) {
 			tree = false
 		}
 	}

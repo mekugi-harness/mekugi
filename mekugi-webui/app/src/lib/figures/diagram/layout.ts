@@ -37,13 +37,40 @@ export function layout(graph: Graph, available: number, measure: Measure) {
     right ? { x: flow, y: cross } : { x: cross, y: flow };
   const span = (box: Rect) => (right ? box.height : box.width);
   const length = (box: Rect) => (right ? box.width : box.height);
+  // Break cycles via DFS feedback-arc detection so cyclic graphs get stable
+  // layer ranks while back-edges route cleanly along outer rails.
+  const visitState = new Map<string, 0 | 1 | 2>();
+  const backEdges = new Set<number>();
+  const outgoingByNode = new Map<string, number[]>(graph.nodes.map((n) => [n.id, []]));
+  const indeg = new Map<string, number>(graph.nodes.map((n) => [n.id, 0]));
+  graph.edges.forEach((e, idx) => {
+    outgoingByNode.get(e.from)!.push(idx);
+    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+  });
+  function dfs(id: string) {
+    visitState.set(id, 1);
+    for (const idx of outgoingByNode.get(id) ?? []) {
+      const to = graph.edges[idx].to;
+      const s = visitState.get(to) ?? 0;
+      if (s === 1) {
+        backEdges.add(idx);
+      } else if (s === 0) {
+        dfs(to);
+      }
+    }
+    visitState.set(id, 2);
+  }
+  for (const n of graph.nodes) if ((indeg.get(n.id) ?? 0) === 0 && !visitState.get(n.id)) dfs(n.id);
+  for (const n of graph.nodes) if (!visitState.get(n.id)) dfs(n.id);
+
+  const forwardEdges = graph.edges.filter((_, idx) => !backEdges.has(idx));
   const ranks = new Map<string, number>();
   function rank(id: string): number {
     const known = ranks.get(id);
     if (known !== undefined) return known;
     const depth = Math.max(
       0,
-      ...graph.edges.filter((e) => e.to === id).map((e) => rank(e.from) + 1),
+      ...forwardEdges.filter((e) => e.to === id).map((e) => rank(e.from) + 1),
     );
     ranks.set(id, depth);
     return depth;
@@ -99,21 +126,22 @@ export function layout(graph: Graph, available: number, measure: Measure) {
       rail: 0,
     };
   });
-  const rows = boxes.map((row, i) => {
-    const outgoing = edges.filter((e) => e.start === i);
-    const incoming = edges.filter((e) => e.end === i + 1 && e.start < i);
-    return { row, outgoing, incoming };
-  });
   const wide = Math.max(
     ...boxes.map(breadth),
-    ...rows.map(({ outgoing }) => breadth(outgoing.map((e) => e.label))),
+    ...boxes.map((_, i) => breadth(edges.filter((e) => e.start === i).map((e) => e.label))),
   );
   let rail = wide + 16;
   for (const e of edges)
-    if (e.end > e.start + 1) {
+    if (e.end > e.start + 1 || e.end <= e.start) {
       e.rail = rail;
       rail += 14;
     }
+  const topIncoming = edges.filter((e) => e.end === 0 && e.rail > 0);
+  const rows = boxes.map((row, i) => {
+    const outgoing = edges.filter((e) => e.start === i);
+    const incoming = edges.filter((e) => e.end === i + 1 && e.rail > 0);
+    return { row, outgoing, incoming };
+  });
   const nodes = boxes.flat();
   const byId = new Map(nodes.map((b) => [b.node.id, b]));
   for (const row of boxes) {
@@ -128,7 +156,15 @@ export function layout(graph: Graph, available: number, measure: Measure) {
     const group = edges.filter((e) => e.edge[side] === id);
     return node.cross + span(node) / 2 + (group.indexOf(route) - (group.length - 1) / 2) * 10;
   };
+  const incomingFlow = new Map<(typeof edges)[number], number>();
   let flow = 0;
+  if (topIncoming.length > 0) {
+    for (const e of topIncoming) {
+      incomingFlow.set(e, flow);
+      flow += 10;
+    }
+    flow += 16;
+  }
   for (const { row, outgoing, incoming } of rows) {
     const depth = Math.max(...row.map(length));
     for (const box of row) {
@@ -165,12 +201,16 @@ export function layout(graph: Graph, available: number, measure: Measure) {
     }
     flow += outgoing.length * 10 + (band ? band + 10 + outgoing.length * 10 : 0);
     for (const e of incoming) {
-      e.points.push(point(flow, e.rail), point(flow, port(e.edge.to, "to", e)));
+      incomingFlow.set(e, flow);
       flow += 10;
     }
     flow += 16;
   }
   for (const e of edges) {
+    const arrival = incomingFlow.get(e);
+    if (arrival !== undefined) {
+      e.points.push(point(arrival, e.rail), point(arrival, port(e.edge.to, "to", e)));
+    }
     e.points.push(point(byId.get(e.edge.to)!.flow, port(e.edge.to, "to", e)));
   }
   const rects = [...nodes, ...edges.map((e) => e.label)];

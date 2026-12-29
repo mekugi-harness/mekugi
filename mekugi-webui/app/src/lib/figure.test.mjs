@@ -118,8 +118,21 @@ test("parseFigure handles valid trend and diagram payloads and rejects malformed
       ],
     }),
   );
-  assert.equal(cyclic.kind, "fallback");
-  assert.match(cyclic.message, /DAG/);
+  assert.equal(cyclic.kind, "diagram");
+  assert.equal(cyclic.edges.length, 2);
+
+  const uiErr = parseFigure(
+    JSON.stringify({
+      version: 1,
+      type: "ui_error",
+      error: "unknown component <Bad>",
+      source: "<Bad />",
+    }),
+  );
+  assert.equal(uiErr.kind, "fallback");
+  assert.equal(uiErr.title, "UI render error");
+  assert.equal(uiErr.message, "unknown component <Bad>");
+  assert.equal(uiErr.source, "<Bad />");
 
   const dangling = parseFigure(
     JSON.stringify({

@@ -124,6 +124,23 @@ func parseFigure(raw string, embedded bool) *Figure {
 	if h.Version != nil && *h.Version != 1 {
 		return fallback(fmt.Sprintf("unsupported schema v%d", *h.Version))
 	}
+	if h.Type == "ui_error" {
+		var uiErr struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(raw), &uiErr)
+		msg := figureText(uiErr.Error)
+		if msg == "" {
+			msg = "Invalid mekugi-ui block"
+		}
+		return &Figure{
+			Kind:     "ui_error",
+			Frozen:   raw,
+			Heading:  "UI render error",
+			Fallback: msg,
+			Lines:    []string{msg},
+		}
+	}
 	if h.Type == "ui" {
 		if embedded || h.Version == nil {
 			return fallback("invalid interface")
@@ -254,7 +271,7 @@ func parseFigure(raw string, embedded bool) *Figure {
 		}
 		f.Lines = []string{"Interactive directed diagram available in WebUI."}
 		for _, e := range diagram.Edges {
-			if labels[e.From] == "" || labels[e.To] == "" {
+			if labels[e.From] == "" || labels[e.To] == "" || e.From == e.To {
 				return fallback("invalid diagram edge")
 			}
 			incoming[e.To]++
@@ -265,11 +282,7 @@ func parseFigure(raw string, embedded bool) *Figure {
 			}
 			f.Lines = append(f.Lines, line)
 		}
-		var queue []string
 		for _, n := range diagram.Nodes {
-			if incoming[n.ID] == 0 {
-				queue = append(queue, n.ID)
-			}
 			isolated := incoming[n.ID] == 0 && len(next[n.ID]) == 0
 			detail := figureText(n.Detail)
 			if !isolated && detail == "" {
@@ -284,17 +297,6 @@ func parseFigure(raw string, embedded bool) *Figure {
 				line += ": " + detail
 			}
 			f.Lines = append(f.Lines, line)
-		}
-		for i := 0; i < len(queue); i++ {
-			for _, id := range next[queue[i]] {
-				incoming[id]--
-				if incoming[id] == 0 {
-					queue = append(queue, id)
-				}
-			}
-		}
-		if len(queue) != len(labels) {
-			return fallback("cyclic diagram")
 		}
 	default:
 		return fallback("unsupported figure type")

@@ -20,6 +20,8 @@ pub struct Update {
     pub clear: bool,
     /// Bytes not yet represented by committed Markdown, for IPC recovery.
     pub pending: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -80,6 +82,7 @@ impl ViewStream {
             text_delta,
             ui: if finish { None } else { self.preview() },
             pending: self.pending_bytes(),
+            errors: self.take_errors(),
         }
     }
 }

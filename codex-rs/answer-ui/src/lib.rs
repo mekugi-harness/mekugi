@@ -6,7 +6,9 @@ mod revision;
 mod ui;
 pub use revision::{AnswerCompiler, Snapshot, Tail, Update};
 
-pub use answer::{ViewPatch, ViewStream, compile_answer};
+pub use answer::{
+    CompiledAnswer, ViewPatch, ViewStream, compile_answer, compile_answer_with_errors,
+};
 pub use figure::BarFigure;
 pub use figure::BarItem;
 pub use figure::CodeModeFigureUsage;

@@ -17,7 +17,7 @@ function option<T extends string>(choices: readonly T[], value: unknown): value 
   return value === undefined || choices.some((choice) => choice === value);
 }
 
-// Base parsing has checked the DAG and preserved ID whitespace.
+// Base parsing has checked node/edge references and preserved ID whitespace.
 export function parse(data: Record<string, unknown>, base: ParsedFigure): Model {
   const invalid = { family: "diagram", error: "Invalid diagram data" } as const;
   if (

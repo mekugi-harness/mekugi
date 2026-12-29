@@ -46,3 +46,21 @@ func TestDiagramDeepTree(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestDiagramCyclesAndUIError(t *testing.T) {
+	raw := `{"version":1,"type":"diagram","title":"Cycle","direction":"down","nodes":[{"id":"a","label":"Hub"},{"id":"b","label":"Bot"}],"edges":[{"from":"a","to":"b","label":"Inbox"},{"from":"b","to":"a","label":"Tools"}]}`
+	f := Parse(raw)
+	if f.Fallback != "" {
+		t.Fatalf("expected cyclic diagram to parse cleanly, got fallback: %q", f.Fallback)
+	}
+	rows := diagramRows(f, 80)
+	if len(rows) < 2 {
+		t.Fatalf("expected edge rows for pure cycle, got %v", rows)
+	}
+
+	errRaw := `{"version":1,"type":"ui_error","error":"unknown component <Bad>","source":"<Bad/>"}`
+	ef := Parse(errRaw)
+	if ef.Heading != "UI render error" || ef.Fallback != "unknown component <Bad>" {
+		t.Fatalf("unexpected ui_error parse: %+v", ef)
+	}
+}

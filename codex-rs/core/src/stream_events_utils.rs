@@ -194,6 +194,7 @@ pub(crate) struct FinalizedTurnItem {
 pub(crate) struct FinalizedTurnItemFacts {
     pub(crate) last_agent_message: Option<AssistantText>,
     pub(crate) defers_mailbox_delivery_to_next_turn: bool,
+    pub(crate) ui_errors: Vec<String>,
 }
 
 pub(crate) async fn finalize_non_tool_response_item(
@@ -226,12 +227,15 @@ pub(crate) async fn finalize_non_tool_response_item(
     };
     // Only the display item carries the frozen view. Keep the model's source
     // in the ResponseItem and in handoffs, not a second copy of the view.
+    let mut ui_errors = Vec::new();
     if let TurnItem::AgentMessage(message) = &mut turn_item {
         let mut counts = std::collections::BTreeMap::new();
         for codex_protocol::items::AgentMessageContent::Text { text } in &mut message.content {
-            for (name, n) in crate::answer_ui::compile_answer(text) {
+            let compiled = crate::answer_ui::compile_answer_with_errors(text);
+            for (name, n) in compiled.invocations {
                 *counts.entry(name).or_default() += n;
             }
+            ui_errors.extend(compiled.errors);
         }
         sess.record_invocations("answer", &message.id, counts);
     }
@@ -250,6 +254,7 @@ pub(crate) async fn finalize_non_tool_response_item(
         facts: FinalizedTurnItemFacts {
             last_agent_message,
             defers_mailbox_delivery_to_next_turn,
+            ui_errors,
         },
     })
 }
@@ -383,6 +388,33 @@ pub(crate) async fn handle_output_item_done(
                 finalized_facts.as_ref(),
             )
             .await;
+
+            if let Some(facts) = finalized_facts.as_ref()
+                && !facts.ui_errors.is_empty()
+            {
+                let feedback = format!(
+                    "mekugi-ui render error in your previous message: {}. The UI showed an error card instead of rendering the block; fix the mekugi-ui syntax/schema if you resend or update it.",
+                    facts.ui_errors.join("; ")
+                );
+                let notice = ResponseItem::Message {
+                    id: None,
+                    role: "developer".to_owned(),
+                    content: vec![codex_protocol::models::ContentItem::InputText {
+                        text: feedback,
+                    }],
+                    status: None,
+                    encrypted_content: None,
+                    phase: None,
+                    internal_chat_message_metadata_passthrough: None,
+                };
+                ctx.sess
+                    .record_conversation_items(
+                        &ctx.step_context.turn,
+                        &ctx.step_context.settings.model_info,
+                        std::slice::from_ref(&notice),
+                    )
+                    .await;
+            }
 
             output.last_agent_message = finalized_facts.and_then(|facts| facts.last_agent_message);
         }

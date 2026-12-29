@@ -279,10 +279,21 @@
   ]}
 >
   {#if figure.kind === "fallback"}
-    <figcaption class="font-medium">
-      {figure.title ? "Figure: " + figure.title : "Figure unavailable"}
+    <figcaption class="font-medium text-negative">
+      {figure.title
+        ? figure.title === "UI render error"
+          ? figure.title
+          : "Figure: " + figure.title
+        : "Figure unavailable"}
     </figcaption>
-    <p class="mt-1 text-xs text-muted">{figure.message}</p>
+    <p role="alert" class="mt-1 text-xs text-ink">{figure.message}</p>
+    {#if figure.source}
+      <details class="mt-2">
+        <summary class="cursor-pointer text-xs text-muted hover:text-ink">Show source</summary>
+        <pre
+          class="mt-1.5 overflow-x-auto rounded bg-ground/60 p-2 font-mono text-xs text-muted">{figure.source}</pre>
+      </details>
+    {/if}
   {:else}
     {#if showToolbar}
       <figcaption class="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -64,7 +64,7 @@ fn invalid_options_and_topology_are_rejected() {
         .as_array_mut()
         .unwrap()
         .push(json!({"from":"b","to":"a"}));
-    assert!(validate_figure_json(&data.to_string()).is_err());
+    assert!(validate_figure_json(&data.to_string()).is_ok());
 }
 
 #[test]
