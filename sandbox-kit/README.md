@@ -19,7 +19,7 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
 
 - **Go 1.27.3** (CGO enabled), `golangci-lint` 2.14.0, `deadcode` 0.51.0
 - **Rust 1.101.0** via `rustup` (`clippy`, `rustfmt`, `rust-src` matching [`codex-rs/rust-toolchain.toml`](../codex-rs/rust-toolchain.toml)), `mold` linker, `cargo-nextest` 0.9.152
-- **Node.js 26.13.1** (LTS) and **Bun 1.4.4**
+- **Node.js 26.13.1** (LTS) and **Bun 1.4.5**
 - **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `kantei` 0.10.1, `kagami` 0.14.2, `togi` 0.1.3 (plus `mekugi-sync-harness-tools` for runtime prep updates), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`
 - **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`),
   optional Docker-in-Docker (`dockerd@1`, `privileged@1`), optional persistent
@@ -49,6 +49,13 @@ Run `mekugi-sync-harness-tools` during sandbox prep to refresh `kantei`,
 `kagami`, and `togi` into `/home/agent/.local/bin` from GitHub release
 `SHA256SUMS.txt` manifests (1-hour cache, SHA256-verified, non-fatal fallback
 to the baked baseline on network failure).
+
+The kit includes WebP tools, Z3, protoc, `cargo-cas-launch`, Chromium
+system libraries, Xvfb, and DejaVu, Liberation, CJK and emoji fonts.
+Install the browser matching the checkout with
+`bunx playwright install chromium` from `mekugi-webui/app` after installing
+project dependencies. The optional `/home/agent/.cache/ms-playwright`
+volume keeps browser downloads separate from the image.
 
 Browser-based WebUI tests (`MEKUGI_TEST_WEBUI_BROWSER=1`) require Chrome and
 `agent-browser`, which are not bundled in this image.
@@ -110,7 +117,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag docker.io/yusing/mekugi-dev:1.3.0 \
+  --tag docker.io/yusing/mekugi-dev:1.4.0 \
   --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
@@ -128,7 +135,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.101.0 \
-  --tag docker.io/yusing/mekugi-dev:1.3.0 \
+  --tag docker.io/yusing/mekugi-dev:1.4.0 \
   --push
 ```
 

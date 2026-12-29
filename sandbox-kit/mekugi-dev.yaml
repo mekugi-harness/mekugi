@@ -2,14 +2,14 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
 schemaVersion: "3"
 kind: workload
-version: "1.3.0"
+version: "1.4.0"
 displayName: Mekugi Dev Environment
 description: >-
   Ubuntu 26.04 LTS development environment workload for building, testing,
   linting, and formatting Mekugi (Go 1.27+ with CGO, Rust 1.101.0 with
   clippy/rustfmt/rust-src, mold, cargo-nextest, cargo-cas-restore, Node.js 26.13 LTS,
-  Bun 1.4.4, Just 1.51, uv, golangci-lint, deadcode, kantei, kagami, togi,
-  ripgrep, Docker Engine, and native Linux build libraries).
+  Bun 1.4.5, Just 1.51, uv, golangci-lint, deadcode, kantei, kagami, togi,
+  ripgrep, Docker Engine, Chromium dependencies, WebP, Z3, and protoc).
 sourceUrl: https://github.com/mekugi-harness/mekugi
 licenses: [MIT, Apache-2.0]
 
@@ -30,9 +30,9 @@ args:
     description: Node.js LTS version (v26 Lithium)
     buildArg: NODE_VERSION
   bunVersion:
-    default: "1.4.4"
+    default: "1.4.5"
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
-    description: Bun version matching Dockerfile and CI
+    description: Bun version matching release CI
     buildArg: BUN_VERSION
   justVersion:
     default: "1.51.0"
@@ -140,6 +140,9 @@ capabilities:
           - raw.githubusercontent.com:443
           # Bun / npm packages for mekugi-webui
           - registry.npmjs.org:443
+          # Project-selected Playwright browsers
+          - cdn.playwright.dev:443
+          - playwright.download.prss.microsoft.com:443
           # PyPI for locked Python maintenance tools (just fmt -> uv/ruff)
           - pypi.org:443
           - files.pythonhosted.org:443
@@ -191,6 +194,12 @@ capabilities:
   - type: com.docker.sandbox/volume@1
     optional: true
     config:
+      path: /home/agent/.cache/ms-playwright
+      mode: "0755"
+
+  - type: com.docker.sandbox/volume@1
+    optional: true
+    config:
       path: /home/agent/.cache/uv
       mode: "0755"
 
@@ -209,6 +218,7 @@ capabilities:
               /home/agent/.cargo/git \
               /home/agent/.cache/rust/cas \
               /home/agent/.bun/install/cache \
+              /home/agent/.cache/ms-playwright \
               /home/agent/.cache/uv
             do
               mkdir -p "$d"

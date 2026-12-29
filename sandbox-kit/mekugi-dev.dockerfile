@@ -16,7 +16,7 @@ ARG TARGETARCH
 ARG GO_VERSION=1.27.3
 ARG RUST_TOOLCHAIN=1.101.0
 ARG NODE_VERSION=26.13.1
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.4.5
 ARG JUST_VERSION=1.51.0
 ARG GOLANGCI_LINT_VERSION=2.14.0
 ARG DEADCODE_VERSION=0.51.0
@@ -43,6 +43,10 @@ RUN set -eux; \
       clang \
       cmake \
       curl \
+      fontconfig \
+      fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
+      fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation \
+      fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei \
       git \
       iproute2 \
       iptables \
@@ -53,12 +57,21 @@ RUN set -eux; \
       mold \
       pkg-config \
       procps \
+      protobuf-compiler \
       python3 \
       python3-venv \
       ripgrep \
       sudo \
       unzip \
+      webp \
+      z3 \
       xz-utils \
+      # Playwright Chromium on Ubuntu 26.04 (both architectures).
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+      libcairo2 libcups2t64 libdbus-1-3 libdrm2 libfontconfig1 libfreetype6 \
+      libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 \
+      libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+      libxfixes3 libxkbcommon0 libxrandr2 xfonts-cyrillic xfonts-scalable xvfb \
       zlib1g-dev; \
     install -m 0755 -d /etc/apt/keyrings; \
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc; \
@@ -104,7 +117,7 @@ RUN set -eux; \
     rm -f /tmp/node.tar.xz; \
     /usr/local/bin/node --version | grep -q "v${NODE_VERSION}"
 
-# 4. Bun (matches Dockerfile and release.yml; required for mekugi-webui).
+# 4. Bun (matches release.yml; required for mekugi-webui).
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) bunarch="x64" ;; \
@@ -218,6 +231,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 RUN cargo install --locked --git https://github.com/yusing/cargo-cas-restore \
       --rev fa4b0ca7cb830cd46873cf4303a62dc242c31121 cargo-cas-restore \
  && test "$(cargo-cas-restore --version)" = 0.5.3 \
+ && ln -s cargo-cas-restore "$CARGO_HOME/bin/cargo-cas-launch" \
  && mkdir -p /home/agent/.cache/rust/cas
 
 ENV RUSTC_WRAPPER=/home/agent/.cargo/bin/cargo-cas-restore \
@@ -232,6 +246,10 @@ RUN printf '[profile.dev]\nincremental = false\n' > "$CARGO_HOME/config.toml"
 RUN --mount=type=tmpfs,target=/tmp <<'SCRIPT'
 set -eu
 cd /tmp
+cwebp -version
+protoc --version
+z3 --version
+fc-list :lang=zh family | grep -q 'Noto Sans CJK'
 export CARGO_CAS_DIR=/tmp/cas CARGO_CAS_LOG=/tmp/cas.jsonl
 cargo new --lib --vcs none cache_probe
 cd cache_probe
