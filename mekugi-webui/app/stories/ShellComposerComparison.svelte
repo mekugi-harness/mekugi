@@ -28,7 +28,7 @@
 
 {#if selected}
   {#snippet web()}
-    <div class="web-preview rounded-lg border border-border px-3">
+    <div class="web-preview rounded-lg bg-surface px-3">
       <NewThreadFixture
         state="ready"
         draft={selected.draft}

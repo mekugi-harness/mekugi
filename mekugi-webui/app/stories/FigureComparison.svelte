@@ -34,7 +34,7 @@
     terminalHint={"Rendered frame · " + frame.columns + " × " + frame.rows.length + " cells"}
   >
     {#snippet web()}
-      <div class="rounded-lg border border-border p-3">
+      <div class="rounded-lg bg-surface p-3">
         {#key fixture}
           <FigureView {raw} />
         {/key}

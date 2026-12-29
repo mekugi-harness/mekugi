@@ -49,7 +49,7 @@ export const rowAction =
   "flex size-7 shrink-0 items-center justify-center rounded-control outline-none transition-colors hover:bg-active hover:text-ink focus-visible:bg-active focus-visible:text-ink max-sm:size-11 pointer-coarse:size-11";
 
 // Empty sections use quiet spacing rather than another frame.
-export const emptyBox = "px-3.5 py-2.5 text-muted";
+export const emptyBox = "py-2.5 text-muted";
 
 // Code, output and file text on a raised well; callers pad it.
 export const codeBlock = "overflow-auto rounded-card bg-composer text-code";

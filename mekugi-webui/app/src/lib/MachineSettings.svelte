@@ -70,7 +70,7 @@
         {@const state = machine.state}
         {@const Status =
           state.tone === "open" ? CircleCheck : state.tone === "alert" ? TriangleAlert : Clock}
-        <li class="grid grid-cols-1 gap-1.5 border-t border-rule px-1 py-2.5">
+        <li class="grid grid-cols-1 gap-1.5 border-rule px-1 py-2.5 not-first:border-t">
           <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-1.5">
             <Monitor aria-hidden="true" size={15} strokeWidth={1.65} class="text-muted" />
             <strong class="truncate font-[530]" title={machine.label}>{machine.label}</strong>

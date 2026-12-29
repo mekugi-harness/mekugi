@@ -41,7 +41,7 @@
     wideTerminal
   >
     {#snippet web()}
-      <div class="rounded-lg border border-border p-3">
+      <div class="rounded-lg bg-surface p-3">
         {#if state === "roster"}
           <CoverageRosterFixture
             roster={{ agents: roster, total: roster.length }}

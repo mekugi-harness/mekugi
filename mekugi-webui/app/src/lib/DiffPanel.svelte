@@ -282,7 +282,7 @@
             {@attach observeFile(file.key)}
           >
             <details
-              class="group/disclosure overflow-hidden rounded-card border border-rule"
+              class="group/disclosure overflow-hidden rounded-card bg-raised"
               open={isOpen}
               ontoggle={(e) => {
                 const now = (e.currentTarget as HTMLDetailsElement).open;

@@ -156,10 +156,7 @@
         ? data.contextWindow - data.autoCompactLimit
         : 0}
     <div class="cb-hero">
-      <div
-        class="cb-grid rounded-lg border border-rule bg-surface/50"
-        aria-label="Context window usage grid"
-      >
+      <div class="cb-grid rounded-lg bg-surface/50" aria-label="Context window usage grid">
         {#each gridCells as cell, idx (idx)}
           <span class={dotClass(cell.id)} title={cell.label}></span>
         {/each}
@@ -223,7 +220,7 @@
     </div>
 
     {#if data.skills.length > 0}
-      <section class="flex flex-col gap-1 border-t border-rule pt-3">
+      <section class="flex flex-col gap-1">
         <h3 class="text-xs font-semibold text-ink">
           Skill files <span class="font-normal text-muted">· /skills</span>
         </h3>
@@ -243,7 +240,7 @@
     {/if}
 
     {#if data.mcpServers.length > 0}
-      <section class="flex flex-col gap-1 border-t border-rule pt-3">
+      <section class="flex flex-col gap-1">
         <h3 class="text-xs font-semibold text-ink">MCP servers</h3>
         <ul class="flex flex-col gap-1 text-xs">
           {#each data.mcpServers as item (item.name)}
@@ -261,7 +258,7 @@
     {/if}
 
     {#if data.sources.length > 0}
-      <section class="flex flex-col gap-1 border-t border-rule pt-3">
+      <section class="flex flex-col gap-1">
         <h3 class="text-xs font-semibold text-ink">Attached sources</h3>
         <ul class="flex flex-col gap-1 text-xs">
           {#each data.sources as item (item.name + (item.path ?? ""))}
@@ -279,7 +276,7 @@
     {/if}
   {/if}
 
-  <div class="flex items-center justify-between gap-2 border-t border-rule pt-3">
+  <div class="flex items-center justify-between gap-2">
     <span class="text-xs text-muted">Related: /skills · /compact · /rewind</span>
     <div class="flex items-center gap-2">
       <Button size="sm" disabled={loading} onclick={() => (reloadSeq += 1)}>

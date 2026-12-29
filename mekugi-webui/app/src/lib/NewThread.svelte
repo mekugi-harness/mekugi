@@ -71,6 +71,7 @@
     ? hub.selectProfile(cachedProfiles, savedDraft.profile)
     : (savedDraft.profile ?? "");
   const cachedModels = owner.cachedModels.get(initialProfile);
+  let settingsWidth = $state(0);
   let profiles = $state.raw<ProfileSummary[] | undefined>(cachedProfiles);
   let models = $state.raw<Model[] | undefined>(cachedModels?.models);
   let loadError = $state<string>();
@@ -924,7 +925,7 @@
               disabled={busy}
               onclick={() => (text = text.slice(1))}
             >
-              Shell
+              <span class="max-sm:hidden">Shell</span>
             </Button>
           {:else}
             <Menu label="More ways to start" icon="plus" disabled={busy}>
@@ -951,7 +952,10 @@
             </Menu>
           {/if}
           {#if profiles?.length || models || acpAgents.length}
-            <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+            <div
+              bind:clientWidth={settingsWidth}
+              class="flex min-w-0 flex-1 items-center justify-end gap-1"
+            >
               {#if !activeAcpAgent && profiles?.length}
                 <Picker
                   class="min-w-0 shrink text-body"
@@ -969,6 +973,8 @@
               {/if}
               {#if models || acpAgents.length}
                 <ModelControl
+                  compact={settingsWidth < 124}
+                  showEffort={settingsWidth >= 248}
                   providers={modelProviders}
                   activeProvider={activeAcpAgent ? activeAcpAgent.id : "mekugi"}
                   models={activeAcpAgent ? activeAcpCatalog.models : (models ?? [])}

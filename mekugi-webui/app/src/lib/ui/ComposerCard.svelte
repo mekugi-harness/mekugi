@@ -88,11 +88,11 @@
   <!-- Preserve the editor selection, undo history and attachment tray while speaking. -->
   <InputGroup.Root
     class={[
-      "h-auto flex-col items-stretch rounded-composer border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
+      "h-auto flex-col items-stretch rounded-composer border-0 bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
       speech.phase && "hidden",
       dragging
-        ? "border-dashed border-accent bg-accent-tint shadow-none"
-        : (shell || invalid) && "border-negative",
+        ? "border border-dashed border-accent bg-accent-tint shadow-none"
+        : (shell || invalid) && "border border-negative shadow-none",
     ]}
   >
     {@render children()}

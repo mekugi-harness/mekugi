@@ -17,3 +17,8 @@ reason = "Diagram wraps CJK labels using canvas measurements. DiagramLongLabels 
 rule = "inset-mismatch"
 element = "div.thread-column."
 reason = "The full-width phone header and timeline markers are outside the text column. RunnerQuestion and the browser matrix check its actual edges."
+
+[[allow]]
+rule = "text-spill"
+element = "p.mt-1.5.text-center.text-small.text-muted.max-sm:hidden.[@media(max-height:36rem)]:hidden"
+reason = "Gemini Actions: Chromium puts the hint 16px inside the viewport with the menu open. The story checks its bottom edge."

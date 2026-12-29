@@ -78,7 +78,7 @@
         use:edit
         aria-label="Edit dictation"
         dir="auto"
-        class={[composerText, "min-h-12 rounded-control text-base focus-visible:outline-accent"]}
+        class={[composerText, "min-h-12 rounded-control text-base"]}
         oncompositionstart={() => (speech.composing = true)}
         oncompositionend={() => {
           speech.composing = false;

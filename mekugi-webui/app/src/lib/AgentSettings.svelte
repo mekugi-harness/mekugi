@@ -126,7 +126,7 @@
   </div>
 
   {#if !rows.length}
-    <div class="rounded-card border border-rule bg-(--mk-well) p-4 text-small text-muted">
+    <div class="rounded-card bg-(--mk-well) p-4 text-small text-muted">
       No connected machines currently expose a Gemini agent. Connect a machine in
       <strong class="font-medium text-ink">Machines</strong> first.
     </div>
@@ -151,7 +151,7 @@
         {@const bestAccount = selectBestGeminiAccount(accounts)}
         {@const isBusy = Boolean(busy[row.key])}
         {@const showForm = !row.agent.ready || Boolean(expanded[row.key])}
-        <li class="grid grid-cols-1 gap-3 rounded-card border border-rule bg-(--mk-well) p-3.5">
+        <li class="grid grid-cols-1 gap-3 rounded-card bg-(--mk-well) p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 items-center gap-2">
               <AgyMark kind="gemini" size={16} />
@@ -187,7 +187,7 @@
             <ul class="grid grid-cols-1 gap-2">
               {#each accounts as acc (acc.id)}
                 {@const isDefault = bestAccount?.id === acc.id && accounts.length > 1}
-                <li class="grid gap-2 rounded-control border border-rule bg-raised p-2.5">
+                <li class="grid gap-2 rounded-control bg-raised p-2.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0">
                       <div

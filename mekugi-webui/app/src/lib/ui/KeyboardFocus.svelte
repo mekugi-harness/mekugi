@@ -1,6 +1,6 @@
 <script lang="ts">
   // Escape can make :focus-visible match a pointer-opened dialog's trigger.
-  // Show an outline only after navigation, including for autofocus.
+  // Highlight controls only after navigation, including for autofocus.
   function navigate(event: KeyboardEvent) {
     const { key, target } = event;
     const shortcut =

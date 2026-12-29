@@ -346,7 +346,7 @@
     </div>
 
     <div class="flex min-w-0 flex-1 flex-col">
-      <div class="border-b border-(--mk-edge) px-3 py-2 focus-within:border-accent">
+      <div class="border-b border-(--mk-edge) px-3 py-2">
         <div class="flex items-center gap-2 text-muted">
           <Search class="size-3.5 shrink-0" aria-hidden="true" />
           <input
@@ -535,7 +535,7 @@
       sideOffset={8}
       collisionPadding={12}
       aria-label="Model settings"
-      class="max-h-(--bits-popover-content-available-height) w-[min(34rem,calc(100vw-24px))] gap-0 overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) p-0"
+      class="max-h-(--bits-popover-content-available-height) w-[min(34rem,calc(100vw-24px))] gap-0 overflow-hidden rounded-[0.9375rem] p-0"
     >
       {@render choices()}
     </Popover.Content>

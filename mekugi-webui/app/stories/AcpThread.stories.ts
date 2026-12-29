@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import {
   appendAcpUserMessage,
   applyAcpPermissionRequest,
@@ -219,7 +219,14 @@ export const GeminiFollowUps: Story = {
     await expect(canvas.queryByText(/Memtest86/)).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Freezes in every slot" }));
     const query = canvas.getByText(/Memtest86/).textContent!;
-    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    const edit = canvas.getByRole("button", { name: "Edit" });
+    const idle = getComputedStyle(edit).backgroundColor;
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect(edit).toHaveFocus();
+    await expect(getComputedStyle(edit).outlineStyle).toBe("none");
+    await waitFor(() => expect(getComputedStyle(edit).backgroundColor).not.toBe(idle));
+    await userEvent.click(edit);
     const field = canvas.getByRole("textbox");
     await expect(field).toHaveFocus();
     await expect(field).toHaveTextContent(query);
@@ -486,6 +493,10 @@ export const GeminiActions: Story = {
         "true",
       );
     await expect(body.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+    const hint = body.getByText(/Threads keep running on the execution machine/);
+    if (hint.getClientRects().length) {
+      await expect(hint.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    }
   },
 };
 

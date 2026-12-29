@@ -458,7 +458,7 @@
           ? "Skills and presets"
           : "Skills"
         : "Slash commands"}
-    class="@container mb-1.5 min-w-0 max-h-56 overflow-y-auto rounded-card border border-border bg-surface p-1"
+    class="@container mb-1.5 min-w-0 max-h-56 overflow-y-auto rounded-card bg-raised p-1"
   >
     {#each menuMatches as cmd, i (cmd.preset !== undefined ? `preset:${cmd.preset}` : (cmd.skill?.path ?? cmd.name))}
       <button

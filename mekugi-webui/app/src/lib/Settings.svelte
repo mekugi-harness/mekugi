@@ -132,7 +132,7 @@
     onOpenAutoFocus={initialFocus}
     onCloseAutoFocus={(e) => e.preventDefault()}
     onInteractOutside={(e) => e.preventDefault()}
-    class="settings-sheet flex h-[min(41rem,84dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) bg-popover p-0 text-body text-ink ring-0 max-md:top-auto max-md:bottom-0 max-md:h-auto max-md:max-h-[92dvh] max-md:w-[min(36rem,100vw)] max-md:translate-y-0 max-md:rounded-b-none max-md:border-b-0 max-md:pb-[max(0.8rem,env(safe-area-inset-bottom))]"
+    class="settings-sheet flex h-[min(41rem,84dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-[0.9375rem] bg-popover p-0 text-body text-ink ring-0 max-md:top-auto max-md:bottom-0 max-md:h-auto max-md:max-h-[92dvh] max-md:w-[min(36rem,100vw)] max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[max(0.8rem,env(safe-area-inset-bottom))]"
   >
     <Dialog.Title class="sr-only">Settings</Dialog.Title>
     <nav

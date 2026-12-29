@@ -166,7 +166,7 @@
       />{/each}
   </div>
 {:else if agents.length}
-  <ul class="-mx-2.5 mt-2">
+  <ul class="mt-2">
     {#each agents as agent (agent.name)}
       {@const time = worked(agent, now)}
       {@const waiting =

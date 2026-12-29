@@ -136,7 +136,7 @@
   <Popover.Root bind:open onOpenChange={opened}>
     <Popover.Trigger class={cn(selectTrigger, extra)} data-size="default" {title} {disabled}>
       {@render triggerLabel()}
-      <ChevronDownIcon class="text-muted-foreground size-3.5 opacity-70 pointer-events-none" />
+      <ChevronDownIcon class="text-muted-foreground size-4 opacity-70 pointer-events-none" />
     </Popover.Trigger>
     <Popover.Content
       sideOffset={6}
