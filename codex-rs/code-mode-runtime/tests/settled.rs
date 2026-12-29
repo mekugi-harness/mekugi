@@ -139,10 +139,15 @@ async fn awaits_each_callback_including_rejected_inputs() {
     assert_output(
         r#"
 const seen = [];
-await stream_settled([Promise.reject("failed"), 2], async result => {
+await stream_settled([Promise.reject("failed"), 2], result => {
     seen.push(result);
-    await new Promise(resolve => setTimeout(resolve, 1));
-    seen.push(["callback finished", result.index]);
+    // Unlike a promise, this thenable only runs if the stream consumes it.
+    return {
+        then(resolve) {
+            seen.push(["callback finished", result.index]);
+            resolve();
+        },
+    };
 });
 seen.push("stream finished");
 text(seen);
@@ -167,7 +172,7 @@ const failure = new Error("callback failed");
 try {
     await stream_settled([1, 2], async result => {
         seen.push(result);
-        await new Promise(resolve => setTimeout(resolve, 1));
+        await Promise.resolve();
         throw failure;
     });
 } catch (error) {
