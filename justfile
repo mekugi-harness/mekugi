@@ -289,6 +289,10 @@ preview-native-ui:
     PATH="$PWD/bin/native:$PATH" MEKUGI_PREVIEW_BINARY="$preview_bin/mekugi" \
         {{ just }} _test-env "$preview_bin/walkthrough" -test.run "^$preview_test$"
 
+# Real-turn smoke test against a running Gemini preview app-server (checks binary hashes, live reasoning/tools, reload parity, and rollout).
+preview-gemini-smoke *args:
+    bun scripts/preview-gemini-smoke.ts "$@"
+
 # Check that upstream imports leave retired Codex surfaces out of Mekugi.
 check:
     python3 scripts/check_pruned.py
