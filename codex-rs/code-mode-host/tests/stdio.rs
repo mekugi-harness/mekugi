@@ -404,6 +404,7 @@ async fn remote_session_persists_values_forwards_delegates_and_controls_cells() 
             cell_id: cell_id("1"),
             content_items: Vec::new(),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -429,6 +430,7 @@ async fn remote_session_persists_values_forwards_delegates_and_controls_cells() 
             cell_id: cell_id("g2:1"),
             content_items: Vec::new(),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -471,6 +473,7 @@ text(result.value);
                 },
             ],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -746,6 +749,7 @@ return;
                 text: "hello".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         })
@@ -792,6 +796,7 @@ async fn oversized_execute_request_does_not_close_the_shared_host() {
                 text: "still alive".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -927,6 +932,7 @@ try {{
                 text: "argument rejected".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -959,6 +965,7 @@ try {
                 text: "result rejected".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -980,6 +987,7 @@ try {
                 text: "still alive".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -1034,6 +1042,7 @@ async fn oversized_initial_response_does_not_close_the_shared_host() {
                 text: "x".repeat(2 * 1024 * 1024),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -1275,6 +1284,7 @@ async fn child_process_loss_cleans_up_and_rebuilds_the_shared_host() {
                 text: "replacement".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }

@@ -24,6 +24,7 @@ use super::handle_runtime_response_with_usage;
 use super::is_exec_tool_name;
 use super::output::CodeModeToolOutput;
 use super::prepare_code_mode_tool_definitions;
+use super::recovery_workspace;
 use super::telemetry::CodeModeToolCallGuard;
 use super::telemetry::trace_id;
 
@@ -63,6 +64,22 @@ impl CodeModeExecuteHandler {
             session,
             turn: Arc::clone(&step_context.turn),
         };
+        let service = &exec.session.services.code_mode_service;
+        let mut attempt = match service
+            .recovery
+            .prepare_in(args, &call_id, None, || recovery_workspace(&step_context))
+            .map_err(FunctionCallError::RespondToModel)?
+        {
+            codex_code_mode::ExecPlan::Execute(attempt) => attempt,
+            codex_code_mode::ExecPlan::Duplicate(handle) => {
+                return Ok(CodeModeToolOutput::new(
+                    crate::tools::context::FunctionToolOutput::from_text(handle, Some(true)),
+                    "Recovery already submitted".into(),
+                    std::time::Duration::ZERO,
+                    None,
+                ));
+            }
+        };
         let code_mode_input_schema_max_bytes = step_context
             .turn
             .config
@@ -97,23 +114,12 @@ impl CodeModeExecuteHandler {
         let started_at = std::time::Instant::now();
         let max_output_tokens = clamp_code_mode_max_output_tokens(
             &step_context.settings.model_info,
-            args.max_output_tokens,
+            attempt.args.max_output_tokens,
             exec.turn.config.code_mode.experimental_show_cell_overhead,
         );
-        let started_cell = exec
-            .session
-            .services
-            .code_mode_service
-            .execute(
-                codex_code_mode::ExecuteRequest {
-                    tool_call_id: call_id.clone(),
-                    enabled_tools,
-                    source: args.code.clone(),
-                    yield_time_ms: args.yield_time_ms,
-                    max_output_tokens,
-                },
-                Arc::clone(&step_context),
-            )
+        attempt.args.max_output_tokens = max_output_tokens;
+        let started_cell = service
+            .execute(&mut attempt, enabled_tools, Arc::clone(&step_context))
             .await
             .map_err(FunctionCallError::RespondToModel)?;
         exec.session
@@ -135,21 +141,13 @@ impl CodeModeExecuteHandler {
                 exec.turn.sub_id.as_str(),
                 runtime_cell_id.as_str(),
                 call_id.as_str(),
-                args.code.as_str(),
+                attempt.args.code.as_str(),
             );
-        exec.session
-            .services
-            .code_mode_service
-            .mark_cell_ready_for_dispatch(&cell_id, originating_call);
+        service.mark_cell_ready_for_dispatch(&cell_id, originating_call);
         let response = match started_cell.initial_response().await {
             Ok(response) => response,
             Err(error) => {
-                let status = exec
-                    .session
-                    .services
-                    .code_mode_service
-                    .clear_cell_fs(&cell_id)
-                    .await;
+                let status = service.clear_cell_fs(&cell_id).await;
                 let error = match status {
                     Some(status) => format!("{error}\n{status}"),
                     None => error,
@@ -177,21 +175,16 @@ impl CodeModeExecuteHandler {
                 .services
                 .executed_tool_calls
                 .mark_terminal_capture_output(&cell_id, &call_id);
-            exec.session
-                .services
-                .code_mode_service
-                .finish_cell_dispatch(&cell_id);
+            service.finish_cell_dispatch(&cell_id);
         }
         exec.session.services.elicitations.wait_until_clear().await;
         let wall_time = response
             .code_mode_host_duration()
             .unwrap_or_else(|| started_at.elapsed());
-        let fs_receipt = exec
-            .session
-            .services
-            .code_mode_service
-            .finish_cell_fs(&exec, &response)
-            .await;
+        let fs_receipt = service.finish_cell_fs(&exec, &response).await;
+        let recovery_hint = service.recovery.observe(Some(attempt), &response, || {
+            recovery_workspace(&step_context)
+        });
         if let codex_code_mode::RuntimeResponse::Result {
             error_text: Some(diagnostic),
             ..
@@ -206,7 +199,10 @@ impl CodeModeExecuteHandler {
                         thread_id: exec.session.thread_id,
                         turn_id: exec.turn.sub_id.clone(),
                         item: TurnItem::FunctionCallOutput(
-                            FunctionCallOutputItem::code_mode_failure(&call_id, diagnostic.clone()),
+                            FunctionCallOutputItem::code_mode_failure(
+                                &call_id,
+                                diagnostic.clone() + recovery_hint.as_deref().unwrap_or_default(),
+                            ),
                         ),
                         content_token_count: None,
                         started_at_ms: None,
@@ -221,13 +217,14 @@ impl CodeModeExecuteHandler {
             &step_context.settings.model_info,
             response,
             max_output_tokens,
-            exec.session.services.code_mode_service.output_truncation(),
+            service.output_truncation(),
             wall_time,
             exec.turn.config.code_mode.experimental_show_cell_overhead,
             Some(&codex_utils_output_truncation::truncated_output_dir(
                 &crate::exec_env::session_tmp_path(exec.session.session_id()),
             )),
             fs_receipt,
+            recovery_hint,
         );
         super::record_code_mode_figure_use(&exec, &call_id, figure_usage);
         Ok(output)

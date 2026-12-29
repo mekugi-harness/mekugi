@@ -147,6 +147,7 @@ pub(super) fn execution_outcome(
             requested_cwd,
             content_items,
             error_text,
+            can_recover,
             code_mode_host_duration,
             figure_usage,
             ..
@@ -156,6 +157,7 @@ pub(super) fn execution_outcome(
             proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted {
                 error_text,
                 requested_cwd,
+                can_recover,
             }),
             code_mode_host_duration,
             figure_usage,

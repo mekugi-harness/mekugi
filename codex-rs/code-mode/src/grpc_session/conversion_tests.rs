@@ -124,6 +124,7 @@ fn runtime_response_decodes_mixed_content_items() {
         outcome: Some(grpc::execution_outcome::Outcome::Completed(
             grpc::ExecutionCompleted {
                 requested_cwd: None,
+                can_recover: true,
                 error_text: Some("warning".to_string()),
             },
         )),
@@ -149,6 +150,7 @@ fn runtime_response_decodes_mixed_content_items() {
             ],
             requested_cwd: None,
             result_buffered_for: Duration::ZERO,
+            can_recover: true,
             error_text: Some("warning".to_string()),
         })
     );

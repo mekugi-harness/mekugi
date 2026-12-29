@@ -23,7 +23,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   `core/src/client/video.rs`), Markdown
   media capture (`app-server/src/transcript_images.rs`), retained session
   media (`utils/image/src/retained.rs`),
-  the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
+  the stock JS `fs` global, isolated V8 replay and pre-effect failure
+  detection (`code-mode-runtime`), session-local `exec` repairs
+  (`code-mode/src/recovery.rs`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   shared MCP sessions, async validation and host file operations
   (`code-mode/src/{mcp_session,async_user,fs_ops}.rs`),

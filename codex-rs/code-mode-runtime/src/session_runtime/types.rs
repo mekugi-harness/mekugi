@@ -82,6 +82,7 @@ pub(crate) enum CellEvent {
         /// None is success. Server diagnostics have already been bounded
         /// independently of the observing request's output budget.
         error_text: Option<String>,
+        can_recover: bool,
         /// Time the completed result spent waiting for an observer.
         requested_cwd: Option<String>,
         result_buffered_for: Duration,

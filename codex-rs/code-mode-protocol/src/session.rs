@@ -239,6 +239,18 @@ pub trait CodeModeSession: Send + Sync {
         request: ExecuteRequest,
         delegate: Arc<dyn CodeModeSessionDelegate>,
         preempt: Option<CancellationToken>,
+    ) -> CodeModeSessionResultFuture<'a, StartedCell> {
+        self.execute_on(None, request, delegate, preempt)
+    }
+
+    /// With an original cell, execution must stay on its runtime. Single-runtime
+    /// sessions satisfy this by construction; reconnecting sessions check the binding.
+    fn execute_on<'a>(
+        &'a self,
+        original: Option<&'a CellId>,
+        request: ExecuteRequest,
+        delegate: Arc<dyn CodeModeSessionDelegate>,
+        preempt: Option<CancellationToken>,
     ) -> CodeModeSessionResultFuture<'a, StartedCell>;
 
     /// Waits for a cell, yielding the observation if `preempt` is signaled while the cell continues.

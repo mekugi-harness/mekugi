@@ -123,6 +123,7 @@ impl CodeModeWaitHandler {
                     telemetry.finish(/*success*/ false);
                 })?;
                 let exec = ExecContext { session, turn };
+                let service = &exec.session.services.code_mode_service;
                 let started_at = std::time::Instant::now();
                 telemetry.cell_id = Some(args.cell_id.clone());
                 let cell_id = codex_code_mode::CellId::new(args.cell_id);
@@ -135,18 +136,14 @@ impl CodeModeWaitHandler {
                     .feature_history
                     .count(&exec.turn.sub_id, "wait", 1);
                 let wait_response = if args.terminate {
-                    exec.session
-                        .services
-                        .code_mode_service
+                    service
                         .terminate(codex_code_mode::TerminateRequest {
                             cell_id: cell_id.clone(),
                             max_output_tokens,
                         })
                         .await
                 } else {
-                    exec.session
-                        .services
-                        .code_mode_service
+                    service
                         .wait(
                             codex_code_mode::WaitRequest {
                                 cell_id: cell_id.clone(),
@@ -161,7 +158,6 @@ impl CodeModeWaitHandler {
                     Ok(response) => response,
                     Err(mut error) => {
                         telemetry.finish(/*success*/ false);
-                        let service = &exec.session.services.code_mode_service;
                         // A busy wait leaves its cell running. A broken lease
                         // closes the delegate and starts rollback.
                         if service
@@ -213,10 +209,7 @@ impl CodeModeWaitHandler {
                             },
                         );
                         cell_trace.record_ended(response);
-                        exec.session
-                            .services
-                            .code_mode_service
-                            .finish_cell_dispatch(runtime_cell_id);
+                        service.finish_cell_dispatch(runtime_cell_id);
                     }
                 } else {
                     telemetry.record_cell_timing(&cell_id, CodeModeCellTiming::CellUnavailable);
@@ -229,25 +222,24 @@ impl CodeModeWaitHandler {
                     .code_mode_host_duration()
                     .unwrap_or_else(|| started_at.elapsed());
                 let response: RuntimeResponse = wait_response.into();
-                let fs_receipt = exec
-                    .session
-                    .services
-                    .code_mode_service
-                    .finish_cell_fs(&exec, &response)
-                    .await;
+                let recovery_hint = service
+                    .recovery
+                    .observe(None, &response, || super::recovery_workspace(&step_context));
+                let fs_receipt = service.finish_cell_fs(&exec, &response).await;
                 super::emit_media_items(&exec, &call_id, &response).await;
                 step_context.request_cd(&call_id, &response);
                 let (output, figure_usage) = handle_runtime_response_with_usage(
                     &step_context.settings.model_info,
                     response,
                     max_output_tokens,
-                    exec.session.services.code_mode_service.output_truncation(),
+                    service.output_truncation(),
                     wall_time,
                     exec.turn.config.code_mode.experimental_show_cell_overhead,
                     Some(&codex_utils_output_truncation::truncated_output_dir(
                         &crate::exec_env::session_tmp_path(exec.session.session_id()),
                     )),
                     fs_receipt,
+                    recovery_hint,
                 );
                 super::record_code_mode_figure_use(&exec, &call_id, figure_usage);
                 Ok(boxed_tool_output(output))

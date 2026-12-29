@@ -81,6 +81,7 @@ text(JSON.stringify([3, 1, 2].sort((a, b) => a - b)));
                 text: "[1,2,3]".to_string(),
             }],
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: std::time::Duration::ZERO,
             error_text: None,
         }

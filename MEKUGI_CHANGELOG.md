@@ -279,6 +279,12 @@ git diff rust-v0.173.0 HEAD
   object parseable. Cell and wait budgets leave JavaScript's nested tool
   results unchanged.
 
+- Failed JavaScript bodies of 1,500 characters or more can receive a
+  session-local recovery ID before any side effect. The existing `exec`
+  pragma accepts `recover` and a raw, single-script diff. Tool descriptions
+  and grammar are unchanged. Older Code Mode hosts omit the positive
+  recovery signal, so their failures cannot be retried by ID.
+
 - A fresh Code Mode runtime warns about stored helpers when restoring
   history with prior store calls. Failed `eval(load(key))()` calls identify
   missing keys. Optional reads still return `undefined`.

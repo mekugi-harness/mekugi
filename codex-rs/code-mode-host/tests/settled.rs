@@ -153,6 +153,7 @@ async fn assert_partial_results(provider: &dyn CodeModeSessionProvider) {
                     text: json!({"index": 0, "status": "fulfilled", "value": "slow"}).to_string(),
                 }],
                 requested_cwd: None,
+                can_recover: false,
                 result_buffered_for: completed
                     .result_buffered_for()
                     .expect("completed result includes buffering duration"),

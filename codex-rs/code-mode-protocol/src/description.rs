@@ -176,18 +176,56 @@ pub struct ExecDefinition {
 
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct CodeModeExecPragma {
-    #[serde(default)]
-    yield_time_ms: Option<u64>,
-    #[serde(default)]
-    max_output_tokens: Option<usize>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub struct ParsedExecSource {
+    #[serde(skip)]
     pub code: String,
     pub yield_time_ms: Option<u64>,
     pub max_output_tokens: Option<usize>,
+    // An explicit null must not turn a recovery body into executable JS.
+    #[serde(default, deserialize_with = "recover_id")]
+    pub recover: Option<String>,
+}
+
+fn recover_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let id = String::deserialize(d)?;
+    if id.trim().is_empty() {
+        return Err(serde::de::Error::custom("recover requires a target ID"));
+    }
+    Ok(Some(id))
+}
+
+/// Never interpret an in-progress recovery diff as a preview program.
+pub fn can_preview_exec(first_line: &str) -> bool {
+    parse_pragma(first_line).is_ok_and(|pragma| pragma.is_none_or(|p| p.recover.is_none()))
+}
+
+fn parse_pragma(first_line: &str) -> Result<Option<ParsedExecSource>, String> {
+    let Some(directive) = first_line
+        .trim_start()
+        .strip_prefix(CODE_MODE_PRAGMA_PREFIX)
+    else {
+        return Ok(None);
+    };
+    let directive = directive.trim();
+    if !directive.starts_with('{') {
+        return Err("exec pragma must be a JSON object".to_string());
+    }
+    let pragma: ParsedExecSource =
+        serde_json::from_str(directive).map_err(|err| format!("invalid exec pragma: {err}"))?;
+    for (field, limit) in [
+        ("yield_time_ms", pragma.yield_time_ms),
+        (
+            "max_output_tokens",
+            pragma.max_output_tokens.map(|n| n as u64),
+        ),
+    ] {
+        if limit.is_some_and(|n| n > MAX_JS_SAFE_INTEGER) {
+            return Err(format!(
+                "exec pragma field `{field}` must be a non-negative safe integer"
+            ));
+        }
+    }
+    Ok(Some(pragma))
 }
 
 pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
@@ -195,81 +233,22 @@ pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
         return Err("exec expects raw JavaScript source text (non-empty).".to_string());
     }
 
-    let mut args = ParsedExecSource {
-        code: input.to_string(),
-        yield_time_ms: None,
-        max_output_tokens: None,
+    let (first_line, rest) = input.split_once('\n').unwrap_or((input, ""));
+    let Some(mut pragma) = parse_pragma(first_line)? else {
+        return Ok(ParsedExecSource {
+            code: input.to_owned(),
+            ..Default::default()
+        });
     };
-
-    let mut lines = input.splitn(2, '\n');
-    let first_line = lines.next().unwrap_or_default();
-    let rest = lines.next().unwrap_or_default();
-    let trimmed = first_line.trim_start();
-    let Some(pragma) = trimmed.strip_prefix(CODE_MODE_PRAGMA_PREFIX) else {
-        return Ok(args);
-    };
-
     if rest.trim().is_empty() {
-        return Err(
-            "exec pragma must be followed by JavaScript source on subsequent lines".to_string(),
-        );
+        return Err(if pragma.recover.is_some() {
+            "exec recovery requires a diff on subsequent lines".to_string()
+        } else {
+            "exec pragma must be followed by JavaScript source on subsequent lines".to_string()
+        });
     }
-
-    let directive = pragma.trim();
-    if directive.is_empty() {
-        return Err(
-            "exec pragma must be a JSON object with supported fields `yield_time_ms` and `max_output_tokens`"
-                .to_string(),
-        );
-    }
-
-    let value: serde_json::Value = serde_json::from_str(directive).map_err(|err| {
-        format!(
-            "exec pragma must be valid JSON with supported fields `yield_time_ms` and `max_output_tokens`: {err}"
-        )
-    })?;
-    let object = value.as_object().ok_or_else(|| {
-        "exec pragma must be a JSON object with supported fields `yield_time_ms` and `max_output_tokens`"
-            .to_string()
-    })?;
-    for key in object.keys() {
-        match key.as_str() {
-            "yield_time_ms" | "max_output_tokens" => {}
-            _ => {
-                return Err(format!(
-                    "exec pragma only supports `yield_time_ms` and `max_output_tokens`; got `{key}`"
-                ));
-            }
-        }
-    }
-
-    let pragma: CodeModeExecPragma = serde_json::from_value(value).map_err(|err| {
-        format!(
-            "exec pragma fields `yield_time_ms` and `max_output_tokens` must be non-negative safe integers: {err}"
-        )
-    })?;
-    if pragma
-        .yield_time_ms
-        .is_some_and(|yield_time_ms| yield_time_ms > MAX_JS_SAFE_INTEGER)
-    {
-        return Err(
-            "exec pragma field `yield_time_ms` must be a non-negative safe integer".to_string(),
-        );
-    }
-    if pragma.max_output_tokens.is_some_and(|max_output_tokens| {
-        u64::try_from(max_output_tokens)
-            .map(|max_output_tokens| max_output_tokens > MAX_JS_SAFE_INTEGER)
-            .unwrap_or(true)
-    }) {
-        return Err(
-            "exec pragma field `max_output_tokens` must be a non-negative safe integer".to_string(),
-        );
-    }
-
-    args.code = rest.to_string();
-    args.yield_time_ms = pragma.yield_time_ms;
-    args.max_output_tokens = pragma.max_output_tokens;
-    Ok(args)
+    pragma.code = rest.to_owned();
+    Ok(pragma)
 }
 
 pub fn is_code_mode_nested_tool(tool_name: &str) -> bool {
@@ -689,6 +668,7 @@ mod tests {
                 code: "text('hi')".to_string(),
                 yield_time_ms: None,
                 max_output_tokens: None,
+                recover: None,
             }
         );
     }
@@ -701,8 +681,46 @@ mod tests {
                 code: "text('hi')".to_string(),
                 yield_time_ms: Some(10),
                 max_output_tokens: None,
+                recover: None,
             }
         );
+    }
+
+    #[test]
+    fn recovery_preserves_the_raw_diff_and_option_overrides() {
+        let diff = "@@ 2\r\n- `\n+ \\\n";
+        let input = format!(
+            "// @exec: {{\"recover\":\"r1\",\"yield_time_ms\":0,\"max_output_tokens\":99}}\r\n{diff}"
+        );
+        assert_eq!(
+            parse_exec_source(&input).unwrap(),
+            ParsedExecSource {
+                code: diff.into(),
+                yield_time_ms: Some(0),
+                max_output_tokens: Some(99),
+                recover: Some("r1".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_pragmas_never_fall_through_to_javascript() {
+        for directive in [
+            r#"{"recover":null}"#,
+            r#"{"recover":123}"#,
+            r#"{"recover":" "}"#,
+            r#"{"recover":"a","recover":"b"}"#,
+            r#"{"recover":"a","file":"b"}"#,
+            r#"{"recover":"a","yield_time_ms":-1}"#,
+            r#"{"recover":"a","max_output_tokens":9007199254740992}"#,
+            r#"{"yield_time_ms":"1"}"#,
+            r#"{"extra":true}"#,
+            r#"{"code":"text(2)"}"#,
+            "[]",
+        ] {
+            let input = format!("// @exec: {directive}\ntext(1)");
+            assert!(parse_exec_source(&input).is_err(), "{input}");
+        }
     }
 
     #[test]

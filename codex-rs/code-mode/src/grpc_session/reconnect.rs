@@ -6,6 +6,7 @@ use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+use codex_code_mode_protocol::CellId;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
 use codex_code_mode_protocol::CodeModeSession;
 use codex_code_mode_protocol::CodeModeSessionDelegate;
@@ -97,8 +98,9 @@ impl CodeModeSession for ReconnectableSession {
             .unwrap_or_default()
     }
 
-    fn execute<'a>(
+    fn execute_on<'a>(
         &'a self,
+        original: Option<&'a CellId>,
         request: ExecuteRequest,
         delegate: Arc<dyn CodeModeSessionDelegate>,
         preempt: Option<CancellationToken>,
@@ -106,7 +108,13 @@ impl CodeModeSession for ReconnectableSession {
         // Capture before polling so queued calls cannot silently cross a runtime reset.
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
-            let binding = self.inner.binding_for_execute(generation).await?;
+            let binding = self
+                .inner
+                .binding_for_request(generation, original.is_none())
+                .await?;
+            if let Some(cell) = original {
+                generation::remote_cell_id(binding.generation, cell)?;
+            }
             if request.source.contains("store") {
                 binding
                     .may_have_stored_values
@@ -128,7 +136,10 @@ impl CodeModeSession for ReconnectableSession {
     ) -> CodeModeSessionResultFuture<'a, WaitOutcome> {
         let generation = self.inner.binding().map(|binding| binding.generation);
         Box::pin(async move {
-            let binding = self.inner.binding_for_request(generation).await?;
+            let binding = self
+                .inner
+                .binding_for_request(generation, /*fresh_exec*/ false)
+                .await?;
             let request = WaitRequest {
                 max_output_tokens: request.max_output_tokens,
                 cell_id: generation::remote_cell_id(binding.generation, &request.cell_id)?,
@@ -172,22 +183,13 @@ impl Drop for ReconnectableSession {
 }
 
 impl ReconnectInner {
-    async fn binding_for_request(&self, generation: Option<u64>) -> Result<SessionBinding, String> {
-        let binding = self
-            .get_or_open_binding()
-            .await
-            .map_err(|error| error.to_string())?;
-        if generation != Some(binding.generation) {
-            return Err(concat!(
-                "The exec runtime was replaced. Stored values and running cells were lost. ",
-                "Prior external tool operations may have completed; inspect their results before retrying. ",
-                "You may continue with a fresh exec call.",
-            ).into());
-        }
-        Ok(binding)
-    }
-
-    async fn binding_for_execute(&self, generation: Option<u64>) -> Result<SessionBinding, String> {
+    // Only a fresh exec can cross a lossless reconnect. Waits and repairs
+    // refer to cells owned by the original runtime.
+    async fn binding_for_request(
+        &self,
+        generation: Option<u64>,
+        fresh_exec: bool,
+    ) -> Result<SessionBinding, String> {
         let binding = self
             .get_or_open_binding()
             .await
@@ -195,7 +197,8 @@ impl ReconnectInner {
         if generation == Some(binding.generation) {
             return Ok(binding);
         }
-        if let Some(previous_generation) = generation
+        if fresh_exec
+            && let Some(previous_generation) = generation
             && self
                 .lossless_replaced_generations
                 .lock()

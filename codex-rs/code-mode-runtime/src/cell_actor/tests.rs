@@ -104,6 +104,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
             runtime_tx,
             runtime_control_tx,
             runtime_terminate_handle,
+            recovery_candidate: false,
             cell_state,
             output,
         },
@@ -287,6 +288,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
         Ok(CellEvent::Completed {
             content_items: OutputCollector::client(Vec::new()),
             requested_cwd: None,
+            can_recover: false,
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec runtime ended unexpectedly".to_string()),
         })
@@ -369,6 +371,7 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
     let completion = CellEvent::Completed {
         content_items: OutputCollector::client(Vec::new()),
         requested_cwd: None,
+        can_recover: false,
         result_buffered_for: Duration::ZERO,
         error_text: None,
     };
@@ -427,6 +430,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
             text: "done".to_string(),
         }]),
         requested_cwd: None,
+        can_recover: false,
         result_buffered_for,
         error_text: None,
     };

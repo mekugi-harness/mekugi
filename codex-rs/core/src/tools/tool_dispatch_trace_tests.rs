@@ -75,8 +75,9 @@ impl codex_code_mode::CodeModeSessionProvider for WaitTestSessionProvider {
 struct WaitTestSession;
 
 impl codex_code_mode::CodeModeSession for WaitTestSession {
-    fn execute<'a>(
+    fn execute_on<'a>(
         &'a self,
+        _: Option<&'a codex_code_mode::CellId>,
         _request: codex_code_mode::ExecuteRequest,
         _delegate: Arc<dyn codex_code_mode::CodeModeSessionDelegate>,
         _preempt: Option<CancellationToken>,
@@ -115,6 +116,7 @@ impl codex_code_mode::CodeModeSession for WaitTestSession {
                     code_mode_host_duration: None,
                     figure_usage: Default::default(),
                     requested_cwd: None,
+                    can_recover: false,
                     result_buffered_for: std::time::Duration::ZERO,
                     error_text: Some(format!("exec cell {cell_id} not found")),
                     cell_id,

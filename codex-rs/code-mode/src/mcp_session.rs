@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
@@ -12,9 +13,11 @@ use crate::CodeModeSession;
 use crate::CodeModeSessionDelegate;
 use crate::CodeModeSessionOptions;
 use crate::CodeModeSessionProvider;
-use crate::ExecuteRequest;
+use crate::ExecAttempt;
+use crate::ExecRecovery;
 use crate::RuntimeResponse;
 use crate::TerminateRequest;
+use crate::ToolDefinition;
 use crate::WaitOutcome;
 use crate::WaitRequest;
 
@@ -22,6 +25,7 @@ use crate::WaitRequest;
 /// their receipt recorder without extending abandoned callbacks' lifetimes.
 pub struct McpSession<D> {
     session: Arc<dyn CodeModeSession>,
+    pub recovery: ExecRecovery,
     delegates: Mutex<HashMap<CellId, Weak<D>>>,
 }
 
@@ -37,14 +41,19 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
             .await?;
         Ok(Self {
             session,
+            recovery: Default::default(),
             delegates: Mutex::default(),
         })
     }
 
-    pub fn active_count(&self) -> usize {
+    fn delegates(&self) -> MutexGuard<'_, HashMap<CellId, Weak<D>>> {
         self.delegates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.delegates()
             .values()
             .filter(|d| d.strong_count() != 0)
             .count()
@@ -53,29 +62,29 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
     #[tracing::instrument(skip_all)]
     pub async fn execute(
         &self,
-        request: ExecuteRequest,
+        mut attempt: ExecAttempt,
+        enabled_tools: Vec<ToolDefinition>,
         delegate: Arc<D>,
     ) -> Result<RuntimeResponse, String> {
         let cell = self
-            .session
-            .execute(request, delegate.clone(), None)
+            .recovery
+            .start(
+                self.session.as_ref(),
+                &mut attempt,
+                /*trace_source*/ false,
+                enabled_tools,
+                delegate.clone(),
+                None,
+            )
             .await?;
         let id = cell.cell_id.clone();
         {
-            let mut delegates = self
-                .delegates
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut delegates = self.delegates();
             delegates.retain(|_, d| d.strong_count() != 0);
             delegates.insert(id.clone(), Arc::downgrade(&delegate));
         }
-        let response = cell.initial_response().await;
-        if !matches!(response, Ok(RuntimeResponse::Yielded { .. })) {
-            self.delegates
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-        }
+        let mut response = cell.initial_response().await;
+        self.observe_cell(&id, Some(attempt), response.as_mut().ok());
         response
     }
 
@@ -88,13 +97,8 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
         terminate: bool,
     ) -> Result<(WaitOutcome, Option<Arc<D>>), String> {
         let id = request.cell_id.clone();
-        let delegate = self
-            .delegates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&id)
-            .and_then(Weak::upgrade);
-        let outcome = if terminate {
+        let delegate = self.delegates().get(&id).and_then(Weak::upgrade);
+        let mut outcome = if terminate {
             self.session
                 .terminate(TerminateRequest {
                     cell_id: request.cell_id,
@@ -104,24 +108,41 @@ impl<D: CodeModeSessionDelegate + 'static> McpSession<D> {
         } else {
             self.session.wait(request, None).await?
         };
-        if !matches!(
-            outcome,
-            WaitOutcome::LiveCell(RuntimeResponse::Yielded { .. })
-        ) {
-            self.delegates
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-        }
-        let delegate = match outcome {
-            WaitOutcome::LiveCell(_) => delegate,
+        let response = match &mut outcome {
+            WaitOutcome::LiveCell(response) => Some(response),
             WaitOutcome::MissingCell(_) => None,
         };
+        let delegate = response.as_ref().and(delegate);
+        self.observe_cell(&id, None, response);
         Ok((outcome, delegate))
+    }
+
+    fn observe_cell(
+        &self,
+        id: &CellId,
+        initial: Option<ExecAttempt>,
+        response: Option<&mut RuntimeResponse>,
+    ) {
+        if let Some(response) = response {
+            // MCP renders errors separately from the host-budgeted body.
+            if let Some(hint) = self.recovery.observe(initial, response, || ())
+                && let RuntimeResponse::Result {
+                    error_text: Some(error),
+                    ..
+                } = response
+            {
+                error.push_str(&hint);
+            }
+            if matches!(response, RuntimeResponse::Yielded { .. }) {
+                return;
+            }
+        }
+        self.delegates().remove(id);
     }
 
     #[tracing::instrument(skip_all)]
     pub async fn shutdown(&self) -> Result<(), String> {
+        self.recovery.clear();
         self.session.shutdown().await
     }
 }

@@ -115,6 +115,7 @@ fn public_runtime_response(generation: u64, response: RuntimeResponse) -> Runtim
             requested_cwd,
             result_buffered_for,
             error_text,
+            can_recover,
             code_mode_host_duration,
             figure_usage,
         } => RuntimeResponse::Result {
@@ -123,6 +124,7 @@ fn public_runtime_response(generation: u64, response: RuntimeResponse) -> Runtim
             requested_cwd,
             result_buffered_for,
             error_text,
+            can_recover,
             code_mode_host_duration,
             figure_usage,
         },

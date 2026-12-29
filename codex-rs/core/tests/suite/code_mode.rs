@@ -15,6 +15,9 @@ mod fs_subset;
 #[path = "code_mode_live_preview_tests.rs"]
 mod live_preview;
 
+#[path = "code_mode_recovery_tests.rs"]
+mod recovery;
+
 #[cfg(unix)]
 #[path = "code_mode_host_recovery_tests.rs"]
 mod host_recovery;

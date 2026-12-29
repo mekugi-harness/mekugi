@@ -335,7 +335,8 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
                     outcome: Some(proto::execution_outcome::Outcome::Completed(
                         proto::ExecutionCompleted {
                             requested_cwd: None,
-                            error_text: None
+                            error_text: None,
+                            can_recover: false
                         },
                     )),
                 }
@@ -761,6 +762,7 @@ async fn server_output_budgets_follow_exec_wait_and_terminate_over_grpc() {
             let Some(proto::execution_outcome::Outcome::Completed(proto::ExecutionCompleted {
                 requested_cwd: None,
                 error_text: Some(diagnostic),
+                can_recover: false,
             })) = &last.outcome
             else {
                 panic!(

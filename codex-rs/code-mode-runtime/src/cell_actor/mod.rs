@@ -63,6 +63,7 @@ impl CellActor {
         let output = OutputCollector::new(request.output_truncation);
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (initial_response_tx, initial_response_rx) = oneshot::channel();
+        let recovery_candidate = codex_code_mode_protocol::is_recovery_candidate(&request.source);
         let (runtime_tx, runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
             stored_values,
             request,
@@ -77,6 +78,7 @@ impl CellActor {
                 runtime_tx,
                 runtime_control_tx,
                 runtime_terminate_handle,
+                recovery_candidate,
                 cell_state,
                 output,
             },
@@ -98,6 +100,7 @@ struct CellContext {
     runtime_tx: std::sync::mpsc::Sender<RuntimeCommand>,
     runtime_control_tx: std::sync::mpsc::Sender<RuntimeControlCommand>,
     runtime_terminate_handle: v8::IsolateHandle,
+    recovery_candidate: bool,
     cell_state: Arc<CellState>,
     output: OutputCollector,
 }
@@ -148,6 +151,7 @@ async fn run_cell<H: CellHost>(
         runtime_tx,
         runtime_control_tx,
         runtime_terminate_handle,
+        recovery_candidate,
         cell_state,
         mut output,
     } = context;
@@ -160,6 +164,8 @@ async fn run_cell<H: CellHost>(
     let mut termination = false;
     let mut runtime_closed = false;
     let mut has_fs_mutations = false;
+    let mut started = false;
+    let mut has_side_effect = false;
     let mut runtime_paused = false;
     let mut deadline_pausing_tasks = HashMap::new();
     // Scoped to the observer, not to individual callbacks or transport pulses.
@@ -384,7 +390,7 @@ async fn run_cell<H: CellHost>(
                             || {
                                 take_completed_event(&mut output, None, Some(
                                     "exec runtime ended unexpectedly".to_string(),
-                                ))
+                                ), /*can_recover*/ false)
                             },
                             Arc::clone(&cell_state),
                         )
@@ -411,6 +417,7 @@ async fn run_cell<H: CellHost>(
                     // Keep the observer attached until termination has drained the output.
                     RuntimeEvent::Started | RuntimeEvent::Pending if termination => {}
                     RuntimeEvent::Started => {
+                        started = true;
                         yield_timer = observer.as_ref().and_then(observer_timer);
                     }
                     RuntimeEvent::Pending => {
@@ -435,9 +442,18 @@ async fn run_cell<H: CellHost>(
                         output.record_figure_usage(usage);
                     }
                     RuntimeEvent::ToolCall { id, name, kind, input, pauses_cell_deadline } => {
-                        has_fs_mutations |= name.namespace.as_deref() == Some("__mekugi_fs")
-                            && name.name == "call"
-                            && !matches!(input.as_ref().and_then(|v| v["op"].as_str()), Some("readFile" | "recordUnchanged"));
+                        // Count dispatch, not success: an unawaited or failed call can still mutate.
+                        if name.namespace.as_deref() == Some("__mekugi_fs") && name.name == "call" {
+                            has_fs_mutations |= !matches!(
+                                input.as_ref().and_then(|v| v["op"].as_str()),
+                                Some("readFile" | "recordUnchanged")
+                            );
+                            has_side_effect |= has_fs_mutations;
+                        } else {
+                            // External and unknown tools have no proven replay guarantee.
+                            has_side_effect |= !name.is_default_namespace()
+                                || !matches!(name.name.as_str(), "get_context_remaining" | "view_image");
+                        }
                         pending_tool_call_ids.push(id.clone());
                         let policy = DeadlinePolicy::for_call(&name, pauses_cell_deadline);
                         let task = spawn_tool(
@@ -495,10 +511,12 @@ async fn run_cell<H: CellHost>(
                             task_failure_handler.as_ref(),
                         )
                         .await;
+                        let can_recover = recovery_candidate && started && error_text.is_some()
+                            && !has_side_effect && stored_value_writes.is_empty();
                         let completion = host
                             .commit_completion(
                                 stored_value_writes,
-                                || take_completed_event(&mut output, requested_cwd, error_text),
+                                || take_completed_event(&mut output, requested_cwd, error_text, can_recover),
                                 Arc::clone(&cell_state),
                             )
                             .await;
@@ -552,12 +570,14 @@ pub(crate) fn take_completed_event(
     output: &mut OutputCollector,
     requested_cwd: Option<String>,
     error_text: Option<String>,
+    can_recover: bool,
 ) -> CellEvent {
     let error_text = error_text.map(|error_text| output.collect_error(error_text));
     CellEvent::Completed {
         content_items: output.take(),
         error_text,
         requested_cwd,
+        can_recover,
         result_buffered_for: std::time::Duration::ZERO,
     }
 }

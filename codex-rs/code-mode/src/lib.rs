@@ -7,6 +7,7 @@ mod mcp_session;
 mod process_provider;
 #[cfg(feature = "receipts")]
 pub mod receipts;
+mod recovery;
 mod tool_catalog;
 
 pub use async_user::NormalizeRequestUserInputError;
@@ -29,3 +30,6 @@ pub use grpc_session::GrpcSessionOpenError;
 pub use mcp_session::McpSession;
 #[cfg(feature = "host-process")]
 pub use process_provider::ProcessOwnedGrpcCodeModeSessionProvider;
+pub use recovery::ExecAttempt;
+pub use recovery::ExecPlan;
+pub use recovery::ExecRecovery;
