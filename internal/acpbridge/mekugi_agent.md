@@ -69,6 +69,7 @@ Shell commands on `PATH` (ordinary pipes work; options are per-command; run `<cm
 
 ## Session tools
 
+- `title({title})`: Set a short, specific thread title when the task becomes clear or changes.
 - `schedule_wakeup({ after?, at?, reason? })`: wake this thread once when idle, even after restart (pass exactly one of `after` like `30s`/`5m`/`24h`/`2d` or RFC 3339 `at`; optional `reason` label).
 - `cd(path)`: once per cell. Sets thread cwd for later steps and
   resume only after the cell succeeds. Relative or absolute; finish shells
