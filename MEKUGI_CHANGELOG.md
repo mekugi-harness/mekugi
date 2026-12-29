@@ -437,7 +437,9 @@ git diff rust-v0.173.0 HEAD
   updates include the source thread ID and are not emitted for those routes.
 - Persistent main threads expose `tools.title({title})` in Code Mode.
   It renames the current thread via the same store and notification as
-  `thread/name/set`. The built-in MCP server exposes `title` for ACP.
+  `thread/name/set`. Successful tool calls emit a v2 `titleChange`
+  item with a nullable previous title and the new title.
+  The built-in MCP server exposes `title` for ACP.
   There is no background title request, `features.auto_title` setting
   or `thread/title/suggest` RPC.
 - v2 input adds `file` (inline data URL and name) and `localFile` (path).
