@@ -25196,6 +25196,30 @@
         "title": "ThreadBackgroundTerminalsChangedNotification",
         "type": "object"
       },
+      "ThreadCapabilities": {
+        "description": "Feature capabilities supported by a thread's backing runtime.",
+        "properties": {
+          "contextReset": {
+            "type": "boolean"
+          },
+          "fork": {
+            "type": "boolean"
+          },
+          "rollback": {
+            "type": "boolean"
+          },
+          "sideThreads": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contextReset",
+          "fork",
+          "rollback",
+          "sideThreads"
+        ],
+        "type": "object"
+      },
       "ThreadChangeCallerCounts": {
         "properties": {
           "additions": {
@@ -25817,6 +25841,18 @@
               "integer",
               "null"
             ]
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ThreadCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit thread capability flags when restricted by an external backend."
           },
           "skills": {
             "default": [],

@@ -576,6 +576,7 @@ export type { ThreadAwayModeParams } from "./ThreadAwayModeParams";
 export type { ThreadAwayModeResponse } from "./ThreadAwayModeResponse";
 export type { ThreadAwayModeState } from "./ThreadAwayModeState";
 export type { ThreadBackgroundTerminalsChangedNotification } from "./ThreadBackgroundTerminalsChangedNotification";
+export type { ThreadCapabilities } from "./ThreadCapabilities";
 export type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 export type { ThreadChangeCatalogState } from "./ThreadChangeCatalogState";
 export type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";

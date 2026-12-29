@@ -2445,6 +2445,30 @@
       ],
       "type": "string"
     },
+    "ThreadCapabilities": {
+      "description": "Feature capabilities supported by a thread's backing runtime.",
+      "properties": {
+        "contextReset": {
+          "type": "boolean"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "rollback": {
+          "type": "boolean"
+        },
+        "sideThreads": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contextReset",
+        "fork",
+        "rollback",
+        "sideThreads"
+      ],
+      "type": "object"
+    },
     "ThreadEnvironment": {
       "description": "An environment selected by a loaded thread, independent of connection status.",
       "properties": {
@@ -2488,6 +2512,18 @@
             "integer",
             "null"
           ]
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit thread capability flags when restricted by an external backend."
         },
         "skills": {
           "default": [],
