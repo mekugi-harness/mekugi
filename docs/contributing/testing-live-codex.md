@@ -74,6 +74,18 @@ PATH="$PWD/bin/native:$PATH" just test \
   -run '^TestScheduledGCWakeupLiveOpenAI$' -count=1 -v
 ```
 
+To test recovery through the terminal, stage the runtime as above. The
+first `exec` must send the full broken script. The fixture gives no
+recovery syntax or ID to the model. It checks the native inference trace
+for the actual failure, a smaller edit using the offered ID and the
+repaired script's output.
+
+```sh
+PATH="$PWD/bin/native:$PATH" MEKUGI_E2E_MODEL=gpt-6.2-sol \
+  just test ./mekugi-tui/apps/mekugi/internal/launch \
+  -run '^TestExecRecoveryLiveOpenAI$' -tags=codex_e2e,e2e -count=1 -v
+```
+
 Compile these fixtures without making live requests:
 
 ```sh
