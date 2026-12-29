@@ -45,6 +45,12 @@ export function fileCandidate(candidate: string): boolean {
 
 const barePath = /(^|[ \t<(["'])([^ \t<>[\](){}"'`*]+)/g;
 
+function addTokenClass(token: Token, name: string) {
+  const existing = String(token.attrGet("class") ?? "");
+  if (!existing) token.attrSet("class", name);
+  else if (!existing.split(/\s+/).includes(name)) token.attrSet("class", `${existing} ${name}`);
+}
+
 function createMarkdown(breaks: boolean) {
   const instance = new MarkdownIt({ html: false, linkify: true, breaks });
   const validateLink = instance.validateLink.bind(instance);
@@ -52,6 +58,60 @@ function createMarkdown(breaks: boolean) {
   const defaultLinkOpen =
     instance.renderer.rules.link_open ??
     ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
+
+  // GFM task lists: turn leading "[ ] " / "[x] " / "[X] " in list item
+  // paragraphs into read-only checkboxes without pulling in a third-party plugin.
+  instance.core.ruler.push("task_lists", (state) => {
+    const tokens = state.tokens;
+
+    for (let i = 2; i < tokens.length; i++) {
+      const inlineToken = tokens[i];
+      if (
+        inlineToken.type !== "inline" ||
+        !inlineToken.children?.length ||
+        tokens[i - 1].type !== "paragraph_open" ||
+        tokens[i - 2].type !== "list_item_open"
+      )
+        continue;
+      const first = inlineToken.children[0];
+      if (first.type !== "text") continue;
+      const spaced = /^\[([ xX])\][ \t]+/.exec(first.content);
+      const exact = !spaced && /^\[([ xX])\]$/.exec(first.content);
+      const trailingBreak =
+        inlineToken.children.length === 1 ||
+        inlineToken.children[1].type === "softbreak" ||
+        inlineToken.children[1].type === "hardbreak";
+      const match = spaced || (exact && trailingBreak ? exact : null);
+      if (!match) continue;
+
+      const checked = match[1] !== " ";
+      const rest = first.content.slice(match[0].length);
+      const checkbox = new state.Token("task_list_checkbox", "input", 0);
+      checkbox.meta = { checked };
+      if (rest) {
+        first.content = rest;
+        inlineToken.children.unshift(checkbox);
+      } else {
+        inlineToken.children[0] = checkbox;
+      }
+
+      const item = tokens[i - 2];
+      addTokenClass(item, "task-list-item");
+      for (let j = i - 3; j >= 0; j--) {
+        if (
+          tokens[j].level === item.level - 1 &&
+          (tokens[j].type === "bullet_list_open" || tokens[j].type === "ordered_list_open")
+        ) {
+          addTokenClass(tokens[j], "contains-task-list");
+          break;
+        }
+      }
+    }
+  });
+  instance.renderer.rules.task_list_checkbox = (tokens, i) =>
+    tokens[i].meta?.checked
+      ? '<input class="task-list-item-checkbox" type="checkbox" checked disabled>'
+      : '<input class="task-list-item-checkbox" type="checkbox" disabled>';
 
   // Code spans and bare prose naming a file become candidates; Markdown.svelte
   // links those the workspace confirms.

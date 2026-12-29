@@ -294,3 +294,42 @@ export const RichInlineFigures: Story = {
     ).toBeVisible();
   },
 };
+
+export const TaskList: Story = {
+  args: {
+    entries: [
+      { ...prompt, text: "List the release readiness checks." },
+      {
+        position: 2,
+        seq: 2,
+        kind: "final",
+        text: [
+          "### Acceptance checklist",
+          "",
+          "Before shipping the release, verify each gate:",
+          "",
+          "- [x] Streamed responses preserve formatting across reconnects",
+          "- [X] Figures render cleanly in both light and dark palettes",
+          "- [ ] Long-running tool calls keep output scrollable when panes resize to narrow widths",
+          "  - [x] Desktop viewport",
+          "  - [ ] Phone viewport",
+          "- [ ] Offline threads stay visible until the machine reconnects",
+        ].join("\n"),
+      },
+    ],
+  },
+  async play({ canvas }) {
+    const checkboxes = canvas.getAllByRole("checkbox");
+    await expect(checkboxes).toHaveLength(6);
+    for (const checkbox of checkboxes) {
+      await expect(checkbox).toBeDisabled();
+    }
+    await expect(checkboxes[0]).toBeChecked();
+    await expect(checkboxes[1]).toBeChecked();
+    await expect(checkboxes[2]).not.toBeChecked();
+    await expect(checkboxes[3]).toBeChecked();
+    await expect(checkboxes[4]).not.toBeChecked();
+    await expect(checkboxes[5]).not.toBeChecked();
+    await expect(canvas.queryByText(/\[ \]|\[x\]/i)).not.toBeInTheDocument();
+  },
+};

@@ -9,6 +9,7 @@ import {
   isMarkdownPreview,
   referenceContext,
   toolLabel,
+  userBlock,
 } from "./markdown.ts";
 
 test("automatic and Markdown web links navigate safely", () => {
@@ -172,4 +173,47 @@ test("highlight preserves newlines as text rather than <br> so multiline code ne
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
   assert.equal(plain, source);
+});
+
+test("GFM task lists render read-only checkboxes without literal brackets", () => {
+  const html = block(
+    [
+      "- [ ] Open item",
+      "- [x] Completed item with `README.md` and **bold**",
+      "- [X] Uppercase checked",
+      "  - [ ] Nested task",
+      "  - [x] Nested done",
+    ].join("\n"),
+  );
+  assert.match(html, /<ul class="contains-task-list">/);
+  assert.equal((html.match(/class="task-list-item"/g) ?? []).length, 5);
+  assert.equal(
+    (html.match(/<input class="task-list-item-checkbox" type="checkbox" disabled>/g) ?? []).length,
+    2,
+  );
+  assert.equal(
+    (html.match(/<input class="task-list-item-checkbox" type="checkbox" checked disabled>/g) ?? [])
+      .length,
+    3,
+  );
+  assert.match(html, /data-file-candidate="README.md"><code>README.md<\/code><\/span>/);
+  assert.doesNotMatch(html, /\[[ xX]\]/);
+
+  // Loose lists, ordered lists, localOnly, and user messages also support task lists.
+  const loose = block("- [ ] First\n\n- [x] Second");
+  assert.match(
+    loose,
+    /<li class="task-list-item">\n<p><input class="task-list-item-checkbox" type="checkbox" disabled>First<\/p>\n<\/li>/,
+  );
+  assert.match(block("1. [x] Step one"), /<ol class="contains-task-list">/);
+  assert.match(block("- [ ] View item", { localOnly: true }), /task-list-item-checkbox/);
+  assert.match(userBlock("- [x] User checklist"), /task-list-item-checkbox/);
+
+  // Non-GFM markers stay literal text.
+  const literal = block(
+    "- [ ]no-space\n- [y] invalid\n- [ ]*no-space*\n\n```md\n- [ ] fenced\n```",
+  );
+  assert.doesNotMatch(literal, /task-list-item-checkbox/);
+  assert.match(literal, /\[ \]no-space/);
+  assert.match(literal, /\[y\] invalid/);
 });

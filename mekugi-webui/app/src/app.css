@@ -584,6 +584,60 @@
     & li > :is(ol, ul) {
       @apply mt-1 mb-0;
     }
+    & li.task-list-item {
+      position: relative;
+      list-style: none;
+      padding-left: 1.5em;
+    }
+    & :is(ul, ol).contains-task-list:not(:has(> li:not(.task-list-item))) {
+      padding-left: 0;
+    }
+    & li > :is(ul, ol).contains-task-list:not(:has(> li:not(.task-list-item))) {
+      padding-left: 1.5em;
+    }
+    & :is(ul, ol).contains-task-list:has(> li:not(.task-list-item)) > li.task-list-item {
+      padding-left: 0;
+    }
+    &
+      :is(ul, ol).contains-task-list:has(> li:not(.task-list-item))
+      > li.task-list-item
+      > input.task-list-item-checkbox,
+    &
+      :is(ul, ol).contains-task-list:has(> li:not(.task-list-item))
+      > li.task-list-item
+      > p:first-child
+      > input.task-list-item-checkbox {
+      left: -1.25rem;
+    }
+    & input.task-list-item-checkbox {
+      appearance: none;
+      -webkit-appearance: none;
+      position: absolute;
+      left: 0;
+      top: 0.28em;
+      width: 1em;
+      height: 1em;
+      margin: 0;
+      border-radius: 0.25rem;
+      border: 1.5px solid color-mix(in srgb, var(--muted) 65%, var(--control));
+      background: transparent;
+      opacity: 1;
+      pointer-events: none;
+    }
+    & input.task-list-item-checkbox:checked {
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+    & input.task-list-item-checkbox:checked::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-color: var(--on-accent);
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.4 6.5 11.7 12.8 4.6' fill='none' stroke='%23000' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+        center / 0.85em 0.85em no-repeat;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.4 6.5 11.7 12.8 4.6' fill='none' stroke='%23000' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+        center / 0.85em 0.85em no-repeat;
+    }
     & strong {
       @apply font-semibold;
     }
