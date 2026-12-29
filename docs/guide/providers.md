@@ -1,19 +1,23 @@
 # Providers
 
-Use [ChatGPT sign-in](../../README.md#quick-start) with `mekugi codex` or
-[add a custom Responses provider](configuration.md#codex-profile-imports).
+Use native OpenAI models through `mekugi codex` with
+[ChatGPT sign-in](../../README.md#quick-start), or point Mekugi at another
+Responses endpoint by
+[adding a custom provider profile](configuration.md#codex-profile-imports).
 
 ## Custom Responses providers
 
-Run `mekugi -p NAME` with the provider definition and model in
-`$CODEX_HOME/NAME.config.toml`, or choose **Profile** before
-starting a new thread in the [browser UI](remote.md#browser-ui) to scope model
-listing and thread startup to that profile. Supply the endpoint's client
-credential through a native authentication command or the configured
-environment variable. For the browser, set that variable on the native
-server, not the web host. Model IDs and capabilities come from the provider;
-Mekugi does not maintain a replacement multi-provider catalog or pricing table.
-Unknown prices remain unknown.
+Define the provider and default model in `$CODEX_HOME/NAME.config.toml`,
+then launch with `mekugi -p NAME`. In the [browser UI](remote.md#browser-ui),
+choose **Profile** before **Model** when starting a new thread so model
+listing and startup stay scoped to that provider.
+
+Supply the endpoint's client credential through a native authentication
+command or its configured environment variable. For browser sessions, set
+that variable in the environment of the **native server**, not the web
+host. Model IDs and capabilities come directly from the provider; Mekugi
+does not maintain a replacement multi-provider catalog or pricing table, so
+unknown prices stay unknown.
 
 A configured Responses endpoint is not a promise of support for every model,
 reasoning format, image or auxiliary tool. Unsupported operations retain the

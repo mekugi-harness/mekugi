@@ -1,14 +1,14 @@
 # mekugi
 
-**Mekugi is a terminal and browser workspace for Codex.** Start a task
-in your project, watch agents work, review live diffs and undo individual
-edits. Reconnect from another device without stopping the session.
-The browser also supports Agent Client Protocol (ACP) agents such as
-Antigravity (`agy`) and Gemini Web.
+**Mekugi is a terminal and browser workspace for Codex.** Sessions live on a
+local background server, so you can watch live diffs, undo individual edits,
+and reconnect from another device without stopping active work. The browser
+client also runs Agent Client Protocol (ACP) agents such as Antigravity
+(`agy`) and Gemini Web alongside native Codex threads.
 
-**There is no OS sandbox.** Agents run on the host. Auto-review
-(guardian), human approvals and the [shell guard](docs/guide/approvals.md)
-remain available.
+**There is no OS sandbox.** Agents run directly on your host; auto-review
+(guardian), human approvals, and the [shell guard](docs/guide/approvals.md)
+are the active guardrails.
 
 [Install](#install) · [Quick start](#quick-start) · [Terminal UI](#terminal-ui) · [Local Web UI](#local-web-ui) ·
 [Configure](#configure) · [Why Mekugi](#why-mekugi) · [Guides](#guides)
@@ -42,18 +42,19 @@ Captured from synthetic sessions across the terminal and browser clients.
 | Linux ARM64 | `mekugi_linux_arm64.tar.gz` | glibc 2.39 (e.g. Ubuntu 24.04) |
 | macOS Apple Silicon | `mekugi_darwin_arm64.tar.gz` | macOS 15 |
 
-The installer verifies the archive checksum and installs both clients, the
-native server, helpers and model catalog in `~/.local/bin`:
+This installer verifies the archive checksum and places the terminal and web
+clients, native server, helper binaries, and bundled model catalog in
+`~/.local/bin`:
 
 ```sh
 curl -fsSL \
   https://raw.githubusercontent.com/mekugi-harness/mekugi/main/install.sh | sh
 ```
 
-The installer downloads the latest archive from
-[GitHub Releases](https://github.com/mekugi-harness/mekugi/releases/latest).
-You can also download archives from a [Build and release run][ci]. Non-glibc
-Linux environments (such as Alpine) require a source build.
+It fetches the latest archive from
+[GitHub Releases](https://github.com/mekugi-harness/mekugi/releases/latest)
+(you can also grab archives from a [Build and release run][ci]). Alpine and
+other non-glibc Linux distributions require a source build.
 
 [ci]: https://github.com/mekugi-harness/mekugi/actions/workflows/release.yml
 
@@ -70,90 +71,97 @@ cd mekugi
 just install
 ```
 
-Use `just uninstall` to remove the executables and bundled model catalog.
+Run `just uninstall` to remove the executables and bundled model catalog.
 Start a new session after updating.
 
 ## Quick start
 
-In each terminal you use, put the install directory on `PATH` and check
-that Mekugi prints its usage:
+Put `~/.local/bin` on `PATH` (export it in each shell you open, or add it
+to your shell profile) and check that Mekugi responds:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 mekugi --help
 ```
 
-**Already signed in to Codex with ChatGPT?** Skip setup. Otherwise,
-[install the Codex CLI](https://developers.openai.com/codex/cli/) separately
-and run `codex login` on the machine that will run your agents. Choose
-ChatGPT sign-in. Start Mekugi as the same OS user with the same
-`CODEX_HOME` (default `~/.codex`) when starting Mekugi.
+**Already signed in to Codex with ChatGPT?** Skip ahead to launching.
+Otherwise, [install the Codex CLI](https://developers.openai.com/codex/cli/)
+separately, run `codex login` on the machine that will run your agents, and
+choose ChatGPT sign-in. Run Mekugi as that same OS user with the same
+`CODEX_HOME` (default `~/.codex`).
 
-Using a different Responses provider? [Configure a profile](docs/guide/configuration.md#codex-profile-imports)
-instead of signing in to ChatGPT.
+Using another Responses-compatible provider instead?
+[Configure a named profile](docs/guide/configuration.md#codex-profile-imports)
+and skip ChatGPT sign-in.
 
 ### Terminal UI
 
-In your project directory, run:
+From your project directory:
 
 ```sh
 mekugi codex
 ```
 
-This starts the local server if needed and opens the terminal UI. For a
-custom provider, run `mekugi -p work` instead. Bare `mekugi` requires an
-explicit custom provider. Put Mekugi flags **before** `codex` or Codex
-arguments. For scripts, see [headless execution](docs/guide/launch.md#headless-execution).
+That starts the local server if it is not running and opens the terminal UI.
+For a custom provider, run `mekugi -p work` instead; bare `mekugi` expects
+an explicit provider profile. Put Mekugi flags **before** `codex` or any
+Codex arguments. For scripted runs, see
+[headless execution](docs/guide/launch.md#headless-execution).
 
 ### Local Web UI
 
-Run everything on the same trusted machine. You don't need an open TUI.
+Run all three pieces on the same trusted machine; no terminal UI needs to
+stay open.
 
-1. Run `mekugi server status`. **Only if it says `status: stopped`**, run
-   `mekugi server restart` to start it, then check status again. Look for
-   `status: running (fresh)`. A fresh connection cannot start the server.
+1. Run `mekugi server status`. **Only if it prints `status: stopped`**,
+   start the server with `mekugi server restart` and re-check until you see
+   `status: running (fresh)`. Unlike the terminal UI, a first browser
+   connection cannot start the server for you.
 2. In one terminal, start the connector and leave it running:
 
    ```sh
    mekugi connector --origin http://127.0.0.1:7777
    ```
 
+   Note the token file path it prints.
 3. In a second terminal, run `mekugi web` and leave it running.
-4. Open <http://127.0.0.1:7777>. Use that exact
-   address, not `localhost`. On first use, enter these values:
+4. Open <http://127.0.0.1:7777> (use `127.0.0.1`, not `localhost`, so the
+   origin matches `--origin`) and connect your machine:
 
    | Field | Value |
    | --- | --- |
    | Machine name | `Local` |
    | Connector URL | `http://127.0.0.1:7778` |
-   | Access token | Contents of the file named by the connector |
+   | Access token | Contents of the token file printed by the connector |
 
-   Copy the token privately, never through chat or logs. Choose **Connect**.
-   The web host saves machine tokens. [Restrict access](docs/guide/remote.md#browser-ui)
-   before serving the UI to other devices.
+   Read and paste the token privately, never through chat or logs, then
+   choose **Connect**. Because `mekugi web` saves machine tokens on disk,
+   [restrict access](docs/guide/remote.md#browser-ui) before serving the UI
+   to other devices.
 
-5. Choose **New thread**, select your project directory on **Local** and
-   pick a model. For a [custom provider](docs/guide/providers.md#custom-responses-providers),
-   choose **Profile** before **Model**.
+5. Choose **New thread**, select your project directory on **Local**, and
+   pick a model. Using a
+   [custom provider](docs/guide/providers.md#custom-responses-providers)?
+   Choose **Profile** before **Model**.
 
 ### Configure
 
-No settings file is required for the default login. To customize Mekugi:
+The default ChatGPT setup needs no config file. When you want to customize:
 
 - [Change launcher defaults](docs/guide/configuration.md#which-file-to-edit) without touching Codex credentials.
-- [Add a provider](docs/guide/configuration.md#codex-profile-imports) with a named profile such as `work`.
-- [Connect another machine](docs/guide/remote.md#server-and-remote-control) using its own connector.
+- [Add a Responses provider](docs/guide/configuration.md#codex-profile-imports) under a named profile such as `work`.
+- [Connect another machine](docs/guide/remote.md#server-and-remote-control) through its own connector.
 
 ### Verify your first turn
 
-Send this in the terminal, or enter it in the browser and choose
-**Start thread**:
+Send a read-only check in the terminal, or paste it in the browser and
+choose **Start thread**:
 
 > What is the name of this project directory? Do not change any files.
 
-Check that the answer names the directory you chose. A visible composer
-alone doesn't confirm the provider can respond. Closing the UI leaves
-server-owned threads running.
+Confirm the reply names your project directory. An open composer only shows
+that the UI loaded, not that the provider can respond. Closing the terminal
+or browser leaves server-owned threads running.
 
 ### Terminal shortcuts
 
@@ -198,8 +206,8 @@ blade.
   - `mcat`: batched UTF-8 file and line-range reads.
   - `mrun`: head/tail-bounded commands that discard out-of-window output.
   - `msymbol`: semantic definitions and references for Go, TypeScript,
-    Python and Rust. It uses [language servers on your PATH](docs/guide/agent-tools.md#wrapped-session-helpers).
-    Built-in helpers need neither Node.js nor Bun.
+    Python, and Rust, using [language servers on your PATH](docs/guide/agent-tools.md#wrapped-session-helpers).
+    None of the built-in helpers need Node.js or Bun.
   - `mfinspect`: structural file outlines.
 
 ### Multi-agent workflows without the warm-up tax
@@ -266,9 +274,10 @@ blade.
 ### Terminal & browser UI, server-owned sessions
 
 - **Detach or reload without killing work.** A local background server owns
-  each Codex session. Close your terminal or browser and agents keep
-  running. Use `/reload` to reload the terminal client or see how to
-  [restart the server](docs/guide/remote.md#server-and-remote-control) after an upgrade.
+  each Codex session, so closing the terminal or browser leaves agents
+  running. Use `/reload` to refresh the terminal client, or
+  [restart the server](docs/guide/remote.md#server-and-remote-control) after
+  an upgrade.
 - **Multi-machine browser workbench.** Control multiple hosts from desktop or
   phone via the [Web UI and authenticated connector](docs/guide/remote.md), with
   an **All machines** thread view, automatic Git worktree grouping, server-side
