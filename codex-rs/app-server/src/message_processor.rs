@@ -1903,7 +1903,50 @@ impl MessageProcessor {
                 self.plugin_processor.plugin_uninstall(params).await
             }
             ClientRequest::ModelList { params, .. } => {
-                self.catalog_processor.model_list(params).await
+                let gemini_account = if params.model_provider.as_deref()
+                    == Some(codex_model_provider_info::GEMINI_WEB_PROVIDER_ID)
+                {
+                    Some(None)
+                } else if let Some(tid) = params.thread_id.as_deref() {
+                    if let (Ok(parsed), Some(db)) = (
+                        codex_protocol::ThreadId::from_string(tid),
+                        self.thread_processor.state_db(),
+                    ) {
+                        db.get_thread_external_backend(parsed)
+                            .await
+                            .ok()
+                            .flatten()
+                            .filter(|ext| {
+                                ext.backend_kind
+                                    == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+                            })
+                            .map(|ext| ext.account_id)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(account_id) = gemini_account {
+                    let data = self
+                        .thread_processor
+                        .external_backend()
+                        .list_models(account_id)
+                        .await
+                        .map_err(|err| JSONRPCErrorError {
+                            code: crate::error_code::INTERNAL_ERROR_CODE,
+                            message: err.to_string(),
+                            data: None,
+                        })?;
+                    Ok(Some(ClientResponsePayload::ModelList(
+                        codex_app_server_protocol::ModelListResponse {
+                            data,
+                            next_cursor: None,
+                        },
+                    )))
+                } else {
+                    self.catalog_processor.model_list(params).await
+                }
             }
             ClientRequest::ExperimentalFeatureList { params, .. } => {
                 self.catalog_processor

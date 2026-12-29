@@ -172,7 +172,7 @@ export class GeminiSpeech {
         }
         if (status === 1) {
           if (!this.stopping && !this.controller.signal.aborted) {
-            if (committed && !/s$/.test(committed)) committed += " ";
+            if (committed && !/\s$/.test(committed)) committed += " ";
             await this.reopen();
             restarted = true;
             break;

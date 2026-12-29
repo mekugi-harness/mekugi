@@ -80,6 +80,11 @@ export type ExternalRunnerRequest =
       sessionId: string;
     }
   | {
+      method: "models/list";
+      id: number;
+      accountId?: string;
+    }
+  | {
       method: "shutdown";
       id: number;
     };
@@ -102,6 +107,12 @@ export type ExternalRunnerEvent =
       delta: string;
     }
   | {
+      event: "item/started";
+      threadId: string;
+      turnId: string;
+      item: Record<string, unknown>;
+    }
+  | {
       event: "item/completed";
       threadId: string;
       turnId: string;
@@ -122,6 +133,11 @@ export type ExternalRunnerEvent =
       error: string;
     }
   | {
+      event: "models/list/result";
+      id: number;
+      models: ExternalRunnerModel[];
+    }
+  | {
       event: "rpc/ok";
       id: number;
     }
@@ -139,9 +155,18 @@ export type ExternalRunnerEvent =
       error: string;
     };
 
+export type ExternalRunnerModel = {
+  id: string;
+  model: string;
+  displayName: string;
+  description: string;
+  isDefault: boolean;
+};
+
 export type StreamChunk =
   | { kind: "thought"; text: string }
   | { kind: "text"; text: string }
+  | { kind: "item_started"; item: Record<string, unknown> }
   | { kind: "item"; item: Record<string, unknown> }
   | {
       kind: "bound";
@@ -171,6 +196,7 @@ export interface GeminiRunnerTransport {
 
   deleteConversation(cid: string, accountId?: string): Promise<void>;
   openDictation?(accountId?: string): Promise<DictationSession>;
+  listModels?(accountId?: string): Promise<ExternalRunnerModel[]>;
 }
 
 /**
@@ -323,6 +349,24 @@ export class NativeGeminiRunner {
         return true;
       }
 
+      case "models/list": {
+        if (!this.transport.listModels) {
+          this.emit({ event: "models/list/result", id: req.id, models: [] });
+          return true;
+        }
+        try {
+          const models = await this.transport.listModels(req.accountId);
+          this.emit({ event: "models/list/result", id: req.id, models });
+        } catch (err) {
+          this.emit({
+            event: "rpc/error",
+            id: req.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return true;
+      }
+
       case "turn/interrupt": {
         const key = `${req.threadId}:${req.turnId}`;
         const controller = this.activeTurns.get(key);
@@ -415,6 +459,13 @@ export class NativeGeminiRunner {
                   kind: "agentMessage",
                   delta: chunk.text,
                 });
+              } else if (chunk.kind === "item_started") {
+                this.emit({
+                  event: "item/started",
+                  threadId: req.threadId,
+                  turnId: req.turnId,
+                  item: chunk.item,
+                });
               } else if (chunk.kind === "item") {
                 this.emit({
                   event: "item/completed",
@@ -434,6 +485,7 @@ export class NativeGeminiRunner {
               item: {
                 type: "reasoning",
                 id: reasoningItemId,
+                text: reasoningText,
                 summary: [reasoningText],
                 content: [],
               },
@@ -522,7 +574,9 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
           client.stopRotation();
         }
       }
-      this.loaded = true;
+      if (this.accounts.size > 0) {
+        this.loaded = true;
+      }
     }
     if (this.accounts.size === 0) {
       throw new Error(`no Gemini cookies found in ${this.cookiePath}`);
@@ -583,6 +637,7 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
     let lastBound: GeminiContinuation | undefined = params.continuation;
     let emittedText = "";
     try {
+      const activeTools = new Set<string>();
       for await (const ev of client.stream(params.prompt, continuationJson, {
         modelMode,
         knownUsage: account.usage,
@@ -595,6 +650,40 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
       })) {
         if (ev.type === "thought" && ev.text) {
           params.onChunk({ kind: "thought", text: ev.text });
+        } else if (ev.type === "tool") {
+          const { callId, toolName, status } = ev.tool;
+          const server = "Mekugi Devbox";
+          const tool = toolName || "tool";
+          const inProgress = status === "in_progress" || status === "pending";
+          if (inProgress) {
+            if (!activeTools.has(callId)) {
+              activeTools.add(callId);
+              params.onChunk({
+                kind: "item_started",
+                item: {
+                  type: "mcpToolCall",
+                  id: callId,
+                  server,
+                  tool,
+                  status: "inProgress",
+                  arguments: {},
+                },
+              });
+            }
+          } else {
+            activeTools.delete(callId);
+            params.onChunk({
+              kind: "item",
+              item: {
+                type: "mcpToolCall",
+                id: callId,
+                server,
+                tool,
+                status: status === "failed" ? "failed" : "completed",
+                arguments: {},
+              },
+            });
+          }
         } else if (ev.type === "append" && ev.text) {
           emittedText += ev.text;
           params.onChunk({ kind: "text", text: ev.text });
@@ -659,6 +748,23 @@ class LiveGeminiTransport implements GeminiRunnerTransport {
   async openDictation(accountId?: string): Promise<DictationSession> {
     const account = await this.resolveAccount(accountId);
     return new GeminiSpeech(account.client);
+  }
+
+  async listModels(accountId?: string): Promise<ExternalRunnerModel[]> {
+    const account = await this.resolveAccount(accountId);
+    const { models, defaultModel } = account.bootstrap;
+    const preferredMode = this.resolveModelMode(account.bootstrap, undefined);
+    const list = models.length ? models : [defaultModel];
+    return list.map((m) => {
+      const name = m.displayName || `Mode ${m.mode}`;
+      return {
+        id: name,
+        model: name,
+        displayName: name,
+        description: m.description || "",
+        isDefault: m.mode === preferredMode,
+      };
+    });
   }
 }
 

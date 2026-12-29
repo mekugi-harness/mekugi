@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -200,6 +201,12 @@ pub(crate) enum ExternalRunnerRequest {
         #[serde(rename = "sessionId")]
         session_id: String,
     },
+    #[serde(rename = "models/list")]
+    ModelsList {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "accountId")]
+        account_id: Option<String>,
+    },
     #[serde(rename = "shutdown")]
     Shutdown { id: u64 },
 }
@@ -232,6 +239,14 @@ pub(crate) enum ExternalRunnerEvent {
         kind: String,
         delta: String,
     },
+    #[serde(rename = "item/started")]
+    ItemStarted {
+        #[serde(rename = "threadId")]
+        thread_id: String,
+        #[serde(rename = "turnId")]
+        turn_id: String,
+        item: Value,
+    },
     #[serde(rename = "item/completed")]
     ItemCompleted {
         #[serde(rename = "threadId")]
@@ -259,6 +274,11 @@ pub(crate) enum ExternalRunnerEvent {
         turn_id: String,
         error: String,
     },
+    #[serde(rename = "models/list/result")]
+    ModelsListResult {
+        id: u64,
+        models: Vec<ExternalRunnerModel>,
+    },
     #[serde(rename = "rpc/ok")]
     RpcOk { id: u64 },
     #[serde(rename = "dictation/event")]
@@ -276,6 +296,18 @@ pub(crate) enum ExternalRunnerEvent {
     },
     #[serde(rename = "rpc/error")]
     RpcError { id: u64, error: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExternalRunnerModel {
+    pub(crate) id: String,
+    pub(crate) model: String,
+    pub(crate) display_name: String,
+    #[serde(default)]
+    pub(crate) description: String,
+    #[serde(default)]
+    pub(crate) is_default: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -313,6 +345,7 @@ impl ExternalRunnerCommand {
 struct RunningRunner {
     _child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
+    exited: Arc<AtomicBool>,
     pending_rpcs: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<ExternalRunnerEvent, String>>>>>,
     turn_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalRunnerEvent>>>>,
     dictation_streams: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>>,
@@ -347,6 +380,8 @@ impl RunningRunner {
             Mutex<HashMap<String, mpsc::UnboundedSender<ExternalDictationEvent>>>,
         > = Arc::new(Mutex::new(HashMap::new()));
 
+        let exited = Arc::new(AtomicBool::new(false));
+        let exited_reader = Arc::clone(&exited);
         let pending_reader = Arc::clone(&pending_rpcs);
         let streams_reader = Arc::clone(&turn_streams);
         let dictation_reader = Arc::clone(&dictation_streams);
@@ -364,6 +399,7 @@ impl RunningRunner {
                 match &event {
                     ExternalRunnerEvent::SessionBound { thread_id, .. }
                     | ExternalRunnerEvent::ItemDelta { thread_id, .. }
+                    | ExternalRunnerEvent::ItemStarted { thread_id, .. }
                     | ExternalRunnerEvent::ItemCompleted { thread_id, .. } => {
                         let streams = streams_reader.lock().await;
                         if let Some(tx) = streams.get(thread_id) {
@@ -381,7 +417,8 @@ impl RunningRunner {
                             let _ = tx.send(Ok(event));
                         }
                     }
-                    ExternalRunnerEvent::RpcOk { id } => {
+                    ExternalRunnerEvent::RpcOk { id }
+                    | ExternalRunnerEvent::ModelsListResult { id, .. } => {
                         if let Some(tx) = pending_reader.lock().await.remove(id) {
                             let _ = tx.send(Ok(event));
                         }
@@ -410,7 +447,8 @@ impl RunningRunner {
                     }
                 }
             }
-            // Runner exited: fail all in-flight RPCs cleanly.
+            // Runner exited: mark exited so ensure_runner respawns and fail in-flight RPCs.
+            exited_reader.store(true, Ordering::SeqCst);
             let mut pending = pending_reader.lock().await;
             for (_, tx) in pending.drain() {
                 let _ = tx.send(Err("external runner process exited".to_string()));
@@ -422,6 +460,7 @@ impl RunningRunner {
         Ok(Self {
             _child: child,
             stdin: Arc::new(Mutex::new(stdin)),
+            exited,
             pending_rpcs,
             turn_streams,
             dictation_streams,
@@ -467,7 +506,10 @@ impl ExternalBackendManager {
     async fn ensure_runner(&self) -> anyhow::Result<Arc<RunningRunner>> {
         let mut guard = self.runner.lock().await;
         if let Some(existing) = guard.as_ref() {
-            return Ok(Arc::clone(existing));
+            if !existing.exited.load(Ordering::SeqCst) {
+                return Ok(Arc::clone(existing));
+            }
+            *guard = None;
         }
         let cmd = self.command.as_ref().context(
             "external gemini-web runner is not configured (set MEKUGI_GEMINI_RUNNER_CMD)",
@@ -702,6 +744,58 @@ impl ExternalBackendManager {
                 session_id: session_id.to_string(),
             })
             .await;
+    }
+
+    pub(crate) async fn list_models(
+        &self,
+        account_id: Option<String>,
+    ) -> anyhow::Result<Vec<codex_app_server_protocol::Model>> {
+        let runner = self.ensure_runner().await?;
+        let id = self.next_request_id();
+        let (rpc_tx, rpc_rx) = oneshot::channel();
+        runner.pending_rpcs.lock().await.insert(id, rpc_tx);
+        if let Err(err) = runner
+            .send_request(&ExternalRunnerRequest::ModelsList { id, account_id })
+            .await
+        {
+            runner.pending_rpcs.lock().await.remove(&id);
+            return Err(err);
+        }
+        let models = match rpc_rx.await {
+            Ok(Ok(ExternalRunnerEvent::ModelsListResult { models, .. })) => models,
+            Ok(Ok(_)) => Vec::new(),
+            Ok(Err(err)) => return Err(anyhow::anyhow!("{err}")),
+            Err(_) => {
+                return Err(anyhow::anyhow!("external runner closed during models/list"));
+            }
+        };
+        Ok(models
+            .into_iter()
+            .map(|m| codex_app_server_protocol::Model {
+                id: m.id,
+                model: m.model,
+                upgrade: None,
+                upgrade_info: None,
+                availability_nux: None,
+                display_name: m.display_name,
+                description: m.description,
+                model_specialty: None,
+                hidden: false,
+                supported_reasoning_efforts: Vec::new(),
+                default_reasoning_effort: codex_protocol::openai_models::ReasoningEffort::None,
+                input_modalities: vec![
+                    codex_protocol::openai_models::InputModality::Text,
+                    codex_protocol::openai_models::InputModality::Image,
+                ],
+                supports_personality: false,
+                multi_agent_version: None,
+                additional_speed_tiers: Vec::new(),
+                service_tiers: Vec::new(),
+                default_service_tier: None,
+                available_access_programs: None,
+                is_default: m.is_default,
+            })
+            .collect())
     }
 
     pub(crate) async fn interrupt_turn(
