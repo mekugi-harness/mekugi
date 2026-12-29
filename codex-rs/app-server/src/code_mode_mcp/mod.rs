@@ -1053,7 +1053,8 @@ async fn format_runtime_response(
 
     for item in items {
         match item {
-            FunctionCallOutputContentItem::InputText { text } => {
+            FunctionCallOutputContentItem::InputText { text }
+            | FunctionCallOutputContentItem::InputCommand { text, .. } => {
                 if !text.is_empty() {
                     text_parts.push(text);
                 }

@@ -23,6 +23,7 @@ fn missing_and_unknown_tool_result_formats_preserve_plain_json() {
         let reply = proto::ToolCallSucceeded {
             output_json: serde_json::to_vec(&value).unwrap(),
             result_format,
+            ..Default::default()
         };
         assert_eq!(
             tool_result(&reply).unwrap(),
@@ -129,6 +130,7 @@ fn maps_text_image_audio_and_terminal_error_without_losing_details() {
             content_items: vec![
                 proto::ContentItem {
                     item: Some(proto::content_item::Item::Text(proto::TextContent {
+                        command_header: None,
                         text: "hello".to_string(),
                     })),
                 },

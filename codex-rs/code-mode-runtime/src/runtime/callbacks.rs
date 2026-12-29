@@ -87,8 +87,17 @@ pub(super) fn tool_callback(
         throw_type_error(scope, "runtime state unavailable");
         return;
     };
-    let id = format!("tool-{}", state.next_tool_call_id);
-    state.next_tool_call_id = state.next_tool_call_id.saturating_add(1);
+    let (prefix, counter) = if tool_name.is_default_namespace() && tool_name.name == "exec_command"
+    {
+        (
+            codex_code_mode_protocol::CodeModeNestedToolCall::COMMAND_ID_PREFIX,
+            &mut state.next_command_id,
+        )
+    } else {
+        ("tool-", &mut state.next_tool_call_id)
+    };
+    let id = format!("{prefix}{counter}");
+    *counter = counter.saturating_add(1);
     let event_tx = state.event_tx.clone();
     state.pending_tool_calls.insert(id.clone(), resolver);
     let _ = event_tx.blocking_send(RuntimeEvent::ToolCall {
@@ -111,6 +120,11 @@ pub(super) fn text_callback(
     } else {
         args.get(0)
     };
+    if let Some((header, text)) = super::shell_result::render(scope, value, None) {
+        emit_output_item(scope, OutputItem::InputCommand { header, text });
+        retval.set(v8::undefined(scope).into());
+        return;
+    }
     let can_omit_fallback = super::mcp_result::can_omit_fallback(scope, value);
     let text = match serialize_output_text(scope, value) {
         Ok(text) if can_omit_fallback => super::mcp_result::without_fallback(&text).unwrap_or(text),
@@ -122,6 +136,35 @@ pub(super) fn text_callback(
     };
     emit_output_item(scope, OutputItem::InputText { text });
     retval.set(v8::undefined(scope).into());
+}
+
+pub(super) fn text_lines_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue<v8::Value>,
+) {
+    let line = |i| {
+        v8::Local::<v8::Uint32>::try_from(args.get(i))
+            .ok()
+            .map(|n| n.value())
+    };
+    if let Some(first) = line(1)
+        && let Some(last) =
+            if args.length() == 2 || (args.length() > 2 && args.get(2).is_undefined()) {
+                Some(first)
+            } else {
+                line(2)
+            }
+        && let Some((header, text)) =
+            super::shell_result::render(scope, args.get(0), Some(first..=last))
+    {
+        emit_output_item(scope, OutputItem::InputCommand { header, text });
+    } else {
+        throw_type_error(
+            scope,
+            "text.lines(output, first, last?) needs original shell output and an available 1-based range",
+        );
+    }
 }
 
 pub(super) fn content_block_callback(

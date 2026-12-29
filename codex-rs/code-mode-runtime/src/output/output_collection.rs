@@ -37,6 +37,14 @@ struct PartialText {
     bytes: usize,
     omitted: u64,
     continues_prefix: bool,
+    header: Option<String>,
+}
+
+fn text_item(text: String, header: Option<String>) -> OutputItem {
+    match header {
+        Some(header) => OutputItem::InputCommand { header, text },
+        None => OutputItem::InputText { text },
+    }
 }
 
 impl RetainedItem {
@@ -45,18 +53,25 @@ impl RetainedItem {
             OutputItem::InputImage { image_url, .. } => image_url,
             OutputItem::InputAudio { audio_url } => audio_url,
             OutputItem::InputFigure { json } => json,
-            OutputItem::InputText { text } if text.len() > MAX_OUTPUT_BYTES => {
+            OutputItem::InputText { text } | OutputItem::InputCommand { text, .. }
+                if text.len() > MAX_OUTPUT_BYTES =>
+            {
                 // Eviction copies only the head and suffix that can survive.
                 return Self::Content(item);
             }
-            OutputItem::InputText { text } => text,
+            OutputItem::InputText { text } | OutputItem::InputCommand { text, .. } => text,
         };
         payload.shrink_to_fit();
         Self::Content(item)
     }
 
     /// Evict bytes after the retained prefix and keep any surviving suffix.
-    fn text_suffix(text: &str, prefix_len: usize, bytes_to_evict: usize) -> Self {
+    fn text_suffix(
+        text: &str,
+        prefix_len: usize,
+        bytes_to_evict: usize,
+        header: Option<String>,
+    ) -> Self {
         let tail = &text[prefix_len..];
         let omitted = tail.ceil_char_boundary(bytes_to_evict.min(tail.len()));
         let mut suffix = &tail[omitted..];
@@ -80,12 +95,15 @@ impl RetainedItem {
             bytes,
             omitted: omitted as u64,
             continues_prefix: prefix_len > 0,
+            header,
         }))
     }
 
     fn content_bytes(&self) -> usize {
         match self {
-            Self::Content(OutputItem::InputText { text }) => text.len(),
+            Self::Content(
+                OutputItem::InputText { text } | OutputItem::InputCommand { text, .. },
+            ) => text.len(),
             Self::Partial(text) => text.bytes,
             Self::Content(
                 OutputItem::InputImage { .. }
@@ -99,7 +117,9 @@ impl RetainedItem {
     fn omission(&self) -> OutputOmission {
         let mut loss = OutputOmission::default();
         match self {
-            Self::Content(OutputItem::InputText { text }) => {
+            Self::Content(
+                OutputItem::InputText { text } | OutputItem::InputCommand { text, .. },
+            ) => {
                 loss.text_bytes = text.len() as u64;
                 loss.text_items = 1;
             }
@@ -129,12 +149,12 @@ impl RetainedItem {
                 // A split suffix continues the preceding prefix. A suffix whose
                 // prefix was discarded starts its own logical item.
                 if !text.continues_prefix {
-                    output.items.push(OutputItem::InputText {
-                        text: String::new(),
-                    });
+                    output.items.push(text_item(String::new(), text.header));
                 }
                 let item_index = output.items.len() - 1;
-                let OutputItem::InputText { text: retained } = &mut output.items[item_index] else {
+                let (OutputItem::InputText { text: retained }
+                | OutputItem::InputCommand { text: retained, .. }) = &mut output.items[item_index]
+                else {
                     unreachable!("a split suffix follows its text prefix");
                 };
                 let text_offset = retained.len();
@@ -185,7 +205,7 @@ struct MediaBytes {
 impl MediaBytes {
     fn admit(&mut self, item: &OutputItem) -> Result<(), OutputOmission> {
         let (len, used, limit, omission) = match item {
-            OutputItem::InputText { .. } => return Ok(()),
+            OutputItem::InputText { .. } | OutputItem::InputCommand { .. } => return Ok(()),
             OutputItem::InputImage { image_url, .. } => (
                 image_url.len(),
                 &mut self.images,
@@ -293,19 +313,24 @@ impl HeadTailOutput {
 
     /// Preserve a text prefix and copy only suffix bytes that could still fit.
     fn split_front(&mut self, remaining: usize) {
-        let Some(RetainedItem::Content(OutputItem::InputText { text })) = self.tail.front() else {
-            return;
+        let (text, header) = match self.tail.front() {
+            Some(RetainedItem::Content(OutputItem::InputText { text })) => (text, None),
+            Some(RetainedItem::Content(OutputItem::InputCommand { text, header })) => {
+                (text, Some(header.clone()))
+            }
+            _ => return,
         };
         let split = text.floor_char_boundary(remaining);
         if split == 0 {
             return;
         }
-        self.head.push(RetainedItem::Content(OutputItem::InputText {
-            text: text[..split].to_owned(),
-        }));
+        self.head.push(RetainedItem::Content(text_item(
+            text[..split].to_owned(),
+            header,
+        )));
         self.head_bytes += split;
         let excess = self.content_bytes - MAX_OUTPUT_BYTES;
-        let suffix = RetainedItem::text_suffix(text, split, excess);
+        let suffix = RetainedItem::text_suffix(text, split, excess, /*header*/ None);
         self.content_bytes -= text.len() - split - suffix.content_bytes();
         if matches!(suffix, RetainedItem::Gap(_))
             && matches!(self.tail.get(1), Some(RetainedItem::Gap(_)))
@@ -356,7 +381,19 @@ impl HeadTailOutput {
                 let remaining = old_bytes.saturating_sub(excess);
                 match slot {
                     RetainedItem::Content(OutputItem::InputText { text }) if remaining > 0 => {
-                        *slot = RetainedItem::text_suffix(text, /*prefix_len*/ 0, excess);
+                        *slot = RetainedItem::text_suffix(
+                            text, /*prefix_len*/ 0, excess, /*header*/ None,
+                        );
+                    }
+                    RetainedItem::Content(OutputItem::InputCommand { text, header })
+                        if remaining > 0 =>
+                    {
+                        *slot = RetainedItem::text_suffix(
+                            text,
+                            /*prefix_len*/ 0,
+                            excess,
+                            Some(std::mem::take(header)),
+                        );
                     }
                     RetainedItem::Partial(text) if remaining > 0 => {
                         // Later writes may evict more of this same suffix.

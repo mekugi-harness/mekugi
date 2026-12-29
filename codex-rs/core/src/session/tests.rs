@@ -5000,6 +5000,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
             root_turn_id: turn_context_baseline.root_turn_id.clone(),
         }),
         previous_turn_settings: Some(previous_turn_settings),
+        command_runs: Vec::new(),
     };
     let expected_settings = ThreadSettingsAppliedEvent {
         thread_id: Some(session.thread_id()),

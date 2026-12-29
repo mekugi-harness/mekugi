@@ -35,7 +35,9 @@ fn collect(items: impl IntoIterator<Item = OutputItem>) -> BoundedOutput {
 
 fn retained_capacity(collector: &BoundedOutput) -> usize {
     let capacity = |item: &RetainedItem| match item {
-        RetainedItem::Content(OutputItem::InputText { text }) => text.capacity(),
+        RetainedItem::Content(
+            OutputItem::InputText { text } | OutputItem::InputCommand { text, .. },
+        ) => text.capacity(),
         RetainedItem::Content(OutputItem::InputImage { image_url, .. }) => image_url.capacity(),
         RetainedItem::Content(OutputItem::InputAudio { audio_url }) => audio_url.capacity(),
         RetainedItem::Content(OutputItem::InputFigure { json }) => json.capacity(),
@@ -87,6 +89,10 @@ fn item_pressure_keeps_a_split_head_items_suffix() {
 fn fitting_items_release_spare_capacity() {
     let items = [
         text("first"),
+        OutputItem::InputCommand {
+            header: "[r1] exit 0".into(),
+            text: "ok".into(),
+        },
         image("image".into()),
         audio("audio".into()),
         OutputItem::InputFigure {
@@ -95,7 +101,7 @@ fn fitting_items_release_spare_capacity() {
     ];
     let output = collect(items.iter().cloned().map(|mut item| {
         let payload = match &mut item {
-            OutputItem::InputText { text } => text,
+            OutputItem::InputText { text } | OutputItem::InputCommand { text, .. } => text,
             OutputItem::InputImage { image_url, .. } => image_url,
             OutputItem::InputAudio { audio_url } => audio_url,
             OutputItem::InputFigure { json } => json,

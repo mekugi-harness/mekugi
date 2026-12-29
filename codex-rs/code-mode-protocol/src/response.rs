@@ -9,6 +9,11 @@ pub enum FunctionCallOutputContentItem {
     InputText {
         text: String,
     },
+    /// The label is control data, not part of the script's text budget.
+    InputCommand {
+        header: String,
+        text: String,
+    },
     InputImage {
         image_url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -83,12 +83,15 @@ pub(super) fn resolve_tool_response(
     let resolver = v8::Local::new(&tc, &resolver);
     match response {
         Ok(result) => {
-            let is_mcp = matches!(result, CodeModeToolResult::McpCallToolResult(_));
-            let value = json_to_v8(&mut tc, &result.into_json())
-                .ok_or_else(|| "failed to serialize tool response".to_string())?;
-            if is_mcp {
-                super::mcp_result::mark(&mut tc, value);
+            let value = match result {
+                CodeModeToolResult::Shell { value, headers } => {
+                    super::shell_result::to_v8(&mut tc, value, &headers)
+                }
+                CodeModeToolResult::McpCallToolResult(value) => json_to_v8(&mut tc, &value)
+                    .inspect(|result| super::mcp_result::mark(&mut tc, *result)),
+                CodeModeToolResult::Json(value) => json_to_v8(&mut tc, &value),
             }
+            .ok_or_else(|| "failed to serialize tool response".to_string())?;
             resolver.resolve(&tc, value);
         }
         Err(error_text) => {

@@ -202,9 +202,13 @@ fn content_item(item: grpc::ContentItem) -> Result<FunctionCallOutputContentItem
         .item
         .ok_or_else(|| "code-mode execution returned an empty content item".to_string())?
     {
-        grpc::content_item::Item::Text(text) => {
-            Ok(FunctionCallOutputContentItem::InputText { text: text.text })
-        }
+        grpc::content_item::Item::Text(grpc::TextContent {
+            text,
+            command_header,
+        }) => Ok(match command_header {
+            Some(header) => FunctionCallOutputContentItem::InputCommand { text, header },
+            None => FunctionCallOutputContentItem::InputText { text },
+        }),
         grpc::content_item::Item::Image(image) => Ok(FunctionCallOutputContentItem::InputImage {
             image_url: image.image_url,
             detail: image.detail.map(image_detail).transpose()?,

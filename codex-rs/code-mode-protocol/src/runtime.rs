@@ -247,6 +247,19 @@ pub struct CodeModeNestedToolCall {
     pub input: Option<JsonValue>,
 }
 
+impl CodeModeNestedToolCall {
+    /// Reserved runtime IDs count only shell invocations, before asynchronous
+    /// dispatch can reorder them. Other nested tools use a separate counter.
+    pub const COMMAND_ID_PREFIX: &str = "shell-";
+
+    pub fn command_slot(&self) -> Option<u64> {
+        self.runtime_tool_call_id
+            .strip_prefix(Self::COMMAND_ID_PREFIX)?
+            .parse()
+            .ok()
+    }
+}
+
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;

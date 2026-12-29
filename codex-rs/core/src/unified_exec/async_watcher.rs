@@ -207,9 +207,13 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
         return;
     }
 
-    let body = terminal.reviewed_value(budget.min(NOTICE_TOKENS));
+    let mut body = terminal.reviewed_value(budget.min(NOTICE_TOKENS));
+    let command_run = session
+        .services
+        .code_mode_service
+        .background_command_run(&mut body);
     session
-        .record_terminal_fragment(command_fragment(body))
+        .record_terminal_fragment(command_fragment(body), command_run)
         .await;
 }
 

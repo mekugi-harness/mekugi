@@ -17,6 +17,30 @@ const INVALID_IMAGE_URL_ERROR: &str =
 const INVALID_AUDIO_URL_ERROR: &str =
     "Tool call failed: invalid audio output. Pass a base64 data URI instead";
 
+/// Inspect the serialization path without running user getters or proxy traps.
+pub(super) fn has_no_to_json(
+    scope: &mut v8::PinScope<'_, '_>,
+    object: v8::Local<'_, v8::Object>,
+) -> bool {
+    let mut object = object;
+    let Some(to_json) = v8::String::new(scope, "toJSON") else {
+        return false;
+    };
+    let to_json = v8::Local::<v8::Name>::from(to_json);
+    loop {
+        if object.is_proxy() || object.has_own_property(scope, to_json) != Some(false) {
+            return false;
+        }
+        let Some(prototype) = object.get_prototype(scope) else {
+            return false;
+        };
+        let Ok(parent) = v8::Local::<v8::Object>::try_from(prototype) else {
+            return prototype.is_null();
+        };
+        object = parent;
+    }
+}
+
 pub(super) fn serialize_output_text(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,

@@ -312,6 +312,7 @@ impl AnyToolResult {
             result,
             ..
         } = self;
+        let command_runs = result.command_runs().to_vec();
         let history_truncation_token_limit = result.fallback_token_limit_override();
         let item = result.to_response_item(&call_id, &payload).into();
         let producer_bounded_tool_audio = file_backed_tool_audio
@@ -320,12 +321,15 @@ impl AnyToolResult {
                  | ResponseItem::CustomToolCallOutput { output, .. } if output.contains_audio());
         ResponseItemEnvelope {
             item,
-            metadata: (producer_bounded_tool_audio || history_truncation_token_limit.is_some())
-                .then_some(CodexHarnessMetadata {
-                    producer_bounded_tool_audio,
-                    history_truncation_token_limit,
-                    ..Default::default()
-                }),
+            metadata: (!command_runs.is_empty()
+                || producer_bounded_tool_audio
+                || history_truncation_token_limit.is_some())
+            .then_some(CodexHarnessMetadata {
+                command_runs,
+                producer_bounded_tool_audio,
+                history_truncation_token_limit,
+                ..Default::default()
+            }),
         }
     }
 
@@ -353,6 +357,10 @@ impl ToolOutput for PostToolUseFeedbackOutput {
 
     fn set_handler_duration_ms(&mut self, handler_duration_ms: u64) {
         self.original.set_handler_duration_ms(handler_duration_ms);
+    }
+
+    fn command_runs(&self) -> &[(u64, Option<String>)] {
+        self.original.command_runs()
     }
 
     fn fallback_token_limit_override(&self) -> Option<usize> {

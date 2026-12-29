@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -37,13 +38,19 @@ pub type NotificationFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>
 pub enum CodeModeToolResult {
     Json(JsonValue),
     McpCallToolResult(JsonValue),
+    /// Private labels for reviewed shell results, keyed by the original run.
+    /// The script sees the unmodified JSON, never the attribution channel.
+    Shell {
+        value: JsonValue,
+        headers: HashMap<String, String>,
+    },
 }
 
 impl CodeModeToolResult {
     /// Returns the full script-visible value without its format tag.
     pub fn into_json(self) -> JsonValue {
         match self {
-            Self::Json(value) | Self::McpCallToolResult(value) => value,
+            Self::Json(value) | Self::McpCallToolResult(value) | Self::Shell { value, .. } => value,
         }
     }
 }

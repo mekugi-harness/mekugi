@@ -7,17 +7,25 @@ pub(super) fn encode(
     result: Result<CodeModeToolResult, String>,
 ) -> grpc::complete_tool_call_request::Outcome {
     let reply = result.and_then(|result| {
-        let (value, format) = match result {
-            CodeModeToolResult::Json(value) => (value, grpc::ToolResultFormat::Json),
-            CodeModeToolResult::McpCallToolResult(value) => {
-                (value, grpc::ToolResultFormat::McpCallToolResult)
+        let (value, format, shell_headers) = match result {
+            CodeModeToolResult::Json(value) => {
+                (value, grpc::ToolResultFormat::Json, Default::default())
             }
+            CodeModeToolResult::Shell { value, headers } => {
+                (value, grpc::ToolResultFormat::Json, headers)
+            }
+            CodeModeToolResult::McpCallToolResult(value) => (
+                value,
+                grpc::ToolResultFormat::McpCallToolResult,
+                Default::default(),
+            ),
         };
         let output_json = serde_json::to_vec(&value)
             .map_err(|error| format!("failed to encode code-mode tool result: {error}"))?;
         Ok(grpc::ToolCallSucceeded {
             output_json,
             result_format: format as i32,
+            shell_headers,
         })
     });
     match reply {
