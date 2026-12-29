@@ -30,7 +30,7 @@ sha2 = { workspace = true, optional = true }
 codex-code-mode-protocol = { workspace = true }
 codex-http-client = { workspace = true }
 codex-protocol = { workspace = true }
-futures = { workspace = true }
+futures = { workspace = true, features = ["std"] }
 http-body-util = "0.1.3"
 libc = { workspace = true }
 prost = "0.14.3"
@@ -46,6 +46,7 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+futures = { workspace = true, features = ["async-await"] }
 pretty_assertions = { workspace = true }
 test-case = "3.3.1"
 tokio = { workspace = true, features = ["test-util"] }
