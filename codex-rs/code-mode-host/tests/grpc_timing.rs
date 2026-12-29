@@ -7,15 +7,18 @@ use std::time::Instant;
 use anyhow::Context;
 use anyhow::Result;
 use codex_code_mode::CodeModeSessionProvider;
+use codex_code_mode::CodeModeToolKind;
 use codex_code_mode::ExecuteRequest;
 use codex_code_mode::GrpcCodeModeSessionProvider;
 use codex_code_mode::NoopCodeModeSessionDelegate;
 use codex_code_mode::RuntimeResponse;
+use codex_code_mode::ToolDefinition;
 use codex_code_mode::WaitOutcome;
 use codex_code_mode::WaitRequest;
 use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::grpc::code_mode_host_client::CodeModeHostClient;
 use codex_core::ProcessOwnedGrpcCodeModeSessionProvider;
+use codex_protocol::ToolName;
 use pretty_assertions::assert_eq;
 use tokio::time::sleep;
 use tokio::time::timeout;
@@ -31,7 +34,7 @@ use recording_delegate::RecordingDelegate;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 20);
 
-/// Successful and failed JavaScript include computation and timers in their host timing.
+/// Successful and failed JavaScript include computation in their host timing.
 /// Waiting to read a finished execution must not increase that measurement.
 #[tokio::test]
 async fn execution_timing_includes_javascript_but_excludes_delayed_reads() -> Result<()> {
@@ -66,8 +69,7 @@ async fn execution_timing_includes_javascript_but_excludes_delayed_reads() -> Re
                 execution_id: format!("execution-{index}"),
                 tool_call_id: format!("call-{index}"),
                 source: format!(
-                    "const until = Date.now() + 150; while (Date.now() < until) {{}} \
-                     await new Promise(resolve => setTimeout(resolve, 150)); {suffix}"
+                    "const until = Date.now() + 300; while (Date.now() < until) {{}} {suffix}"
                 ),
                 enabled_tools: Vec::new(),
                 yield_time_ms: Some(/*value*/ 5_000),
@@ -118,7 +120,7 @@ async fn execution_timing_includes_javascript_but_excludes_delayed_reads() -> Re
 }
 
 /// The process-owned host freezes successful and failed execution timing before
-/// the client reads its initial response, including JavaScript computation and timers.
+/// the client reads its initial response, including JavaScript computation.
 #[tokio::test]
 async fn stdio_execution_timing_includes_javascript_but_excludes_delayed_reads() -> Result<()> {
     let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
@@ -138,11 +140,19 @@ async fn stdio_execution_timing_includes_javascript_but_excludes_delayed_reads()
                 ExecuteRequest {
                     tool_call_id: format!("call-{index}"),
                     source: format!(
-                        "const until = Date.now() + 150; while (Date.now() < until) {{}} \
-                     await new Promise(resolve => setTimeout(resolve, 150)); \
-                     notify('finished'); {suffix}"
+                        "const until = Date.now() + 300; while (Date.now() < until) {{}}                          await tools.done({{}}); {suffix}"
                     ),
-                    enabled_tools: Vec::new(),
+                    enabled_tools: vec![ToolDefinition {
+                        name: "done".to_string(),
+                        tool_name: ToolName::plain("done"),
+                        description: String::new(),
+                        kind: CodeModeToolKind::Function,
+                        input_schema: None,
+                        signature: None,
+                        pauses_cell_deadline: false,
+                        input_schema_max_bytes: None,
+                        output_schema: None,
+                    }],
                     yield_time_ms: Some(/*value*/ 5_000),
                     max_output_tokens: Some(/*value*/ 1_000),
                 },
@@ -151,11 +161,11 @@ async fn stdio_execution_timing_includes_javascript_but_excludes_delayed_reads()
             )
             .await
             .map_err(anyhow::Error::msg)?;
-        timeout(TEST_TIMEOUT, delegate.notification_delivered.notified())
+        timeout(TEST_TIMEOUT, delegate.tool_invoked.notified())
             .await
             .context("JS did not report completion of its timed work")?;
 
-        // Delay only after the host has finished the computation and timer.
+        // Delay only after the host has finished the computation.
         sleep(Duration::from_millis(/*millis*/ 600)).await;
         let response = timeout(TEST_TIMEOUT, started.initial_response())
             .await?

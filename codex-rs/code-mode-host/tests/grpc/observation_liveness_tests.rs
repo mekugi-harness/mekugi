@@ -31,7 +31,7 @@ use super::tool;
 struct HeldTool {
     started: Semaphore,
     release: Semaphore,
-    notified: Semaphore,
+    pinged: Semaphore,
 }
 
 impl HeldTool {
@@ -39,7 +39,7 @@ impl HeldTool {
         Self {
             started: Semaphore::new(0),
             release: Semaphore::new(0),
-            notified: Semaphore::new(0),
+            pinged: Semaphore::new(0),
         }
     }
 }
@@ -47,10 +47,14 @@ impl HeldTool {
 impl CodeModeSessionDelegate for HeldTool {
     fn invoke_tool<'a>(
         &'a self,
-        _: CodeModeNestedToolCall,
+        call: CodeModeNestedToolCall,
         _: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
         Box::pin(async move {
+            if call.tool_name.name == "ping" {
+                self.pinged.add_permits(1);
+                return Ok(CodeModeToolResult::from(json!({})));
+            }
             self.started.add_permits(1);
             self.release
                 .acquire()
@@ -65,11 +69,9 @@ impl CodeModeSessionDelegate for HeldTool {
         &'a self,
         _: String,
         _: CellId,
-        text: String,
+        _: String,
         _: CancellationToken,
     ) -> NotificationFuture<'a> {
-        assert_eq!(text, "after pause");
-        self.notified.add_permits(1);
         Box::pin(async { Ok(()) })
     }
 
@@ -84,15 +86,24 @@ async fn an_earlier_cell_can_close_without_waking_the_paused_observation() -> Re
         .await
         .map_err(anyhow::Error::msg)?;
     let earlier = Arc::new(HeldTool::new());
-    let mut background = request(
-        r#"yield_control(); await tools.hold({}); store("earlier_done", "yes"); text("earlier result");"#,
-    );
+    let mut background =
+        request(r#"await tools.hold({}); store("earlier_done", "yes"); text("earlier result");"#);
     background.enabled_tools = vec![tool("hold")];
+    let background_preempt = CancellationToken::new();
     let background = session
-        .execute(background, earlier.clone(), None)
+        .execute(
+            background,
+            earlier.clone(),
+            Some(background_preempt.clone()),
+        )
         .await
         .map_err(anyhow::Error::msg)?;
     let background_id = background.cell_id.clone();
+    timeout(TEST_TIMEOUT, earlier.started.acquire())
+        .await
+        .context("earlier callback did not start")??
+        .forget();
+    background_preempt.cancel();
     assert!(matches!(
         background
             .initial_response()
@@ -116,10 +127,6 @@ async fn an_earlier_cell_can_close_without_waking_the_paused_observation() -> Re
     let foreground_id = foreground.cell_id.clone();
     let mut outcome = std::pin::pin!(foreground.initial_response());
 
-    timeout(TEST_TIMEOUT, earlier.started.acquire())
-        .await
-        .context("earlier callback did not start")??
-        .forget();
     timeout(TEST_TIMEOUT, later.started.acquire())
         .await
         .context("pausing callback did not start")??
@@ -187,11 +194,16 @@ async fn an_unresponsive_host_still_expires_after_acknowledging_a_paused_observa
         .await
         .map_err(anyhow::Error::msg)?;
     let held = Arc::new(HeldTool::new());
-    let mut execute = request(r#"const held = tools.hold({}); notify("after pause"); await held;"#);
-    execute.enabled_tools = vec![ToolDefinition {
-        pauses_cell_deadline: true,
-        ..tool("hold")
-    }];
+    let mut execute = request(
+        r#"const held = tools.hold({}); const ping = tools.ping({}); await held; await ping;"#,
+    );
+    execute.enabled_tools = vec![
+        ToolDefinition {
+            pauses_cell_deadline: true,
+            ..tool("hold")
+        },
+        tool("ping"),
+    ];
     // If the client never receives the pause, the ordinary deadline is 181s,
     // so this test cannot pass on the ordinary timeout.
     execute.yield_time_ms = Some(120_000);
@@ -203,8 +215,8 @@ async fn an_unresponsive_host_still_expires_after_acknowledging_a_paused_observa
     timeout(TEST_TIMEOUT, held.started.acquire())
         .await??
         .forget();
-    // Both the first pulse and the later notification share the lease stream.
-    timeout(TEST_TIMEOUT, held.notified.acquire())
+    // Both the first pulse and the later callback share the lease stream.
+    timeout(TEST_TIMEOUT, held.pinged.acquire())
         .await??
         .forget();
 

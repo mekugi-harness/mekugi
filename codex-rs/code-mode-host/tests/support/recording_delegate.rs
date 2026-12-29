@@ -16,8 +16,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct RecordingDelegate {
     pub(crate) results_by_input: HashMap<serde_json::Value, CodeModeToolResult>,
     pub(crate) invocations: Mutex<Vec<CodeModeNestedToolCall>>,
-    pub(crate) notifications: Mutex<Vec<(String, CellId, String)>>,
-    pub(crate) notification_delivered: Notify,
+    pub(crate) tool_invoked: Notify,
     pub(crate) closed_cells: Mutex<Vec<CellId>>,
 }
 
@@ -37,21 +36,17 @@ impl CodeModeSessionDelegate for RecordingDelegate {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(invocation);
+        self.tool_invoked.notify_one();
         Box::pin(async move { Ok(result) })
     }
 
     fn notify<'a>(
         &'a self,
-        call_id: String,
-        cell_id: CellId,
-        text: String,
+        _call_id: String,
+        _cell_id: CellId,
+        _text: String,
         _cancellation: CancellationToken,
     ) -> NotificationFuture<'a> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((call_id, cell_id, text));
-        self.notification_delivered.notify_one();
         Box::pin(async { Ok(()) })
     }
 

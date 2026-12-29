@@ -324,7 +324,7 @@ text(reads);
 }
 
 #[tokio::test]
-async fn tcp_session_persists_values_and_forwards_tools_notifications_and_closure() -> Result<()> {
+async fn tcp_session_persists_values_and_forwards_tools_and_closure() -> Result<()> {
     let host = HostHarness::start("grpc://127.0.0.1:0").await?;
     assert!(host.endpoint.starts_with("http://127.0.0.1:"));
     let provider = GrpcCodeModeSessionProvider::new(host.endpoint);
@@ -361,7 +361,7 @@ async fn tcp_session_persists_values_and_forwards_tools_notifications_and_closur
     // Leave both streams idle long enough for the host to send a heartbeat.
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut callback = request(
-        r#"const result = await tools.echo({ value: String(load("key")) }); notify("notice"); text(result.value);"#,
+        r#"const result = await tools.echo({ value: String(load("key")) }); text(result.value);"#,
     );
     callback.tool_call_id = "call-2".to_string();
     callback.enabled_tools = vec![tool("echo")];
@@ -370,9 +370,6 @@ async fn tcp_session_persists_values_and_forwards_tools_notifications_and_closur
         actual,
         text_response("2", "output", actual.code_mode_host_duration())
     );
-    timeout(TEST_TIMEOUT, delegate.notification_delivered.notified())
-        .await
-        .context("notification was not delivered")?;
     assert_eq!(
         *delegate
             .invocations
@@ -385,13 +382,6 @@ async fn tcp_session_persists_values_and_forwards_tools_notifications_and_closur
             tool_kind: CodeModeToolKind::Function,
             input: Some(json!({ "value": "persisted" })),
         }]
-    );
-    assert_eq!(
-        *delegate
-            .notifications
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-        vec![("call-2".to_string(), cell_id("2"), "notice".to_string())]
     );
 
     session.shutdown().await.map_err(anyhow::Error::msg)?;
@@ -786,27 +776,13 @@ async fn synchronous_delegate_panics_do_not_orphan_callbacks_or_close_the_sessio
 
     let actual = execute(
         &session,
-        request(r#"notify("panic"); text("notification recovered");"#),
-        Arc::new(PanickingDelegate),
-    )
-    .await?;
-    assert_eq!(
-        actual,
-        text_response(
-            "2",
-            "notification recovered",
-            actual.code_mode_host_duration()
-        )
-    );
-    let actual = execute(
-        &session,
         request(r#"text("still alive");"#),
         Arc::new(PanickingDelegate),
     )
     .await?;
     assert_eq!(
         actual,
-        text_response("3", "still alive", actual.code_mode_host_duration())
+        text_response("2", "still alive", actual.code_mode_host_duration())
     );
 
     session.shutdown().await.map_err(anyhow::Error::msg)?;
@@ -1259,7 +1235,9 @@ async fn sessions_enforce_independent_yield_limits() -> Result<()> {
     );
     let actual = execute(
         &other,
-        request(r#"await new Promise(resolve => setTimeout(resolve, 25)); text("isolated");"#),
+        request(
+            r#"const until = Date.now() + 25; while (Date.now() < until) {} text("isolated");"#,
+        ),
         Arc::new(NoopCodeModeSessionDelegate),
     )
     .await?;
@@ -1510,7 +1488,7 @@ async fn cached_session_recovers_after_a_remote_host_restarts() -> Result<()> {
     assert_eq!(queued.await.err().expect("queued call must fail"), reset);
     assert_eq!(queued_wait.await.unwrap_err(), reset);
     let mut callback = request(
-        r#"const result = await tools.echo({generation: 2}); notify("reconnected"); text([result.value, load("saved") ?? null]);"#,
+        r#"const result = await tools.echo({generation: 2}); text([result.value, load("saved") ?? null]);"#,
     );
     callback.tool_call_id = "reconnected-call".to_string();
     callback.enabled_tools = vec![tool("echo")];
@@ -1567,17 +1545,6 @@ async fn cached_session_recovers_after_a_remote_host_restarts() -> Result<()> {
             (old_cell_id.clone(), Some(json!({ "generation": 1 }))),
             (callback_cell_id.clone(), Some(json!({ "generation": 2 }))),
         ]
-    );
-    assert_eq!(
-        *delegate
-            .notifications
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-        vec![(
-            "reconnected-call".to_string(),
-            callback_cell_id,
-            "reconnected".to_string(),
-        )]
     );
 
     let mut pending = request("await new Promise(() => {});");

@@ -1367,7 +1367,8 @@ async fn code_mode_terminated_empty_cell_has_complete_tool_inventory() -> Result
     let (test, follow_up) = run_code_mode_turn_with_config(
         &server,
         "Yield without calling a tool",
-        r#"yield_control(); await new Promise(() => {});"#,
+        r#"// @exec: {"yield_time_ms": 1}
+await new Promise(() => {});"#,
         |_| {},
     )
     .await?;
@@ -4756,12 +4757,12 @@ async fn code_mode_can_yield_and_resume_with_wait(requires_review: Option<bool>)
     let phase_3_wait = wait_for_file_source(&phase_3_gate)?;
 
     let code = format!(
-        r#"
+        r#"// @exec: {{"yield_time_ms": 50}}
 text((await tools.exec_command({{cmd: "printf 'phase 1'"}})).output);
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {phase_2_wait}
 text((await tools.exec_command({{cmd: "printf 'phase 2'"}})).output);
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {phase_3_wait}
 text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
 "#
@@ -4812,7 +4813,7 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
                 "wait",
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
-                    "yield_time_ms": 10_000,
+                    "yield_time_ms": 50,
                 }))?,
             ),
             ev_completed("resp-3"),
@@ -5048,19 +5049,19 @@ async fn code_mode_can_run_multiple_yielded_sessions() -> Result<()> {
     let session_b_wait = wait_for_file_source(&session_b_gate)?;
 
     let session_a_code = format!(
-        r#"
+        r#"// @exec: {{"yield_time_ms": 50}}
 await tools.exec_command({{ cmd: "printf cell-a" }});
 text("session a start");
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {session_a_wait}
 text("session a done");
 "#
     );
     let session_b_code = format!(
-        r#"
+        r#"// @exec: {{"yield_time_ms": 50}}
 await tools.exec_command({{ cmd: "printf cell-b" }});
 text("session b start");
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {session_b_wait}
 text("session b done");
 "#
@@ -5281,9 +5282,9 @@ store("b", 2);
     test.submit_turn("initialize stored values").await?;
 
     let first_code = format!(
-        r#"
+        r#"// @exec: {{"yield_time_ms": 50}}
 store("a", 3);
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {first_wait}
 "#
     );
@@ -5432,9 +5433,10 @@ async fn code_mode_wait_can_terminate_and_continue(
     let termination_wait = wait_for_file_source(&termination_gate)?;
 
     let code = format!(
-        r#"// @exec: {{"max_output_tokens": 100}}
+        r#"// @exec: {{"max_output_tokens": 100, "yield_time_ms": 50}}
 text("phase 1");
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
+await tools.exec_command({{ cmd: "true" }});
 ui`<Table title="private" data={{[{{x:1}}]}}/>`;
 text("0123456789012345678901234567890123456789");
 {termination_wait}
@@ -5625,31 +5627,26 @@ async fn code_mode_wait_terminate_returns_completed_session_if_it_finished_after
     });
     let test = builder.build(&server).await?;
     let session_a_gate = test.workspace_path("code-mode-session-a-finished.ready");
-    let session_b_gate = test.workspace_path("code-mode-session-b-blocked.ready");
     let session_a_done_marker = test.workspace_path("code-mode-session-a-done.txt");
     let session_a_wait = wait_for_file_source(&session_a_gate)?;
-    let session_b_wait = wait_for_file_source(&session_b_gate)?;
     let session_a_done_marker_quoted =
         shlex::try_join([session_a_done_marker.to_string_lossy().as_ref()])?;
     let session_a_done_command = format!("printf done > {session_a_done_marker_quoted}");
 
     let session_a_code = format!(
-        r#"
+        r#"// @exec: {{"yield_time_ms": 50}}
 text("session a start");
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
 {session_a_wait}
 text("session a done");
 await tools.exec_command({{ cmd: {session_a_done_command:?} }});
 "#
     );
-    let session_b_code = format!(
-        r#"
+    let session_b_code = r#"// @exec: {"yield_time_ms": 50}
 text("session b start");
-yield_control();
-{session_b_wait}
-text("session b done");
-"#
-    );
+{ const until = Date.now() + 60; while (Date.now() < until) {} }
+await new Promise(() => {});
+"#;
 
     responses::mount_sse_once(
         &server,
@@ -5681,7 +5678,7 @@ text("session b done");
         &server,
         sse(vec![
             ev_response_created("resp-3"),
-            ev_custom_tool_call("call-2", "exec", &session_b_code),
+            ev_custom_tool_call("call-2", "exec", session_b_code),
             ev_completed("resp-3"),
         ]),
     )
@@ -6160,18 +6157,24 @@ async fn code_mode_wait_uses_its_own_max_tokens_budget(
     let mut builder = code_mode_test_builder(disabled_features);
     let test = builder.build_with_auto_env(&server).await?;
 
+    let phase_2_gate = test.workspace_path("code-mode-budget-phase-2.ready");
+    let phase_2_wait = wait_for_file_source(&phase_2_gate)?;
+
     // Exec accepts budgets above i32::MAX. The wait uses its own budget.
-    let code = r#"// @exec: {"max_output_tokens": 2147483648}
+    let code = format!(
+        r#"// @exec: {{"max_output_tokens": 2147483648, "yield_time_ms": 50}}
 text("phase 1");
-yield_control();
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
+{phase_2_wait}
 text("token one token two token three token four token five token six token seven");
-"#;
+"#
+    );
 
     responses::mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_custom_tool_call("call-1", "exec", code),
+            ev_custom_tool_call("call-1", "exec", &code),
             ev_completed("resp-1"),
         ]),
     )
@@ -6192,6 +6195,7 @@ text("token one token two token three token four token five token six token seve
     assert_eq!(first_items.len(), 2, "exec output: {first_items:?}");
     assert_eq!(text_item(&first_items, /*index*/ 1), "phase 1");
     let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
+    fs::write(&phase_2_gate, "ready")?;
 
     responses::mount_sse_once(
         &server,
@@ -6202,7 +6206,7 @@ text("token one token two token three token four token five token six token seve
                 "wait",
                 &serde_json::to_string(&serde_json::json!({
                     "cell_id": cell_id.clone(),
-                    "yield_time_ms": 1_000,
+                    "yield_time_ms": 10_000,
                     "max_tokens": 6,
                 }))?,
             ),
@@ -6234,69 +6238,6 @@ text("token one token two token three token four token five token six token seve
     assert_spilled_output(
         text_item(&second_items, /*index*/ 1),
         "Warning: truncated output (original token count: 19)\nTotal output lines: 1\n\ntoken one to…13 tokens truncated… token seven",
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_resume_after_set_timeout() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
-        &server,
-        "use exec to wait for a timeout",
-        r#"
-await new Promise((resolve) => setTimeout(resolve, 10));
-text("timer done");
-"#,
-    )
-    .await?;
-
-    let req = second_mock.single_request();
-    let (output, success) = custom_tool_output_body_and_success(&req, "call-1");
-    assert_ne!(
-        success,
-        Some(false),
-        "exec setTimeout call failed unexpectedly: {output}"
-    );
-    assert_eq!(output, "timer done");
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_notify_injects_additional_exec_tool_output_into_active_context() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
-        &server,
-        "use exec notify helper",
-        r#"
-notify("code_mode_notify_marker");
-text("done");
-"#,
-    )
-    .await?;
-
-    let req = second_mock.single_request();
-    let has_notify_output = req
-        .inputs_of_type("custom_tool_call_output")
-        .iter()
-        .any(|item| {
-            item.get("call_id").and_then(serde_json::Value::as_str) == Some("call-1")
-                && item
-                    .get("output")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|text| text.contains("code_mode_notify_marker"))
-                && item.get("name").and_then(serde_json::Value::as_str) == Some("exec")
-        });
-    assert!(
-        has_notify_output,
-        "expected notify marker in custom_tool_call_output item: {:?}",
-        req.input()
     );
 
     Ok(())
@@ -9366,53 +9307,6 @@ text(JSON.stringify(load("nb")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_compare_elapsed_time_around_set_timeout() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
-        &server,
-        "measure elapsed time around setTimeout",
-        r#"
-const start_ms = Date.now();
-await new Promise((resolve) => setTimeout(resolve, 100));
-const end_ms = Date.now();
-text(JSON.stringify({
-  start_ms,
-  end_ms,
-  elapsed_ms: end_ms - start_ms,
-  waited_long_enough: end_ms - start_ms >= 100,
-}));
-"#,
-    )
-    .await?;
-
-    let second_request = second_mock.single_request();
-    let (second_output, second_success) =
-        custom_tool_output_body_and_success(&second_request, "call-1");
-    assert_ne!(
-        second_success,
-        Some(false),
-        "exec compare time call failed unexpectedly: {second_output}"
-    );
-    let compared: Value = serde_json::from_str(
-        &custom_tool_output_last_non_empty_text(&second_request, "call-1")
-            .expect("exec compare time call should emit JSON"),
-    )?;
-    let elapsed_ms = compared
-        .get("elapsed_ms")
-        .and_then(Value::as_i64)
-        .expect("elapsed_ms should be an integer");
-    assert!(
-        elapsed_ms >= 100,
-        "expected elapsed_ms >= 100, got {elapsed_ms}"
-    );
-    assert_eq!(compared.get("waited_long_enough"), Some(&Value::Bool(true)));
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_argument_truncation_preserves_later_wait_completeness() -> Result<()> {
     skip_if_no_network!(Ok(()));
     const LIMIT: usize = 15 * 1024 * 1024;
@@ -9621,17 +9515,22 @@ async fn code_mode_figure_receipts_reset_after_yield(disabled: &'static [Feature
     let server = responses::start_mock_server().await;
     let mut builder = code_mode_test_builder(disabled);
     let test = builder.build_with_auto_env(&server).await?;
-    let code = r#"// @exec: {"max_output_tokens":7}
-const spec = {type:"table",title:"private",columns:["x"],rows:[[1]]};
-text("A"); ui`<Table data={${spec.rows}}/>`; text("B"); ui`<Table data={${spec.rows}}/>`;
-yield_control();
-ui`<BarChart title="secret" data={[{label:"x",value:1}]} x="label" y="value"/>`;
-"#;
+    let phase_2_gate = test.workspace_path("code-mode-figure-phase-2.ready");
+    let phase_2_wait = wait_for_file_source(&phase_2_gate)?;
+    let code = format!(
+        r#"// @exec: {{"max_output_tokens":7, "yield_time_ms":50}}
+const spec = {{type:"table",title:"private",columns:["x"],rows:[[1]]}};
+text("A"); ui`<Table data={{${{spec.rows}}}}/>`; text("B"); ui`<Table data={{${{spec.rows}}}}/>`;
+{{ const until = Date.now() + 60; while (Date.now() < until) {{}} }}
+{phase_2_wait}
+ui`<BarChart title="secret" data={{[{{label:"x",value:1}}]}} x="label" y="value"/>`;
+"#
+    );
     responses::mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_custom_tool_call("call-1", "exec", code),
+            ev_custom_tool_call("call-1", "exec", &code),
             ev_completed("resp-1"),
         ]),
     )
@@ -9655,6 +9554,7 @@ ui`<BarChart title="secret" data={[{label:"x",value:1}]} x="label" y="value"/>`;
         "[figures omitted: 0, receipts omitted: 1]"
     );
     let cell_id = extract_running_cell_id(text_item(&first, 0));
+    fs::write(&phase_2_gate, "ready")?;
     let wait = responses::mount_function_call_agent_response(
         &server,
         "call-2",
