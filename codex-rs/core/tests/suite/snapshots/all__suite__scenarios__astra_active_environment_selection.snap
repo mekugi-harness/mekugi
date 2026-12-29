@@ -6,8 +6,8 @@ Scenario: Astra sees two environments with different permissions. Only the secon
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=f663cd1b2e171f8f):
-        - namespace/functions; hash=c2d850dddb3258df
+00:additional_tools/developer (1; hash=323144216d918491):
+        - namespace/functions; hash=c171dcf0a537aeaf
           - custom/exec
           - function/wait
           - function/new_context

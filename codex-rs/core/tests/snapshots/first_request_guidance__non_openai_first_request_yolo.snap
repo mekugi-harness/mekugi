@@ -187,6 +187,7 @@ declare const tools: { wait_command(args: {
 - `tools.collaboration__send_message`: Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.
 - `tools.collaboration__spawn_agent`: No picker-visible model overrides are currently loaded.
 - `tools.collaboration__wait_agent`: Wait for any (default) or all pending results from your descendant agents. Messages sent to you and new user input also end the wait. Omit yield_time_ms to w...
+- `tools.title`: ({title: string}) Set a short, specific thread title when the task becomes clear or changes.
 
 {
   "format": {

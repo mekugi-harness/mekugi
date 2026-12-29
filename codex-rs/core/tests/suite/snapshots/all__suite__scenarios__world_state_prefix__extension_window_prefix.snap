@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn; Initial policy A) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context
@@ -86,8 +86,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: unavailable (items only)
 -- request 4 (items; Stored replacement before next turn) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context
@@ -156,8 +156,8 @@ Settings: unavailable (items only)
 ## Window 3 (after request 4)
 Settings: same as window 1
 -- request 5 (turn; Unchanged policy C after compaction) --
-00:additional_tools/developer (1; hash=a4256c9b1fe41936):
-        - namespace/functions; hash=13511393927190c8
+00:additional_tools/developer (1; hash=5b5868c22c0f9b06):
+        - namespace/functions; hash=5b6a7328adc296d6
           - custom/exec
           - function/wait
           - function/new_context

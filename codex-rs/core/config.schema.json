@@ -736,9 +736,6 @@
             "auth_elicitation": {
               "type": "boolean"
             },
-            "auto_title": {
-              "type": "boolean"
-            },
             "background_paginated_rollout_migration": {
               "type": "boolean"
             },
@@ -7485,9 +7482,6 @@
           ]
         },
         "auth_elicitation": {
-          "type": "boolean"
-        },
-        "auto_title": {
           "type": "boolean"
         },
         "background_paginated_rollout_migration": {
