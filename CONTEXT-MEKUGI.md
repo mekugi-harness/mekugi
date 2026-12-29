@@ -12,6 +12,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   coordination (`core/src/{agent,thread_manager}`), direct provider requests and
   usage (model client, `core/src/session/usage_metrics.rs`, and
   `app-server/src/request_processors/token_usage_replay.rs`),
+  Gemini Web adaptation (`core/src/gemini/`), account and remote cursor
+  (`state/src/runtime/external_backends.rs`), turn-bound Devbox calls
+  (`code-mode/src/devbox.rs`),
   local feature history (`core/src/session/feature_history.rs`,
   `app-server/src/feature_use.rs`, offline `launch/metrics.go`),
   retained edits and private Git tree comparison (`change-history`),
@@ -82,8 +85,9 @@ Non-TUI Go owners under root `internal/`:
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/acpbridge` | Stdio ACP sessions, `/api/acp`, Markdown media, Gemini videos, AGY and Gemini dictation |
-| `internal/connector` | Remote bearer-token/origin admission and WebSocket/HTTP forwarding to the local native `mekugi-app-server` socket |
+| `internal/acpbridge` | Stdio ACP, `/api/acp`, local media and AGY dictation |
+| `internal/connector` | Remote admission, native relay, Gemini sync and speech |
+| `internal/gemini` | Bun: cookies, WebChannel, media and speech |
 | `internal/controlapi` | Wire protocol constants, RPC envelopes, and peer-checked Unix control transport |
 | `internal/headless` | Noninteractive automation client and JSONL host evidence |
 | `internal/persistence` | Private directory and atomic file persistence helpers |
@@ -107,8 +111,7 @@ Non-TUI Go owners under root `internal/`:
   `app-server/src/code_mode_mcp/receipts.rs` stores display data for
   built-in ACP calls. `internal/acpbridge/receipts.go` attaches it.
   `acp-projection.ts` applies versioned patches and snapshot recovery.
-  `internal/acpbridge/gemini/acp-adapter.ts` reads scoped Devbox receipts
-  for live delivery and history. See [Gemini setup](docs/guide/remote.md#gemini-web).
+  [Gemini Web](docs/guide/remote.md#gemini-web) uses native projection.
 - Terminal parsing and width-adaptive rendering live in `libraries/figureview/`
   (shared by `modules/activity/terminalview` and `modules/conversation/terminalview`).
 - In `mekugi-webui/app/src/lib/`, `figure.ts` and `FigureView.svelte` route

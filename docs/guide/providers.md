@@ -30,29 +30,43 @@ Mekugi uses Gemini’s **Task** (Work) mode for every model, including
 prompts with images. It never switches to Chat. Task has no thinking-level
 selector.
 
-Mekugi checks the responding model before showing Gemini's reply. If
-Gemini substitutes another chat model, Mekugi retries the requested one.
-When usage runs out, the turn waits for the reported reset. Stop the turn
-to cancel the retry. Mekugi won't resubmit after a tool may have run or
-output has appeared. The sidebar shows the percentage **remaining**, not
-the percentage used on Gemini's usage page.
+The model picker reads the selected account's current catalog. Mekugi
+checks which model answers before showing output. It cancels an unexpected
+substitution instead of accepting a downgrade. An exhausted account waits
+for the reported reset. Stop cancels a pending retry or the active remote
+generation. Mekugi won't resubmit after a tool may have run or output
+has appeared. If the stream stalls, Mekugi can recover a completed reply
+that Google saved for the same request and model. Recovery needs the
+reply IDs from the stream and skips turns with a confirmation prompt.
+A stall error doesn't mean Google lost the reply. Quotas are percentages
+**remaining**.
 
-In the new Gemini composer, turn off **Mekugi context** (`</>` icon)
-before sending for a plain conversation. This skips the workspace path,
-instruction files, Devbox request and chat label for the whole thread,
-including when reopened. It does not change Google's Task mode.
+With **Mekugi context** on, Google receives the same workspace context
+Codex prepares on the execution machine: applicable standing instructions,
+trusted hook output, environment facts and the skill catalog. Which files
+are read depends on your project and configuration, including the hooks in
+`.codex`. Review these sources, including any private sections. This
+does not include Codex model or permission instructions. Mekugi still
+enforces permissions locally.
 
-With context on (the default), each prompt asks Gemini to use Mekugi
-Devbox and include a chat label in scripts. Google also receives a
-one-turn ticket for [async delivery](remote.md#gemini-web).
-Only the first prompt adds the workspace path and sends the full
-contents of these files to Google, including any private sections:
+The full context goes with the first request and after a reset, not with
+every follow-up. On resume, hooks run again, but Mekugi skips unchanged
+guidance the current Google conversation already received.
+Before the request, a per-turn ticket routes
+[Devbox](remote.md#gemini-web) calls to this thread. The transcript keeps
+your original message.
 
-- `~/.agents/memories/CORE.md` and `~/.agents/memories/INDEX.md`
-- `~/.codex/AGENTS.md`
-- `AGENTS.md` in the selected workspace
+Gemini Web uses Codex’s `model_context_window` and
+`model_auto_compact_token_limit` settings. The 1,000,000-token maximum
+is not the default. For example, a 320,000-token window gives you 304,000
+usable tokens and a default automatic reset threshold of 288,000 tokens.
+A reset starts a new Google conversation in the same Mekugi thread.
 
-The paths refer to the connector host. Mekugi skips missing files and paths
-that contain a symlink. Review the files before using Gemini Web. Google can
-store them with the message and show them in Gemini history. Mekugi shows
-only your prompt in the live and reopened transcript.
+Gemini Web does not report token counts. The context ring shows a local
+estimate, not billed usage. Output tokens per second are unavailable.
+
+To omit workspace context and the ticket, turn off **Mekugi context**
+before sending. That choice stays with the thread on resume.
+Google still receives your messages, explicit file and skill references,
+selected reload sources and uploaded attachments. Google may retain what
+you send.

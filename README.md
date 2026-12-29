@@ -5,8 +5,9 @@ your terminal, close it, and [pick up from your phone](docs/guide/remote.md)
 while your agents keep working.
 
 You can review live diffs and undo individual edits in either UI. The
-browser also runs Agent Client Protocol (ACP) agents such as Antigravity
-(`agy`) and Gemini Web alongside native Codex threads.
+browser also supports [Gemini Web](docs/guide/remote.md#gemini-web)
+as a native provider and Agent Client Protocol (ACP) agents such as
+Antigravity (`agy`).
 
 **There is no OS sandbox.** Agents run directly on your host; auto-review
 (guardian), human approvals, and the [shell guard](docs/guide/approvals.md)
@@ -314,8 +315,8 @@ blade.
   Then [configure the connector](docs/guide/remote.md#gemini-web) and
   [sync the account](extensions/mekugi-gemini-sync/README.md) in Mekugi.
   Before your first prompt, review the
-  [instruction files sent to Google](docs/guide/providers.md#gemini-web-session-context),
-  including private sections.
+  [workspace context sent to Google](docs/guide/providers.md#gemini-web-session-context),
+  including private instructions and hook output.
 - **Full session lifecycle, `/persistent` mode & provider profiles:**
   - [Resume, fork, or rewind](docs/guide/sessions.md) sessions, inspect
     per-agent usage and cost (`/session`), toggle `/persistent` reasoning on

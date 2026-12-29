@@ -17,6 +17,10 @@ model/effort/tier, layout, roster, child history, and retained Diff return; expl
 `-m`/`-c` overrides named settings. Drafts, selections, filters, and scroll positions do
 not return.
 
+[Gemini Web](remote.md#gemini-web) resumes on the bound Google account.
+It supports summary-free reset but cannot fork, open side threads or
+rewind a remote conversation.
+
 For a one-time follow-up, ask the agent to check back later. For example,
 “Check the SSD metrics again in 24 hours and compare them with today.”
 The agent can set a wake-up in a saved main conversation. You can close
@@ -148,15 +152,16 @@ files in `SESSION_TMP` work alongside workspace links.
 
 In ACP sessions, local images and videos must still exist in the workspace
 or the current Antigravity conversation's brain directory. Remote media
-remain links. Gemini's generated videos play through the signed-in
-account while the original clip is available. ACP previews are limited
-to 20 MiB each. The browser never loads remote media directly.
+remain links. ACP previews are limited to 20 MiB each. The browser
+never loads remote media directly.
 
 In Codex sessions, the execution machine can fetch public HTTP(S)
 images and videos up to 32 MiB and save copies with the session.
 Selecting a remote image opens its original URL. Reopening a conversation
 uses saved copies without contacting the host. An older local file can
 still open if it exists. A missing remote copy leaves the link available.
+Gemini uses the same saved copies for generated videos, so playback
+still works after you reopen a thread or reset the conversation.
 
 ## Interactive answers
 

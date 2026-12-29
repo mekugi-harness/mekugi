@@ -157,8 +157,9 @@ a listed thread without leaving the current one. Fork opens the new thread.
   a thread also deletes its spawned children.
 - **Antigravity:** Fork opens a new session in the same workspace. Rename
   saves the name in Mekugi. Close ends the session, not its saved history.
-- **Gemini:** Rename and Delete change the conversation in Gemini itself.
-  Fork is unavailable.
+- **Gemini:** Rename changes the Mekugi thread. Delete also requests
+  deletion of the remote conversation. Fork, rewind and side threads
+  are unavailable.
 
 Archive and Delete ask for confirmation in the title menu. Archiving an
 ACP thread hides it in Mekugi without closing the session. Other ACP
@@ -280,7 +281,7 @@ Other ACP agents do not support dictation.
 
 Allow WebSocket upgrades for `/api/dictation` through the connector proxy.
 
-On a new thread, type `@` and a filename to search a listed workspace.
+Type `@` to browse a listed workspace, then type to filter the files.
 For a new workspace, enter the path after `@` and select **Attach path**.
 Mekugi checks the path when the thread starts. Type `- `, `1. ` or `> `
 to format a list or quote. Shift+Enter continues it. A blank item ends it.
@@ -370,6 +371,45 @@ Source checkouts need `just webui` before embedding browser assets. See
 [development checks](../contributing/development.md#build-and-test) and the
 [browser specification](../../mekugi-webui/SPEC.md).
 
+## Gemini Web
+
+Gemini Web is a native provider. You don't need a ChatGPT login, Codex
+profile or ACP agent. Review
+[what goes to Google](providers.md#gemini-web-session-context)
+before starting.
+
+1. Connect [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
+   to each paid Google account. In Gemini Web, open **Settings →
+   Connected Apps → Custom apps**, add the MCP endpoint as
+   **Mekugi Devbox** and authorize it.
+2. Use matching versions of Mekugi, Mekugi MCP and the default Devbox.
+   Run the native server, connector and default Devbox as the same user
+   on the same machine. Keep Bun on the server and connector's `PATH`.
+   Both processes use the same Google cookie file. Treat it as a
+   password.
+3. Remove any Gemini entry from the ACP config. Start the connector
+   with `--gemini-web` and your Web UI origin:
+
+   ```sh
+   mekugi connector --gemini-web --origin https://ui.example.com
+   ```
+
+4. [Sync the accounts](../../extensions/mekugi-gemini-sync/README.md)
+   and open **New thread**. Choose the project, **Gemini** and a model
+   from the selected account. The default account has the most remaining
+   five-hour quota, then weekly quota. Threads stay on their account.
+
+The selected project is the working directory for Devbox. With context
+enabled, a one-turn ticket routes calls to the native thread. Commands,
+changes, interactive answers and questions use the same transcript as
+other native threads. A wake-up requires an accepted scheduling call
+and a running managed daemon. A time in an answer doesn't set a timer.
+
+Use `/compact` to start a new remote conversation without losing
+the local history. Mekugi reloads the selected sources and requests
+deletion of the previous conversation. Reopen threads through Mekugi,
+not by editing the conversation on Google.
+
 ## ACP agents and Antigravity (agy)
 
 `mekugi connector` can also bridge local Agent Client Protocol (ACP) stdio
@@ -395,55 +435,6 @@ icon and sharing pin and unread state.
   `mekugi-mcp` server instead of the built-in helper, and `--acp-figure-dir PATH`
   to override the local directory served by `/api/acp/figures/`.
 
-### Gemini Web
-
-Before using Gemini in the Mekugi Web UI, connect
-[Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)
-to **each paid Gemini account**. Open Gemini Web → Settings → Connected
-Apps → Custom apps, add your MCP endpoint as **Mekugi Devbox**, and
-complete authorization. Mekugi checks for this connection during sync.
-
-On the connector host, install Bun and point `mekugi connector --acp-config`
-at a JSON file like this. Replace the example path with the absolute path
-to the adapter in your Mekugi checkout:
-
-```json
-{
-  "agents": [{
-    "id": "gemini",
-    "label": "Gemini",
-    "kind": "gemini",
-    "autoAuthMethod": "gemini-cookies",
-    "command": "bun",
-    "args": ["/path/to/mekugi/internal/acpbridge/gemini/acp-adapter.ts"]
-  }]
-}
-```
-
-[Sync the account](../../extensions/mekugi-gemini-sync/README.md) and
-review [what Google receives](providers.md#gemini-web-session-context)
-before starting a chat.
-
-Mekugi asks Gemini to include a chat label in each Devbox script.
-The connector saves matching command and output records in a private
-`devbox-receipts/` directory beside the Gemini cookie file. Reopening
-the chat restores those details even after the shared journal rotates.
-Deleting the conversation through Mekugi removes its saved records.
-If no matching record exists, the transcript marks the command as
-unavailable. Stop requires a matching live cell reported by Devbox.
-
-Inline interactive answers don't require a tool call. For Gemini
-wake-ups, async questions and messages, run the connector and the
-default gRPC Devbox as the same user on the same host. Update Devbox
-and Mekugi MCP, then reconnect the app in Gemini to see the new tools.
-
-With **Mekugi context** enabled, each prompt includes a one-turn ticket.
-Devbox records accepted calls in the user's Mekugi state under
-`devbox-messages/` and `devbox-wakeups/`. These receipts associate
-messages, choices and previews with the right turn on replay. Only a
-matching wake-up receipt arms the timer. A time quoted in a Gemini
-reply cannot schedule a wake-up.
-
 ### Feature scope compared to native Codex
 
 ACP support is browser-only and exposes a **subset** of Mekugi's native Codex
@@ -453,13 +444,12 @@ features:
   selection in **New thread**, server-owned sessions across reconnects,
   paginated history loading, live approvals, message queueing and steering,
   turn cancellation, model/config pickers and usage display (when reported by
-  the agent), and interactive answers. Antigravity and Gemini Web also
-  support async questions and messages through Code Mode. Antigravity
-  supports structured execution receipts. Agents that advertise
-  audio input receive audio directly. Agents that accept embedded files can
-  receive other binary uploads, including video, as resources. Gemini Web
-  uploads them to the selected account. ACP's pending queue holds up to
-  5 MiB of encoded messages. Send larger files when the agent is idle.
+  the agent), and interactive answers. Antigravity supports structured
+  execution receipts, async questions and messages through Code Mode.
+  Agents that advertise audio input receive audio directly. Agents that
+  accept embedded files can receive other binary uploads, including video,
+  as resources. ACP's pending queue holds up to 5 MiB of encoded messages.
+  Send larger files when the agent is idle.
 - **Native Codex only**: terminal UI (`mekugi-tui`) and headless CLI,
   zero-summary compaction and `/context` visual breakdown, Live Diff / Saved
   Diff / captured-change short IDs (`mchanges`) and surgical undo or rewind,
