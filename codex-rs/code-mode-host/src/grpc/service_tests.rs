@@ -1,5 +1,6 @@
 use super::GrpcCodeModeHost;
 use super::GrpcStream;
+use codex_code_mode_protocol::CodeModeSessionDelegate;
 use codex_code_mode_protocol::grpc as proto;
 use codex_code_mode_protocol::grpc::code_mode_host_server::CodeModeHost;
 use codex_code_mode_runtime::ToolPreload;
@@ -213,6 +214,63 @@ async fn preload_errors_preserve_other_sessions_on_the_host() {
     }
 }
 
+// Hold the cell at a real callback while the test drives the control stream.
+async fn execute_at_gate(
+    host: &GrpcCodeModeHost,
+    mut request: proto::ExecuteRequest,
+) -> (
+    String,
+    GrpcStream<proto::ExecuteEvent>,
+    GrpcStream<proto::ToolCall>,
+    proto::ToolCall,
+) {
+    let mut calls = host
+        .subscribe_to_tool_calls(Request::new(proto::SubscribeToToolCallsRequest {
+            session_id: request.session_id.clone(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    request.enabled_tools = vec![tool("gate")];
+    let (cell_id, events) = execute_events(host, request).await;
+    let gate = calls.next().await.unwrap().unwrap();
+    (cell_id, events, calls, gate)
+}
+
+async fn yield_at_gate(
+    host: &GrpcCodeModeHost,
+    request: proto::ExecuteRequest,
+) -> (String, proto::ExecuteEvent, GrpcStream<proto::ToolCall>) {
+    let (cell_id, mut events, calls, gate) = execute_at_gate(host, request).await;
+    host.yield_observation(Request::new(proto::YieldObservationRequest {
+        session_id: gate.session_id.clone(),
+        observation: Some(proto::yield_observation_request::Observation::ExecutionId(
+            gate.execution_id.clone(),
+        )),
+    }))
+    .await
+    .unwrap();
+    let event = events.next().await.unwrap().unwrap();
+    release_gate(host, gate).await;
+    (cell_id, event, calls)
+}
+
+async fn release_gate(host: &GrpcCodeModeHost, gate: proto::ToolCall) {
+    host.complete_tool_call(Request::new(proto::CompleteToolCallRequest {
+        session_id: gate.session_id,
+        invocation_id: gate.invocation_id,
+        outcome: Some(proto::complete_tool_call_request::Outcome::Succeeded(
+            proto::ToolCallSucceeded {
+                output_json: b"null".to_vec(),
+                ..Default::default()
+            },
+        )),
+    }))
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
     let host = GrpcCodeModeHost::new();
@@ -220,12 +278,10 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
     let mut request = execute_request(
         &session_id,
         "execution-1",
-        r#"text("before"); yield_control(); text("after");"#,
+        r#"text("before"); await tools.gate({}); text("after");"#,
     );
     request.yield_time_ms = Some(60_000);
-    let (cell_id, mut execution) = execute_events(&host, request).await;
-
-    let yielded = execution.next().await.unwrap().unwrap();
+    let (cell_id, yielded, _calls) = yield_at_gate(&host, request).await;
     let Some(proto::execute_event::Event::Outcome(yielded_outcome)) = &yielded.event else {
         panic!("expected execution outcome");
     };
@@ -289,7 +345,7 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
             event: Some(proto::session_event::Event::CellClosed(proto::CellClosed {
                 execution_id: "execution-1".to_string(),
                 cell_id: cell_id.clone(),
-                final_tool_call_sequence: 0,
+                final_tool_call_sequence: 1,
             })),
         }
     );
@@ -542,10 +598,22 @@ async fn notifications_do_not_delay_cell_completion() {
     let mut request = execute_request(
         &session_id,
         "execution-notify",
-        r#"notify("pending"); text("done");"#,
+        r#"await tools.gate({}); text("done");"#,
     );
     request.yield_time_ms = Some(60_000);
-    let (cell_id, mut execution) = execute_events(&host, request).await;
+    let (cell_id, mut execution, _calls, gate) = execute_at_gate(&host, request).await;
+    // Exercise the transport delegate directly; JS no longer exposes notify.
+    let session = host.state.session(&session_id).unwrap();
+    super::delegate::GrpcDelegate::new(std::sync::Arc::downgrade(&session))
+        .notify(
+            "outer-call".into(),
+            codex_code_mode_protocol::CellId::new(cell_id.clone()),
+            "pending".into(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    release_gate(&host, gate).await;
     let event = session_events.next().await.unwrap().unwrap();
     let Some(proto::session_event::Event::Notification(notification)) = event.event else {
         panic!("expected pending notification");
@@ -569,7 +637,7 @@ async fn notifications_do_not_delay_cell_completion() {
             event: Some(proto::session_event::Event::CellClosed(proto::CellClosed {
                 execution_id: "execution-notify".to_string(),
                 cell_id,
-                final_tool_call_sequence: 0,
+                final_tool_call_sequence: 1,
             })),
         }
     );
@@ -636,20 +704,18 @@ async fn server_output_budgets_follow_exec_wait_and_terminate_over_grpc() {
         ("failed", "throw '0123456789'.repeat(8);"),
         (
             "terminated",
-            "text('0123456789'.repeat(8)); notify('ready to terminate'); await new Promise(() => {});",
+            "text('0123456789'.repeat(8)); await tools.gate({});",
         ),
     ] {
         let host = GrpcCodeModeHost::new();
-        let (opened, mut lease) =
+        let (opened, _lease) =
             open_session_with_truncation(&host, Some(proto::OutputTruncation::Server.into())).await;
-        let source = format!("text('0123456789'.repeat(4)); yield_control(); {after_yield}");
+        let source = format!("text('0123456789'.repeat(4)); await tools.gate({{}}); {after_yield}");
         let mut request = execute_request(&opened.session_id, execution_id, &source);
         request.yield_time_ms = Some(60_000);
         request.max_output_tokens = Some(5);
-        let (cell_id, mut execution) = execute_events(&host, request).await;
-        let Some(proto::execute_event::Event::Outcome(first)) =
-            execution.next().await.unwrap().unwrap().event
-        else {
+        let (cell_id, yielded, mut calls) = yield_at_gate(&host, request).await;
+        let Some(proto::execute_event::Event::Outcome(first)) = yielded.event else {
             panic!("expected execution outcome");
         };
         assert_eq!(first.cell_id, cell_id);
@@ -674,14 +740,8 @@ async fn server_output_budgets_follow_exec_wait_and_terminate_over_grpc() {
             .expect("script failures are completed results, not RPC failures")
             .into_inner()
         } else {
-            // The event is ordered after text in the runtime FIFO, so the
-            // termination observes it without a sleep or racing the cell.
-            assert!(matches!(
-                lease.next().await.unwrap().unwrap().event,
-                Some(proto::session_event::Event::Notification(
-                    proto::Notification { text, .. }
-                )) if text == "ready to terminate"
-            ));
+            // The second callback follows the text in the runtime FIFO.
+            assert_eq!(calls.next().await.unwrap().unwrap().sequence, 2);
             host.terminate(Request::new(proto::TerminateRequest {
                 session_id: opened.session_id,
                 cell_id: cell_id.clone(),

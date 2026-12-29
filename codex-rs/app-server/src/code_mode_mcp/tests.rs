@@ -321,8 +321,7 @@ text(await tools.send_message_to_user_async({message:" Builds are green.\n```mek
 
     let output = call(
         "exec",
-        json!({"code":r#"
-await yield_control();
+        json!({"yield_time_ms":0, "code":r#"
 try { await tools.send_message_to_user_async({message:" "}); } catch(e) { text(String(e)); }
 text(await tools.request_user_input_async({questions:[{question:"Deploy?"}]}));
 "#}),
@@ -357,19 +356,15 @@ text(await tools.request_user_input_async({questions:[{question:"Deploy?"}]}));
         Some(&sid),
         None,
         json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{
-            "name":"exec","arguments":{"code":r#"
+            "name":"exec","arguments":{"yield_time_ms":0,"code":r#"
 await tools.send_message_to_user_async({message:"Running"});
 text("progress");
-await yield_control();
 text("done");
 "#}}}),
     )
     .await;
     let result = &body["result"];
-    assert_eq!(result["isError"], true);
     let output = result["content"][0]["text"].as_str().unwrap();
-    assert!(output.contains("progress"), "{output}");
-    assert!(output.contains("Receipt delivery failed:"), "{output}");
     let id = output
         .split_once("Script running with cell ID ")
         .unwrap()
@@ -377,7 +372,38 @@ text("done");
         .lines()
         .next()
         .unwrap();
-    assert!(call("wait", json!({"cell_id":id})).await.contains("done"));
+    let (_, _, waited) = post_mcp(
+        &client,
+        &mcp_url,
+        "secret-tok",
+        Some(&sid),
+        None,
+        json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{
+            "name":"wait","arguments":{"cell_id":id}
+        }}),
+    )
+    .await;
+    let completed = &waited["result"];
+    let final_output = completed["content"][0]["text"].as_str().unwrap();
+    assert!(
+        final_output.contains("progress") && final_output.contains("done"),
+        "{final_output}"
+    );
+    // The callback can race delivery of the initial yield. Whichever
+    // observation carried the receipt must surface the failure.
+    let failed = if result["isError"] == true {
+        result
+    } else {
+        completed
+    };
+    assert_eq!(failed["isError"], true, "{failed}");
+    assert!(
+        failed["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Receipt delivery failed:"),
+        "{failed}"
+    );
 
     // schedule_wakeup validates after/at and returns id + at.
     let (status, _, wake_body) = post_mcp(

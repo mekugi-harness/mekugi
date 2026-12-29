@@ -955,10 +955,14 @@ async fn missing_load_hint_is_specific_to_a_failed_helper_call() {
             false,
         ),
     ] {
+        let request = ExecuteRequest {
+            yield_time_ms: None,
+            ..execute_request(source)
+        };
         let RuntimeResponse::Result {
             error_text: Some(error),
             ..
-        } = execute(&service, execute_request(source)).await
+        } = execute(&service, request).await
         else {
             panic!("expected a failed call for {source}");
         };
