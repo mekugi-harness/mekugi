@@ -91,6 +91,7 @@ async fn first_request_guidance_snapshot() -> Result<()> {
     test.submit_turn("Inspect the available tools.").await?;
 
     let request = mock.single_request();
+    assert_collaboration_namespace(&request, /*expected*/ true);
     let mut snapshot = request.instructions_text();
     let catalogs = request.inputs_of_type("additional_tools");
     for name in ["exec", "wait"] {
@@ -132,6 +133,52 @@ async fn first_request_guidance_snapshot() -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!("first_request_guidance", snapshot);
+    Ok(())
+}
+
+fn assert_collaboration_namespace(request: &responses::ResponsesRequest, expected: bool) {
+    let mut count = 0;
+    for item in request.inputs_of_type("message") {
+        let kinds = &item["internal_chat_message_metadata_passthrough"]["content_item_kinds"];
+        for (index, content) in item["content"]
+            .as_array()
+            .expect("message content")
+            .iter()
+            .enumerate()
+        {
+            let text = content["text"].as_str().unwrap_or_default();
+            let namespace = text.starts_with("<tools>");
+            assert_eq!(
+                kinds[index] == "tools.deferred_namespaces",
+                namespace,
+                "{text}"
+            );
+            if namespace {
+                assert_eq!(item["role"], "developer");
+                assert!(
+                    text.lines()
+                        .any(|line| line.starts_with("- collaboration:")),
+                    "{text}"
+                );
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, usize::from(expected));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_request_without_deferred_tools_omits_namespace() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mock = mount_sse_sequence(&server, vec![sse_completed("first-response")]).await;
+    let test = test_codex()
+        .with_model("gpt-6.2-sol")
+        .with_config(|config| config.multi_agent_v2.disable_native_tools = true)
+        .build(&server)
+        .await?;
+    test.submit_turn("Inspect the available tools.").await?;
+    assert_collaboration_namespace(&mock.single_request(), /*expected*/ false);
     Ok(())
 }
 
