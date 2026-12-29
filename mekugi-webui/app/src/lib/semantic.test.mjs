@@ -1095,6 +1095,13 @@ test("explicit skill choices follow edits and send the chosen catalog paths", as
     { type: "text", text: edited, text_elements: [] },
     { type: "skill", name: "build", path: "/first/SKILL.md" },
   ]);
+  const item = { type: "userMessage", id: "u", content: request.params.input };
+  assert.equal(itemToEntry(item, 1, 1, "turn").text, edited);
+  const standalone = [{ type: "text", text: "Please $builder" }, item.content[1]];
+  assert.equal(
+    itemToEntry({ ...item, content: standalone }, 1, 1, "turn").text,
+    "Please $builder\n$build",
+  );
   control.release();
 });
 

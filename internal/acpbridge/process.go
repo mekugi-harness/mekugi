@@ -388,15 +388,8 @@ func (a *agentProcess) spawnAndInit() (*runningProc, error) {
 	return proc, nil
 }
 
-// Apply only replies from the current child. A failed sign-in clears Gemini
-// usage on every connected client, just like an explicit sign-out.
-func (a *agentProcess) applyAuthentication(proc *runningProc, reason string, result jsontext.Value) {
-	var groups []AgentQuotaGroup
-	var err error
-	if a.cfg.Kind == "gemini" && reason == "" {
-		groups, err = parseGeminiAuthQuotaGroups(result)
-	}
-	var usage *AgentQuotaSnapshot
+// Apply only replies from the current child.
+func (a *agentProcess) applyAuthentication(proc *runningProc, reason string) {
 	a.mu.Lock()
 	if a.proc != proc {
 		a.mu.Unlock()
@@ -404,17 +397,11 @@ func (a *agentProcess) applyAuthentication(proc *runningProc, reason string, res
 	}
 	a.ready = reason == ""
 	a.lastErr = reason
-	if a.cfg.Kind == "gemini" && err == nil {
-		usage = a.setQuotaLocked(groups)
-	}
 	a.mu.Unlock()
 
 	a.bridge.broadcast("bridge/agent/status", &struct {
 		Agent AgentInfo `json:"agent"`
 	}{Agent: a.snapshot()})
-	if usage != nil {
-		a.bridge.broadcast("bridge/agent/usage", usage)
-	}
 }
 
 func (a *agentProcess) close() {

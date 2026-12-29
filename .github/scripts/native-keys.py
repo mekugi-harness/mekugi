@@ -13,6 +13,8 @@ def package_input(path: bytes) -> bool:
         b"codex-rs/app-server/src/bin/exec_server.rs",
     ):
         return False
+    if path.startswith(b"internal/gemini/"):
+        return not path.endswith((b".test.ts", b"-test.ts"))
     if path.startswith(b"codex-rs/"):
         # Cargo still reads workspace manifests during a production build.
         if path.endswith(b"/Cargo.toml"):
@@ -63,6 +65,7 @@ def main():
     roots = [
         ".cargo",
         "codex-rs",
+        "internal/gemini",
         "runtime/build.py",
         "scripts/codex_package",
         "third_party/v8",

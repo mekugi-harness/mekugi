@@ -86,6 +86,7 @@ pub const OPENAI_PROVIDER_ID: &str = "openai";
 pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 pub const GCP_PROVIDER_NAME: &str = "Google Cloud Vertex AI";
 pub const GCP_PROVIDER_ID: &str = "gcp";
+pub const GEMINI_WEB_PROVIDER_ID: &str = "gemini-web";
 const CHAT_WIRE_API_REMOVED_ERROR: &str = "`wire_api = \"chat\"` is no longer supported.\nHow to fix: set `wire_api = \"responses\"` in your provider config.\nMore info: https://github.com/openai/codex/discussions/7782";
 pub const LEGACY_OLLAMA_CHAT_PROVIDER_ID: &str = "ollama-chat";
 pub const OLLAMA_CHAT_PROVIDER_REMOVED_ERROR: &str = "`ollama-chat` is no longer supported.\nHow to fix: replace `ollama-chat` with `ollama` in `model_provider`, `oss_provider`, or `--local-provider`.\nMore info: https://github.com/openai/codex/discussions/7782";
@@ -97,12 +98,17 @@ pub enum WireApi {
     /// The Responses API exposed by OpenAI at `/v1/responses`.
     #[default]
     Responses,
+    /// Available only through the built-in provider, never a custom endpoint.
+    #[schemars(skip)]
+    #[serde(rename = "gemini-web")]
+    GeminiWeb,
 }
 
 impl fmt::Display for WireApi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let value = match self {
             Self::Responses => "responses",
+            Self::GeminiWeb => GEMINI_WEB_PROVIDER_ID,
         };
         f.write_str(value)
     }
@@ -340,6 +346,13 @@ impl ModelProviderInfo {
 
     /// Builds an API provider with managed residency taking precedence over configured headers.
     pub fn to_api_provider(&self, auth_mode: Option<AuthMode>) -> CodexResult<ApiProvider> {
+        // Auxiliary requests (for example title suggestions) must not send
+        // this thread's input to the default Responses endpoint.
+        if self.wire_api == WireApi::GeminiWeb {
+            return Err(CodexErr::InvalidRequest(
+                "Gemini Web has no Responses API endpoint.".into(),
+            ));
+        }
         let default_base_url = if matches!(
             auth_mode,
             Some(
@@ -578,6 +591,16 @@ pub fn built_in_model_providers(
     [
         (OPENAI_PROVIDER_ID, openai_provider),
         (GCP_PROVIDER_ID, gcp_provider),
+        (
+            GEMINI_WEB_PROVIDER_ID,
+            P {
+                name: "Gemini Web".into(),
+                wire_api: WireApi::GeminiWeb,
+                request_max_retries: Some(0),
+                stream_max_retries: Some(0),
+                ..Default::default()
+            },
+        ),
         (
             OLLAMA_OSS_PROVIDER_ID,
             create_oss_provider(DEFAULT_OLLAMA_PORT, WireApi::Responses),

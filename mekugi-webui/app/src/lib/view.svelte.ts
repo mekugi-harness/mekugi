@@ -39,6 +39,7 @@ export function select(machine: string | undefined, session?: string): void {
 }
 
 export interface NewThreadPrefill {
+  provider?: Selection["provider"];
   message?: string;
   fromThread?: string;
   model?: string;
@@ -61,12 +62,20 @@ export function compose(
     prefill?.profile ||
     prefill?.cwd
   );
-  if (machine !== view.machine || !view.newThread || view.acpAgent || view.newAcp || hasPrefill) {
+  if (
+    machine !== view.machine ||
+    !view.newThread ||
+    view.acpAgent ||
+    view.newAcp ||
+    prefill?.provider !== view.provider ||
+    hasPrefill
+  ) {
     const workspace = machine === view.machine ? view.workspace : undefined;
     go(
       {
         machine,
         newThread: true,
+        provider: prefill?.provider,
         allMachines,
         ...(prefill?.message ? { message: prefill.message } : {}),
         ...(prefill?.fromThread ? { fromThread: prefill.fromThread } : {}),

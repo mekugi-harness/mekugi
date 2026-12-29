@@ -143,7 +143,7 @@ export interface AcpProjectionState {
 }
 
 const STANDALONE_FIGURE_LINK_RE =
-  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\((?:https:\/\/www\.google\.com\/search\?q=)?mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
+  /^[ \t]*(?:[-*+][ \t]+)?\[([^\]]*)\]\(mekugi:figure\/([A-Za-z0-9_-]{4,64})\)[ \t]*\r?$/;
 const STANDALONE_FIGURE_TAG_RE = /^[ \t]*<MekugiFigure\s+([^>]*?)\/>[ \t]*\r?$/;
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -1470,28 +1470,27 @@ function normalizeAcpQuestionOptions(
 }
 
 type AcpReply = { segments: AcpTextSegment[]; followUps?: Entry["followUps"] };
-const settledReplies = new WeakMap<AcpProjectedItem, AcpReply & { provider: string }>();
+const settledReplies = new WeakMap<AcpProjectedItem, AcpReply>();
 
 // Each delta replaces its assistant item. Reuse settled replies across transcript
 // projections, but always check eligibility and resolve figures against live state.
 function projectReply(
   item: Extract<AcpProjectedItem, { kind: "assistant" }>,
-  provider: "agy" | "gemini",
   streaming: boolean,
 ): AcpReply {
   const cached = settledReplies.get(item);
-  if (!streaming && cached?.provider === provider) return cached;
+  if (!streaming && cached) return cached;
 
   // A standalone figure can separate the trailer from all preceding prose.
   // Validate the whole message before splitting the display text into rows.
   const { text, followUps } = streaming
-    ? { text: streamingProse(item.text, provider === "gemini", item.scanFrom) }
-    : replyContent(item.text, provider);
+    ? { text: streamingProse(item.text, false, item.scanFrom) }
+    : replyContent(item.text, "agy");
   const segments = text === item.text ? item.segments : parseAcpFigureSegments(text ?? "");
   if (followUps && segments.at(-1)?.kind !== "markdown") {
     segments.push({ kind: "markdown", text: "" });
   }
-  const reply = { provider, segments, followUps };
+  const reply = { segments, followUps };
   if (!streaming) settledReplies.set(item, reply);
   return reply;
 }
@@ -1526,7 +1525,7 @@ export function projectAcpTranscript(
   activeTurnId?: string,
   threadId?: string,
   visibleTail?: number,
-  agentKind: "agy" | "gemini" | "acp" = "acp",
+  agentKind: "agy" | "acp" = "acp",
 ): AcpProjectedTranscript {
   const lookupFigure = (id: string): AcpFigureLookup | undefined =>
     figures instanceof Map ? figures.get(id) : (figures as Record<string, AcpFigureLookup>)[id];
@@ -1581,7 +1580,7 @@ export function projectAcpTranscript(
         } else if (it.kind === "assistant") {
           const next = projection.items[idx + 1];
           const streaming = !!it.streaming || (!next && !!activeTurnId);
-          const reply = projectReply(it, agentKind, streaming);
+          const reply = projectReply(it, streaming);
           projectedReplies.set(idx, reply);
           if (reply.followUps) {
             offerIdx = idx;
@@ -1963,7 +1962,7 @@ export function projectAcpTranscript(
       const { segments, followUps: actions }: AcpReply =
         projectedReplies.get(itemIdx) ??
         (agentKind !== "acp"
-          ? projectReply(item, agentKind, !!item.streaming || (!next && !!activeTurnId))
+          ? projectReply(item, !!item.streaming || (!next && !!activeTurnId))
           : item);
       const followUps = turnOfferIndices.has(itemIdx) ? actions : undefined;
       const parts: AcpTextSegment[] =

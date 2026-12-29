@@ -27,6 +27,7 @@ export type { ServerNotification } from "@codex-protocol/ServerNotification";
 export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2/CommandExecutionRequestApprovalResponse";
 export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
 export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
+export type { GeminiAccount } from "@codex-protocol/v2/GeminiAccount";
 export type { GetAccountRateLimitsResponse } from "@codex-protocol/v2/GetAccountRateLimitsResponse";
 export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
 export type { McpServerElicitationRequestResponse } from "@codex-protocol/v2/McpServerElicitationRequestResponse";
@@ -226,7 +227,20 @@ export type AttachmentImageResourceRequest = {
   };
 };
 
+export const GEMINI_WEB = "gemini-web";
+
+export type GeminiSyncRequest = {
+  cookies?: string;
+  discoverAllAccounts?: boolean;
+  selectedAuthUsers?: number[];
+  selectedEmails?: string[];
+  clear?: boolean;
+  accountId?: string;
+  body?: never;
+};
+
 export type ResourceRequest =
+  | GeminiSyncRequest
   | ContentResourceRequest
   | { thread: string; body: { path: string } | { paths: string[] } }
   | ImageResourceRequest
@@ -245,6 +259,8 @@ export type Status = {
 };
 
 export type Listed = {
+  modelProvider?: Thread["modelProvider"];
+  capabilities?: Thread["capabilities"];
   id: string;
   title?: string;
   description?: string;
@@ -256,6 +272,8 @@ export type Listed = {
 };
 
 export type Session = {
+  modelProvider?: Thread["modelProvider"];
+  capabilities?: Thread["capabilities"];
   thread: string;
   caller?: string;
   role?: string;
@@ -681,6 +699,7 @@ export type MessageDelivery = {
 };
 
 export type Start = {
+  gemini?: { accountId: string; workspaceContext: boolean };
   workspace?: string;
   profile?: string;
   model?: string;

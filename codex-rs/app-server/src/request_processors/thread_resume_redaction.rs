@@ -227,6 +227,7 @@ mod tests {
 
     fn test_thread(items: Vec<ThreadItemPayload>) -> Thread {
         Thread {
+            capabilities: None,
             originator: None,
             environments: None,
             id: "thread-1".to_string(),

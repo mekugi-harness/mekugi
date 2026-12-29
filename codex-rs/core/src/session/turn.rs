@@ -547,9 +547,9 @@ pub(crate) async fn run_turn(
 
             super::token_budget::maybe_record_context_usage(&sess, step_context.as_ref()).await;
 
-            // The next request includes already-recorded history even when queued inputs
-            // are deferred or a stop landed after draining the queue. Consume that wake
-            // before taking the snapshot.
+            // The next request (including a resumed Gemini Devbox tool reply) carries
+            // already-recorded history even when queued user steers are deferred.
+            // Consume that recorded-input wake before taking the snapshot.
             sess.input_queue
                 .clear_recorded_input_before_sampling(&sess.active_turn, &turn_context.sub_id)
                 .await;
@@ -603,10 +603,13 @@ pub(crate) async fn run_turn(
                         )
                         .await;
                 }
-                can_drain_pending_input = true;
+                // A suspended exchange only accepts its own tool result.
+                // Keep steers queued and defer rollover until it can take new input.
+                let resuming_tool = client_session.is_resuming_tool();
+                can_drain_pending_input = !resuming_tool;
                 // Process async hooks only after sampling and its tools have finished.
                 drain_async_hook_results(&sess, &turn_context, /*before_user_prompt*/ false).await;
-                if next.should_retry(model_needs_follow_up) {
+                if resuming_tool || next.should_retry(model_needs_follow_up) {
                     continue;
                 }
                 if next.is_finished() {
@@ -1746,12 +1749,23 @@ async fn run_sampling_request(
             sampled_through_sequence: Some(history.input_sequence()),
             ..step_context.as_ref().clone()
         });
-        let projected = history
+        let mut projected = history
             .for_prompt_annotated(
                 &step_context.settings.model_info.input_modalities,
                 sess.services.image_store.as_ref(),
             )
             .await;
+        if turn_context.config.model_provider_id
+            == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+        {
+            if client_session.gemini.is_none() {
+                client_session.gemini =
+                    Some(crate::gemini::Transport::new(&sess, &turn_context).await?);
+            }
+            if let Some(transport) = &mut client_session.gemini {
+                transport.prepare_input(&mut projected.items).await?;
+            }
+        }
         let savings = projected.savings;
         let mut prompt_input = projected.into_request_items();
         sess.services
@@ -2211,6 +2225,7 @@ async fn flush_assistant_text_segments_all(
 #[instrument(level = "trace", skip_all)]
 async fn drain_in_flight(
     in_flight: &mut (impl Stream<Item = CodexResult<ResponseItemEnvelope>> + Unpin),
+    transport: Option<&crate::gemini::Transport>,
     sess: Arc<Session>,
     step_context: &StepContext,
 ) {
@@ -2219,6 +2234,9 @@ async fn drain_in_flight(
         match res {
             Ok(mut envelope) => {
                 sess.apply_cd(step_context, &mut envelope.item).await;
+                if let Some(transport) = transport {
+                    transport.capture_result(&envelope.item);
+                }
                 mark_thread_memory_mode_polluted_if_external_context(
                     sess.as_ref(),
                     turn_context.as_ref(),
@@ -3230,7 +3248,13 @@ async fn try_run_sampling_request(
             turn.id = %turn_context.sub_id,
         );
         let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
-        drain_in_flight(&mut outputs, Arc::clone(&sess), &step_context).await;
+        drain_in_flight(
+            &mut outputs,
+            client_session.gemini.as_ref(),
+            Arc::clone(&sess),
+            &step_context,
+        )
+        .await;
     }
 
     if should_emit_token_count {

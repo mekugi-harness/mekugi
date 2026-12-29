@@ -15,6 +15,13 @@
   path prefixes, queries and configured HTTP/SSE or WebSocket transport.
   Custom routes do not redirect credentials, receive OpenAI-only headers,
   or fall back to OpenAI on failure.
+- **Gemini Web**: `gemini-web` uses the native thread and turn pipeline
+  with the account's Task transport instead of a Responses endpoint.
+  Model IDs and quota come from the account. A remote cursor belongs to
+  one local thread and one account. Resume restores that binding; reset
+  drops the cursor, not the thread or its retained history. Native
+  `Thread.capabilities` restricts fork, side threads and rewind. See
+  [ADR 0005](../adr/0005-native-gemini-web-backend.md).
 - **Authentication**: Codex acquires and refreshes credentials. Environment
   keys and auth commands use the admitted caller environment. A named custom
   route cannot use AWS signing, gateway OAuth, an incompatible managed

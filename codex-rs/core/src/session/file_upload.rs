@@ -29,15 +29,15 @@ pub(super) async fn prepare<'a>(
         };
         let session_id = session.session_id();
         let home = turn.config.codex_home.to_path_buf();
-        let name = name.clone();
-        let url = Arc::clone(url);
+        let file_name = name.clone();
+        let file_url = Arc::clone(url);
         let audio = model.input_modalities.contains(&InputModality::Audio);
         let result = tokio::task::spawn_blocking(move || {
             crate::exec_env::prepare_session_tmp(session_id, &home)?;
             stage(
                 &crate::exec_env::session_tmp_path(session_id),
-                &name,
-                &url,
+                &file_name,
+                &file_url,
                 audio,
             )
         })
@@ -48,6 +48,16 @@ pub(super) async fn prepare<'a>(
                 audio: Arc::new(audio),
             },
             Staged::File { path, video } => {
+                if turn.config.model_provider_id
+                    == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+                {
+                    turn.extension_data
+                        .get_or_init(crate::gemini::Uploads::default)
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((name.clone(), Arc::clone(url)));
+                }
                 let note = format!("\n[Attached file: {}]", path.display());
                 let client = &session.services.model_client;
                 if let Some((extension, bytes)) = video

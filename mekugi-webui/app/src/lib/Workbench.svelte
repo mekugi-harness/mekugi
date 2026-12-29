@@ -6,7 +6,14 @@
   import { acp, listedActions, type AcpListedRow } from "./acp.svelte";
   import { basename, date, statusText } from "./format";
   import { hub, type Machine } from "./hub.svelte";
-  import { activity, activityCounts, matchesWorkspace, threadName } from "./listings";
+  import {
+    activity,
+    activityCounts,
+    matchesWorkspace,
+    nativeBackend,
+    providerKey,
+    threadName,
+  } from "./listings";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import type { Listed } from "./protocol";
@@ -68,8 +75,8 @@
   const providers = $derived.by(() => {
     const countsByKey = new Map<string, { id: string; label: string; count: number }>();
     for (const row of providerScoped) {
-      const id = row.acp ? `acp:${row.acp.agentId}` : "mekugi";
-      const providerLabel = row.acp ? row.acp.agentLabel : "Mekugi";
+      const id = providerKey(row);
+      const providerLabel = row.acp?.agentLabel ?? nativeBackend(row.thread).label;
       const existing = countsByKey.get(id);
       if (existing) existing.count += 1;
       else countsByKey.set(id, { id, label: providerLabel, count: 1 });
@@ -84,9 +91,7 @@
   const scoped = $derived(
     provider === "all"
       ? providerScoped
-      : providerScoped.filter((row) =>
-          provider === "mekugi" ? !row.acp : `acp:${row.acp?.agentId}` === provider,
-        ),
+      : providerScoped.filter((row) => providerKey(row) === provider),
   );
   const counts = $derived(activityCounts(scoped.map((row) => row.thread)));
   const filters = $derived([
@@ -103,7 +108,7 @@
           [
             threadName(s),
             machine ? undefined : owner.label,
-            acpRow?.agentLabel,
+            acpRow?.agentLabel ?? nativeBackend(s).label,
             acpRow?.agentKind,
             s.description,
             s.workspace,
@@ -398,8 +403,8 @@
                     </span>
                   {:else if state === "working"}
                     <span class="text-accent-ink"><Icon name="activity" size={15} /></span>
-                  {:else if acpRow}
-                    <AgyMark size={15} kind={acpRow.agentKind} class="text-muted" />
+                  {:else if acpRow || nativeBackend(thread).kind === "gemini"}
+                    <AgyMark size={15} kind={acpRow?.agentKind ?? "gemini"} class="text-muted" />
                   {:else}
                     <Mark size={15} />
                   {/if}
@@ -461,6 +466,7 @@
                 placement="workbench"
                 machine={owner}
                 id={thread.id}
+                native={thread}
                 title={name}
                 agent={acpRow ? listedActions(acpRow) : undefined}
                 remotePinned={acpRow?.pinned}

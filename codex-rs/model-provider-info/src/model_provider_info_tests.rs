@@ -22,6 +22,15 @@ fn runtime_internal_metadata_opt_in_is_not_serialized_or_configurable() {
 }
 
 #[test]
+fn gemini_web_cannot_fall_back_to_an_openai_endpoint() {
+    let providers = built_in_model_providers(/*openai_base_url*/ None);
+    let gemini = &providers[GEMINI_WEB_PROVIDER_ID];
+    for mode in [None, Some(AuthMode::Chatgpt), Some(AuthMode::ApiKey)] {
+        assert!(gemini.to_api_provider(mode).is_err());
+    }
+}
+
+#[test]
 fn test_api_provider_applies_current_managed_residency() {
     let info = ModelProviderInfo {
         http_headers: Some(maplit::hashmap! {

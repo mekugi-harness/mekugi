@@ -1,9 +1,7 @@
 package acpbridge
 
 import (
-	"bufio"
 	json "encoding/json/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,86 +151,6 @@ func TestCodeModeMCPProcessListAndStop(t *testing.T) {
 	}
 	if after := b.fetchCodeModeMCPProcesses(t.Context(), "sess-a", "/repo"); len(after) != 0 {
 		t.Fatalf("expected 0 processes after stop, got %+v", after)
-	}
-}
-
-func TestGeminiDevboxCellOwnership(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", home)
-	dir := filepath.Join(home, "mekugi")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	data := []byte(`{"cells":[
-		{"cellId":"live","command":"go test","startedMs":20000,"stoppable":true},
-		{"cellId":"old","command":"other","startedMs":21000,"stoppable":true},
-		{"cellId":"unknown","command":"another","startedMs":20000,"stoppable":true}
-	]}`)
-	if err := os.WriteFile(filepath.Join(dir, "devbox-active-cells.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := helperAgentConfig(t, "gemini", "gemini")
-	b, err := New(Config{Agents: []AgentConfig{cfg}, FigureDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	client := connectBridgeWS(t, b)
-	b.mu.Lock()
-	for _, id := range []string{"owner", "other"} {
-		sess := b.getOrCreateSessionLocked(sessionKey{agentID: cfg.ID, sessionID: id})
-		sess.loaded = true
-		sess.activeTurn = true
-		sess.turnStartedAt = time.UnixMilli(10000)
-		if id == "owner" {
-			sess.applyUpdateLocked([]byte(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","devboxCell":{"cellId":"live","startedMs":20000}}`), cfg, false)
-			sess.applyUpdateLocked([]byte(`{"sessionUpdate":"tool_call_update","toolCallId":"t2","devboxCell":{"cellId":"old","startedMs":100}}`), cfg, false)
-		}
-	}
-	b.mu.Unlock()
-	for _, id := range []string{"other", "owner", "other"} {
-		resp := client.call("bridge/session/snapshot", map[string]any{"agentId": cfg.ID, "sessionId": id})
-		var out sessionSnapshotResult
-		if resp.Error != nil || json.Unmarshal(resp.Result, &out) != nil || !out.ActiveTurn {
-			t.Fatalf("snapshot %s: %+v", id, resp)
-		}
-		if id == "owner" {
-			if len(out.Processes) != 1 || out.Processes[0].ProcessID != "live" || !out.Processes[0].Stoppable {
-				t.Fatalf("owner processes: %+v", out.Processes)
-			}
-		} else if len(out.Processes) != 0 {
-			t.Fatalf("other chat saw %+v", out.Processes)
-		}
-	}
-
-	listener, err := net.Listen("unix", filepath.Join(dir, "devbox-control.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	request := make(chan string, 1)
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		line, _ := bufio.NewReader(conn).ReadString('\n')
-		request <- line
-		_, _ = conn.Write([]byte("OK\n"))
-	}()
-	stop := func(id, cell string) rpcMessage {
-		return client.call("bridge/process/stop", map[string]any{
-			"agentId": cfg.ID, "sessionId": id, "mcpSessionId": "devbox", "processId": cell,
-		})
-	}
-	for _, pair := range [][2]string{{"other", "live"}, {"owner", "old"}, {"owner", "unknown"}} {
-		if resp := stop(pair[0], pair[1]); resp.Error == nil || resp.Error.Code != -32602 {
-			t.Fatalf("unexpected stop response %v: %+v", pair, resp)
-		}
-	}
-	if resp := stop("owner", "live"); resp.Error != nil || <-request != "live\n" {
-		t.Fatalf("owner stop: %+v", resp)
 	}
 }
 

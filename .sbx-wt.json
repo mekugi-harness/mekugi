@@ -14,7 +14,8 @@
         "bin/webui.tar.gz",
         "bin/native/mekugi-app-server",
         "bin/native/codex-code-mode-host",
-        "bin/native/mekugi-models.json"
+        "bin/native/mekugi-models.json",
+        "bin/native/gemini-web.ts"
       ],
       "local": "_install-sandbox"
     }

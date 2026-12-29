@@ -666,6 +666,9 @@ async fn run_compact_task_inner(
         compaction.context_tokens = usage.last_token_usage.total_tokens.try_into().ok();
         compaction.context_window = usage.model_context_window.and_then(|n| n.try_into().ok());
     }
+    if turn_context.config.model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID {
+        crate::gemini::rollover(sess).await?;
+    }
     sess.start_new_context_window(step_context, world_state, reload, &trace)
         .await;
     sess.emit_turn_item_completed(turn_context, TurnItem::ContextCompaction(compaction))

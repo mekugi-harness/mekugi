@@ -26,7 +26,7 @@ func (c *directNativeConnection) resetPredictionLocked(turn string) {
 
 func (c *directNativeConnection) predictionAllowedLocked(thread, turn string) bool {
 	return !c.closed && !c.predictionsDisabled && !c.archived && !c.busy &&
-		c.opts.profile == "" &&
+		c.opts.profile == "" && c.modelProvider != geminiWebProvider &&
 		thread != "" && thread == c.mainThread &&
 		(c.family == nil || c.family.Root == thread) &&
 		cmp.Or(c.inputThread, c.mainThread) == thread && cmp.Or(c.displayedThread, c.mainThread) == thread &&

@@ -1846,6 +1846,28 @@
         ]
       },
       {
+        "id": "native-parity-gemini-model",
+        "theme": "dark",
+        "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-gemini-model.txt",
+        "snapshotHash": "dd2f64961f32d81c6f6e41930b7270a301c08417db63802992e60d23a306f870",
+        "fixture": "TestUISnapshotNativeGeminiModel",
+        "columns": 74,
+        "rows": [
+          "\u001b[1G\u001b[0m\u001b[2m·\u001b[22m \u001b[4mmain\u001b[24m\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m── \u001b[0m\u001b[1mChoose model\u001b[0m\u001b[0m \u001b[36m─────────────────────────────────────────────────\u001b[0m [×]\u001b[0m \u001b[36m──\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[36m❯\u001b[0m \u001b[36mRemote 72\u001b[0m  \u001b[2mFrom the selected account\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m    Remote 73  \u001b[2mNewly available\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[2m↑/↓ choose · enter apply · esc cancel\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[38;5;73mRemote 72\u001b[0m\u001b[2m | \u001b[22m\u001b[38;5;75m5h 88% left\u001b[0m\u001b[2m · \u001b[22m\u001b[38;5;75mWeekly 79% left\u001b[0m\u001b[0m",
+          "\u001b[1G\u001b[0m  \u001b[1m\u001b[38;2;86;212;221mMain\u001b[0m\u001b[2m • \u001b[22mCatalog\u001b[2m • \u001b[22m\u001b[38;5;114m/tmp/ws\u001b[0m\u001b[2m • \u001b[22mctrl+e\u001b[2m view\u001b[22m\u001b[0m"
+        ]
+      },
+      {
         "id": "native-parity-git-capture-folding",
         "theme": "dark",
         "source": "mekugi-tui/apps/mekugi/internal/launch/testdata/snapshots/native-parity-git-capture-folding.txt",

@@ -50,8 +50,6 @@ func runFakeACPServer() {
 		permResponseCh = make(map[string]chan jsontext.Value)
 		sessionSeq     int
 		authedMethod   string
-		speechStopped  = make(chan struct{})
-		speechDraft    bool
 	)
 
 	reader := bufio.NewReaderSize(os.Stdin, 4<<20)
@@ -78,47 +76,6 @@ func runFakeACPServer() {
 				}
 
 				switch msg.Method {
-				case "session/video":
-					var params struct {
-						SessionID string `json:"sessionId"`
-						Path      string `json:"path"`
-					}
-					var clip []byte
-					if json.Unmarshal(msg.Params, &params) == nil && params.SessionID == "owned" && params.Path == "gemini-video/123.mp4" {
-						clip = []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08mdat")
-					}
-					result, _ := json.Marshal(map[string][]byte{"data": clip})
-					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: result})
-				case "dictation/open":
-					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{"ready":true}`)})
-				case "dictation/send":
-					var batch struct {
-						Audio [][]byte `json:"audio"`
-						Stop  bool     `json:"stop"`
-					}
-					if json.Unmarshal(msg.Params, &batch) != nil {
-						return
-					}
-					for _, frame := range batch.Audio {
-						if len(frame) != 2 || frame[0] != 0 || frame[1] != 1 {
-							return
-						}
-					}
-					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{}`)})
-					if batch.Stop {
-						close(speechStopped)
-					}
-				case "dictation/read":
-					if !speechDraft {
-						speechDraft = true
-						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{"text":"hi"}`)})
-					} else {
-						go func(id jsontext.Value) {
-							<-speechStopped
-							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: id, Result: jsontext.Value(`{"text":"Hi.","done":true}`)})
-						}(msg.ID)
-					}
-				case "dictation/close":
 				case "initialize":
 					var p acpInitializeParams
 					_ = json.Unmarshal(msg.Params, &p)
@@ -156,12 +113,6 @@ func runFakeACPServer() {
 						MethodID string `json:"methodId"`
 					}
 					_ = json.Unmarshal(msg.Params, &p)
-					if p.MethodID == "gemini-cookies" {
-						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{
-							"authenticated":true,"accounts":[{"id":"demo","connected":true,"usage":{"weekly":{"remainingPercent":75}}}]
-						}`)})
-						continue
-					}
 					if p.MethodID != "oauth-personal" {
 						writeJSON(&rpcMessage{
 							JSONRPC: "2.0",
@@ -174,13 +125,6 @@ func runFakeACPServer() {
 					authedMethod = p.MethodID
 					mu.Unlock()
 					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: jsontext.Value(`{}`)})
-
-				case "session/resolve":
-					res := msg.Params
-					if extractSessionID(res, "") == "c_known" {
-						res = jsontext.Value(`{"sessionId":"gemini-draft:known"}`)
-					}
-					writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 
 				case "session/list":
 					mu.Lock()
@@ -295,7 +239,7 @@ func runFakeACPServer() {
 						writeJSON(&rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: res})
 						continue
 					}
-					if p.SessionID == "gemini-draft:hold-load" {
+					if p.SessionID == "hold-load" {
 						req := msg
 						ch := make(chan string, 1)
 						mu.Lock()
@@ -313,12 +257,6 @@ func runFakeACPServer() {
 							writeJSON(&rpcMessage{JSONRPC: "2.0", ID: req.ID, Result: res})
 						}()
 						continue
-					}
-					if p.SessionID == "gemini-reply" {
-						writeJSON(&rpcMessage{
-							JSONRPC: "2.0", Method: "session/update",
-							Params: jsontext.Value(`{"sessionId":"gemini-reply","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Finished."}}}`),
-						})
 					}
 					if p.SessionID == "burst-1200" {
 						for i := range 1200 {
@@ -498,56 +436,6 @@ func runFakeACPServer() {
 			}
 			return
 		}
-	}
-}
-
-func TestGeminiRawLinkResolvesBeforeSnapshotAndAttach(t *testing.T) {
-	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	client := connectBridgeWS(t, b)
-	for _, sid := range []string{"c_known", "gemini-draft:known", "c_external"} {
-		params := map[string]string{"agentId": "gemini", "sessionId": sid}
-		resp := client.call("bridge/session/snapshot", params)
-		want := "gemini-draft:known"
-		if sid == "c_external" {
-			want = sid
-		}
-		if extractSessionID(resp.Result, "") != want {
-			t.Fatalf("snapshot %q: %s, %+v", sid, resp.Result, resp.Error)
-		}
-		if resp = client.call("bridge/session/attach", params); resp.Error != nil {
-			t.Fatal(resp.Error)
-		}
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.sessions) != 2 || b.sessions[sessionKey{"gemini", "c_known"}] != nil {
-		t.Fatal("raw link registered an independent session")
-	}
-}
-
-func TestGeminiFollowUpSourceSurvivesIdenticalIdleReload(t *testing.T) {
-	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	params := map[string]string{"agentId": "gemini", "sessionId": "gemini-reply"}
-	snapshot := func() string {
-		t.Helper()
-		resp := connectBridgeWS(t, b).call("bridge/session/snapshot", params)
-		var snap sessionSnapshotResult
-		if json.Unmarshal(resp.Result, &snap) != nil || snap.FollowUpSource == "" {
-			t.Fatalf("missing replayed reply source: %s, %+v", resp.Result, resp.Error)
-		}
-		return snap.FollowUpSource
-	}
-	first := snapshot()
-	if snapshot() != first {
-		t.Fatal("a second idle attachment invalidated the same reply")
 	}
 }
 
@@ -842,39 +730,6 @@ func TestInitializeAuthAndAgentsList(t *testing.T) {
 		}
 	} else if def.SystemPromptAppend != "" {
 		t.Fatalf("expected empty SystemPromptAppend when embedded --agent mekugi is active, got %q", def.SystemPromptAppend)
-	}
-}
-
-func TestGeminiAuthBroadcastsStatusAndUsage(t *testing.T) {
-	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-
-	client := connectBridgeWS(t, b)
-	observer := connectBridgeWS(t, b)
-	observer.call("bridge/agents/list", map[string]any{})
-	for _, method := range []string{"gemini-cookies", "expired"} {
-		wantReady := method == "gemini-cookies"
-		reply := client.call("authenticate", map[string]any{"agentId": "gemini", "methodId": method})
-		if (reply.Error == nil) != wantReady {
-			t.Fatalf("%s: unexpected reply: %+v", method, reply)
-		}
-		var status struct {
-			Agent AgentInfo `json:"agent"`
-		}
-		msg := observer.nextMsg()
-		if msg.Method != "bridge/agent/status" || json.Unmarshal(msg.Params, &status) != nil ||
-			status.Agent.ID != "gemini" || status.Agent.Ready != wantReady || (status.Agent.Error == "") != wantReady {
-			t.Fatalf("%s: unexpected agent status: %+v", method, msg)
-		}
-		var usage AgentQuotaSnapshot
-		msg = observer.nextMsg()
-		if msg.Method != "bridge/agent/usage" || json.Unmarshal(msg.Params, &usage) != nil ||
-			usage.AgentID != "gemini" || usage.Groups == nil || (len(usage.Groups) > 0) != wantReady {
-			t.Fatalf("%s: unexpected usage: %+v", method, msg)
-		}
 	}
 }
 
@@ -1866,28 +1721,27 @@ func TestCancelBroadcastsTurnEndedAndGuardsNextTurn(t *testing.T) {
 }
 
 func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T) {
-	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "gemini", "gemini")}})
+	b, err := New(Config{Agents: []AgentConfig{helperAgentConfig(t, "acp", "acp")}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	defer func() { _ = b.Close() }()
 
-	const sid = "gemini-draft:hold-load"
+	const sid = "hold-load"
 	client := connectBridgeWS(t, b)
 	promptClient := connectBridgeWS(t, b)
 	releaseClient := connectBridgeWS(t, b)
 
-	// Start a snapshot load that stays in flight (simulating AlwaysReloadWhenIdle
-	// racing ahead of handleSessionPrompt on a brand-new gemini-draft session).
+	// Start a snapshot load that stays in flight until after the first prompt.
 	snapDone := make(chan rpcMessage, 1)
 	go func() {
 		snapDone <- client.call("bridge/session/snapshot", map[string]any{
-			"agentId":   "gemini",
+			"agentId":   "acp",
 			"sessionId": sid,
 		})
 	}()
 
-	key := sessionKey{agentID: "gemini", sessionID: sid}
+	key := sessionKey{agentID: "acp", sessionID: sid}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		b.mu.Lock()
@@ -1904,7 +1758,7 @@ func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T)
 
 	// Send the first prompt while session/load is still in flight.
 	promptClient.send("session/prompt", map[string]any{
-		"agentId":   "gemini",
+		"agentId":   "acp",
 		"sessionId": sid,
 		"prompt":    []map[string]any{{"type": "text", "text": "hold"}},
 	})
@@ -1925,7 +1779,7 @@ func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T)
 
 	// Release the held session/load (empty replay for an unpersisted draft).
 	_ = releaseClient.call("session/set_mode", map[string]any{
-		"agentId":   "gemini",
+		"agentId":   "acp",
 		"sessionId": sid,
 		"modeId":    "release-load",
 	})
@@ -1951,7 +1805,7 @@ func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T)
 	// A mid-turn snapshot must contain the first user message followed by the
 	// streamed assistant update (never wiped by the empty draft load).
 	midSnapResp := client.call("bridge/session/snapshot", map[string]any{
-		"agentId":   "gemini",
+		"agentId":   "acp",
 		"sessionId": sid,
 	})
 	if midSnapResp.Error != nil {
@@ -1970,7 +1824,7 @@ func TestPromptWaitsForInFlightSessionLoadAndPreservesFirstMessage(t *testing.T)
 
 	// Release the held prompt so the test exits cleanly.
 	_ = releaseClient.call("session/set_mode", map[string]any{
-		"agentId":   "gemini",
+		"agentId":   "acp",
 		"sessionId": sid,
 		"modeId":    "release",
 	})

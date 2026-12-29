@@ -17,6 +17,10 @@ profile?: string | null,
  */
 modelProvider?: string | null,
 /**
+ * Account to inspect for a new Gemini Web thread. Bound threads use their owner.
+ */
+geminiAccountId?: string | null,
+/**
  * Opaque pagination cursor returned by a previous call.
  */
 cursor?: string | null,

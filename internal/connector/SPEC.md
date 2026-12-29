@@ -20,10 +20,16 @@
   (omit for default) to the private socket, without the token. A native
   target inside `prewarm` waits for `{"start":true}` on the same socket
   before starting transcription. Plain targets start immediately. An AGY
-  agent ID selects the local CLI language server. Gemini requires its
-  agent ID and exactly one of `accountId` (draft) or `sessionId` (loaded
-  chat). The signed-in adapter owns the Google speech stream. Never fall
-  back to another provider. Closing the socket cancels the recording.
+  agent ID selects the local CLI language server. With `--gemini-web`,
+  `geminiAccountId` selects the signed-in Google speech adapter for
+  both drafts and bound chats. Closing the socket cancels the recording.
+  Do not fall back to another provider.
+- `--gemini-web` also enables authenticated
+  `POST /api/resources/gemini/accounts`. An empty object lists saved
+  accounts. Only the connector's adapter syncs or clears cookies. Responses
+  list saved accounts and newly synced IDs, never cookies. An explicit
+  selection refreshes together or not at all. Model selection, live
+  quota and chat operations use the ordinary native control socket.
 - Generates and locks one persistent random token in a private file (never printed or put in URLs,
   cookies, or diagnostics). WebSocket connections authenticate in the bounded first `initialize`
   message; HTTP resource endpoints use `Authorization: Bearer`. Configured `--origin` values are

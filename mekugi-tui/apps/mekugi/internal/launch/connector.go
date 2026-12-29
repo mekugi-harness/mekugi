@@ -28,6 +28,7 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	listen := flags.String("listen", "127.0.0.1:7778", "HTTP listen address; terminate HTTPS at a reverse proxy")
 	socket := flags.String("socket", "", "private app-server control socket")
 	tokenFile := flags.String("token-file", "", "private persistent bearer token file")
+	gemini := flags.Bool("gemini-web", false, "enable native Gemini Web account sync and dictation")
 	acpConfigPath := flags.String("acp-config", "", "JSON configuration file for ACP bridge agents")
 	acpAgy := flags.Bool("acp-agy", true, "enable default Antigravity (agy acp --process-per-session) agent when agy is on PATH (pass --acp-agy=false to disable)")
 	acpMCPURL := flags.String("acp-mcp-url", "", "optional override HTTP URL for an external mekugi-mcp server (defaults to built-in mekugi-app-server Code Mode MCP)")
@@ -60,6 +61,23 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 		*tokenFile = filepath.Join(filepath.Dir(*socket), "connector", "token")
 	}
 
+	var runner string
+	if *gemini {
+		runner = os.Getenv("MEKUGI_GEMINI_WEB_RUNNER")
+		if runner == "" {
+			bin, err := invocationExecutable("mekugi-app-server", os.Environ(), "")
+			if err != nil {
+				fmt.Fprintln(stderr, "mekugi connector: cannot locate mekugi-app-server")
+				return 1
+			}
+			runner = filepath.Join(filepath.Dir(bin), "gemini-web.ts")
+		}
+		if info, err := os.Stat(runner); !filepath.IsAbs(runner) || err != nil || !info.Mode().IsRegular() {
+			fmt.Fprintln(stderr, "mekugi connector: missing Gemini Web adapter or invalid absolute path")
+			return 1
+		}
+	}
+
 	acpAgyExplicit := false
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "acp-agy" {
@@ -79,6 +97,7 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 		Origins:      origins,
 		EnsureServer: func(ctx context.Context) error { return ensureNativeServerForReconnect(ctx, *socket) },
 		ACPBridge:    acpBridge,
+		GeminiRunner: runner,
 	})
 	if err != nil {
 		if acpBridge != nil {

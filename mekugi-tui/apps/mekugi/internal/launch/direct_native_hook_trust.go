@@ -22,7 +22,11 @@ type directHookReview struct {
 
 // Source: apps/mekugi/internal/sessioncontrol/hook_trust.go:21:80@[82c2aceebff2237a4b98fc316109999ceb5fb73a]
 // HookTrustApprovals, adapted to the loaded-thread inventory.
-func (c *directNativeConnection) loadHookReviews(ctx context.Context, thread string) ([]directHookReview, error) {
+func (c *directNativeConnection) loadHookReviews(ctx context.Context, response *directThreadStartResponse) ([]directHookReview, error) {
+	if response.ModelProvider == geminiWebProvider {
+		return nil, nil
+	}
+	thread := response.Thread.ID
 	var result struct {
 		Bypass bool `json:"bypassHookTrust"`
 		Data   []struct {

@@ -1,6 +1,11 @@
 # Mekugi Gemini Sync (Chrome Extension)
 
-Companion Manifest V3 extension that reads your signed-in Google session cookies (including `HttpOnly` cookies) and loads all eligible Gemini accounts (`/u/0`, `/u/1`, ...) into Mekugi WebUI in one click. Accounts with Mekugi Devbox MCP enabled are connected automatically, usage limits appear in the Mekugi sidebar, and new threads default to the account with the most combined 5-hour and weekly usage remaining.
+This Chrome extension reads Google session cookies (including `HttpOnly`)
+to sync eligible accounts to the
+[Mekugi connector](../../docs/guide/remote.md#gemini-web). Only sync
+to a machine you trust. The sidebar shows each connected account's
+remaining quota. New threads prefer available accounts with the most
+five-hour quota left, then weekly quota.
 
 **Prerequisite:** Before syncing, connect
 [Mekugi Devbox](https://github.com/mekugi-harness/mekugi-mcp#4-connect-in-gemini-web)

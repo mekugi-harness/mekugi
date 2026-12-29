@@ -71,9 +71,7 @@ impl SearchRequestProcessor {
             existing.store(true, Ordering::Relaxed);
         }
 
-        let results = if query.is_empty()
-            && !matches!(mode, FuzzyFileSearchMode::WorkspaceIncludingIgnored)
-        {
+        let results = if query.is_empty() && matches!(mode, FuzzyFileSearchMode::ExplicitRoots) {
             Vec::new()
         } else {
             run_fuzzy_file_search(query, roots, cancel_flag.clone(), mode, disconnect).await

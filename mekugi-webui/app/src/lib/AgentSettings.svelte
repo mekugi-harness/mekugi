@@ -1,117 +1,62 @@
 <script lang="ts">
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import Clock from "@lucide/svelte/icons/clock";
   import Plus from "@lucide/svelte/icons/plus";
   import AgyMark from "./AgyMark.svelte";
   import Alert from "./ui/Alert.svelte";
   import Button from "./ui/Button.svelte";
-  import { hub } from "./hub.svelte";
-  import { acp, selectBestGeminiAccount, type AcpGeminiAccountInfo } from "./acp.svelte";
-  import type { AcpAgentInfo } from "./acp-transport";
+  import { hub, type Machine } from "./hub.svelte";
+  import type { GeminiAccount } from "./protocol";
+  import { geminiQuota } from "./usage";
   import { input } from "./ui/styles";
 
-  interface AgentRow {
-    key: string;
-    machineId: string;
-    machineLabel: string;
-    agent: AcpAgentInfo;
-  }
-
-  const rows = $derived.by(() => {
-    const out: AgentRow[] = [];
-    for (const machine of hub.machines) {
-      const state = acp.forMachine(machine.id);
-      if (!state || state.connection !== "open") continue;
-      for (const agent of state.agents) {
-        if (agent.kind === "gemini") {
-          out.push({
-            key: `${machine.id}:${agent.id}`,
-            machineId: machine.id,
-            machineLabel: machine.label,
-            agent,
-          });
-        }
-      }
-    }
-    return out;
-  });
+  const rows = $derived(hub.machines.filter((m) => m.connection === "open" && m.gemini));
 
   let drafts = $state<Record<string, string>>({});
   let expanded = $state<Record<string, boolean>>({});
   let busy = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string | undefined>>({});
   let notices = $state<Record<string, string | undefined>>({});
-  const probed = new Set<string>();
-
-  $effect(() => {
-    for (const row of rows) {
-      if (row.agent.ready && !probed.has(row.key)) {
-        probed.add(row.key);
-        void acp.forMachine(row.machineId)?.refreshAgentAuthStatus(row.agent.id);
-      }
-    }
-  });
-
-  async function importCookies(event: SubmitEvent, row: AgentRow) {
+  async function importCookies(event: SubmitEvent, row: Machine) {
     event.preventDefault();
-    const state = acp.forMachine(row.machineId);
-    const raw = (drafts[row.key] ?? "").trim();
-    if (!state || !raw) {
-      errors[row.key] = "Paste Google session cookies first.";
+    const raw = (drafts[row.id] ?? "").trim();
+    if (!raw) {
+      errors[row.id] = "Paste Google session cookies first.";
       return;
     }
-    busy[row.key] = true;
-    errors[row.key] = undefined;
-    notices[row.key] = undefined;
+    busy[row.id] = true;
+    errors[row.id] = undefined;
+    notices[row.id] = undefined;
     try {
-      const res = await state.authenticateAgent(row.agent.id, {
+      await row.syncGemini({
         cookies: raw,
         discoverAllAccounts: true,
       });
-      drafts[row.key] = "";
-      expanded[row.key] = false;
-      const connectedEmails = Array.isArray(res.connectedEmails)
-        ? res.connectedEmails.filter((e): e is string => typeof e === "string" && e.length > 0)
-        : [];
-      const email = typeof res.email === "string" && res.email ? res.email : undefined;
-      const mcp =
-        res.devboxMcp && typeof res.devboxMcp === "object"
-          ? (res.devboxMcp as { name?: string })
-          : undefined;
-      if (connectedEmails.length > 1) {
-        notices[row.key] =
-          `Connected ${connectedEmails.length} accounts (${connectedEmails.join(", ")}).`;
-      } else if (email) {
-        notices[row.key] = `Connected as ${email}${mcp?.name ? ` with ${mcp.name}` : ""}.`;
-      } else {
-        notices[row.key] = "Gemini cookies imported and verified.";
-      }
+      drafts[row.id] = "";
+      expanded[row.id] = false;
+      notices[row.id] = "Gemini cookies imported and verified.";
     } catch (err) {
-      errors[row.key] = err instanceof Error ? err.message : "Could not import cookies.";
+      errors[row.id] = err instanceof Error ? err.message : "Could not import cookies.";
     } finally {
-      busy[row.key] = false;
+      busy[row.id] = false;
     }
   }
 
-  async function clearCookies(row: AgentRow, account?: AcpGeminiAccountInfo) {
-    const state = acp.forMachine(row.machineId);
-    if (!state) return;
-    busy[row.key] = true;
-    errors[row.key] = undefined;
-    notices[row.key] = undefined;
+  async function clearCookies(row: Machine, account?: Pick<GeminiAccount, "id" | "email">) {
+    busy[row.id] = true;
+    errors[row.id] = undefined;
+    notices[row.id] = undefined;
     try {
-      await state.clearAgentAuth(row.agent.id, account?.id);
+      await row.syncGemini({ clear: true, accountId: account?.id });
       if (!account) {
-        probed.delete(row.key);
-        notices[row.key] = "All saved Gemini accounts signed out.";
+        notices[row.id] = "All saved Gemini accounts signed out.";
       } else {
-        notices[row.key] = `Removed ${account.email || account.id}.`;
+        notices[row.id] = `Removed ${account.email || account.id}.`;
       }
     } catch (err) {
-      errors[row.key] = err instanceof Error ? err.message : "Could not remove account.";
+      errors[row.id] = err instanceof Error ? err.message : "Could not remove account.";
     } finally {
-      busy[row.key] = false;
+      busy[row.id] = false;
     }
   }
 </script>
@@ -121,64 +66,43 @@
     <h3 class="text-[0.9375rem] leading-[1.5] font-[530]">External agents</h3>
     <p class="mt-0.5 text-small text-muted">
       Connect one or more Gemini accounts with Mekugi Devbox MCP enabled. New threads default to the
-      account with the most combined 5-hour and weekly usage remaining.
+      account with the most 5-hour quota left, using weekly quota to break ties.
     </p>
   </div>
 
   {#if !rows.length}
     <div class="rounded-card bg-(--mk-well) p-4 text-small text-muted">
-      No connected machines currently expose a Gemini agent. Connect a machine in
-      <strong class="font-medium text-ink">Machines</strong> first.
+      Connect a machine with Gemini Web enabled in <strong class="font-medium text-ink"
+        >Machines</strong
+      >.
     </div>
   {:else}
     <ul class="grid grid-cols-1 gap-3">
-      {#each rows as row (row.key)}
-        {@const state = acp.forMachine(row.machineId)}
-        {@const details = state?.agentAuthDetails.get(row.agent.id)}
-        {@const accounts =
-          details?.accounts ??
-          (details?.email
-            ? [
-                {
-                  id: details.email,
-                  email: details.email,
-                  connected: true,
-                  devboxMcp: details.devboxMcp,
-                  usage: null,
-                },
-              ]
-            : [])}
-        {@const bestAccount = selectBestGeminiAccount(accounts)}
-        {@const isBusy = Boolean(busy[row.key])}
-        {@const showForm = !row.agent.ready || Boolean(expanded[row.key])}
+      {#each rows as row (row.id)}
+        {@const accounts = row.gemini?.saved ?? []}
+        {@const live = row.gemini?.catalog?.gemini}
+        {@const isBusy = Boolean(busy[row.id])}
+        {@const showForm = !accounts.length || Boolean(expanded[row.id])}
         <li class="grid grid-cols-1 gap-3 rounded-card bg-(--mk-well) p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 items-center gap-2">
               <AgyMark kind="gemini" size={16} />
               <div class="min-w-0">
-                <div class="truncate font-[530]">{row.agent.label || "Gemini"}</div>
-                <div class="truncate text-small text-muted">{row.machineLabel}</div>
+                <div class="truncate font-[530]">Gemini</div>
+                <div class="truncate text-small text-muted">{row.label}</div>
               </div>
             </div>
             <span
               class={[
                 "flex items-center gap-1 text-[0.79rem]",
-                row.agent.ready
-                  ? "text-(--mk-positive)"
-                  : row.agent.error
-                    ? "text-negative"
-                    : "text-muted",
+                live?.selectedId ? "text-(--mk-positive)" : "text-negative",
               ]}
             >
-              {#if row.agent.ready}
+              {#if live?.selectedId}
                 <CircleCheck aria-hidden="true" size={13} strokeWidth={1.65} />
-                {accounts.length > 1
-                  ? `${accounts.filter((a) => a.connected).length} accounts`
-                  : "Connected"}
-              {:else if row.agent.error}
-                <TriangleAlert aria-hidden="true" size={13} strokeWidth={1.65} />Sign in required
+                {live.accounts.length > 1 ? `${live.accounts.length} accounts` : "Connected"}
               {:else}
-                <Clock aria-hidden="true" size={13} strokeWidth={1.65} />Not connected
+                <TriangleAlert aria-hidden="true" size={13} strokeWidth={1.65} />Sign in required
               {/if}
             </span>
           </div>
@@ -186,7 +110,8 @@
           {#if accounts.length > 0}
             <ul class="grid grid-cols-1 gap-2">
               {#each accounts as acc (acc.id)}
-                {@const isDefault = bestAccount?.id === acc.id && accounts.length > 1}
+                {@const usage = live?.accounts.find((a) => a.id === acc.id)}
+                {@const isDefault = live?.selectedId === acc.id && accounts.length > 1}
                 <li class="grid gap-2 rounded-control bg-raised p-2.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0">
@@ -202,8 +127,10 @@
                           </span>
                         {/if}
                       </div>
-                      {#if acc.devboxMcp?.name}
-                        <div class="text-[0.75rem] text-muted">Connector: {acc.devboxMcp.name}</div>
+                      {#if usage}
+                        <div class="text-small text-muted">{geminiQuota(usage)}</div>
+                      {:else if live}
+                        <div class="text-small text-negative">Sync this account again.</div>
                       {/if}
                     </div>
                     <Button
@@ -215,35 +142,31 @@
                       Remove
                     </Button>
                   </div>
-
-                  {#if acc.error}
-                    <div class="text-small text-negative">{acc.error}</div>
-                  {/if}
                 </li>
               {/each}
             </ul>
           {/if}
 
-          {#if !row.agent.ready && row.agent.error && !errors[row.key]}
-            <Alert>{row.agent.error}</Alert>
+          {#if row.gemini?.error && !errors[row.id]}
+            <Alert>{row.gemini.error}</Alert>
           {/if}
-          {#if errors[row.key]}
-            <Alert>{errors[row.key]}</Alert>
+          {#if errors[row.id]}
+            <Alert>{errors[row.id]}</Alert>
           {/if}
-          {#if notices[row.key]}
-            <p role="status" class="text-small text-(--mk-positive)">{notices[row.key]}</p>
+          {#if notices[row.id]}
+            <p role="status" class="text-small text-(--mk-positive)">{notices[row.id]}</p>
           {/if}
 
-          {#if row.agent.ready}
+          {#if accounts.length}
             <div class="flex flex-wrap items-center gap-2">
               <Button
                 variant="quiet"
                 size="sm"
                 disabled={isBusy}
-                onclick={() => (expanded[row.key] = !expanded[row.key])}
+                onclick={() => (expanded[row.id] = !expanded[row.id])}
               >
                 <Plus aria-hidden="true" size={13} strokeWidth={1.7} />
-                {expanded[row.key] ? "Cancel" : "Add / replace account"}
+                {expanded[row.id] ? "Cancel" : "Add / replace account"}
               </Button>
               <Button
                 variant="quiet"
@@ -270,7 +193,7 @@
                   rows="4"
                   class="{input} min-h-[5.5rem] resize-y font-mono text-small"
                   placeholder="__Secure-1PSID=...; __Secure-1PSIDTS=...; SAPISID=..."
-                  bind:value={drafts[row.key]}
+                  bind:value={drafts[row.id]}
                   disabled={isBusy}></textarea>
               </label>
               <div class="flex items-center justify-end gap-2">
@@ -278,7 +201,7 @@
                   type="submit"
                   variant="primary"
                   size="sm"
-                  disabled={isBusy || !(drafts[row.key] ?? "").trim()}
+                  disabled={isBusy || !(drafts[row.id] ?? "").trim()}
                 >
                   {isBusy ? "Verifying…" : "Import cookies"}
                 </Button>

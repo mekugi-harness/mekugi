@@ -63,6 +63,9 @@ pub struct ModelListParams {
     /// List models for this configured provider instead of the app-server default.
     #[ts(optional = nullable)]
     pub model_provider: Option<String>,
+    /// Account to inspect for a new Gemini Web thread. Bound threads use their owner.
+    #[ts(optional = nullable)]
+    pub gemini_account_id: Option<String>,
     /// Opaque pagination cursor returned by a previous call.
     #[ts(optional = nullable)]
     pub cursor: Option<String>,
@@ -206,6 +209,8 @@ pub struct ReasoningEffortOption {
 #[ts(export_to = "v2/")]
 pub struct ModelListResponse {
     pub data: Vec<Model>,
+    #[serde(default)]
+    pub gemini: Option<codex_protocol::gemini::GeminiAccounts>,
     /// Opaque cursor to pass to the next call to continue after the last item.
     /// If None, there are no more items to return.
     pub next_cursor: Option<String>,

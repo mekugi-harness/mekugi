@@ -609,6 +609,71 @@ func TestUISnapshotNativeBlockingQuestionPreview(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-blocking-question-preview.txt", rows, width)
 }
 
+func nativeGeminiResume(t *testing.T) *nativeParitySnapshot {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	socket := filepath.Join(shortTempDir(t), "native.sock")
+	server := startMockNativeAppServer(t, socket)
+	server.mu.Lock()
+	server.overrides["thread/resume"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/tmp/ws","name":"Catalog",
+			"capabilities":{"reset":true,"rollback":false,"revert":false,"fork":false,"sideThread":false}},
+			"modelProvider":"gemini-web","model":"72"}`)
+	}
+	server.overrides["thread/changes/read"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
+	}
+	server.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[{"id":"thr-main","agentRole":"root","status":{"type":"idle"}}]}`)
+	}
+	server.overrides["model/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[
+			{"id":"72","model":"72","displayName":"Remote 72","description":"From the selected account"},
+			{"id":"73","model":"73","displayName":"Remote 73","description":"Newly available"}
+		]}`)
+	}
+	server.mu.Unlock()
+	return openNativeParitySnapshot(t, server, socket, "thr-main")
+}
+
+func TestUISnapshotNativeGeminiModel(t *testing.T) {
+	f := nativeGeminiResume(t)
+	f.send(sessionapi.NativeOperation{Command: new("/model")})
+	f.assert("gemini-model", f.awaitMenu(sessionpresentation.MenuSettings), 76, 12)
+}
+
+func TestNativeGeminiResumeCommands(t *testing.T) {
+	f := nativeGeminiResume(t)
+	f.send(sessionapi.NativeOperation{Completion: &sessionapi.NativeEditorInput{Draft: composer.Draft{Text: "/"}}})
+	commands := slashNames(f.awaitMenu(sessionpresentation.MenuCompletion).Frame.View.Menu.Choices)
+	for _, cmd := range []string{"/fork", "/rewind", "/oneoff", "/btw", "/effort", "/reasoning", "/tier", "/persistent", "/predictions"} {
+		if slices.Contains(commands, cmd) {
+			t.Fatalf("offered %s on a restricted thread: %v", cmd, commands)
+		}
+		_, err := f.conn.Send(f.ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: &cmd})
+		if err == nil || !strings.Contains(err.Error(), "unavailable") {
+			t.Fatalf("typed %s: %v", cmd, err)
+		}
+	}
+	if !slices.Contains(commands, "/compact") || !slices.Contains(commands, "/model") {
+		t.Fatalf("missing reset or model command: %v", commands)
+	}
+	f.send(sessionapi.NativeOperation{Command: new("/model")})
+	menu := f.awaitMenu(sessionpresentation.MenuSettings).Frame.View.Menu
+	f.send(sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{
+		Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: menu.Choices[1].Identity(),
+	}})
+	f.server.mu.Lock()
+	defer f.server.mu.Unlock()
+	if len(f.server.params["hooks/list"]) != 0 || len(f.server.params["thread/fork"]) != 0 {
+		t.Fatalf("unexpected RPCs: %v", f.server.methods)
+	}
+	updates := f.server.params["thread/settings/update"]
+	if len(updates) != 1 || !strings.Contains(string(updates[0]), `"model":"73"`) {
+		t.Fatalf("model selection: %s", updates)
+	}
+}
+
 func TestUISnapshotNativeFileAndPresetCompletion(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.server.mu.Lock()

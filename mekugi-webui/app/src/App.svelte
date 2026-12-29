@@ -319,6 +319,7 @@
                   composeAcp(id, view.acpAgent, view.allMachines, view.message);
                 } else if (view.newThread || view.message || view.fromThread) {
                   compose(id, view.allMachines, {
+                    provider: view.provider,
                     message: view.message,
                     fromThread: view.fromThread,
                     model: view.model,

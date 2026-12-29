@@ -19,7 +19,10 @@ async (page) => {
       if (method === "thread/resume") return send({ thread, initialTurnsPage: { data: [] } });
       if (method === "thread/list" || method === "thread/subtree/list") return send({ data: [thread] });
       if (method === "profile/list") return send({ data: [{ id: null, providerId: "openai", isDefault: true }] });
-      if (method === "model/list") return send({ data: [{ id: "fixture", model: "fixture", displayName: "Fixture", isDefault: true, supportedReasoningEfforts: [] }] });
+      if (method === "model/list") return send({
+        data: [{ id: "fixture", model: "fixture", displayName: "Fixture", isDefault: true, supportedReasoningEfforts: [] }],
+        gemini: thread.modelProvider === "gemini-web" ? { selectedId: "owner", accounts: [] } : null,
+      });
       if (/^(thread|turn)\/(start|steer)$/.test(method)) submissions.push(method);
       if (method === "turn/start") {
         firstTurn.resolve(params);
@@ -69,7 +72,7 @@ async (page) => {
           socket.send(JSON.stringify({ failure: "Expired warm connection" }));
           return;
         }
-        targets.push([target.thread ?? "new", !!message.start]);
+        targets.push([target.geminiAccountId ?? target.thread ?? "new", !!message.start]);
         const admit = () => socket.send(JSON.stringify({ ready: true }));
         if (admission) {
           if (admission.starting) socket.send(JSON.stringify({ agyStarting: true }));
@@ -295,4 +298,23 @@ async (page) => {
   const params = await firstTurn.promise;
   if (params.threadId !== "demo" || params.input[0]?.text !== result ||
       submissions.join() !== "turn/start") throw Error("Wrong final submission");
+
+  // The Gemini worker can lose its final WebChannel response after Stop.
+  // Preserve the preview or local edit without treating it as a submission.
+  thread.modelProvider = "gemini-web";
+  await page.reload();
+  await page.clock.install();
+  for (const edit of ["", "Kept my edit"]) {
+    stopped = Promise.withResolvers();
+    await record();
+    if (targets.at(-1)[0] !== "owner") throw Error("Wrong speech account");
+    await button(edit ? "Stop dictation" : "Send dictation").click();
+    await stopped.promise;
+    if (edit) await page.getByRole("textbox", { name: "Edit dictation" }).fill(edit);
+    await page.clock.fastForward(21000);
+    await draft.waitFor();
+    if (await draft.textContent() !== (edit || "Partial transcript") || submissions.length !== 1)
+      throw Error("Lost or sent unfinished speech: " + await draft.textContent());
+    await draft.fill("");
+  }
 }

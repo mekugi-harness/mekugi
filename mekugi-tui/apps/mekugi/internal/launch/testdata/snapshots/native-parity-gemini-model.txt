@@ -1,0 +1,12 @@
+· main
+
+
+
+  ── Choose model ───────────────────────────────────────────────── [×] ──
+
+  ❯ Remote 72  From the selected account
+    Remote 73  Newly available
+
+  ↑/↓ choose · enter apply · esc cancel
+  Remote 72 | 5h 88% left · Weekly 79% left
+  Main • Catalog • /tmp/ws • ctrl+e view

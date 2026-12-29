@@ -119,31 +119,34 @@ async fn thread_file_search_uses_the_workspace_and_skips_symlinked_directories()
             },
         })
         .await?;
-    let response: ThreadFileSearchResponse = app
-        .request(|request_id| ClientRequest::ThreadFileSearch {
-            request_id,
-            params: ThreadFileSearchParams {
-                thread_id: thread.id.clone(),
-                query: "scope-needle".to_string(),
-            },
-        })
-        .await?;
-    assert_eq!(vec!["scope-needle-inside.txt".to_string()], response.paths);
-    let mut paths = app
-        .request::<ThreadFileSearchResponse>(|request_id| ClientRequest::ThreadFileSearch {
-            request_id,
-            params: ThreadFileSearchParams {
-                thread_id: thread.id,
-                query: "!scope-needle".to_string(),
-            },
-        })
-        .await?
-        .paths;
-    paths.sort();
-    assert_eq!(
-        vec!["scope-needle-ignored.txt", "scope-needle-inside.txt"],
-        paths,
-    );
+    for query in ["", "!", "scope-needle", "!scope-needle"] {
+        let mut paths = app
+            .request::<ThreadFileSearchResponse>(|request_id| ClientRequest::ThreadFileSearch {
+                request_id,
+                params: ThreadFileSearchParams {
+                    thread_id: thread.id.clone(),
+                    query: query.to_string(),
+                },
+            })
+            .await?
+            .paths;
+        assert!(
+            !paths.iter().any(String::is_empty),
+            "blank option for @{query}"
+        );
+        if matches!(query, "" | "!") {
+            paths.retain(|path| path.contains("scope-needle"));
+        }
+        paths.sort();
+        if query.starts_with('!') {
+            assert_eq!(
+                vec!["scope-needle-ignored.txt", "scope-needle-inside.txt"],
+                paths
+            );
+        } else {
+            assert_eq!(vec!["scope-needle-inside.txt"], paths);
+        }
+    }
     Ok(())
 }
 

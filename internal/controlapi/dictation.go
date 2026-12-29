@@ -3,6 +3,7 @@ package controlapi
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"net/http"
 	"time"
 
@@ -29,6 +30,32 @@ type DictationEvent struct {
 	Text        string `json:"text,omitempty"`
 	Done        bool   `json:"done,omitempty"`
 	Failure     string `json:"failure,omitempty"`
+}
+
+// PCMRecording validates an ordered stream of mono PCM16 up to Stop.
+type PCMRecording struct {
+	bytes  int
+	Frames int
+}
+
+func (r *PCMRecording) Read(ctx context.Context, conn *websocket.Conn) (DictationFrame, error) {
+	var frame DictationFrame
+	typ, data, err := conn.Read(ctx)
+	if err != nil {
+		return frame, err
+	}
+	if typ == websocket.MessageText && json.Unmarshal(data, &frame, json.RejectUnknownMembers(true)) == nil {
+		n := len(frame.Audio)
+		if frame.Stop && n == 0 && r.Frames > 0 {
+			return frame, nil
+		}
+		if !frame.Stop && n > 0 && n%2 == 0 && r.bytes+n <= DictationLimit {
+			r.bytes += n
+			r.Frames++
+			return frame, nil
+		}
+	}
+	return frame, errors.New("invalid dictation frame")
 }
 
 func WriteDictation(ctx context.Context, conn *websocket.Conn, event DictationEvent) error {

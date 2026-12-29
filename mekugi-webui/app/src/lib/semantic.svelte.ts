@@ -1,3 +1,4 @@
+import { GEMINI_WEB, type Session } from "./protocol";
 import { restoreInput } from "./restored-input";
 import type { HooksListResponse } from "@codex-protocol/v2/HooksListResponse";
 import type { HooksTrustParams } from "@codex-protocol/v2/HooksTrustParams";
@@ -14,6 +15,7 @@ import {
   formatPathMention,
   prepareAttachments,
   selectionAppendix,
+  skillOffset,
   textUploadSnapshot,
   uploadBytes,
   uploadLimit,
@@ -77,6 +79,28 @@ export const SLASH_COMMANDS = [
   { name: "/archive", description: "Archive this thread" },
 ] as const;
 
+export function supportsCommand(
+  name: string,
+  session?: Pick<Session, "capabilities" | "modelProvider">,
+) {
+  const capabilities = session?.capabilities;
+  // A fresh draft has no thread capabilities until admission.
+  const gemini = session?.modelProvider === GEMINI_WEB;
+  switch (name) {
+    case "/persistent":
+      return !gemini;
+    case "/btw":
+    case "/oneoff":
+      return capabilities?.sideThread ?? !gemini;
+    case "/rewind":
+      return capabilities?.revert ?? !gemini;
+    case "/compact":
+      return capabilities?.reset !== false;
+    default:
+      return true;
+  }
+}
+
 type DraftAttachments = {
   count: number;
   read: () => Promise<Attachment[]>;
@@ -127,10 +151,7 @@ export function skillsAfterEdit(
     const end = skill.start + skill.name.length + 1;
     if (end > start && skill.start < oldEnd) return [];
     const offset = end <= start ? skill.start : skill.start + newEnd - oldEnd;
-    const token = "$" + skill.name;
-    return after.startsWith(token, offset) &&
-      (offset === 0 || /\s/.test(after[offset - 1])) &&
-      !/[\w:-]/.test(after[offset + token.length] ?? "")
+    return skillOffset(after, "$" + skill.name, offset) === offset
       ? [{ ...skill, start: offset }]
       : [];
   });
@@ -887,6 +908,7 @@ export class ThreadControl {
     const threadId = this.#id;
     if (
       !this.predictionsEnabled ||
+      streams.current.session?.modelProvider === GEMINI_WEB ||
       !machine ||
       !threadId ||
       threadId !== this.#main ||
@@ -1251,6 +1273,8 @@ export class ThreadControl {
     if (!command)
       return { handled: true, error: `Unknown command ${cmd}. Type / to see commands.` };
 
+    if (!supportsCommand(command.name, streams.current.session))
+      return { handled: true, error: `${cmd} is not available for this provider.` };
     const rest = raw.slice(prefix[0].length);
     const argument = "argument" in command ? command.argument : undefined;
     if (attachments.count && cmd !== "/btw" && cmd !== "/oneoff")

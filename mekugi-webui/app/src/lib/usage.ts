@@ -1,5 +1,10 @@
 import type { AcpAgentQuotaSnapshot } from "./acp-transport";
-import type { GetAccountRateLimitsResponse, RateLimitSnapshot, RateLimitWindow } from "./protocol";
+import type {
+  GeminiAccount,
+  GetAccountRateLimitsResponse,
+  RateLimitSnapshot,
+  RateLimitWindow,
+} from "./protocol";
 export type UsageWindow = {
   label: string;
   usedPercent: number;
@@ -30,6 +35,7 @@ export interface MachineUsageSource {
   rateLimits?: RateLimitSnapshot;
   rateLimitsLoading: boolean;
   rateLimitsUpdatedAt?: number;
+  gemini?: { catalog?: import("./protocol").ModelListResponse };
 }
 
 export interface AcpMachineUsageSource {
@@ -125,6 +131,13 @@ export function isRateLimitsUnsupportedError(error: unknown): boolean {
   );
 }
 
+export function geminiQuota(account: GeminiAccount) {
+  const parts: string[] = [];
+  if (account.fiveHourRemaining != null) parts.push(`5h ${account.fiveHourRemaining}%`);
+  if (account.weeklyRemaining != null) parts.push(`wk ${account.weeklyRemaining}%`);
+  return parts.length ? parts.join(" · ") + " left" : undefined;
+}
+
 export function buildSidebarUsageState(
   machines: readonly MachineUsageSource[],
   allMachines: boolean,
@@ -166,6 +179,31 @@ export function buildSidebarUsageState(
       });
     }
   }
+
+  const gemini = new Map<string, UsageProviderCard>();
+  for (const machine of scope) {
+    const accounts = machine.gemini?.catalog?.gemini?.accounts ?? [];
+    for (const account of accounts) {
+      const windows: UsageWindow[] = [];
+      if (account.fiveHourRemaining != null)
+        windows.push({
+          label: "5h",
+          usedPercent: 100 - account.fiveHourRemaining,
+          resetsAt: account.resetAt ? Date.parse(account.resetAt) / 1000 : undefined,
+        });
+      if (account.weeklyRemaining != null)
+        windows.push({ label: "Weekly", usedPercent: 100 - account.weeklyRemaining });
+      if (!windows.length || gemini.get(account.id)?.stale === false) continue;
+      gemini.set(account.id, {
+        id: "gemini:" + account.id,
+        kind: "gemini",
+        label: accounts.length > 1 ? account.email : "Gemini",
+        windows,
+        stale: machine.connection !== "open",
+      });
+    }
+  }
+  providers.push(...gemini.values());
 
   // Deduplicate ACP/AGY quota cards by (kind, group.id), preferring live open
   // connections and the most recently fetched snapshot.
@@ -295,6 +333,7 @@ export function loadCachedAcpUsage(machineId: string): AcpAgentQuotaSnapshot[] {
       (snap): snap is AcpAgentQuotaSnapshot =>
         Boolean(snap) &&
         typeof snap === "object" &&
+        (snap.kind === "agy" || snap.kind === "acp") &&
         typeof snap.agentId === "string" &&
         snap.agentId.length > 0 &&
         Array.isArray(snap.groups) &&

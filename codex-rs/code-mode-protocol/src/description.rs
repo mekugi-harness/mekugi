@@ -174,29 +174,50 @@ pub struct ExecDefinition {
     pub description: String,
 }
 
-#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ParsedExecSource {
     #[serde(skip)]
     pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub yield_time_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<usize>,
     // An explicit null must not turn a recovery body into executable JS.
-    #[serde(default, deserialize_with = "recover_id")]
+    #[serde(
+        default,
+        deserialize_with = "pragma_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub recover: Option<String>,
+    // A missing ticket is a local call. A malformed one must never become local.
+    #[serde(default, deserialize_with = "pragma_id", skip_serializing)]
+    receipt: Option<String>,
 }
 
-fn recover_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+fn pragma_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let id = String::deserialize(d)?;
     if id.trim().is_empty() {
-        return Err(serde::de::Error::custom("recover requires a target ID"));
+        return Err(serde::de::Error::custom(
+            "exec pragma requires a nonempty ID",
+        ));
     }
     Ok(Some(id))
 }
 
+impl ParsedExecSource {
+    /// Forward an admitted Devbox call with its execution options, never
+    /// the routing ticket. Preserve the body verbatim, including raw diffs.
+    pub fn into_tool_input(self) -> String {
+        let options = serde_json::json!(&self);
+        format!("{CODE_MODE_PRAGMA_PREFIX} {options}\n{}", self.code)
+    }
+}
+
 /// Never interpret an in-progress recovery diff as a preview program.
 pub fn can_preview_exec(first_line: &str) -> bool {
-    parse_pragma(first_line).is_ok_and(|pragma| pragma.is_none_or(|p| p.recover.is_none()))
+    parse_pragma(first_line)
+        .is_ok_and(|pragma| pragma.is_none_or(|p| p.recover.is_none() && p.receipt.is_none()))
 }
 
 fn parse_pragma(first_line: &str) -> Result<Option<ParsedExecSource>, String> {
@@ -229,16 +250,30 @@ fn parse_pragma(first_line: &str) -> Result<Option<ParsedExecSource>, String> {
 }
 
 pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
+    let (parsed, receipt) = parse_exec_source_with_receipt(input)?;
+    if receipt.is_some() {
+        return Err("receipt is only supported by Mekugi Devbox".into());
+    }
+    Ok(parsed)
+}
+
+/// Devbox alone accepts a one-turn receipt alongside stock exec options.
+pub fn parse_exec_source_with_receipt(
+    input: &str,
+) -> Result<(ParsedExecSource, Option<String>), String> {
     if input.trim().is_empty() {
         return Err("exec expects raw JavaScript source text (non-empty).".to_string());
     }
 
     let (first_line, rest) = input.split_once('\n').unwrap_or((input, ""));
     let Some(mut pragma) = parse_pragma(first_line)? else {
-        return Ok(ParsedExecSource {
-            code: input.to_owned(),
-            ..Default::default()
-        });
+        return Ok((
+            ParsedExecSource {
+                code: input.to_owned(),
+                ..Default::default()
+            },
+            None,
+        ));
     };
     if rest.trim().is_empty() {
         return Err(if pragma.recover.is_some() {
@@ -248,7 +283,8 @@ pub fn parse_exec_source(input: &str) -> Result<ParsedExecSource, String> {
         });
     }
     pragma.code = rest.to_owned();
-    Ok(pragma)
+    let receipt = pragma.receipt.take();
+    Ok((pragma, receipt))
 }
 
 pub fn is_code_mode_nested_tool(tool_name: &str) -> bool {
@@ -669,6 +705,7 @@ mod tests {
                 yield_time_ms: None,
                 max_output_tokens: None,
                 recover: None,
+                receipt: None,
             }
         );
     }
@@ -682,8 +719,32 @@ mod tests {
                 yield_time_ms: Some(10),
                 max_output_tokens: None,
                 recover: None,
+                receipt: None,
             }
         );
+    }
+
+    #[test]
+    fn devbox_removes_only_the_ticket_before_native_execution() {
+        let input = "// @exec: {\"receipt\":\"abc\",\"yield_time_ms\":0,\"recover\":\"r1\"}\n@@ 2\n-x\n+y\n";
+        assert!(parse_exec_source(input).is_err());
+        assert!(!super::can_preview_exec(r#"// @exec: {"receipt":"abc"}"#));
+        let (source, ticket) = super::parse_exec_source_with_receipt(input).unwrap();
+        assert_eq!(ticket.as_deref(), Some("abc"));
+        assert_eq!(
+            parse_exec_source(&source.into_tool_input()).unwrap(),
+            parse_exec_source("// @exec: {\"yield_time_ms\":0,\"recover\":\"r1\"}\n@@ 2\n-x\n+y\n")
+                .unwrap()
+        );
+        for bad in [
+            r#"{"receipt":null}"#,
+            r#"{"receipt":" "}"#,
+            r#"{"receipt":"a","receipt":"b"}"#,
+        ] {
+            assert!(
+                super::parse_exec_source_with_receipt(&format!("// @exec: {bad}\nrun()")).is_err()
+            );
+        }
     }
 
     #[test]
@@ -699,6 +760,7 @@ mod tests {
                 yield_time_ms: Some(0),
                 max_output_tokens: Some(99),
                 recover: Some("r1".into()),
+                receipt: None,
             }
         );
     }

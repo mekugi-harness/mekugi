@@ -97,6 +97,8 @@ class NativeCacheTest(unittest.TestCase):
         original = self.keys()
         for path in (
             "mekugi-tui/main.go",
+            "internal/gemini/transport.test.ts",
+            "internal/gemini/gemini-web-test.ts",
             "codex-rs/app-server/tests/suite.rs",
             "codex-rs/.config/nextest.toml",
             "codex-rs/app-server/src/bin/exec_server.rs",
@@ -117,6 +119,7 @@ class NativeCacheTest(unittest.TestCase):
 
         for path in (
             "codex-rs/core/src/lib.rs",
+            "internal/gemini/runner.ts",
             "codex-rs/app-server-protocol/schema/example.json",
             "codex-rs/app-server-subprocess-tests/Cargo.toml",
             "third_party/v8/pin.sha256",
@@ -280,7 +283,7 @@ class NativeCacheTest(unittest.TestCase):
         staged = self.root / "staged"
         staged.mkdir()
         archive = self.root / "native.tar.gz"
-        for name in ("mekugi-app-server", "codex-code-mode-host", "mekugi-models.json"):
+        for name in ("mekugi-app-server", "codex-code-mode-host", "mekugi-models.json", "gemini-web.ts"):
             (staged / name).write_bytes(b"fixture")
         # Missing or mismatched staging identity must be rejected.
         missing = subprocess.run(

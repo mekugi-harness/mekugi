@@ -338,9 +338,32 @@ impl CatalogRequestProcessor {
             include_hidden,
             profile,
             model_provider: _,
-            thread_id: _,
+            gemini_account_id,
+            thread_id,
         } = params;
         let configured_profile_model = profile.as_ref().and_then(|_| config.model.clone());
+        let mut gemini = None;
+        // Discover against the account on each picker open, not a tier or a
+        // thread-start snapshot. Keep normal catalog policy and pagination.
+        let (config, models_manager) =
+            if config.model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID {
+                self.config_manager
+                    .check_thread_model_provider(&config)
+                    .await
+                    .map_err(|err| config_load_error(&err))?;
+                let mut config = (*config).clone();
+                if thread_id.is_none() && gemini_account_id.is_some() {
+                    config.gemini_web.account_id = gemini_account_id;
+                }
+                gemini = Some(
+                    codex_core::gemini::discover(&mut config)
+                        .await
+                        .map_err(|err| invalid_request(err.to_string()))?,
+                );
+                (Arc::new(config), None)
+            } else {
+                (config, models_manager)
+            };
         let presets = match models_manager {
             Some(models_manager) => self
                 .model_catalog
@@ -368,6 +391,7 @@ impl CatalogRequestProcessor {
 
         if total == 0 {
             return Ok(ModelListResponse {
+                gemini,
                 data: Vec::new(),
                 next_cursor: None,
             });
@@ -396,6 +420,7 @@ impl CatalogRequestProcessor {
             None
         };
         Ok(ModelListResponse {
+            gemini,
             data: items,
             next_cursor,
         })

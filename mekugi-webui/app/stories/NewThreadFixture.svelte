@@ -5,11 +5,10 @@
   import ThreadView from "../src/lib/ThreadView.svelte";
   import { provideSettings } from "../src/lib/settings-context";
   import NewThread from "../src/lib/NewThread.svelte";
-  import { AcpMachineState, acp } from "../src/lib/acp.svelte";
   import { Machine, hub } from "../src/lib/hub.svelte";
   import type { Model, ProfileSummary } from "../src/lib/protocol";
   import { TransportError } from "../src/lib/transport";
-  import { models } from "./models";
+  import { geminiCatalog, models } from "./models";
 
   provideSettings(() => {});
   let opened = $state(false);
@@ -54,6 +53,7 @@
     workspace,
     geminiProvider = false,
     startGemini = false,
+    onrequest,
     onstart,
     onconsume,
     image,
@@ -65,6 +65,7 @@
     workspace: string;
     geminiProvider?: boolean;
     startGemini?: boolean;
+    onrequest?: (method: string, params: unknown) => void;
     image?: File;
     onconsume?: () => void;
     onstart?: (params: unknown) => void;
@@ -85,12 +86,37 @@
       profile,
     };
     machine.connection = mode === "offline" ? "lost" : "open";
+    if (geminiProvider || startGemini)
+      machine.gemini = { saved: geminiCatalog.gemini.accounts, catalog: geminiCatalog };
     machine.request = async <T>(
       method: Parameters<typeof machine.request>[0],
       params?: unknown,
     ) => {
+      onrequest?.(method, params);
       if (method === "profile/list") return { data: fixtureProfiles } as T;
       if (method === "model/list") {
+        const { modelProvider, geminiAccountId, threadId } = params as {
+          modelProvider?: string;
+          geminiAccountId?: string;
+          threadId?: string;
+        };
+        if (modelProvider === "gemini-web" || (startGemini && threadId)) {
+          if (geminiAccountId)
+            return {
+              ...geminiCatalog,
+              gemini: { ...geminiCatalog.gemini, selectedId: geminiAccountId },
+              data: [
+                {
+                  ...geminiCatalog.data[0],
+                  id: "92",
+                  model: "92",
+                  displayName: "Backup model",
+                  isDefault: true,
+                },
+              ],
+            } as T;
+          return geminiCatalog as T;
+        }
         if (mode === "loading") return new Promise<T>(() => {});
         if (mode === "failed")
           throw new TransportError("Could not read the model catalog.", "refused");
@@ -128,6 +154,27 @@
       )
         return { paths: ["src/index.ts"] } as T;
       if (onstart) {
+        if (method === "thread/start" && startGemini) {
+          const modelProvider = "gemini-web";
+          return {
+            modelProvider,
+            thread: {
+              id: "main",
+              cwd: workspace,
+              modelProvider,
+              status: { type: "idle" },
+              turns: [],
+              capabilities: {
+                fork: false,
+                sideThread: false,
+                revert: false,
+                rollback: false,
+                reset: true,
+              },
+            },
+            model: geminiCatalog.data[1].id,
+          } as T;
+        }
         if (method === "thread/start")
           return {
             thread: { id: "main", cwd: workspace, status: { type: "idle" }, turns: [] },
@@ -151,28 +198,16 @@
 
   $effect.pre(() => {
     hub.machines = [target];
-    const previous = untrack(() => ({ acpAgent: view.acpAgent, newAcp: view.newAcp }));
-    if (startGemini) Object.assign(view, { acpAgent: "gemini", newAcp: true });
-    if (geminiProvider || startGemini) {
-      const acpState = new AcpMachineState(target);
-      acpState.connection = "open";
-      acpState.agents = [{ id: "gemini", label: "Gemini", kind: "gemini", ready: true }];
-      acpState.agentAuthDetails.set("gemini", { defaultAccountId: "ada@example.org" });
-      acpState.agentConfigHints.set("gemini", {
-        models: {
-          currentModelId: "2",
-          availableModels: [
-            { modelId: "1", name: "Gemini 3 Flash", description: "Fast everyday reasoning" },
-            { modelId: "2", name: "Gemini 3 Pro", description: "Deep coding and analysis" },
-          ],
-        },
-      });
-      acpState.ensureCatalog = async () => {};
-      acp.machines.set(target.id, acpState);
-    }
+    const previous = untrack(() => ({ ...view }));
+    Object.assign(view, {
+      machine: target.id,
+      newThread: true,
+      provider: startGemini ? "gemini-web" : undefined,
+      acpAgent: undefined,
+      newAcp: false,
+    });
     return () => {
       Object.assign(view, previous);
-      acp.machines.delete(target.id);
       hub.machines = [];
     };
   });

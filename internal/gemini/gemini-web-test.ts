@@ -8,12 +8,9 @@ import {
   parseGoogleCookies,
 } from "./gemini-cookies";
 import {
-  AUTO_CONTINUE_CONTEXT_TAG,
   AUTO_CONTINUE_MARKER,
-  AUTO_CONTINUE_PROMPT,
   cleanGeminiMarkdown,
   isAutoContinueTailPrefix,
-  isSyntheticAutoContinuePrompt,
   stripAutoContinueMarker,
   computeSapisidHash,
   encodeJSPB,
@@ -21,8 +18,6 @@ import {
   GeminiWebClient,
   parseBootstrapHtml,
   parseCustomMcpServers,
-  parseManagedSkills,
-  parseMentionableTools,
   parseUsageLimitsPayload,
 } from "./gemini-web";
 
@@ -88,11 +83,10 @@ import {
   );
 }
 
-// 3. Account bootstrap, cookie rotation, mentions and conversation lists
+// 3. Account bootstrap, cookie rotation, mentions and connector discovery
 let lastRotateBody = "";
 let savedCookieUpdates = 0;
 let mentionAuthExpired = false;
-let failGraphqlList = false;
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -105,103 +99,13 @@ const server = Bun.serve({
         { headers: { "content-type": "text/html" } },
       );
     }
-    if (url.pathname === "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery") {
-      if (failGraphqlList) return new Response("boom", { status: 500 });
-      assert(url.searchParams.get("query_signature"));
-      const body = {
-        data: {
-          viewer: {
-            rpcs: {
-              listConversations: {
-                clientConversations: [
-                  {
-                    conversationId: "c_unpinned_alert",
-                    title: "Needs Attention",
-                    pinned: false,
-                    hidden: false,
-                    conversationState: "CLIENT_CONVERSATION_STATE_WAITING_FOR_USER",
-                    timestamp: "2026-12-22T04:03:00.000Z",
-                    unreadMetadata: { unreadTurnCount: 2 },
-                  },
-                  {
-                    conversationId: "c_pinned_running",
-                    title: "Pinned Agent",
-                    pinned: true,
-                    hidden: false,
-                    conversationState: "CLIENT_CONVERSATION_STATE_RUNNING",
-                    timestamp: "2026-12-22T04:02:00.000Z",
-                    unreadMetadata: { unreadTurnCount: 0 },
-                  },
-                  {
-                    conversationId: "c_hidden_skip",
-                    title: "Hidden Thread",
-                    pinned: false,
-                    hidden: true,
-                    conversationState: "CLIENT_CONVERSATION_STATE_COMPLETED",
-                    timestamp: "2026-12-22T04:04:00.000Z",
-                  },
-                  {
-                    conversationId: "c_failed",
-                    title: "Failed Run",
-                    pinned: false,
-                    hidden: false,
-                    conversationState: "CLIENT_CONVERSATION_STATE_FAILED",
-                    timestamp: "2026-12-22T04:01:00.000Z",
-                  },
-                ],
-              },
-            },
-          },
-        },
-      };
-      return new Response(JSON.stringify(body), {
-        headers: { "content-type": "application/json" },
-      });
-    }
     if (url.pathname === "/_/BardChatUi/data/batchexecute") {
       const rpcId = url.searchParams.get("rpcids");
-      if (rpcId === "MaZiqc") {
-        const formText = await req.text();
-        const isPinnedQuery = decodeURIComponent(formText).includes("[1,null,1]");
-        const rows = isPinnedQuery
-          ? [["c_fallback_pin", "Fallback Pinned", true, null, null, [1700000100, 0]]]
-          : [["c_fallback_recent", "Fallback Recent", null, null, null, [1700000200, 0]]];
-        const frame = JSON.stringify([["wrb.fr", "MaZiqc", JSON.stringify([null, null, rows])]]);
-        return new Response(")]}'\n\n" + frame + "\n");
-      }
-      if (rpcId === "cYRIkd") {
-        const payload = mentionAuthExpired
-          ? []
-          : [[[["notebook_tool"], "Gemini Notebook", null, null, "Organize projects"]]];
-        const frame = JSON.stringify([["wrb.fr", "cYRIkd", JSON.stringify(payload)]]);
-        return new Response(")]}'\n\n" + frame + "\n");
-      }
-      if (rpcId === "SFvMZb" || rpcId === "cCSu7") {
+      if (rpcId === "SFvMZb") {
+        const payload = [[["mcp-1", "https://assets.invalid/mcp", "Mekugi Devbox", "Devbox", null, null, [1]]]];
         const frame = mentionAuthExpired
           ? JSON.stringify([["wrb.fr", rpcId, null, null, null, [7], "generic"]])
-          : JSON.stringify([
-              [
-                "wrb.fr",
-                rpcId,
-                JSON.stringify(
-                  rpcId === "SFvMZb"
-                    ? [
-                        [
-                          [
-                            "mcp-1",
-                            "https://assets.invalid/mcp",
-                            "Mekugi Devbox",
-                            "Devbox",
-                            null,
-                            null,
-                            [1],
-                          ],
-                        ],
-                      ]
-                    : [[]],
-                ),
-              ],
-            ]);
+          : JSON.stringify([["wrb.fr", rpcId, JSON.stringify(payload)]]);
         return new Response(")]}'\n\n" + frame + "\n");
       }
       const row: unknown[] = Array.from({ length: 18 }, () => null);
@@ -263,18 +167,6 @@ try {
   assert.equal(nextRotateMs, 600_000);
 
   const imgOrigin = ["https:", "", "assets.invalid"].join("/");
-  const tools = parseMentionableTools([
-    [
-      [["notebook_tool"], "Gemini Notebook", imgOrigin + "/nb.png", null, "Organize projects"],
-      [["verify_ai"], "Verify AI", null, imgOrigin + "/v.png", "Check provenance"],
-    ],
-    [],
-  ]);
-  assert.equal(tools.length, 2);
-  assert.equal(tools[0]?.name, "Gemini Notebook");
-  assert.equal(tools[0]?.category, "Connectors");
-  assert.equal(tools[0]?.iconUrl, imgOrigin + "/nb.png");
-
   const mcps = parseCustomMcpServers([
     [
       [
@@ -294,50 +186,11 @@ try {
   assert.equal(mcps[0]?.name, "Mekugi Devbox");
   assert.equal(mcps[0]?.category, "Connectors");
 
-  const skills = parseManagedSkills([
-    [
-      ["sk-1", "Code Review", "Review PRs", null, true],
-      ["sk-2", "Disabled Skill", "Off", null, false],
-    ],
-  ]);
-  assert.equal(skills.length, 1);
-  assert.equal(skills[0]?.name, "Code Review");
-  assert.equal(skills[0]?.category, "Skills");
-
-  const liveMentions = await client.listMentions();
-  assert.equal(liveMentions.length, 2);
-  assert(liveMentions.some((m) => m.name === "Gemini Notebook"));
-  assert(liveMentions.some((m) => m.name === "Mekugi Devbox"));
-
-  // GraphQL conversation listing (pinned first, states, unread, hidden filtered)
-  const gqlList = await client.listConversations(50);
-  assert.deepEqual(
-    gqlList.map((c) => c.cid),
-    ["c_pinned_running", "c_unpinned_alert", "c_failed"],
-  );
-  assert.equal(gqlList[0]?.pinned, true);
-  assert.equal(gqlList[0]?.running, true);
-  assert.equal(gqlList[0]?.alert, false);
-  assert.equal(gqlList[0]?.unread, false);
-  assert.equal(gqlList[1]?.pinned, false);
-  assert.equal(gqlList[1]?.running, false);
-  assert.equal(gqlList[1]?.alert, true);
-  assert.equal(gqlList[1]?.unread, true);
-  assert.equal(gqlList[2]?.alert, true);
-
-  // Fallback to MaZiqc when GraphQL listing fails
-  failGraphqlList = true;
-  const fallbackList = await client.listConversations(50);
-  assert.deepEqual(
-    fallbackList.map((c) => c.cid),
-    ["c_fallback_pin", "c_fallback_recent"],
-  );
-  assert.equal(fallbackList[0]?.pinned, true);
-  assert.equal(fallbackList[1]?.pinned, false);
-  failGraphqlList = false;
+  const servers = await client.listMcpServers();
+  assert.deepEqual(servers.map((server) => server.name), ["Mekugi Devbox"]);
 
   mentionAuthExpired = true;
-  await assert.rejects(() => client.listMentions(), GeminiAuthError);
+  await assert.rejects(() => client.listMcpServers(), GeminiAuthError);
   assert.equal(client.info.connected, false);
 
   // 4. MultiAccountCookieStore: atomic 0600 persistence, serialization, empty/corrupt handling, clear
@@ -357,7 +210,7 @@ try {
       ],
     };
     const account = { id: "test", email: "test@example.com", state: sampleState, updatedAt: 1 };
-    await diskStore.upsertAccount(account);
+    await diskStore.upsertAccounts(account);
     const dirInfo = await stat(storeDir);
     const fileInfo = await stat(storePath);
     assert.equal(dirInfo.mode & 0o777, 0o700);
@@ -370,7 +223,7 @@ try {
     // Concurrent saves serialize cleanly without corrupting JSON or leaving temp files.
     await Promise.all(
       Array.from({ length: 8 }, (_, idx) =>
-        diskStore.updateAccountState(account.id, { ...sampleState, authUser: idx }),
+        diskStore.upsertAccounts({ ...account, state: { ...sampleState, authUser: idx } }),
       ),
     );
     assert.deepEqual(await readdir(storeDir), ["cookies.json"]);
@@ -389,7 +242,7 @@ try {
 
     // In-memory store isolates callers from internal state mutation.
     const memStore = new MultiAccountCookieStore();
-    await memStore.upsertAccount(account);
+    await memStore.upsertAccounts(account);
     sampleState.cookies[0]!.value = "mutated";
     const memLoaded = await memStore.loadAll();
     assert.equal(memLoaded[0]?.state.cookies[0]?.value, "s1");
@@ -399,7 +252,7 @@ try {
     await rm(tempRoot, { recursive: true, force: true });
   }
 
-  // Auto-continue marker stripping, tail prefix matching, and synthetic prompt detection
+  // Auto-continue marker stripping, tail prefix matching
   assert.deepEqual(stripAutoContinueMarker(AUTO_CONTINUE_MARKER), { text: "", continued: true });
   assert.deepEqual(stripAutoContinueMarker(`  ${AUTO_CONTINUE_MARKER}\n`), { text: "", continued: true });
   assert.deepEqual(stripAutoContinueMarker(`Checked 3 files.\n\n  ${AUTO_CONTINUE_MARKER}  \n`), {
@@ -417,20 +270,6 @@ try {
   assert.equal(isAutoContinueTailPrefix("\n[mek"), true);
   assert.equal(isAutoContinueTailPrefix(`\n  ${AUTO_CONTINUE_MARKER}\n`), true);
   assert.equal(isAutoContinueTailPrefix("\n[mekugi:other"), false);
-  const ctxStart = "\n\n<mekugi-session-context>\nStanding instructions already loaded for this session. Do not repeat them in your reply.\n\n";
-  const ctxEnd = "\n</mekugi-session-context>";
-  assert.equal(
-    isSyntheticAutoContinuePrompt(
-      `[Use Mekugi Devbox for shell, files, and figures]\n\n${AUTO_CONTINUE_PROMPT}${ctxStart}${AUTO_CONTINUE_CONTEXT_TAG}\nrest${ctxEnd}`,
-    ),
-    true,
-  );
-  assert.equal(
-    isSyntheticAutoContinuePrompt(`${AUTO_CONTINUE_PROMPT}${ctxStart}regular context${ctxEnd}`),
-    false,
-  );
-  assert.equal(isSyntheticAutoContinuePrompt(AUTO_CONTINUE_PROMPT), false);
-
   // Clean lmdx_content placeholders without eating adjacent prose
   assert.equal(
     cleanGeminiMarkdown(
@@ -502,13 +341,13 @@ try {
     assert.equal(migrated.length, 1);
     assert.equal(migrated[0]?.id, "legacy");
 
-    await multi.upsertAccount({
+    await multi.upsertAccounts({
       id: "a@example.com",
       email: "a@example.com",
       state: migrated[0]!.state,
       updatedAt: 1,
     });
-    await multi.upsertAccount({
+    await multi.upsertAccounts({
       id: "b@example.com",
       email: "b@example.com",
       state: {
@@ -525,12 +364,15 @@ try {
       both.map((a) => a.id),
       ["a@example.com", "b@example.com"],
     );
-    await multi.updateAccountState("b@example.com", {
-      authUser: 0,
-      cookies: [
-        { name: "SAPISID", value: "s_b_rotated", domain: ".google.com", path: "/" },
-        { name: "__Secure-1PSID", value: "p_b", domain: ".google.com", path: "/" },
-      ],
+    await multi.upsertAccounts({
+      ...both[1]!,
+      state: {
+        authUser: 0,
+        cookies: [
+          { name: "SAPISID", value: "s_b_rotated", domain: ".google.com", path: "/" },
+          { name: "__Secure-1PSID", value: "p_b", domain: ".google.com", path: "/" },
+        ],
+      },
     });
     const afterRot = await new MultiAccountCookieStore(multiPath).loadAll();
     assert.equal(
@@ -548,7 +390,7 @@ try {
   }
 
   console.log(
-    "PASS: cookie formats, MultiAccountCookieStore, JSPB, SAPISIDHASH, bootstrap, conversation lists, rotation, usage limits, and lmdx sanitization",
+    "PASS: cookie formats, MultiAccountCookieStore, JSPB, SAPISIDHASH, bootstrap, connector discovery, rotation, usage limits, and lmdx sanitization",
   );
 } finally {
   server.stop(true);

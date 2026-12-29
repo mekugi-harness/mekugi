@@ -1,4 +1,5 @@
-import { acp, selectBestGeminiAccount, type AcpGeminiAccountInfo } from "./acp.svelte";
+import { GEMINI_WEB } from "./protocol";
+import type { Machine } from "./hub.svelte";
 import { hub } from "./hub.svelte";
 
 export interface ExtensionGeminiTarget {
@@ -56,41 +57,30 @@ declare global {
   }
 }
 
-function summarizeAccounts(accounts: readonly AcpGeminiAccountInfo[]) {
-  return accounts.map((acc) => ({
-    id: acc.id,
-    email: acc.email || acc.id,
-    connected: acc.connected,
-    ...(acc.usage?.fiveHour ? { fiveHourLeft: acc.usage.fiveHour.remainingPercent } : {}),
-    ...(acc.usage?.weekly ? { weeklyLeft: acc.usage.weekly.remainingPercent } : {}),
-  }));
+function describe(machine: Machine): ExtensionGeminiTarget {
+  const catalog = machine.gemini?.catalog?.gemini;
+  return {
+    machineId: machine.id,
+    machineLabel: machine.label,
+    agentId: GEMINI_WEB,
+    agentLabel: "Gemini",
+    ready: !!catalog?.selectedId,
+    defaultAccountId: catalog?.selectedId ?? undefined,
+    accounts: (machine.gemini?.saved ?? []).map(({ id, email }) => {
+      const live = catalog?.accounts.find((a) => a.id === id);
+      return {
+        id,
+        email,
+        connected: !!live,
+        fiveHourLeft: live?.fiveHourRemaining ?? undefined,
+        weeklyLeft: live?.weeklyRemaining ?? undefined,
+      };
+    }),
+  };
 }
 
-function collectTargets(filter?: { machineId?: string; agentId?: string }) {
-  const out: Array<{
-    machineId: string;
-    machineLabel: string;
-    agentId: string;
-    agentLabel: string;
-    ready: boolean;
-  }> = [];
-  for (const machine of hub.machines) {
-    if (filter?.machineId && machine.id !== filter.machineId) continue;
-    const state = acp.forMachine(machine.id);
-    if (!state || state.connection !== "open") continue;
-    for (const agent of state.agents) {
-      if (agent.kind !== "gemini") continue;
-      if (filter?.agentId && agent.id !== filter.agentId) continue;
-      out.push({
-        machineId: machine.id,
-        machineLabel: machine.label,
-        agentId: agent.id,
-        agentLabel: agent.label || "Gemini",
-        ready: agent.ready,
-      });
-    }
-  }
-  return out;
+function machines() {
+  return hub.machines.filter((m) => m.connection === "open" && m.gemini);
 }
 
 export function installGeminiExtensionBridge(): void {
@@ -99,34 +89,16 @@ export function installGeminiExtensionBridge(): void {
   window.mekugiGeminiSync = {
     version: 1,
     status() {
-      const targets: ExtensionGeminiTarget[] = collectTargets().map((t) => {
-        const details = acp.forMachine(t.machineId)?.agentAuthDetails.get(t.agentId);
-        const accounts = details?.accounts ?? [];
-        const best = selectBestGeminiAccount(accounts);
-        return {
-          ...t,
-          defaultAccountId: best?.id ?? details?.defaultAccountId,
-          accounts: summarizeAccounts(accounts),
-        };
-      });
-      return { targets };
+      return { targets: machines().map(describe) };
     },
     async syncCookies(cookies, options = {}) {
       const serialized = typeof cookies === "string" ? cookies : JSON.stringify(cookies);
-      const targets = collectTargets({
-        machineId: options.machineId,
-        agentId: options.agentId,
-      });
-      if (!targets.length) {
-        return { results: [] };
-      }
       const results: ExtensionSyncTargetResult[] = [];
-      for (const target of targets) {
-        const state = acp.forMachine(target.machineId);
-        if (!state) continue;
+      for (const machine of machines()) {
+        if (options.machineId && options.machineId !== machine.id) continue;
+        if (options.agentId && options.agentId !== GEMINI_WEB) continue;
         try {
-          const res = await state.authenticateAgent(target.agentId, {
-            methodId: "gemini-cookies",
+          const synced = await machine.syncGemini({
             cookies: serialized,
             discoverAllAccounts: options.discoverAllAccounts ?? true,
             ...(Array.isArray(options.selectedAuthUsers)
@@ -136,35 +108,17 @@ export function installGeminiExtensionBridge(): void {
               ? { selectedEmails: options.selectedEmails }
               : {}),
           });
-          const details = state.agentAuthDetails.get(target.agentId);
-          const accounts = details?.accounts ?? [];
-          const best = selectBestGeminiAccount(accounts);
-          const rawSkipped = Array.isArray(res.skippedAccounts) ? res.skippedAccounts : [];
-          const skippedAccounts = rawSkipped
-            .filter(
-              (item): item is { email: string; reason: string } =>
-                Boolean(item) &&
-                typeof item === "object" &&
-                typeof (item as { email?: unknown }).email === "string" &&
-                typeof (item as { reason?: unknown }).reason === "string",
-            )
-            .map((item) => ({ email: item.email, reason: item.reason }));
+          if (!synced.length) throw new Error("No Gemini accounts were synced.");
+          const target = describe(machine);
           results.push({
-            machineId: target.machineId,
-            machineLabel: target.machineLabel,
-            agentId: target.agentId,
-            agentLabel: target.agentLabel,
+            ...target,
             ok: true,
-            defaultAccountId: best?.id ?? details?.defaultAccountId,
-            accounts: summarizeAccounts(accounts),
-            skippedAccounts,
+            accounts: target.accounts.filter(({ id }) => synced.includes(id)),
+            skippedAccounts: [],
           });
         } catch (err) {
           results.push({
-            machineId: target.machineId,
-            machineLabel: target.machineLabel,
-            agentId: target.agentId,
-            agentLabel: target.agentLabel,
+            ...describe(machine),
             ok: false,
             error: err instanceof Error ? err.message : "Could not sync Google accounts.",
             accounts: [],

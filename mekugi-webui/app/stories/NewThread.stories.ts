@@ -359,6 +359,56 @@ export const GeminiContext: Story = {
   },
 };
 
+export const GeminiThread: Story = {
+  tags: ["webui-only"],
+  args: { startGemini: true, draft: "Check the build", onrequest: fn(), onstart: fn() },
+  async play({ canvas, userEvent, args }) {
+    await userEvent.click(await canvas.findByRole("button", { name: "Mekugi context" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Start Gemini thread" }));
+    await waitFor(() =>
+      expect(args.onstart).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          threadId: "main",
+          input: [expect.objectContaining({ type: "text", text: "Check the build" })],
+        }),
+      ),
+    );
+    await expect(args.onrequest).toHaveBeenCalledWith("thread/start", {
+      modelProvider: "gemini-web",
+      cwd: args.workspace,
+      model: "2",
+      config: { gemini_web: { account_id: "ada@example.org", workspace_context: false } },
+    });
+    await expect(args.onrequest).toHaveBeenCalledWith("model/list", {
+      threadId: "main",
+      includeHidden: false,
+    });
+    for (const method of [
+      "profile/list",
+      "permissionProfile/list",
+      "hooks/list",
+      "thread/prediction/request",
+    ])
+      await expect(args.onrequest).not.toHaveBeenCalledWith(method, expect.anything());
+    await expect(await canvas.findByRole("button", { name: "Dictate" })).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: "Thread actions" }));
+    const page = within(document.body);
+    await expect(await page.findByRole("menuitem", { name: "Rename" })).toBeVisible();
+    await expect(page.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+  },
+};
+
+export const GeminiFiles: Story = {
+  tags: ["webui-only"],
+  args: { startGemini: true },
+  async play({ canvas, userEvent }) {
+    const input = await canvas.findByRole("textbox", { name: "First message" });
+    await userEvent.click(input);
+    await userEvent.keyboard("@");
+    await expect(await canvas.findByText("src/index.ts")).toBeVisible();
+  },
+};
+
 export const GeminiProvider: Story = {
   tags: ["webui-only"],
   args: { geminiProvider: true },
@@ -380,5 +430,11 @@ export const GeminiProvider: Story = {
     await expect(geminiTrigger.querySelector("img")).toBeNull();
     await expect(canvas.getByRole("button", { name: "Dictate" })).toBeVisible();
     await expect(canvas.queryByTitle("Execution machine")).toBeNull();
+    await expect(canvas.queryByRole("combobox", { name: "Model profile" })).toBeNull();
+    await expect(dialog.queryByRole("radiogroup", { name: "Reasoning effort" })).toBeNull();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Gemini account" }));
+    await userEvent.click(await within(body).findByText("backup@example.org"));
+    await expect(await dialog.findByText("Backup model")).toBeVisible();
+    await expect(dialog.queryByText("Gemini 3 Pro")).toBeNull();
   },
 };

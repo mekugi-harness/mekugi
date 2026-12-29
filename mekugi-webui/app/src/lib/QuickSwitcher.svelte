@@ -6,7 +6,7 @@
   import { acp } from "./acp.svelte";
   import { basename, statusText } from "./format";
   import { hub } from "./hub.svelte";
-  import { threadName } from "./listings";
+  import { nativeBackend, threadName } from "./listings";
   import Mark from "./Mark.svelte";
   import { useSettings } from "./settings-context";
   import { appearance, themes } from "./theme.svelte";
@@ -84,6 +84,7 @@
         const workspace = s.workspace ? basename(s.workspace) : undefined;
         const haystack = [
           title,
+          nativeBackend(s).label,
           s.description ?? "",
           s.workspace ?? "",
           machine.label,
@@ -99,7 +100,7 @@
           title,
           subtitle: workspace,
           machine: label,
-          backend: "mekugi",
+          backend: nativeBackend(s).kind,
           tone: s.status.alert ? "alert" : s.status.running ? "running" : "none",
           waiting: s.waiting,
           current: view.machine === machine.id && view.session === s.id && !view.acpAgent,

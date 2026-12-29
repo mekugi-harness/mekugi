@@ -28,7 +28,7 @@ export type Connection =
 export interface RequestOptions {
   signal?: AbortSignal;
 }
-export type ResourceKind = "content" | "file" | "image" | "attachment-image";
+export type ResourceKind = "content" | "file" | "image" | "attachment-image" | "gemini/accounts";
 type StateListener = (state: Connection, error?: TransportError) => void;
 type OpenListener = (info: InitializeResponse) => void;
 type NotificationListener = (notification: ServerNotification) => void;
@@ -542,9 +542,7 @@ function attachmentBearing(method: RemoteHumanMethod, params: unknown): boolean 
 }
 
 type NativeTarget = { profile?: string } | { thread: string };
-export type DictationTarget =
-  | NativeTarget
-  | { agentId: string; accountId?: string; sessionId?: string };
+export type DictationTarget = NativeTarget | { agentId: string } | { geminiAccountId: string };
 export type DictationRequest = DictationTarget | { prewarm: NativeTarget };
 
 export class Connector {
@@ -753,8 +751,15 @@ export class Connector {
         cache: "no-store",
         signal,
       });
+      if (kind === "gemini/accounts" && response.status === 502)
+        throw new TransportError(
+          "Check Google sign-in and the Mekugi Devbox connection.",
+          "refused",
+          502,
+        );
       if (!response.ok) throw await resourceError(response);
       const json =
+        kind === "gemini/accounts" ||
         kind === "content" ||
         kind === "file" ||
         (kind === "attachment-image" && params.body && "probe" in params.body && params.body.probe);
@@ -800,6 +805,7 @@ function pause(milliseconds: number | undefined, signal: AbortSignal): Promise<v
 }
 
 export interface Selection {
+  provider?: "gemini-web";
   allMachines?: boolean;
   machine?: string;
   newThread?: boolean;
@@ -817,6 +823,7 @@ export interface Selection {
 }
 
 export const EMPTY_SELECTION: Selection = {
+  provider: undefined,
   allMachines: undefined,
   machine: undefined,
   newThread: false,
@@ -844,7 +851,10 @@ export function selectionHash(selection: Selection): string {
       params.set("scope", "all");
     return params.size ? `#${params}` : "";
   }
-  if (selection.machine && selection.newThread && !selection.session) params.set("new", "1");
+  if (selection.machine && selection.newThread && !selection.session) {
+    params.set("new", "1");
+    if (selection.provider) params.set("provider", selection.provider);
+  }
   if (selection.machine && selection.session) params.set("thread", selection.session);
   if (selection.machine && selection.allMachines && (selection.session || selection.newThread))
     params.set("scope", "all");
@@ -880,6 +890,7 @@ export function parseSelection(hash: string): Selection {
     ...(acpSession ? { acpSession } : {}),
     ...(newAcp ? { newAcp: true } : {}),
     ...(message ? { message } : {}),
+    ...(newThread && params.get("provider") === "gemini-web" ? { provider: "gemini-web" } : {}),
     ...(fromThread ? { fromThread } : {}),
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),

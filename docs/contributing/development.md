@@ -303,8 +303,9 @@ just test-native
 just package-native
 ```
 
-Building needs Python 3.11+, Rustup, a C/C++ toolchain and, on Linux,
-`pkg-config`, `libcap-dev`, `libssl-dev` and `zlib1g-dev`. Rustup selects the
+Building needs Python 3.11+, Bun 1.4.4+, Rustup and a C/C++ toolchain.
+Linux builds also need `pkg-config`, `libcap-dev`, `libssl-dev` and
+`zlib1g-dev`. Rustup selects the
 fork's pinned toolchain; the build uses its pinned V8 downloader. First builds need network
 access. Checks and tests default to `dev-small`. Local builds through
 `just build-native` and `just install` use the release profile with
@@ -401,9 +402,9 @@ Builds and the default native regression suite put executables in `bin/native`;
 packaging puts the archive in `bin/mekugi-native.tar.gz`. Native recipes accept
 `--output` and `--archive` to change these paths. `just build-binaries` places
 the complete client and runtime together in `bin/`; `just install` installs both
-in `~/.local/bin`. Keep the server beside
-`codex-code-mode-host`. The archive also includes protocol
-schemas, the bundled model catalog, licenses and the source revision. Shells and
+in `~/.local/bin`. Keep the server beside `codex-code-mode-host` and the
+bundled Gemini adapter (`gemini-web.ts`). The archive also includes protocol
+schemas, the model catalog, licenses and the source revision. Shells and
 `rg` remain host tools.
 Release CI packages native Linux amd64/arm64 and macOS arm64 builds.
 
@@ -505,7 +506,7 @@ Inspect `process.jsonl` for timestamps, PID, build and exit evidence; read
 to 1 MiB per server. These files are unsanitized and expire after 14 inactive days.
 
 To check inline answers through a live ACP provider, stage the native
-runtime first. Run once with `agy` and once with `gemini`:
+runtime first and sign in to Antigravity:
 
 ```sh
 MEKUGI_ANSWER_TEST_BIN="$PWD/bin/native/mekugi-app-server" \
@@ -513,38 +514,41 @@ MEKUGI_ANSWER_TEST_BIN="$PWD/bin/native/mekugi-app-server" \
     -tags=e2e -run '^TestLiveProviderAnswer$' -count=1 -v
 ```
 
-Each run sends a slider and formula example, consumes quota and can
-leave a saved chat. Sign into AGY or sync a paid Gemini account first.
-The test uses a temporary copy of Gemini cookies and disables workspace
-context. It checks streamed delivery, reconnect and a history refresh.
-A provider may deliver a complete block without a separate preview.
-The test does not call external tools.
+The test sends a slider and formula example, consumes quota and can
+leave a saved chat. It checks streamed delivery, reconnect and a
+history refresh. A provider may deliver a complete block without a
+separate preview.
 
-For **Gemini Web**, check Task mode separately from answer delivery.
-A model ID alone does not identify the mode. This offline test checks
-the Task fields, image references and follow-up turns sent through ACP:
+For **Gemini Web**, check the adapter and the native turn separately:
 
 ```sh
-bun internal/acpbridge/gemini/acp-adapter.test.ts
+just test-gemini-transport
+just test-native --integration-test codex-app-server:all=gemini_web
 ```
 
-For a **live** check, run this from the checkout on the connector host.
-Use the connector's trusted HTTP(S) URL, its bearer token file path (not
-the token), and a synced Google account with Neon:
+For a live check, use a private preview daemon and
+[matching Devbox and connector](../guide/remote.md#gemini-web). Set
+`socket` to its private control socket, `project` to a disposable
+directory, and `model` to a current ID from `model/list` on
+`gemini-web`. Use a project and configuration safe to send to Google.
+This test sends a real prompt and
+[session context](../guide/providers.md#gemini-web-session-context),
+consumes quota and asks Devbox to run a read-only command.
 
 ```sh
-bun scripts/test-gemini-neon.ts --live "$url" "$token_file" "$email"
+just preview-gemini-smoke --provider gemini-web --model "$model" \
+  --socket "$socket" --cwd "$project" --keep-thread
 ```
 
-The default prompt expects `OK`. Append `--images` to send two synthetic
-PNGs instead and check that Neon names their colors in order. Both checks
-require a streamed answer, `end_turn`, and a reopened Web UI snapshot
-with Neon, the original prompt and the answer.
+To check the connector, replace `--socket "$socket"` with
+`--url "wss://HOST/api/control" --token-file "$token_file"`. Add
+`--codex-home "$preview_home"` to check its local rollout too.
 
-Each run sends one real prompt and the
-[session instructions](../guide/providers.md#gemini-web-session-context)
-to Google. It consumes quota and can leave a saved conversation, even on
-failure. The script never deletes conversations.
+Compare the streamed summary, commands and reply to the retained items.
+Also send a turn in the HTTPS Web UI through the WSS connector. Check
+dictation in a draft and a bound thread, review a live edit and reopen
+the thread after restarting the preview daemon. Check the same command,
+diff and answer, not just the presence of a saved thread.
 
 ## Profile live sessions
 

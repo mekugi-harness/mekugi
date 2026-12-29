@@ -7,6 +7,7 @@
     ReasoningEffort,
     ThreadSettingsUpdateParams,
   } from "./protocol";
+  import { GEMINI_WEB } from "./protocol";
   import { semantic } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText } from "./transport";
@@ -25,13 +26,16 @@
     shellTarget?: string;
     acpStream?: AcpStreamAdapter;
     onerror: (message?: string) => void;
-    onmodels?: (models: Model[], loaded: boolean) => void;
+    onmodels?: (models: Model[], loaded: boolean, accountId?: string) => void;
   } = $props();
   let available = $state(0);
   const stream = $derived(streams.current);
   let busy = $state(false);
   let threadModels = $state.raw<Model[]>([]);
   let modelsLoaded = $state(false);
+  let geminiAccountId = $state<string>();
+  let catalogRevision = $state(0);
+  const isGemini = $derived(stream.session?.modelProvider === GEMINI_WEB);
   let profiles = $state.raw<PermissionProfileListResponse["data"]>([]);
   let updateError = $state<string>();
   let profileError = $state<string>();
@@ -47,11 +51,13 @@
     const target = stream.machine;
     const threadId = catalogThread;
     if (!target || target.connection !== "open" || !threadId || !catalogAttached) return;
+    if (isGemini) void catalogRevision;
     const key = `${target.id}:${threadId}`;
     void catalogWorkspace;
     if (loadedKey !== key) {
       loadedKey = key;
       threadModels = [];
+      geminiAccountId = undefined;
       modelsLoaded = false;
       profiles = [];
       updateError = undefined;
@@ -64,12 +70,14 @@
       .then((res) => {
         if (!signal.aborted) {
           threadModels = res.data ?? [];
+          geminiAccountId = res.gemini?.selectedId ?? undefined;
           modelsLoaded = true;
         }
       })
-      .catch(() => {
-        // Keep results for this thread if a refresh fails.
+      .catch((err) => {
+        if (!signal.aborted && isGemini) profileError = errorText(err);
       });
+    if (isGemini) return () => request.abort();
     void target
       .request<PermissionProfileListResponse>("permissionProfile/list", { threadId }, { signal })
       .then((res) => {
@@ -114,10 +122,10 @@
   );
   const guard = $derived(session?.remoteWriteGuard);
   const hasPermissions = $derived(
-    profiles.length > 0 || currentApprovalPolicy != null || guard != null,
+    !isGemini && (profiles.length > 0 || currentApprovalPolicy != null || guard != null),
   );
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
-  $effect(() => onmodels?.(threadModels, modelsLoaded));
+  $effect(() => onmodels?.(threadModels, modelsLoaded, geminiAccountId));
   const selectedModel = $derived(
     threadModels.find((m) => m.id === currentModel || m.model === currentModel),
   );
@@ -216,17 +224,21 @@
   {:else if session}
     {#if threadModels.some((item) => !item.hidden)}
       <ModelControl
+        providerKind={isGemini ? "gemini" : "mekugi"}
+        onopen={() => {
+          if (isGemini) catalogRevision++;
+        }}
         models={threadModels.filter((item) => !item.hidden)}
         model={currentModel}
         effort={currentEffort}
         {fast}
-        profile={profileLabel}
+        profile={isGemini ? undefined : profileLabel}
         compact={available < 88}
         showEffort={available >= 170}
         disabled={disabled || busy}
         onmodel={(model) => void update({ model })}
         oneffort={(effort) => void update({ effort: effort as ReasoningEffort })}
-        onfast={fastTier
+        onfast={!isGemini && fastTier
           ? () => void update({ serviceTier: fast ? "default" : fastTier })
           : undefined}
         extra={hasPermissions ? permissions : undefined}

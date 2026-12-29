@@ -3,7 +3,6 @@ package acpbridge
 import (
 	"bytes"
 	"cmp"
-	"context"
 	json "encoding/json/v2"
 	"io"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/parser"
@@ -36,37 +34,9 @@ func (b *Bridge) ServeMarkdownImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if cfg.Kind == "gemini" && strings.HasPrefix(path, "gemini-video/") {
-		if !b.serveGeminiVideo(w, r, key, path) {
-			http.NotFound(w, r)
-		}
-		return
-	}
 	if !serveLocalImage(w, imageRoot(cfg, key.sessionID, cwd, path), path) {
 		http.NotFound(w, r)
 	}
-}
-
-func (b *Bridge) serveGeminiVideo(w http.ResponseWriter, r *http.Request, key sessionKey, path string) bool {
-	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
-	defer cancel()
-	proc, err := b.agents[key.agentID].ensureProcess(ctx, true)
-	if err != nil {
-		return false
-	}
-	params, err := json.Marshal(map[string]string{"sessionId": key.sessionID, "path": path})
-	if err != nil {
-		return false
-	}
-	reply, err := proc.call(ctx, "session/video", params)
-	var video struct {
-		Data []byte `json:"data"`
-	}
-	if err != nil || reply.Error != nil || json.Unmarshal(reply.Result, &video) != nil ||
-		len(video.Data) > maxMarkdownImage || http.DetectContentType(video.Data) != "video/mp4" {
-		return false
-	}
-	return writeMarkdownMedia(w, video.Data)
 }
 
 func imageRoot(cfg AgentConfig, sessionID, cwd, path string) string {

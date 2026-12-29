@@ -1,0 +1,1068 @@
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::Context;
+use anyhow::Result;
+use app_test_support::TestAppServer;
+use codex_app_server_protocol::RequestId;
+use codex_code_mode::devbox::Call;
+use codex_utils_cargo_bin::write_executable;
+use pretty_assertions::assert_eq;
+use serde_json::Value;
+use serde_json::json;
+use tempfile::TempDir;
+use tokio::time::timeout;
+use uuid::Uuid;
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+// Substitute only the Google transport. The request is produced by the
+// ordinary app-server, including its real config, hooks, skills and tools.
+const PROVIDER: &str = r#"#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+home = Path(__file__).parent
+
+def send(value):
+    print(json.dumps({"result":value}), flush=True)
+
+req = json.loads(sys.stdin.readline())
+if req["op"] == "catalog":
+    mode = int((home / "mode").read_text())
+    (home / "owner").write_text(req["accountId"] or "")
+    send({"gemini":{"selectedId":"test-account","accounts":[
+          {"id":"test-account","email":"test@example.invalid",
+           "fiveHourRemaining":90,"weeklyRemaining":68}]},
+          "models":[{"displayName":f"Remote {mode}","description":"current",
+                     "mode":mode,"isDefault":True}]})
+elif req["op"] == "delete":
+    (home / "deleted").write_text(req["cursor"])
+    send({})
+else:
+    (home / "request").write_text(json.dumps(req))
+    if (home / "fail").exists():
+        sys.exit(2)
+    send({"type":"ready"})
+    send({"type":"cursor","cursor":'{"cid":"remote","token":"opaque"}'})
+    send({"type":"thought","text":"Inspecting "})
+    send({"type":"thought","text":"the project"})
+    if (home / "block").exists():
+        assert sys.stdin.readline() == ""
+        sys.exit()
+    if (home / "suspend").exists():
+        (home / "suspend").unlink()
+        for _ in range(2):
+            assert json.loads(sys.stdin.readline()) == {"tool":True}
+            assert json.loads(sys.stdin.readline()) == {"tool":False}
+            assert not (home / "deleted").exists()
+    if req["files"] and (home / "use-devbox").exists():
+        for _ in range(4):
+            assert json.loads(sys.stdin.readline()) == {"tool":True}
+            assert json.loads(sys.stdin.readline()) == {"tool":False}
+    send({"type":"text","text":"Provisional text."})
+    send({"type":"revision","previous":"Provisional text.","text":"Project inspected."})
+    send({"type":"done"})
+"#;
+
+async fn launch(home: &Path) -> Result<TestAppServer> {
+    let runner = home.join("provider");
+    write_executable(&runner, PROVIDER)?;
+    TestAppServer::builder()
+        .with_codex_home(home)
+        .with_env_overrides(&[
+            ("MEKUGI_GEMINI_WEB_RUNNER", runner.to_str()),
+            ("OPENAI_API_KEY", None),
+            ("CODEX_API_KEY", None),
+        ])
+        .build_initialized_with_timeout(LIMIT)
+        .await
+}
+
+async fn rpc(app: &mut TestAppServer, method: &str, params: Value) -> Result<Value> {
+    let id = app.send_request(method, Some(params)).await?;
+    timeout(LIMIT, app.read_response(id)).await?
+}
+
+async fn notification(app: &mut TestAppServer, method: &str) -> Result<Value> {
+    timeout(LIMIT, app.read_notification(method)).await?
+}
+
+fn captured(home: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(&std::fs::read(
+        home.join("request"),
+    )?)?)
+}
+
+async fn send(app: &mut TestAppServer, thread: &str, text: &str) -> Result<()> {
+    rpc(
+        app,
+        "turn/start",
+        json!({"threadId":thread,"input":[{"type":"text","text":text}]}),
+    )
+    .await?;
+    let completed = notification(app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
+#[test_case::test_case(true; "with workspace")]
+#[test_case::test_case(false; "without workspace")]
+#[tokio::test]
+async fn native_provider_round_trip(workspace: bool) -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    if workspace {
+        std::fs::write(home.join("use-devbox"), "")?;
+    }
+    let project = TempDir::new()?;
+    let cwd = project.path();
+    std::fs::write(cwd.join("AGENTS.md"), "Project convention: small commits.")?;
+    std::fs::write(cwd.join("chosen.txt"), "User selected source.")?;
+    let skill = cwd.join(".agents/skills/inspect/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap())?;
+    std::fs::write(
+        &skill,
+        "---\nname: inspect\ndescription: Inspect files\n---\nRead individual targets.",
+    )?;
+    std::fs::write(
+        home.join("config.toml"),
+        r#"
+approval_policy = "never"
+model = "gpt-config-default"
+model_instructions_file = "base.md"
+[features]
+hooks = true
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = '''echo '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Hook supplied convention."}}' '''
+"#,
+    )?;
+    std::fs::write(home.join("base.md"), "CUSTOM MODEL INSTRUCTIONS")?;
+    let mut app = launch(home).await?;
+    let hooks = rpc(&mut app, "hooks/list", json!({"cwds":[cwd]})).await?;
+    let hook = &hooks["data"][0]["hooks"][0];
+    let key = hook["key"].as_str().context("configured hook")?;
+    rpc(
+        &mut app,
+        "config/value/write",
+        json!({"keyPath":"hooks.state","mergeStrategy":"upsert",
+               "value":{(key):{"trusted_hash":hook["currentHash"]}}}),
+    )
+    .await?;
+    for mode in [71, 72] {
+        std::fs::write(home.join("mode"), mode.to_string())?;
+        let catalog = rpc(
+            &mut app,
+            "model/list",
+            json!({"modelProvider":"gemini-web"}),
+        )
+        .await?;
+        assert_eq!(catalog["gemini"]["selectedId"], "test-account");
+        assert_eq!(catalog["data"].as_array().unwrap().len(), 1, "{catalog}");
+        assert_eq!(catalog["data"][0]["model"], mode.to_string());
+        assert_eq!(catalog["data"][0]["displayName"], format!("Remote {mode}"));
+    }
+    let mut env = serde_json::to_value(app.auto_env_params()?)?;
+    env["cwd"] = json!(cwd);
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd":cwd,"environments":[env],"modelProvider":"gemini-web",
+            "model":workspace.then_some("72"),
+            "config":{"gemini_web":{"workspace_context":workspace}}
+        }),
+    )
+    .await?;
+    let thread = started["thread"]["id"].as_str().unwrap();
+    assert_eq!(started["modelProvider"], "gemini-web");
+    assert_eq!(started["model"], "72");
+    assert_eq!(started["thread"]["capabilities"]["fork"], false);
+    let quota = rpc(
+        &mut app,
+        "account/rateLimits/read",
+        json!({"threadId":thread}),
+    )
+    .await?;
+    assert_eq!(quota["rateLimits"]["primary"]["usedPercent"], 10);
+    assert_eq!(quota["rateLimits"]["secondary"]["usedPercent"], 32);
+    std::fs::write(home.join("mode"), "73")?;
+    let catalog = rpc(
+        &mut app,
+        "model/list",
+        json!({"threadId":thread,"geminiAccountId":"not-owner"}),
+    )
+    .await?;
+    assert_eq!(std::fs::read_to_string(home.join("owner"))?, "test-account");
+    assert_eq!(catalog["data"][0]["displayName"], "Remote 73");
+    std::fs::write(home.join("mode"), "72")?;
+    let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let file = "data:text/plain;base64,aGVsbG8=";
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread, "input":[
+            {"type":"file","name":"note.txt","url":file},
+            {"type":"text","text":"call-directly @chosen.txt $inspect"},
+            {"type":"skill","name":"inspect","path":skill},
+            {"type":"image","url":image}
+        ]}),
+    )
+    .await?;
+    let summary = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    assert_eq!(summary["delta"], "Inspecting ");
+    let req = captured(home)?;
+    assert_eq!(req["files"], json!([["note.txt", file]]));
+    assert!(req.get("instructions").is_none());
+    assert_eq!(req["cursor"], Value::Null);
+    let input = req["input"].to_string();
+    assert_eq!(req["model"], "72");
+    assert!(!input.contains("CUSTOM MODEL INSTRUCTIONS"), "{input}");
+    assert!(!input.contains("<permissions instructions>"), "{input}");
+    assert!(input.contains("data:image/"), "{input}");
+    assert!(input.contains("User selected source."), "{input}");
+    assert!(input.contains("Read individual targets."), "{input}");
+    assert_eq!(input.contains("Project convention:"), workspace, "{input}");
+    assert_eq!(
+        input.contains("Hook supplied convention."),
+        workspace,
+        "{input}"
+    );
+    assert_eq!(input.contains("environment_facts"), workspace, "{input}");
+    let ticket = if workspace {
+        Some(exercise_devbox(&mut app, thread, cwd, &req).await?)
+    } else {
+        assert!(!input.contains("// @exec:"), "{input}");
+        None
+    };
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    send(&mut app, thread, "second request").await?;
+    let follow_up = captured(home)?;
+    assert!(follow_up["input"].to_string().contains("second request"));
+    assert!(!follow_up["input"].to_string().contains("call-directly"));
+    assert!(
+        !follow_up["input"]
+            .to_string()
+            .contains("Project convention:")
+    );
+    assert!(
+        !follow_up["input"]
+            .to_string()
+            .contains("Project inspected."),
+        "{follow_up}"
+    );
+    assert_eq!(follow_up["accountId"], "test-account");
+    assert_eq!(follow_up["cursor"], r#"{"cid":"remote","token":"opaque"}"#);
+    app.shutdown_gracefully().await?;
+    let mut app = launch(home).await?;
+    let retained = rpc(
+        &mut app,
+        "thread/read",
+        json!({"threadId":thread,"includeTurns":true}),
+    )
+    .await?;
+    let first = retained["thread"]["turns"][0]["items"].to_string();
+    assert!(!first.contains("Provisional text."), "{first}");
+    for expected in ["Inspecting the project", "Project inspected."] {
+        assert!(first.contains(expected), "missing {expected}: {first}");
+    }
+    if let Some(ticket) = ticket {
+        assert_eq!(retained["thread"]["name"], "Inspect project");
+        assert!(!first.contains(&ticket.simple().to_string()));
+        for expected in ["commandExecution", "pwd", "ls -a"] {
+            assert!(first.contains(expected), "missing {expected}: {first}");
+        }
+    }
+    let resumed = rpc(
+        &mut app,
+        "thread/resume",
+        json!({"threadId":thread,"environments":[env]}),
+    )
+    .await?;
+    assert_eq!(resumed["modelProvider"], "gemini-web");
+    let revert = json!({"threadId":thread,"beforeTurnId":completed["turn"]["id"]});
+    for (method, params) in [
+        ("thread/revert", revert.clone()),
+        ("thread/revert/preview", revert),
+        ("thread/fork", json!({"threadId":thread})),
+        (
+            "thread/sample",
+            json!({"threadId":thread,"expectedTurnId":completed["turn"]["id"],"prompt":"test"}),
+        ),
+        (
+            "thread/fork",
+            json!({"threadId":thread,"attachToSource":true}),
+        ),
+    ] {
+        let id = app.send_request(method, Some(params)).await?;
+        let error = timeout(
+            LIMIT,
+            app.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert!(
+            error.error.message.contains("Gemini Web"),
+            "{method}: {error:?}"
+        );
+    }
+    send(&mut app, thread, "cold request").await?;
+    let cold = captured(home)?;
+    assert_eq!(cold["cursor"], follow_up["cursor"]);
+    assert!(!cold["input"].to_string().contains("call-directly"));
+    assert!(!cold["input"].to_string().contains("Project convention:"));
+    assert!(
+        !cold["input"]
+            .to_string()
+            .contains("Hook supplied convention."),
+        "{cold}"
+    );
+    std::fs::write(cwd.join("reload.txt"), "Explicitly reloaded content.")?;
+    rpc(
+        &mut app,
+        "thread/compact/start",
+        json!({"threadId":thread,"contextResetRequestId":"rotate","reload":{"sources":["@reload.txt"]}}),
+    )
+    .await?;
+    let _ = notification(&mut app, "thread/contextReset").await?;
+    let reset = notification(&mut app, "thread/contextReset").await?;
+    assert_eq!(reset["status"], "completed", "{reset}");
+    assert_eq!(
+        std::fs::read_to_string(home.join("deleted"))?,
+        cold["cursor"]
+    );
+    let _ = notification(&mut app, "turn/completed").await?;
+    send(&mut app, thread, "after reset").await?;
+    let reset = captured(home)?;
+    assert_eq!(reset["cursor"], Value::Null);
+    assert_eq!(
+        reset["input"].to_string().contains("Project convention:"),
+        workspace
+    );
+    assert_eq!(reset["input"].to_string().contains("// @exec:"), workspace);
+    assert!(reset["input"].to_string().contains("after reset"));
+    assert!(!reset["input"].to_string().contains("Project inspected."));
+    assert!(
+        reset["input"]
+            .to_string()
+            .contains("Explicitly reloaded content."),
+        "{reset}"
+    );
+    assert_eq!(
+        reset["input"]
+            .to_string()
+            .contains("Hook supplied convention."),
+        workspace
+    );
+    std::fs::write(cwd.join("reload.txt"), "Freshly read on rollover.")?;
+    rpc(
+        &mut app,
+        "thread/compact/start",
+        json!({"threadId":thread,"contextResetRequestId":"reuse"}),
+    )
+    .await?;
+    let _ = notification(&mut app, "turn/completed").await?;
+    send(&mut app, thread, "after second reset").await?;
+    let reused = captured(home)?;
+    assert_eq!(reused["cursor"], Value::Null);
+    let text = reused["input"].to_string();
+    assert!(text.contains("Freshly read on rollover."), "{text}");
+    assert!(!text.contains("Explicitly reloaded content."));
+
+    std::fs::write(home.join("block"), "")?;
+    let waiting = rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread,
+        "input":[{"type":"text","text":"wait for cancellation"}]}),
+    )
+    .await?;
+    loop {
+        let summary = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+        if summary["turnId"] == waiting["turn"]["id"] {
+            break;
+        }
+    }
+    rpc(
+        &mut app,
+        "turn/interrupt",
+        json!({"threadId":thread,"turnId":waiting["turn"]["id"]}),
+    )
+    .await?;
+    let interrupted = notification(&mut app, "turn/completed").await?;
+    assert_eq!(interrupted["turn"]["status"], "interrupted");
+    std::fs::rename(home.join("block"), home.join("fail"))?;
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread,
+        "input":[{"type":"text","text":"worker failure"}]}),
+    )
+    .await?;
+    let failed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(failed["turn"]["status"], "failed", "{failed}");
+    std::fs::remove_file(home.join("fail"))?;
+    send(&mut app, thread, "try again").await?;
+    let recovered = captured(home)?;
+    assert!(recovered["input"].to_string().contains("try again"));
+    assert!(!recovered["input"].to_string().contains("worker failure"));
+    std::fs::remove_file(home.join("deleted"))?;
+    rpc(&mut app, "thread/delete", json!({"threadId":thread})).await?;
+    assert_eq!(
+        std::fs::read_to_string(home.join("deleted"))?,
+        recovered["cursor"]
+    );
+    Ok(())
+}
+
+// The native queue holds steers until the Google exchange can receive
+// input. Crossing the token limit must not delete a suspended conversation.
+#[test_case::test_case(false; "same cursor")]
+#[test_case::test_case(true; "roll over after tool")]
+#[tokio::test]
+async fn steer_during_exchange(rollover: bool) -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    let config = if rollover {
+        "model_auto_compact_token_limit = 4096\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        home.join("config.toml"),
+        format!("{config}tool_output_token_limit = 8000\n[features]\ninstant_interrupt = false\n"),
+    )?;
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd":home, "modelProvider":"gemini-web"
+        }),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    let turn = rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId":thread, "input":[{"type":"text","text":"use Devbox"}]
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket = ticket(&captured(home)?)?;
+    rpc(
+        &mut app,
+        "turn/steer",
+        json!({
+            "threadId":thread, "expectedTurnId":turn["turn"]["id"],
+            "input":[{"type":"text","text":"accepted steer"}]
+        }),
+    )
+    .await?;
+    for _ in 0..2 {
+        let result = timeout(
+            LIMIT,
+            Call::Exec {
+                input: r#"text("unchanged-".repeat(2000))"#.into(),
+            }
+            .invoke(ticket),
+        )
+        .await??;
+        assert!(
+            result.text.contains(&"unchanged-".repeat(2000)),
+            "{result:?}"
+        );
+    }
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    let next = captured(home)?;
+    assert!(
+        next["input"].to_string().contains("accepted steer"),
+        "{next}"
+    );
+    assert_eq!(next["cursor"].is_null(), rollover, "{next}");
+    assert_eq!(home.join("deleted").exists(), rollover);
+    Ok(())
+}
+
+fn ticket(req: &Value) -> Result<Uuid> {
+    let pragma = req["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter_map(|part| part["text"].as_str())
+        .flat_map(str::lines)
+        .find_map(|line| line.strip_prefix("// @exec: "))
+        .context("no Devbox frame")?;
+    Ok(Uuid::parse_str(
+        serde_json::from_str::<Value>(pragma)?["receipt"]
+            .as_str()
+            .unwrap(),
+    )?)
+}
+
+async fn exercise_devbox(
+    app: &mut TestAppServer,
+    thread: &str,
+    cwd: &Path,
+    req: &Value,
+) -> Result<Uuid> {
+    let input = req["input"].to_string();
+    assert!(input.find("// @exec:").context("ticket")? < input.find("call-directly").unwrap());
+    let ticket = ticket(req)?;
+    let id = app
+        .send_request(
+            "turn/start",
+            Some(json!({
+                "threadId":thread,"input":[{"type":"text","text":"overlap"}]
+            })),
+        )
+        .await?;
+    timeout(
+        LIMIT,
+        app.read_stream_until_error_message(RequestId::Integer(id)),
+    )
+    .await??;
+    let reply = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"await tools.title({title:"Inspect project"})
+text(await tools.exec_command({cmd:"pwd"}))"#
+                .into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        reply.success && reply.text.contains(cwd.to_str().unwrap()),
+        "{}",
+        reply.text
+    );
+    let renamed = notification(app, "thread/name/updated").await?;
+    assert_eq!(renamed["threadId"], thread);
+    assert_eq!(renamed["threadName"], "Inspect project");
+    let reply = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"text(await tools.exec_command({cmd:"ls -a"}))"#.into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        reply.success && reply.text.contains("AGENTS.md"),
+        "{}",
+        reply.text
+    );
+    let reply = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"// @exec: {"yield_time_ms":0}
+await tools.exec_command({cmd: "until test -f release; do sleep 0.02; done"})
+text("released")"#
+                .into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    let cell_id = reply.yielded.context("expected a native cell ID")?;
+    std::fs::write(cwd.join("release"), "")?;
+    let reply = timeout(
+        LIMIT,
+        Call::Wait {
+            cell_id,
+            yield_time_ms: 5000,
+            max_tokens: None,
+            terminate: false,
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        reply.success && reply.text.contains("released"),
+        "{reply:?}"
+    );
+    Ok(ticket)
+}
+
+#[tokio::test]
+async fn gemini_web_resumes_usage_and_rolls_over_at_the_configured_limit() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    let project = TempDir::new()?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({"cwd":project.path(),"modelProvider":"gemini-web"}),
+    )
+    .await?;
+    let thread = started["thread"]["id"].as_str().context("thread id")?;
+    send(&mut app, thread, &"large input ".repeat(8000)).await?;
+    let before = rpc(&mut app, "thread/context/read", json!({"threadId":thread})).await?;
+    assert!(before["usedTokens"].as_i64().context("usage")? > 16_000);
+    assert!(!home.join("deleted").exists());
+    app.shutdown_gracefully().await?;
+
+    // The saved estimate is still useful; the old window is not a thread override.
+    std::fs::write(
+        home.join("config.toml"),
+        "model_context_window = 320000\nmodel_auto_compact_token_limit = 16000\n",
+    )?;
+    let mut app = launch(home).await?;
+    let resumed = rpc(&mut app, "thread/resume", json!({"threadId":thread})).await?;
+    let replay = notification(&mut app, "thread/tokenUsage/updated").await?;
+    assert_eq!(resumed["thread"]["contextWindow"], 304_000);
+    assert_eq!(replay["tokenUsage"]["modelContextWindow"], 304_000);
+    assert_eq!(
+        replay["tokenUsage"]["last"]["totalTokens"],
+        before["usedTokens"]
+    );
+
+    send(&mut app, thread, "after automatic reset").await?;
+    let next = captured(home)?;
+    assert!(home.join("deleted").exists());
+    assert_eq!(next["cursor"], Value::Null);
+    assert!(next["input"].to_string().contains("after automatic reset"));
+    let after = rpc(&mut app, "thread/context/read", json!({"threadId":thread})).await?;
+    assert_eq!(after["contextWindow"], 304_000);
+    assert_eq!(after["autoCompactLimit"], 16_000);
+    assert_eq!(after["estimated"], true);
+    assert!(after["usedTokens"].as_i64().context("reset usage")? < 16_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn steer_preempts_exchange_and_rotates_devbox_ticket() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("block"), "")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    let turn = rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId": thread,
+            "input": [{"type": "text", "text": "initial turn"}],
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket1 = ticket(&captured(home)?)?;
+
+    std::fs::remove_file(home.join("block"))?;
+    std::fs::write(home.join("suspend"), "")?;
+    rpc(
+        &mut app,
+        "turn/steer",
+        json!({
+            "threadId": thread,
+            "expectedTurnId": turn["turn"]["id"],
+            "input": [{"type": "text", "text": "preempting steer"}],
+        }),
+    )
+    .await?;
+
+    // Wait for the steered exchange to start and replace the captured request.
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    let next = loop {
+        let req = captured(home)?;
+        if req["input"].to_string().contains("preempting steer") {
+            break req;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for steered request: {req}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let ticket2 = ticket(&next)?;
+    assert_ne!(
+        ticket2, ticket1,
+        "steered exchange must rotate Devbox ticket"
+    );
+
+    let stale = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"text("stale")"#.into(),
+        }
+        .invoke(ticket1),
+    )
+    .await?;
+    assert!(stale.is_err(), "stale ticket should be retired: {stale:?}");
+
+    for _ in 0..2 {
+        let result = timeout(
+            LIMIT,
+            Call::Exec {
+                input: r#"text("steered-ok")"#.into(),
+            }
+            .invoke(ticket2),
+        )
+        .await??;
+        assert!(result.text.contains("steered-ok"), "{result:?}");
+    }
+
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn devbox_caller_disconnect_does_not_abort_turn() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    std::fs::write(home.join("suspend"), "")?;
+    let mut app = launch(home).await?;
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": home,
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = &started["thread"]["id"];
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({
+            "threadId": thread,
+            "input": [{"type": "text", "text": "disconnect mid-tool"}],
+        }),
+    )
+    .await?;
+    let _ = notification(&mut app, "item/reasoning/summaryTextDelta").await?;
+    let ticket = ticket(&captured(home)?)?;
+
+    // Drop the Devbox caller connection while the native tool is still running.
+    let timed_out = timeout(
+        Duration::from_millis(50),
+        Call::Exec {
+            input: r#"await tools.exec_command({ cmd: "sleep 0.25 && echo slow" }); text("slow")"#
+                .into(),
+        }
+        .invoke(ticket),
+    )
+    .await;
+    assert!(
+        timed_out.is_err(),
+        "expected caller timeout before tool finished"
+    );
+
+    // Once the native tool completes, BrokenPipe on the disconnected responder
+    // must not abort the turn or close the TurnSocket.
+    let recovered = timeout(
+        LIMIT,
+        Call::Exec {
+            input: r#"text("recovered-after-disconnect")"#.into(),
+        }
+        .invoke(ticket),
+    )
+    .await??;
+    assert!(
+        recovered.text.contains("recovered-after-disconnect"),
+        "{recovered:?}"
+    );
+
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn gemini_web_context_usage_and_prompt_hygiene() -> Result<()> {
+    let home = TempDir::new()?;
+    let home = home.path();
+    std::fs::write(home.join("mode"), "72")?;
+    let project = TempDir::new()?;
+    let cwd = project.path();
+    let inspect_skill = cwd.join(".agents/skills/inspect/SKILL.md");
+    std::fs::create_dir_all(inspect_skill.parent().unwrap())?;
+    std::fs::write(
+        &inspect_skill,
+        "---\nname: inspect\ndescription: Inspect files\n---\nRead individual targets.",
+    )?;
+    let hook_file = home.join("hook-text.txt");
+    std::fs::write(&hook_file, "Hook standing rule v1.")?;
+    let hook_script = home.join("session-start.sh");
+    write_executable(
+        &hook_script,
+        &format!(
+            r##"#!/usr/bin/env sh
+text=$(cat '{}')
+printf '{{"hookSpecificOutput":{{"hookEventName":"SessionStart","additionalContext":"%s"}}}}
+' "$text"
+"##,
+            hook_file.display()
+        ),
+    )?;
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"
+approval_policy = "on-request"
+[features]
+hooks = true
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "{}"
+"#,
+            hook_script.display()
+        ),
+    )?;
+    let mut app = launch(home).await?;
+    let hooks = rpc(&mut app, "hooks/list", json!({"cwds":[cwd]})).await?;
+    let hook = &hooks["data"][0]["hooks"][0];
+    let key = hook["key"].as_str().context("configured hook")?;
+    rpc(
+        &mut app,
+        "config/value/write",
+        json!({"keyPath":"hooks.state","mergeStrategy":"upsert",
+               "value":{(key):{"trusted_hash":hook["currentHash"]}}}),
+    )
+    .await?;
+    let mut env = serde_json::to_value(app.auto_env_params()?)?;
+    env["cwd"] = json!(cwd);
+    let started = rpc(
+        &mut app,
+        "thread/start",
+        json!({
+            "cwd": cwd,
+            "environments": [env],
+            "modelProvider": "gemini-web",
+        }),
+    )
+    .await?;
+    let thread = started["thread"]["id"].as_str().context("thread id")?;
+
+    async fn run_turn_and_read_usage(
+        app: &mut TestAppServer,
+        thread: &str,
+        text: &str,
+    ) -> Result<Value> {
+        let started = rpc(
+            app,
+            "turn/start",
+            json!({"threadId":thread,"input":[{"type":"text","text":text}]}),
+        )
+        .await?;
+        let turn_id = started["turn"]["id"]
+            .as_str()
+            .context("turn id")?
+            .to_string();
+        let usage = loop {
+            let candidate = notification(app, "thread/tokenUsage/updated").await?;
+            if candidate["turnId"] == json!(turn_id)
+                && candidate["tokenUsage"]["last"]["totalTokens"]
+                    .as_i64()
+                    .is_some_and(|n| n > 0)
+            {
+                break candidate;
+            }
+        };
+        let completed = notification(app, "turn/completed").await?;
+        assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+        Ok(usage)
+    }
+
+    // No window override: use Codex's default and report only estimated usage.
+    let usage1 = run_turn_and_read_usage(&mut app, thread, "first gemini turn").await?;
+    let req1 = captured(home)?;
+    let input1 = req1["input"].to_string();
+    assert!(!input1.contains("<permissions instructions>"), "{input1}");
+    assert!(input1.contains("Hook standing rule v1."), "{input1}");
+    assert_eq!(usage1["tokenUsage"]["modelContextWindow"], json!(258_400));
+    assert_eq!(usage1["tokenUsage"]["contextEstimated"], json!(true));
+    assert_eq!(usage1["tokenUsage"]["usageUnavailable"], json!(true));
+    assert!(usage1["tokenUsage"]["outputTokensPerSecond"].is_null());
+    let tokens1 = usage1["tokenUsage"]["last"]["totalTokens"]
+        .as_i64()
+        .context("turn 1 totalTokens")?;
+    assert!(tokens1 > 0, "{usage1}");
+
+    // Turn 2: estimated context usage grows with conversation history.
+    let usage2 = run_turn_and_read_usage(
+        &mut app,
+        thread,
+        "second turn with enough extra text to raise the local token estimate clearly beyond turn one",
+    )
+    .await?;
+    let tokens2 = usage2["tokenUsage"]["last"]["totalTokens"]
+        .as_i64()
+        .context("turn 2 totalTokens")?;
+    assert!(tokens2 > tokens1, "expected growth: {tokens2} <= {tokens1}");
+    assert_eq!(usage2["tokenUsage"]["modelContextWindow"], json!(258_400));
+    assert_eq!(usage2["tokenUsage"]["contextEstimated"], json!(true));
+    assert!(usage2["tokenUsage"]["outputTokensPerSecond"].is_null());
+
+    // Cold resume with unchanged hook output: do not resend identical hook guidance.
+    app.shutdown_gracefully().await?;
+    let mut app = launch(home).await?;
+    rpc(
+        &mut app,
+        "thread/resume",
+        json!({"threadId":thread,"environments":[env]}),
+    )
+    .await?;
+    send(&mut app, thread, "cold unchanged hook").await?;
+    let cold_unchanged = captured(home)?;
+    assert!(
+        !cold_unchanged["input"]
+            .to_string()
+            .contains("Hook standing rule v1."),
+        "{cold_unchanged}"
+    );
+
+    // Cold resume with changed hook output: forward the new hook guidance.
+    std::fs::write(&hook_file, "Hook standing rule v2.")?;
+    app.shutdown_gracefully().await?;
+    let mut app = launch(home).await?;
+    rpc(
+        &mut app,
+        "thread/resume",
+        json!({"threadId":thread,"environments":[env]}),
+    )
+    .await?;
+    send(&mut app, thread, "cold changed hook").await?;
+    let cold_changed = captured(home)?;
+    assert!(
+        cold_changed["input"]
+            .to_string()
+            .contains("Hook standing rule v2."),
+        "{cold_changed}"
+    );
+
+    // Reverting a hook is a change even if its value appeared earlier.
+    std::fs::write(&hook_file, "Hook standing rule v1.")?;
+    app.shutdown_gracefully().await?;
+    let mut app = launch(home).await?;
+    rpc(
+        &mut app,
+        "thread/resume",
+        json!({"threadId":thread,"environments":[env]}),
+    )
+    .await?;
+    send(&mut app, thread, "cold reverted hook").await?;
+    assert!(
+        captured(home)?["input"]
+            .to_string()
+            .contains("Hook standing rule v1.")
+    );
+
+    std::fs::write(cwd.join("reload.txt"), "Retained through catalog refresh.")?;
+    // Idle reset followed by a new skill on disk before the next turn:
+    // send ONE current skills catalog (no stale catalog + diff), no permissions block,
+    // full current hook guidance on the new remote chat, and post-reset usage grows on turn.
+    let compact = rpc(
+        &mut app,
+        "thread/compact/start",
+        json!({"threadId":thread,"contextResetRequestId":"hygiene-reset","reload":{"sources":["@reload.txt"]}}),
+    )
+    .await?;
+    let compact_turn_id = compact["turn"]["id"].as_str().map(str::to_owned);
+    let reset_usage = loop {
+        let candidate = notification(&mut app, "thread/tokenUsage/updated").await?;
+        if compact_turn_id
+            .as_deref()
+            .is_none_or(|id| candidate["turnId"] == json!(id))
+            && candidate["tokenUsage"]["last"]["totalTokens"]
+                .as_i64()
+                .is_some_and(|n| n > 0)
+        {
+            break candidate;
+        }
+    };
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    let reset_tokens = reset_usage["tokenUsage"]["last"]["totalTokens"]
+        .as_i64()
+        .context("reset totalTokens")?;
+    assert_eq!(
+        reset_usage["tokenUsage"]["modelContextWindow"],
+        json!(258_400)
+    );
+
+    let extra_skill = cwd.join(".agents/skills/extra/SKILL.md");
+    std::fs::create_dir_all(extra_skill.parent().unwrap())?;
+    std::fs::write(
+        &extra_skill,
+        "---\nname: extra\ndescription: Extra skill added after reset\n---\nRun extra check.",
+    )?;
+
+    rpc(
+        &mut app,
+        "turn/start",
+        json!({"threadId":thread,"input":[{"type":"text","text":"first prompt after idle reset with enough words to grow context beyond the reset snapshot"}]}),
+    )
+    .await?;
+    let after_reset_usage = loop {
+        let candidate = notification(&mut app, "thread/tokenUsage/updated").await?;
+        if candidate["tokenUsage"]["last"]["totalTokens"]
+            .as_i64()
+            .is_some_and(|n| n > reset_tokens)
+        {
+            break candidate;
+        }
+    };
+    let completed = notification(&mut app, "turn/completed").await?;
+    assert_eq!(completed["turn"]["status"], "completed", "{completed}");
+    let reset_req = captured(home)?;
+    let reset_input = reset_req["input"].to_string();
+    assert_eq!(reset_req["cursor"], Value::Null);
+    assert!(
+        !reset_input.contains("<permissions instructions>"),
+        "{reset_input}"
+    );
+    assert!(
+        reset_input.contains("Hook standing rule v1."),
+        "{reset_input}"
+    );
+    assert_eq!(
+        reset_input.matches("<skills_instructions>").count(),
+        1,
+        "expected a single current skills catalog after reset: {reset_input}"
+    );
+    assert_eq!(
+        reset_input
+            .matches("Retained through catalog refresh.")
+            .count(),
+        1
+    );
+    assert!(reset_input.contains("- inspect:"), "{reset_input}");
+    assert!(reset_input.contains("- extra:"), "{reset_input}");
+    assert_eq!(
+        after_reset_usage["tokenUsage"]["modelContextWindow"],
+        json!(258_400)
+    );
+    assert_eq!(
+        after_reset_usage["tokenUsage"]["contextEstimated"],
+        json!(true)
+    );
+    assert!(after_reset_usage["tokenUsage"]["outputTokensPerSecond"].is_null());
+
+    app.shutdown_gracefully().await?;
+    Ok(())
+}

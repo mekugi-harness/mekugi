@@ -60,7 +60,12 @@ for mekugi_file in "$@"; do
   install -m 755 "$mekugi_file" "$mekugi_stage_dir/$mekugi_file"
   mv -f "$mekugi_stage_dir/$mekugi_file" "$mekugi_install_dir/$mekugi_file"
 done
-install -m 644 mekugi-models.json "$mekugi_stage_dir/mekugi-models.json"
-mv -f "$mekugi_stage_dir/mekugi-models.json" "$mekugi_install_dir/mekugi-models.json"
+# Older signed archives predate the Gemini Web adapter.
+set -- mekugi-models.json
+if [ -f gemini-web.ts ]; then set -- "$@" gemini-web.ts; fi
+for mekugi_file in "$@"; do
+  install -m 644 "$mekugi_file" "$mekugi_stage_dir/$mekugi_file"
+  mv -f "$mekugi_stage_dir/$mekugi_file" "$mekugi_install_dir/$mekugi_file"
+done
 printf 'Installed Mekugi and its native runtime in %s\n' "$mekugi_install_dir"
 printf 'Add that directory to PATH if needed\n'

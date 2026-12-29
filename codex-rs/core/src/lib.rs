@@ -92,6 +92,7 @@ mod context_manager;
 mod context_sources;
 mod current_time;
 pub mod cyber_access_program;
+pub mod gemini;
 pub use cyber_access_program::RequiredCyberAccessPrograms;
 mod elicitation;
 mod environment_selection;

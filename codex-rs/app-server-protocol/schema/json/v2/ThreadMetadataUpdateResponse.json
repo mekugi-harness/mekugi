@@ -2203,6 +2203,17 @@
             }
           ]
         },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null means no additional provider restrictions."
+        },
         "cliVersion": {
           "description": "Version of the CLI that created the thread.",
           "type": "string"
@@ -2463,6 +2474,34 @@
         "waitingOnRetry"
       ],
       "type": "string"
+    },
+    "ThreadCapabilities": {
+      "description": "Provider restrictions, independent of whether the thread is currently busy.",
+      "properties": {
+        "fork": {
+          "type": "boolean"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "revert": {
+          "type": "boolean"
+        },
+        "rollback": {
+          "type": "boolean"
+        },
+        "sideThread": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fork",
+        "reset",
+        "revert",
+        "rollback",
+        "sideThread"
+      ],
+      "type": "object"
     },
     "ThreadEnvironment": {
       "description": "An environment selected by a loaded thread, independent of connection status.",

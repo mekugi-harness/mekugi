@@ -2878,6 +2878,10 @@ impl ThreadManagerState {
                 "Could not load Guardian policy for thread startup".into(),
             ));
         }
+        if config.model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID {
+            crate::gemini::prepare(&mut config, &initial_history, self.thread_store.as_ref())
+                .await?;
+        }
         let supplied_thread_instructions =
             thread_extension_init.remove::<InheritedThreadInstructions>();
         let supplied_exec_policy = thread_extension_init.remove::<InheritedExecPolicy>();

@@ -6,6 +6,7 @@ import type { AgentStatus } from "../AgentStatus";
 import type { ReasoningEffort } from "../ReasoningEffort";
 import type { GitInfo } from "./GitInfo";
 import type { SessionSource } from "./SessionSource";
+import type { ThreadCapabilities } from "./ThreadCapabilities";
 import type { ThreadHistoryMode } from "./ThreadHistoryMode";
 import type { ThreadSection } from "./ThreadSection";
 import type { ThreadSource } from "./ThreadSource";
@@ -14,6 +15,9 @@ import type { ThreadTokenUsage } from "./ThreadTokenUsage";
 import type { Turn } from "./Turn";
 
 export type Thread = {/**
+ * Null means no additional provider restrictions.
+ */
+capabilities: ThreadCapabilities | null, /**
  * Identifier for this thread. Codex-generated thread IDs are UUIDv7.
  */
 id: string, /**

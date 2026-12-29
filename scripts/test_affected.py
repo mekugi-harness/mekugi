@@ -318,6 +318,21 @@ class AffectedPlanTests(unittest.TestCase):
                     [arg for spec in expected for arg in ("--integration-test", spec)],
                 )
 
+    def test_gemini_transport_and_native_producers(self):
+        plan = AFFECTED.plan_affected(["internal/gemini/transport.ts"], ROOT)
+        self.assertEqual(plan.commands(), [["just", "test-gemini-transport"]])
+        for path in (
+            "code-mode/src/devbox.rs",
+            "core/src/gemini/stream.rs",
+            "protocol/src/gemini.rs",
+            "state/src/runtime/external_backends.rs",
+        ):
+            with self.subTest(path=path):
+                plan = AFFECTED.plan_affected([f"codex-rs/{path}"], ROOT)
+                self.assertEqual(
+                    plan.contracts(), ["codex-app-server:all=suite::v2::gemini_web::"]
+                )
+
     def test_network_skip_is_not_verification(self):
         with (
             patch.object(AFFECTED, "check_coverage"),

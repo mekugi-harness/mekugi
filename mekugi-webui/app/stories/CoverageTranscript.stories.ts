@@ -112,6 +112,32 @@ export const LoadingHistory: Story = {
     await expect(canvas.getByLabelText("Loading thread")).toBeVisible();
   },
 };
+export const SelectedSkill: Story = {
+  args: {
+    entries: [
+      itemToEntry(
+        {
+          type: "userMessage",
+          id: "question",
+          clientId: null,
+          spilledPath: null,
+          content: [
+            { type: "text", text: "Use $inspect to check @readings.txt.", text_elements: [] },
+            { type: "skill", name: "inspect", path: "/skills/inspect/SKILL.md" },
+          ],
+        },
+        1,
+        1,
+        "turn",
+      )!,
+      { ...reply, text: "The gauge recorded 12 mm of rain." },
+    ],
+  },
+  async play({ canvas }) {
+    const message = canvas.getByText("@readings.txt").closest("article");
+    await expect(message).toHaveTextContent(/Use \$inspect to check @readings\.txt\.$/);
+  },
+};
 export const PublicReasoning: Story = {
   args: { entries: [prompt, thought, reply] },
   async play({ canvas }) {

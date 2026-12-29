@@ -34,12 +34,12 @@ across coordinated updates while preserving those requirements.
   cookies, or UI-host requests.
 - **ACP sessions**: reconnect by requesting fresh snapshots for open
   and active sessions, never by resending prompts. A dropped socket is
-  not a turn end. Combine bridge activity, runtime, and subagents with
-  Gemini’s `session/list` running flag. An idle bridge alone cannot end
-  remote work. When the provider reports completion, refresh the reply.
-  For mapped Gemini conversations the draft ID remains canonical.
-  Listings include `_meta.remoteCid` for removing stale rows. Old links
-  resolve to the same bridge session before snapshot subscription.
+  not a turn end. Combine bridge activity, runtime and subagents.
+- **Gemini Web**: use the native thread ID, capabilities and event
+  stream, including on resume. The connector handles cookie sync at
+  `/api/resources/gemini/accounts` and speech at `/api/dictation`.
+  Use the native `model/list` response for the selected account's models
+  and quota. No ACP session or secondary thread mapping is involved.
 - **ACP attachments**: use advertised prompt capabilities for native audio
   and embedded resources. Queue editing restores bytes from prompt blocks.
 - **Codex attachments**: non-text uploads use native `file` input with an

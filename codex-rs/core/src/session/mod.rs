@@ -472,6 +472,7 @@ pub(crate) struct CompactedHistoryMetadata {
 }
 
 pub(crate) enum CompactedHistoryInstallation<'a> {
+    RefreshPrefix(CompactedHistoryMetadata),
     Complete(
         CompactedHistoryMetadata,
         Option<(&'a CompactionTraceContext, &'a ContextManager)>,
@@ -1775,7 +1776,10 @@ impl Session {
 
                 // Seed usage info from the recorded rollout so UIs can show token counts
                 // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
+                if let Some(info) = Self::last_token_info_from_rollout(
+                    &rollout_items,
+                    turn_context.model_context_window(),
+                ) {
                     let mut state = self.state.lock().await;
                     state.set_token_info(Some(info));
                 }
@@ -1824,7 +1828,10 @@ impl Session {
 
                 // Seed usage info from the recorded rollout so UIs can show token counts
                 // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
+                if let Some(info) = Self::last_token_info_from_rollout(
+                    &rollout_items,
+                    turn_context.model_context_window(),
+                ) {
                     let mut state = self.state.lock().await;
                     state.set_token_info(Some(info));
                 }
@@ -2117,11 +2124,20 @@ impl Session {
         state.set_auto_compact_window_estimated_prefill(tokens);
     }
 
-    fn last_token_info_from_rollout(rollout_items: &[RolloutItem]) -> Option<TokenUsageInfo> {
-        rollout_items.iter().rev().find_map(|item| match item {
+    fn last_token_info_from_rollout(
+        rollout_items: &[RolloutItem],
+        model_context_window: Option<i64>,
+    ) -> Option<TokenUsageInfo> {
+        let mut info = rollout_items.iter().rev().find_map(|item| match item {
             RolloutItem::EventMsg(EventMsg::TokenCount(ev)) => ev.info.clone(),
             _ => None,
-        })
+        })?;
+        // A local estimate describes the retained input, not a provider measurement
+        // tied to the old model. Show it against the newly resolved budget.
+        if info.last_usage_estimated {
+            info.model_context_window = model_context_window.or(info.model_context_window);
+        }
+        Some(info)
     }
 
     fn last_token_usage_record_from_rollout(
@@ -4800,7 +4816,11 @@ impl Session {
         installation: impl Into<CompactedHistoryInstallation<'a>>,
     ) -> bool {
         let installation = installation.into();
-        let CompactedHistoryInstallation::Complete(metadata, trace) = installation;
+        let refresh = matches!(installation, CompactedHistoryInstallation::RefreshPrefix(_));
+        let (metadata, trace) = match installation {
+            CompactedHistoryInstallation::Complete(metadata, trace) => (metadata, trace),
+            CompactedHistoryInstallation::RefreshPrefix(metadata) => (metadata, None),
+        };
         let compaction_model_hash = &metadata.compaction_model_hash;
         if let Some(checkpoint) = items.iter_mut().rev().find(|envelope| {
             matches!(
@@ -4822,6 +4842,23 @@ impl Session {
         };
         let (compacted_item, world_state_baseline) = {
             let mut state = self.state.lock().await;
+            if refresh {
+                // Keep the exact suffix, including reloads, retained inputs and
+                // anything appended while the new world state was rendering.
+                if state.auto_compact_window_ids().window_id != metadata.window_ids.window_id
+                    || !has_unsampled_reset_prefix(state.history.annotated_items())
+                {
+                    return false;
+                }
+                items.extend(
+                    state
+                        .history
+                        .annotated_items()
+                        .iter()
+                        .filter(|item| !item.metadata.as_ref().is_some_and(|m| m.reset_prefix))
+                        .cloned(),
+                );
+            }
             let context = state
                 .additional_context
                 .restore_compacted_items(state.history.annotated_items(), &mut items);
@@ -4891,7 +4928,10 @@ impl Session {
             state
                 .history
                 .extend_rejected_audio_file_ids(rejected_audio_file_ids);
-            self.services.code_mode_service.clear_recoveries();
+            if !refresh {
+                self.services.code_mode_service.clear_recoveries();
+                state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
+            }
             state.replace_annotated_history(
                 items,
                 Some(reference_context_item.clone()),
@@ -4899,7 +4939,6 @@ impl Session {
                     reviewer_compaction_hash: metadata.reviewer_compaction_hash,
                 },
             );
-            state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
             state
                 .history
                 .set_world_state_baseline(world_state_baseline.clone());
@@ -4944,7 +4983,7 @@ impl Session {
             RolloutItem::EventMsg(thread_settings::applied_event(self).await),
         ];
         self.persist_rollout_items(&rollout_items).await;
-        {
+        if !refresh {
             let mut state = self.state.lock().await;
             state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
         }
@@ -5349,6 +5388,23 @@ impl Session {
         state.take_new_context_window_request()
     }
 
+    #[instrument(level = "trace", skip_all)]
+    async fn render_reset_context(
+        &self,
+        world_state: &WorldState,
+    ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
+        let (snapshot, mut updates) = world_state.render_full_with_host_roster().await;
+        if let Some(shells) = self
+            .services
+            .unified_exec_manager
+            .shell_sessions_at_reset()
+            .await
+        {
+            updates.push(WorldStateUpdate::fragment(shells));
+        }
+        (snapshot, updates)
+    }
+
     pub(crate) async fn start_new_context_window(
         &self,
         step_context: &StepContext,
@@ -5378,19 +5434,10 @@ impl Session {
             retained_client_items,
         );
         // Capture live runtime facts before allocating a new context window.
-        let (snapshot, mut updates) = world_state.render_full_with_host_roster().await;
-        if let Some(shells) = self
-            .services
-            .unified_exec_manager
-            .shell_sessions_at_reset()
-            .await
-        {
-            updates.push(WorldStateUpdate::fragment(shells));
-        }
+        let rendered = self.render_reset_context(&world_state).await;
         let (window_number, window_ids) = self.state.lock().await.start_new_context_window();
-        let (context_updates, world_state_snapshot) = self
-            .assemble_initial_context(step_context, (snapshot, updates))
-            .await;
+        let (context_updates, world_state_snapshot) =
+            self.assemble_initial_context(step_context, rendered).await;
         let reload_items = reload.map(|(text, receipt)| {
             let mut envelope = ResponseItemEnvelope::new(ResponseItem::FunctionCallOutput {
                 id: None,
@@ -5403,10 +5450,23 @@ impl Session {
             envelope.metadata.get_or_insert_default().source_acquisition = Some(receipt);
             envelope
         });
+        // Gemini starts a new remote conversation only on the next request.
+        // An idle reset may therefore precede discovery of the current skills.
+        let mark_prefix = turn_context.config.model_provider_id
+            == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
+            && retained_inputs
+                .iter()
+                .all(|entry| entry.turn_id() != Some(turn_context.sub_id.as_str()));
         let context_items =
             crate::context_manager::updates::merge_world_state_updates(context_updates)
                 .into_iter()
-                .map(ResponseItemEnvelope::new)
+                .map(|item| {
+                    let mut entry = ResponseItemEnvelope::new(item);
+                    if mark_prefix {
+                        entry.metadata.get_or_insert_default().reset_prefix = true;
+                    }
+                    entry
+                })
                 .chain(prior_user_turns)
                 .chain(retained_inputs)
                 .chain(reload_items)
@@ -5482,12 +5542,47 @@ impl Session {
         let world_state = self
             .build_world_state_for_step(step_context, /*new_window*/ false)
             .await?;
-        let (snapshot, mut fragments, mut world_state_item) = self
-            .state
-            .lock()
-            .await
-            .history
-            .render_step_world_state(&world_state);
+        let (snapshot, mut fragments, mut world_state_item, unsampled_reset) = {
+            let state = self.state.lock().await;
+            let (snapshot, fragments, world_state_item) =
+                state.history.render_step_world_state(&world_state);
+            let unsampled_reset = ((!fragments.is_empty() || world_state_item.is_some())
+                && has_unsampled_reset_prefix(state.history.annotated_items()))
+            .then(|| CompactedHistoryMetadata {
+                input_goal_ids: HashSet::new(),
+                message: String::new(),
+                window_number: state.auto_compact_window_number(),
+                window_ids: state.auto_compact_window_ids().clone(),
+                compaction_response_id: None,
+                compaction_model_hash: None,
+                reviewer_compaction_hash: None,
+            });
+            (snapshot, fragments, world_state_item, unsampled_reset)
+        };
+        if let Some(metadata) = unsampled_reset {
+            let current = self
+                .build_world_state_for_step(step_context, /*new_window*/ true)
+                .await?;
+            let rendered = self.render_reset_context(&current).await;
+            let (updates, snapshot) = self.assemble_initial_context(step_context, rendered).await;
+            let prefix = crate::context_manager::updates::merge_world_state_updates(updates)
+                .into_iter()
+                .map(ResponseItemEnvelope::new)
+                .collect();
+            if self
+                .replace_compacted_history(
+                    prefix,
+                    step_context.to_turn_context_item(),
+                    snapshot,
+                    Default::default(),
+                    CompactedHistoryInstallation::RefreshPrefix(metadata),
+                )
+                .await
+            {
+                self.recompute_token_usage(&step_context.turn).await;
+                return Ok(Arc::new(current));
+            }
+        }
         world_state.resolve_host_roster(&mut fragments).await;
         let mut items = crate::context_manager::updates::merge_world_state_updates(fragments);
         {
@@ -5787,6 +5882,10 @@ impl Session {
                     Some(info)
                 }
             }
+        } else if matches!(context, TokenUsageContext::Sampling { .. }) {
+            self.update_estimated_token_usage(turn_context, /*incremental*/ true)
+                .await
+                .map(|(info, _)| info)
         } else {
             None
         };
@@ -5808,15 +5907,29 @@ impl Session {
         budget_result
     }
 
-    pub(crate) async fn recompute_token_usage(&self, turn_context: &TurnContext) {
+    #[instrument(level = "trace", skip_all)]
+    async fn update_estimated_token_usage(
+        &self,
+        turn_context: &TurnContext,
+        incremental: bool,
+    ) -> Option<(TokenUsageInfo, i64)> {
         let history = self.clone_history().await;
-        let base_instructions = self.get_base_instructions().await;
-        let Some(estimated_total_tokens) =
-            history.estimate_token_count_with_base_instructions(&base_instructions)
-        else {
-            return;
-        };
+        // Gemini has no separate model instructions. Its entire estimate
+        // follows the append-only history until reset or reconstruction.
+        let previous = if incremental
+            && turn_context.config.model_provider_id
+                == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID
         {
+            history.incremental_token_estimate()
+        } else {
+            None
+        };
+        let estimated_total_tokens = match previous {
+            Some(total) => total,
+            None => history
+                .estimate_token_count_with_base_instructions(&self.get_base_instructions().await)?,
+        };
+        let info = {
             let mut state = self.state.lock().await;
             let mut info = state.token_info().unwrap_or(TokenUsageInfo {
                 total_token_usage: TokenUsage::default(),
@@ -5845,8 +5958,19 @@ impl Session {
             info.last_usage_estimated = true;
             state
                 .history
-                .set_token_info_with_boundary(Some(info), history.raw_items().len());
-        }
+                .set_token_info_with_boundary(Some(info.clone()), history.raw_items().len());
+            info
+        };
+        Some((info, estimated_total_tokens))
+    }
+
+    pub(crate) async fn recompute_token_usage(&self, turn_context: &TurnContext) {
+        let Some((_, estimated_total_tokens)) = self
+            .update_estimated_token_usage(turn_context, /*incremental*/ false)
+            .await
+        else {
+            return;
+        };
         self.set_auto_compact_window_estimated_prefill_for_scope(
             turn_context,
             estimated_total_tokens,
@@ -6189,6 +6313,22 @@ mod elicitation_holders_tests;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+fn has_unsampled_reset_prefix(items: &[ResponseItemEnvelope]) -> bool {
+    let Some(first) = items.first().and_then(|entry| entry.metadata.as_ref()) else {
+        return false;
+    };
+    first.reset_prefix
+        && first
+            .history_sequence
+            .is_some_and(|seq| seq > crate::context_manager::sampled_through(items))
+        && !items.iter().any(|entry| {
+            entry
+                .metadata
+                .as_ref()
+                .is_some_and(|m| m.user_input_order.is_some() && !entry.is_always_retained())
+        })
+}
 
 #[cfg(test)]
 #[path = "world_state_item_tests.rs"]

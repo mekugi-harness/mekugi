@@ -38,6 +38,7 @@ mod environment;
 pub mod error;
 pub mod exec_output;
 pub mod feature_use;
+pub mod gemini;
 pub mod hooks;
 pub mod items;
 mod legacy_events;

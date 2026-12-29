@@ -638,6 +638,7 @@ pub struct Config {
 
     /// Key into the model_providers map that specifies which provider to use.
     pub model_provider_id: String,
+    pub gemini_web: codex_config::config_toml::GeminiWebConfig,
 
     /// Info needed to make an API request to the model.
     pub model_provider: ModelProviderInfo,
@@ -4297,7 +4298,11 @@ impl Config {
 
         let forced_login_method = cfg.forced_login_method;
 
-        let model = model.or(cfg.model);
+        let model = if model_provider_id == codex_model_provider_info::GEMINI_WEB_PROVIDER_ID {
+            model
+        } else {
+            model.or(cfg.model)
+        };
         let notices = cfg.notice.unwrap_or_default();
         let service_tiers = cfg
             .service_tiers
@@ -4681,6 +4686,7 @@ impl Config {
                 .model_post_turn_compact_threshold_percent
                 .unwrap_or_default(),
             model_provider_id,
+            gemini_web: cfg.gemini_web.unwrap_or_default(),
             model_provider,
             guardian_model_provider: None,
             cwd: resolved_cwd,

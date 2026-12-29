@@ -1995,6 +1995,21 @@
       ],
       "type": "object"
     },
+    "GeminiWebConfig": {
+      "additionalProperties": false,
+      "description": "Gemini Web defaults for a new conversation. Resume keeps its saved choices.",
+      "properties": {
+        "account_id": {
+          "description": "Leave unset to select by remaining quota.",
+          "type": "string"
+        },
+        "workspace_context": {
+          "description": "Include the normal workspace preload and session hooks (default true).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "GhostSnapshotToml": {
       "additionalProperties": false,
       "properties": {
@@ -8171,6 +8186,9 @@
       ],
       "default": null,
       "description": "When set, restricts the login mechanism users may use."
+    },
+    "gemini_web": {
+      "$ref": "#/definitions/GeminiWebConfig"
     },
     "ghost_snapshot": {
       "allOf": [
